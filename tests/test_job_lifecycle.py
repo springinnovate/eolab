@@ -574,7 +574,8 @@ def test_unanswered_diagnostic_claim(
             after = await http.get(
                 f"http://jobs:8080{BASE}/{later.jobId}", headers=ALICE
             )
-            assert before.json()["finishedAt"] <= after.json()["startedAt"]
+            # Terminal publication can await a stop receipt after the process exits.
+            assert before.json()["startedAt"] < after.json()["startedAt"]
 
     asyncio.run(exercise())
     if action == "shutdown":
@@ -582,3 +583,86 @@ def test_unanswered_diagnostic_claim(
             assert connection.execute(
                 "SELECT count(*) FROM processing.jobs WHERE status IN ('running','cancelling')"
             ).fetchone() == (0,)
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["request-lost", "reply-lost"])
+def test_local_work_after_diagnostic_exit(
+    scheduled_jobs_app: ScheduledJobsApp,
+    scheduler_api: FastAPI,
+    store: PostgresJobStore,
+    committed: bool,
+) -> None:
+    """Run a local operation after native exit while keeping the next diagnostic fenced.
+
+    Args:
+        scheduled_jobs_app: Factory for the public Jobs supervisor and real children.
+        scheduler_api: Private scheduler that confirms or rejects the stopped lease.
+        store: Disposable queue used to distinguish the two sides of the commit.
+        committed: Whether PostgreSQL received the original release.
+    """
+    private = httpx2.ASGITransport(app=scheduler_api)
+    stopped, restored = asyncio.Event(), asyncio.Event()
+
+    async def lose_release(request: httpx2.Request) -> httpx2.Response:
+        """Drop release requests or their committed replies until transport recovers.
+
+        Args:
+            request: Private scheduler call from the Jobs supervisor.
+
+        Returns:
+            The real scheduler response after transport recovers.
+
+        Raises:
+            httpx2.ReadError: While the stopped attempt's acknowledgement is unavailable.
+        """
+        if request.method == "DELETE" and not restored.is_set():
+            if committed:
+                await (await private.handle_async_request(request)).aread()
+            stopped.set()
+            raise httpx2.ReadError("Release unavailable", request=request)
+        return await private.handle_async_request(request)
+
+    async def exercise() -> None:
+        """Observe the vector result, then restore release replies and check both diagnostics."""
+        service = scheduled_jobs_app(
+            Settings(callers=CALLERS), transport=httpx2.MockTransport(lose_release)
+        )
+        async with (
+            service.router.lifespan_context(service),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=service)) as http,
+            asyncio.timeout(20),
+        ):
+            jobs = JobsClient(http, "a" * 48)
+            diagnostic = {"operation": "diagnostic.v1", "inputs": {"value": "echo"}}
+            first = await jobs.submit(diagnostic, idempotency_key="first")
+            try:
+                await stopped.wait()
+                with psycopg.connect(store.conninfo) as connection:
+                    expired = connection.execute(
+                        "UPDATE processing.jobs SET lease_until=clock_timestamp() - interval '1 second' "
+                        "WHERE id=%s AND status='running'",
+                        (str(first.jobId),),
+                    ).rowcount
+                    assert expired == (0 if committed else 1)
+                next_job = await jobs.submit(diagnostic, idempotency_key="next")
+                vector = await jobs.submit(
+                    {**VECTOR_REQUEST, "queueTimeoutSeconds": 2},
+                    idempotency_key="vector",
+                )
+                terminal = await wait_for_status(
+                    jobs, vector.jobId, "expired", "failed", "succeeded"
+                )
+                assert terminal.status == "succeeded"
+                assert (await jobs.result(vector.jobId)).value["error"]
+                assert (await jobs.status(next_job.jobId)).status == "queued"
+            finally:
+                restored.set()
+            await wait_for_status(
+                jobs, first.jobId, "succeeded" if committed else "failed"
+            )
+            if committed:
+                assert (await jobs.result(first.jobId)).value == {"value": "echo"}
+            await wait_for_status(jobs, next_job.jobId, "succeeded")
+            assert (await jobs.result(next_job.jobId)).value == {"value": "echo"}
+
+    asyncio.run(exercise())

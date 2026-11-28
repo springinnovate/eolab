@@ -106,7 +106,9 @@ class JobManager:
         self.sequence = 0
         self.wake = asyncio.Event()
         self.dispatcher: asyncio.Task[None] | None = None
-        self.active: asyncio.Task[None] | asyncio.Task[bool] | None = None
+        self.active: asyncio.Task[None] | None = None
+        self.pending_release: asyncio.Task[None] | asyncio.Task[bool] | None = None
+        self.retrying_release = False
         self.accepting = False
 
     async def start(self) -> None:
@@ -491,7 +493,7 @@ class JobManager:
                 await child
 
     async def _release(self, job_id: UUID, attempt: UUID) -> bool:
-        """Retry a confirmed native stop without starting another child in this lane.
+        """Confirm the diagnostic's native exit before accepting another shared grant.
 
         Args:
             job_id: Stopped ticket.
@@ -510,6 +512,8 @@ class JobManager:
                 ):
                     # The replacement recovers this executor after the old container exits.
                     return False
+                self.retrying_release = True
+                self.wake.set()
                 await asyncio.sleep(0.25)
 
     async def _execute(
@@ -541,11 +545,15 @@ class JobManager:
         except Exception:
             status = "failed"
         finally:
-            if claim is not None and not await self._release(
-                record.snapshot.jobId, claim[1]
-            ):
-                record.result = None
-                status = "failed"
+            if claim is not None:
+                # The child has exited. This task now owns the stop receipt, so
+                # independent local work can use the lane while the reply is retried.
+                self.pending_release = self.active
+                self.active = None
+                self.wake.set()
+                if not await self._release(record.snapshot.jobId, claim[1]):
+                    record.result = None
+                    status = "failed"
             if record.snapshot.status == "cancelling":
                 status = "cancelled"
                 record.result = None
@@ -580,7 +588,7 @@ class JobManager:
                 return
             if not grant.may_start:
                 self._finish(record, "failed")
-        self.active = asyncio.create_task(self._release(grant.job_id, attempt))
+        self.pending_release = asyncio.create_task(self._release(grant.job_id, attempt))
 
     async def _recover_claim(self) -> None:
         """Apply the unanswered claim without offering the scheduler another job.
@@ -626,7 +634,11 @@ class JobManager:
             if record.snapshot.operation == SHARED_OPERATION
             and (local_job is None or record.dispatch_order < local_job.dispatch_order)
         }
-        if eligible:
+        if eligible and self.pending_release is not None and not self.retrying_release:
+            # Give the higher-priority diagnostic its turn when the first receipt
+            # succeeds. A lost receipt must not starve independent local work.
+            return
+        if eligible and self.pending_release is None:
             claim = await self.scheduler.claim(eligible)
             if claim is not None:
                 self._accept_claim(*claim)
@@ -652,6 +664,10 @@ class JobManager:
                 except httpx2.HTTPError:
                     # The queue deadline also bounds retention during an outage.
                     pass
+            if self.pending_release is not None and self.pending_release.done():
+                await self.pending_release
+                self.pending_release = None
+                self.retrying_release = False
             if self.active is not None and self.active.done():
                 await self.active
                 self.active = None
@@ -669,7 +685,7 @@ class JobManager:
                         except httpx2.HTTPError:
                             # An unreachable scheduler recovers this generation on replacement.
                             pass
-                        if self.active is None:
+                        if self.active is None and self.pending_release is None:
                             break
             try:
                 await asyncio.wait_for(self.wake.wait(), timeout=0.1)
