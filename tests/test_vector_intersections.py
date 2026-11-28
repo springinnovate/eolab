@@ -2,17 +2,21 @@
 
 import asyncio
 import weakref
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 from typing import Any
 
 import fiona
-from osgeo import gdal, ogr
+from osgeo import ogr
 import pytest
 from shapely.geometry import LineString, Point, Polygon, box, mapping
 from shapely.geometry.base import BaseGeometry
 
+from eolab_app import feature_intersection
+from eolab_app.native_vector import NativeField
 from eolab_app.attribute_filter import VectorFilter
 from eolab_app.bounded_geometry import GeometryValidationError
 from eolab_app.bounded_vector import VectorReadLimits, count_selected_features, resolve_vector_file_selection
@@ -116,34 +120,45 @@ def test_native_handles_are_released_before_dataset_close(
     features: list[weakref.ReferenceType[ogr.Feature]] = []
     geometries: list[weakref.ReferenceType[ogr.Geometry]] = []
     live_at_close = []
-    get_fid = ogr.Feature.GetFID
-    get_geometry = ogr.Feature.GetGeometryRef
-    exit_dataset = gdal.Dataset.__exit__
+    read_properties = feature_intersection.native_feature_properties
+    decode_geometry = feature_intersection.native_spatial_geometry
+    open_layer = feature_intersection.open_native_vector_layer
 
-    def record_id(feature: ogr.Feature) -> int:
-        """Record a weak reference to the feature and return its native ID."""
+    def record_feature(
+        feature: ogr.Feature, fields: tuple[NativeField, ...]
+    ) -> dict[str, Any]:
+        """Observe the feature passed to the real property decoder."""
         features.append(weakref.ref(feature))
-        return get_fid(feature)
+        return read_properties(feature, fields)
 
-    def record_geometry(feature: ogr.Feature) -> ogr.Geometry:
-        """Record a weak reference to the polygon borrowed from this feature."""
-        geometry = get_geometry(feature)
+    def record_geometry(geometry: ogr.Geometry) -> BaseGeometry:
+        """Observe the borrowed geometry passed to the real Shapely decoder."""
         geometries.append(weakref.ref(geometry))
-        return geometry
+        return decode_geometry(geometry)
 
-    def record_close(dataset: gdal.Dataset, *exc: Any) -> Any:
-        """Record live wrappers immediately before GDAL closes the real dataset."""
-        live_at_close.append(
-            (
-                sum(ref() is not None for ref in features),
-                sum(ref() is not None for ref in geometries),
-            )
-        )
-        return exit_dataset(dataset, *exc)
+    @contextmanager
+    def record_close(
+        selection: ResolvedCatalogSelection, **options: Any
+    ) -> Iterator[ogr.Layer]:
+        """Observe live wrappers as the iterator returns the layer to its owner."""
+        with open_layer(selection, **options) as layer:
+            try:
+                yield layer
+            finally:
+                live_at_close.append(
+                    (
+                        sum(ref() is not None for ref in features),
+                        sum(ref() is not None for ref in geometries),
+                    )
+                )
 
-    monkeypatch.setattr(ogr.Feature, "GetFID", record_id)
-    monkeypatch.setattr(ogr.Feature, "GetGeometryRef", record_geometry)
-    monkeypatch.setattr(gdal.Dataset, "__exit__", record_close)
+    monkeypatch.setattr(
+        feature_intersection, "native_feature_properties", record_feature
+    )
+    monkeypatch.setattr(
+        feature_intersection, "native_spatial_geometry", record_geometry
+    )
+    monkeypatch.setattr(feature_intersection, "open_native_vector_layer", record_close)
     limits = (
         VectorReadLimits(coordinates_per_feature=1)
         if stop == "coordinate-limit"
