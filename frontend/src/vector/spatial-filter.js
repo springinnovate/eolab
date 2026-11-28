@@ -41,6 +41,7 @@ export class SpatialFilterViews {
     constructor({layers, upload, drawingGeometry, discard, refresh}) {
         Object.assign(this, {layers, upload, drawingGeometry, discard, refresh});
         this.drawings = new Map();
+        this.stagedBoundaries = new Map();
         this.followed = new Map();
     }
 
@@ -61,7 +62,10 @@ export class SpatialFilterViews {
             const previous = entry;
             entry = {signature, pending: this.upload(polygons), renewAt: Date.now() + 23 * 60 * 60 * 1000};
             this.drawings.set(key, entry);
-            try { entry.reference = (await entry.pending).polygonArea; }
+            try {
+                entry.reference = (await entry.pending).polygonArea;
+                this.stagedBoundaries.set(entry.reference.id, {sha256: entry.reference.sha256, signature});
+            }
             catch (error) { if (this.drawings.get(key) === entry) this.drawings.delete(key); throw error; }
             if (this.drawings.get(key) === entry) {
                 clearTimeout(previous?.timer);
@@ -82,11 +86,27 @@ export class SpatialFilterViews {
      * @return {{polygons:Object[]}|null} Detached boundaries, or null for a source outside map staging.
      */
     readStagedBoundary(reference) {
-        for (const entry of this.drawings.values()) {
-            if (entry.reference?.id === reference.id && entry.reference.sha256 === reference.sha256)
-                return {polygons: JSON.parse(entry.signature)};
+        const boundary = this.stagedBoundaries.get(reference.id);
+        return boundary && boundary.sha256 === reference.sha256 ? {polygons: JSON.parse(boundary.signature)} : null;
+    }
+
+    /** Release device geometry when it has left both the preview cache and every applied filter.
+     * @param {Object[]} targets Current map targets with their applied and requested filters.
+     * @return {void}
+     */
+    releaseUnusedBoundaries(targets) {
+        if (!this.stagedBoundaries.size) return;
+        const used = new Set(Array.from(this.drawings.values(), entry => entry.reference?.id));
+        const filters = targets.map(target => target.appliedFilter ?? target.filter);
+        while (filters.length) {
+            const filter = filters.pop();
+            if (!filter?.enabled) continue;
+            for (const {source} of filter.rules) {
+                if (source?.polygonArea?.id) used.add(source.polygonArea.id);
+                if (source?.filter) filters.push(source.filter);
+            }
         }
-        return null;
+        for (const id of this.stagedBoundaries.keys()) if (!used.has(id)) this.stagedBoundaries.delete(id);
     }
 
     /** Match committed features in source order, including other contributors in the same layer.
@@ -171,6 +191,7 @@ export class SpatialFilterViews {
      * @return {void}
      */
     follow(targets) {
+        this.releaseUnusedBoundaries(targets);
         const active = targets.filter(target => target.filter.enabled && target.filter.rules.some(rule => rule.operator === "intersects"));
         const keys = new Set(active.map(target => target.key));
         for (const key of this.followed.keys()) if (!keys.has(key)) this.followed.delete(key);

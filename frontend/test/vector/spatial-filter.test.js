@@ -114,7 +114,8 @@ test("an active device-only boundary renews even when the map has not changed", 
         upload: async () => ({polygonArea: {id: String(++uploads)}}), discard: async () => {},
         refresh: () => views.follow(targets)});
     views.follow(targets);
-    const original = (await work[0]).rules[0].source.polygonArea;
+    targets[0].filter = await work[0];
+    const original = targets[0].filter.rules[0].source.polygonArea;
     assert.equal(original.id, "1");
     const captured = views.readStagedBoundary(original);
     assert.deepEqual(captured, {polygons: [{id: "local-polygon"}]});
@@ -122,7 +123,13 @@ test("an active device-only boundary renews even when the map has not changed", 
     layer.polygons[0].id = "edited";
     t.mock.timers.tick(23 * 60 * 60 * 1000);
     assert.equal(work.length, 2);
-    assert.equal((await work[1]).rules[0].source.polygonArea.id, "2");
+    const renewed = await work[1];
+    assert.equal(renewed.rules[0].source.polygonArea.id, "2");
+    views.follow(targets);
+    assert.deepEqual(views.readStagedBoundary(original), captured, "the map still displays the preceding comparison");
+    targets[0].filter = renewed;
+    views.follow(targets);
+    assert.equal(views.readStagedBoundary(original), null, "retire a snapshot after its last applied filter changes");
     assert.deepEqual(captured, {polygons: [{id: "local-polygon"}]});
     targets.length = 0;
     t.mock.timers.tick(23 * 60 * 60 * 1000);

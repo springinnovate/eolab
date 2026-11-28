@@ -1853,8 +1853,8 @@ async function initializeCatalog(
             const key = record.entry.key;
             const drawing = annotations?.filterTarget(key);
             if (!drawing && record.adapter !== vectorMapLayerAdapter) return [];
-            const filter = record.requestedSpatialFilter ?? drawing?.filter ?? record.adapter.exportFilterState(record);
-            return [{key, filter, update: async (requested, current) => {
+            const appliedFilter = drawing?.filter ?? record.adapter.exportFilterState(record);
+            return [{key, appliedFilter, filter: record.requestedSpatialFilter ?? appliedFilter, update: async (requested, current) => {
                 try {
                     if (drawing) {
                         delete record.spatialFilterError;
