@@ -102,7 +102,7 @@ def _stage_work(
         Relative work in consistent units for comparisons of this same stage.
     """
     predictors, responses = work["predictors"], work["responses"]
-    if phase == "opening_habitat_inputs":
+    if phase in ("opening_habitat_inputs", "assembling_habitat_bands"):
         return occupied * (predictors + responses)
     if phase == "preparing_rasters":
         return cells * (predictors + responses + work["masks"])

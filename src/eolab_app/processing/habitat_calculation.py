@@ -347,15 +347,19 @@ def calculate_habitat(
                     key in stack.responseDatasets for key in band.source_dataset_keys
                 )
             )
+            selected_bands = predictor_names + response_names
             progress.report("opening_habitat_inputs", 0, len(tiles.tiles), "tiles")
             views = resources.enter_context(
                 prepare_habitat_band_views(
                     tiles,
                     directory,
-                    predictor_names + response_names,
+                    selected_bands,
                     grid=grid,
                     on_tile=lambda count: progress.report(
                         "opening_habitat_inputs", count, len(tiles.tiles), "tiles"
+                    ),
+                    on_band=lambda count: progress.report(
+                        "assembling_habitat_bands", count, len(selected_bands), "bands"
                     ),
                 )
             )

@@ -363,6 +363,7 @@ def prepare_habitat_band_views(
     *,
     grid: RasterGrid | None = None,
     on_tile: Callable[[int], None] | None = None,
+    on_band: Callable[[int], None] | None = None,
 ) -> Iterator[dict[str, Path]]:
     """Expose unmasked, selected cache bands on the exact grid of each calculation.
 
@@ -379,6 +380,8 @@ def prepare_habitat_band_views(
             expose the native mosaic extent.
         on_tile: Optional count of geographic input tiles opened for this job,
             including tiles that supplied an existing band file.
+        on_band: Optional count of completed band mosaics. Zero starts assembly
+            after tile reads finish. Each increment follows a closed final view.
 
     Yields:
         VRT paths keyed by selected name. Geographic gaps and invalid pixels
@@ -400,6 +403,8 @@ def prepare_habitat_band_views(
             )
             if on_tile is not None:
                 on_tile(len(sources))
+        if on_band is not None:
+            on_band(0)
         paths = {}
         for name, index in zip(band_names, indexes, strict=True):
             groups: dict[int, list[Path]] = {}
@@ -419,6 +424,8 @@ def prepare_habitat_band_views(
                     parts.append(part)
                 write_band_mosaic(view, parts, 1, grid)
             paths[name] = view
+            if on_band is not None:
+                on_band(len(paths))
         yield paths
 
 

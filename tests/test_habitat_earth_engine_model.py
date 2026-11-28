@@ -49,6 +49,7 @@ from eolab_app.processing.model_runs import (
     export_model_job_yaml,
 )
 from eolab_app.processing.service import serialize_processing_job
+from eolab_app.processing.stage_progress import merge_stage_progress
 from eolab_app.processing.worker import ProcessingWorker
 from catalog_selection_support import write_selection
 from test_habitat_earth_engine import _use_offline_earth_engine
@@ -297,6 +298,69 @@ def test_prepared_reruns_read_new_coverage_and_only_write_missing_selected_chann
                     )
         assert seen == list(range(1, len(inputs.tiles) + 1))
         assert len(writes) - before == expected_writes
+
+
+def test_slow_prepared_mosaics_report_finished_bands_until_the_last_file_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the durable opening and assembly counts honest while a band is slow.
+
+    Args:
+        tmp_path: Attempt directory for one published tile and private GDAL views.
+        monkeypatch: Advance a controlled clock inside a real mosaic write.
+    """
+    from eolab_app.processing import artifacts, habitat_earth_engine, stage_progress
+
+    config = _fixture_configuration(2018)
+    bands = dict(zip(config.band_names(), config.bands, strict=True))
+    names = tuple(bands)[:5]
+    tile = tmp_path / "tile.tif"
+    tile.write_bytes(_tile_response(0, 0))
+    elapsed = 0.0
+    epoch = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    wall = Mock()
+    wall.now.side_effect = lambda _: epoch + timedelta(seconds=elapsed)
+    monkeypatch.setattr(artifacts, "datetime", wall)
+    monkeypatch.setattr(stage_progress, "datetime", wall)
+    monkeypatch.setattr(artifacts, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    progress = artifacts.NativeStageProgress(tmp_path)
+    progress.report("opening_habitat_inputs", 0, 1, "tiles")
+    filename = tmp_path / "stage-progress.json"
+    original = habitat_earth_engine.write_band_mosaic
+    snapshots = []
+
+    def build(*args: Any, **kwargs: Any) -> None:
+        """Observe the last persisted count before each GDAL write finishes.
+
+        Args:
+            *args: Positional arguments of the ordinary GDAL mosaic writer.
+            **kwargs: Its optional output grid.
+        """
+        nonlocal elapsed
+        snapshots.append(json.loads(filename.read_text()))
+        elapsed += 2 if len(snapshots) == len(names) else 0.2
+        original(*args, **kwargs)
+
+    monkeypatch.setattr(habitat_earth_engine, "write_band_mosaic", build)
+    with prepare_habitat_band_views(
+        HabitatTiles((tile,), bands, 1),
+        tmp_path,
+        names,
+        on_tile=lambda n: progress.report("opening_habitat_inputs", n, 1, "tiles"),
+        on_band=lambda n: progress.report(
+            "assembling_habitat_bands", n, len(names), "bands"
+        ),
+    ):
+        closed = json.loads(filename.read_text())
+    # A fresh read of the file during the last write still shows unfinished work.
+    assert [s["completed"] for s in snapshots] == [0, 0, 0, 3, 3]
+    assert all(s["phase"] == "assembling_habitat_bands" for s in snapshots)
+    assert (closed["completed"], closed["total"], closed["unit"]) == (5, 5, "bands")
+    progress.report("preparing_habitat_references")
+    opening, assembly, references = json.loads(filename.read_text())["stages"]
+    assert opening["endedAt"] == assembly["startedAt"]
+    assert assembly["lastProgressAt"] == assembly["endedAt"] == references["startedAt"]
+    assert datetime.fromisoformat(assembly["endedAt"]) - epoch == timedelta(seconds=2.8)
 
 
 def _fixture_native_target(
@@ -593,7 +657,23 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     authorizer.authorize.assert_not_awaited()
     if coverage in {"empty", "wrong_year", "no_references"}:
         return
-    response = ModelJobResponse.model_validate(serialize_processing_job(ready))
+    persisted: dict[str, Any] = {}
+    for call in store.heartbeat.call_args_list:
+        if call.args[1] == ready["attempt_id"] and "stages" in call.args[2]:
+            persisted = merge_stage_progress(persisted, call.args[2])
+    response = ModelJobResponse.model_validate(
+        serialize_processing_job({**ready, "progress": persisted})
+    )
+    stages = response.progress.stages
+    assembly_index = next(
+        i for i, stage in enumerate(stages) if stage.phase == "assembling_habitat_bands"
+    )
+    opening, assembly, references = stages[assembly_index - 1 : assembly_index + 2]
+    assert opening.phase == "opening_habitat_inputs" and opening.unit == "tiles"
+    assert assembly.description == "Combining input tiles for each selected band"
+    assert assembly.completed == assembly.total and assembly.unit == "bands"
+    assert assembly.endedAt == references.startedAt
+    assert references.phase == "preparing_habitat_references"
     assert response.completionEstimate is None
     assert response.result.name == "reference_similarity"
     assert response.result.preparedInputCoverage.model_dump() == {

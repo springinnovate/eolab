@@ -552,6 +552,10 @@ OPERATIONS = MappingProxyType(
                         "Reading the analysis area and building the model grid",
                     ),
                     ("opening_habitat_inputs", "Opening the selected input rasters"),
+                    (
+                        "assembling_habitat_bands",
+                        "Combining input tiles for each selected band",
+                    ),
                     ("preparing_rasters", "Preparing model rasters"),
                     ("preparing_habitat_references", "Preparing reference sites"),
                     (
