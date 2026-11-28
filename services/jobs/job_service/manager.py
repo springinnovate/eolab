@@ -98,7 +98,8 @@ class JobManager:
         """
         self.settings = settings
         self.scheduler = scheduler
-        self.queue_changes = asyncio.Lock()
+        self.claim_lock = asyncio.Lock()
+        self.pending_admissions: dict[tuple[str, str], tuple[str, asyncio.Event]] = {}
         self.withdrawals: set[UUID] = set()
         self.activation: asyncio.Task[None] | None = None
         self.records: dict[UUID, JobRecord] = {}
@@ -130,9 +131,13 @@ class JobManager:
     async def close(self) -> None:
         """Stop admission, cancel all pending work and reap the executing child."""
         self.accepting = False
-        async with self.queue_changes:
+        async with self.claim_lock:
             for record in self.records.values():
                 self._cancel(record)
+        # Keep the private client open until every in-flight admission has settled.
+        await asyncio.gather(
+            *(done.wait() for _, done in self.pending_admissions.values())
+        )
         self.wake.set()
         if self.dispatcher is not None:
             await self.dispatcher
@@ -160,26 +165,10 @@ class JobManager:
         return record
 
     async def submit(self, owner: str, key: str, request: SubmitJob) -> JobSnapshot:
-        """Serialize admission with claims and retries before acknowledging a caller's job.
-
-        Args:
-            owner: Authenticated service principal.
-            key: Caller-scoped idempotency key.
-            request: Validated submission.
-
-        Returns:
-            The admitted job's public snapshot.
-
-        Raises:
-            JobError: If validation, idempotency, local capacity or shared admission fails.
-        """
-        async with self.queue_changes:
-            return await self._submit(owner, key, request)
-
-    async def _submit(self, owner: str, key: str, request: SubmitJob) -> JobSnapshot:
         """Queue an operation or return the job from an identical submission retry.
 
-        Preserve declared input aliases when serializing the worker's request.
+        A diagnostic reserves its key and capacity while its private ticket is being
+        registered. Only an identical retry waits for that admission.
 
         Args:
             owner: Authenticated principal, never a submitted owner field.
@@ -192,13 +181,21 @@ class JobManager:
         Raises:
             JobError: For invalid operations, conflicting retries or full capacity.
         """
-        self._expire_queued_jobs_and_remove_old_records()
         fingerprint = hashlib.sha256(
             json.dumps(
                 request.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
             ).encode()
         ).hexdigest()
-        previous = self.keys.get((owner, key))
+        request_key = (owner, key)
+        while pending := self.pending_admissions.get(request_key):
+            pending_fingerprint, done = pending
+            if pending_fingerprint != fingerprint:
+                raise JobError(
+                    "conflict", "Idempotency key already used for different inputs"
+                )
+            await done.wait()
+        self._expire_queued_jobs_and_remove_old_records()
+        previous = self.keys.get(request_key)
         if previous is not None:
             record = self.records[previous]
             if record.fingerprint != fingerprint:
@@ -227,11 +224,11 @@ class JobManager:
         )
         if (
             not self.accepting
-            or queued >= self.settings.queue_capacity
-            or len(self.records) >= self.settings.record_capacity
+            or queued + len(self.pending_admissions) >= self.settings.queue_capacity
+            or len(self.records) + len(self.pending_admissions)
+            >= self.settings.record_capacity
         ):
             raise JobError("capacity", "Job capacity is busy; retry later")
-        self.sequence += 1
         job_id = uuid4()
         snapshot = JobSnapshot(
             jobId=job_id,
@@ -246,12 +243,21 @@ class JobManager:
                 raise JobError(
                     "capacity", "The shared job scheduler is unavailable; retry later"
                 )
+            done = asyncio.Event()
+            self.pending_admissions[request_key] = (fingerprint, done)
             try:
                 await self.scheduler.admit(job_id, snapshot.submittedAt, queue)
+                if not self.accepting:
+                    await self.scheduler.withdraw({job_id})
+                    raise JobError("capacity", "Job service is stopping; retry later")
             except httpx2.HTTPError:
                 raise JobError(
                     "capacity", "The shared job scheduler is unavailable; retry later"
                 ) from None
+            finally:
+                del self.pending_admissions[request_key]
+                done.set()
+        self.sequence += 1
         self.records[job_id] = JobRecord(
             owner,
             key,
@@ -268,7 +274,7 @@ class JobManager:
             queue_deadline,
             execution,
         )
-        self.keys[(owner, key)] = job_id
+        self.keys[request_key] = job_id
         self.wake.set()
         return snapshot.model_copy(deep=True)
 
@@ -340,7 +346,7 @@ class JobManager:
         Raises:
             JobError: If the job is unavailable, already claimed, or its claim cannot be confirmed.
         """
-        async with self.queue_changes:
+        async with self.claim_lock:
             record = self._get_owned_job(owner, job_id)
             if (
                 record.snapshot.operation == SHARED_OPERATION
@@ -672,7 +678,7 @@ class JobManager:
                 await self.active
                 self.active = None
             if self.active is None:
-                async with self.queue_changes:
+                async with self.claim_lock:
                     if self.accepting:
                         try:
                             await self._start_next()

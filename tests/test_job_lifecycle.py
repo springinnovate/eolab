@@ -666,3 +666,104 @@ def test_local_work_after_diagnostic_exit(
             assert (await jobs.result(next_job.jobId)).value == {"value": "echo"}
 
     asyncio.run(exercise())
+
+
+def test_vector_runs_during_diagnostic_admission(
+    scheduled_jobs_app: ScheduledJobsApp,
+    scheduler_api: FastAPI,
+) -> None:
+    """Reserve the pending key and capacity while an unrelated vector can complete.
+
+    Args:
+        scheduled_jobs_app: Factory for the public Jobs supervisor.
+        scheduler_api: Private scheduler whose admission response can be withheld.
+    """
+    private = httpx2.ASGITransport(app=scheduler_api)
+    registering, resume = asyncio.Event(), asyncio.Event()
+    tickets: list[str] = []
+    reject_next = asyncio.Event()
+
+    async def delay_admission(request: httpx2.Request) -> httpx2.Response:
+        """Withhold a successful admission reply while leaving other scheduler calls available.
+
+        Args:
+            request: Private scheduler call.
+
+        Returns:
+            The original response after the test releases the admission.
+        """
+        response = await private.handle_async_request(request)
+        if (
+            request.method == "PUT"
+            and "/tickets/" in request.url.path
+            and "/attempts/" not in request.url.path
+        ):
+            tickets.append(request.url.path)
+            if reject_next.is_set():
+                reject_next.clear()
+                return httpx2.Response(503, request=request)
+            registering.set()
+            await resume.wait()
+        return response
+
+    async def exercise() -> None:
+        """Complete the vector before unblocking the first caller and its identical retry."""
+        settings = Settings(callers=CALLERS, queue_capacity=2, record_capacity=3)
+        service = scheduled_jobs_app(
+            settings, transport=httpx2.MockTransport(delay_admission)
+        )
+        async with (
+            service.router.lifespan_context(service),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=service), base_url="http://jobs:8080"
+            ) as http,
+            asyncio.timeout(20),
+        ):
+            jobs = JobsClient(http, "a" * 48)
+            retained = await jobs.submit(VECTOR_REQUEST, idempotency_key="retained")
+            await wait_for_status(jobs, retained.jobId, "succeeded")
+            payload = {"operation": "diagnostic.v1", "inputs": {"value": "original"}}
+            first = asyncio.create_task(jobs.submit(payload, idempotency_key="held"))
+            await registering.wait()
+            retry = asyncio.create_task(jobs.submit(payload, idempotency_key="held"))
+            vector = asyncio.create_task(
+                jobs.submit(VECTOR_REQUEST, idempotency_key="vector")
+            )
+            try:
+                done, _ = await asyncio.wait({vector}, timeout=2)
+                assert (
+                    vector in done
+                ), "Unrelated vector submission waited for private scheduler I/O"
+                accepted = vector.result()
+                await wait_for_status(jobs, accepted.jobId, "succeeded")
+                listed = (await http.get(BASE, headers=ALICE)).json()["jobs"]
+                assert [row["jobId"] for row in listed] == [
+                    str(retained.jobId),
+                    str(accepted.jobId),
+                ]
+                assert not first.done() and not retry.done()
+                for key, status in (("held", 409), ("overflow", 503)):
+                    response = await http.post(
+                        BASE,
+                        headers={**ALICE, "Idempotency-Key": key},
+                        json=VECTOR_REQUEST,
+                    )
+                    assert response.status_code == status
+            finally:
+                resume.set()
+                await asyncio.gather(first, retry, vector)
+            assert len(tickets) == 1 and first.result().jobId == retry.result().jobId
+            await wait_for_status(jobs, first.result().jobId, "succeeded")
+            assert (await jobs.result(first.result().jobId)).value == {
+                "value": "original"
+            }
+            await jobs.delete(retained.jobId)
+            reject_next.set()
+            headers = {**ALICE, "Idempotency-Key": "retry-after-error"}
+            assert (
+                await http.post(BASE, headers=headers, json=payload)
+            ).status_code == 503
+            recovered = await jobs.submit(payload, idempotency_key="retry-after-error")
+            await wait_for_status(jobs, recovered.jobId, "succeeded")
+
+    asyncio.run(exercise())
