@@ -265,6 +265,16 @@ test("saved input descriptions use recipe labels instead of operation-specific w
     assert.equal(handler.describe({selection: first, fields: {}}, {type: "vector"},
         {describeFilter: () => "All features", vectorInputNames}), "Stream buffers · All features");
     assert.match(describeModelArea({kind: "catalogSelection", selection: second}, vectorInputNames), /^Trial orchard ·/);
+    const crosses = source => ({...allFeatures, enabled: true, rules: [{operator: "intersects", layerId: "view", source}]});
+    for (const boundary of [first, {kind: "drawing", polygonArea: first.reference}]) {
+        const area = {kind: "catalogSelection", selection: {...second, filter: crosses(boundary)}};
+        assert.equal(describeModelArea(area, vectorInputNames), "Trial orchard · Intersects Stream buffers");
+    }
+    const defaultFilter = {rules: [{field: "note", operator: "present"}, ...crosses(first).rules]};
+    assert.equal(describeModelArea({kind: "catalogSelection", selection: {...second, filter: defaultFilter}}, vectorInputNames),
+        "Trial orchard · note is not missing AND Intersects Stream buffers");
+    const unnamed = {kind: "catalogSelection", selection: {...second, filter: crosses({kind: "drawing", polygonArea: null})}};
+    assert.equal(describeModelArea(unnamed, vectorInputNames), "Trial orchard · Intersects polygon layer");
     const group = {kind: "polygonGroup", name: "Survey", members: [first, second].map(selection => ({selection, label: "features"}))};
     assert.match(describeModelArea(group, vectorInputNames), /Stream buffers, Trial orchard/);
 });

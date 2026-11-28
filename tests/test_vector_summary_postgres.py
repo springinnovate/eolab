@@ -384,7 +384,7 @@ def test_duplicate_preserves_drawing_intersection(
 
     service.read_filter_drawing = read_filter
     target, documents = drawing_input(geometry)
-    saved_doc = json.dumps({"polygons": [geometry] * len(selected.featureIds)}).encode()
+    saved_doc = json.dumps({"name": "Creek boundary", "polygons": [geometry] * len(selected.featureIds)}).encode()
     if origin == "device":
         area = client.post(
             "/api/processing/polygon-areas",
@@ -422,7 +422,10 @@ def test_duplicate_preserves_drawing_intersection(
         documents[area["id"]] = saved_doc
     job = submit(client, request, documents)
     url = "/api/processing/jobs/" + job["jobId"]
-    saved = client.get(url + "/invocation").json()["inputs"]
+    saved_run = client.get(url + "/invocation").json()
+    if origin == "attachment":
+        assert saved_run["vectorInputNames"][area["id"]] == "Creek boundary"
+    saved = saved_run["inputs"]
     saved_operand = saved["area"]["selection"]["filter"]["rules"][0]["source"]
     captured = saved_operand["reference" if origin == "retained_vector" else "polygonArea"]
     assert set(captured) == {"id", "sha256"}

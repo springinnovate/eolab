@@ -877,10 +877,10 @@ class PostgresJobStore:
                 cursor.execute(
                     "SELECT i.id, i.payload->>'name' AS name FROM processing.job_inputs r "
                     "JOIN processing.inputs i ON i.id=r.input_id "
-                    "WHERE r.job_id=%s AND i.media_type='application/geo+json'",
+                    "WHERE r.job_id=%s",
                     (row["job_id"],),
                 )
-                row["vector_input_names"] = {record["id"]: record["name"] for record in cursor}
+                row["vector_input_names"] = {record["id"]: record["name"] for record in cursor if record["name"] is not None}
         if not row:
             raise ProcessingError(
                 "job_not_found", "This processing job is unavailable.", 404

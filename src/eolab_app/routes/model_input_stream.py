@@ -6,10 +6,10 @@ from hashlib import sha256
 from pathlib import Path
 
 from fastapi import HTTPException
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from eolab_app.drawings.models import DrawingFeatureCollection
-from eolab_app.polygon_areas import CapturedPolygonBoundary
+from eolab_app.drawings.models import DrawingFeatureCollection, DrawingName
+from eolab_app.polygon_areas import SummaryPolygon
 from eolab_app.processing.model_run_contracts import ModelRunRequest
 from eolab_app.processing.models import (
     MAX_STAGED_INPUT_BYTES,
@@ -17,6 +17,19 @@ from eolab_app.processing.models import (
     JobInputReference,
     OpaqueId,
 )
+
+
+class CapturedPolygonBoundary(BaseModel):
+    """A model intersection's selected polygons and optional original layer name.
+
+    Attributes:
+        polygons: Selected geometries in source order, including an empty selection.
+        name: Drawing name for run history when the submitting source supplies one.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    polygons: tuple[SummaryPolygon, ...]
+    name: DrawingName | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 async def input_lines(chunks: AsyncIterator[bytes]) -> AsyncGenerator[bytes, None]:

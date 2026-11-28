@@ -33,7 +33,7 @@ export function describeModelArea(area, names) {
             [key, Number.isFinite(value) ? value.toFixed(4) : "—"]));
         return `Box · W ${b.west}°, S ${b.south}°, E ${b.east}°, N ${b.north}°`;
     }
-    if (area.kind === "catalogSelection") return `${savedVectorLayerName(area.selection, names)} · ${describeModelFilter(area.selection.filter)}`;
+    if (area.kind === "catalogSelection") return `${savedVectorLayerName(area.selection, names)} · ${describeModelFilter(area.selection.filter, names)}`;
     if (area.kind === "polygonGroup") {
         const count = area.members.length;
         const layers = names ? area.members.map(({selection, label}) => savedVectorLayerName(selection, names, label)).join(", ") : "";

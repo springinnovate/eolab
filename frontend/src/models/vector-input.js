@@ -205,13 +205,13 @@ function restoreVectorInput(state, value, definition) {
  * @return {string} Original layer name for run details.
  */
 export function savedVectorLayerName(selection, names, label = selection.layerName) {
-    return names?.[selection.reference?.id] ?? label;
+    return names?.[(selection.reference ?? selection.polygonArea)?.id] ?? label;
 }
 
 /** Describe a saved vector input using configured field labels and its captured filter.
  * @param {VectorInputValue} value Validated saved invocation input.
  * @param {VectorInputDefinition} definition Installed field labels.
- * @param {{describeFilter:(filter:Object)=>string,vectorInputNames?:Object<string,string>}} formatters Predicate formatter and saved layer names.
+ * @param {{describeFilter:(filter:Object,names?:Object<string,string>)=>string,vectorInputNames?:Object<string,string>}} formatters Predicate formatter and saved layer names.
  * @return {string} Readable fields and numbered rows followed by the feature selection.
  */
 function describeVectorInput(value, definition, formatters) {
@@ -222,7 +222,7 @@ function describeVectorInput(value, definition, formatters) {
             ...Object.entries(definition.rows.parameters).map(([name, parameter]) =>
                 `${parameter.label}: ${parameter.choices.find(choice => choice.value === row.parameters[name]).label}`),
         ].join(", ")}`) : []),
-        formatters.describeFilter(value.selection.filter)].join(" · ");
+        formatters.describeFilter(value.selection.filter, formatters.vectorInputNames)].join(" · ");
 }
 
 /** Stable controls for one editable row; index follows its current position.

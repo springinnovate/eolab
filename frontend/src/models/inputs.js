@@ -1,11 +1,11 @@
 /** Build model drafts from available source identities and explicit analysis areas. */
-import { eligibleVectorSources } from "./vector-input.js";
+import { eligibleVectorSources, savedVectorLayerName } from "./vector-input.js";
 import { getModelSetupIntegration } from "./model-setup.js";
 import { normalizeCalculationArea } from "../processing/calculation-area.js";
 import { createTemporalDraft, captureTemporalInput, captureTemporalReduction } from "./temporal-inputs.js";
 import { getModelInputHandler } from "./input-handlers.js";
 import { captureModelRaster, modelSourceKey } from "./raster-input.js";
-import { captureMapViewportArea as modelViewportArea } from "../selected-area.js";
+import { captureMapViewportArea as modelViewportArea, describeVectorFilterRules } from "../selected-area.js";
 export { captureModelRaster, modelSourceKey, modelViewportArea };
 
 /** A recipe setting whose string value is selected from named options.
@@ -80,14 +80,13 @@ export function getModelRasterSources(draft) {
 }
 
 /** Explain the saved polygon selection without exposing server paths.
- * @param {Object} filter Typed catalog filter.
- * @return {string} Readable predicate, including its all/any rule.
+ * @param {Object} filter Applied vector predicate.
+ * @param {Object<string,string>} [names] Layer names saved with the run.
+ * @return {string} Readable attribute and spatial conditions in their original order.
  */
-export function describeModelFilter(filter) {
-    if (!filter?.enabled || !filter.rules.length) return "All features (no filter)";
-    const operators = {eq: "equals", ne: "does not equal", gt: ">", ge: "≥", lt: "<", le: "≤", contains: "contains", missing: "is missing", present: "is present"};
-    return filter.rules.map(rule => `${rule.field} ${operators[rule.operator] ?? rule.operator}${["missing", "present"].includes(rule.operator) ? "" : ` ${JSON.stringify(rule.value)}`}`)
-        .join(filter.match === "any" ? " OR " : " AND ");
+export function describeModelFilter(filter, names) {
+    if (filter?.enabled === false || !filter?.rules?.length) return "All features (no filter)";
+    return describeVectorFilterRules(filter, (_id, source) => source && savedVectorLayerName(source, names));
 }
 
 /** Translate a browser calculation area to the model submission schema.

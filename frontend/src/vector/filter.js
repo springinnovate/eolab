@@ -1,11 +1,9 @@
 /** Portable vector rule validation and readable applied-filter summaries. */
 
+import { describeVectorFilterRules, VECTOR_FILTER_OPERATOR_LABELS } from "../selected-area.js";
+
 export const MAX_VECTOR_FILTER_RULES = 12;
 export const EMPTY_VECTOR_FILTER = Object.freeze({ enabled: true, match: "all", rules: Object.freeze([]) });
-const OPERATORS = Object.freeze({
-    eq: "equals", ne: "does not equal", gt: ">", ge: "≥", lt: "<", le: "≤",
-    contains: "contains", missing: "is missing", present: "is not missing",
-});
 
 /**
  * Describe supported comparisons for one authoritative Catalog field.
@@ -29,7 +27,7 @@ export function vectorFilterOperators(type) {
     const kind = vectorFilterFieldKind(type);
     const values = kind === "number" || kind === "date" ? ["eq", "ne", "gt", "ge", "lt", "le"] :
         kind === "string" ? ["eq", "ne", "contains"] : kind === "boolean" ? ["eq", "ne"] : [];
-    return [...values, "missing", "present"].map((value) => ({ value, label: OPERATORS[value] }));
+    return [...values, "missing", "present"].map((value) => ({ value, label: VECTOR_FILTER_OPERATOR_LABELS[value] }));
 }
 
 /**
@@ -78,14 +76,12 @@ export function normalizeVectorFilter(candidate, fields) {
 /**
  * Describe the currently applied rules without interpreting user expressions.
  * @param {Object} filter Validated state.
- * @param {(id:string)=>string|undefined} [layerName] Look up the chosen polygon view's name.
+ * @param {(id:string,source?:Object)=>string|undefined} [layerName] Look up the chosen view or saved source name.
  * @return {string} Readable rule summary.
  */
 export function vectorFilterSummary(filter, layerName = () => undefined) {
     if (!filter.rules.length) return "No conditions. All features are included.";
-    const rules = filter.rules.map(rule => rule.operator === "intersects" ? `Intersects ${layerName(rule.layerId) ?? "polygon layer"}` :
-        `${rule.field} ${OPERATORS[rule.operator]}${rule.value === null ? "" : ` ${JSON.stringify(rule.value)}`}`);
-    return `${filter.enabled ? "" : "Disabled: "}${rules.join(filter.match === "all" ? " AND " : " OR ")}`;
+    return `${filter.enabled ? "" : "Disabled: "}${describeVectorFilterRules(filter, layerName)}`;
 }
 
 /**

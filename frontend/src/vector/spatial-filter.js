@@ -64,7 +64,7 @@ export class SpatialFilterViews {
             this.drawings.set(key, entry);
             try {
                 entry.reference = (await entry.pending).polygonArea;
-                this.stagedBoundaries.set(entry.reference.id, {sha256: entry.reference.sha256, signature});
+                this.stagedBoundaries.set(entry.reference.id, {sha256: entry.reference.sha256, signature, name: layer.label});
             }
             catch (error) { if (this.drawings.get(key) === entry) this.drawings.delete(key); throw error; }
             if (this.drawings.get(key) === entry) {
@@ -83,11 +83,11 @@ export class SpatialFilterViews {
 
     /** Copy the exact device polygons behind a map preview for a model submission.
      * @param {{id:string,sha256:string}} reference Opaque input from an applied spatial filter.
-     * @return {{polygons:Object[]}|null} Detached boundaries, or null for a source outside map staging.
+     * @return {{name:string,polygons:Object[]}|null} Detached layer name and boundaries, or null for a source outside map staging.
      */
     readStagedBoundary(reference) {
         const boundary = this.stagedBoundaries.get(reference.id);
-        return boundary && boundary.sha256 === reference.sha256 ? {polygons: JSON.parse(boundary.signature)} : null;
+        return boundary && boundary.sha256 === reference.sha256 ? {name: boundary.name, polygons: JSON.parse(boundary.signature)} : null;
     }
 
     /** Release device geometry when it has left both the preview cache and every applied filter.

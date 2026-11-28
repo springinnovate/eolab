@@ -105,7 +105,7 @@ test("redrawing an applied drawing filter reuses the comparison until a layer ch
 
 test("an active device-only boundary renews even when the map has not changed", async t => {
     t.mock.timers.enable({apis: ["Date", "setTimeout"], now: new Date("2026-01-01")});
-    const layer = {id: copyId, key: "local", polygons: [{id: "local-polygon"}], filter: all};
+    const layer = {id: copyId, key: "local", label: "Creek boundary", polygons: [{id: "local-polygon"}], filter: all};
     const requested = {...all, rules: [condition(copyId)]};
     const work = [];
     let uploads = 0;
@@ -118,7 +118,7 @@ test("an active device-only boundary renews even when the map has not changed", 
     const original = targets[0].filter.rules[0].source.polygonArea;
     assert.equal(original.id, "1");
     const captured = views.readStagedBoundary(original);
-    assert.deepEqual(captured, {polygons: [{id: "local-polygon"}]});
+    assert.deepEqual(captured, {name: "Creek boundary", polygons: [{id: "local-polygon"}]});
     assert.equal(views.readStagedBoundary({...original, sha256: "different"}), null);
     layer.polygons[0].id = "edited";
     t.mock.timers.tick(23 * 60 * 60 * 1000);
@@ -130,7 +130,7 @@ test("an active device-only boundary renews even when the map has not changed", 
     targets[0].filter = renewed;
     views.follow(targets);
     assert.equal(views.readStagedBoundary(original), null, "retire a snapshot after its last applied filter changes");
-    assert.deepEqual(captured, {polygons: [{id: "local-polygon"}]});
+    assert.deepEqual(captured, {name: "Creek boundary", polygons: [{id: "local-polygon"}]});
     targets.length = 0;
     t.mock.timers.tick(23 * 60 * 60 * 1000);
     assert.equal(uploads, 2);
