@@ -13,6 +13,7 @@ from numpy.typing import NDArray
 from rasterio.crs import CRS
 from rasterio.enums import Resampling
 from rasterio.transform import array_bounds, from_bounds, from_origin
+from rasterio.windows import Window
 from rasterio.warp import transform_bounds
 
 from eolab_app.processing import habitat_raster_cache
@@ -229,6 +230,94 @@ def test_resampled_band_keeps_full_gdal_kernel_after_area_moves(
             assert len(list(scopes["predictor_0"].rglob("grid.tif"))) == (
                 2 if index == 2 else 1
             )
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "stored_cells"),
+    [
+        (20, 28, 560),
+        (1, 513, 513),
+        (511, 17, 511 * 17),
+        (512, 511, 512 * 511),
+        (513, 15, 1024 * 16),
+        (513, 16, 1024 * 16),
+        (513, 17, 1024 * 32),
+        (513, 513, 1024 * 1024),
+    ],
+)
+def test_manual_cached_layout_keeps_bounded_warp_windows_and_values(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    width: int,
+    height: int,
+    stored_cells: int,
+) -> None:
+    """Bound physical padding while preserving the reference warp on a warm rerun.
+
+    Args:
+        tmp_path: Original, published cache entries and private attempt directories.
+        width: Requested number of columns.
+        height: Requested number of rows.
+        stored_cells: Float64 cells needed by full strips or edge tiles at this size.
+        monkeypatch: Observe actual GDAL reads during cold and warm attempts.
+    """
+    original = _source(tmp_path / "source.tif")
+    grid = RasterGrid(
+        CRS.from_epsg(6933), from_origin(0, 64000, 500, 500), width, height
+    )
+    inputs = {"band": (original.source_path, Resampling.cubic)}
+    scopes = {"band": tmp_path / "cache"}
+    windows: list[Window] = []
+    read_tile = habitat_raster_cache.read_warped_tile
+
+    def read(
+        raster: rasterio.io.DatasetReader, window: Window, mask: None
+    ) -> NDArray[np.float64]:
+        """Record one actual GDAL read and return the original computed values.
+
+        Args:
+            raster: The opened warp for this model band.
+            window: Destination pixel rectangle requested by the writer.
+            mask: No calculation mask is stored in a shared input.
+
+        Returns:
+            The ordinary unmasked warped values.
+        """
+        windows.append(window)
+        return read_tile(raster, window, mask)
+
+    monkeypatch.setattr(habitat_raster_cache, "read_warped_tile", read)
+    with (
+        prepare_raster_stack(
+            inputs, grid, (), tmp_path, RasterAggregateLimits(), all_touched=False
+        ) as reference,
+        rasterio.open(reference["band"]) as expected,
+    ):
+        for run in range(2):
+            windows.clear()
+            with prepare_manual_habitat_bands(
+                inputs, scopes, grid, (0, 0), tmp_path
+            ) as views:
+                with rasterio.open(views["band"]) as actual:
+                    assert (
+                        actual.transform == expected.transform
+                        and actual.crs == expected.crs
+                    )
+                    assert windows == (
+                        [win for _, win in expected.block_windows(1)]
+                        if run == 0
+                        else []
+                    )
+                    np.testing.assert_array_equal(actual.read(), expected.read())
+                    np.testing.assert_array_equal(
+                        actual.read_masks(), expected.read_masks()
+                    )
+            (cached,) = scopes["band"].rglob("grid.tif")
+            assert cached.stat().st_size <= 8 * stored_cells + 4096
+            if run == 0:
+                inode = cached.stat().st_ino
+            else:
+                assert cached.stat().st_ino == inode
 
 
 def test_private_expiry_preserves_active_links_and_reclaims_cached_values(
