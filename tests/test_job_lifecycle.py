@@ -5,13 +5,23 @@ import hashlib
 import json
 import time
 from collections.abc import Iterator
+from datetime import datetime, timezone
+from unittest.mock import Mock
+from uuid import UUID
 
+import httpx2
+import psycopg
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from eolab_app.processing.job_store import PostgresJobStore
+from eolab_jobs.client import JobsClient, JobSnapshot
 from job_service.app import create_app
 from job_service.configuration import Settings, load_settings
 from job_service.executor import run_job
+from scheduled_jobs_support import ScheduledJobsApp, scheduled_jobs_app, scheduler_api
+from test_processing_jobs import store
 
 BASE = "/api/jobs"
 ALICE = {"Authorization": "Bearer " + "a" * 48}
@@ -23,13 +33,16 @@ CALLERS = {
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
+def client(scheduled_jobs_app: ScheduledJobsApp) -> Iterator[TestClient]:
     """Provide an isolated running service with two authenticated callers.
+
+    Args:
+        scheduled_jobs_app: Factory using the shared PostgreSQL scheduler.
 
     Yields:
         Test client whose shutdown also reaps running work.
     """
-    with TestClient(create_app(Settings(callers=CALLERS))) as browser:
+    with TestClient(scheduled_jobs_app(Settings(callers=CALLERS))) as browser:
         yield browser
 
 
@@ -84,17 +97,32 @@ def wait(client: TestClient, job: str, status: str) -> dict:
     raise AssertionError(snapshot)
 
 
-def test_priority_fifo_updates_and_cancelled_queue(client: TestClient) -> None:
+@pytest.mark.parametrize(
+    "tie_timestamps", [False, True], ids=["ordinary", "equal-timestamps"]
+)
+def test_priority_fifo_updates_and_cancelled_queue(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tie_timestamps: bool
+) -> None:
     """Cancel a blocker, then execute updated priorities/FIFO with one lane.
 
     Args:
         client: Isolated service.
+        monkeypatch: Limit the controlled clock and IDs to the two equal-priority arrivals.
+        tie_timestamps: Give both requests the same time and reverse-sorted UUIDs.
     """
     blocker = submit(client, "blocker", "delay")
     wait(client, blocker, "running")
     low = submit(client, "low", priority=-10)
-    first = submit(client, "first", priority=5)
-    second = submit(client, "second", priority=5)
+    with monkeypatch.context() as arrivals:
+        if tie_timestamps:
+            clock = Mock(wraps=datetime)
+            clock.now.return_value = datetime.now(timezone.utc)
+            arrivals.setattr("job_service.manager.datetime", clock)
+            arrivals.setattr(
+                "job_service.manager.uuid4", iter((UUID(int=2), UUID(int=1))).__next__
+            )
+        first = submit(client, "first", priority=5)
+        second = submit(client, "second", priority=5)
     removed = submit(client, "removed", priority=1000)
     assert (
         client.patch(f"{BASE}/{low}", headers=ALICE, json={"priority": 10}).status_code
@@ -147,10 +175,16 @@ def test_execution_timeout_exception_and_recovery(client: TestClient) -> None:
     wait(client, delay_success, "succeeded")
 
 
-def test_queue_expiry_and_capacity() -> None:
-    """Bound waiting requests and expire them while another job is running."""
+def test_queue_expiry_and_capacity(scheduled_jobs_app: ScheduledJobsApp) -> None:
+    """Bound waiting requests and expire them while another job is running.
+
+    Args:
+        scheduled_jobs_app: Factory using the shared PostgreSQL scheduler.
+    """
     with TestClient(
-        create_app(Settings(callers=CALLERS, queue_capacity=1, record_capacity=4))
+        scheduled_jobs_app(
+            Settings(callers=CALLERS, queue_capacity=1, record_capacity=4)
+        )
     ) as client:
         blocker = submit(client, "blocker", "delay")
         wait(client, blocker, "running")
@@ -198,6 +232,18 @@ def test_owner_isolation(
     assert client.get(BASE, headers=BOB, params={"cursor": job}).status_code == 422
 
 
+def test_diagnostic_without_scheduler_cannot_run_locally() -> None:
+    """Return a retryable admission error when shared diagnostic scheduling is unavailable."""
+    with TestClient(create_app(Settings(callers=CALLERS))) as browser:
+        response = browser.post(
+            BASE,
+            headers={**ALICE, "Idempotency-Key": "no-scheduler"},
+            json={"operation": "diagnostic.v1", "inputs": {"value": "private"}},
+        )
+        assert response.status_code == 503 and response.headers["retry-after"] == "1"
+        assert browser.get(BASE, headers=ALICE).json()["jobs"] == []
+
+
 def test_authentication_and_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Missing/unknown credentials cannot admit or observe work.
 
@@ -240,12 +286,18 @@ def test_configuration_errors_hide_tokens(
     assert raw not in str(error.value)
 
 
-def test_idempotency_pagination_deletion_and_retention() -> None:
-    """Bound records, isolate retry keys and release capacity on delete/TTL."""
+def test_idempotency_pagination_deletion_and_retention(
+    scheduled_jobs_app: ScheduledJobsApp,
+) -> None:
+    """Bound records, isolate retry keys and release capacity on delete/TTL.
+
+    Args:
+        scheduled_jobs_app: Factory using the shared PostgreSQL scheduler.
+    """
     settings = Settings(
         callers=CALLERS, queue_capacity=1, record_capacity=2, retention_seconds=2
     )
-    with TestClient(create_app(settings)) as client:
+    with TestClient(scheduled_jobs_app(settings)) as client:
         body = {
             "operation": "diagnostic.v1",
             "inputs": {"value": {"a": 1, "b": 2}, "mode": "normal"},
@@ -378,14 +430,357 @@ def test_process_cancellation_reaps_before_return(
     asyncio.run(scenario())
 
 
-def test_lifespan_shutdown_and_restart() -> None:
-    """Shutdown cancels a long delay promptly; a new app has no retained state."""
+def test_lifespan_shutdown_and_restart(scheduled_jobs_app: ScheduledJobsApp) -> None:
+    """Shutdown cancels a long delay promptly; a new app has no retained state.
+
+    Args:
+        scheduled_jobs_app: Factory using the shared PostgreSQL scheduler.
+    """
     start = time.monotonic()
-    with TestClient(create_app(Settings(callers=CALLERS))) as client:
+    with TestClient(scheduled_jobs_app(Settings(callers=CALLERS))) as client:
         job = submit(client, "shutdown", "delay", seconds=30)
         wait(client, job, "running")
         submit(client, "queued-at-shutdown")
     assert time.monotonic() - start < 10
-    with TestClient(create_app(Settings(callers=CALLERS))) as restarted:
+    with TestClient(scheduled_jobs_app(Settings(callers=CALLERS))) as restarted:
         assert restarted.get(f"{BASE}/{job}", headers=ALICE).status_code == 404
         assert restarted.get(BASE, headers=ALICE).json()["jobs"] == []
+
+
+async def wait_for_status(
+    jobs: JobsClient, job_id: UUID, *statuses: str
+) -> JobSnapshot:
+    """Read the caller's snapshot until a requested state is observable.
+
+    Args:
+        jobs: Authenticated public Jobs client.
+        job_id: Admitted job to observe.
+        statuses: States that allow the scenario to continue.
+
+    Returns:
+        First matching public snapshot.
+
+    Raises:
+        TimeoutError: If the service never reaches a requested state.
+    """
+    async with asyncio.timeout(15):
+        while (snapshot := await jobs.status(job_id)).status not in statuses:
+            await asyncio.sleep(0.02)
+        return snapshot
+
+
+# A missing upload exercises an installed local operation without external services.
+VECTOR_REQUEST = {
+    "operation": "vector.field-calculation.v1",
+    "inputs": {
+        "source": {"uploadId": "00000000-0000-4000-8000-000000000001"},
+        "uploadOwner": "a" * 64,
+        "calculatedFields": [],
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "action,committed",
+    [("dispatch", True), ("priority", True), ("priority", False), ("shutdown", True)],
+)
+def test_unanswered_diagnostic_claim(
+    scheduled_jobs_app: ScheduledJobsApp,
+    scheduler_api: FastAPI,
+    store: PostgresJobStore,
+    action: str,
+    committed: bool,
+) -> None:
+    """Exercise public dispatch, priority and shutdown across an uncertain claim.
+
+    Args:
+        scheduled_jobs_app: Factory for the public Jobs supervisor.
+        scheduler_api: Real private scheduler for the disposable database.
+        store: Shared queue used to verify capacity after shutdown.
+        action: Caller or supervisor operation racing the lost reply.
+        committed: Whether the original claim reached PostgreSQL.
+    """
+    private = httpx2.ASGITransport(app=scheduler_api)
+    armed, dropped, deliver_error = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def lose_claim(request: httpx2.Request) -> httpx2.Response:
+        """Delay one claim error until the caller can act on the uncertain job.
+
+        Args:
+            request: Unmodified scheduler request.
+
+        Returns:
+            The real scheduler response for other requests.
+
+        Raises:
+            httpx2.ReadError: Once, on the selected side of the database commit.
+        """
+        if (
+            armed.is_set()
+            and not dropped.is_set()
+            and request.url.path.endswith("/claim")
+        ):
+            if committed:
+                granted = await private.handle_async_request(request)
+                await granted.aread()
+                assert granted.json()["job_id"] == str(first.jobId)
+            dropped.set()
+            await deliver_error.wait()
+            raise httpx2.ReadError("Lost claim reply", request=request)
+        return await private.handle_async_request(request)
+
+    first: JobSnapshot
+
+    async def exercise() -> None:
+        """Queue the contenders behind a cancellable child, then lose their claim."""
+        nonlocal first
+        service = scheduled_jobs_app(
+            Settings(callers=CALLERS), transport=httpx2.MockTransport(lose_claim)
+        )
+        async with (
+            service.router.lifespan_context(service),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=service)) as http,
+            asyncio.timeout(20),
+        ):
+            jobs = JobsClient(http, "a" * 48)
+            blocker = await jobs.submit(
+                {
+                    "operation": "diagnostic.v1",
+                    "inputs": {"mode": "delay", "seconds": 30},
+                },
+                idempotency_key="blocker",
+            )
+            await wait_for_status(jobs, blocker.jobId, "running")
+            diagnostic = {
+                "operation": "diagnostic.v1",
+                "inputs": {"value": "first"},
+                "priority": 10,
+            }
+            first = await jobs.submit(diagnostic, idempotency_key="first")
+            other = await jobs.submit(
+                (
+                    VECTOR_REQUEST
+                    if action == "dispatch"
+                    else {**diagnostic, "priority": 0}
+                ),
+                idempotency_key="other",
+            )
+            armed.set()
+            await jobs.cancel(blocker.jobId)
+            await dropped.wait()
+            # Resume the failing HTTP call on the next loop turn. PATCH or
+            # lifespan shutdown can enter the supervisor before the reply arrives.
+            asyncio.get_running_loop().call_soon(deliver_error.set)
+            if action == "shutdown":
+                return
+            if action == "priority":
+                response = await http.patch(
+                    f"http://jobs:8080{BASE}/{first.jobId}",
+                    headers=ALICE,
+                    json={"priority": -1},
+                )
+                assert response.status_code == (
+                    409 if committed else 200
+                ), response.text
+            for receipt in (first, other):
+                await wait_for_status(jobs, receipt.jobId, "succeeded")
+            earlier, later = (first, other) if committed else (other, first)
+            before = await http.get(
+                f"http://jobs:8080{BASE}/{earlier.jobId}", headers=ALICE
+            )
+            after = await http.get(
+                f"http://jobs:8080{BASE}/{later.jobId}", headers=ALICE
+            )
+            # Terminal publication can await a stop receipt after the process exits.
+            assert before.json()["startedAt"] < after.json()["startedAt"]
+
+    asyncio.run(exercise())
+    if action == "shutdown":
+        with psycopg.connect(store.conninfo) as connection:
+            assert connection.execute(
+                "SELECT count(*) FROM processing.jobs WHERE status IN ('running','cancelling')"
+            ).fetchone() == (0,)
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["request-lost", "reply-lost"])
+def test_local_work_after_diagnostic_exit(
+    scheduled_jobs_app: ScheduledJobsApp,
+    scheduler_api: FastAPI,
+    store: PostgresJobStore,
+    committed: bool,
+) -> None:
+    """Run a local operation after native exit while keeping the next diagnostic fenced.
+
+    Args:
+        scheduled_jobs_app: Factory for the public Jobs supervisor and real children.
+        scheduler_api: Private scheduler that confirms or rejects the stopped lease.
+        store: Disposable queue used to distinguish the two sides of the commit.
+        committed: Whether PostgreSQL received the original release.
+    """
+    private = httpx2.ASGITransport(app=scheduler_api)
+    stopped, restored = asyncio.Event(), asyncio.Event()
+
+    async def lose_release(request: httpx2.Request) -> httpx2.Response:
+        """Drop release requests or their committed replies until transport recovers.
+
+        Args:
+            request: Private scheduler call from the Jobs supervisor.
+
+        Returns:
+            The real scheduler response after transport recovers.
+
+        Raises:
+            httpx2.ReadError: While the stopped attempt's acknowledgement is unavailable.
+        """
+        if request.method == "DELETE" and not restored.is_set():
+            if committed:
+                await (await private.handle_async_request(request)).aread()
+            stopped.set()
+            raise httpx2.ReadError("Release unavailable", request=request)
+        return await private.handle_async_request(request)
+
+    async def exercise() -> None:
+        """Observe the vector result, then restore release replies and check both diagnostics."""
+        service = scheduled_jobs_app(
+            Settings(callers=CALLERS), transport=httpx2.MockTransport(lose_release)
+        )
+        async with (
+            service.router.lifespan_context(service),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=service)) as http,
+            asyncio.timeout(20),
+        ):
+            jobs = JobsClient(http, "a" * 48)
+            diagnostic = {"operation": "diagnostic.v1", "inputs": {"value": "echo"}}
+            first = await jobs.submit(diagnostic, idempotency_key="first")
+            try:
+                await stopped.wait()
+                with psycopg.connect(store.conninfo) as connection:
+                    expired = connection.execute(
+                        "UPDATE processing.jobs SET lease_until=clock_timestamp() - interval '1 second' "
+                        "WHERE id=%s AND status='running'",
+                        (str(first.jobId),),
+                    ).rowcount
+                    assert expired == (0 if committed else 1)
+                next_job = await jobs.submit(diagnostic, idempotency_key="next")
+                vector = await jobs.submit(
+                    {**VECTOR_REQUEST, "queueTimeoutSeconds": 2},
+                    idempotency_key="vector",
+                )
+                terminal = await wait_for_status(
+                    jobs, vector.jobId, "expired", "failed", "succeeded"
+                )
+                assert terminal.status == "succeeded"
+                assert (await jobs.result(vector.jobId)).value["error"]
+                assert (await jobs.status(next_job.jobId)).status == "queued"
+            finally:
+                restored.set()
+            await wait_for_status(
+                jobs, first.jobId, "succeeded" if committed else "failed"
+            )
+            if committed:
+                assert (await jobs.result(first.jobId)).value == {"value": "echo"}
+            await wait_for_status(jobs, next_job.jobId, "succeeded")
+            assert (await jobs.result(next_job.jobId)).value == {"value": "echo"}
+
+    asyncio.run(exercise())
+
+
+def test_vector_runs_during_diagnostic_admission(
+    scheduled_jobs_app: ScheduledJobsApp,
+    scheduler_api: FastAPI,
+) -> None:
+    """Reserve the pending key and capacity while an unrelated vector can complete.
+
+    Args:
+        scheduled_jobs_app: Factory for the public Jobs supervisor.
+        scheduler_api: Private scheduler whose admission response can be withheld.
+    """
+    private = httpx2.ASGITransport(app=scheduler_api)
+    registering, resume = asyncio.Event(), asyncio.Event()
+    tickets: list[str] = []
+    reject_next = asyncio.Event()
+
+    async def delay_admission(request: httpx2.Request) -> httpx2.Response:
+        """Withhold a successful admission reply while leaving other scheduler calls available.
+
+        Args:
+            request: Private scheduler call.
+
+        Returns:
+            The original response after the test releases the admission.
+        """
+        response = await private.handle_async_request(request)
+        if (
+            request.method == "PUT"
+            and "/tickets/" in request.url.path
+            and "/attempts/" not in request.url.path
+        ):
+            tickets.append(request.url.path)
+            if reject_next.is_set():
+                reject_next.clear()
+                return httpx2.Response(503, request=request)
+            registering.set()
+            await resume.wait()
+        return response
+
+    async def exercise() -> None:
+        """Complete the vector before unblocking the first caller and its identical retry."""
+        settings = Settings(callers=CALLERS, queue_capacity=2, record_capacity=3)
+        service = scheduled_jobs_app(
+            settings, transport=httpx2.MockTransport(delay_admission)
+        )
+        async with (
+            service.router.lifespan_context(service),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=service), base_url="http://jobs:8080"
+            ) as http,
+            asyncio.timeout(20),
+        ):
+            jobs = JobsClient(http, "a" * 48)
+            retained = await jobs.submit(VECTOR_REQUEST, idempotency_key="retained")
+            await wait_for_status(jobs, retained.jobId, "succeeded")
+            payload = {"operation": "diagnostic.v1", "inputs": {"value": "original"}}
+            first = asyncio.create_task(jobs.submit(payload, idempotency_key="held"))
+            await registering.wait()
+            retry = asyncio.create_task(jobs.submit(payload, idempotency_key="held"))
+            vector = asyncio.create_task(
+                jobs.submit(VECTOR_REQUEST, idempotency_key="vector")
+            )
+            try:
+                done, _ = await asyncio.wait({vector}, timeout=2)
+                assert (
+                    vector in done
+                ), "Unrelated vector submission waited for private scheduler I/O"
+                accepted = vector.result()
+                await wait_for_status(jobs, accepted.jobId, "succeeded")
+                listed = (await http.get(BASE, headers=ALICE)).json()["jobs"]
+                assert [row["jobId"] for row in listed] == [
+                    str(retained.jobId),
+                    str(accepted.jobId),
+                ]
+                assert not first.done() and not retry.done()
+                for key, status in (("held", 409), ("overflow", 503)):
+                    response = await http.post(
+                        BASE,
+                        headers={**ALICE, "Idempotency-Key": key},
+                        json=VECTOR_REQUEST,
+                    )
+                    assert response.status_code == status
+            finally:
+                resume.set()
+                await asyncio.gather(first, retry, vector)
+            assert len(tickets) == 1 and first.result().jobId == retry.result().jobId
+            await wait_for_status(jobs, first.result().jobId, "succeeded")
+            assert (await jobs.result(first.result().jobId)).value == {
+                "value": "original"
+            }
+            await jobs.delete(retained.jobId)
+            reject_next.set()
+            headers = {**ALICE, "Idempotency-Key": "retry-after-error"}
+            assert (
+                await http.post(BASE, headers=headers, json=payload)
+            ).status_code == 503
+            recovered = await jobs.submit(payload, idempotency_key="retry-after-error")
+            await wait_for_status(jobs, recovered.jobId, "succeeded")
+
+    asyncio.run(exercise())
