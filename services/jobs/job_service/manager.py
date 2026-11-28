@@ -26,7 +26,7 @@ from job_service.operations_registry import OPERATIONS
 from job_service.scheduler import SchedulerClient, WorkerGrant
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "timed_out", "expired"})
-SHARED_OPERATION = "diagnostic.v1"
+SHARED_OPERATIONS = frozenset({"diagnostic.v1", "vector.field-calculation.v1"})
 
 
 class JobError(Exception):
@@ -83,8 +83,8 @@ class JobManager:
     """Manage a capacity-limited in-memory queue and execute one job at a time.
 
     Jobs retains caller-owned HTTP records and has one isolated native lane.
-    Diagnostics obtain their start from PostgreSQL. Other installed operations
-    use the local priority queue until their individual migrations.
+    Diagnostics and vector field calculations acquire a PostgreSQL worker slot.
+    Other installed operations use the local priority queue.
     """
 
     def __init__(
@@ -94,7 +94,7 @@ class JobManager:
 
         Args:
             settings: Validated deployment capacity and timeout policy.
-            scheduler: Authenticated shared scheduler. Diagnostics require it.
+            scheduler: Authenticated scheduler for operations that share capacity with Processing.
         """
         self.settings = settings
         self.scheduler = scheduler
@@ -167,7 +167,7 @@ class JobManager:
     async def submit(self, owner: str, key: str, request: SubmitJob) -> JobSnapshot:
         """Queue an operation or return the job from an identical submission retry.
 
-        A diagnostic reserves its key and capacity while its private ticket is being
+        A job that needs a shared slot reserves its key and capacity while its ticket is being
         registered. Only an identical retry waits for that admission.
 
         Args:
@@ -238,7 +238,7 @@ class JobManager:
             submittedAt=datetime.now(timezone.utc),
         )
         queue_deadline = time.monotonic() + queue
-        if request.operation == SHARED_OPERATION:
+        if request.operation in SHARED_OPERATIONS:
             if self.scheduler is None:
                 raise JobError(
                     "capacity", "The shared job scheduler is unavailable; retry later"
@@ -246,7 +246,9 @@ class JobManager:
             done = asyncio.Event()
             self.pending_admissions[request_key] = (fingerprint, done)
             try:
-                await self.scheduler.admit(job_id, snapshot.submittedAt, queue)
+                await self.scheduler.admit(
+                    job_id, request.operation, snapshot.submittedAt, queue
+                )
                 if not self.accepting:
                     await self.scheduler.withdraw({job_id})
                     raise JobError("capacity", "Job service is stopping; retry later")
@@ -349,7 +351,7 @@ class JobManager:
         async with self.claim_lock:
             record = self._get_owned_job(owner, job_id)
             if (
-                record.snapshot.operation == SHARED_OPERATION
+                record.snapshot.operation in SHARED_OPERATIONS
                 and record.snapshot.status == "queued"
             ):
                 try:
@@ -426,7 +428,7 @@ class JobManager:
             status: Terminal outcome.
         """
         if (
-            record.snapshot.operation == SHARED_OPERATION
+            record.snapshot.operation in SHARED_OPERATIONS
             and record.snapshot.status == "queued"
         ):
             self.withdrawals.add(record.snapshot.jobId)
@@ -499,7 +501,7 @@ class JobManager:
                 await child
 
     async def _release(self, job_id: UUID, attempt: UUID) -> bool:
-        """Confirm the diagnostic's native exit before accepting another shared grant.
+        """Confirm the child's native exit before accepting another shared grant.
 
         Args:
             job_id: Stopped ticket.
@@ -529,7 +531,7 @@ class JobManager:
 
         Args:
             record: One admitted running job.
-            claim: Shared authorization for diagnostics. Legacy operations own their local start.
+            claim: Shared authorization for this child, if its operation requires a slot.
         """
         status: JobStatus = "failed"
         try:
@@ -573,14 +575,14 @@ class JobManager:
 
         Args:
             record: The job selected for execution.
-            claim: Shared ticket and attempt token for a diagnostic.
+            claim: Shared ticket and attempt token, if this job needs a shared slot.
         """
         record.snapshot.status = "running"
         record.snapshot.startedAt = datetime.now(timezone.utc)
         self.active = asyncio.create_task(self._execute(record, claim))
 
     def _accept_claim(self, grant: WorkerGrant, attempt: UUID) -> None:
-        """Start the granted diagnostic or release a claim whose child cannot start.
+        """Start the granted job or release a claim whose child cannot start.
 
         Args:
             grant: Authoritative ticket and lease decision from PostgreSQL.
@@ -631,12 +633,12 @@ class JobManager:
         eligible: list[UUID] = []
         local_job = None
         for record in queued:
-            if record.snapshot.operation != SHARED_OPERATION:
+            if record.snapshot.operation not in SHARED_OPERATIONS:
                 local_job = record
                 break
             eligible.append(record.snapshot.jobId)
         if eligible and self.pending_release is not None and not self.retrying_release:
-            # Give the higher-priority diagnostic its turn when the first receipt
+            # Give the higher-priority shared job its turn when the first receipt
             # succeeds. A lost receipt must not starve independent local work.
             return
         if eligible and self.pending_release is None:

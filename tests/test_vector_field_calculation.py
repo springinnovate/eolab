@@ -323,6 +323,7 @@ def test_catalog_constant_calculation_survives_jobs_worker_serialization(
     from job_service.configuration import Settings
     from job_service.manager import JobManager
     from job_service.models import SubmitJob
+    from job_service.scheduler import SchedulerClient
 
     from eolab_app.catalog.vector import (
         build_vector_source_properties,
@@ -342,14 +343,21 @@ def test_catalog_constant_calculation_survives_jobs_worker_serialization(
     )
 
     async def scheduled_payload() -> bytes:
-        """Return the real scheduler's worker message before starting execution."""
-        manager = JobManager(Settings())
+        """Capture the supervisor's serialized native input after shared admission."""
+        scheduler = Mock(spec=SchedulerClient)
+        scheduler.unanswered = None
+        scheduler.claim.return_value = None
+        manager = JobManager(Settings(), scheduler)
         await manager.start()
         try:
             snapshot = await manager.submit(
                 "test",
                 "catalog-constant",
                 SubmitJob.model_validate(jobs.submissions[0]),
+            )
+            assert scheduler.admit.await_args.args[:2] == (
+                snapshot.jobId,
+                "vector.field-calculation.v1",
             )
             return manager.records[snapshot.jobId].payload
         finally:

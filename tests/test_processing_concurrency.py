@@ -1,23 +1,31 @@
 """Concurrent workers share durable admission without sharing native processes."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 import hashlib
+import json
 from multiprocessing import active_children, get_context
 import os
+from pathlib import Path
 from threading import Event
 import time
 from typing import Any
 from uuid import uuid4
 
+import numpy
+import rasterio
+from rasterio.io import MemoryFile
 import psycopg
 import httpx2
 from fastapi import FastAPI
 from psycopg.rows import dict_row
 import pytest
 
+from eolab_app.calculated_fields import CalculatedField
+from eolab_app.vector_uploads import VectorUploadStore
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_jobs.job_notifications import PostgresJobWakeup
 from eolab_jobs.client import JobsClient
@@ -425,6 +433,212 @@ def test_processing_clip_holds_the_slot_before_a_jobs_diagnostic(
         finally:
             clip_task.cancel()
             await asyncio.gather(clip_task, return_exceptions=True)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    "field_first", [True, False], ids=["field-first", "clip-first"]
+)
+def test_field_calculation_shares_one_slot_with_a_processing_clip(
+    boundary: Any,
+    store: PostgresJobStore,
+    scheduled_jobs_app: ScheduledJobsApp,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    field_first: bool,
+) -> None:
+    """Finish a real polygon field calculation and raster clip in either contention order.
+
+    Args:
+        boundary: Processing HTTP client, native clip worker and original GeoTIFF.
+        store: Disposable PostgreSQL capacity ledger.
+        scheduled_jobs_app: Jobs service with its real scheduler client and child runner.
+        monkeypatch: Mount the fixture upload in the child and pause the first worker.
+        tmp_path: Isolated upload volume and process checkpoints.
+        field_first: Hold the Jobs child in its slot first, otherwise hold the clip.
+    """
+    client, worker, source, artifacts, _ = boundary
+    assert store.limits.worker_count == 1
+    uploads = VectorUploadStore(tmp_path / "uploads", max_bytes=None)
+    uploads.initialize()
+    finished_scan = tmp_path / "field-result-written"
+    allow_exit = tmp_path / "allow-field-exit"
+    if not field_first:
+        allow_exit.touch()
+        monkeypatch.setattr(
+            "eolab_app.processing.raster_operations.clip_process_target", _paused_clip
+        )
+
+    # Keep the production runner, its restricted environment and its binary I/O.
+    # Only the simulated mount and the checkpoint before OS exit are test-specific.
+    bootstrap = """
+import sys
+import time
+from pathlib import Path
+from eolab_app.vector import field_calculation_operation
+from job_service.runner import main
+mount, finished, resume = map(Path, sys.argv[1:])
+field_calculation_operation.UPLOAD_MOUNT = mount
+main()
+finished.touch()
+while not resume.exists():
+    time.sleep(0.02)
+"""
+    spawn = asyncio.create_subprocess_exec
+
+    async def start_child(
+        program: str, *args: str, **options: Any
+    ) -> asyncio.subprocess.Process:
+        """Launch the native Jobs child with its temporary upload mount.
+
+        Args:
+            program: Production interpreter path.
+            args: Module invocation selected by the executor.
+            options: Production environment, working directory and pipe settings.
+
+        Returns:
+            Real process handle observed by the supervisor.
+        """
+        if args == ("-m", "job_service.runner"):
+            args = (
+                "-c",
+                bootstrap,
+                str(uploads.root),
+                str(finished_scan),
+                str(allow_exit),
+            )
+        return await spawn(program, *args, **options)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start_child)
+    token = "field-test-" + "a" * 40
+    service = scheduled_jobs_app(
+        JobsSettings(callers={"app": hashlib.sha256(token.encode()).hexdigest()})
+    )
+
+    async def polygons() -> AsyncIterator[bytes]:
+        """Yield three polygons whose scores double to 14, zero and missing."""
+        yield json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"score": score},
+                        "geometry": {
+                            "type": "Polygon",
+                            "coordinates": [[[i, 0], [i + 1, 0], [i, 1], [i, 0]]],
+                        },
+                    }
+                    for i, score in enumerate((7.0, 0.0, None))
+                ],
+            }
+        ).encode()
+
+    async def exercise() -> None:
+        """Verify the queued peer, both final results and the private Jobs boundary."""
+        owner = "a" * 64
+        upload = await uploads.create(
+            owner, "Scores", polygons(), source_format="geojson"
+        )
+        definitions = [
+            CalculatedField(name="Doubled", expression="'score' * 2"),
+            CalculatedField(
+                name="InverseDifference", expression="1 / ('Doubled' - 14)"
+            ),
+        ]
+        payload = {
+            "operation": "vector.field-calculation.v1",
+            "inputs": {
+                "source": {"uploadId": str(upload.id)},
+                "uploadOwner": owner,
+                "calculatedFields": [field.model_dump() for field in definitions],
+            },
+        }
+        async with (
+            service.router.lifespan_context(service),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=service)) as http,
+            asyncio.timeout(30),
+        ):
+            jobs = JobsClient(http, token)
+            clip_task = None
+            try:
+                if field_first:
+                    field = await jobs.submit(payload, idempotency_key="field")
+                    while not finished_scan.exists():
+                        await asyncio.sleep(0.02)
+                    clip = submitted(client, clip_inputs(client))
+                    assert (
+                        not await worker.run_once()
+                    ), "Clip started before the field child exited"
+                else:
+                    clip = submitted(client, clip_inputs(client))
+                    clip_task = asyncio.create_task(worker.run_once())
+                    while not list((artifacts.root / "attempts").glob("*/checkpoint")):
+                        await asyncio.sleep(0.02)
+                    field = await jobs.submit(payload, idempotency_key="field")
+                    assert (await jobs.status(field.jobId)).status == "queued"
+                with psycopg.connect(store.conninfo) as reader:
+                    assert reader.execute(
+                        "SELECT operation, status FROM processing.jobs WHERE id=%s",
+                        (str(field.jobId),),
+                    ).fetchone() == (
+                        "vector.field-calculation.v1",
+                        "running" if field_first else "queued",
+                    )
+                    assert reader.execute(
+                        "SELECT count(*) FROM processing.jobs WHERE status IN ('running','cancelling')"
+                    ).fetchone() == (1,)
+                allow_exit.touch()
+                if clip_task is not None:
+                    assert await clip_task
+                while (snapshot := await jobs.status(field.jobId)).status in (
+                    "queued",
+                    "running",
+                ):
+                    await asyncio.sleep(0.02)
+                assert snapshot.status == "succeeded"
+                value = (await jobs.result(field.jobId)).value
+                assert value == {
+                    "error": None,
+                    "result": {
+                        "calculatedFields": payload["inputs"]["calculatedFields"],
+                        "fields": {
+                            **upload.fields,
+                            "Doubled": "float",
+                            "InverseDifference": "float",
+                        },
+                        "featureCount": 3,
+                        "missingCounts": {"Doubled": 1, "InverseDifference": 2},
+                    },
+                }
+                if field_first:
+                    assert await worker.run_once()
+                ready = client.get(f"/api/processing/jobs/{clip['jobId']}").json()
+                assert (
+                    ready["status"] == "ready"
+                    and ready["result"]["validPixels"] == 6_400
+                )
+                download = client.get(ready["result"]["url"])
+                assert download.status_code == 200
+                with (
+                    MemoryFile(download.content) as data,
+                    data.open() as clipped,
+                    rasterio.open(source) as original,
+                ):
+                    # The clip window includes masked border cells around the requested area.
+                    numpy.testing.assert_array_equal(
+                        clipped.read(1, masked=True).compressed(),
+                        original.read(1)[10:90, 10:90].ravel(),
+                    )
+                assert [
+                    job["jobId"]
+                    for job in client.get("/api/processing/jobs").json()["jobs"]
+                ] == [clip["jobId"]]
+            finally:
+                allow_exit.touch()
+                if clip_task is not None:
+                    await asyncio.gather(clip_task, return_exceptions=True)
 
     asyncio.run(exercise())
 

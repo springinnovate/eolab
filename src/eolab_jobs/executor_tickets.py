@@ -32,14 +32,14 @@ class ExecutorTickets:
     Attributes:
         cursor: Dictionary-row cursor in the locked PostgreSQL transaction.
         scope: Stable deployment identity of this replaceable supervisor.
-        operation: Installed operation that this supervisor may execute.
+        operations: Installed operations that this supervisor may claim.
         worker_count: Maximum running or cancelling jobs across all workers.
         lease_seconds: Duration of a new or renewed worker lease.
     """
 
     cursor: psycopg.Cursor[dict[str, Any]]
     scope: str
-    operation: str
+    operations: tuple[str, ...]
     worker_count: int
     lease_seconds: int
 
@@ -81,11 +81,14 @@ class ExecutorTickets:
             (self.scope, instance),
         )
 
-    def admit(self, job_id: UUID, submitted_at: datetime, expires_at: datetime) -> None:
+    def admit(
+        self, job_id: UUID, operation: str, submitted_at: datetime, expires_at: datetime
+    ) -> None:
         """Queue one opaque ticket with the original admission time and deadline.
 
         Args:
             job_id: Ticket identifier, stable across retries.
+            operation: Installed operation admitted by the executor endpoint.
             submitted_at: Original timezone-aware arrival time.
             expires_at: Time after which this ticket cannot start.
         """
@@ -93,7 +96,7 @@ class ExecutorTickets:
         self.cursor.execute(
             "INSERT INTO processing.jobs(id,operation,executor_scope,status,created_at,expires_at,reserved_bytes) "
             "VALUES (%s,%s,%s,'queued',%s,%s,0) ON CONFLICT(id) DO NOTHING",
-            (identifier, self.operation, self.scope, submitted_at, expires_at),
+            (identifier, operation, self.scope, submitted_at, expires_at),
         )
         if self.cursor.rowcount:
             self.cursor.execute(
@@ -151,7 +154,7 @@ class ExecutorTickets:
             self.cursor,
             worker_count=self.worker_count,
             lease_seconds=self.lease_seconds,
-            supported_operations=[self.operation],
+            supported_operations=list(self.operations),
             attempt_id=attempt.hex,
             executor_scope=self.scope,
             ticket_ranks={

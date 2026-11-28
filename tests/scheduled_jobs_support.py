@@ -32,7 +32,7 @@ def scheduler_api(store: PostgresJobStore) -> Iterator[FastAPI]:
         create_executor_router(
             token=SCHEDULER_TOKEN,
             scope="jobs",
-            operation="diagnostic.v1",
+            operations=("diagnostic.v1", "vector.field-calculation.v1"),
             worker_count=store.limits.worker_count,
             lease_seconds=store.limits.lease_seconds,
             conninfo=store.conninfo,

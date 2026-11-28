@@ -23,8 +23,9 @@ class Activation(BaseModel):
 
 
 class Ticket(BaseModel):
-    """An opaque Jobs request with its original admission time and queue deadline."""
+    """Identify the installed operation and queue lifetime of an opaque Jobs ticket."""
 
+    operation: str
     submitted_at: AwareDatetime
     expires_at: AwareDatetime
 
@@ -49,22 +50,22 @@ def create_executor_router(
     *,
     token: str,
     scope: str,
-    operation: str,
+    operations: tuple[str, ...],
     worker_count: int,
     lease_seconds: int,
     conninfo: str = "",
 ) -> APIRouter:
     """Serve one restricted supervisor's queue operations without exposing database access.
 
-    The deployment installs the operation, executor scope and global slot count.
-    Only opaque IDs, eligibility and timing cross this interface. The caller keeps
+    The deployment configures the eligible operations, executor scope and global slot count.
+    Only operation names, opaque IDs, eligibility and timing cross this interface. The caller keeps
     its private inputs, API owners and results. Every successful response follows
     commit. Retry an unanswered claim with its original sequence and attempt.
 
     Args:
         token: Dedicated service credential, separate from public Jobs caller tokens.
         scope: Stable deployment identity of the single replaceable supervisor.
-        operation: Installed operation its native children may run.
+        operations: Installed operations its native children may run under a shared claim.
         worker_count: Same global slot count used by Processing.
         lease_seconds: Shared worker lease duration.
         conninfo: PostgreSQL connection settings. By default use the host's PG environment.
@@ -142,7 +143,7 @@ def create_executor_router(
             with pool.connection() as connection, connection.cursor() as cursor:
                 lock_job_queue(cursor)
                 tickets = ExecutorTickets(
-                    cursor, scope, operation, worker_count, lease_seconds
+                    cursor, scope, operations, worker_count, lease_seconds
                 )
                 if instance is not None and tickets.current_instance() != instance:
                     raise ExecutorReplaced("Executor instance was replaced")
@@ -185,10 +186,17 @@ def create_executor_router(
         Args:
             instance: Active executor generation.
             job_id: Opaque ID assigned by Jobs admission, reused on a retry.
-            ticket: Original arrival and deadline for this request.
+            ticket: Requested operation, original arrival and queue deadline.
+
+        Raises:
+            HTTPException: If the operation is not configured for this executor.
         """
+        if ticket.operation not in operations:
+            raise HTTPException(422, "Operation is not configured for this executor")
         with transaction(instance) as tickets:
-            tickets.admit(job_id, ticket.submitted_at, ticket.expires_at)
+            tickets.admit(
+                job_id, ticket.operation, ticket.submitted_at, ticket.expires_at
+            )
 
     @router.post("/{instance}/claim")
     def claim(instance: UUID, request: ClaimRequest) -> Grant | None:
