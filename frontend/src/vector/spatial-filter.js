@@ -54,7 +54,7 @@ export class SpatialFilterViews {
             const previous = entry;
             entry = {signature, pending: this.upload(polygons), renewAt: Date.now() + 23 * 60 * 60 * 1000};
             this.drawings.set(key, entry);
-            try { await entry.pending; }
+            try { entry.reference = (await entry.pending).polygonArea; }
             catch (error) { if (this.drawings.get(key) === entry) this.drawings.delete(key); throw error; }
             if (this.drawings.get(key) === entry) {
                 clearTimeout(previous?.timer);
@@ -68,6 +68,18 @@ export class SpatialFilterViews {
             if (previous) void previous.pending.then(area => this.discard(area.polygonArea.id)).catch(() => {});
         }
         return {kind: "drawing", polygonArea: (await entry.pending).polygonArea};
+    }
+
+    /** Copy the exact device polygons behind a map preview for a model submission.
+     * @param {{id:string,sha256:string}} reference Opaque input from an applied spatial filter.
+     * @return {{polygons:Object[]}|null} Detached boundaries, or null for a source outside map staging.
+     */
+    readStagedBoundary(reference) {
+        for (const entry of this.drawings.values()) {
+            if (entry.reference?.id === reference.id && entry.reference.sha256 === reference.sha256)
+                return {polygons: JSON.parse(entry.signature)};
+        }
+        return null;
     }
 
     /** Capture each chosen view's applied filter and reject references back to the target.

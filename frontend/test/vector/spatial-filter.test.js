@@ -93,10 +93,16 @@ test("an active device-only boundary renews even when the map has not changed", 
         upload: async () => ({polygonArea: {id: String(++uploads)}}), discard: async () => {},
         refresh: () => views.follow(targets)});
     views.follow(targets);
-    assert.equal((await work[0]).rules[0].source.polygonArea.id, "1");
+    const original = (await work[0]).rules[0].source.polygonArea;
+    assert.equal(original.id, "1");
+    const captured = views.readStagedBoundary(original);
+    assert.deepEqual(captured, {polygons: [{id: "local-polygon"}]});
+    assert.equal(views.readStagedBoundary({...original, sha256: "different"}), null);
+    layer.polygons[0].id = "edited";
     t.mock.timers.tick(23 * 60 * 60 * 1000);
     assert.equal(work.length, 2);
     assert.equal((await work[1]).rules[0].source.polygonArea.id, "2");
+    assert.deepEqual(captured, {polygons: [{id: "local-polygon"}]});
     targets.length = 0;
     t.mock.timers.tick(23 * 60 * 60 * 1000);
     assert.equal(uploads, 2);

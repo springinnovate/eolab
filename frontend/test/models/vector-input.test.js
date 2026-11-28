@@ -168,6 +168,8 @@ test("shared drawing intersections bind once across local and file inputs and re
     const revision = {drawingLayerId: crypto.randomUUID(), revision: 1, featureIds: Array.from({length: 450}, () => crypto.randomUUID())};
     const filter = {enabled: true, match: "all", rules: [{operator: "intersects", layerId: crypto.randomUUID(),
         source: {kind: "drawing", polygonArea: revision, filter: predicate}}]};
+    const staged = {id: "e".repeat(32), sha256: "f".repeat(64)};
+    filter.rules.push({operator: "intersects", layerId: crypto.randomUUID(), source: {kind: "drawing", polygonArea: staged}});
     const inputs = structuredClone({first: {selection: {kind: "localVector", key: "fields", filter}}, second: {selection: {...selection, filter}}});
     const documents = [], released = [];
     const capture = async document => {
@@ -177,10 +179,15 @@ test("shared drawing intersections bind once across local and file inputs and re
     const geometry = {type: "Polygon", coordinates: [[[0,0], [1,0], [0,1], [0,0]]]};
     const boundary = {polygons: [geometry]};
     await bindModelVectorInputs(inputs, {readLayer: () => ({type: "FeatureCollection", features: []}),
+        readStagedBoundary: ref => { assert.deepEqual(ref, staged); return structuredClone(boundary); },
         readBoundary: async saved => { assert.deepEqual(saved, revision); return structuredClone(boundary); }},
         capture, id => released.push(id), () => true);
-    assert.equal(documents.length, 2);
-    assert.equal(released.length, 2);
+    assert.equal(documents.length, 3);
+    assert.equal(released.length, 3);
+    const deviceReference = inputs.first.selection.filter.rules[1].source.polygonArea;
+    assert.notEqual(deviceReference.id, staged.id, "a pending run owns the device boundary after map staging is discarded");
+    assert.deepEqual(deviceReference, inputs.second.selection.filter.rules[1].source.polygonArea);
+    assert.deepEqual(documents[2], boundary);
     assert.deepEqual(documents[1], boundary, "retry owns the original polygons after a revision change");
     assert.ok(JSON.stringify(inputs).length < 16384);
     const bound = inputs.first.selection.filter.rules[0].source;

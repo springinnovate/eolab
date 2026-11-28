@@ -36,7 +36,7 @@ export function modelVectorSources(files, drawings) {
  * Copies every selected layer and drawing filter before the first capture. Repeated uses share the same
  * original features, while retaining each input's independently chosen predicate.
  * @param {Object} inputs Detached invocation inputs to bind before persisting or sending.
- * @param {{readLayer:(key:string)=>Object|null,readBoundary:(reference:Object)=>Promise<Object>}} sources Drawing owner providing detached layers and selected boundary polygons.
+ * @param {{readLayer:(key:string)=>Object|null,readBoundary:(reference:Object)=>Promise<Object>,readStagedBoundary?:(reference:Object)=>Object|null}} sources Drawing owner providing detached layers and selected boundary polygons.
  * @param {(document:Object)=>Promise<Object>} capture Keep original GeoJSON or boundary polygons for admission.
  * @param {(id:string)=>void} onCaptured Record every new reference for cleanup on failure.
  * @param {()=>boolean} isCurrent Whether the requesting setup is still active.
@@ -56,16 +56,20 @@ export function bindModelVectorInputs(inputs, sources, capture, onCaptured, isCu
             if (!layers.has(key)) layers.set(key, []);
             layers.get(key).push(value);
         }
-        if (value.kind === "drawing" && value.polygonArea?.drawingLayerId) {
-            const key = JSON.stringify(value.polygonArea);
-            if (!boundaries.has(key)) boundaries.set(key, []);
-            boundaries.get(key).push(value);
+        if (value.kind === "drawing" && value.polygonArea) {
+            const area = value.polygonArea, key = JSON.stringify(area);
+            if (!boundaries.has(key)) {
+                const document = area.id ? sources.readStagedBoundary?.(area) : null;
+                boundaries.set(key, {area, document, uses: []});
+            }
+            boundaries.get(key).uses.push(value);
         }
         if (value.enabled === false && Array.isArray(value.rules)) return;
         Object.values(value).forEach(collect);
     }
     collect(inputs);
-    if (!layers.size && !boundaries.size) return;
+    const liveBoundaries = Array.from(boundaries.values()).filter(({area, document}) => area.drawingLayerId || document);
+    if (!layers.size && !liveBoundaries.length) return;
     const captures = Array.from(layers, ([key, uses]) => {
         const collection = sources.readLayer(key);
         if (!collection) throw new Error("The chosen vector layer was removed. Choose another layer.");
@@ -78,8 +82,8 @@ export function bindModelVectorInputs(inputs, sources, capture, onCaptured, isCu
      * @throws {Error} If the device cannot retain a source.
      */
     async function captureSources() {
-        const boundaryCaptures = boundaries.size ? await Promise.all(Array.from(boundaries.values(), async uses => ({
-            document: await sources.readBoundary(uses[0].polygonArea),
+        const boundaryCaptures = liveBoundaries.length ? await Promise.all(liveBoundaries.map(async ({area, document, uses}) => ({
+            document: document ?? await sources.readBoundary(area),
             bind: reference => { for (const source of uses) source.polygonArea = reference; },
         }))) : [];
         captures.push(...boundaryCaptures);

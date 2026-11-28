@@ -1781,7 +1781,8 @@ async function initializeCatalog(
             };
         },
         bindVectorInputs: (inputs, acquired, isCurrent) => bindModelVectorInputs(inputs,
-            {readLayer: key => annotations.exportVectorLayer(key), readBoundary: ref => annotations.exportDrawingBoundary(ref)},
+            {readLayer: key => annotations.exportVectorLayer(key), readBoundary: ref => annotations.exportDrawingBoundary(ref),
+                readStagedBoundary: ref => spatialViews.readStagedBoundary(ref)},
             collection => processingApi.captureVectorInput(collection), acquired, isCurrent),
         /** Read selected features without requiring a display layer.
          * @param {import("./vector/sampling.js").VectorSamplingSource & {filter:Object}} source Original vector identity and captured filter.
