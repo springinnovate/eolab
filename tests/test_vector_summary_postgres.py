@@ -336,7 +336,7 @@ def test_model_admits_a_group_without_consuming_shared_staging(
         assert cursor.fetchone()["count"] == 1
 
 
-@pytest.mark.parametrize("origin", ["device", "saved", "attachment"])
+@pytest.mark.parametrize("origin", ["device", "saved", "attachment", "retained_vector"])
 def test_duplicate_preserves_drawing_intersection(
     model_boundary: Any, store: PostgresJobStore, origin: str
 ) -> None:
@@ -345,7 +345,7 @@ def test_duplicate_preserves_drawing_intersection(
     Args:
         model_boundary: Real HTTP admission and native worker.
         store: Disposable PostgreSQL input and job store.
-        origin: Device polygon area, scripted revision, or browser-attached feature IDs.
+        origin: Staged area, linked revision, attached boundary or retained vector operand.
     """
     client, worker, service = model_boundary
     geometry = rectangle(0.125, 9.125, 0.325, 9.325)
@@ -393,15 +393,20 @@ def test_duplicate_preserves_drawing_intersection(
         ).json()["polygonArea"]
     elif origin == "saved":
         area = selected.model_dump(mode="json")
-    else:
+    elif origin == "attachment":
         assert len(saved_doc) > 16 * 1024
         area = {"id": uuid4().hex, "sha256": hashlib.sha256(saved_doc).hexdigest()}
+    if origin == "retained_vector":
+        operand, attached = drawing_input(geometry)
+        documents.update(attached)
+    else:
+        operand = {"kind": "drawing", "polygonArea": area}
     target["filter"] = {
         "rules": [
             {
                 "operator": "intersects",
                 "layerId": str(uuid4()),
-                "source": {"kind": "drawing", "polygonArea": area},
+                "source": operand,
             }
         ]
     }
@@ -418,7 +423,8 @@ def test_duplicate_preserves_drawing_intersection(
     job = submit(client, request, documents)
     url = "/api/processing/jobs/" + job["jobId"]
     saved = client.get(url + "/invocation").json()["inputs"]
-    captured = saved["area"]["selection"]["filter"]["rules"][0]["source"]["polygonArea"]
+    saved_operand = saved["area"]["selection"]["filter"]["rules"][0]["source"]
+    captured = saved_operand["reference" if origin == "retained_vector" else "polygonArea"]
     assert set(captured) == {"id", "sha256"}
     revision += 1
     if origin == "device":

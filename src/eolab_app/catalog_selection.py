@@ -83,7 +83,7 @@ class IntersectsLayer(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     operator: Literal["intersects"]
     layerId: UUID
-    source: "CatalogSelection | UploadedSelection | ArtifactVectorSelection | DrawingSelection"
+    source: "ModelVectorSelection | DrawingSelection"
 
 
 class VectorFilter(BaseModel):
@@ -245,7 +245,7 @@ class VectorSourceOwners:
         return None
 
 
-def referenced_layers(predicate: VectorFilter) -> tuple[VectorSelection | DrawingSelection, ...]:
+def referenced_layers(predicate: VectorFilter) -> tuple[ModelVectorSelection | DrawingSelection, ...]:
     """List the sources needed by active spatial conditions, including nested filters.
 
     Args:
