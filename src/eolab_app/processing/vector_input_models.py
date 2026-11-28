@@ -43,6 +43,49 @@ def private_vector_input(
     return None
 
 
+def model_vector_input_references(inputs: dict[str, Any]) -> dict[str, JobInputReference]:
+    """Collect private sources in a validated invocation or queued calculation.
+
+    Args:
+        inputs: Saved model choices or the effective calculation sent to a worker.
+
+    Returns:
+        Distinct feature and boundary documents used by active selections.
+
+    Raises:
+        ProcessingError: One ID was used for different private documents.
+    """
+    references: dict[str, JobInputReference] = {}
+
+    def visit(node: dict[str, Any]) -> None:
+        """Read selection references and nested active predicates.
+
+        Args:
+            node: One object in the validated invocation or calculation.
+        """
+        if node.get("enabled") is False and "rules" in node:
+            return
+        match node:
+            case {"kind": "capturedVector", "reference": {"id": identifier, "sha256": checksum}}:
+                reference = JobInputReference(identifier, checksum, "application/geo+json")
+            case {"kind": "drawing", "polygonArea": {"id": identifier, "sha256": checksum}}:
+                reference = JobInputReference(identifier, checksum, "application/json")
+            case _:
+                reference = None
+        if reference is not None and references.setdefault(reference.id, reference) != reference:
+            raise ProcessingError("invalid_model_inputs", "A drawing ID identifies different inputs.")
+        for child in node.values():
+            if isinstance(child, dict):
+                visit(child)
+            elif isinstance(child, list):
+                for member in child:
+                    if isinstance(member, dict):
+                        visit(member)
+
+    visit(inputs)
+    return references
+
+
 def bind_saved_drawing_filters(
     inputs: dict[str, Any],
 ) -> dict[str, SavedDrawingReference]:

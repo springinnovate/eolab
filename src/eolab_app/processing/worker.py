@@ -40,6 +40,7 @@ from eolab_app.raster.source_models import (
 from eolab_app.raster.temporal import ResolvedTemporalInterval, TemporalObservation
 from eolab_app.processing import model_operations
 from eolab_app.processing.operation_context import OperationContext
+from eolab_app.processing.vector_input_models import model_vector_input_references
 from eolab_app.processing.vector_inputs import (
     RetainedVectorSelectionReader,
     write_captured_vector_input,
@@ -436,7 +437,11 @@ class ProcessingWorker:
         )
         directory = await asyncio.to_thread(self.artifacts.prepare, row["attempt_id"])
         captured_files = {}
-        for index, input_id in enumerate(row.get("input_ids", ())):
+        input_ids = row.get("input_ids", ())
+        if model is not None and input_ids:
+            required = model_vector_input_references(row["spec"]["calculation"])
+            input_ids = [input_id for input_id in input_ids if input_id in required]
+        for index, input_id in enumerate(input_ids):
             path = directory / f"input-vector-{index}.gpkg"
             writing = asyncio.create_task(asyncio.to_thread(
                 self._materialize_input, row["id"], row["attempt_id"], input_id, path

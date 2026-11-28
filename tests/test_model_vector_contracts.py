@@ -33,7 +33,7 @@ from eolab_app.processing.models import (
     ProcessingError,
     ProcessingLimits,
 )
-from eolab_app.processing.vector_input_models import VectorFieldSelection
+from eolab_app.processing.vector_input_models import VectorFieldSelection, model_vector_input_references
 
 
 class CoordinatePolicy(BaseModel):
@@ -431,7 +431,7 @@ def test_recipe_rejects_invalid_row_configuration(
         ModelDefinition.model_validate(document)
 
 
-@pytest.mark.parametrize("roles", [("identifier", "weight"), ("zone", "score"), ()])
+@pytest.mark.parametrize("roles", [("identifier", "weight"), ("zone", "score"), ("kind", "reference"), ()])
 def test_configured_field_roles_bind_and_round_trip(
     vector_definition: ModelDefinition, roles: tuple[str, ...]
 ) -> None:
@@ -446,7 +446,7 @@ def test_configured_field_roles_bind_and_round_trip(
         role: {"label": role.title(), "kind": "numeric"} for role in roles
     }
     definition = ModelDefinition.model_validate(parse_yaml(export_yaml(document)))
-    fields = {role: f"source_{role}" for role in roles}
+    fields = {role: "capturedVector" if role == "kind" else f"source_{role}" for role in roles}
     request = vector_request(definition, fields)
     calculation, invocation = build_model_calculation_request(
         request, ModelRegistry((definition,))
@@ -454,6 +454,7 @@ def test_configured_field_roles_bind_and_round_trip(
     assert isinstance(calculation, VectorFieldSelection)
     assert calculation.fields == fields
     assert invocation.inputs == request.inputs
+    assert model_vector_input_references(invocation.inputs) == {}
     assert (
         ModelInvocation.model_validate_json(invocation.model_dump_json(by_alias=True))
         == invocation

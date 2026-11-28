@@ -55,6 +55,7 @@ from eolab_app.raster.ports import RasterSourceAuthorizer
 from eolab_app.processing.model_definitions import ModelRegistry
 from eolab_app.processing.vector_input_models import (
     bind_saved_drawing_filters,
+    model_vector_input_references,
     private_vector_input,
 )
 from eolab_app.processing.model_operations import get_model_operation
@@ -961,13 +962,10 @@ class ProcessingService:
             prepared, presentation={"utcOffsetMinutes": request.utcOffsetMinutes}
         )
         selections = operation.vector_selections(calculation)
+        references = model_vector_input_references(invocation.inputs)
+        if references:
+            prepared = replace(prepared, input_references=tuple(references.values()))
         if saved_filters or receive_inputs is not None:
-            references = {
-                reference.id: reference
-                for selection in selections.values()
-                for source in (selection, *referenced_layers(selection.filter))
-                if (reference := private_vector_input(source)) is not None
-            }
             documents = (
                 list(await receive_inputs(references))
                 if receive_inputs is not None

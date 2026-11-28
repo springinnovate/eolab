@@ -20,7 +20,9 @@ from eolab_app.processing.temporal_series import (
     temporal_series_process_target,
 )
 from eolab_app.raster import sources
-from test_processing_jobs import HEADERS, store
+from test_model_runs_postgres import drawing_input, submit
+from test_polygon_summary_areas import rectangle
+from test_processing_jobs import HEADERS, boundary, store
 from tests.test_catalog_temporal import (
     ITEM_KEY,
     PRECIPITATION,
@@ -368,13 +370,20 @@ def test_stack_publishes_named_formulas_in_one_owned_job(
             assert stranger.get(url).status_code == 404
 
 
+@pytest.mark.parametrize("attached", [False, True], ids=["unavailable-catalog", "fresh-drawing"])
 def test_point_only_stack_does_not_authorize_an_unused_vector_area(
     temporal_boundary: TemporalBoundary,
+    boundary: Any,
+    attached: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Calculate the clicked cell when an unrelated selected vector is unavailable.
 
     Args:
         temporal_boundary: Admitted observations and a catalog without the selected vector.
+        boundary: Shared vector reader available when the duplicate uses its area.
+        attached: Submit a fresh drawing to retain with the invocation.
+        monkeypatch: Observe reads during execution and duplication.
     """
     client, worker, _, _, _ = temporal_boundary
     request = stack_request(client)
@@ -391,13 +400,31 @@ def test_point_only_stack_does_not_authorize_an_unused_vector_area(
             "filter": {"enabled": False, "match": "all", "rules": []},
         },
     }
-    job = submit_series(client, request)
+
+    documents = {}
+    if attached:
+        selection, documents = drawing_input(rectangle(-0.5, -0.5, 0.5, 0.5))
+        request["inputs"]["area"]["selection"] = selection
+    reads = Mock(wraps=worker.jobs.read_job_input)
+    monkeypatch.setattr(worker.jobs, "read_job_input", reads)
+    job = submit(client, request, documents)
     assert client.portal.call(worker.run_once)
+    reads.assert_not_called()
     ready = client.get(f"/api/processing/jobs/{job['jobId']}").json()
     assert ready["status"] == "ready", ready
     rows = list(csv.DictReader(StringIO(client.get(ready["result"]["url"]).text)))
     assert [row["value"] for row in rows] == ["10.0", "", "30.0"]
     assert [row["state"] for row in rows] == ["ok", "no_valid_data", "ok"]
+    if attached:
+        duplicate = {**request, "requestId": uuid4().hex}
+        duplicate["inputs"] = client.get(f"/api/processing/jobs/{job['jobId']}/invocation").json()["inputs"]
+        duplicate["inputs"]["metrics"]["calculations"] = [{"label": "Area mean", "expression": "mean(a)"}]
+        worker.areas = boundary[1].areas
+        copied = submit(client, duplicate)
+        assert client.portal.call(worker.run_once)
+        result = client.get(f"/api/processing/jobs/{copied['jobId']}").json()
+        assert result["status"] == "ready", result
+        reads.assert_called_once()
 
 
 def test_rate_series_keeps_original_units_intervals_and_observation_gaps(
