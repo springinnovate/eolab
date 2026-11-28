@@ -1,4 +1,5 @@
 /** Present data tools, their editable setup and one run's results in Analysis. */
+import { savedVectorLayerName } from "./vector-input.js";
 import { ToolTabStrip } from "../tool-tab-strip.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { processingDownloadUrl } from "../processing/api.js";
@@ -20,9 +21,10 @@ function formatModelRunCreatedTime(job) {
 
 /** Describe the explicit area shown in setup and saved run details.
  * @param {Object|null} area Model area descriptor.
+ * @param {Object<string,string>} [names] Original names of retained vector inputs.
  * @return {string} Source, bounds rounded to four decimal places, or predicate description.
  */
-export function describeModelArea(area) {
+export function describeModelArea(area, names) {
     if (!area) return "No analysis area selected.";
     if (area.kind === "wholeRaster") return "Whole raster";
     if (area.kind === "samplingBox") return `Sampling box · ${area.samplingBox.sideLengthKm} × ${area.samplingBox.sideLengthKm} km · center ${area.samplingBox.center.latitude.toFixed(4)}°, ${area.samplingBox.center.longitude.toFixed(4)}°`;
@@ -31,10 +33,11 @@ export function describeModelArea(area) {
             [key, Number.isFinite(value) ? value.toFixed(4) : "—"]));
         return `Box · W ${b.west}°, S ${b.south}°, E ${b.east}°, N ${b.north}°`;
     }
-    if (area.kind === "catalogSelection") return `${area.selection.layerName} · ${describeModelFilter(area.selection.filter)}`;
+    if (area.kind === "catalogSelection") return `${savedVectorLayerName(area.selection, names)} · ${describeModelFilter(area.selection.filter)}`;
     if (area.kind === "polygonGroup") {
         const count = area.members.length;
-        return `${area.name} · ${count} polygon ${count === 1 ? "layer" : "layers"} · Combined area`;
+        const layers = names ? area.members.map(({selection, label}) => savedVectorLayerName(selection, names, label)).join(", ") : "";
+        return `${area.name} · ${count} polygon ${count === 1 ? "layer" : "layers"} · Combined area${layers ? ` · ${layers}` : ""}`;
     }
     return "Saved polygon selection";
 }
@@ -690,16 +693,16 @@ export class ModelsView {
                     continue;
                 }
                 const handler = getModelInputHandler(input.type);
-                const description = handler ? handler.describe(value, input, {describeFilter: describeModelFilter}) :
+                const description = handler ? handler.describe(value, input, {describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames}) :
                     input.type === "optional_raster" ? value ? describeModelRaster(value, state.runs) : "None" :
                     input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · valid finite non-zero cells` :
-                        describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value) :
+                        describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value, invocation.vectorInputNames) :
                     input.type === "mask_source" && value.kind === "catalogRaster" ?
                     `${value.source.collectionId} / ${value.source.itemId} · valid cells greater than zero` :
                     ["raster", "catalog_raster"].includes(input.type) ? describeModelRaster(value, state.runs) :
                         input.type === "temporal_interval" ? describeTemporalInterval(value) :
                             input.type === "temporal_reduction" ? describeTemporalReduction(value) :
-                                input.type === "area_statistic" ? describeAreaStatistic(value) : describeModelArea(value);
+                                input.type === "area_statistic" ? describeAreaStatistic(value) : describeModelArea(value, invocation.vectorInputNames);
                 list.append(this.element("dt", input.label), this.element("dd", description));
             }
             for (const [name, parameter] of Object.entries(invocation.model.definition.parameters)) {

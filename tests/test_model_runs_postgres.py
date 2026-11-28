@@ -184,7 +184,9 @@ def test_undo_restores_terminal_run_history(
     assert response.status_code == 200, response.text
     assert response.json()["status"] == state
     assert response.json()["metadataExpiresAt"] == before["metadataExpiresAt"]
-    assert client.get(base + "/invocation").status_code == 200
+    invocation = client.get(base + "/invocation")
+    assert invocation.status_code == 200
+    assert invocation.json()["vectorInputNames"] == {drawing["reference"]["id"]: "Study sites"}
     assert not client.portal.call(worker.run_once)
     with store._transaction() as cursor:
         cursor.execute("SELECT FROM processing.inputs WHERE id=%s", (drawing["reference"]["id"],))

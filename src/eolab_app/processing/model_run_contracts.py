@@ -283,6 +283,16 @@ class ModelInvocation(ModelSchema):
         return self
 
 
+class SavedModelInvocation(ModelInvocation):
+    """Display a run's original setup with the names of its retained vector inputs.
+
+    Attributes:
+        vectorInputNames: Names from the original documents, keyed by private input ID.
+    """
+
+    vectorInputNames: dict[OpaqueId, str] = Field(default_factory=dict, exclude_if=lambda names: not names)
+
+
 class ModelRunSpec(ModelSchema):
     """The saved calculation instructions used by the model worker.
 

@@ -1502,14 +1502,15 @@ class ProcessingService:
             identifier: The accepted model run's job ID.
 
         Returns:
-            The saved recipe, inputs and effective parameter values as JSON data.
+            The saved recipe, inputs, effective parameters and original vector layer names.
 
         Raises:
             ProcessingError: If the session cannot access the run or its metadata
                 is no longer available.
         """
-        row = await asyncio.to_thread(self.jobs.get, identifier, owner)
-        return read_model_invocation(row).model_dump(mode="json", by_alias=True)
+        row = await asyncio.to_thread(self.jobs.get, identifier, owner, include_input_names=True)
+        invocation = read_model_invocation(row).model_dump(mode="json", by_alias=True)
+        return {**invocation, "vectorInputNames": row["vector_input_names"]}
 
     async def list_model_runs(
         self, owner: str, limit: int, cursor: str | None

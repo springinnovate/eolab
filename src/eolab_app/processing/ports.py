@@ -283,15 +283,18 @@ class JobStore(Protocol):
         """
         ...
 
-    def get(self, identifier: str, owner: str) -> dict[str, Any]:
-        """Read one owned job without exposing another session's existence.
+    def get(
+        self, identifier: str, owner: str, *, include_input_names: bool = False
+    ) -> dict[str, Any]:
+        """Read one owned job and optionally the layer names for its saved input details.
 
         Args:
             identifier: Opaque job ID.
             owner: Current session hash.
+            include_input_names: Include names from the job's retained vector documents.
 
         Returns:
-            Owned job record.
+            Owned job record with a mapping of input IDs to names when requested.
 
         Raises:
             ProcessingError: If no owned record exists.

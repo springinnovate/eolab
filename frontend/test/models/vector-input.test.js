@@ -5,7 +5,7 @@ import {modelVectorSources, bindModelVectorInputs} from "../../src/model-vector-
 import {describeDrawingVectorLayer} from "../../src/annotations/summary-area.js";
 import {exportAnnotationGeoJSON} from "../../src/annotations/geojson.js";
 import {ModelsController} from "../../src/models/controller.js";
-import {ModelsView} from "../../src/models/view.js";
+import {ModelsView, describeModelArea} from "../../src/models/view.js";
 import {ProcessingJobs} from "../../src/processing/jobs.js";
 import {captureModelSubmission, createModelDraft} from "../../src/models/inputs.js";
 import {getModelInputHandler, supportsModelInput} from "../../src/models/input-handlers.js";
@@ -161,6 +161,10 @@ test("a scalar role can submit either real editor text field through an ordinary
         assert.deepEqual(h.submitted[0].inputs.features, {selection: {kind: "capturedVector", reference, layerName: "features", filter: allFeatures}, fields: {identifier: attribute}});
         assert.deepEqual(captures[0].features[0].properties, {name: "North", note: "Wetland"});
         assert.equal(captures[0].features[0].id, "first");
+        const readInvocation = h.api.readModelInvocation;
+        h.api.readModelInvocation = async () => ({...await readInvocation(), vectorInputNames: {[reference.id]: "Survey"}});
+        await h.controller.showRun(job().jobId);
+        assert.ok(h.view.run.inputs.querySelectorAll("dd").some(row => row.textContent.startsWith("Survey ·")));
     }
 });
 
@@ -254,7 +258,15 @@ test("saved input descriptions use recipe labels instead of operation-specific w
     const handler = getModelInputHandler("vector");
     assert.equal(handler.describe({selection, fields: {baseline: "year", comparison: "measurement", category: "region_name"}},
         alternateDefinition, {describeFilter: () => "West regions"}),
-    "Baseline measurement: year · Comparison measurement: measurement · Region category: region_name · West regions");
+    "observations · Baseline measurement: year · Comparison measurement: measurement · Region category: region_name · West regions");
+    const first = {kind: "capturedVector", reference: {id: "first"}, layerName: "features", filter: allFeatures};
+    const second = {...first, reference: {id: "second"}};
+    const vectorInputNames = {first: "Stream buffers", second: "Trial orchard"};
+    assert.equal(handler.describe({selection: first, fields: {}}, {type: "vector"},
+        {describeFilter: () => "All features", vectorInputNames}), "Stream buffers · All features");
+    assert.match(describeModelArea({kind: "catalogSelection", selection: second}, vectorInputNames), /^Trial orchard ·/);
+    const group = {kind: "polygonGroup", name: "Survey", members: [first, second].map(selection => ({selection, label: "features"}))};
+    assert.match(describeModelArea(group, vectorInputNames), /Stream buffers, Trial orchard/);
 });
 
 test("repeated vector cards keep independent controls, accessible numbering and focus through adding and removing", async t => {
@@ -388,7 +400,7 @@ test("duplicated repeated inputs restore all rows and saved labels without a liv
     assert.deepEqual(h.submitted[0].inputs.features.rows, [...input.rows, {fields: {attribute: "measurement"}, parameters: {method: "combined"}}]);
     assert.deepEqual(h.submitted[0].inputs.features.selection, selection);
     assert.equal(getModelInputHandler("vector").describe(input, repeatedDefinition, {describeFilter: () => "West regions"}),
-        "Location identifier: region_name · Measurement 1: Measured field: measurement, Method: Typical amount · Measurement 2: Measured field: year, Method: Combined amount · West regions");
+        "observations · Location identifier: region_name · Measurement 1: Measured field: measurement, Method: Typical amount · Measurement 2: Measured field: year, Method: Combined amount · West regions");
     input.rows[0].parameters.method = "combined";
     assert.equal(h.submitted[0].inputs.features.rows[0].parameters.method, "typical");
 });

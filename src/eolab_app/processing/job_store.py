@@ -851,15 +851,18 @@ class PostgresJobStore:
             )
             return cursor.fetchone()
 
-    def get(self, identifier: str, owner: str) -> dict[str, Any]:
-        """Read one owned job without exposing another session's existence.
+    def get(
+        self, identifier: str, owner: str, *, include_input_names: bool = False
+    ) -> dict[str, Any]:
+        """Read one owned job and optionally the layer names for its saved input details.
 
         Args:
             identifier: Opaque job ID.
             owner: Current session hash.
+            include_input_names: Include names from the job's retained vector documents.
 
         Returns:
-            Owned job record.
+            Owned job record with a mapping of input IDs to names when requested.
 
         Raises:
             ProcessingError: If no owned record exists.
@@ -870,6 +873,14 @@ class PostgresJobStore:
                 (identifier, owner),
             )
             row = cursor.fetchone()
+            if row and include_input_names and row["retained_metadata"]:
+                cursor.execute(
+                    "SELECT i.id, i.payload->>'name' AS name FROM processing.job_inputs r "
+                    "JOIN processing.inputs i ON i.id=r.input_id "
+                    "WHERE r.job_id=%s AND i.media_type='application/geo+json'",
+                    (row["job_id"],),
+                )
+                row["vector_input_names"] = {record["id"]: record["name"] for record in cursor}
         if not row:
             raise ProcessingError(
                 "job_not_found", "This processing job is unavailable.", 404

@@ -198,14 +198,25 @@ function restoreVectorInput(state, value, definition) {
         capturedRowFields: Object.fromEntries(Object.keys(definition.rows.fields).map(role => [role, [...new Set(value.rows.map(row => row.fields[role]))]]))});
 }
 
+/** Name a saved vector selection from its original document or file layer.
+ * @param {Object} selection Path-free vector identity saved with the run.
+ * @param {Object<string,string>} [names] Names of the run's retained input documents.
+ * @param {string} [label] Map label saved for a group member, defaulting to its file layer name.
+ * @return {string} Original layer name for run details.
+ */
+export function savedVectorLayerName(selection, names, label = selection.layerName) {
+    return names?.[selection.reference?.id] ?? label;
+}
+
 /** Describe a saved vector input using configured field labels and its captured filter.
  * @param {VectorInputValue} value Validated saved invocation input.
  * @param {VectorInputDefinition} definition Installed field labels.
- * @param {{describeFilter:(filter:Object)=>string}} formatters Owning view's predicate formatter.
+ * @param {{describeFilter:(filter:Object)=>string,vectorInputNames?:Object<string,string>}} formatters Predicate formatter and saved layer names.
  * @return {string} Readable fields and numbered rows followed by the feature selection.
  */
 function describeVectorInput(value, definition, formatters) {
-    return [...Object.entries(definition.fields ?? {}).map(([role, field]) => `${field.label}: ${value.fields[role]}`),
+    return [savedVectorLayerName(value.selection, formatters.vectorInputNames),
+        ...Object.entries(definition.fields ?? {}).map(([role, field]) => `${field.label}: ${value.fields[role]}`),
         ...(definition.rows ? value.rows.map((row, index) => `${definition.rows.itemLabel} ${index + 1}: ${[
             ...Object.entries(definition.rows.fields).map(([role, field]) => `${field.label}: ${row.fields[role]}`),
             ...Object.entries(definition.rows.parameters).map(([name, parameter]) =>

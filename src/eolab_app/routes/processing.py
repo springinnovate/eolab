@@ -46,7 +46,7 @@ from eolab_app.polygon_areas import (
 from eolab_app.processing.service import ProcessingService
 from eolab_app.processing.model_run_contracts import (
     ModelJobResponse,
-    ModelInvocation,
+    SavedModelInvocation,
     ModelLibrary,
     ModelRunList,
     ModelRunNameRequest,
@@ -620,7 +620,7 @@ def create_processing_router(
             },
         )
 
-    @router.get("/jobs/{job_id}/invocation", response_model=ModelInvocation)
+    @router.get("/jobs/{job_id}/invocation", response_model=SavedModelInvocation)
     async def read_saved_model_inputs(
         job_id: JobId, request: Request, response: Response
     ) -> dict[str, Any]:
