@@ -1,6 +1,6 @@
 """Read authorized native vector layers without narrowing their feature identities."""
 
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import date
 import json
@@ -88,8 +88,8 @@ def open_native_vector_layer(
         yield layer
 
 
-def iter_native_features(layer: "ogr.Layer") -> Iterator["ogr.Feature"]:
-    """Stream native features and translate errors from advancing the source only.
+def iter_native_features(layer: "ogr.Layer") -> Generator["ogr.Feature", None, None]:
+    """Stream native features from an open layer. Close a partial scan before closing the layer.
 
     Args:
         layer: Open authorized layer with candidate filters already configured.

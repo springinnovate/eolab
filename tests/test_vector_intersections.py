@@ -1,25 +1,28 @@
 """Check which original features survive exact layer intersection."""
 
 import asyncio
+import weakref
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 from typing import Any
 
 import fiona
+from osgeo import gdal, ogr
 import pytest
 from shapely.geometry import LineString, Point, Polygon, box, mapping
 from shapely.geometry.base import BaseGeometry
 
 from eolab_app.attribute_filter import VectorFilter
-from eolab_app.bounded_vector import count_selected_features, resolve_vector_file_selection
+from eolab_app.bounded_geometry import GeometryValidationError
+from eolab_app.bounded_vector import VectorReadLimits, count_selected_features, resolve_vector_file_selection
 from eolab_app.catalog_selection import (
     ResolvedCatalogSelection,
     UploadedSelection,
     DrawingSelection,
     VectorSelection,
 )
-from eolab_app.feature_intersection import bind_intersections, match_features
+from eolab_app.feature_intersection import bind_intersections, iter_original_features, match_features
 from eolab_app.polygon_areas import SummaryPolygon
 from eolab_app.vector.display_feature_ids import display_feature_ranges
 from eolab_app.vector.parcels import read_parcel_rows
@@ -94,6 +97,82 @@ def test_filtered_source_uses_exact_geometry_and_includes_boundary_contact(tmp_p
     ])
     assert match_features(target, {str(UUID(int=1)): polygons}, _spatial_rule()).ids == {1, 2, 5}
     assert match_features(target, {str(UUID(int=1)): ()}, _spatial_rule()).counts == {"matched": 0, "total": 6}
+
+
+@pytest.mark.parametrize("indexed", [False, True], ids=["scan", "indexed"])
+@pytest.mark.parametrize("stop", ["close", "exhaust", "coordinate-limit"])
+def test_native_handles_are_released_before_dataset_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, indexed: bool, stop: str
+) -> None:
+    """Check native handle lifetimes at the real GeoPackage's close boundary.
+
+    Args:
+        tmp_path: Directory for the original polygon.
+        monkeypatch: Observe OGR handles without extending their lifetimes.
+        indexed: Read the exact feature ID instead of scanning the layer.
+        stop: Close after one row, exhaust the iterator, or raise a read limit.
+    """
+    source = _write_layer(tmp_path / "lifetime.gpkg", [(box(0, 0, 1, 1), "area")])
+    features: list[weakref.ReferenceType[ogr.Feature]] = []
+    geometries: list[weakref.ReferenceType[ogr.Geometry]] = []
+    live_at_close = []
+    get_fid = ogr.Feature.GetFID
+    get_geometry = ogr.Feature.GetGeometryRef
+    exit_dataset = gdal.Dataset.__exit__
+
+    def record_id(feature: ogr.Feature) -> int:
+        """Record a weak reference to the feature and return its native ID."""
+        features.append(weakref.ref(feature))
+        return get_fid(feature)
+
+    def record_geometry(feature: ogr.Feature) -> ogr.Geometry:
+        """Record a weak reference to the polygon borrowed from this feature."""
+        geometry = get_geometry(feature)
+        geometries.append(weakref.ref(geometry))
+        return geometry
+
+    def record_close(dataset: gdal.Dataset, *exc: Any) -> Any:
+        """Record live wrappers immediately before GDAL closes the real dataset."""
+        live_at_close.append(
+            (
+                sum(ref() is not None for ref in features),
+                sum(ref() is not None for ref in geometries),
+            )
+        )
+        return exit_dataset(dataset, *exc)
+
+    monkeypatch.setattr(ogr.Feature, "GetFID", record_id)
+    monkeypatch.setattr(ogr.Feature, "GetGeometryRef", record_geometry)
+    monkeypatch.setattr(gdal.Dataset, "__exit__", record_close)
+    limits = (
+        VectorReadLimits(coordinates_per_feature=1)
+        if stop == "coordinate-limit"
+        else None
+    )
+    read_geometry = not indexed or stop == "coordinate-limit"
+    rows = iter_original_features(
+        source,
+        limits,
+        None,
+        feature_ids=[1] if indexed else None,
+        read_geometry=read_geometry,
+    )
+    if stop == "coordinate-limit":
+        with pytest.raises(GeometryValidationError, match="coordinate limit"):
+            next(rows)
+    else:
+        fid, properties, polygon = next(rows)
+        assert fid == 1 and properties["group"] == "area"
+        if stop == "close":
+            rows.close()
+        else:
+            assert list(rows) == []
+        if indexed:
+            assert polygon is None
+        else:
+            assert polygon.equals(box(0, 0, 1, 1))
+    assert features and bool(geometries) == read_geometry
+    assert live_at_close == [(0, 0)]
 
 
 def _write_native_geometry(path: Path, wkt: str) -> ResolvedCatalogSelection:
