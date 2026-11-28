@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -10,11 +11,15 @@ from eolab_app.processing.habitat_runtime import estimate_habitat_completion
 from eolab_app.processing.model_runs import compact_model_timings
 from eolab_app.processing.model_run_contracts import ModelJobResponse
 from eolab_app.processing.model_runs import serialize_model_job
+from eolab_app.processing.stage_progress import stage_snapshot, stage_start
 from test_model_progress import model_row
 
 
-def completed_alignment() -> dict[str, Any]:
+def completed_alignment(*, history_has_mask: bool = True) -> dict[str, Any]:
     """Build an active alignment and three completed analogs for a deterministic forecast.
+
+    Args:
+        history_has_mask: Whether earlier runs aligned a raster reference or output mask.
 
     Returns:
         An owned Habitat row with measured alignment, fitting, prediction and publication.
@@ -51,7 +56,14 @@ def completed_alignment() -> dict[str, Any]:
             }
         )
         cursor = end
-    records = [{"work": work, "grid": grid, "stages": stages} for _ in range(3)]
+    records = [
+        {
+            "work": {**work, "masks": int(history_has_mask)},
+            "grid": grid,
+            "stages": stages if history_has_mask else stages[1:],
+        }
+        for _ in range(3)
+    ]
     row["summary"].update(
         timingWork=work, grid=grid, timingHistory=compact_model_timings(records)
     )
@@ -82,6 +94,54 @@ def test_completed_alignment_still_forecasts_fitting_prediction_and_publication(
     response = ModelJobResponse.model_validate(serialize_model_job(row)).model_dump()
     estimate = response["completionEstimate"]
     assert 0 < estimate["lowerSeconds"] <= 46 <= estimate["upperSeconds"]
+
+
+@pytest.mark.parametrize("history_has_mask", [False, True])
+def test_forecast_after_adding_or_removing_raster_alignment(
+    history_has_mask: bool,
+) -> None:
+    """Keep the remaining schedule usable when a previous phase differs.
+
+    Args:
+        history_has_mask: Add a raster mask to vector-only histories, or remove it.
+    """
+    row = completed_alignment(history_has_mask=history_has_mask)
+    row["summary"]["timingWork"]["masks"] = int(not history_has_mask)
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    stages = []
+    with patch("eolab_app.processing.model_runs.datetime", wraps=datetime) as clock:
+        if not history_has_mask:
+            alignment = stage_start("preparing_rasters", start)
+            stages.append(alignment)
+            row["progress"] = stage_snapshot(stages)
+            clock.now.return_value = start
+            assert serialize_model_job(row)["completionEstimate"] == {
+                "lowerSeconds": None,
+                "upperSeconds": None,
+            }
+            start += timedelta(seconds=3)
+            alignment["endedAt"] = start.isoformat()
+
+        for phase, seconds, done, total, unit, remaining in (
+            ("Fitting response models", 10, 6, 12, "fits", 41),
+            ("Predicting raster windows", 28, 2, 4, "windows", 22),
+            ("publishing_outputs", 8, 0, 1, "files", 4),
+        ):
+            stage = stage_start(phase, start)
+            midpoint = start + timedelta(seconds=seconds / 2)
+            stage.update(completed=done, total=total, unit=unit)
+            if done:
+                stage["lastProgressAt"] = midpoint.isoformat()
+            stages.append(stage)
+            row["progress"] = stage_snapshot(stages)
+            clock.now.return_value = midpoint
+            estimate = ModelJobResponse.model_validate(
+                serialize_model_job(row)
+            ).completionEstimate
+            assert estimate is not None and estimate.lowerSeconds is not None
+            assert estimate.lowerSeconds <= remaining <= estimate.upperSeconds
+            start += timedelta(seconds=seconds)
+            stage["endedAt"] = start.isoformat()
 
 
 @pytest.mark.parametrize(

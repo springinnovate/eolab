@@ -234,6 +234,7 @@ def estimate_habitat_completion(
     occupied = _covered_cells(work, cells)
     history = summary.get("timingHistory", [])
     observed = {stage["phase"]: stage for stage in stages}
+    active_phase = stages[-1]["phase"] if stages else None
     comparable = []
     seen_areas: set[str] = set()
     current_repeat = any(h["work"]["sourceArea"] == work["sourceArea"] for h in history)
@@ -246,7 +247,7 @@ def estimate_habitat_completion(
         if (
             old["mode"] != work["mode"]
             or "publishing_outputs" not in sample["stages"]
-            or not observed.keys() <= sample["stages"].keys()
+            or (active_phase is not None and active_phase not in sample["stages"])
         ):
             continue
         same_area = old["sourceArea"] == work["sourceArea"]

@@ -224,6 +224,7 @@ def test_new_habitat_submissions_reuse_values_after_edits_and_retain_private_own
             assert client.portal.call(worker.run_once)
             ready = client.get(f"/api/processing/jobs/{job['jobId']}").json()
             assert ready["status"] == "ready", ready["error"]
+            assert ready["completionEstimate"] is None
             downloads = {
                 f["name"]: client.get(f["url"]) for f in ready["artifacts"]["files"]
             }
