@@ -84,52 +84,6 @@ def test_completed_alignment_still_forecasts_fitting_prediction_and_publication(
     assert 0 < estimate["lowerSeconds"] <= 46 <= estimate["upperSeconds"]
 
 
-@pytest.mark.parametrize("predictors,responses", [(5, 2), (20, 18)])
-@pytest.mark.parametrize("masks", [0, 1, 2])
-def test_forecast_charges_only_for_raster_masks(
-    predictors: int, responses: int, masks: int
-) -> None:
-    """Price mask alignment independently of the selected prediction and response bands.
-
-    Args:
-        predictors: Selected predictor count in this run.
-        responses: Selected response count in this run.
-        masks: Reference and output rasters that must actually be aligned.
-    """
-    summary = completed_alignment()["summary"]
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    cells = 760 * 760
-    work = {
-        **summary["timingWork"],
-        "predictors": predictors,
-        "responses": responses,
-        "masks": masks,
-        "tiles": 36,
-    }
-    # Both selected stacks can use this history. Hold publication fixed so its
-    # separate response-dependent cost does not obscure the mask contribution.
-    previous = {**work, "predictors": 10, "responses": 6, "masks": 2}
-    stages = {
-        "preparing_rasters": {"seconds": 40, "total": 8, "position": 0},
-        "preparing_habitat_references": {"seconds": 10, "total": None, "position": 1},
-        "publishing_outputs": {"seconds": 0, "total": 3, "position": 2},
-    }
-    sample = {"work": previous, "cells": cells, "stages": stages}
-    history = {"timingWork": work, "timingHistory": [sample] * 3}
-    expected = {"lowerSeconds": 8 + 16 * masks, "upperSeconds": 13 + 25 * masks}
-    assert estimate_habitat_completion(history, [], now) == expected
-    summary = {**history, "grid": {"width": 760, "height": 760, "nativeBlocks": 4}}
-    assert estimate_habitat_completion(summary, [], now) == expected
-    # The same number of cells in a narrow grid requires eight blocks per mask.
-    summary["grid"] = {"width": 152, "height": 3800, "nativeBlocks": 8}
-    expected_narrow = {"lowerSeconds": 8 + 32 * masks, "upperSeconds": 13 + 50 * masks}
-    assert estimate_habitat_completion(summary, [], now) == expected_narrow
-    if masks == 0:
-        del stages["preparing_rasters"]
-        previous["masks"] = 0
-        assert estimate_habitat_completion(summary, [], now) == expected
-
-
 @pytest.mark.parametrize(
     "status", ["cancelling", "cancelled", "failed", "interrupted", "expired", "deleted"]
 )
@@ -260,3 +214,49 @@ def test_partial_training_records_never_supply_time_to_ready() -> None:
         "lowerSeconds": None,
         "upperSeconds": None,
     }
+
+
+@pytest.mark.parametrize("predictors,responses", [(5, 2), (20, 18)])
+@pytest.mark.parametrize("masks", [0, 1, 2])
+def test_forecast_charges_only_for_raster_masks(
+    predictors: int, responses: int, masks: int
+) -> None:
+    """Price mask alignment independently of the selected prediction and response bands.
+
+    Args:
+        predictors: Selected predictor count in this run.
+        responses: Selected response count in this run.
+        masks: Reference and output rasters that must actually be aligned.
+    """
+    summary = completed_alignment()["summary"]
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    cells = 760 * 760
+    work = {
+        **summary["timingWork"],
+        "predictors": predictors,
+        "responses": responses,
+        "masks": masks,
+        "tiles": 36,
+    }
+    # Both selected stacks can use this history. Hold publication fixed so its
+    # separate response-dependent cost does not obscure the mask contribution.
+    previous = {**work, "predictors": 10, "responses": 6, "masks": 2}
+    stages = {
+        "preparing_rasters": {"seconds": 40, "total": 8, "position": 0},
+        "preparing_habitat_references": {"seconds": 10, "total": None, "position": 1},
+        "publishing_outputs": {"seconds": 0, "total": 3, "position": 2},
+    }
+    sample = {"work": previous, "cells": cells, "stages": stages}
+    history = {"timingWork": work, "timingHistory": [sample] * 3}
+    expected = {"lowerSeconds": 8 + 16 * masks, "upperSeconds": 13 + 25 * masks}
+    assert estimate_habitat_completion(history, [], now) == expected
+    summary = {**history, "grid": {"width": 760, "height": 760, "nativeBlocks": 4}}
+    assert estimate_habitat_completion(summary, [], now) == expected
+    # The same number of cells in a narrow grid requires eight blocks per mask.
+    summary["grid"] = {"width": 152, "height": 3800, "nativeBlocks": 8}
+    expected_narrow = {"lowerSeconds": 8 + 32 * masks, "upperSeconds": 13 + 50 * masks}
+    assert estimate_habitat_completion(summary, [], now) == expected_narrow
+    if masks == 0:
+        del stages["preparing_rasters"]
+        previous["masks"] = 0
+        assert estimate_habitat_completion(summary, [], now) == expected
