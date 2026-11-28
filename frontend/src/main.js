@@ -1566,10 +1566,9 @@ async function initializeCatalog(
     let modelFilterControls = null;
     /** Expose the drawing owner's filter action to both Map contents and model setup.
      * @param {string} key Map layer being edited.
-     * @param {()=>boolean} [current] Whether the inline edit is still active.
      * @return {Object|null} The current drawing filter and its apply/cancel actions.
      */
-    function drawingFilterTarget(key, current) {
+    function drawingFilterTarget(key) {
         const annotation = annotations?.filterTarget(key);
         if (!annotation) return null;
         const record = mapLayerController.getRecord(key);
@@ -1577,12 +1576,12 @@ async function initializeCatalog(
             filter: record?.requestedSpatialFilter ?? annotation.filter,
             status: record?.spatialFilterError ?? annotation.status,
             cancelPending: () => drawingFilterAttempts.delete(key),
-            apply: candidate => {
+            apply: (candidate, context) => {
                 if (record) {
                     delete record.requestedSpatialFilter;
                     delete record.spatialFilterError;
                 }
-                return applyDrawingFilter(key, candidate, {current});
+                return applyDrawingFilter(key, candidate, {current: context?.isCurrent});
             },
         };
     }
@@ -1798,8 +1797,7 @@ async function initializeCatalog(
         editVectorFilter: request => {
             modelFilterControls?.destroy();
             const layerKey = request.source.key;
-            const edit = new AbortController();
-            const drawing = drawingFilterTarget(layerKey, () => request.isCurrent() && !edit.signal.aborted);
+            const drawing = drawingFilterTarget(layerKey);
             const target = drawing ?? {key: layerKey, label: request.source.label, source: request.source,
                 fields: request.source.fields ?? [], filter: request.filter};
             modelFilterControls = new VectorFilterControls({host: request.host, inspection: mapInspection,
@@ -1807,9 +1805,14 @@ async function initializeCatalog(
                     .map(({id, label, count}) => ({id, label, count})),
                 getTarget: key => key === layerKey && request.isCurrent() ? target : null});
             modelFilterControls.open(layerKey, {filter: request.filter,
-                apply: drawing?.apply ?? (async candidate => request.apply(await spatialViews.bind(layerKey, candidate))),
-                complete: request.complete, cancel: () => { edit.abort(); request.cancel(); },
-                applyLabel: "Apply filter", filterLabel: "Selected features", onClose: () => { edit.abort(); request.close(); },
+                apply: async (candidate, isCurrent) => {
+                    const current = () => isCurrent() && request.isCurrent();
+                    if (drawing) return drawing.apply(candidate, {isCurrent: current});
+                    const filter = await spatialViews.bind(layerKey, candidate);
+                    return current() ? request.apply(filter) : null;
+                },
+                complete: request.complete, cancel: request.cancel,
+                applyLabel: "Apply filter", filterLabel: "Selected features", onClose: request.close,
                 help: "Change the filter for this map item and every tool input using it. Create a copy to use a different filter.",
             });
         },

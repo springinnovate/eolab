@@ -180,7 +180,8 @@ test("analysis filters submit only the explicitly applied complete draft and exp
         inspection: { showFilter() {}, hideFilter() {}, updateLayerEditorName() {} },
         setTimer() { throw Error("An analysis draft must not auto-apply"); }, clearTimer() {},
     });
-    const action = { apply: candidate => { applied.push(candidate); return new Promise(done => { resolve = done; }); },
+    const attempts = [];
+    const action = { apply: (candidate, isCurrent) => { attempts.push(isCurrent); applied.push(candidate); return new Promise(done => { resolve = done; }); },
         complete: area => completed.push(area), cancel: () => { cancellations++; resolve(null); } };
     controls.open("countries", action);
     assert.equal(controls.applyButton.textContent, "Use filtered features & calculate");
@@ -192,9 +193,14 @@ test("analysis filters submit only the explicitly applied complete draft and exp
     assert.equal(controls.cancelButton.hidden, false);
     controls.cancelButton.dispatchEvent(new Event("click")); await flush();
     assert.equal(cancellations, 1); assert.equal(completed.length, 0);
+    controls.applyButton.dispatchEvent(new Event("click"));
+    assert.equal(attempts[0](), false);
+    assert.equal(attempts[1](), true);
+    resolve(null); await flush();
     input.value = ""; input.dispatchEvent(new Event("input"));
     assert.equal(controls.applyButton.disabled, true);
-    controls.close(); assert.equal(applied.length, 1);
+    controls.close(); assert.equal(applied.length, 2);
+    assert.equal(attempts[1](), false);
     controls.open("countries", action);
     const next = controls.rules.children[0].children[2];
     next.value = "2025"; next.dispatchEvent(new Event("input"));
