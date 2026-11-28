@@ -15,6 +15,7 @@ from eolab_app.catalog_selection import (
     VectorFilter,
     VectorSourceOwners,
 )
+from eolab_app.polygon_areas import PolygonSummaryInput
 from eolab_app.processing.models import ProcessingError
 from eolab_app.rendering.errors import PublishedLayerChangedError, PublishedLayerNotAuthorizedError
 from eolab_app.routes.browser_identity import get_browser_owner_hash
@@ -39,7 +40,7 @@ class DrawnIntersection(BaseModel):
     """Find which committed target drawings touch a filtered polygon view."""
 
     model_config = ConfigDict(extra="forbid")
-    target: DrawingSelection
+    target: DrawingSelection | PolygonSummaryInput
     filter: VectorFilter
     properties: tuple[DrawingProperties, ...] = Field(max_length=500)
 
@@ -100,7 +101,10 @@ def create_spatial_filter_router(
         async def apply() -> list[int]:
             """Compare the committed target drawing against the selected original polygons."""
             async with AsyncExitStack() as stack:
-                target = await stack.enter_async_context(reader.open_polygon_view(body.target, credentials))
+                target = (
+                    body.target.polygons if isinstance(body.target, PolygonSummaryInput)
+                    else await stack.enter_async_context(reader.open_polygon_view(body.target, credentials))
+                )
                 if len(body.properties) != len(target):
                     raise HTTPException(409, "The target drawing changed. Reapply its filter.")
                 validate_filter(body.filter, {"name": "str", "note": "str"})

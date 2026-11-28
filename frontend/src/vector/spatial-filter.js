@@ -18,6 +18,17 @@ export async function applySpatialFilter(operation, body, signal) {
     return result;
 }
 
+/** Identify selected features at the last saved revision of a linked drawing.
+ * @param {{id:string,revision:number,pending:boolean}} source Linked editor revision.
+ * @param {string[]} featureIds Selected polygon IDs in source order.
+ * @return {Object} Private, revision-bound polygon selection.
+ * @throws {Error} If the selected edits are still being saved.
+ */
+function savedDrawingSelection({id, revision, pending}, featureIds) {
+    if (pending) throw new Error("Save the drawing changes before using this layer as a filter.");
+    return {kind: "drawing", polygonArea: {drawingLayerId: id, revision, featureIds}};
+}
+
 /** Read the current source of a map condition, including hidden and duplicated polygon views. */
 export class SpatialFilterViews {
     /** @param {Object} options Dependencies supplied by browser composition.
@@ -40,11 +51,7 @@ export class SpatialFilterViews {
      * @throws {Error} If the device polygons could not be saved for the comparison.
      */
     async drawing(layer, filter) {
-        if (layer.drawingSource) {
-            const {id, revision, pending} = layer.drawingSource;
-            if (pending) throw new Error("Save the drawing changes before using this layer as a filter.");
-            return {kind: "drawing", polygonArea: {drawingLayerId: id, revision, featureIds: layer.selectedIds(filter)}};
-        }
+        if (layer.drawingSource) return savedDrawingSelection(layer.drawingSource, layer.selectedIds(filter));
         const polygons = this.drawingGeometry(layer.polygons, filter);
         if (!polygons.length) return {kind: "drawing", polygonArea: null};
         const key = JSON.stringify([layer.key, filter === EMPTY_VECTOR_FILTER]);
@@ -80,6 +87,36 @@ export class SpatialFilterViews {
                 return {polygons: JSON.parse(entry.signature)};
         }
         return null;
+    }
+
+    /** Match committed features in source order, including other contributors in the same layer.
+     * @param {Object} layer Detached drawing view being filtered.
+     * @param {Object} filter Bound field and spatial conditions.
+     * @param {()=>boolean} isCurrent Whether this edit still owns the result.
+     * @return {Promise<string[]>} IDs matched in the completed requests.
+     * @throws {Error} If a comparison fails or a linked revision is unavailable.
+     */
+    async matchingDrawingIds(layer, filter, isCurrent) {
+        const matches = [];
+        let start = 0;
+        while (start < layer.polygons.length && isCurrent()) {
+            let end = start, coordinates = 0;
+            // Each request shares the polygon count and coordinate limits of PolygonSummaryInput.
+            while (end < layer.polygons.length && end - start < 500) {
+                const count = layer.polygons[end].vertices.length + 1;
+                if (end > start && coordinates + count > 100000) break;
+                coordinates += count;
+                end++;
+            }
+            const polygons = layer.polygons.slice(start, end);
+            const target = layer.drawingSource ? savedDrawingSelection(layer.drawingSource, polygons.map(polygon => polygon.id))
+                : {polygons: this.drawingGeometry(polygons, EMPTY_VECTOR_FILTER)};
+            const properties = polygons.map(({name, note}) => ({name, note}));
+            const positions = await applySpatialFilter("drawings", {target, filter, properties});
+            for (const index of positions) matches.push(polygons[index].id);
+            start = end;
+        }
+        return matches;
     }
 
     /** Capture each chosen view's applied filter and reject references back to the target.

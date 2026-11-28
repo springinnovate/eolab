@@ -7,7 +7,7 @@ import { MapFeatureHover } from "./map-feature-hover.js";
 import { findVectorLayerAtPointer } from "./vector/feature-hover.js";
 import { getFeatureInfoViewport } from "./vector/feature-info-viewport.js";
 import { annotationSummaryPolygons, filterAnnotationPolygons } from "./annotations/summary-area.js";
-import { applySpatialFilter, SpatialFilterViews } from "./vector/spatial-filter.js";
+import { SpatialFilterViews } from "./vector/spatial-filter.js";
 import { VectorSelectionOverlay } from "./vector/selection-overlay.js";
 import { MapInteractionTools } from "./map-interaction-tools.js";
 import { resolveVisitorControls, visitorInitialPanels, VISITOR_CONTROLS_VERSION } from "./visitor-controls.js";
@@ -1552,10 +1552,8 @@ async function initializeCatalog(
         const captured = await spatialViews.bind(key, candidate, layers);
         const spatial = captured.enabled && captured.rules.some(rule => rule.operator === "intersects");
         if (spatial) {
-            const original = await spatialViews.drawing(target, EMPTY_VECTOR_FILTER);
-            const properties = target.polygons.map(({name, note}) => ({name, note}));
-            const positions = await applySpatialFilter("drawings", {target: original, filter: captured, properties});
-            captured.matchingIds = positions.map(index => target.polygons[index].id);
+            captured.matchingIds = await spatialViews.matchingDrawingIds(target, captured,
+                () => drawingFilterAttempts.get(key) === attempt && (!current || current()));
         }
         const editor = annotations.filterTarget(key);
         if (!editor || drawingFilterAttempts.get(key) !== attempt || (current && !current())) return null;

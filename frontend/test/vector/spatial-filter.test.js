@@ -63,6 +63,27 @@ test("a hidden duplicate follows its own filter and keeps its identity across re
     await assert.rejects(views.bind("parcels", original.filter), /refer back/);
 });
 
+test("a collaborative drawing matches every contributor in bounded preview requests", async t => {
+    const polygons = Array.from({length: 501}, (_, index) => ({id: String(index), name: `Site ${index}`, note: "",
+        vertices: [[0,0],[1,0],[0,1]]}));
+    const layer = {key: "survey", polygons, filter: all};
+    const batches = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        assert.equal(url, "/api/vector-filters/drawings");
+        const {target, properties} = JSON.parse(options.body);
+        assert.equal(properties.length, target.polygons.length);
+        assert.ok(properties.length <= 500);
+        batches.push(properties.length);
+        return Response.json([properties.length - 1]);
+    });
+    const views = new SpatialFilterViews({drawingGeometry: annotationSummaryPolygons});
+    assert.deepEqual(await views.matchingDrawingIds(layer, all, () => true), ["499", "500"]);
+    assert.deepEqual(batches, [500, 1]);
+    batches.length = 0;
+    assert.deepEqual(await views.matchingDrawingIds(layer, all, () => !batches.length), ["499"]);
+    assert.deepEqual(batches, [500]);
+});
+
 test("redrawing an applied drawing filter reuses the comparison until a layer changes", async t => {
     const source = {id: copyId, key: "boundary", selection: {uploadId: copyId}, filter: all};
     const drawing = {id: firstId, key: "drawing", drawingSource: {id: firstId, revision: 1}};
