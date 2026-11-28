@@ -81,13 +81,11 @@ class SchedulerClient:
         )
         response.raise_for_status()
 
-    async def claim(
-        self, priorities: dict[str, int]
-    ) -> tuple[WorkerGrant, UUID] | None:
+    async def claim(self, ticket_order: list[UUID]) -> tuple[WorkerGrant, UUID] | None:
         """Claim a compatible ticket or recover the same attempt after an unanswered request.
 
         Args:
-            priorities: Currently eligible public IDs and their latest caller-set priorities.
+            ticket_order: Eligible ticket IDs in dispatch order, first choice first.
 
         Returns:
             Grant and fencing token for native execution, or None when the shared pool is full.
@@ -104,7 +102,7 @@ class SchedulerClient:
             json={
                 "attempt": str(attempt),
                 "sequence": self.sequence,
-                "priorities": priorities,
+                "ticket_order": [str(job_id) for job_id in ticket_order],
             },
         )
         response.raise_for_status()

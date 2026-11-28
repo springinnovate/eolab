@@ -109,14 +109,14 @@ class ExecutorTickets:
             )
 
     def claim(
-        self, sequence: int, attempt: UUID, priorities: dict[UUID, int]
+        self, sequence: int, attempt: UUID, ticket_order: list[UUID]
     ) -> ClaimedTicket | None:
         """Claim an eligible waiting ticket or recover this attempt after a lost reply.
 
         Args:
             sequence: Increasing claim number, reused when retrying the request.
             attempt: Supervisor-chosen token identifying this claim.
-            priorities: Eligible waiting tickets with their current priorities.
+            ticket_order: Eligible tickets in dispatch order, first choice first.
 
         Returns:
             The ticket and permission to start, or None when no ticket is available.
@@ -145,7 +145,7 @@ class ExecutorTickets:
                 progress={},
             )
             return ClaimedTicket(UUID(active["id"]), may_start)
-        if not fresh or not priorities:
+        if not fresh or not ticket_order:
             return None
         job = claim_next_job(
             self.cursor,
@@ -154,7 +154,9 @@ class ExecutorTickets:
             supported_operations=[self.operation],
             attempt_id=attempt.hex,
             executor_scope=self.scope,
-            priorities={str(job_id): value for job_id, value in priorities.items()},
+            ticket_ranks={
+                str(job_id): rank for rank, job_id in enumerate(ticket_order)
+            },
         )
         return ClaimedTicket(UUID(job["id"]), True) if job else None
 

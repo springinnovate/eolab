@@ -5,6 +5,8 @@ import hashlib
 import json
 import time
 from collections.abc import Iterator
+from datetime import datetime, timezone
+from unittest.mock import Mock
 from uuid import UUID
 
 import httpx2
@@ -95,17 +97,32 @@ def wait(client: TestClient, job: str, status: str) -> dict:
     raise AssertionError(snapshot)
 
 
-def test_priority_fifo_updates_and_cancelled_queue(client: TestClient) -> None:
+@pytest.mark.parametrize(
+    "tie_timestamps", [False, True], ids=["ordinary", "equal-timestamps"]
+)
+def test_priority_fifo_updates_and_cancelled_queue(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tie_timestamps: bool
+) -> None:
     """Cancel a blocker, then execute updated priorities/FIFO with one lane.
 
     Args:
         client: Isolated service.
+        monkeypatch: Limit the controlled clock and IDs to the two equal-priority arrivals.
+        tie_timestamps: Give both requests the same time and reverse-sorted UUIDs.
     """
     blocker = submit(client, "blocker", "delay")
     wait(client, blocker, "running")
     low = submit(client, "low", priority=-10)
-    first = submit(client, "first", priority=5)
-    second = submit(client, "second", priority=5)
+    with monkeypatch.context() as arrivals:
+        if tie_timestamps:
+            clock = Mock(wraps=datetime)
+            clock.now.return_value = datetime.now(timezone.utc)
+            arrivals.setattr("job_service.manager.datetime", clock)
+            arrivals.setattr(
+                "job_service.manager.uuid4", iter((UUID(int=2), UUID(int=1))).__next__
+            )
+        first = submit(client, "first", priority=5)
+        second = submit(client, "second", priority=5)
     removed = submit(client, "removed", priority=1000)
     assert (
         client.patch(f"{BASE}/{low}", headers=ALICE, json={"priority": 10}).status_code

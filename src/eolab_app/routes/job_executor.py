@@ -34,9 +34,7 @@ class ClaimRequest(BaseModel):
 
     sequence: Annotated[int, Field(gt=0, le=2**63 - 1)]
     attempt: UUID
-    priorities: Annotated[
-        dict[UUID, Annotated[int, Field(ge=-1000, le=1000)]], Field(max_length=10_000)
-    ]
+    ticket_order: Annotated[list[UUID], Field(max_length=10_000)]
 
 
 class Grant(BaseModel):
@@ -198,14 +196,14 @@ def create_executor_router(
 
         Args:
             instance: Active executor generation.
-            request: Ordered claim attempt and currently eligible tickets with API priorities.
+            request: Attempt identity and eligible tickets in their supervisor's dispatch order.
 
         Returns:
             The claimed ticket and renewal interval, or None when no ticket can start.
         """
         with transaction(instance) as tickets:
             claimed = tickets.claim(
-                request.sequence, request.attempt, request.priorities
+                request.sequence, request.attempt, request.ticket_order
             )
             if claimed is None:
                 return None

@@ -606,7 +606,7 @@ class JobManager:
             httpx2.HTTPError: If the original attempt is still uncertain.
         """
         if self.scheduler is not None and self.scheduler.unanswered is not None:
-            claim = await self.scheduler.claim({})
+            claim = await self.scheduler.claim([])
             if claim is not None:
                 self._accept_claim(*claim)
 
@@ -620,26 +620,21 @@ class JobManager:
             await self._recover_claim()
             return
         self._expire_queued_jobs_and_remove_old_records()
-        queued = [
-            record
-            for record in self.records.values()
-            if record.snapshot.status == "queued"
-        ]
-        local_job = min(
+        queued = sorted(
             (
                 record
-                for record in queued
-                if record.snapshot.operation != SHARED_OPERATION
+                for record in self.records.values()
+                if record.snapshot.status == "queued"
             ),
             key=lambda record: record.dispatch_order,
-            default=None,
         )
-        eligible = {
-            str(record.snapshot.jobId): record.snapshot.priority
-            for record in queued
-            if record.snapshot.operation == SHARED_OPERATION
-            and (local_job is None or record.dispatch_order < local_job.dispatch_order)
-        }
+        eligible: list[UUID] = []
+        local_job = None
+        for record in queued:
+            if record.snapshot.operation != SHARED_OPERATION:
+                local_job = record
+                break
+            eligible.append(record.snapshot.jobId)
         if eligible and self.pending_release is not None and not self.retrying_release:
             # Give the higher-priority diagnostic its turn when the first receipt
             # succeeds. A lost receipt must not starve independent local work.

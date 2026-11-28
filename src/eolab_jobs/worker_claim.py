@@ -23,10 +23,10 @@ WITH waiting AS (
     JOIN processing.job_subscribers AS s ON s.job_id = j.id
     WHERE j.status = 'queued' AND s.status IS NULL
       AND j.executor_scope IS NOT DISTINCT FROM %(executor_scope)s::text
-      AND (%(priorities)s::jsonb IS NULL OR
-           (%(priorities)s::jsonb ? j.id AND j.expires_at > clock_timestamp()))
+      AND (%(ticket_ranks)s::jsonb IS NULL OR
+           (%(ticket_ranks)s::jsonb ? j.id AND j.expires_at > clock_timestamp()))
       AND (%(supported_operations)s::text[] IS NULL OR j.operation = ANY(%(supported_operations)s))
-    ORDER BY s.owner, (%(priorities)s::jsonb ->> j.id)::integer DESC, s.created_at, s.id
+    ORDER BY s.owner, (%(ticket_ranks)s::jsonb ->> j.id)::integer, s.created_at, s.id
 ), next_job AS (
     SELECT waiting.id, waiting.owner, clock_timestamp() AS started_at
     FROM waiting
@@ -70,7 +70,7 @@ def claim_next_job(
     supported_operations: list[str] | None,
     attempt_id: str | None = None,
     executor_scope: str | None = None,
-    priorities: dict[str, int] | None = None,
+    ticket_ranks: dict[str, int] | None = None,
 ) -> dict[str, Any] | None:
     """Claim a compatible job for the next session under the shared worker limit.
 
@@ -88,8 +88,8 @@ def claim_next_job(
             it can identify a committed claim if the reply is lost. When omitted,
             the scheduler generates the token.
         executor_scope: Supervisor that owns these tickets. None selects durable Processing work.
-        priorities: Eligible transient ticket IDs and their current Jobs priorities.
-            Higher values start first within a group. None uses ordinary session FIFO.
+        ticket_ranks: Eligible transient ticket IDs and their zero-based dispatch
+            positions. The lowest position starts first. None uses session FIFO.
 
     Returns:
         The running job row with its selected owner and new attempt ID, or None
@@ -110,7 +110,9 @@ def claim_next_job(
                 "lease_seconds": lease_seconds,
                 "supported_operations": supported_operations,
                 "executor_scope": executor_scope,
-                "priorities": Jsonb(priorities) if priorities is not None else None,
+                "ticket_ranks": (
+                    Jsonb(ticket_ranks) if ticket_ranks is not None else None
+                ),
             },
         )
         return cursor.fetchone()
