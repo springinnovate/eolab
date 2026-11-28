@@ -64,7 +64,7 @@ test("pending drawing groups travel together and survive an uncertain submission
     const api = new ProcessingApiClient(async (url, options) => {
         if (url.endsWith("/jobs")) return Response.json({jobs: []});
         posts.push({url, body: options.body});
-        return Response.json(status === 202 ? job() : {detail: "Try again"}, {status});
+        return Response.json(status === 202 ? job() : {detail: {code: status === 409 ? "input_unavailable" : "rejected", message: "Try again"}}, {status});
     }, null);
     const members = [];
     for (const source of sources) members.push({selection: {kind: "capturedVector", reference: await api.captureVectorInput(source)}});
@@ -88,6 +88,16 @@ test("pending drawing groups travel together and survive an uncertain submission
     status = 202;
     await api.submitModelRun(submission);
     assert.equal(posts[4].url, "/api/processing/model-runs");
+    api.modelInputs.indexedDB = {open() { throw new Error("Device storage is temporarily unavailable"); }};
+    assert.equal((await api.submitModelRun(submission, ids)).jobId, job().jobId);
+    assert.equal(posts[5].url, "/api/processing/model-runs");
+    assert.deepEqual(JSON.parse(posts[5].body), submission);
+    status = 409;
+    await assert.rejects(api.submitModelRun(submission, ids), /Device storage is temporarily unavailable/);
+    api.modelInputs.indexedDB = undefined;
+    status = 202;
+    await api.submitModelRun(submission, ids);
+    assert.equal(posts.at(-1).url, "/api/processing/model-runs/with-inputs");
 });
 
 test("renewal uses the owned run endpoint and validates the returned job", async () => {

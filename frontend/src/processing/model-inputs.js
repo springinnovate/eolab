@@ -15,7 +15,7 @@ export class PendingModelInputs {
         this.database ??= new Promise((resolve, reject) => {
             const request = this.indexedDB.open("eolab-model-inputs", 1);
             request.onupgradeneeded = () => request.result.createObjectStore("sources").createIndex("expires", "expires");
-            request.onerror = () => { this.database = null; reject(request.error); };
+            request.onerror = () => reject(request.error);
             request.onsuccess = () => {
                 const db = request.result;
                 db.onversionchange = () => { db.close(); this.database = null; };
@@ -24,7 +24,7 @@ export class PendingModelInputs {
                 expired.onsuccess = () => { if (expired.result) { expired.result.delete(); expired.result.continue(); } };
                 resolve(db);
             };
-        });
+        }).catch(error => { this.database = null; throw error; });
         return this.database;
     }
 

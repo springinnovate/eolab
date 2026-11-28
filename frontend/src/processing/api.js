@@ -549,7 +549,7 @@ export class ProcessingApiClient {
         return response;
     }
 
-    /** Submit the captured setup with the same request ID on every retry.
+    /** Submit the captured setup or recover its accepted run when local drawing storage is unavailable.
      * @param {Object} submission Model identity, inputs, parameters, label and request ID.
      * @param {string[]} [attachmentIds] Device-owned attachments recorded with the pending request.
      * @return {Promise<Object>} Accepted job status.
@@ -557,8 +557,17 @@ export class ProcessingApiClient {
      */
     async submitModelRun(submission, attachmentIds = []) {
         await this.ensureSession();
-        const body = await this.modelInputs.forSubmission(submission, attachmentIds);
-        const job = validateJob(await this.request(body instanceof Blob ? "/model-runs/with-inputs" : "/model-runs", "POST", body));
+        let body = submission, inputReadError;
+        try { body = await this.modelInputs.forSubmission(submission, attachmentIds); }
+        catch (error) { inputReadError = error; }
+        let response;
+        try { response = await this.request(body instanceof Blob ? "/model-runs/with-inputs" : "/model-runs", "POST", body); }
+        catch (error) {
+            // Admission may already have committed. If it still needs the local bytes, keep the pending request for another try.
+            if (inputReadError && error.code === "input_unavailable") throw inputReadError;
+            throw error;
+        }
+        const job = validateJob(response);
         if (job.operation !== "model.run.v1") throw new Error("Unexpected model submission response.");
         return job;
     }
