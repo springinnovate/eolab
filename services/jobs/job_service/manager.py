@@ -324,7 +324,7 @@ class JobManager:
             nextCursor=str(page[-1].snapshot.jobId) if len(matching) > limit else None,
         )
 
-    def update(self, owner: str, job_id: UUID, priority: int) -> JobSnapshot:
+    async def update(self, owner: str, job_id: UUID, priority: int) -> JobSnapshot:
         """Change a queued job's priority; equal-priority jobs run in submission order.
 
         Args:
@@ -336,14 +336,25 @@ class JobManager:
             Updated snapshot.
 
         Raises:
-            JobError: If unavailable or no longer queued.
+            JobError: If the job is unavailable, already claimed, or its claim cannot be confirmed.
         """
-        record = self._get_owned_job(owner, job_id)
-        if record.snapshot.status != "queued":
-            raise JobError("conflict", "Only queued job priority can change")
-        record.snapshot.priority = priority
-        self.wake.set()
-        return record.snapshot.model_copy(deep=True)
+        async with self.queue_changes:
+            record = self._get_owned_job(owner, job_id)
+            if (
+                record.snapshot.operation == SHARED_OPERATION
+                and record.snapshot.status == "queued"
+            ):
+                try:
+                    await self._recover_claim()
+                except httpx2.HTTPError:
+                    raise JobError(
+                        "capacity", "Cannot confirm queued priority; retry later"
+                    ) from None
+            if record.snapshot.status != "queued":
+                raise JobError("conflict", "Only queued job priority can change")
+            record.snapshot.priority = priority
+            self.wake.set()
+            return record.snapshot.model_copy(deep=True)
 
     def cancel(self, owner: str, job_id: UUID) -> JobSnapshot:
         """Request cancellation; terminal work stays terminal.
@@ -541,8 +552,59 @@ class JobManager:
             self._finish(record, status)
             self.wake.set()
 
+    def _start_job(
+        self, record: JobRecord, claim: tuple[WorkerGrant, UUID] | None = None
+    ) -> None:
+        """Mark a queued job running and give its child the idle native lane.
+
+        Args:
+            record: The job selected for execution.
+            claim: Shared ticket and attempt token for a diagnostic.
+        """
+        record.snapshot.status = "running"
+        record.snapshot.startedAt = datetime.now(timezone.utc)
+        self.active = asyncio.create_task(self._execute(record, claim))
+
+    def _accept_claim(self, grant: WorkerGrant, attempt: UUID) -> None:
+        """Start the granted diagnostic or release a claim whose child cannot start.
+
+        Args:
+            grant: Authoritative ticket and lease decision from PostgreSQL.
+            attempt: Token to reuse when confirming native exit.
+        """
+        self._expire_queued_jobs_and_remove_old_records()
+        record = self.records.get(grant.job_id)
+        if record is not None and record.snapshot.status == "queued":
+            if self.accepting and grant.may_start:
+                self._start_job(record, (grant, attempt))
+                return
+            if not grant.may_start:
+                self._finish(record, "failed")
+        self.active = asyncio.create_task(self._release(grant.job_id, attempt))
+
+    async def _recover_claim(self) -> None:
+        """Apply the unanswered claim without offering the scheduler another job.
+
+        An empty offer recovers a committed grant or closes the original attempt
+        without claiming anything if the request never reached PostgreSQL.
+
+        Raises:
+            httpx2.HTTPError: If the original attempt is still uncertain.
+        """
+        if self.scheduler is not None and self.scheduler.unanswered is not None:
+            claim = await self.scheduler.claim({})
+            if claim is not None:
+                self._accept_claim(*claim)
+
     async def _start_next(self) -> None:
-        """Let PostgreSQL choose among diagnostics eligible for the single Jobs native lane."""
+        """Select work for the idle lane, honoring any outstanding shared claim.
+
+        Raises:
+            httpx2.HTTPError: If the grant is unknown and the lane must wait.
+        """
+        if self.scheduler is not None and self.scheduler.unanswered is not None:
+            await self._recover_claim()
+            return
         self._expire_queued_jobs_and_remove_old_records()
         queued = [
             record
@@ -564,54 +626,22 @@ class JobManager:
             if record.snapshot.operation == SHARED_OPERATION
             and (local_job is None or record.dispatch_order < local_job.dispatch_order)
         }
-        claim = None
-        record = local_job
-        if self.scheduler is not None and (
-            eligible or self.scheduler.unanswered is not None
-        ):
-            try:
-                claim = await self.scheduler.claim(eligible)
-            except httpx2.HTTPError:
-                # Recover the same token before any diagnostic starts. Legacy work is independent.
-                claim = None
+        if eligible:
+            claim = await self.scheduler.claim(eligible)
             if claim is not None:
-                grant, attempt = claim
-                record = self.records.get(grant.job_id)
-                self._expire_queued_jobs_and_remove_old_records()
-                if (
-                    record is not None
-                    and record.snapshot.status == "queued"
-                    and not grant.may_start
-                ):
-                    self._finish(record, "failed")
-                if (
-                    not self.accepting
-                    or record is None
-                    or record.snapshot.status != "queued"
-                ):
-                    self.active = asyncio.create_task(
-                        self._release(grant.job_id, attempt)
-                    )
-                    return
+                self._accept_claim(*claim)
+                return
+            self._expire_queued_jobs_and_remove_old_records()
         if (
-            record is not None
-            and record.snapshot.status == "queued"
-            and time.monotonic() >= record.queue_deadline
+            self.accepting
+            and local_job is not None
+            and local_job.snapshot.status == "queued"
         ):
-            self._finish(record, "expired")
-            if claim is not None:
-                self.active = asyncio.create_task(
-                    self._release(record.snapshot.jobId, claim[1])
-                )
-            return
-        if record is not None and self.accepting and record.snapshot.status == "queued":
-            record.snapshot.status = "running"
-            record.snapshot.startedAt = datetime.now(timezone.utc)
-            self.active = asyncio.create_task(self._execute(record, claim))
+            self._start_job(local_job)
 
     async def _dispatch(self) -> None:
         """Run the highest-priority waiting job, reconciling expiry every 100 ms."""
-        while self.accepting or self.active is not None:
+        while True:
             self.wake.clear()
             self._expire_queued_jobs_and_remove_old_records()
             if self.withdrawals:
@@ -625,11 +655,22 @@ class JobManager:
             if self.active is not None and self.active.done():
                 await self.active
                 self.active = None
-            if self.accepting and self.active is None:
+            if self.active is None:
                 async with self.queue_changes:
-                    await self._start_next()
-            if not self.accepting and self.active is None:
-                break
+                    if self.accepting:
+                        try:
+                            await self._start_next()
+                        except httpx2.HTTPError:
+                            # The dispatcher retries this attempt on its next wake.
+                            pass
+                    if not self.accepting and self.active is None:
+                        try:
+                            await self._recover_claim()
+                        except httpx2.HTTPError:
+                            # An unreachable scheduler recovers this generation on replacement.
+                            pass
+                        if self.active is None:
+                            break
             try:
                 await asyncio.wait_for(self.wake.wait(), timeout=0.1)
             except TimeoutError:

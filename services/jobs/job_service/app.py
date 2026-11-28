@@ -396,8 +396,7 @@ def create_app(
         Raises:
             JobError: If unavailable or no longer queued.
         """
-        async with manager.queue_changes:
-            return manager.update(owner, job_id, payload.priority)
+        return await manager.update(owner, job_id, payload.priority)
 
     @app.post(
         f"{PREFIX}/{{job_id}}/cancel", response_model=JobSnapshot, responses=errors

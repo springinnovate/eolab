@@ -5,10 +5,16 @@ import hashlib
 import json
 import time
 from collections.abc import Iterator
+from uuid import UUID
 
+import httpx2
+import psycopg
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from eolab_app.processing.job_store import PostgresJobStore
+from eolab_jobs.client import JobsClient, JobSnapshot
 from job_service.app import create_app
 from job_service.configuration import Settings, load_settings
 from job_service.executor import run_job
@@ -422,3 +428,157 @@ def test_lifespan_shutdown_and_restart(scheduled_jobs_app: ScheduledJobsApp) -> 
     with TestClient(scheduled_jobs_app(Settings(callers=CALLERS))) as restarted:
         assert restarted.get(f"{BASE}/{job}", headers=ALICE).status_code == 404
         assert restarted.get(BASE, headers=ALICE).json()["jobs"] == []
+
+
+async def wait_for_status(
+    jobs: JobsClient, job_id: UUID, *statuses: str
+) -> JobSnapshot:
+    """Read the caller's snapshot until a requested state is observable.
+
+    Args:
+        jobs: Authenticated public Jobs client.
+        job_id: Admitted job to observe.
+        statuses: States that allow the scenario to continue.
+
+    Returns:
+        First matching public snapshot.
+
+    Raises:
+        TimeoutError: If the service never reaches a requested state.
+    """
+    async with asyncio.timeout(15):
+        while (snapshot := await jobs.status(job_id)).status not in statuses:
+            await asyncio.sleep(0.02)
+        return snapshot
+
+
+# A missing upload exercises an installed local operation without external services.
+VECTOR_REQUEST = {
+    "operation": "vector.field-calculation.v1",
+    "inputs": {
+        "source": {"uploadId": "00000000-0000-4000-8000-000000000001"},
+        "uploadOwner": "a" * 64,
+        "calculatedFields": [],
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "action,committed",
+    [("dispatch", True), ("priority", True), ("priority", False), ("shutdown", True)],
+)
+def test_unanswered_diagnostic_claim(
+    scheduled_jobs_app: ScheduledJobsApp,
+    scheduler_api: FastAPI,
+    store: PostgresJobStore,
+    action: str,
+    committed: bool,
+) -> None:
+    """Exercise public dispatch, priority and shutdown across an uncertain claim.
+
+    Args:
+        scheduled_jobs_app: Factory for the public Jobs supervisor.
+        scheduler_api: Real private scheduler for the disposable database.
+        store: Shared queue used to verify capacity after shutdown.
+        action: Caller or supervisor operation racing the lost reply.
+        committed: Whether the original claim reached PostgreSQL.
+    """
+    private = httpx2.ASGITransport(app=scheduler_api)
+    armed, dropped, deliver_error = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def lose_claim(request: httpx2.Request) -> httpx2.Response:
+        """Delay one claim error until the caller can act on the uncertain job.
+
+        Args:
+            request: Unmodified scheduler request.
+
+        Returns:
+            The real scheduler response for other requests.
+
+        Raises:
+            httpx2.ReadError: Once, on the selected side of the database commit.
+        """
+        if (
+            armed.is_set()
+            and not dropped.is_set()
+            and request.url.path.endswith("/claim")
+        ):
+            if committed:
+                granted = await private.handle_async_request(request)
+                await granted.aread()
+                assert granted.json()["job_id"] == str(first.jobId)
+            dropped.set()
+            await deliver_error.wait()
+            raise httpx2.ReadError("Lost claim reply", request=request)
+        return await private.handle_async_request(request)
+
+    first: JobSnapshot
+
+    async def exercise() -> None:
+        """Queue the contenders behind a cancellable child, then lose their claim."""
+        nonlocal first
+        service = scheduled_jobs_app(
+            Settings(callers=CALLERS), transport=httpx2.MockTransport(lose_claim)
+        )
+        async with (
+            service.router.lifespan_context(service),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=service)) as http,
+            asyncio.timeout(20),
+        ):
+            jobs = JobsClient(http, "a" * 48)
+            blocker = await jobs.submit(
+                {
+                    "operation": "diagnostic.v1",
+                    "inputs": {"mode": "delay", "seconds": 30},
+                },
+                idempotency_key="blocker",
+            )
+            await wait_for_status(jobs, blocker.jobId, "running")
+            diagnostic = {
+                "operation": "diagnostic.v1",
+                "inputs": {"value": "first"},
+                "priority": 10,
+            }
+            first = await jobs.submit(diagnostic, idempotency_key="first")
+            other = await jobs.submit(
+                (
+                    VECTOR_REQUEST
+                    if action == "dispatch"
+                    else {**diagnostic, "priority": 0}
+                ),
+                idempotency_key="other",
+            )
+            armed.set()
+            await jobs.cancel(blocker.jobId)
+            await dropped.wait()
+            # Resume the failing HTTP call on the next loop turn. PATCH or
+            # lifespan shutdown can enter the supervisor before the reply arrives.
+            asyncio.get_running_loop().call_soon(deliver_error.set)
+            if action == "shutdown":
+                return
+            if action == "priority":
+                response = await http.patch(
+                    f"http://jobs:8080{BASE}/{first.jobId}",
+                    headers=ALICE,
+                    json={"priority": -1},
+                )
+                assert response.status_code == (
+                    409 if committed else 200
+                ), response.text
+            for receipt in (first, other):
+                await wait_for_status(jobs, receipt.jobId, "succeeded")
+            earlier, later = (first, other) if committed else (other, first)
+            before = await http.get(
+                f"http://jobs:8080{BASE}/{earlier.jobId}", headers=ALICE
+            )
+            after = await http.get(
+                f"http://jobs:8080{BASE}/{later.jobId}", headers=ALICE
+            )
+            assert before.json()["finishedAt"] <= after.json()["startedAt"]
+
+    asyncio.run(exercise())
+    if action == "shutdown":
+        with psycopg.connect(store.conninfo) as connection:
+            assert connection.execute(
+                "SELECT count(*) FROM processing.jobs WHERE status IN ('running','cancelling')"
+            ).fetchone() == (0,)
