@@ -3,15 +3,17 @@
 import asyncio
 import hashlib
 import json
+from itertools import islice
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
+import httpx2
 from pydantic import ValidationError
 
 from job_service.configuration import Settings
-from job_service.executor import run_job
+from job_service.executor import ExecutionResult, run_job
 from job_service.models import (
     ErrorDetail,
     JobPage,
@@ -21,8 +23,10 @@ from job_service.models import (
     SubmitJob,
 )
 from job_service.operations_registry import OPERATIONS
+from job_service.scheduler import SchedulerClient, WorkerGrant
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "timed_out", "expired"})
+SHARED_OPERATION = "diagnostic.v1"
 
 
 class JobError(Exception):
@@ -69,43 +73,77 @@ class JobRecord:
     result: JobResult | None = None
     finished_clock: float | None = None
 
+    @property
+    def dispatch_order(self) -> tuple[int, int]:
+        """Return the sort key for descending Jobs priority and FIFO ties."""
+        return -self.snapshot.priority, self.sequence
+
 
 class JobManager:
     """Manage a capacity-limited in-memory queue and execute one job at a time.
 
-    All public methods run on the hosting ASGI loop. Non-awaiting methods make
-    admission and state transitions atomic on that loop. The dispatcher creates
-    at most one execution task and owns it through process cleanup.
+    Jobs retains caller-owned HTTP records and has one isolated native lane.
+    Diagnostics obtain their start from PostgreSQL. Other installed operations
+    use the local priority queue until their individual migrations.
     """
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self, settings: Settings, scheduler: SchedulerClient | None = None
+    ) -> None:
         """Initialize empty, non-durable state.
 
         Args:
             settings: Validated deployment capacity and timeout policy.
+            scheduler: Authenticated shared scheduler. Diagnostics require it.
         """
         self.settings = settings
+        self.scheduler = scheduler
+        self.claim_lock = asyncio.Lock()
+        self.pending_admissions: dict[tuple[str, str], tuple[str, asyncio.Event]] = {}
+        self.withdrawals: set[UUID] = set()
+        self.activation: asyncio.Task[None] | None = None
         self.records: dict[UUID, JobRecord] = {}
         self.keys: dict[tuple[str, str], UUID] = {}
         self.sequence = 0
         self.wake = asyncio.Event()
         self.dispatcher: asyncio.Task[None] | None = None
         self.active: asyncio.Task[None] | None = None
+        self.pending_release: asyncio.Task[None] | asyncio.Task[bool] | None = None
+        self.retrying_release = False
         self.accepting = False
 
     async def start(self) -> None:
         """Start the single dispatcher once for this application lifespan."""
         self.accepting = True
+        if self.scheduler is not None:
+            self.activation = asyncio.create_task(self._activate_scheduler())
         self.dispatcher = asyncio.create_task(self._dispatch())
+
+    async def _activate_scheduler(self) -> None:
+        """Recover this stopped container's tickets even when no new requests arrive."""
+        while self.accepting:
+            try:
+                await self.scheduler.activate()
+                return
+            except httpx2.HTTPError:
+                await asyncio.sleep(1)
 
     async def close(self) -> None:
         """Stop admission, cancel all pending work and reap the executing child."""
         self.accepting = False
-        for record in self.records.values():
-            self._cancel(record)
+        async with self.claim_lock:
+            for record in self.records.values():
+                self._cancel(record)
+        # Keep the private client open until every in-flight admission has settled.
+        await asyncio.gather(
+            *(done.wait() for _, done in self.pending_admissions.values())
+        )
         self.wake.set()
         if self.dispatcher is not None:
             await self.dispatcher
+        if self.activation is not None:
+            self.activation.cancel()
+            await asyncio.gather(self.activation, return_exceptions=True)
 
     def _get_owned_job(self, owner: str, job_id: UUID) -> JobRecord:
         """Find a job belonging to this caller after removing expired records.
@@ -126,10 +164,11 @@ class JobManager:
             raise JobError("not_found", "Job not found")
         return record
 
-    def submit(self, owner: str, key: str, request: SubmitJob) -> JobSnapshot:
+    async def submit(self, owner: str, key: str, request: SubmitJob) -> JobSnapshot:
         """Queue an operation or return the job from an identical submission retry.
 
-        Preserve declared input aliases when serializing the worker's request.
+        A diagnostic reserves its key and capacity while its private ticket is being
+        registered. Only an identical retry waits for that admission.
 
         Args:
             owner: Authenticated principal, never a submitted owner field.
@@ -142,13 +181,21 @@ class JobManager:
         Raises:
             JobError: For invalid operations, conflicting retries or full capacity.
         """
-        self._expire_queued_jobs_and_remove_old_records()
         fingerprint = hashlib.sha256(
             json.dumps(
                 request.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
             ).encode()
         ).hexdigest()
-        previous = self.keys.get((owner, key))
+        request_key = (owner, key)
+        while pending := self.pending_admissions.get(request_key):
+            pending_fingerprint, done = pending
+            if pending_fingerprint != fingerprint:
+                raise JobError(
+                    "conflict", "Idempotency key already used for different inputs"
+                )
+            await done.wait()
+        self._expire_queued_jobs_and_remove_old_records()
+        previous = self.keys.get(request_key)
         if previous is not None:
             record = self.records[previous]
             if record.fingerprint != fingerprint:
@@ -177,11 +224,11 @@ class JobManager:
         )
         if (
             not self.accepting
-            or queued >= self.settings.queue_capacity
-            or len(self.records) >= self.settings.record_capacity
+            or queued + len(self.pending_admissions) >= self.settings.queue_capacity
+            or len(self.records) + len(self.pending_admissions)
+            >= self.settings.record_capacity
         ):
             raise JobError("capacity", "Job capacity is busy; retry later")
-        self.sequence += 1
         job_id = uuid4()
         snapshot = JobSnapshot(
             jobId=job_id,
@@ -190,6 +237,27 @@ class JobManager:
             priority=request.priority,
             submittedAt=datetime.now(timezone.utc),
         )
+        queue_deadline = time.monotonic() + queue
+        if request.operation == SHARED_OPERATION:
+            if self.scheduler is None:
+                raise JobError(
+                    "capacity", "The shared job scheduler is unavailable; retry later"
+                )
+            done = asyncio.Event()
+            self.pending_admissions[request_key] = (fingerprint, done)
+            try:
+                await self.scheduler.admit(job_id, snapshot.submittedAt, queue)
+                if not self.accepting:
+                    await self.scheduler.withdraw({job_id})
+                    raise JobError("capacity", "Job service is stopping; retry later")
+            except httpx2.HTTPError:
+                raise JobError(
+                    "capacity", "The shared job scheduler is unavailable; retry later"
+                ) from None
+            finally:
+                del self.pending_admissions[request_key]
+                done.set()
+        self.sequence += 1
         self.records[job_id] = JobRecord(
             owner,
             key,
@@ -203,10 +271,10 @@ class JobManager:
                 allow_nan=False,
             ).encode(),
             self.sequence,
-            time.monotonic() + queue,
+            queue_deadline,
             execution,
         )
-        self.keys[(owner, key)] = job_id
+        self.keys[request_key] = job_id
         self.wake.set()
         return snapshot.model_copy(deep=True)
 
@@ -264,7 +332,7 @@ class JobManager:
             nextCursor=str(page[-1].snapshot.jobId) if len(matching) > limit else None,
         )
 
-    def update(self, owner: str, job_id: UUID, priority: int) -> JobSnapshot:
+    async def update(self, owner: str, job_id: UUID, priority: int) -> JobSnapshot:
         """Change a queued job's priority; equal-priority jobs run in submission order.
 
         Args:
@@ -276,14 +344,25 @@ class JobManager:
             Updated snapshot.
 
         Raises:
-            JobError: If unavailable or no longer queued.
+            JobError: If the job is unavailable, already claimed, or its claim cannot be confirmed.
         """
-        record = self._get_owned_job(owner, job_id)
-        if record.snapshot.status != "queued":
-            raise JobError("conflict", "Only queued job priority can change")
-        record.snapshot.priority = priority
-        self.wake.set()
-        return record.snapshot.model_copy(deep=True)
+        async with self.claim_lock:
+            record = self._get_owned_job(owner, job_id)
+            if (
+                record.snapshot.operation == SHARED_OPERATION
+                and record.snapshot.status == "queued"
+            ):
+                try:
+                    await self._recover_claim()
+                except httpx2.HTTPError:
+                    raise JobError(
+                        "capacity", "Cannot confirm queued priority; retry later"
+                    ) from None
+            if record.snapshot.status != "queued":
+                raise JobError("conflict", "Only queued job priority can change")
+            record.snapshot.priority = priority
+            self.wake.set()
+            return record.snapshot.model_copy(deep=True)
 
     def cancel(self, owner: str, job_id: UUID) -> JobSnapshot:
         """Request cancellation; terminal work stays terminal.
@@ -317,7 +396,7 @@ class JobManager:
             JobError: If unavailable or not succeeded.
         """
         record = self._get_owned_job(owner, job_id)
-        if record.result is None:
+        if record.snapshot.status != "succeeded" or record.result is None:
             raise JobError(
                 "conflict", "Job has no successful result; inspect its status"
             )
@@ -346,6 +425,12 @@ class JobManager:
             record: Owned record.
             status: Terminal outcome.
         """
+        if (
+            record.snapshot.operation == SHARED_OPERATION
+            and record.snapshot.status == "queued"
+        ):
+            self.withdrawals.add(record.snapshot.jobId)
+            self.wake.set()
         record.snapshot.status = status
         record.snapshot.finishedAt = datetime.now(timezone.utc)
         record.finished_clock = time.monotonic()
@@ -385,17 +470,76 @@ class JobManager:
                 self.records.pop(job_id)
                 self.keys.pop((record.owner, record.key))
 
-    async def _execute(self, record: JobRecord) -> None:
+    async def _run_claimed(
+        self, record: JobRecord, grant: WorkerGrant, attempt: UUID
+    ) -> ExecutionResult:
+        """Supervise one granted child and reap it if the shared lease cannot be renewed.
+
+        Args:
+            record: Locally authorized inputs and cancellation signal.
+            grant: Shared ticket and heartbeat interval.
+            attempt: Fencing token for this native execution.
+
+        Returns:
+            Native outcome after exit, or failure if its lease was lost.
+        """
+        child = asyncio.create_task(
+            run_job(record.payload, record.cancellation, record.execution_seconds)
+        )
+        try:
+            while True:
+                done, _ = await asyncio.wait({child}, timeout=grant.heartbeat_seconds)
+                if done:
+                    return child.result()
+                if not await self.scheduler.renew(grant.job_id, attempt):
+                    return ExecutionResult("failed")
+        finally:
+            if not child.done():
+                record.cancellation.set()
+                await child
+
+    async def _release(self, job_id: UUID, attempt: UUID) -> bool:
+        """Confirm the diagnostic's native exit before accepting another shared grant.
+
+        Args:
+            job_id: Stopped ticket.
+            attempt: Its original claim token, reused after a lost reply.
+
+        Returns:
+            Whether the result was acknowledged with a live lease.
+        """
+        while True:
+            try:
+                return await self.scheduler.release(job_id, attempt)
+            except httpx2.HTTPError as error:
+                if not self.accepting or (
+                    isinstance(error, httpx2.HTTPStatusError)
+                    and error.response.status_code == 409
+                ):
+                    # The replacement recovers this executor after the old container exits.
+                    return False
+                self.retrying_release = True
+                self.wake.set()
+                await asyncio.sleep(0.25)
+
+    async def _execute(
+        self, record: JobRecord, claim: tuple[WorkerGrant, UUID] | None = None
+    ) -> None:
         """Own the execution slot until subprocess cleanup completes.
 
         Args:
             record: One admitted running job.
+            claim: Shared authorization for diagnostics. Legacy operations own their local start.
         """
+        status: JobStatus = "failed"
         try:
-            outcome = await run_job(
-                record.payload, record.cancellation, record.execution_seconds
-            )
-            status = "cancelled" if record.cancellation.is_set() else outcome.status
+            if claim is None:
+                outcome = await run_job(
+                    record.payload, record.cancellation, record.execution_seconds
+                )
+            else:
+                outcome = await self._run_claimed(record, *claim)
+            status = outcome.status
             if status == "succeeded":
                 # Validate the subprocess result at the external-system boundary.
                 value = OPERATIONS[
@@ -404,36 +548,146 @@ class JobManager:
                 record.result = JobResult(
                     jobId=record.snapshot.jobId, value=value.model_dump(mode="json")
                 )
-            self._finish(record, status)
         except Exception:
-            self._finish(record, "failed")
+            status = "failed"
         finally:
+            if claim is not None:
+                # The child has exited. This task now owns the stop receipt, so
+                # independent local work can use the lane while the reply is retried.
+                self.pending_release = self.active
+                self.active = None
+                self.wake.set()
+                if not await self._release(record.snapshot.jobId, claim[1]):
+                    record.result = None
+                    status = "failed"
+            if record.snapshot.status == "cancelling":
+                status = "cancelled"
+                record.result = None
+            self._finish(record, status)
             self.wake.set()
+
+    def _start_job(
+        self, record: JobRecord, claim: tuple[WorkerGrant, UUID] | None = None
+    ) -> None:
+        """Mark a queued job running and give its child the idle native lane.
+
+        Args:
+            record: The job selected for execution.
+            claim: Shared ticket and attempt token for a diagnostic.
+        """
+        record.snapshot.status = "running"
+        record.snapshot.startedAt = datetime.now(timezone.utc)
+        self.active = asyncio.create_task(self._execute(record, claim))
+
+    def _accept_claim(self, grant: WorkerGrant, attempt: UUID) -> None:
+        """Start the granted diagnostic or release a claim whose child cannot start.
+
+        Args:
+            grant: Authoritative ticket and lease decision from PostgreSQL.
+            attempt: Token to reuse when confirming native exit.
+        """
+        self._expire_queued_jobs_and_remove_old_records()
+        record = self.records.get(grant.job_id)
+        if record is not None and record.snapshot.status == "queued":
+            if self.accepting and grant.may_start:
+                self._start_job(record, (grant, attempt))
+                return
+            if not grant.may_start:
+                self._finish(record, "failed")
+        self.pending_release = asyncio.create_task(self._release(grant.job_id, attempt))
+
+    async def _recover_claim(self) -> None:
+        """Apply the unanswered claim without offering the scheduler another job.
+
+        An empty offer recovers a committed grant or closes the original attempt
+        without claiming anything if the request never reached PostgreSQL.
+
+        Raises:
+            httpx2.HTTPError: If the original attempt is still uncertain.
+        """
+        if self.scheduler is not None and self.scheduler.unanswered is not None:
+            claim = await self.scheduler.claim([])
+            if claim is not None:
+                self._accept_claim(*claim)
+
+    async def _start_next(self) -> None:
+        """Select work for the idle lane, honoring any outstanding shared claim.
+
+        Raises:
+            httpx2.HTTPError: If the grant is unknown and the lane must wait.
+        """
+        if self.scheduler is not None and self.scheduler.unanswered is not None:
+            await self._recover_claim()
+            return
+        self._expire_queued_jobs_and_remove_old_records()
+        queued = sorted(
+            (
+                record
+                for record in self.records.values()
+                if record.snapshot.status == "queued"
+            ),
+            key=lambda record: record.dispatch_order,
+        )
+        eligible: list[UUID] = []
+        local_job = None
+        for record in queued:
+            if record.snapshot.operation != SHARED_OPERATION:
+                local_job = record
+                break
+            eligible.append(record.snapshot.jobId)
+        if eligible and self.pending_release is not None and not self.retrying_release:
+            # Give the higher-priority diagnostic its turn when the first receipt
+            # succeeds. A lost receipt must not starve independent local work.
+            return
+        if eligible and self.pending_release is None:
+            claim = await self.scheduler.claim(eligible)
+            if claim is not None:
+                self._accept_claim(*claim)
+                return
+            self._expire_queued_jobs_and_remove_old_records()
+        if (
+            self.accepting
+            and local_job is not None
+            and local_job.snapshot.status == "queued"
+        ):
+            self._start_job(local_job)
 
     async def _dispatch(self) -> None:
         """Run the highest-priority waiting job, reconciling expiry every 100 ms."""
-        while self.accepting or self.active is not None:
+        while True:
             self.wake.clear()
             self._expire_queued_jobs_and_remove_old_records()
+            if self.withdrawals:
+                removed = set(islice(self.withdrawals, self.settings.record_capacity))
+                try:
+                    await self.scheduler.withdraw(removed)
+                    self.withdrawals.difference_update(removed)
+                except httpx2.HTTPError:
+                    # The queue deadline also bounds retention during an outage.
+                    pass
+            if self.pending_release is not None and self.pending_release.done():
+                await self.pending_release
+                self.pending_release = None
+                self.retrying_release = False
             if self.active is not None and self.active.done():
                 await self.active
                 self.active = None
-            if self.accepting and self.active is None:
-                queued = [
-                    record
-                    for record in self.records.values()
-                    if record.snapshot.status == "queued"
-                ]
-                if queued:
-                    record = min(
-                        queued,
-                        key=lambda item: (-item.snapshot.priority, item.sequence),
-                    )
-                    record.snapshot.status = "running"
-                    record.snapshot.startedAt = datetime.now(timezone.utc)
-                    self.active = asyncio.create_task(self._execute(record))
-            if not self.accepting and self.active is None:
-                break
+            if self.active is None:
+                async with self.claim_lock:
+                    if self.accepting:
+                        try:
+                            await self._start_next()
+                        except httpx2.HTTPError:
+                            # The dispatcher retries this attempt on its next wake.
+                            pass
+                    if not self.accepting and self.active is None:
+                        try:
+                            await self._recover_claim()
+                        except httpx2.HTTPError:
+                            # An unreachable scheduler recovers this generation on replacement.
+                            pass
+                        if self.active is None and self.pending_release is None:
+                            break
             try:
                 await asyncio.wait_for(self.wake.wait(), timeout=0.1)
             except TimeoutError:
