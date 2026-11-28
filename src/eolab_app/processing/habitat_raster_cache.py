@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from stat import S_ISREG
 from tempfile import TemporaryDirectory
 import time
 from uuid import UUID, uuid4
@@ -60,13 +61,37 @@ def manual_band_cache_directory(
     return root / "uploads" / str(reference.upload_id)
 
 
+def _cache_directories(parent: Path, name_pattern: str) -> Iterator[Path]:
+    """List the matching immediate cache directories without following symlinks.
+
+    Args:
+        parent: Cache namespace, which may not have been created yet.
+        name_pattern: Complete identity format written at this level.
+
+    Yields:
+        Existing directories whose names match the producer's identity format.
+    """
+    if parent.is_symlink():
+        return
+    try:
+        children = os.scandir(parent)
+    except FileNotFoundError:
+        return
+    with children:
+        for child in children:
+            if re.fullmatch(name_pattern, child.name) and child.is_dir(
+                follow_symlinks=False
+            ):
+                yield Path(child.path)
+
+
 @dataclass
 class HabitatInputCacheCleanup:
     """Remove expired private or idle manual raster values during worker cleanup.
 
     Attributes:
         directory: Processing-owned aligned input cache.
-        idle_seconds: Lifetime of a manual source namespace after its last use.
+        idle_seconds: Idle lifetime for source namespaces and individual full-grid warps.
         upload_available: Source-owner lifetime check for an original uploaded raster.
         run_available: Source-owner lifetime check for an immutable result's run.
     """
@@ -95,16 +120,7 @@ class HabitatInputCacheCleanup:
             "catalog": r"[0-9a-f]{64}",
         }
         for kind, expected in scope_names.items():
-            parent = self.directory / kind
-            if not parent.is_dir():
-                continue
-            for scope in parent.iterdir():
-                if (
-                    not re.fullmatch(expected, scope.name)
-                    or scope.is_symlink()
-                    or not scope.is_dir()
-                ):
-                    continue
+            for scope in _cache_directories(self.directory / kind, expected):
                 expired = scope.stat().st_mtime <= cutoff
                 if not expired and kind == "uploads":
                     expired = not self.upload_available(UUID(scope.name))
@@ -115,10 +131,49 @@ class HabitatInputCacheCleanup:
                     retired = self.directory / f".retired-{uuid4().hex}"
                     scope.rename(retired)
                     shutil.rmtree(retired)
+                elif kind == "runs":
+                    for artifact in _cache_directories(scope, r"[0-9a-f]{32}"):
+                        self._expire_unused_grids(artifact, cutoff)
+                else:
+                    self._expire_unused_grids(scope, cutoff)
         for abandoned in self.directory.glob(".retired-*"):
             if abandoned.is_dir() and not abandoned.is_symlink():
                 shutil.rmtree(abandoned)
         self._next_sweep = time.monotonic() + 60
+
+    def _expire_unused_grids(self, source: Path, cutoff: float) -> None:
+        """Retire idle complete-grid warps while keeping recently used source data.
+
+        The sweep examines grid identities without enumerating any geographic
+        tile files. A hit updates the grid directory before obtaining its private
+        link. If a writer or reader refreshed it before withdrawal, offer the
+        existing complete file back without replacing a concurrent publication.
+
+        Args:
+            source: One authorized source's cache directory.
+            cutoff: Latest POSIX time considered idle by this sweep.
+        """
+        for grid in _cache_directories(source / "aligned-v1", r"[0-9a-f]{64}"):
+            try:
+                if grid.stat().st_mtime > cutoff:
+                    continue
+                if not S_ISREG((grid / "grid.tif").lstat().st_mode):
+                    continue
+                retired = self.directory / f".retired-{uuid4().hex}"
+                grid.rename(retired)
+            except FileNotFoundError:
+                # Geographic tiles have no grid.tif; another sweep may also win.
+                continue
+            try:
+                if retired.stat().st_mtime > cutoff:
+                    try:
+                        # Never recreate a source withdrawn during this sweep.
+                        grid.mkdir(exist_ok=True)
+                    except FileNotFoundError:
+                        continue
+                    publish_band_tile(retired / "grid.tif", grid / "grid.tif")
+            finally:
+                shutil.rmtree(retired)
 
 
 def link_cached_band_tile(cached: Path, local: Path) -> bool:
@@ -347,6 +402,8 @@ def _manual_band_view(
         # A run's immutable artifacts all expire with their source run.
         touched = scope.parent if scope.parent.parent.name == "runs" else scope
         os.utime(touched)
+        if not overlapping:
+            os.utime(destination)
     except FileNotFoundError:
         # Cleanup may withdraw the shared namespace. Private reads still complete.
         pass
