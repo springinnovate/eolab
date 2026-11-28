@@ -1,6 +1,7 @@
 """Prepare real raster sources on one grid without changing their originals."""
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy
 from pyproj import Transformer
@@ -12,17 +13,86 @@ from rasterio.enums import Resampling
 from rasterio.features import geometry_mask
 from rasterio.transform import from_origin
 from rasterio.warp import transform_bounds
+from shapely.geometry import MultiPolygon, Polygon, box, mapping
 
+from catalog_selection_support import write_selection
+from eolab_app import bounded_vector
 from eolab_app.processing.aggregate_models import RasterAggregateLimits
 from eolab_app.processing.raster_preparation import (
     RasterGrid,
     calculate_raster_grid,
     prepare_raster_stack,
+    read_preparation_polygons,
 )
+from eolab_app.raster.bounded_window import project_polygons_to_crs
+from eolab_app.vector.filters import VectorFilter
 from raster_fixture_support import write_source
 
 LIMITS = RasterAggregateLimits()
 PROJECTED = CRS.from_epsg(3857)
+
+
+@pytest.mark.parametrize(
+    "source_crs,x,y,size",
+    [
+        ("EPSG:3071", 500_000, 350_000, 400),
+        ("EPSG:32660", 833_800, 2_000, 500),
+        ("EPSG:4326", -88, 44, 0.01),
+    ],
+)
+def test_preparation_reuses_projection_across_selected_polygons(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source_crs: str,
+    x: float,
+    y: float,
+    size: float,
+) -> None:
+    """Match the ordered per-feature result through datum and antimeridian transforms.
+
+    Args:
+        tmp_path: Directory for the authorized source.
+        monkeypatch: Count real Fiona coordinate operations during preparation.
+        source_crs: Native Wisconsin, Pacific UTM or WGS84 reference frame.
+        x: Starting native horizontal coordinate.
+        y: Starting native vertical coordinate.
+        size: Native width of one polygon.
+    """
+    polygons = []
+    for i in range(35):
+        left = x + size / 10 * i
+        outer = box(left, y, left + size, y + size)
+        hole = box(left + size / 4, y + size / 4, left + size / 2, y + size / 2)
+        land = Polygon(outer.exterior.coords, [hole.exterior.coords])
+        if i % 3 == 0:
+            land = MultiPolygon(
+                [land, box(left, y + 2 * size, left + size, y + 3 * size)]
+            )
+        polygons.append(mapping(land))
+    selected = write_selection(
+        tmp_path / "polygons.gpkg",
+        polygons,
+        crs=source_crs,
+        values=[0, *([1] * 34)],
+        candidate=VectorFilter(
+            rules=[{"field": "selected", "operator": "eq", "value": 1}]
+        ),
+    )
+    target = CRS.from_epsg(4326)
+    with bounded_vector.polygon_features(selected, limits=None) as features:
+        expected = tuple(
+            projected
+            for feature in features
+            for projected in project_polygons_to_crs(target, target, (feature,), None)
+        )
+    observed = Mock(wraps=bounded_vector.transform_geom)
+    monkeypatch.setattr(bounded_vector, "transform_geom", observed)
+    assert read_preparation_polygons(selected, target) == expected
+    assert len(expected) == 34
+    if source_crs == "EPSG:4326":
+        assert observed.call_count == 0
+    elif source_crs == "EPSG:3071":
+        assert 0 < observed.call_count <= 2
 
 
 @pytest.mark.parametrize("longitude_shift", [0, 360])

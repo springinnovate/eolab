@@ -23,7 +23,7 @@ from rasterio.windows import Window
 from eolab_app.bounded_vector import (
     PolygonRasterizer,
     native_polygon_features,
-    polygon_features,
+    project_polygon_batches_to_wgs84,
 )
 from eolab_app.catalog_selection import ResolvedCatalogSelection
 from eolab_app.processing.aggregate_models import RasterAggregateLimits
@@ -120,8 +120,8 @@ def read_preparation_polygons(
         SelectionUnavailableError: If the original vector cannot be read.
     """
 
-    if pixel_size is not None:
-        with native_polygon_features(selection, limits=None) as (source_crs, features):
+    with native_polygon_features(selection, limits=None) as (source_crs, features):
+        if pixel_size is not None:
             polygons = tuple(
                 projected
                 for geometry in features
@@ -129,11 +129,10 @@ def read_preparation_polygons(
                     source_crs, crs, (geometry,), pixel_size
                 )
             )
-    else:
-        with polygon_features(selection, limits=None) as features:
+        else:
             polygons = tuple(
                 projected
-                for geometry in features
+                for geometry in project_polygon_batches_to_wgs84(source_crs, features)
                 for projected in project_polygons_to_crs(
                     "EPSG:4326", crs, (geometry,), None
                 )

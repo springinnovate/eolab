@@ -316,11 +316,28 @@ def _wgs84_polygon(
     Raises:
         GeometryValidationError: If the transformation produces invalid geometry.
     """
-    projected = to_dict(
+    return _validated_wgs84_polygon(
         transform_geom(
             source_crs.to_wkt(), "EPSG:4326", geometry, antimeridian_cutting=False
-        )
+        ),
+        max_coordinates,
     )
+
+
+def _validated_wgs84_polygon(
+    geometry: fiona.model.Geometry, max_coordinates: int | None
+) -> dict[str, Any]:
+    """Decode a Fiona transform result and check its coordinates and topology.
+
+    Args:
+        geometry: One polygon returned by the native coordinate operation.
+        max_coordinates: Maximum transformed positions, or None for unlimited work.
+    Returns:
+        A valid polygon or multipolygon in canonical WGS84 bounds.
+    Raises:
+        GeometryValidationError: If the positions, topology or work limit fails.
+    """
+    projected = to_dict(geometry)
     _validate_native_polygon_coordinates(
         projected, max_coordinates, validate_wgs84_bounds=True
     )
@@ -329,6 +346,90 @@ def _wgs84_polygon(
             "Sampling requires valid polygons; repair the source first"
         )
     return projected
+
+
+def project_polygon_batches_to_wgs84(
+    source_crs: CRS, geometries: Iterator[dict[str, Any]]
+) -> Iterator[dict[str, Any]]:
+    """Project an entire selected polygon stream in order for an exhaustive read.
+
+    Args:
+        source_crs: CRS of polygons validated by the native feature reader.
+        geometries: Selected original features from an open, unlimited read.
+    Yields:
+        Each WGS84 polygon with its original members, rings and coordinate dimension.
+        Batching bounds read-ahead while allowing an individual large feature.
+    Raises:
+        GeometryValidationError: If an individual projected feature has invalid
+            coordinates or topology.
+    """
+    if source_crs == CRS.from_epsg(4326):
+        yield from geometries
+        return
+    source_wkt = source_crs.to_wkt()
+    batch: list[dict[str, Any]] = []
+    positions = 0
+    batch_dimension = 0
+
+    def project_batch() -> Iterator[dict[str, Any]]:
+        """Transform the pending features with one Fiona coordinate operation.
+
+        Yields:
+            Individually validated polygons in the same order as the collection.
+        Raises:
+            GeometryValidationError: If a selected feature projects to invalid geometry.
+        """
+        try:
+            collection = transform_geom(
+                source_wkt,
+                "EPSG:4326",
+                {"type": "GeometryCollection", "geometries": batch},
+                antimeridian_cutting=False,
+            )
+            members = collection.geometries or []
+            extent = shape(collection).bounds
+        except (fiona.errors.FionaError, ValueError):
+            members, extent = [], None
+        # GDAL can split or combine members while cutting at the dateline or
+        # recovering a pole. Preserve the original operation for those sources.
+        if (
+            len(members) != len(batch)
+            or extent is None
+            or (
+                extent[0] <= -170
+                or extent[2] >= 170
+                or extent[2] - extent[0] >= 180
+                or extent[1] <= -80
+                or extent[3] >= 80
+            )
+        ):
+            for original in batch:
+                yield _wgs84_polygon(source_crs, original, None)
+            return
+        for member in members:
+            yield _validated_wgs84_polygon(member, None)
+
+    for geometry in geometries:
+        coordinates = geometry["coordinates"]
+        parts = (coordinates,) if geometry["type"] == "Polygon" else coordinates
+        count = sum(len(ring) for part in parts for ring in part)
+        # GDAL promotes 2D members of a mixed collection to 3D.
+        coordinate_dimension = next(
+            (len(ring[0]) for part in parts for ring in part if ring), 0
+        )
+        if batch and (
+            len(batch) >= 32
+            or positions + count > 16_384
+            or coordinate_dimension != batch_dimension
+        ):
+            yield from project_batch()
+            batch.clear()
+            positions = 0
+        batch.append(geometry)
+        positions += count
+        batch_dimension = coordinate_dimension
+    if batch:
+        yield from project_batch()
 
 
 @contextmanager

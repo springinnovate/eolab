@@ -8,7 +8,11 @@ from shapely.geometry import MultiPolygon, Polygon, box, mapping
 
 from catalog_selection_support import write_selection
 from eolab_app.bounded_geometry import GeometryValidationError
-from eolab_app.bounded_vector import native_polygon_features, polygon_records
+from eolab_app.bounded_vector import (
+    native_polygon_features,
+    polygon_records,
+    project_polygon_batches_to_wgs84,
+)
 from eolab_app.catalog_selection import ResolvedCatalogSelection
 from eolab_app.raster.read_cancellation import RasterReadCancelled
 
@@ -189,6 +193,21 @@ def test_native_ring_validation_counts_holes_and_preserves_finite_z(
     with pytest.raises(GeometryValidationError, match="coordinate buffer"):
         with polygon_records(source, (), max_feature_coordinates=9) as records:
             list(records)
+
+    planar = mapping(box(10, 0, 12, 2))
+    projected = write_selection(
+        tmp_path / "mixed.gpkg", [planar, mapping(geometry), planar], crs="EPSG:3857"
+    )
+    with polygon_records(projected, (), max_feature_coordinates=None) as records:
+        expected = [feature for feature, _ in records]
+    with native_polygon_features(projected, limits=None) as (crs, features):
+        assert list(project_polygon_batches_to_wgs84(crs, features)) == expected
+    assert [len(feature["coordinates"][0][0]) for feature in expected] == [2, 3, 2]
+    with pytest.raises(RasterReadCancelled):
+        with native_polygon_features(
+            projected, cancellation_requested=lambda: True, limits=None
+        ) as (crs, features):
+            list(project_polygon_batches_to_wgs84(crs, features))
 
 
 def test_coordinate_ceiling_rejects_before_allocating_native_array(
