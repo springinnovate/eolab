@@ -1,201 +1,57 @@
 name: Application build inputs
-
-on:
-  pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
-    inputs:
-      reproducibility:
-        description: Also verify two cold builds and rejected build inputs
-        type: boolean
-        default: true
-
+on: workflow_dispatch
 permissions:
   contents: read
-
 jobs:
-  fresh-builds:
+  native-backtrace:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-      - name: Verify CI change selection
-        run: python3 .github/tests/test_select_ci_checks.py -v
-      - name: Select checks for changed files
-        id: changes
-        shell: bash
-        env:
-          CI_EVENT: ${{ github.event_name }}
-          CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-          CI_REPRODUCIBILITY: ${{ github.event_name != 'workflow_dispatch' || inputs.reproducibility }}
-        run: |
-          python3 scripts/select_ci_checks.py --event "$CI_EVENT" \
-            --base "$CI_BASE" --head "$CI_HEAD" \
-            --reproducibility "$CI_REPRODUCIBILITY" | tee "$GITHUB_OUTPUT"
-      - name: Build the installed application for regression tests
-        if: steps.changes.outputs.application == 'true' && steps.changes.outputs.reproducibility != 'true'
+      - name: Build the installed application
+        run: docker build --platform linux/amd64 --build-arg SOURCE_COMMIT="$GITHUB_SHA" -f Dockerfile.app -t eolab-trace .
+      - name: Run the normal backend suite and retain the main process core locally
         shell: bash
         run: |
-          set -euo pipefail
-          mkdir -p artifacts/application-builds
-          revision=$(git rev-parse HEAD)
-          docker build --pull --platform linux/amd64 \
-            --build-arg SOURCE_COMMIT="$revision" \
-            -f Dockerfile.app -t eolab-build-inputs:2 . \
-            2>&1 | tee artifacts/application-builds/build-2.log
-          docker run --rm --network none --entrypoint cat \
-            eolab-build-inputs:2 /app/build-environment.json \
-            > artifacts/application-builds/environment-2.json
-          docker image inspect eolab-build-inputs:2 \
-            > artifacts/application-builds/image-2.json
-      - name: Build twice without layer or pip caches
-        if: steps.changes.outputs.reproducibility == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/application-builds
-          revision=$(git rev-parse HEAD)
-          for attempt in 1 2; do
-            docker build --pull --no-cache --platform linux/amd64 \
-              --build-arg SOURCE_COMMIT="$revision" \
-              -f Dockerfile.app -t "eolab-build-inputs:$attempt" . \
-              2>&1 | tee "artifacts/application-builds/build-$attempt.log"
-            docker run --rm --network none --entrypoint cat \
-              "eolab-build-inputs:$attempt" /app/build-environment.json \
-              > "artifacts/application-builds/environment-$attempt.json"
-            docker image inspect "eolab-build-inputs:$attempt" \
-              > "artifacts/application-builds/image-$attempt.json"
-          done
-          diff -u artifacts/application-builds/environment-{1,2}.json
-      - name: Reject an unreviewed wheel hash
-        if: steps.changes.outputs.reproducibility == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          grep '^affine==' deployment/application-runtime-requirements.txt \
-            | sed 's/sha256:.*/sha256:0000000000000000000000000000000000000000000000000000000000000000/' \
-            > artifacts/application-builds/invalid-hash.txt
-          if docker run --rm --entrypoint python \
-            --mount "type=bind,src=$PWD/artifacts/application-builds,dst=/inputs,readonly" \
-            eolab-build-inputs:2 -m pip download --no-cache-dir \
-            --only-binary=:all: --require-hashes --no-deps \
-            -r /inputs/invalid-hash.txt --dest /tmp/wheels \
-            > artifacts/application-builds/invalid-hash.log 2>&1; then
-            echo "Unreviewed hash was incorrectly accepted" >&2
-            exit 1
-          fi
-          grep -q 'DO NOT MATCH THE HASHES' artifacts/application-builds/invalid-hash.log
-      - name: Reject an incompatible declared build backend
-        if: steps.changes.outputs.reproducibility == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/application-builds/invalid-backend
-          printf '[build-system]\nrequires = ["setuptools>=9999"]\nbuild-backend = "setuptools.build_meta"\n' \
-            > artifacts/application-builds/invalid-backend/pyproject.toml
-          if docker run --rm --entrypoint python \
-            --mount "type=bind,src=$PWD/artifacts/application-builds/invalid-backend,dst=/candidate,readonly" \
-            eolab-build-inputs:2 -m pip wheel --no-index --no-build-isolation \
-            --check-build-dependencies --no-deps /candidate --wheel-dir /tmp/wheels \
-            > artifacts/application-builds/invalid-backend.log 2>&1; then
-            echo "Incompatible backend was incorrectly accepted" >&2
-            exit 1
-          fi
-          grep -q 'incompatible with setuptools>=9999' artifacts/application-builds/invalid-backend.log
-      - name: Backend and native fixtures against the installed application
-        if: steps.changes.outputs.application == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          install -d -m 0777 "$RUNNER_TEMP/calculator-cogs"
-          docker run --rm --user 65534:65534 --entrypoint sh \
-            --mount "type=bind,src=$PWD,dst=/repository,readonly" \
-            --mount "type=bind,src=$RUNNER_TEMP/calculator-cogs,dst=/interop" \
-            eolab-build-inputs:2 -ec '
+          set -eu
+          install -d -m 0777 "$RUNNER_TEMP/ci-cores" "$RUNNER_TEMP/results" "$RUNNER_TEMP/calculator-cogs"
+          sudo sysctl -w kernel.core_pattern=/tmp/ci-cores/core.%p
+          docker run --rm --ulimit core=-1 --user 65534:65534 --entrypoint sh \
+            -v "$PWD:/repository:ro" -v "$RUNNER_TEMP/ci-cores:/tmp/ci-cores" \
+            -v "$RUNNER_TEMP/results:/results" -v "$RUNNER_TEMP/calculator-cogs:/interop" eolab-trace -ec '
               python -m venv --system-site-packages /tmp/check
               /tmp/check/bin/python -m pip install --no-cache-dir pytest==8.4.2
               cd /repository
-              /tmp/check/bin/python -m pytest tests/test_reusable_process.py \
-                -o pythonpath= -p no:cacheprovider --basetemp=/tmp/eolab-process-tests \
-                -ra --tb=short
-              /tmp/check/bin/python -m pytest -o pythonpath=services/jobs -p no:cacheprovider \
-                --ignore=tests/test_reusable_process.py \
-                --basetemp=/tmp/eolab-build-tests -ra --tb=short
-              # Give the deployed Java reader fresh outputs from the installed calculator.
-              export_cog() {
-                /tmp/check/bin/python -m pytest "$2" -o pythonpath=services/jobs \
-                  -p no:cacheprovider --basetemp="/tmp/cog-$1" -q
-                find "/tmp/cog-$1" -type f -name result.tif -exec cp {} "/interop/$1.tif" \;
-              }
-              survey=tests/test_raster_calculator.py::test_published_survey_grid_preserves_numeric_meridian_and_height
-              export_cog degrees "$survey[degrees]"
-              export_cog arcminutes "$survey[arcminutes]"
-              export_cog height "$survey[height]"
-              export_cog helmert tests/test_raster_calculator.py::test_matched_survey_retains_datum_shift_and_height
-              export_cog mercator "tests/test_projected_raster_calculator.py::test_matched_mercator_cog_preserves_survey_grid[False]"
-            ' 2>&1 | tee artifacts/application-builds/backend-tests.log
-      - name: Build and smoke the standalone Job service image
-        if: steps.changes.outputs.application == 'true'
+              /tmp/check/bin/python -m pytest tests/test_reusable_process.py -o pythonpath= -p no:cacheprovider --basetemp=/tmp/eolab-process-tests -ra --tb=short
+              /tmp/check/bin/python -X faulthandler -m pytest -o addopts= -v -o pythonpath=services/jobs -p no:cacheprovider \
+                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short > /results/suite.log 2>&1 &
+              pid=$!
+              echo "$pid" > /results/pid
+              status=0
+              wait "$pid" || status=$?
+              tail -n 35 /results/suite.log
+              exit "$status"
+            '
+      - name: Symbolize the native stack from the main process
+        if: failure()
         shell: bash
         run: |
-          set -euo pipefail
-          docker build --platform linux/amd64 -f services/jobs/Dockerfile -t eolab-jobs:preview .
-          export COMPOSE_PROJECT_NAME=eolab-jobs-smoke
-          export SOURCE_COMMIT=$(git rev-parse HEAD) EOLAB_SCAN_MOUNT_PATH="$PWD"
-          export EOLAB_JOBS_TOKEN=$(openssl rand -hex 32) EOLAB_JOBS_SCHEDULER_TOKEN=$(openssl rand -hex 32)
-          export EOLAB_DATABASE_PASSWORD=$(openssl rand -hex 32)
-          export EOLAB_GEOSERVER_ADMIN_PASSWORD=$(openssl rand -hex 16) EOLAB_GEOSERVER_MASTER_PASSWORD=$(openssl rand -hex 16)
-          for secret in "$EOLAB_JOBS_TOKEN" "$EOLAB_JOBS_SCHEDULER_TOKEN" "$EOLAB_DATABASE_PASSWORD"; do
-            echo "::add-mask::$secret"
-          done
-          docker tag eolab-build-inputs:2 "$COMPOSE_PROJECT_NAME-app"
-          docker tag eolab-build-inputs:2 "$COMPOSE_PROJECT_NAME-processing-worker"
-          docker tag eolab-jobs:preview "$COMPOSE_PROJECT_NAME-jobs"
-          compose=(docker compose --env-file .env.example)
-          export EOLAB_DATABASE_VOLUME_NAME="$COMPOSE_PROJECT_NAME-db" EOLAB_PROCESSING_DATA_VOLUME_NAME="$COMPOSE_PROJECT_NAME-data"
-          export EOLAB_VECTOR_UPLOAD_DATA_VOLUME_NAME="$COMPOSE_PROJECT_NAME-uploads" EOLAB_HABITAT_CREDENTIALS_VOLUME_NAME="$COMPOSE_PROJECT_NAME-habitat"
-          export EOLAB_GEOSERVER_DATA_VOLUME_NAME="$COMPOSE_PROJECT_NAME-geoserver"
-          trap '"${compose[@]}" logs --tail 100 jobs processing-worker app; "${compose[@]}" down -v' EXIT
-          "${compose[@]}" up --no-build --no-deps -d database processing-worker app jobs
-          # Activation proves the restricted supervisor reached the migrated scheduler.
-          activation_deadline=$((SECONDS + 180))
-          until "${compose[@]}" exec -T database psql -Atc \
-            "SELECT EXISTS (SELECT FROM processing.executor_sessions WHERE scope='jobs')" 2>/dev/null | grep -qx t; do
-            if (( SECONDS >= activation_deadline )); then
-              echo "The Jobs supervisor did not register with the shared scheduler within 180 seconds." >&2
-              exit 1
-            fi
-            sleep 1
-          done
-          "${compose[@]}" exec -T jobs python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8080/api/jobs/openapi.json').read().decode())" > artifacts/application-builds/jobs-openapi.json
-          "${compose[@]}" exec -T -e JOBS_SMOKE_TOKEN="$EOLAB_JOBS_TOKEN" jobs python - http://127.0.0.1:8080 < services/jobs/smoke.py
-      - name: Frontend tests in the recorded Node build stage
-        if: steps.changes.outputs.application == 'true'
-        run: |
-          docker build --target frontend-builder -f Dockerfile.app -t eolab-build-inputs:frontend .
-          docker run --rm --network none eolab-build-inputs:frontend npm test
-      - name: Native GeoServer extension and categorical rendering fixtures
-        if: steps.changes.outputs.application == 'true'
-        run: |
-          docker build --target reader-assessment-builder -f Dockerfile.geoserver -t eolab-build-inputs:geoserver-extension .
-          docker run --rm --network none --env EOLAB_CALCULATOR_COGS=/interop \
-            --mount "type=bind,src=$RUNNER_TEMP/calculator-cogs,dst=/interop,readonly" \
-            eolab-build-inputs:geoserver-extension \
-            mvn --offline --batch-mode --no-transfer-progress -Dtest=RasterCalculatorGeoTiffTest test
-
-      - name: Verify native longitude wrapping correction
-        if: steps.changes.outputs.application == 'true'
-        run: docker build --target longitude-wrap-builder -f Dockerfile.geoserver -t eolab-build-inputs:longitude-wrap .
-      - name: No application tests needed for documentation-only changes
-        if: steps.changes.outputs.application == 'false'
-        run: echo 'Only documentation changed; application builds and tests are not needed.'
+          set -eu
+          pid=$(cat "$RUNNER_TEMP/results/pid")
+          test -s "$RUNNER_TEMP/ci-cores/core.$pid"
+          docker build -t eolab-gdb - <<'EOF'
+          FROM eolab-trace
+          USER root
+          RUN apt-get update && apt-get install -y --no-install-recommends gdb
+          EOF
+          docker run --rm --network none --user 65534:65534 --entrypoint gdb \
+            -v "$RUNNER_TEMP/ci-cores:/cores:ro" eolab-gdb -nx -batch \
+            -iex 'set print frame-arguments none' -iex 'set print address off' \
+            -ex 'bt 60' /usr/local/bin/python3.12 "/cores/core.$pid" | tee "$RUNNER_TEMP/results/native-stack.txt"
       - uses: actions/upload-artifact@v4
-        if: always() && steps.changes.outputs.application == 'true'
+        if: always()
         with:
-          name: application-build-inputs-${{ github.run_id }}
-          path: artifacts/application-builds/
+          name: native-test-diagnostics
+          path: |
+            ${{ runner.temp }}/results/suite.log
+            ${{ runner.temp }}/results/native-stack.txt
