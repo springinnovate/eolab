@@ -115,6 +115,8 @@ def main() -> int:
                 f"pythonpath={root} {root / 'services/jobs'}",
                 "-o",
                 "addopts=",
+                "-o",
+                "faulthandler_timeout=60",
                 "-p",
                 "no:cacheprovider",
                 "-v",

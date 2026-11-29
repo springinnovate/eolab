@@ -262,6 +262,7 @@ def run_suite(image: str, *, inject_failure: bool = False) -> int:
     with disposable_database() as (name, network, dsn):
         command = [
             "/test-venv/bin/python",
+            "-u",
             "/suite/scripts/processing_postgres_suite.py",
             "--dsn",
             dsn,
@@ -307,7 +308,7 @@ def run_suite(image: str, *, inject_failure: bool = False) -> int:
         try:
             return int(docker("wait", name + "_runner", timeout=900))
         finally:
-            docker("logs", name + "_runner", timeout=30, capture=False)
+            docker("logs", "--timestamps", name + "_runner", timeout=30, capture=False)
 
 
 def interrupt(signum: int, frame: object) -> None:
