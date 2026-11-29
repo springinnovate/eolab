@@ -18,13 +18,14 @@ def test_runner_logs_precede_cleanup_after_exit_or_timeout(
     capsys: pytest.CaptureFixture[str],
     wait_result: int | Literal["timeout"],
 ) -> None:
-    """Keep runner output before removal and preserve its exit or timeout outcome.
+    """Keep timestamped runner output before cleanup and preserve its exit or timeout.
 
     Args:
         monkeypatch: Replace Docker subprocesses without changing launcher flow.
         capsys: Capture runner output and the launcher's cleanup confirmation.
         wait_result: Container exit code, or a simulated Docker wait timeout.
     """
+
     commands: list[list[str]] = []
 
     def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -42,11 +43,12 @@ def test_runner_logs_precede_cleanup_after_exit_or_timeout(
         """
         commands.append(args)
         if args[1] == "wait":
-            assert kwargs["timeout"] == 900
+            assert kwargs["timeout"] == 24 * 60
             if wait_result == "timeout":
                 raise subprocess.TimeoutExpired(args, kwargs["timeout"])
             return subprocess.CompletedProcess(args, 0, str(wait_result))
         if args[1] == "logs":
+            assert "--timestamps" in args
             assert kwargs["stdout"] is None
             print("Runner output before cleanup")
         return subprocess.CompletedProcess(args, 0, "")

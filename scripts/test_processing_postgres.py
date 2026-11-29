@@ -245,7 +245,7 @@ def disposable_database() -> Iterator[tuple[str, str, str]]:
 def run_suite(image: str, *, inject_failure: bool = False) -> int:
     """Run installed application tests and print their logs before Docker cleanup.
 
-    Logs are printed even when the test runner times out or is interrupted.
+    Timestamped logs are printed even when the runner times out or is interrupted.
 
     Args:
         image: Prepared test image.
@@ -256,13 +256,13 @@ def run_suite(image: str, *, inject_failure: bool = False) -> int:
 
     Raises:
         subprocess.CalledProcessError: If Docker execution fails.
-        subprocess.TimeoutExpired: If the suite exceeds fifteen minutes or a
+        subprocess.TimeoutExpired: If the suite exceeds 24 minutes or a
             Docker command exceeds its deadline.
     """
+
     with disposable_database() as (name, network, dsn):
         command = [
             "/test-venv/bin/python",
-            "-u",
             "/suite/scripts/processing_postgres_suite.py",
             "--dsn",
             dsn,
@@ -306,7 +306,8 @@ def run_suite(image: str, *, inject_failure: bool = False) -> int:
         )
         print(f"Processing test runner started: {name}", flush=True)
         try:
-            return int(docker("wait", name + "_runner", timeout=900))
+            # Leave six minutes of the CI job for image builds, startup and cleanup.
+            return int(docker("wait", name + "_runner", timeout=24 * 60))
         finally:
             docker("logs", "--timestamps", name + "_runner", timeout=30, capture=False)
 
