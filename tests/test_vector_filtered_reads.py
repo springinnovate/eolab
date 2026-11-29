@@ -202,7 +202,7 @@ def test_filtered_candidate_budget_counts_nonmatching_features(tmp_path: Path) -
 def test_filtered_cancellation_closes_both_native_sources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Close the attribute and geometry handles when a filtered read is cancelled.
+    """Verify cancellation releases the open GeoPackage handles while still referenced.
 
     Args:
         tmp_path: Isolated original GeoPackage.
@@ -215,13 +215,11 @@ def test_filtered_cancellation_closes_both_native_sources(
     )
     original_open = fiona.open
     original_native_open = gdal.OpenEx
-    original_close = gdal.Dataset.Close
-    opened = []
-    native_opened = []
-    native_closed = []
+    collections: list[fiona.Collection] = []
+    datasets: list[gdal.Dataset] = []
 
     def record_open(*args: Any, **kwargs: Any) -> fiona.Collection:
-        """Retain each actual native handle so closure can be verified.
+        """Retain the Fiona collection to check its state after cancellation.
 
         Args:
             args: Source path passed to Fiona.
@@ -231,7 +229,7 @@ def test_filtered_cancellation_closes_both_native_sources(
             The actual native collection.
         """
         result = original_open(*args, **kwargs)
-        opened.append(result)
+        collections.append(result)
         return result
 
     def record_native_open(*args: Any, **kwargs: Any) -> gdal.Dataset:
@@ -245,33 +243,22 @@ def test_filtered_cancellation_closes_both_native_sources(
             Dataset returned by the actual driver.
         """
         dataset = original_native_open(*args, **kwargs)
-        native_opened.append(dataset)
+        datasets.append(dataset)
         return dataset
 
-    def record_close(dataset: gdal.Dataset) -> Any:
-        """Record closure of the native dataset and return the real close result.
-
-        Args:
-            dataset: Open original source about to close.
-
-        Returns:
-            Actual native close result.
-        """
-        native_closed.append(dataset)
-        return original_close(dataset)
-
     monkeypatch.setattr(gdal, "OpenEx", record_native_open)
-    monkeypatch.setattr(gdal.Dataset, "Close", record_close)
     monkeypatch.setattr(fiona, "open", record_open)
     with pytest.raises(RasterReadCancelled):
         with polygon_records(
             source, (), cancellation_requested=lambda: True
         ) as records:
+            assert len(collections) == 1 and not collections[0].closed
+            assert len(datasets) == 2
+            assert all(dataset.this is not None for dataset in datasets)
             list(records)
-    assert len(opened) == 1 and all(source.closed for source in opened)
-    assert len(native_opened) == 2 and set(map(id, native_closed)) == set(
-        map(id, native_opened)
-    )
+    assert collections[0].closed
+    # GDAL clears the wrapper's native pointer when it closes the dataset.
+    assert all(dataset.this is None for dataset in datasets)
 
 
 def test_filtered_missing_native_feature_reports_source_failure(
