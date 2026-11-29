@@ -164,6 +164,7 @@ def test_shared_jobs_package_dependencies() -> None:
     }
     module_dependencies = {
         "job_notifications.py": sys.stdlib_module_names | {"psycopg"},
+        "scheduling.py": {"collections", "contextvars", "enum", "hmac"},
         "executor_tickets.py": {
             "dataclasses",
             "datetime",
