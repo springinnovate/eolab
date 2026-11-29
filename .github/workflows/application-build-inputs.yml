@@ -23,8 +23,31 @@ jobs:
         shell: bash
         run: |
           install -d -m 0777 "$RUNNER_TEMP/results"
+          cat > "$RUNNER_TEMP/results/observe_limits.py" <<'PY'
+          import os
+          import resource
+          import sys
+
+          output = os.open("/results/limits.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+          def observe(phase):
+              case = os.environ.get("PYTEST_CURRENT_TEST", "")
+              if "test_failed_attribute_reads" not in case and "test_scalar_attributes" not in case:
+                  return
+              with open("/proc/self/status") as status:
+                  metrics = " ".join(line.strip() for line in status if line.startswith(("VmSize:", "VmRSS:", "Threads:")))
+              message = f"{case} {phase} pid={os.getpid()} {metrics} limit={resource.getrlimit(resource.RLIMIT_AS)}\n"
+              os.write(output, message.encode())
+          def audit(event, args):
+              if event == "resource.setrlimit" and args[0] == resource.RLIMIT_AS:
+                  observe(f"setrlimit {args[1]}")
+          sys.addaudithook(audit)
+          def pytest_runtest_call(item):
+              observe("call")
+          def pytest_runtest_teardown(item):
+              observe("teardown")
+          PY
           curl -fsSL --retry 2 https://raw.githubusercontent.com/python/cpython/v3.12.14/Tools/gdb/libpython.py -o "$RUNNER_TEMP/results/libpython.py" || true
-          docker run --rm --user 65534:65534 --entrypoint sh \
+          docker run --rm --user 65534:65534 --entrypoint sh -e PYTHONPATH=/results \
             -v "$PWD:/repository:ro" -v "$RUNNER_TEMP/results:/results" eolab-gdb -ec '
               cd /repository
               /tmp/check/bin/python -m pytest tests/test_reusable_process.py -o pythonpath= -p no:cacheprovider --basetemp=/tmp/eolab-process-tests -ra --tb=short
@@ -33,11 +56,13 @@ jobs:
                 -ex "set disable-randomization off" -ex "set print thread-events off" \
                 -ex "handle SIGPIPE nostop noprint pass" -ex "handle SIGSEGV stop print pass" \
                 -ex run -ex "bt 60" -ex "source /results/libpython.py" -ex "py-bt" \
-                --args /tmp/check/bin/python -m pytest -o pythonpath=services/jobs -p no:cacheprovider \
+                --args /tmp/check/bin/python -m pytest -p observe_limits -o pythonpath=services/jobs -p no:cacheprovider \
                 --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short
             ' 2>&1 | tee "$RUNNER_TEMP/results/gdb.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: native-debugger-log
-          path: ${{ runner.temp }}/results/gdb.log
+          path: |
+            ${{ runner.temp }}/results/gdb.log
+            ${{ runner.temp }}/results/limits.log
