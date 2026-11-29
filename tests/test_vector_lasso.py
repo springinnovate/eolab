@@ -32,7 +32,7 @@ from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.sources import MountedVectorResolver
 from eolab_app.vector_uploads import VectorUploadStore
 from tests.test_raster_source_access import _vector_result_sampler
-from tests.test_vector_intersections import _write_layer
+from tests.test_vector_intersections import _spatial_rule, _write_layer
 from tests.test_vector_publication import StaticCatalog
 from tests.test_vector_uploads import BASE, HEADERS, write_layer
 
@@ -46,6 +46,7 @@ from tests.test_vector_uploads import BASE, HEADERS, write_layer
         ("EPSG:3857", True, VectorReadLimits(features=5)),
         ("EPSG:6933", True, VectorReadLimits(features=5)),
         ("EPSG:6933", False, VectorReadLimits()),
+        ("EPSG:32631", True, VectorReadLimits(features=5)),
     ],
 )
 def test_lasso_reads_only_candidates_when_the_source_index_is_usable(
@@ -98,17 +99,59 @@ def test_lasso_reads_only_candidates_when_the_source_index_is_usable(
     assert matches.ids == {6, 7, 9}
 
 
+@pytest.mark.parametrize("spatial_index", [True, False], ids=["indexed", "scan"])
+def test_lasso_selects_against_the_straight_edge_in_the_layer_crs(
+    tmp_path: Path, spatial_index: bool
+) -> None:
+    """Select the same native edge contact and near-edge point with or without an index.
+
+    Args:
+        tmp_path: Directory for the original Web Mercator layer.
+        spatial_index: Whether the GeoPackage can look up candidate feature IDs.
+    """
+    outline = SummaryPolygon(
+        coordinates=(((-81, 39), (-79, 41), (-79, 39), (-81, 39)),)
+    )
+    project = Transformer.from_crs(4326, 3857, always_xy=True).transform
+    target = _write_layer(
+        tmp_path / "projected.gpkg",
+        [
+            (Point(*project(-81, 39)), "touches the tip"),
+            (Point(*project(-80, 40.003)), "inside the projected diagonal"),
+            (Point(*project(-80, 40.02)), "outside the projected diagonal"),
+        ],
+        crs="EPSG:3857",
+        spatial_index=spatial_index,
+    )
+    matches = match_features(
+        target, {}, VectorFilter(), required_area=shape(outline.model_dump())
+    )
+    assert matches.ids == {1, 2}
+    assert matches.total == 3
+    boundary = (SummaryPolygon.model_validate(mapping(box(-80.01, 40, -79.99, 40.01))),)
+    condition = _spatial_rule()
+    filtered = match_features(
+        target,
+        {str(condition.rules[0].layerId): boundary},
+        condition,
+        required_area=shape(outline.model_dump()),
+    )
+    assert filtered.ids == {2}
+
+
+@pytest.mark.parametrize("spatial_index", [True, False], ids=["indexed", "scan"])
 @pytest.mark.parametrize(
-    "longitude", [-157.812345, 202.187655], ids=["indexed", "wrapped"]
+    "longitude", [-157.812345, 202.187655], ids=["ordinary", "wrapped"]
 )
 def test_nad83_lasso_keeps_the_datum_shift_at_the_selection_edge(
-    tmp_path: Path, longitude: float
+    tmp_path: Path, longitude: float, spatial_index: bool
 ) -> None:
     """Select and highlight the transformed Hawaiian point across either longitude convention.
 
     Args:
-        tmp_path: Disposable indexed NAD83 GeoPackage.
+        tmp_path: Disposable NAD83 GeoPackage.
         longitude: Native longitude inside the index domain or wrapped outside it.
+        spatial_index: Whether an R-tree is available for the original layer.
     """
     native = Point(longitude, 21.312345)
     target = _write_layer(
@@ -119,8 +162,13 @@ def test_nad83_lasso_keeps_the_datum_shift_at_the_selection_edge(
             (Point(longitude, 21.32), "near miss"),
         ],
         crs="EPSG:4269",
+        spatial_index=spatial_index,
     )
-    limits = VectorReadLimits(features=2) if longitude < 0 else VectorReadLimits()
+    limits = (
+        VectorReadLimits(features=2)
+        if spatial_index and longitude < 0
+        else VectorReadLimits()
+    )
     # Permit GDAL to normalize the 0–360 longitude used in the wrapped case.
     with fiona.Env(CHECK_WITH_INVERT_PROJ=False):
         wgs84 = shape(transform_geom("EPSG:4269", "EPSG:4326", mapping(native)))
