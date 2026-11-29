@@ -47,11 +47,17 @@ jobs:
                   observe(f"setrlimit {args[1]}")
           sys.addaudithook(audit)
           def pytest_runtest_call(item):
-              faulthandler.enable(file=output, all_threads=True)
+              if "scalar_attributes" in item.name: faulthandler.enable(file=output, all_threads=True)
               observe("call")
           def pytest_runtest_teardown(item):
               observe("teardown")
           PY
+          cat > "$RUNNER_TEMP/results/finish.gdb" <<'GDB'
+          python
+          if gdb.selected_inferior().pid:
+              gdb.execute("continue")
+          end
+          GDB
           curl -fsSL --retry 2 https://raw.githubusercontent.com/python/cpython/v3.12.14/Tools/gdb/libpython.py -o "$RUNNER_TEMP/results/libpython.py" || true
           docker run --rm --user 65534:65534 --entrypoint sh -e PYTHONPATH=/results \
             -v "$PWD:/repository:ro" -v "$RUNNER_TEMP/results:/results" eolab-gdb -ec '
@@ -61,9 +67,9 @@ jobs:
                 -iex "set print frame-arguments none" -iex "set print address off" \
                 -ex "set disable-randomization off" -ex "set print thread-events off" \
                 -ex "handle SIGPIPE nostop noprint pass" -ex "handle SIGSEGV stop print pass" \
-                -ex "handle SIGABRT stop print pass" -ex run -ex "bt 60" -ex "source /results/libpython.py" -ex "py-bt" -ex "continue" \
+                -ex "handle SIGABRT stop print pass" -ex run -ex "bt 60" -ex "source /results/libpython.py" -ex "py-bt" -x /results/finish.gdb \
                 --args /tmp/check/bin/python -m pytest -p observe_limits -o pythonpath=services/jobs -p no:cacheprovider \
-                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -v -ra --tb=short tests/test_vector_feature_attributes.py tests/test_vector_feature_attributes.py
+                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short tests tests/test_vector_feature_attributes.py tests/test_vector_feature_attributes.py
             ' 2>&1 | tee "$RUNNER_TEMP/results/gdb.log"
       - uses: actions/upload-artifact@v4
         if: always()
