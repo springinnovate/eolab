@@ -23,31 +23,27 @@ jobs:
               /tmp/check/bin/python -m pip install --no-cache-dir pytest==8.4.2
               cd /repository
               /tmp/check/bin/python -m pytest tests/test_reusable_process.py -o pythonpath= -p no:cacheprovider --basetemp=/tmp/eolab-process-tests -ra --tb=short
-              /tmp/check/bin/python -X faulthandler -m pytest -o addopts= -v -o pythonpath=services/jobs -p no:cacheprovider \
-                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short > /results/suite.log 2>&1 &
-              pid=$!
-              echo "$pid" > /results/pid
-              status=0
-              wait "$pid" || status=$?
-              tail -n 35 /results/suite.log
-              exit "$status"
-            '
+              /tmp/check/bin/python -m pytest -o pythonpath=services/jobs -p no:cacheprovider \
+                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short
+            ' 2>&1 | tee "$RUNNER_TEMP/results/suite.log"
       - name: Symbolize the native stack from the main process
         if: failure()
         shell: bash
         run: |
           set -eu
-          pid=$(cat "$RUNNER_TEMP/results/pid")
-          test -s "$RUNNER_TEMP/ci-cores/core.$pid"
+          core=$(find "$RUNNER_TEMP/ci-cores" -maxdepth 1 -type f -name 'core.*' -printf '%T@ %f\n' | sort -nr | head -1 | cut -d' ' -f2)
+          test -n "$core"
           docker build -t eolab-gdb - <<'EOF'
           FROM eolab-trace
           USER root
           RUN apt-get update && apt-get install -y --no-install-recommends gdb
           EOF
+          curl -fsSL --retry 2 https://raw.githubusercontent.com/python/cpython/v3.12.14/Tools/gdb/libpython.py -o "$RUNNER_TEMP/results/libpython.py" || true
           docker run --rm --network none --user 65534:65534 --entrypoint gdb \
-            -v "$RUNNER_TEMP/ci-cores:/cores:ro" eolab-gdb -nx -batch \
+            -v "$RUNNER_TEMP/ci-cores:/cores:ro" -v "$RUNNER_TEMP/results:/results:ro" eolab-gdb -nx -batch \
             -iex 'set print frame-arguments none' -iex 'set print address off' \
-            -ex 'bt 60' /usr/local/bin/python3.12 "/cores/core.$pid" | tee "$RUNNER_TEMP/results/native-stack.txt"
+            -ex 'bt 60' -ex 'source /results/libpython.py' -ex 'py-bt' \
+            /usr/local/bin/python3.12 "/cores/$core" | tee "$RUNNER_TEMP/results/native-stack.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
