@@ -8,8 +8,10 @@ jobs:
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: e589b35825d177a5a06efcf7c8daf8bac8be8648
       - name: Build the installed application
-        run: docker build --platform linux/amd64 --build-arg SOURCE_COMMIT="$GITHUB_SHA" -f Dockerfile.app -t eolab-trace .
+        run: docker build --platform linux/amd64 --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" -f Dockerfile.app -t eolab-trace .
       - name: Run the normal backend suite and retain the main process core locally
         shell: bash
         run: |
@@ -51,3 +53,36 @@ jobs:
           path: |
             ${{ runner.temp }}/results/suite.log
             ${{ runner.temp }}/results/native-stack.txt
+  memory-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e589b35825d177a5a06efcf7c8daf8bac8be8648
+      - name: Build the deployed runtime and add the test debugger in a separate layer
+        run: |
+          docker build --platform linux/amd64 --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" -f Dockerfile.app -t eolab-trace .
+          docker build -t eolab-memcheck - <<'EOF'
+          FROM eolab-trace
+          USER root
+          RUN apt-get update && apt-get install -y --no-install-recommends valgrind gdb
+          RUN python -m venv --system-site-packages /tmp/check && /tmp/check/bin/pip install pytest==8.4.2
+          EOF
+      - name: Check the existing vector attribute suite
+        shell: bash
+        run: |
+          install -d -m 0777 "$RUNNER_TEMP/memcheck"
+          docker run --rm --user 65534:65534 --entrypoint sh -e PYTHONMALLOC=malloc \
+            -v "$PWD:/repository:ro" -v "$RUNNER_TEMP/memcheck:/results" eolab-memcheck -ec '
+              cd /repository
+              valgrind --tool=memcheck --undef-value-errors=no --leak-check=no --num-callers=40 \
+                --error-exitcode=42 --log-file=/results/memcheck-%p.log \
+                /tmp/check/bin/python -m pytest -o addopts= -v -o pythonpath=services/jobs \
+                -p no:cacheprovider --basetemp=/tmp/vector-check -ra --tb=short tests/test_vector_feature_attributes.py
+            ' 2>&1 | tee "$RUNNER_TEMP/memcheck/tests.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vector-memory-check
+          path: ${{ runner.temp }}/memcheck/
