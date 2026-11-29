@@ -3,87 +3,41 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  native-backtrace:
+  gdb:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
           ref: e589b35825d177a5a06efcf7c8daf8bac8be8648
-      - name: Build the installed application
-        run: docker build --platform linux/amd64 --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" -f Dockerfile.app -t eolab-trace .
-      - name: Run the normal backend suite and retain the main process core locally
-        shell: bash
+      - name: Build the same Linux application and add the debugger in a disposable image
         run: |
-          set -eu
-          install -d -m 0777 "$RUNNER_TEMP/ci-cores" "$RUNNER_TEMP/results" "$RUNNER_TEMP/calculator-cogs"
-          sudo sysctl -w kernel.core_pattern=/tmp/ci-cores/core.%p
-          docker run --rm --ulimit core=-1 --user 65534:65534 --entrypoint sh \
-            -v "$PWD:/repository:ro" -v "$RUNNER_TEMP/ci-cores:/tmp/ci-cores" \
-            -v "$RUNNER_TEMP/results:/results" -v "$RUNNER_TEMP/calculator-cogs:/interop" eolab-trace -ec '
-              python -m venv --system-site-packages /tmp/check
-              /tmp/check/bin/python -m pip install --no-cache-dir pytest==8.4.2
-              cd /repository
-              /tmp/check/bin/python -m pytest tests/test_reusable_process.py -o pythonpath= -p no:cacheprovider --basetemp=/tmp/eolab-process-tests -ra --tb=short
-              /tmp/check/bin/python -m pytest -o pythonpath=services/jobs -p no:cacheprovider \
-                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short
-            ' 2>&1 | tee "$RUNNER_TEMP/results/suite.log"
-      - name: Symbolize the native stack from the main process
-        if: failure()
-        shell: bash
-        run: |
-          set -eu
-          core=$(find "$RUNNER_TEMP/ci-cores" -maxdepth 1 -type f -name 'core.*' -printf '%T@ %f\n' | sort -nr | head -1 | cut -d' ' -f2)
-          test -n "$core"
+          docker build --platform linux/amd64 --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" -f Dockerfile.app -t eolab-trace .
           docker build -t eolab-gdb - <<'EOF'
           FROM eolab-trace
           USER root
           RUN apt-get update && apt-get install -y --no-install-recommends gdb
-          EOF
-          curl -fsSL --retry 2 https://raw.githubusercontent.com/python/cpython/v3.12.14/Tools/gdb/libpython.py -o "$RUNNER_TEMP/results/libpython.py" || true
-          docker run --rm --network none --user 65534:65534 --entrypoint gdb \
-            -v "$RUNNER_TEMP/ci-cores:/cores:ro" -v "$RUNNER_TEMP/results:/results:ro" eolab-gdb -nx -batch \
-            -iex 'set print frame-arguments none' -iex 'set print address off' \
-            -ex 'bt 60' -ex 'source /results/libpython.py' -ex 'py-bt' \
-            /usr/local/bin/python3.12 "/cores/$core" | tee "$RUNNER_TEMP/results/native-stack.txt"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: native-test-diagnostics
-          path: |
-            ${{ runner.temp }}/results/suite.log
-            ${{ runner.temp }}/results/native-stack.txt
-  memory-check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 100
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: e589b35825d177a5a06efcf7c8daf8bac8be8648
-      - name: Build the deployed runtime and add the test debugger in a separate layer
-        run: |
-          docker build --platform linux/amd64 --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" -f Dockerfile.app -t eolab-trace .
-          docker build -t eolab-memcheck - <<'EOF'
-          FROM eolab-trace
-          USER root
-          RUN apt-get update && apt-get install -y --no-install-recommends valgrind gdb
           RUN python -m venv --system-site-packages /tmp/check && /tmp/check/bin/pip install pytest==8.4.2
           EOF
-      - name: Check the existing upload and vector suites in the same test process
+      - name: Observe the original test process under GDB
         shell: bash
         run: |
-          install -d -m 0777 "$RUNNER_TEMP/memcheck"
-          docker run --rm --user 65534:65534 --entrypoint sh -e PYTHONMALLOC=malloc \
-            -v "$PWD:/repository:ro" -v "$RUNNER_TEMP/memcheck:/results" eolab-memcheck -ec '
+          install -d -m 0777 "$RUNNER_TEMP/results"
+          curl -fsSL --retry 2 https://raw.githubusercontent.com/python/cpython/v3.12.14/Tools/gdb/libpython.py -o "$RUNNER_TEMP/results/libpython.py" || true
+          docker run --rm --user 65534:65534 --entrypoint sh \
+            -v "$PWD:/repository:ro" -v "$RUNNER_TEMP/results:/results" eolab-gdb -ec '
               cd /repository
-              valgrind --tool=memcheck --undef-value-errors=no --leak-check=no --num-callers=40 \
-                --error-exitcode=42 --log-file=/results/memcheck-%p.log \
-                /tmp/check/bin/python -m pytest -o addopts= -v -o pythonpath=services/jobs \
-                -p no:cacheprovider --basetemp=/tmp/vector-check -ra --tb=short \
-                tests/test_upload*.py tests/test_vector*.py
-            ' 2>&1 | tee "$RUNNER_TEMP/memcheck/tests.log"
+              /tmp/check/bin/python -m pytest tests/test_reusable_process.py -o pythonpath= -p no:cacheprovider --basetemp=/tmp/eolab-process-tests -ra --tb=short
+              gdb -nx -batch \
+                -iex "set print frame-arguments none" -iex "set print address off" \
+                -ex "set disable-randomization off" -ex "set print thread-events off" \
+                -ex "handle SIGPIPE nostop noprint pass" -ex "handle SIGSEGV stop print pass" \
+                -ex run -ex "bt 60" -ex "source /results/libpython.py" -ex "py-bt" \
+                --args /tmp/check/bin/python -m pytest -o pythonpath=services/jobs -p no:cacheprovider \
+                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short
+            ' 2>&1 | tee "$RUNNER_TEMP/results/gdb.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: vector-memory-check
-          path: ${{ runner.temp }}/memcheck/
+          name: native-debugger-log
+          path: ${{ runner.temp }}/results/gdb.log
