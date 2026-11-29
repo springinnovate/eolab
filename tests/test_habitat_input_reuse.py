@@ -3,7 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
+import time
+from types import SimpleNamespace
 from uuid import UUID
 
 import numpy as np
@@ -495,3 +497,175 @@ def test_empty_or_idle_manual_source_namespaces_expire_on_worker_cleanup(
     os.utime(old, (1, 1))
     HabitatInputCacheCleanup(tmp_path, 86400, lambda _: True, lambda _: True)()
     assert not old.exists() and current.is_dir()
+
+
+@pytest.mark.parametrize("kind", ["catalog", "uploads", "runs"])
+def test_worker_sweep_reclaims_individual_grids_and_preserves_hot_and_pinned_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Keep a frequently reopened grid while retiring older exact grids of the same source.
+
+    Args:
+        tmp_path: Separate original, shared source and current attempts.
+        monkeypatch: Advance the filesystem access and worker sweep clocks together.
+        kind: Source namespace used by the authorized job.
+    """
+    root = tmp_path / "cache"
+    scopes_by_kind = {
+        "catalog": root / "catalog" / ("e" * 64),
+        "uploads": root / "uploads" / str(UUID(int=2)),
+        "runs": root / "runs" / ("d" * 32) / ("e" * 32),
+    }
+    scope = scopes_by_kind[kind]
+    original = _source(tmp_path / "source.tif").source_path
+    inputs = {"band": (original, Resampling.cubic)}
+    scopes = {"band": scope}
+    now = time.time()
+    touch = os.utime
+    monkeypatch.setattr(
+        habitat_raster_cache,
+        "time",
+        SimpleNamespace(time=lambda: now, monotonic=lambda: now),
+    )
+    monkeypatch.setattr(
+        habitat_raster_cache.os,
+        "utime",
+        lambda path, times=None: touch(path, times or (now, now)),
+    )
+    sweep = HabitatInputCacheCleanup(root, 86400, lambda _: True, lambda _: True)
+    grids = [
+        RasterGrid(CRS.from_epsg(6933), from_origin(i * 500, 64000, 500, 500), 20, 28)
+        for i in range(24)
+    ]
+    files = []
+    for grid in grids:
+        with prepare_manual_habitat_bands(
+            inputs, scopes, grid, (0, 0), tmp_path
+        ) as paths:
+            files.append(
+                next(p for p in scope.rglob("grid.tif") if p.samefile(paths["band"]))
+            )
+    sweep()
+    with prepare_manual_habitat_bands(
+        inputs, scopes, grids[1], (0, 0), tmp_path
+    ) as pinned:
+        with rasterio.open(pinned["band"]) as before:
+            expected = before.read()
+        for _ in range(3):
+            now += 36000
+            with prepare_manual_habitat_bands(
+                inputs, scopes, grids[0], (0, 0), tmp_path
+            ) as hot:
+                assert files[0].samefile(hot["band"])
+            sweep()
+        assert list(scope.rglob("grid.tif")) == [files[0]]
+        assert all(not p.parent.exists() for p in files[1:])
+        with rasterio.open(pinned["band"]) as after:
+            np.testing.assert_array_equal(after.read(), expected)
+        with prepare_manual_habitat_bands(
+            inputs, scopes, grids[1], (0, 0), tmp_path
+        ) as renewed:
+            assert not pinned["band"].samefile(renewed["band"])
+            regenerated_inode = renewed["band"].stat().st_ino
+            with rasterio.open(renewed["band"]) as materialized:
+                np.testing.assert_array_equal(materialized.read(), expected)
+        with prepare_manual_habitat_bands(
+            inputs, scopes, grids[1], (0, 0), tmp_path
+        ) as reused:
+            assert reused["band"].stat().st_ino == regenerated_inode
+
+
+def test_private_source_expiry_during_grid_publication_keeps_only_attempt_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Withdraw an upload while a closed full-grid TIFF is waiting to publish.
+
+    Args:
+        tmp_path: Private upload cache and admitted attempt.
+        monkeypatch: Hold the producer at the real atomic publication boundary.
+    """
+    root = tmp_path / "cache"
+    scope = root / "uploads" / str(UUID(int=7))
+    source = _source(tmp_path / "source.tif").source_path
+    closed, withdrawn = Event(), Event()
+    publish = habitat_raster_cache.publish_band_tile
+
+    def pause(local: Path, shared: Path) -> None:
+        """Wait for source withdrawal before offering this closed TIFF.
+
+        Args:
+            local: Attempt's complete input.
+            shared: Canonical name inside the authorized upload scope.
+        """
+        closed.set()
+        assert withdrawn.wait(15)
+        publish(local, shared)
+
+    def read_attempt() -> NDArray[np.float64]:
+        """Run the authorized warp and return values still available to this attempt."""
+        with (
+            prepare_manual_habitat_bands(
+                {"band": (source, Resampling.cubic)},
+                {"band": scope},
+                _grid(),
+                (0, 0),
+                tmp_path,
+            ) as paths,
+            rasterio.open(paths["band"]) as reader,
+        ):
+            return reader.read()
+
+    monkeypatch.setattr(habitat_raster_cache, "publish_band_tile", pause)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        writing = workers.submit(read_attempt)
+        try:
+            assert closed.wait(15)
+            HabitatInputCacheCleanup(root, 86400, lambda _: False, lambda _: True)()
+        finally:
+            withdrawn.set()
+        assert np.isfinite(writing.result()).any()
+    assert not scope.exists()
+
+
+def test_worker_sweep_keeps_grid_refreshed_after_idle_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the complete published inode when a cache hit races its retirement.
+
+    Args:
+        tmp_path: Original values, cache and privately pinned attempt.
+        monkeypatch: Start an ordinary warm attempt just before the atomic rename.
+    """
+    root = tmp_path / "cache"
+    scope = root / "catalog" / ("f" * 64)
+    inputs = {"band": (_source(tmp_path / "source.tif").source_path, Resampling.cubic)}
+    scopes = {"band": scope}
+    grid = _grid()
+    rename = Path.rename
+    with prepare_manual_habitat_bands(inputs, scopes, grid, (0, 0), tmp_path) as pinned:
+        canonical = next(scope.rglob("grid.tif"))
+        os.utime(canonical.parent, (1, 1))
+        warm_reads = []
+
+        def refresh_before_retirement(path: Path, destination: Path) -> Path:
+            """Refresh the grid through a second attempt before withdrawing it.
+
+            Args:
+                path: Grid namespace selected for retirement.
+                destination: Unique withdrawn name for this sweep.
+
+            Returns:
+                The withdrawn directory after the ordinary filesystem rename.
+            """
+            if path == canonical.parent:
+                with prepare_manual_habitat_bands(
+                    inputs, scopes, grid, (0, 0), tmp_path
+                ) as warm:
+                    warm_reads.append(warm["band"].samefile(pinned["band"]))
+            return rename(path, destination)
+
+        monkeypatch.setattr(Path, "rename", refresh_before_retirement)
+        HabitatInputCacheCleanup(root, 86400, lambda _: True, lambda _: True)()
+        assert warm_reads == [True]
+        assert canonical.samefile(pinned["band"])
+        assert not list(root.glob(".retired-*"))
