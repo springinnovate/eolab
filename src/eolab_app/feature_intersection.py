@@ -5,10 +5,9 @@ from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, 
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import fiona
-from fiona.transform import transform_geom
 from pyproj import Transformer
 from shapely import STRtree, get_num_coordinates
 from shapely.errors import GEOSException
@@ -39,6 +38,9 @@ from eolab_app.native_vector import (
     open_native_vector_layer,
 )
 
+if TYPE_CHECKING:
+    from osgeo import ogr, osr
+
 IntersectionLayer = ResolvedCatalogSelection | tuple[SummaryPolygon, ...]
 """An authorized original vector layer or committed WGS84 drawings, in browser order."""
 
@@ -54,6 +56,7 @@ def _project_index_envelopes(
     Web Mercator and EPSG:6933 transform longitude and latitude independently
     and monotonically within their unwrapped domains. A feature's native
     envelope therefore contains the inverse envelope of its projected vertices.
+    For standard NAD83, allow for the horizontal datum shift at every vertex.
     Other projected coordinate systems can have extrema along edges.
 
     Args:
@@ -61,7 +64,7 @@ def _project_index_envelopes(
         envelope: WGS84 bounds of the area being tested.
 
     Returns:
-        The native search bounds and, for projected sources, the native domain
+        The native search bounds and, when necessary, the native domain
         the whole source must fit inside to avoid wrapping. None indicates that
         this envelope cannot safely narrow the original feature read.
     """
@@ -72,6 +75,21 @@ def _project_index_envelopes(
         return None
     if epsg == 4326:
         return envelope, None
+    if epsg == 4269:
+        # At |latitude| <= 80, 0.1 degree spans at least 1.9 km, well beyond
+        # the metre-scale NAD83/WGS84 datum shifts. Padding both axes covers
+        # the straight segments between transformed vertices too. Keep every
+        # source envelope away from the poles and a possible longitude wrap.
+        shift_margin = 0.1
+        return (
+            (
+                west - shift_margin,
+                south - shift_margin,
+                east + shift_margin,
+                north + shift_margin,
+            ),
+            (-180 + shift_margin, -80.0, 180 - shift_margin, 80.0),
+        )
     if epsg not in (3857, 6933):
         return None
 
@@ -109,7 +127,12 @@ def _indexed_candidates(
         yield None
         return
     with _source_collection(target) as dataset:
-        bounds = _project_index_envelopes(dataset.crs.to_epsg(), envelope)
+        epsg = dataset.crs.to_epsg()
+        # A custom datum operation must not inherit the standard NAD83 shift allowance.
+        if epsg == 4269 and dataset.crs != fiona.crs.CRS.from_epsg(4269):
+            yield None
+            return
+        bounds = _project_index_envelopes(epsg, envelope)
         if bounds is None:
             yield None
             return
@@ -127,14 +150,17 @@ def _indexed_candidates(
                     yield None
                     return
                 row = index.execute(
-                    """SELECT schema.name FROM gpkg_extensions AS extension
+                    """SELECT schema.name, geometry.z FROM gpkg_extensions AS extension
                     JOIN sqlite_schema AS schema
                       ON schema.name = 'rtree_' || extension.table_name || '_' || extension.column_name
+                    JOIN gpkg_geometry_columns AS geometry
+                      ON geometry.table_name = extension.table_name AND geometry.column_name = extension.column_name
                     WHERE extension.table_name = ? AND extension.extension_name = 'gpkg_rtree_index'
                       AND schema.type = 'table'""",
                     (target.selection.layerName,),
                 ).fetchone()
-                if row is None:
+                # The horizontal shift allowance applies to two-dimensional NAD83.
+                if row is None or (epsg == 4269 and row[1] != 0):
                     yield None
                     return
                 table = '"' + row[0].replace('"', '""') + '"'
@@ -314,6 +340,46 @@ def match_features(
         raise GeometryValidationError("The layer geometries could not be compared in WGS84.") from error
 
 
+def _create_wgs84_geometry_transform(
+    crs: "osr.SpatialReference",
+) -> "ogr.GeomTransformer | None":
+    """Create one GDAL geometry transform for a layer read in longitude/latitude order.
+
+    Args:
+        crs: Coordinate system borrowed from the open original layer.
+
+    Returns:
+        A reusable transform to WGS84, or None for an existing WGS84 layer.
+
+    Raises:
+        fiona.errors.TransformError: GDAL cannot set up the coordinate transformation.
+    """
+    from fiona.env import get_gdal_config
+    from osgeo import gdal, ogr, osr
+
+    source_wkt = crs.ExportToWkt()
+    if fiona.crs.CRS.from_wkt(source_wkt).to_epsg() == 4326:
+        return None
+    try:
+        # Fiona enables inverse-projection checks when its dataset context is
+        # active. Its bundled GDAL can have different thread-local options.
+        inverse_check = get_gdal_config("CHECK_WITH_INVERT_PROJ", normalize=False)
+        with (
+            osr.ExceptionMgr(),
+            gdal.config_option("CHECK_WITH_INVERT_PROJ", inverse_check),
+        ):
+            source = osr.SpatialReference(source_wkt)
+            source.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            wgs84 = osr.SpatialReference()
+            wgs84.ImportFromEPSG(4326)
+            wgs84.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            return ogr.GeomTransformer(osr.CoordinateTransformation(source, wgs84))
+    except RuntimeError as error:
+        raise fiona.errors.TransformError(
+            "The layer geometries could not be compared in WGS84."
+        ) from error
+
+
 def iter_original_features(
     layer: IntersectionLayer,
     limits: VectorReadLimits | None,
@@ -341,14 +407,15 @@ def iter_original_features(
 
     Raises:
         GeometryValidationError: If requested geometry has no CRS, or the read
-            exceeds its feature, elapsed-time, or applicable coordinate budget.
+        exceeds its feature, elapsed-time, or applicable coordinate budget.
+        fiona.errors.TransformError: GDAL cannot project an original geometry into WGS84.
         SelectionUnavailableError: If the dataset or a requested original feature cannot be read.
     """
     if not isinstance(layer, ResolvedCatalogSelection):
         for index, polygon in enumerate(layer):
             yield index, {}, shape(polygon.model_dump()) if read_geometry else None
         return
-    from shapely.geometry import mapping
+    from osgeo import ogr
 
     with open_native_vector_layer(
         layer,
@@ -360,11 +427,8 @@ def iter_original_features(
             raise GeometryValidationError(
                 "The target layer has no coordinate reference system."
             )
-        projection = crs.ExportToWkt() if crs is not None else None
+        to_wgs84 = _create_wgs84_geometry_transform(crs) if crs is not None else None
         del crs
-        needs_projection = (
-            read_geometry and fiona.crs.CRS.from_wkt(projection).to_epsg() != 4326
-        )
         fields = native_field_types(original)
         originals = (
             iter_native_features(original)
@@ -413,15 +477,22 @@ def iter_original_features(
                     raise GeometryValidationError(
                         "A target feature exceeds the interactive coordinate limit."
                     )
-                if needs_projection:
-                    geometry = shape(
-                        transform_geom(
-                            projection,
-                            "EPSG:4326",
-                            mapping(geometry),
-                            antimeridian_cutting=False,
+                if to_wgs84 is not None:
+                    # Use the same GDAL geometry transformation after curve and
+                    # surface normalization, without expanding vertices into Python tuples.
+                    try:
+                        projected = to_wgs84.Transform(
+                            ogr.CreateGeometryFromWkb(geometry.wkb)
                         )
-                    )
+                    except RuntimeError as error:
+                        raise fiona.errors.TransformError(
+                            "The layer geometries could not be compared in WGS84."
+                        ) from error
+                    if projected is None:
+                        raise fiona.errors.TransformError(
+                            "The layer geometries could not be compared in WGS84."
+                        )
+                    geometry = native_spatial_geometry(projected)
                 yield fid, properties, geometry
         finally:
             # GDAL's layer iterator also keeps its last yielded feature alive.
