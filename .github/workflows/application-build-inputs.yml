@@ -4,12 +4,16 @@ permissions:
   contents: read
 jobs:
   gdb:
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [e589b35825d177a5a06efcf7c8daf8bac8be8648, d84115b73027e7cc695e0480343ce7a6f77371ab]
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e589b35825d177a5a06efcf7c8daf8bac8be8648
+          ref: ${{ matrix.revision }}
       - name: Build the same Linux application and add the debugger in a disposable image
         run: |
           docker build --platform linux/amd64 --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" -f Dockerfile.app -t eolab-trace .
@@ -24,6 +28,7 @@ jobs:
         run: |
           install -d -m 0777 "$RUNNER_TEMP/results"
           cat > "$RUNNER_TEMP/results/observe_limits.py" <<'PY'
+          import faulthandler
           import os
           import resource
           import sys
@@ -42,6 +47,7 @@ jobs:
                   observe(f"setrlimit {args[1]}")
           sys.addaudithook(audit)
           def pytest_runtest_call(item):
+              faulthandler.enable(file=output, all_threads=True)
               observe("call")
           def pytest_runtest_teardown(item):
               observe("teardown")
@@ -55,14 +61,14 @@ jobs:
                 -iex "set print frame-arguments none" -iex "set print address off" \
                 -ex "set disable-randomization off" -ex "set print thread-events off" \
                 -ex "handle SIGPIPE nostop noprint pass" -ex "handle SIGSEGV stop print pass" \
-                -ex "handle SIGABRT stop print pass" -ex run -ex "bt 60" -ex "source /results/libpython.py" -ex "py-bt" \
+                -ex "handle SIGABRT stop print pass" -ex run -ex "bt 60" -ex "source /results/libpython.py" -ex "py-bt" -ex "continue" \
                 --args /tmp/check/bin/python -m pytest -p observe_limits -o pythonpath=services/jobs -p no:cacheprovider \
-                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short tests tests/test_vector_feature_attributes.py tests/test_vector_feature_attributes.py
+                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -v -ra --tb=short tests/test_vector_feature_attributes.py tests/test_vector_feature_attributes.py
             ' 2>&1 | tee "$RUNNER_TEMP/results/gdb.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-debugger-log
+          name: native-debugger-log-${{ matrix.revision }}
           path: |
             ${{ runner.temp }}/results/gdb.log
             ${{ runner.temp }}/results/limits.log
