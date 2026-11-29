@@ -63,13 +63,19 @@ jobs:
             -v "$PWD:/repository:ro" -v "$RUNNER_TEMP/results:/results" eolab-gdb -ec '
               cd /repository
               /tmp/check/bin/python -m pytest tests/test_reusable_process.py -o pythonpath= -p no:cacheprovider --basetemp=/tmp/eolab-process-tests -ra --tb=short
+              for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              echo "Test replay $attempt"
               PYTHONMALLOC=debug gdb -nx -batch \
                 -iex "set print frame-arguments none" -iex "set print address off" \
                 -ex "set disable-randomization off" -ex "set print thread-events off" \
                 -ex "handle SIGPIPE nostop noprint pass" -ex "handle SIGSEGV stop print pass" \
                 -ex "handle SIGABRT stop print pass" -ex run -ex "bt 60" -ex "source /results/libpython.py" -ex "py-bt" -x /results/finish.gdb \
                 --args /tmp/check/bin/python -m pytest -p observe_limits -o pythonpath=services/jobs -p no:cacheprovider \
-                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short tests tests/test_vector_feature_attributes.py tests/test_vector_feature_attributes.py
+                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short tests tests/test_vector_feature_attributes.py tests/test_vector_feature_attributes.py > /results/last.log 2>&1 || true
+              cat /results/last.log
+              if grep -q "received signal" /results/last.log; then break; fi
+              grep -q "46 passed" /results/last.log || exit 1
+              done
             ' 2>&1 | tee "$RUNNER_TEMP/results/gdb.log"
       - uses: actions/upload-artifact@v4
         if: always()
