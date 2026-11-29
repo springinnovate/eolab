@@ -184,6 +184,21 @@ from eolab_app.vector.artifact_sources import ArtifactVectorSourceResolver
 from eolab_app.vector_uploads import VectorUploadError, VectorUploadStore
 
 
+# Operations the deployed Jobs executor is authorized to claim.
+JOBS_EXECUTOR_OPERATIONS: tuple[str, ...] = (
+    "diagnostic.v1",
+    "vector.outline.v1",
+    "vector.selection-extent.v1",
+    "vector.selection-measurement.v1",
+    "vector.layer-statistics.v1",
+    "vector.intersection.v1",
+    "vector.field-calculation.v1",
+    "vector.parcel-id-validation.v1",
+    "vector.parcel-rows.v1",
+    "vector.parcel-lookup.v1",
+)
+
+
 def create_app(
     version_file_path: Path = APPLICATION_VERSION_PATH,
     catalog_transport: httpx2.AsyncBaseTransport | None = None,
@@ -985,7 +1000,7 @@ def create_app(
             create_executor_router(
                 token=app_global_configuration.jobs_scheduler_token,
                 scope="jobs",
-                operations=("diagnostic.v1", "vector.field-calculation.v1"),
+                operations=JOBS_EXECUTOR_OPERATIONS,
                 worker_count=processing_limits.worker_count,
                 lease_seconds=processing_limits.lease_seconds,
             )

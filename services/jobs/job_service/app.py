@@ -162,8 +162,8 @@ def create_app(
         title="Job service",
         version=API_VERSION,
         lifespan=lifespan,
-        description="One execution lane with a bounded priority queue. Jobs and results are "
-        "in memory and lost on restart. Use Authorize with a configured caller bearer token. "
+        description="One execution lane with a bounded priority queue shares capacity with Processing. "
+        "Jobs and results are in memory and lost on restart. Use Authorize with a configured caller bearer token. "
         "diagnostic.v1 supports normal, delay and exception modes. SSE and artifacts remain unavailable.",
         docs_url=f"{PREFIX}/docs",
         openapi_url=f"{PREFIX}/openapi.json",
@@ -289,12 +289,16 @@ def create_app(
 
     @app.get(f"{PREFIX}/health", response_model=Health)
     async def health() -> Health:
-        """Report readiness and configured admission.
+        """Report HTTP readiness and whether this supervisor is configured to admit work.
 
         Returns:
-            Ephemeral mode and current ability to accept authenticated jobs.
+            HTTP readiness remains available without caller or scheduler credentials.
+            Admission requires both credentials and a running supervisor.
         """
-        return Health(acceptsJobs=bool(configuration.callers) and manager.accepting)
+        return Health(
+            acceptsJobs=bool(configuration.callers and configuration.scheduler_token)
+            and manager.accepting
+        )
 
     @app.get(f"{PREFIX}/operations", response_model=Operations)
     async def operations() -> Operations:

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 import httpx2
 import pytest
 
+from eolab_app.main import JOBS_EXECUTOR_OPERATIONS
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.routes.job_executor import create_executor_router
 from job_service.app import create_app
@@ -32,7 +33,7 @@ def scheduler_api(store: PostgresJobStore) -> Iterator[FastAPI]:
         create_executor_router(
             token=SCHEDULER_TOKEN,
             scope="jobs",
-            operations=("diagnostic.v1", "vector.field-calculation.v1"),
+            operations=JOBS_EXECUTOR_OPERATIONS,
             worker_count=store.limits.worker_count,
             lease_seconds=store.limits.lease_seconds,
             conninfo=store.conninfo,
