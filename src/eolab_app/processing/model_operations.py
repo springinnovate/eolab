@@ -563,6 +563,10 @@ OPERATIONS = MappingProxyType(
                         "Closing model rasters and packaging diagnostics",
                     ),
                     ("publishing_outputs", "Verifying and publishing output files"),
+                    (
+                        "Predicting raster windows",
+                        "Calculating similarity to the reference sites",
+                    ),
                 )
                 + tuple(
                     (phase, phase)
@@ -572,7 +576,6 @@ OPERATIONS = MappingProxyType(
                         "Preparing model samples",
                         "Fitting response models",
                         "Calibrating reference departures",
-                        "Predicting raster windows",
                     )
                 ),
             ),

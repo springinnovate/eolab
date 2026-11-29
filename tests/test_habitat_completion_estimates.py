@@ -1,6 +1,7 @@
 """Check whole-run forecasts using the same stage snapshots as model status."""
 
 from datetime import datetime, timedelta, timezone
+import json
 
 from typing import Any
 from unittest.mock import patch
@@ -212,6 +213,84 @@ def test_sparse_history_queue_and_stalled_publication() -> None:
         estimate_habitat_completion(summary, stages, now + timedelta(seconds=60))
         == unknown
     )
+
+
+@pytest.mark.parametrize("prior_runs", [0, 1, 2])
+def test_sparse_history_uses_only_measured_prediction_and_stops_when_overdue(
+    prior_runs: int,
+) -> None:
+    """An owner can get a whole-run range late in prediction from this attempt.
+
+    Args:
+        prior_runs: Number of eligible comparable past runs, below the history threshold.
+    """
+    row = completed_alignment()
+    summary = row["summary"]
+    summary["timingHistory"] = summary["timingHistory"][:prior_runs]
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    at = start + timedelta(seconds=10)
+    unknown = {"lowerSeconds": None, "upperSeconds": None}
+    prediction = {
+        "phase": "Predicting raster windows",
+        "startedAt": start.isoformat(),
+        "lastProgressAt": start.isoformat(),
+        "endedAt": None,
+        "completed": 0,
+        "total": 9,
+        "unit": "windows",
+    }
+    assert estimate_habitat_completion(summary, [prediction], at) == unknown
+    prediction.update(completed=1, lastProgressAt=at.isoformat())
+    assert estimate_habitat_completion(summary, [prediction], at) == unknown
+    prediction["completed"] = 5
+    progress = {"phase": prediction["phase"], "stages": [prediction]}
+    row["progress"] = progress
+    with patch("eolab_app.processing.model_runs.datetime", wraps=datetime) as clock:
+        clock.now.return_value = at
+        public = ModelJobResponse.model_validate(serialize_model_job(row))
+        estimate = public.completionEstimate
+        assert estimate is not None and estimate.lowerSeconds is not None
+        assert estimate.lowerSeconds <= 10 <= estimate.upperSeconds
+        assert (
+            public.progress.description
+            == "Calculating similarity to the reference sites"
+        )
+        row["progress"] = json.loads(json.dumps(progress))
+        assert serialize_model_job(row)["completionEstimate"] == estimate.model_dump()
+        clock.now.return_value += timedelta(seconds=1)
+        assert (
+            serialize_model_job(row)["completionEstimate"]["upperSeconds"]
+            == estimate.upperSeconds
+        )
+        clock.now.return_value += timedelta(seconds=30)
+        stalled = serialize_model_job(row)
+        assert stalled["completionEstimate"] == unknown
+        assert stalled["progress"]["description"] == public.progress.description
+        for stopped in ("cancelling", "failed"):
+            assert (
+                serialize_model_job({**row, "status": stopped})["completionEstimate"]
+                is None
+            )
+
+    finished = start + timedelta(seconds=18)
+    prediction.update(
+        completed=9, lastProgressAt=finished.isoformat(), endedAt=finished.isoformat()
+    )
+    for phase in ("finalizing_habitat_outputs", "publishing_outputs"):
+        active = {
+            "phase": phase,
+            "startedAt": finished.isoformat(),
+            "lastProgressAt": finished.isoformat(),
+            "endedAt": None,
+        }
+        live = estimate_habitat_completion(summary, [prediction, active], finished)
+        assert live["lowerSeconds"] == 0 < live["upperSeconds"]
+        assert (
+            estimate_habitat_completion(
+                summary, [prediction, active], finished + timedelta(seconds=12)
+            )
+            == unknown
+        )
 
 
 def test_screened_responses_and_observed_prediction_windows_change_the_forecast() -> (

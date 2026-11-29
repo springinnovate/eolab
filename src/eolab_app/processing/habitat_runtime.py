@@ -230,12 +230,70 @@ def _remaining_seconds(
     return remaining, remaining + unobserved_seconds, overdue
 
 
+def _estimate_from_prediction(
+    observed: dict[str, dict[str, Any]], now: datetime
+) -> dict[str, int | None]:
+    """Forecast verified availability from this attempt's measured prediction rate.
+
+    Args:
+        observed: Current attempt's stages in execution order, including actual
+            completed windows and their producer timestamps.
+        now: Server time at the status read.
+
+    Returns:
+        Remaining-second bounds after at least two windows and one third of
+        prediction. Bounds are absent before that evidence or after a stall.
+    """
+    unknown = {"lowerSeconds": None, "upperSeconds": None}
+    prediction = observed.get(PREDICT)
+    if prediction is None:
+        return unknown
+    done, total = prediction.get("completed"), prediction.get("total")
+    if not done or not total or done < 2 or done * 3 < total:
+        return unknown
+    start = datetime.fromisoformat(prediction["startedAt"])
+    measured_at = datetime.fromisoformat(prediction["lastProgressAt"])
+    measured = (measured_at - start).total_seconds()
+    if measured <= 0:
+        return unknown
+    seconds_per_window = measured / done
+    # Independent 5/2 and 20/18 worker runs took 5–9% of prediction time to
+    # close, package, verify and publish. Allow a fifth for an unfamiliar run.
+    phase = next(reversed(observed))
+    if phase in ("finalizing_habitat_outputs", "publishing_outputs"):
+        finished = datetime.fromisoformat(prediction["endedAt"])
+        publication_allowance = (finished - start).total_seconds() / 5
+        elapsed = max(0.0, (now - finished).total_seconds())
+        if elapsed >= publication_allowance:
+            return unknown
+        return {
+            "lowerSeconds": 0,
+            "upperSeconds": ceil(publication_allowance - elapsed),
+        }
+    if phase != PREDICT:
+        return unknown
+
+    publication_allowance = total * seconds_per_window / 5
+    idle = max(0.0, (now - measured_at).total_seconds())
+    remaining = (total - done) * seconds_per_window
+    if idle > max(2, 3 * seconds_per_window) or (
+        done == total and idle >= publication_allowance
+    ):
+        return unknown
+    # Only the lower bound takes credit for time since the last finished window.
+    # Uneven windows can run faster or slower than the completed portion.
+    return {
+        "lowerSeconds": max(0, floor(0.7 * remaining - idle)),
+        "upperSeconds": ceil(1.5 * remaining + publication_allowance),
+    }
+
+
 def estimate_habitat_completion(
     summary: dict[str, Any],
     stages: list[dict[str, Any]],
     now: datetime,
 ) -> dict[str, int | None]:
-    """Estimate remaining calculation and publication time from this owner's completed runs.
+    """Estimate time to verified publication from comparable runs or live prediction.
 
     Args:
         summary: Persisted workload, grid when available, and a small history captured
@@ -244,8 +302,8 @@ def estimate_habitat_completion(
         now: Current server time. Heartbeats never supply measured processing rates.
 
     Returns:
-        Lower and upper remaining seconds, both absent when the workload lacks
-        comparable observations or the current stage has outlasted those observations.
+        Lower and upper remaining seconds. Both are absent until comparable
+        history or measured prediction supports a range, or if progress stalls.
     """
     unsure = {"lowerSeconds": None, "upperSeconds": None}
     work = summary["timingWork"]
@@ -290,7 +348,7 @@ def estimate_habitat_completion(
         )
         comparable.append((proximity, lower, upper, overdue))
     if len(comparable) < 3:
-        return unsure
+        return _estimate_from_prediction(observed, now)
     # Use the nearest workload cohort. Bounded samples make status reads independent
     # of the total retained job count. Preserve spread across warm and cold storage.
     comparable.sort(key=lambda item: item[0])
