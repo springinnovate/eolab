@@ -51,13 +51,13 @@ jobs:
             -v "$PWD:/repository:ro" -v "$RUNNER_TEMP/results:/results" eolab-gdb -ec '
               cd /repository
               /tmp/check/bin/python -m pytest tests/test_reusable_process.py -o pythonpath= -p no:cacheprovider --basetemp=/tmp/eolab-process-tests -ra --tb=short
-              gdb -nx -batch \
+              PYTHONMALLOC=debug gdb -nx -batch \
                 -iex "set print frame-arguments none" -iex "set print address off" \
                 -ex "set disable-randomization off" -ex "set print thread-events off" \
                 -ex "handle SIGPIPE nostop noprint pass" -ex "handle SIGSEGV stop print pass" \
-                -ex run -ex "bt 60" -ex "source /results/libpython.py" -ex "py-bt" \
+                -ex "handle SIGABRT stop print pass" -ex run -ex "bt 60" -ex "source /results/libpython.py" -ex "py-bt" \
                 --args /tmp/check/bin/python -m pytest -p observe_limits -o pythonpath=services/jobs -p no:cacheprovider \
-                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short
+                --ignore=tests/test_reusable_process.py --basetemp=/tmp/eolab-build-tests -ra --tb=short tests tests/test_vector_feature_attributes.py tests/test_vector_feature_attributes.py
             ' 2>&1 | tee "$RUNNER_TEMP/results/gdb.log"
       - uses: actions/upload-artifact@v4
         if: always()
