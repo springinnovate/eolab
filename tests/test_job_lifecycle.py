@@ -6,6 +6,7 @@ import json
 import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
@@ -26,7 +27,7 @@ from scheduled_jobs_support import (
     scheduled_jobs_app,
     scheduler_api,
 )
-from test_processing_jobs import store
+from test_processing_jobs import boundary, clip_inputs, store, submitted
 
 BASE = "/api/jobs"
 ALICE = {"Authorization": "Bearer " + "a" * 48}
@@ -237,46 +238,115 @@ def test_owner_isolation(
     assert client.get(BASE, headers=BOB, params={"cursor": job}).status_code == 422
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"operation": "diagnostic.v1", "inputs": {"value": "private"}},
-        {
-            "operation": "vector.field-calculation.v1",
-            "inputs": {
-                "source": {"uploadId": "00000000-0000-4000-8000-000000000001"},
-                "uploadOwner": "a" * 64,
-                "calculatedFields": [],
-            },
+CATALOG_POLYGONS = {
+    "collectionId": "eolab-mounted-vectors",
+    "itemId": "areas",
+    "assetKey": "data",
+    "layerName": "regions",
+    "filter": {},
+}
+PARCEL_INPUTS = {"selection": CATALOG_POLYGONS, "idField": "parcel"}
+# A missing upload yields a terminal extent error without an external Catalog.
+EXTENT_REQUEST = {
+    "operation": "vector.selection-extent.v1",
+    "inputs": {
+        "selection": {
+            "uploadId": "00000000-0000-4000-8000-000000000001",
+            "layerName": "regions",
+            "filter": {},
         },
-    ],
-    ids=["diagnostic", "field-calculation"],
-)
+        "uploadOwner": "a" * 64,
+    },
+}
+JOB_INPUTS = {
+    "diagnostic.v1": {"value": "private"},
+    "vector.field-calculation.v1": {
+        "source": {"collectionId": "eolab-mounted-vectors", "itemId": "areas"},
+        "calculatedFields": [],
+    },
+    "vector.outline.v1": {"selection": CATALOG_POLYGONS},
+    "vector.selection-extent.v1": EXTENT_REQUEST["inputs"],
+    "vector.selection-measurement.v1": {"selection": CATALOG_POLYGONS},
+    "vector.layer-statistics.v1": {
+        "request": {"source": CATALOG_POLYGONS, "fields": ["area"]}
+    },
+    "vector.intersection.v1": {"spatialRead": "b" * 64},
+    "vector.parcel-id-validation.v1": PARCEL_INPUTS,
+    "vector.parcel-rows.v1": PARCEL_INPUTS,
+    "vector.parcel-lookup.v1": {
+        **PARCEL_INPUTS,
+        "parcelId": {"type": "string", "value": "west"},
+    },
+}
+
+
+@pytest.mark.parametrize("operation", JOB_INPUTS)
 def test_shared_job_without_scheduler_cannot_run_locally(
-    payload: dict[str, object],
+    operation: str,
 ) -> None:
     """Return a retryable error without admitting a job locally when its scheduler is missing.
 
     Args:
-        payload: Valid request for an operation that needs a shared worker slot.
+        operation: Installed operation to submit without scheduler credentials.
     """
     with TestClient(create_app(Settings(callers=CALLERS))) as browser:
         response = browser.post(
             BASE,
             headers={**ALICE, "Idempotency-Key": "no-scheduler"},
-            json=payload,
+            json={"operation": operation, "inputs": JOB_INPUTS[operation]},
         )
         assert response.status_code == 503 and response.headers["retry-after"] == "1"
         assert browser.get(BASE, headers=ALICE).json()["jobs"] == []
 
 
+def test_all_installed_jobs_wait_for_a_processing_slot(
+    boundary: Any, client: TestClient, store: PostgresJobStore
+) -> None:
+    """Admit every installed operation to PostgreSQL while a clip owns the only slot.
+
+    Args:
+        boundary: Processing API and the fixture raster used for the clip.
+        client: Running Jobs supervisor connected to the same scheduler.
+        store: Disposable PostgreSQL queue with one worker slot.
+    """
+    processing, *_ = boundary
+    clip = submitted(processing, clip_inputs(processing))
+    assert store.limits.worker_count == 1
+    claim = store.claim_next_job()
+    assert claim is not None and claim["id"] == clip["jobId"]
+    operations = client.get(f"{BASE}/operations", headers=ALICE).json()["operations"]
+    assert {op["name"] for op in operations} == JOB_INPUTS.keys()
+    expected = set()
+    for operation, inputs in JOB_INPUTS.items():
+        reply = client.post(
+            BASE,
+            headers={**ALICE, "Idempotency-Key": operation},
+            json={"operation": operation, "inputs": inputs},
+        )
+        assert reply.status_code == 202, reply.text
+        expected.add((reply.json()["jobId"], operation, "queued"))
+    with psycopg.connect(store.conninfo) as connection:
+        assert (
+            set(
+                connection.execute(
+                    "SELECT id, operation, status FROM processing.jobs WHERE executor_scope='jobs'"
+                ).fetchall()
+            )
+            == expected
+        )
+    assert all(
+        job["status"] == "queued"
+        for job in client.get(BASE, headers=ALICE).json()["jobs"]
+    )
+
+
 def test_executor_refuses_an_operation_outside_its_shared_queue(
     scheduler_api: FastAPI, store: PostgresJobStore
 ) -> None:
-    """Reject a ticket for a local operation before it enters the shared queue.
+    """Reject an uninstalled operation before it enters the shared queue.
 
     Args:
-        scheduler_api: Private service configured for diagnostics and field calculations.
+        scheduler_api: Private service configured with the deployed Jobs operations.
         store: The same PostgreSQL queue read by Processing workers.
     """
     instance, job_id = uuid4(), uuid4()
@@ -292,7 +362,7 @@ def test_executor_refuses_an_operation_outside_its_shared_queue(
     response = api.put(
         f"{prefix}/{instance}/tickets/{job_id}",
         json={
-            "operation": "vector.selection-extent.v1",
+            "operation": "uninstalled.v1",
             "submitted_at": submitted.isoformat(),
             "expires_at": (submitted + timedelta(minutes=1)).isoformat(),
         },
@@ -323,7 +393,7 @@ def test_authentication_and_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None
             response = client.get(BASE, headers=headers)
             assert response.status_code == 401
             assert response.headers["www-authenticate"] == "Bearer"
-        assert client.get(f"{BASE}/health").json()["acceptsJobs"]
+        assert not client.get(f"{BASE}/health").json()["acceptsJobs"]
     monkeypatch.delenv("JOBS_CALLERS", raising=False)
     with TestClient(create_app()) as client:
         assert not client.get(f"{BASE}/health").json()["acceptsJobs"]
@@ -532,20 +602,6 @@ async def wait_for_status(
         return snapshot
 
 
-# A missing upload exercises an installed local operation without external services.
-LOCAL_VECTOR_REQUEST = {
-    "operation": "vector.selection-extent.v1",
-    "inputs": {
-        "selection": {
-            "uploadId": "00000000-0000-4000-8000-000000000001",
-            "layerName": "regions",
-            "filter": {},
-        },
-        "uploadOwner": "a" * 64,
-    },
-}
-
-
 @pytest.mark.parametrize(
     "action,committed",
     [("dispatch", True), ("priority", True), ("priority", False), ("shutdown", True)],
@@ -625,7 +681,7 @@ def test_unanswered_diagnostic_claim(
             first = await jobs.submit(diagnostic, idempotency_key="first")
             other = await jobs.submit(
                 (
-                    LOCAL_VECTOR_REQUEST
+                    EXTENT_REQUEST
                     if action == "dispatch"
                     else {**diagnostic, "priority": 0}
                 ),
@@ -669,13 +725,13 @@ def test_unanswered_diagnostic_claim(
 
 
 @pytest.mark.parametrize("committed", [False, True], ids=["request-lost", "reply-lost"])
-def test_local_work_after_diagnostic_exit(
+def test_jobs_wait_for_acknowledgement_of_native_exit(
     scheduled_jobs_app: ScheduledJobsApp,
     scheduler_api: FastAPI,
     store: PostgresJobStore,
     committed: bool,
 ) -> None:
-    """Run a local operation after native exit while keeping the next diagnostic fenced.
+    """Keep both a vector and a diagnostic queued until native exit is acknowledged.
 
     Args:
         scheduled_jobs_app: Factory for the public Jobs supervisor and real children.
@@ -706,7 +762,7 @@ def test_local_work_after_diagnostic_exit(
         return await private.handle_async_request(request)
 
     async def exercise() -> None:
-        """Observe the vector result, then restore release replies and check both diagnostics."""
+        """Let the vector expire, then restore release replies and check both diagnostics."""
         service = scheduled_jobs_app(
             Settings(callers=CALLERS), transport=httpx2.MockTransport(lose_release)
         )
@@ -729,14 +785,17 @@ def test_local_work_after_diagnostic_exit(
                     assert expired == (0 if committed else 1)
                 next_job = await jobs.submit(diagnostic, idempotency_key="next")
                 vector = await jobs.submit(
-                    {**LOCAL_VECTOR_REQUEST, "queueTimeoutSeconds": 2},
+                    {**EXTENT_REQUEST, "queueTimeoutSeconds": 2},
                     idempotency_key="vector",
                 )
                 terminal = await wait_for_status(
                     jobs, vector.jobId, "expired", "failed", "succeeded"
                 )
-                assert terminal.status == "succeeded"
-                assert (await jobs.result(vector.jobId)).value["error"]
+                assert terminal.status == "expired"
+                snapshot = await http.get(
+                    f"http://jobs:8080{BASE}/{vector.jobId}", headers=ALICE
+                )
+                assert snapshot.json()["startedAt"] is None
                 assert (await jobs.status(next_job.jobId)).status == "queued"
             finally:
                 restored.set()
@@ -780,6 +839,7 @@ def test_vector_runs_during_diagnostic_admission(
             request.method == "PUT"
             and "/tickets/" in request.url.path
             and "/attempts/" not in request.url.path
+            and json.loads(request.content)["operation"] == "diagnostic.v1"
         ):
             tickets.append(request.url.path)
             if reject_next.is_set():
@@ -803,16 +863,14 @@ def test_vector_runs_during_diagnostic_admission(
             asyncio.timeout(20),
         ):
             jobs = JobsClient(http, "a" * 48)
-            retained = await jobs.submit(
-                LOCAL_VECTOR_REQUEST, idempotency_key="retained"
-            )
+            retained = await jobs.submit(EXTENT_REQUEST, idempotency_key="retained")
             await wait_for_status(jobs, retained.jobId, "succeeded")
             payload = {"operation": "diagnostic.v1", "inputs": {"value": "original"}}
             first = asyncio.create_task(jobs.submit(payload, idempotency_key="held"))
             await registering.wait()
             retry = asyncio.create_task(jobs.submit(payload, idempotency_key="held"))
             vector = asyncio.create_task(
-                jobs.submit(LOCAL_VECTOR_REQUEST, idempotency_key="vector")
+                jobs.submit(EXTENT_REQUEST, idempotency_key="vector")
             )
             try:
                 done, _ = await asyncio.wait({vector}, timeout=2)
@@ -831,7 +889,7 @@ def test_vector_runs_during_diagnostic_admission(
                     response = await http.post(
                         BASE,
                         headers={**ALICE, "Idempotency-Key": key},
-                        json=LOCAL_VECTOR_REQUEST,
+                        json=EXTENT_REQUEST,
                     )
                     assert response.status_code == status
             finally:

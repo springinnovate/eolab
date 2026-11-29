@@ -67,7 +67,7 @@ class ErrorResponse(Contract):
 
 
 class Health(Contract):
-    """HTTP readiness and whether caller configuration enables admission."""
+    """HTTP readiness and whether Jobs has the credentials to admit shared work."""
 
     service: Literal["jobs"] = "jobs"
     mode: Literal["ephemeral"] = "ephemeral"

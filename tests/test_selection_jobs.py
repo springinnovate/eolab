@@ -32,9 +32,10 @@ from eolab_app.vector.selection_operation import (
 )
 from eolab_app.vector.sources import MountedVectorResolver
 from eolab_jobs.client import JobsClient
-from job_service.app import create_app as create_jobs_app
 from job_service.configuration import Settings
 from job_service.executor import ExecutionResult
+from scheduled_jobs_support import ScheduledJobsApp, scheduled_jobs_app, scheduler_api
+from test_processing_jobs import store
 
 # Real HTTP Catalog and two polygon features, including a hole and a typed filter.
 from test_outline_jobs import outline_case
@@ -355,6 +356,7 @@ def test_lasso_respects_jobs_timeout_ceiling(
     configured_environment: None,
     version_file_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    scheduled_jobs_app: ScheduledJobsApp,
     ceiling: float,
     expected_timeout: float,
 ) -> None:
@@ -364,12 +366,13 @@ def test_lasso_respects_jobs_timeout_ceiling(
         configured_environment: Application deployment settings.
         version_file_path: Version supplied to the application settings loader.
         monkeypatch: Configure the ceiling and observe the admitted worker.
+        scheduled_jobs_app: Jobs service connected to the shared scheduler.
         ceiling: Operator's maximum Jobs timeout in seconds.
         expected_timeout: Execution time granted to this Lasso worker.
     """
     monkeypatch.setenv("JOBS_MAX_TIMEOUT_SECONDS", str(ceiling))
     settings = load_settings(version_file_path)
-    jobs = create_jobs_app(
+    jobs = scheduled_jobs_app(
         Settings(
             callers={"eolab": hashlib.sha256(TOKEN.encode()).hexdigest()},
             execution_seconds=min(20, ceiling),
@@ -415,13 +418,16 @@ def test_lasso_respects_jobs_timeout_ceiling(
 
 
 def test_users_queue_selections_ahead_of_waiting_outlines(
-    outline_case: tuple, monkeypatch: pytest.MonkeyPatch
+    outline_case: tuple,
+    monkeypatch: pytest.MonkeyPatch,
+    scheduled_jobs_app: ScheduledJobsApp,
 ) -> None:
     """Use the real Jobs HTTP manager to queue users, cancel one, and order work.
 
     Args:
         outline_case: Valid path-free selection and expected outline.
         monkeypatch: Replaces only native execution with a controlled slow worker.
+        scheduled_jobs_app: Jobs service connected to the shared scheduler.
     """
     selection, outline, _ = outline_case
 
@@ -453,7 +459,7 @@ def test_users_queue_selections_ahead_of_waiting_outlines(
             return ExecutionResult("succeeded", {"measurements": MEASUREMENTS})
 
         monkeypatch.setattr("job_service.manager.run_job", execute)
-        jobs_app = create_jobs_app(
+        jobs_app = scheduled_jobs_app(
             Settings(callers={"eolab": hashlib.sha256(TOKEN.encode()).hexdigest()})
         )
         async with (

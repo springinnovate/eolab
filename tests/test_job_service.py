@@ -101,6 +101,7 @@ def test_success_lifecycle_through_real_boundary(
     else:
         app = service
     with TestClient(app) as browser:
+        assert browser.get(f"{BASE}/health").json()["acceptsJobs"]
         response = browser.post(BASE, json=SUBMISSION, headers=KEY)
         assert response.status_code == 202, response.text
         job_id = response.json()["jobId"]
@@ -121,15 +122,20 @@ def test_success_lifecycle_through_real_boundary(
         assert browser.get(f"{BASE}/{job_id}", headers=KEY).status_code == 404
 
 
-def test_discovery_docs_and_schemas() -> None:
-    """Discovery advertises the installed diagnostic and authenticated execution."""
+def test_discovery_docs_and_schemas(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Expose discovery and docs when execution has no scheduler credentials.
+
+    Args:
+        monkeypatch: Remove the scheduler token from the deployment environment.
+    """
+    monkeypatch.delenv("JOBS_SCHEDULER_TOKEN", raising=False)
     with TestClient(create_app()) as client:
         health = client.get(f"{BASE}/health").json()
         assert health == {
             "service": "jobs",
             "mode": "ephemeral",
             "ready": True,
-            "acceptsJobs": True,
+            "acceptsJobs": False,
             "apiVersion": "0.2.0",
         }
         assert (

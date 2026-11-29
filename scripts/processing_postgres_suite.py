@@ -130,6 +130,10 @@ def main() -> int:
                 str(root / "tests" / "test_jobs_client.py"),
                 str(root / "tests" / "test_job_service.py")
                 + "::test_success_lifecycle_through_real_boundary",
+                str(root / "tests" / "test_selection_jobs.py")
+                + "::test_lasso_respects_jobs_timeout_ceiling",
+                str(root / "tests" / "test_selection_jobs.py")
+                + "::test_users_queue_selections_ahead_of_waiting_outlines",
                 str(root / "tests" / "test_downstream_model.py"),
             ],
             plugins=[RequiredDatabaseTests()],
