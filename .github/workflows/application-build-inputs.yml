@@ -55,7 +55,7 @@ jobs:
             ${{ runner.temp }}/results/native-stack.txt
   memory-check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,7 +69,7 @@ jobs:
           RUN apt-get update && apt-get install -y --no-install-recommends valgrind gdb
           RUN python -m venv --system-site-packages /tmp/check && /tmp/check/bin/pip install pytest==8.4.2
           EOF
-      - name: Check the existing vector attribute suite
+      - name: Check the existing upload and vector suites in the same test process
         shell: bash
         run: |
           install -d -m 0777 "$RUNNER_TEMP/memcheck"
@@ -79,7 +79,8 @@ jobs:
               valgrind --tool=memcheck --undef-value-errors=no --leak-check=no --num-callers=40 \
                 --error-exitcode=42 --log-file=/results/memcheck-%p.log \
                 /tmp/check/bin/python -m pytest -o addopts= -v -o pythonpath=services/jobs \
-                -p no:cacheprovider --basetemp=/tmp/vector-check -ra --tb=short tests/test_vector_feature_attributes.py
+                -p no:cacheprovider --basetemp=/tmp/vector-check -ra --tb=short \
+                tests/test_upload*.py tests/test_vector*.py
             ' 2>&1 | tee "$RUNNER_TEMP/memcheck/tests.log"
       - uses: actions/upload-artifact@v4
         if: always()
