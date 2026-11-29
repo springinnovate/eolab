@@ -272,7 +272,12 @@ def _write_aligned_band(
     Raises:
         RasterioError: If reading, reprojection, or writing fails.
     """
-    block_side = _TILE_SIZE if grid.width == grid.height == _TILE_SIZE else 512
+    # Full-width strips preserve the warp windows without padding narrow columns.
+    # Wider TIFFs require tile heights in multiples of 16, including the final row.
+    tiled = grid.width > 512
+    block_height = min(grid.height, 512)
+    if tiled:
+        block_height = ((block_height + 15) // 16) * 16
     with (
         open_warped_raster(path, method, grid, local.parent / "source.vrt") as (
             original,
@@ -289,9 +294,9 @@ def _write_aligned_band(
             transform=grid.transform,
             dtype="float64",
             nodata=np.nan,
-            tiled=True,
-            blockxsize=block_side,
-            blockysize=block_side,
+            tiled=tiled,
+            blockxsize=512 if tiled else grid.width,
+            blockysize=block_height,
             BIGTIFF="IF_SAFER",
         ) as output,
     ):
