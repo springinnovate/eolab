@@ -985,7 +985,7 @@ def create_app(
             create_executor_router(
                 token=app_global_configuration.jobs_scheduler_token,
                 scope="jobs",
-                operation="diagnostic.v1",
+                operations=("diagnostic.v1", "vector.field-calculation.v1"),
                 worker_count=processing_limits.worker_count,
                 lease_seconds=processing_limits.lease_seconds,
             )

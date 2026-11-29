@@ -1,4 +1,4 @@
-"""Submit opaque diagnostic tickets to EOLab's shared worker scheduler."""
+"""Submit opaque job tickets to EOLab's shared worker scheduler."""
 
 import asyncio
 from datetime import datetime, timedelta
@@ -57,12 +57,13 @@ class SchedulerClient:
             self.active = True
 
     async def admit(
-        self, job_id: UUID, submitted: datetime, queue_seconds: float
+        self, job_id: UUID, operation: str, submitted: datetime, queue_seconds: float
     ) -> None:
         """Register a transient ticket before acknowledging public admission.
 
         Args:
             job_id: Opaque ticket supplied by this supervisor.
+            operation: Installed operation requested for this ticket.
             submitted: Time the Jobs API admitted the request.
             queue_seconds: Maximum time between submission and native start.
 
@@ -73,6 +74,7 @@ class SchedulerClient:
         response = await self.http.put(
             f"{self.instance}/tickets/{job_id}",
             json={
+                "operation": operation,
                 "submitted_at": submitted.isoformat(),
                 "expires_at": (
                     submitted + timedelta(seconds=queue_seconds)

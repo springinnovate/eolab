@@ -5,9 +5,9 @@ import hashlib
 import json
 import time
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx2
 import psycopg
@@ -20,7 +20,12 @@ from eolab_jobs.client import JobsClient, JobSnapshot
 from job_service.app import create_app
 from job_service.configuration import Settings, load_settings
 from job_service.executor import run_job
-from scheduled_jobs_support import ScheduledJobsApp, scheduled_jobs_app, scheduler_api
+from scheduled_jobs_support import (
+    SCHEDULER_TOKEN,
+    ScheduledJobsApp,
+    scheduled_jobs_app,
+    scheduler_api,
+)
 from test_processing_jobs import store
 
 BASE = "/api/jobs"
@@ -232,16 +237,74 @@ def test_owner_isolation(
     assert client.get(BASE, headers=BOB, params={"cursor": job}).status_code == 422
 
 
-def test_diagnostic_without_scheduler_cannot_run_locally() -> None:
-    """Return a retryable admission error when shared diagnostic scheduling is unavailable."""
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"operation": "diagnostic.v1", "inputs": {"value": "private"}},
+        {
+            "operation": "vector.field-calculation.v1",
+            "inputs": {
+                "source": {"uploadId": "00000000-0000-4000-8000-000000000001"},
+                "uploadOwner": "a" * 64,
+                "calculatedFields": [],
+            },
+        },
+    ],
+    ids=["diagnostic", "field-calculation"],
+)
+def test_shared_job_without_scheduler_cannot_run_locally(
+    payload: dict[str, object],
+) -> None:
+    """Return a retryable error without admitting a job locally when its scheduler is missing.
+
+    Args:
+        payload: Valid request for an operation that needs a shared worker slot.
+    """
     with TestClient(create_app(Settings(callers=CALLERS))) as browser:
         response = browser.post(
             BASE,
             headers={**ALICE, "Idempotency-Key": "no-scheduler"},
-            json={"operation": "diagnostic.v1", "inputs": {"value": "private"}},
+            json=payload,
         )
         assert response.status_code == 503 and response.headers["retry-after"] == "1"
         assert browser.get(BASE, headers=ALICE).json()["jobs"] == []
+
+
+def test_executor_refuses_an_operation_outside_its_shared_queue(
+    scheduler_api: FastAPI, store: PostgresJobStore
+) -> None:
+    """Reject a ticket for a local operation before it enters the shared queue.
+
+    Args:
+        scheduler_api: Private service configured for diagnostics and field calculations.
+        store: The same PostgreSQL queue read by Processing workers.
+    """
+    instance, job_id = uuid4(), uuid4()
+    headers = {"Authorization": f"Bearer {SCHEDULER_TOKEN}"}
+    prefix = "/_internal/jobs/executor"
+    api = TestClient(scheduler_api, headers=headers)
+    previous = api.get(f"{prefix}/session").json()
+    assert (
+        api.put(f"{prefix}/session/{instance}", json={"previous": previous}).status_code
+        == 204
+    )
+    submitted = datetime.now(timezone.utc)
+    response = api.put(
+        f"{prefix}/{instance}/tickets/{job_id}",
+        json={
+            "operation": "vector.selection-extent.v1",
+            "submitted_at": submitted.isoformat(),
+            "expires_at": (submitted + timedelta(minutes=1)).isoformat(),
+        },
+    )
+    assert response.status_code == 422
+    with psycopg.connect(store.conninfo) as database:
+        assert (
+            database.execute(
+                "SELECT id FROM processing.jobs WHERE id=%s", (str(job_id),)
+            ).fetchone()
+            is None
+        )
 
 
 def test_authentication_and_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -470,12 +533,15 @@ async def wait_for_status(
 
 
 # A missing upload exercises an installed local operation without external services.
-VECTOR_REQUEST = {
-    "operation": "vector.field-calculation.v1",
+LOCAL_VECTOR_REQUEST = {
+    "operation": "vector.selection-extent.v1",
     "inputs": {
-        "source": {"uploadId": "00000000-0000-4000-8000-000000000001"},
+        "selection": {
+            "uploadId": "00000000-0000-4000-8000-000000000001",
+            "layerName": "regions",
+            "filter": {},
+        },
         "uploadOwner": "a" * 64,
-        "calculatedFields": [],
     },
 }
 
@@ -559,7 +625,7 @@ def test_unanswered_diagnostic_claim(
             first = await jobs.submit(diagnostic, idempotency_key="first")
             other = await jobs.submit(
                 (
-                    VECTOR_REQUEST
+                    LOCAL_VECTOR_REQUEST
                     if action == "dispatch"
                     else {**diagnostic, "priority": 0}
                 ),
@@ -663,7 +729,7 @@ def test_local_work_after_diagnostic_exit(
                     assert expired == (0 if committed else 1)
                 next_job = await jobs.submit(diagnostic, idempotency_key="next")
                 vector = await jobs.submit(
-                    {**VECTOR_REQUEST, "queueTimeoutSeconds": 2},
+                    {**LOCAL_VECTOR_REQUEST, "queueTimeoutSeconds": 2},
                     idempotency_key="vector",
                 )
                 terminal = await wait_for_status(
@@ -737,14 +803,16 @@ def test_vector_runs_during_diagnostic_admission(
             asyncio.timeout(20),
         ):
             jobs = JobsClient(http, "a" * 48)
-            retained = await jobs.submit(VECTOR_REQUEST, idempotency_key="retained")
+            retained = await jobs.submit(
+                LOCAL_VECTOR_REQUEST, idempotency_key="retained"
+            )
             await wait_for_status(jobs, retained.jobId, "succeeded")
             payload = {"operation": "diagnostic.v1", "inputs": {"value": "original"}}
             first = asyncio.create_task(jobs.submit(payload, idempotency_key="held"))
             await registering.wait()
             retry = asyncio.create_task(jobs.submit(payload, idempotency_key="held"))
             vector = asyncio.create_task(
-                jobs.submit(VECTOR_REQUEST, idempotency_key="vector")
+                jobs.submit(LOCAL_VECTOR_REQUEST, idempotency_key="vector")
             )
             try:
                 done, _ = await asyncio.wait({vector}, timeout=2)
@@ -763,7 +831,7 @@ def test_vector_runs_during_diagnostic_admission(
                     response = await http.post(
                         BASE,
                         headers={**ALICE, "Idempotency-Key": key},
-                        json=VECTOR_REQUEST,
+                        json=LOCAL_VECTOR_REQUEST,
                     )
                     assert response.status_code == status
             finally:
