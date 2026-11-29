@@ -17,7 +17,7 @@ permissions:
 jobs:
   fresh-builds:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,12 +108,14 @@ jobs:
           fi
           grep -q 'incompatible with setuptools>=9999' artifacts/application-builds/invalid-backend.log
       - name: Backend and native fixtures against the installed application
+        id: backend
         if: steps.changes.outputs.application == 'true'
         shell: bash
         run: |
           set -euo pipefail
           install -d -m 0777 "$RUNNER_TEMP/calculator-cogs"
-          docker run --rm --user 65534:65534 --entrypoint sh \
+          sudo sysctl -w kernel.core_pattern=/interop/core.%p
+          docker run --rm --ulimit core=-1 --user 65534:65534 --entrypoint sh \
             --mount "type=bind,src=$PWD,dst=/repository,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/calculator-cogs,dst=/interop" \
             eolab-build-inputs:2 -ec '
@@ -139,6 +141,25 @@ jobs:
               export_cog helmert tests/test_raster_calculator.py::test_matched_survey_retains_datum_shift_and_height
               export_cog mercator "tests/test_projected_raster_calculator.py::test_matched_mercator_cog_preserves_survey_grid[False]"
             ' 2>&1 | tee artifacts/application-builds/backend-tests.log
+      - name: Symbolize the native stack from the main process
+        if: failure() && steps.backend.outcome == 'failure'
+        shell: bash
+        run: |
+          set -eu
+          install -d -m 0777 "$RUNNER_TEMP/results"
+          core=$(find "$RUNNER_TEMP/calculator-cogs" -maxdepth 1 -type f -name 'core.*' -printf '%T@ %f\n' | sort -nr | head -1 | cut -d' ' -f2)
+          test -n "$core"
+          docker build -t eolab-gdb - <<'EOF'
+          FROM eolab-build-inputs:2
+          USER root
+          RUN apt-get update && apt-get install -y --no-install-recommends gdb
+          EOF
+          curl -fsSL --retry 2 https://raw.githubusercontent.com/python/cpython/v3.12.14/Tools/gdb/libpython.py -o "$RUNNER_TEMP/results/libpython.py" || true
+          docker run --rm --network none --user 65534:65534 --entrypoint gdb \
+            -v "$RUNNER_TEMP/calculator-cogs:/cores:ro" -v "$RUNNER_TEMP/results:/results:ro" eolab-gdb -nx -batch \
+            -iex 'set print frame-arguments none' -iex 'set print address off' \
+            -ex 'bt 60' -ex 'source /results/libpython.py' -ex 'py-bt' \
+            /usr/local/bin/python3.12 "/cores/$core" | tee artifacts/application-builds/native-stack.txt
       - name: Build and smoke the standalone Job service image
         if: steps.changes.outputs.application == 'true'
         shell: bash

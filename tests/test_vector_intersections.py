@@ -1,25 +1,32 @@
 """Check which original features survive exact layer intersection."""
 
 import asyncio
+import weakref
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 from typing import Any
 
 import fiona
+from osgeo import ogr
 import pytest
 from shapely.geometry import LineString, Point, Polygon, box, mapping
 from shapely.geometry.base import BaseGeometry
 
+from eolab_app import feature_intersection
+from eolab_app.native_vector import NativeField
 from eolab_app.attribute_filter import VectorFilter
-from eolab_app.bounded_vector import count_selected_features, resolve_vector_file_selection
+from eolab_app.bounded_geometry import GeometryValidationError
+from eolab_app.bounded_vector import VectorReadLimits, count_selected_features, resolve_vector_file_selection
 from eolab_app.catalog_selection import (
     ResolvedCatalogSelection,
     UploadedSelection,
     DrawingSelection,
     VectorSelection,
 )
-from eolab_app.feature_intersection import bind_intersections, match_features
+from eolab_app.feature_intersection import bind_intersections, iter_original_features, match_features
 from eolab_app.polygon_areas import SummaryPolygon
 from eolab_app.vector.display_feature_ids import display_feature_ranges
 from eolab_app.vector.parcels import read_parcel_rows
@@ -94,6 +101,93 @@ def test_filtered_source_uses_exact_geometry_and_includes_boundary_contact(tmp_p
     ])
     assert match_features(target, {str(UUID(int=1)): polygons}, _spatial_rule()).ids == {1, 2, 5}
     assert match_features(target, {str(UUID(int=1)): ()}, _spatial_rule()).counts == {"matched": 0, "total": 6}
+
+
+@pytest.mark.parametrize("indexed", [False, True], ids=["scan", "indexed"])
+@pytest.mark.parametrize("stop", ["close", "exhaust", "coordinate-limit"])
+def test_native_handles_are_released_before_dataset_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, indexed: bool, stop: str
+) -> None:
+    """Check native handle lifetimes at the real GeoPackage's close boundary.
+
+    Args:
+        tmp_path: Directory for the original polygon.
+        monkeypatch: Observe OGR handles without extending their lifetimes.
+        indexed: Read the exact feature ID instead of scanning the layer.
+        stop: Close after one row, exhaust the iterator, or raise a read limit.
+    """
+    source = _write_layer(tmp_path / "lifetime.gpkg", [(box(0, 0, 1, 1), "area")])
+    features: list[weakref.ReferenceType[ogr.Feature]] = []
+    geometries: list[weakref.ReferenceType[ogr.Geometry]] = []
+    live_at_close = []
+    read_properties = feature_intersection.native_feature_properties
+    decode_geometry = feature_intersection.native_spatial_geometry
+    open_layer = feature_intersection.open_native_vector_layer
+
+    def record_feature(
+        feature: ogr.Feature, fields: tuple[NativeField, ...]
+    ) -> dict[str, Any]:
+        """Observe the feature passed to the real property decoder."""
+        features.append(weakref.ref(feature))
+        return read_properties(feature, fields)
+
+    def record_geometry(geometry: ogr.Geometry) -> BaseGeometry:
+        """Observe the borrowed geometry passed to the real Shapely decoder."""
+        geometries.append(weakref.ref(geometry))
+        return decode_geometry(geometry)
+
+    @contextmanager
+    def record_close(
+        selection: ResolvedCatalogSelection, **options: Any
+    ) -> Iterator[ogr.Layer]:
+        """Observe live wrappers as the iterator returns the layer to its owner."""
+        with open_layer(selection, **options) as layer:
+            try:
+                yield layer
+            finally:
+                live_at_close.append(
+                    (
+                        sum(ref() is not None for ref in features),
+                        sum(ref() is not None for ref in geometries),
+                    )
+                )
+
+    monkeypatch.setattr(
+        feature_intersection, "native_feature_properties", record_feature
+    )
+    monkeypatch.setattr(
+        feature_intersection, "native_spatial_geometry", record_geometry
+    )
+    monkeypatch.setattr(feature_intersection, "open_native_vector_layer", record_close)
+    limits = (
+        VectorReadLimits(coordinates_per_feature=1)
+        if stop == "coordinate-limit"
+        else None
+    )
+    read_geometry = not indexed or stop == "coordinate-limit"
+    rows = iter_original_features(
+        source,
+        limits,
+        None,
+        feature_ids=[1] if indexed else None,
+        read_geometry=read_geometry,
+    )
+    if stop == "coordinate-limit":
+        with pytest.raises(GeometryValidationError, match="coordinate limit"):
+            next(rows)
+    else:
+        fid, properties, polygon = next(rows)
+        assert fid == 1 and properties["group"] == "area"
+        if stop == "close":
+            rows.close()
+        else:
+            assert list(rows) == []
+        if indexed:
+            assert polygon is None
+        else:
+            assert polygon.equals(box(0, 0, 1, 1))
+    assert features and bool(geometries) == read_geometry
+    assert live_at_close == [(0, 0)]
 
 
 def _write_native_geometry(path: Path, wkt: str) -> ResolvedCatalogSelection:

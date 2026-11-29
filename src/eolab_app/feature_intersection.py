@@ -337,6 +337,7 @@ def iter_original_features(
         Selected native IDs, properties and optional WGS84 geometry while the
         dataset remains open. JSON-subtype fields retain their decoded values;
         ordinary text remains text. Geometry is None when read_geometry is False.
+        Rows contain Python values that remain valid after the dataset closes.
 
     Raises:
         GeometryValidationError: If requested geometry has no CRS, or the read
@@ -354,12 +355,13 @@ def iter_original_features(
         ignore_geometry=not read_geometry,
         where=layer.where if feature_ids is None else None,
     ) as original:
-        crs = original.GetSpatialRef()
+        crs = original.GetSpatialRef() if read_geometry else None
         if read_geometry and crs is None:
             raise GeometryValidationError(
                 "The target layer has no coordinate reference system."
             )
-        projection = crs.ExportToWkt() if read_geometry else None
+        projection = crs.ExportToWkt() if crs is not None else None
+        del crs
         needs_projection = (
             read_geometry and fiona.crs.CRS.from_wkt(projection).to_epsg() != 4326
         )
@@ -369,53 +371,60 @@ def iter_original_features(
             if feature_ids is None
             else (get_native_feature(original, fid) for fid in feature_ids)
         )
-        for count, feature in enumerate(originals, 1):
-            if limits and count > limits.features:
-                raise GeometryValidationError(
-                    "The intersection exceeded the interactive feature limit."
-                )
-            if deadline is not None and monotonic() >= deadline:
-                raise GeometryValidationError(
-                    "The intersection exceeded the interactive read time."
-                )
-            if feature is None:
-                raise SelectionUnavailableError(
-                    "A selected feature could not be read from its source."
-                )
-            fid = feature.GetFID()
-            if layer.matches is not None and fid not in layer.matches.ids:
-                continue
-            properties = native_feature_properties(feature, fields)
-            properties.update(
-                evaluate_calculated_fields(layer.calculated_fields, properties)
-            )
-            if layer.matches is None and not matches_filter(
-                layer.selection.filter, properties
-            ):
-                continue
-            native_geometry = feature.GetGeometryRef() if read_geometry else None
-            geometry = (
-                native_spatial_geometry(native_geometry)
-                if native_geometry is not None
-                else None
-            )
-            if geometry is None or geometry.is_empty:
-                yield fid, properties, None
-                continue
-            if (
-                limits
-                and get_num_coordinates(geometry) > limits.coordinates_per_feature
-            ):
-                raise GeometryValidationError(
-                    "A target feature exceeds the interactive coordinate limit."
-                )
-            if needs_projection:
-                geometry = shape(
-                    transform_geom(
-                        projection,
-                        "EPSG:4326",
-                        mapping(geometry),
-                        antimeridian_cutting=False,
+        try:
+            for count, feature in enumerate(originals, 1):
+                if limits and count > limits.features:
+                    raise GeometryValidationError(
+                        "The intersection exceeded the interactive feature limit."
                     )
+                if deadline is not None and monotonic() >= deadline:
+                    raise GeometryValidationError(
+                        "The intersection exceeded the interactive read time."
+                    )
+                if feature is None:
+                    raise SelectionUnavailableError(
+                        "A selected feature could not be read from its source."
+                    )
+                fid = feature.GetFID()
+                if layer.matches is not None and fid not in layer.matches.ids:
+                    continue
+                properties = native_feature_properties(feature, fields)
+                properties.update(
+                    evaluate_calculated_fields(layer.calculated_fields, properties)
                 )
-            yield fid, properties, geometry
+                if layer.matches is None and not matches_filter(
+                    layer.selection.filter, properties
+                ):
+                    continue
+                native_geometry = feature.GetGeometryRef() if read_geometry else None
+                geometry = (
+                    native_spatial_geometry(native_geometry)
+                    if native_geometry is not None
+                    else None
+                )
+                del native_geometry
+                if geometry is None or geometry.is_empty:
+                    yield fid, properties, None
+                    continue
+                if (
+                    limits
+                    and get_num_coordinates(geometry) > limits.coordinates_per_feature
+                ):
+                    raise GeometryValidationError(
+                        "A target feature exceeds the interactive coordinate limit."
+                    )
+                if needs_projection:
+                    geometry = shape(
+                        transform_geom(
+                            projection,
+                            "EPSG:4326",
+                            mapping(geometry),
+                            antimeridian_cutting=False,
+                        )
+                    )
+                yield fid, properties, geometry
+        finally:
+            # GDAL's layer iterator also keeps its last yielded feature alive.
+            native_geometry = None
+            feature = None
+            originals.close()

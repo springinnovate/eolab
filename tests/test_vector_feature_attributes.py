@@ -2,7 +2,7 @@
 
 import asyncio
 import sqlite3
-from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +22,7 @@ from eolab_app.catalog_selection import (
     CatalogSelection,
     ResolvedCatalogSelection,
 )
-from eolab_app.execution.bounded_process import ProcessDeadlineError
+from eolab_app.execution.bounded_process import ProcessResultWriter
 from eolab_app.feature_intersection import iter_original_features, match_features
 from eolab_app.routes.vector_sampling import create_vector_sampling_router
 from eolab_app.source_files import SourceFileError
@@ -521,6 +521,26 @@ def test_scalar_attributes_preserve_booleans_dates_and_missing_numbers(
         ] == expected_ids
 
 
+def _read_with_byte_budget(
+    byte_limit: int,
+    writer: ProcessResultWriter,
+    target: ResolvedCatalogSelection,
+    feature_ids: tuple[int, ...],
+    limits: VectorReadLimits,
+) -> None:
+    """Run the attribute worker with a fixture-sized response budget in its child.
+
+    Args:
+        byte_limit: Maximum encoded response size for this read.
+        writer: Supervised process result pipe.
+        target: Authorized original vector layer.
+        feature_ids: Requested native IDs in response order.
+        limits: Ordinary interactive limits, including the child's memory limit.
+    """
+    feature_attributes.MAX_FEATURE_ATTRIBUTE_BYTES = byte_limit
+    feature_attributes._read_feature_attributes(writer, target, feature_ids, limits)
+
+
 @pytest.mark.parametrize("failure", ["output", "wire-bytes", "features", "deadline"])
 def test_failed_attribute_reads_never_return_partial_rows(
     source: tuple[VectorSamplingService, ResolvedCatalogSelection, tuple[int, ...]],
@@ -536,41 +556,15 @@ def test_failed_attribute_reads_never_return_partial_rows(
     """
     service, original, ids = source
 
-    async def run_in_process(
-        target: Callable[..., None], arguments: tuple[Any, ...], timeout: float
-    ) -> Any:
-        """Execute the real worker with observable test budgets.
+    # A worker's address-space limit must never apply to pytest or its HTTP threads.
+    monkeypatch.setattr(
+        feature_attributes,
+        "_limit_memory",
+        lambda _: pytest.fail(
+            "The attribute worker applied its memory limit in pytest"
+        ),
+    )
 
-        Args:
-            target: Production native-reading operation.
-            arguments: Source, IDs and interactive limits.
-            timeout: Supervision deadline used by the production process runner.
-
-        Returns:
-            The worker's complete result/error pair.
-
-        Raises:
-            ProcessDeadlineError: For the controlled deadline case.
-        """
-        if failure == "deadline":
-            raise ProcessDeadlineError()
-        results: list[Any] = []
-
-        class Writer:
-            """Collect the worker's one complete result or safe error."""
-
-            def put(self, value: Any) -> None:
-                """Retain the worker result for the awaiting caller.
-
-                Args:
-                    value: Complete success or failure pair.
-                """
-                results.append(value)
-
-        target(Writer(), *arguments)
-        return results[0]
-
-    monkeypatch.setattr(feature_attributes, "run_bounded_process", run_in_process)
     if failure == "wire-bytes":
         app = FastAPI()
         app.include_router(create_vector_sampling_router(service))
@@ -583,26 +577,44 @@ def test_failed_attribute_reads_never_return_partial_rows(
             response = client.post("/api/vector-sampling/features", json=payload)
             assert response.status_code == 200, response.text
             size = len(response.content)
-            monkeypatch.setattr(feature_attributes, "MAX_FEATURE_ATTRIBUTE_BYTES", size)
+            monkeypatch.setattr(
+                feature_attributes,
+                "_read_feature_attributes",
+                partial(_read_with_byte_budget, size),
+            )
             assert (
                 client.post("/api/vector-sampling/features", json=payload).content
                 == response.content
             )
             monkeypatch.setattr(
-                feature_attributes, "MAX_FEATURE_ATTRIBUTE_BYTES", size - 1
+                feature_attributes,
+                "_read_feature_attributes",
+                partial(_read_with_byte_budget, size - 1),
             )
-            assert (
-                client.post("/api/vector-sampling/features", json=payload).status_code
-                == 409
-            )
+            too_large = client.post("/api/vector-sampling/features", json=payload)
+            assert too_large.status_code == 409
+            assert "too much attribute data" in too_large.json()["detail"]
         return
     if failure == "output":
-        monkeypatch.setattr(feature_attributes, "MAX_FEATURE_ATTRIBUTE_BYTES", 1)
+        monkeypatch.setattr(
+            feature_attributes,
+            "_read_feature_attributes",
+            partial(_read_with_byte_budget, 1),
+        )
+        message = "too much attribute data"
     elif failure == "features":
         monkeypatch.setattr(
             feature_attributes, "VectorReadLimits", lambda: VectorReadLimits(features=1)
         )
-    with pytest.raises(VectorConflictError):
+        message = "interactive feature limit"
+    else:
+        monkeypatch.setattr(
+            feature_attributes,
+            "VectorReadLimits",
+            lambda: VectorReadLimits(seconds=1e-6),
+        )
+        message = "took too long"
+    with pytest.raises(VectorConflictError, match=message):
         asyncio.run(read_feature_attributes(original, ids))
 
 
