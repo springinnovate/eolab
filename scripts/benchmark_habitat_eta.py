@@ -1,15 +1,13 @@
-"""Replay measured Habitat timings without running GDAL or the scientific model.
+"""Replay Wisconsin worker timings against completed jobs from the same owner and build.
 
-Run `python scripts/benchmark_habitat_eta.py` from an EOLab environment.
-The fixture contains durations and counts from 24 Wisconsin-sized native runs
-through verified file publication, using the 500 m Earth Engine grid, 128-pixel
-prepared tiles, 800 Wisconsin Natural Area reference polygons rasterized for
-the test, and synthetic predictor/response values. The first 16 runs supply
-history for the final eight. Production reads the equivalent history from the
-owner's completed runs. This replay introduces no holdout data into that history.
+Run `python scripts/benchmark_habitat_eta.py` from an EOLab environment. Each
+series reserves its earliest runs for calibration. Each later run is evaluated
+once at admission, at the final mask-alignment block when present, and at the
+first recorded prediction observation at or above half the windows. All errors
+are measured against the actual database transition to verified availability.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 from statistics import median
@@ -19,135 +17,162 @@ import numpy as np
 
 from eolab_app.processing.habitat_runtime import estimate_habitat_completion
 
-
-def replay_workload(run: dict[str, Any]) -> dict[str, Any]:
-    """Reconstruct the area and band descriptors available at admission.
-
-    Args:
-        run: One anonymized fixture run with its original workload labels.
-
-    Returns:
-        Counts in the admission contract, with stable area labels for repeat use.
-    """
-    predictors, responses = (20, 18) if run["stack"] == "full" else (5, 2)
-    return {
-        "mode": "earthEngine",
-        "predictors": predictors,
-        "responses": responses,
-        "folds": 5,
-        "masks": 1 + int(run["outputMask"]),
-        "tiles": run["tiles"],
-        "tileCells": 128**2,
-        "sourceArea": run["area"],
-    }
+PREDICTION = "Predicting raster windows"
 
 
 def checkpoint(
-    run: dict[str, Any], phases: list[str], name: str
-) -> tuple[list[dict[str, Any]], datetime, float]:
-    """Replay the work a status reader could see at a particular checkpoint.
+    run: dict[str, Any], name: str
+) -> tuple[list[dict[str, Any]], datetime, float] | None:
+    """Reconstruct only the information observable at a measured checkpoint.
 
     Args:
-        run: Captured durations, stage totals and two measured within-stage offsets.
-        phases: Native phase order, shared by all runs in this fixture.
-        name: Admission, final alignment block, or the first half-finished prediction window count.
+        run: One measured job with offsets relative to its worker claim.
+        name: Admission, alignment completion, or mid-prediction.
 
     Returns:
-        Already observed stages, snapshot time and actual seconds left until ready.
-        The last value is used only for scoring, after the forecast.
+        Current stage snapshots, observation time and actual seconds until verified
+        availability. A skipped phase or missing midpoint has no such checkpoint.
     """
-    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    now = start
+    claim = datetime.fromisoformat(run["claimedAt"])
+    ready = datetime.fromisoformat(run["readyAt"])
+    if name == "admission":
+        return [], claim, (ready - claim).total_seconds()
+    target = "preparing_rasters" if name == "aligned" else PREDICTION
     observed = []
-    if name != "admission":
-        current = (
-            "preparing_rasters" if name == "aligned" else "Predicting raster windows"
+    for phase, start, end, last, total in run["stages"]:
+        active = phase == target
+        done = total
+        if active and target == PREDICTION:
+            midpoint = run["midPrediction"]
+            if midpoint is None:
+                return None
+            done, last = midpoint
+        when = claim + timedelta(milliseconds=last)
+        observed.append(
+            {
+                "phase": phase,
+                "startedAt": (claim + timedelta(milliseconds=start)).isoformat(),
+                "endedAt": (
+                    None
+                    if active
+                    else (claim + timedelta(milliseconds=end)).isoformat()
+                ),
+                "lastProgressAt": when.isoformat(),
+                "completed": done,
+                "total": total,
+            }
         )
-        for phase, seconds, total in zip(
-            phases, run["seconds"], run["units"], strict=True
-        ):
-            first = now
-            if phase == current:
-                done, elapsed = (
-                    (total, run["endAlignment"])
-                    if name == "aligned"
-                    else run["halfPrediction"]
-                )
-                now += timedelta(seconds=elapsed)
-            else:
-                now += timedelta(seconds=seconds)
-                done = total
-            observed.append(
-                {
-                    "phase": phase,
-                    "startedAt": first.isoformat(),
-                    "endedAt": None if phase == current else now.isoformat(),
-                    "lastProgressAt": now.isoformat(),
-                    "completed": done,
-                    "total": total,
-                }
-            )
-            if phase == current:
-                break
-    return observed, now, sum(run["seconds"]) - (now - start).total_seconds()
+        if active:
+            return observed, when, (ready - when).total_seconds()
+    return None
+
+
+def historical_profile(run: dict[str, Any]) -> dict[str, Any]:
+    """Build the private timing history that an already completed job supplies.
+
+    Args:
+        run: Measured calibration job from the same capture series.
+
+    Returns:
+        Its admitted workload, bounding grid size and sealed, ordered phase timings.
+    """
+    grid = run["grid"]
+    return {
+        "work": run["work"],
+        "cells": grid["width"] * grid["height"],
+        "stages": {
+            phase: {"seconds": (end - start) / 1000, "total": total, "position": i}
+            for i, (phase, start, end, _, total) in enumerate(run["stages"])
+        },
+    }
+
+
+def score_checkpoint(runs: list[dict[str, Any]], name: str) -> dict[str, Any]:
+    """Compare held-out whole-run ranges and a historical-median benchmark.
+
+    Args:
+        runs: Measured jobs in chronological worker-claim order.
+        name: Admission, aligned, or prediction checkpoint.
+
+    Returns:
+        Counts per independent held-out job, absolute errors and interval statistics.
+        The baseline uses prior calibration jobs with matching predictor and response
+        counts when possible, otherwise all earlier calibration jobs in the series.
+    """
+    eligible = numeric = hits = 0
+    errors = []
+    widths = []
+    baseline_errors = []
+    for run in runs:
+        if run["calibration"]:
+            continue
+        point = checkpoint(run, name)
+        if point is None:
+            continue
+        eligible += 1
+        stages, when, actual = point
+        earlier = [
+            other
+            for other in runs
+            if other["calibration"]
+            and other["series"] == run["series"]
+            and other["readyAt"] <= run["requestedAt"]
+        ]
+        summary = {
+            "timingWork": run["work"],
+            "timingHistory": [historical_profile(other) for other in reversed(earlier)],
+        }
+        if stages:
+            summary["grid"] = run["grid"]
+        estimate = estimate_habitat_completion(summary, stages, when)
+        lower, upper = estimate["lowerSeconds"], estimate["upperSeconds"]
+        if lower is not None:
+            numeric += 1
+            hits += int(lower <= actual <= upper)
+            errors.append(abs((lower + upper) / 2 - actual))
+            widths.append(upper - lower)
+        baselines = [
+            (other["work"], other_point[2])
+            for other in earlier
+            if (other_point := checkpoint(other, name)) is not None
+        ]
+        matched = [
+            value
+            for work, value in baselines
+            if all(work[k] == run["work"][k] for k in ("predictors", "responses"))
+        ]
+        if baselines:
+            baseline = median(matched or [value for _, value in baselines])
+            baseline_errors.append(abs(baseline - actual))
+    return {
+        "checkpoint": name,
+        "jobs": eligible,
+        "estimates": numeric,
+        "unavailable": eligible - numeric,
+        "inapplicable": sum(not r["calibration"] for r in runs) - eligible,
+        "covered": hits,
+        "absoluteErrorSecondsP50P90": (
+            np.percentile(errors, [50, 90]).round(3).tolist() if errors else None
+        ),
+        "intervalWidthSecondsP50": median(widths) if widths else None,
+        "baselineJobs": len(baseline_errors),
+        "baselineAbsoluteErrorSecondsP50P90": (
+            np.percentile(baseline_errors, [50, 90]).round(3).tolist()
+            if baseline_errors
+            else None
+        ),
+    }
 
 
 def report_holdout(fixture: Path) -> None:
-    """Print time-range coverage, widths and absolute errors at three checkpoints.
+    """Print per-checkpoint coverage, errors, widths and unavailable estimate counts.
 
     Args:
-        fixture: Path to the recorded Wisconsin workloads, durations and progress counts.
+        fixture: Version-two JSON capture containing measured independent jobs.
     """
-    samples = json.loads(fixture.read_text(encoding="utf-8"))
-    phases = samples["phases"]
-    training = [run for run in samples["runs"] if run["run"].startswith("train-")]
-    holdout = [run for run in samples["runs"] if run["run"].startswith("hold-")]
-    history = [
-        {
-            "work": replay_workload(run),
-            "cells": run["grid"][0] * run["grid"][1],
-            "stages": {
-                phase: {"seconds": duration, "total": total, "position": position}
-                for position, (phase, duration, total) in enumerate(
-                    zip(phases, run["seconds"], run["units"], strict=True)
-                )
-            },
-        }
-        for run in reversed(training)
-    ]
-    print(
-        "checkpoint  estimates  abs-error p50/p90 (s)   median width (s)   covered    historical median abs-error p50/p90 (s)"
-    )
-    for label in ("admission", "aligned", "prediction"):
-        errors, widths, covered, baseline_errors = [], [], [], []
-        for run in holdout:
-            observed, now, actual = checkpoint(run, phases, label)
-            summary = {"timingWork": replay_workload(run), "timingHistory": history}
-            if observed:
-                width, height = run["grid"]
-                summary["grid"] = {"width": width, "height": height}
-            estimate = estimate_habitat_completion(summary, observed, now)
-            lower, upper = estimate["lowerSeconds"], estimate["upperSeconds"]
-            if lower is None:
-                continue
-            baseline = median(
-                checkpoint(other, phases, label)[2]
-                for other in training
-                if other["stack"] == run["stack"]
-            )
-            errors.append(abs((lower + upper) / 2 - actual))
-            baseline_errors.append(abs(baseline - actual))
-            widths.append(upper - lower)
-            covered.append(lower <= actual <= upper)
-        if errors:
-            print(
-                f"{label:<11} {len(errors)}/{len(holdout)}"
-                f"        {median(errors):.2f} / {np.percentile(errors,90):.2f}"
-                f"              {median(widths):.2f}             {sum(covered)}/{len(covered)}"
-                f"                     {median(baseline_errors):.2f} / {np.percentile(baseline_errors,90):.2f}"
-            )
-        else:
-            print(f"{label:<11} 0/{len(holdout)}")
+    data = json.loads(fixture.read_text(encoding="utf-8"))
+    for name in ("admission", "aligned", "prediction"):
+        print(json.dumps(score_checkpoint(data["runs"], name), sort_keys=True))
 
 
 if __name__ == "__main__":
