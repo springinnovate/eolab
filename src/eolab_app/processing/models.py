@@ -117,6 +117,18 @@ class JobSubmission:
     prepared: "PreparedJobPlan | ProcessingError"
 
 
+class QueueActivity(BaseModel):
+    """Current shared queue totals across browser sessions and executor types.
+
+    Attributes:
+        running: Jobs occupying worker slots, including attempts still stopping.
+        queued: Jobs waiting for a worker.
+    """
+
+    running: int
+    queued: int
+
+
 class JobResultResponse(BaseModel):
     """Owned download metadata shared by operation-specific result contracts."""
 

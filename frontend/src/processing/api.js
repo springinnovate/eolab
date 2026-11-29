@@ -297,6 +297,19 @@ export class ProcessingApiClient {
         return this.session;
     }
 
+    /** Read shared scheduler totals without opening a session's run history.
+     * @param {AbortSignal} signal Cancels or times out this snapshot request.
+     * @return {Promise<{running:number, queued:number}>} Occupied slots and waiting jobs.
+     * @throws {Error} If the request fails or a count is invalid.
+     */
+    async readQueueActivity(signal) {
+        const {running, queued} = await this.request("/queue-activity", "GET", undefined, signal);
+        if (![running, queued].every(count => Number.isSafeInteger(count) && count >= 0)) {
+            throw new Error("Invalid job queue counts.");
+        }
+        return {running, queued};
+    }
+
     /** Recover owned jobs independently of current map state. @return {Promise<Object[]>} Recent jobs. */
     async listJobs() {
         const response = this.session === null

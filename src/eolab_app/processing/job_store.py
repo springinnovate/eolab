@@ -28,6 +28,7 @@ from eolab_jobs.job_notifications import JOB_QUEUE_CHANNEL
 from eolab_app.processing.models import (
     MAX_STAGED_INPUT_BYTES,
     Artifact,
+    QueueActivity,
     PreparedJobPlan,
     JobSubmission,
     ProcessingError,
@@ -960,6 +961,25 @@ class PostgresJobStore:
                 (owner, operation, definition_sha256, build),
             )
             return cursor.fetchall()
+
+    def read_queue_activity(self) -> QueueActivity:
+        """Count waiting jobs and occupied worker slots across the shared queue.
+
+        Returns:
+            Both totals from one snapshot, counting a shared job once.
+
+        Raises:
+            ProcessingError: If the job database cannot supply the snapshot.
+        """
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT count(*) FILTER (WHERE status IN ('running', 'cancelling')) AS running,
+                       count(*) FILTER (WHERE status = 'queued') AS queued
+                FROM processing.jobs WHERE status IN ('queued', 'running', 'cancelling')
+                """
+            )
+            return QueueActivity(**cursor.fetchone())
 
     def list_owned(
         self, owner: str, operations: tuple[str, ...] | None = None

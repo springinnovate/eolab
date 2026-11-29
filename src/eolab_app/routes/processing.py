@@ -23,6 +23,7 @@ from starlette.responses import FileResponse, StreamingResponse
 
 from eolab_app.processing.models import (
     ArtifactDownload,
+    QueueActivity,
     JobListResponse,
     JobStatusRequest,
     JobStatusResponse,
@@ -912,6 +913,22 @@ def create_processing_router(
                 else:
                     results[index]["job"] = outcome
         return {"items": results}
+
+    @router.get("/queue-activity")
+    async def read_queue_activity(response: Response) -> QueueActivity:
+        """Show how many jobs are running or waiting across all sessions.
+
+        Args:
+            response: HTTP response receiving the cache policy for this snapshot.
+
+        Returns:
+            Aggregate totals, including stopping attempts in the running count.
+
+        Raises:
+            HTTPException: If job storage is unavailable.
+        """
+        response.headers["Cache-Control"] = "no-store"
+        return await _await_service_result(service.read_queue_activity())
 
     @router.get("/jobs", response_model=JobListResponse[SupportedJobResponse])
     async def list_recent_jobs(request: Request, response: Response) -> dict[str, Any]:

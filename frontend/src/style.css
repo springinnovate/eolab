@@ -4233,8 +4233,21 @@ article.raster-histogram-summary {
 #app :is(.control-panel, .map-tool-openers) {
   transition: width 220ms ease, var(--panel-fade, opacity 0s);
 }
+.queue-activity {
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.data-tools-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline-end: 10px;
+}
+.data-tools-action .workspace-tool-action { flex: 1; }
 .map-tools-header {
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
   align-self: flex-end;
   max-width: 100%;
   padding: 4px 6px;

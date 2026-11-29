@@ -762,6 +762,34 @@ def test_owner_waiting_budget_ignores_nonqueued_persisted_history(
     )
 
 
+def test_queue_activity_counts_shared_work_until_its_worker_stops(
+    boundary: Any, store: PostgresJobStore
+) -> None:
+    """Show the map one global snapshot without disclosing subscribers.
+
+    Args:
+        boundary: HTTP client for a browser with no jobs of its own.
+        store: Disposable PostgreSQL queue used by the HTTP service.
+    """
+    client, *_ = boundary
+    endpoint = "/api/processing/queue-activity"
+    idle = client.get(endpoint)
+    assert idle.json() == {"running": 0, "queued": 0}
+    assert idle.headers["cache-control"] == "no-store"
+    shared = PreparedJobPlan({}, {}, operation="test.v1", work_key="same")
+    first = store.submit("a", "first", shared, "hash")
+    second = store.submit("b", "second", shared, "hash")
+    assert client.get(endpoint).json() == {"running": 0, "queued": 1}
+    claimed = store.claim_next_job()
+    store.submit("c", "third", PreparedJobPlan({}, {}, operation="test.v1"), "hash")
+    assert client.get(endpoint).json() == {"running": 1, "queued": 1}
+    store.cancel(first["id"], "a")
+    assert store.cancel(second["id"], "b")["status"] == "cancelling"
+    assert client.get(endpoint).json() == {"running": 1, "queued": 1}
+    assert store.finish(claimed["id"], claimed["attempt_id"], None)
+    assert client.get(endpoint).json() == {"running": 0, "queued": 1}
+
+
 @pytest.mark.parametrize("cancelling", [False, True])
 def test_zero_disk_active_attempt_still_occupies_execution_capacity(
     store: PostgresJobStore, cancelling: bool
