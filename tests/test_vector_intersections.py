@@ -336,6 +336,10 @@ def test_public_map_filter_requires_the_private_boundary(tmp_path: Path, monkeyp
         assert selected.status_code == 200, selected.text
         assert selected.json() == [0, 1]
         assert len(completed) == 3
+        drawings["target"] = {"polygons": [mapping(box(x, 0, x + 0.001, 0.001)) for x in (0, 2, 3)]}
+        preview = owner.post("/api/vector-filters/drawings", headers=HEADERS, json=drawings)
+        assert preview.status_code == 200, preview.text
+        assert preview.json() == [0, 1]
         assert other.post(url, json=request, headers=HEADERS).status_code == 404
         nested = {"operator": "intersects", "layerId": str(UUID(int=3)), "source": {
             "kind": "drawing", "polygonArea": None, "filter": {"rules": [condition]}}}

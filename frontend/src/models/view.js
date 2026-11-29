@@ -1,10 +1,11 @@
 /** Present data tools, their editable setup and one run's results in Analysis. */
+import { savedVectorLayerName } from "./vector-input.js";
 import { ToolTabStrip } from "../tool-tab-strip.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { processingDownloadUrl } from "../processing/api.js";
 import { describeCompletionEstimate, describeModelProgress } from "../processing/presentation.js";
 import { renderModelResult, updateModelFileActions, describeAreaStatistic } from "./result-view.js";
-import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, selectedDrawnPolygonLayer, isModelSpatialInput } from "./inputs.js";
+import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
 import { getModelSetupIntegration } from "./model-setup.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
@@ -20,9 +21,10 @@ function formatModelRunCreatedTime(job) {
 
 /** Describe the explicit area shown in setup and saved run details.
  * @param {Object|null} area Model area descriptor.
+ * @param {Object<string,string>} [names] Original names of retained vector inputs.
  * @return {string} Source, bounds rounded to four decimal places, or predicate description.
  */
-export function describeModelArea(area) {
+export function describeModelArea(area, names) {
     if (!area) return "No analysis area selected.";
     if (area.kind === "wholeRaster") return "Whole raster";
     if (area.kind === "samplingBox") return `Sampling box · ${area.samplingBox.sideLengthKm} × ${area.samplingBox.sideLengthKm} km · center ${area.samplingBox.center.latitude.toFixed(4)}°, ${area.samplingBox.center.longitude.toFixed(4)}°`;
@@ -31,10 +33,11 @@ export function describeModelArea(area) {
             [key, Number.isFinite(value) ? value.toFixed(4) : "—"]));
         return `Box · W ${b.west}°, S ${b.south}°, E ${b.east}°, N ${b.north}°`;
     }
-    if (area.kind === "catalogSelection") return `${area.selection.layerName} · ${describeModelFilter(area.selection.filter)}`;
+    if (area.kind === "catalogSelection") return `${savedVectorLayerName(area.selection, names)} · ${describeModelFilter(area.selection.filter, names)}`;
     if (area.kind === "polygonGroup") {
         const count = area.members.length;
-        return `${area.name} · ${count} polygon ${count === 1 ? "layer" : "layers"} · Combined area`;
+        const layers = names ? area.members.map(({selection, label}) => savedVectorLayerName(selection, names, label)).join(", ") : "";
+        return `${area.name} · ${count} polygon ${count === 1 ? "layer" : "layers"} · Combined area${layers ? ` · ${layers}` : ""}`;
     }
     return "Saved polygon selection";
 }
@@ -398,8 +401,6 @@ export class ModelsView {
         const draft = state.draft;
         const references = input.type === "habitat_references";
         const usesRasterOrVector = input.type === "mask_source" || references;
-        const drawn = value.areaMode === "drawnPolygons";
-        const drawnLayer = drawn ? selectedDrawnPolygonLayer(draft, value) : null;
         const runLabel = "Run tool";
         const areaChoices = [{value: "", label: references ? "Choose reference sites…" : input.type === "mask_source" ? "Choose a starting area…" : "Choose an area…"}];
         if (!usesRasterOrVector) areaChoices.push({value: "viewport", label: "Visible map area"}, {value: "samplingArea", label: "Sampling box"});
@@ -413,13 +414,10 @@ export class ModelsView {
             areaChoices.push({value: "captured", label: value.areaOrigin === "run" ? originalLabel : "Selected features"});
         }
         areaChoices.push(...value.vectors.map(source => ({value: `vector:${source.key}`, label: `${source.label} · Polygons`,
-            group: source.sourceOrigin === "upload" ? "Your uploads" : source.sourceOrigin === "runArtifact" ? "Completed runs" : "Catalog layers"})));
+            group: source.originLabels?.group})));
         if (input.type === "clip_area") {
             areaChoices.push(...value.polygonGroups.map(group => ({value: `polygonGroup:${group.id}`,
                 label: group.name, group: "Polygon groups"})));
-        }
-        if (modelSupportsArea(input.type, {kind: "polygonArea"})) {
-            areaChoices.push(...draft.drawnPolygonLayers.map(layer => ({value: `drawn:${layer.key}`, label: layer.label, group: "Drawn polygons"})));
         }
         if (usesRasterOrVector) {
             const rasters = draft.sources.filter(source => references || source.kind !== "runArtifact");
@@ -429,39 +427,21 @@ export class ModelsView {
                 group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Catalog layers", disabled: source.available === false})));
         }
         let selected = value.areaMode;
-        if (drawn) selected = drawnLayer ? `drawn:${drawnLayer.key}` : "";
-        else if (value.areaMode === "polygonGroup") selected = `polygonGroup:${value.polygonGroupId}`;
+        if (value.areaMode === "polygonGroup") selected = `polygonGroup:${value.polygonGroupId}`;
         else if (value.areaMode === "vector") selected = value.vectorKey ? `vector:${value.vectorKey}` : "";
         else if (value.areaMode === "raster") selected = value.maskRaster ? `raster:${modelSourceKey(value.maskRaster)}` : "";
         this.options(controls.source, areaChoices, selected);
         const rasterActive = usesRasterOrVector && value.areaMode === "raster";
         controls.maskGroup.hidden = !rasterActive;
         const selectedVector = value.areaMode === "vector" ? value.vectors.find(source => source.key === value.vectorKey) : null;
-        controls.sourceOrigin.textContent = selectedVector ? selectedVector.sourceOrigin === "upload" ? "Uploaded by you · Polygons"
-            : selectedVector.sourceOrigin === "runArtifact" ? "Completed run · Polygons" : "Catalog · Polygons"
+        controls.sourceOrigin.textContent = selectedVector ? [selectedVector.originLabels?.label, "Polygons"].filter(Boolean).join(" · ")
             : rasterActive && value.maskRaster ? value.maskRaster.kind === "uploadedRaster" ? "Uploaded by you · Raster mask"
                 : value.maskRaster.kind === "runArtifact" ? "Completed run · Raster" : "Catalog · Raster"
-            : drawn && drawnLayer ? "Drawn polygons" : "";
+            : "";
         controls.sourceOrigin.hidden = !controls.sourceOrigin.textContent;
         controls.source.setAttribute("aria-describedby", [controls.choiceHint?.id ?? "", controls.sourceOrigin.hidden ? "" : controls.sourceOrigin.id,
             rasterActive ? `${controls.rasterReason.id} ${controls.maskHint.id}` : ""].filter(Boolean).join(" "));
         controls.rasterReason.textContent = value.maskRaster?.available === false ? "This raster is no longer available. Choose another input." : "";
-        controls.editFilter.hidden = drawn;
-        if (drawn) {
-            controls.vectorGroup.hidden = !drawnLayer;
-            controls.selectionCard.hidden = !drawnLayer;
-            controls.filterHost.hidden = true;
-            controls.mapHelp.hidden = true;
-            controls.mapFilterStatus.textContent = "";
-            controls.areaDescription.hidden = Boolean(drawnLayer);
-            controls.areaDescription.textContent = "Choose a drawn polygon layer from Map contents.";
-            if (!drawnLayer) return false;
-            const matched = drawnLayer.polygons.length;
-            controls.selectedCount.textContent = `${matched} of ${drawnLayer.total} polygons selected`;
-            controls.filterDescription.textContent = "Uses the layer's filter in Map contents.";
-            controls.vectorStatus.textContent = matched ? "" : "No polygons match. Add a polygon or change the layer's filter.";
-            return matched > 0;
-        }
         const rasterReady = Boolean(value.maskRaster) && value.maskRaster.available !== false;
         controls.vectorGroup.hidden = value.areaMode !== "vector";
         controls.mapHelp.hidden = !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
@@ -713,16 +693,16 @@ export class ModelsView {
                     continue;
                 }
                 const handler = getModelInputHandler(input.type);
-                const description = handler ? handler.describe(value, input, {describeFilter: describeModelFilter}) :
+                const description = handler ? handler.describe(value, input, {describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames}) :
                     input.type === "optional_raster" ? value ? describeModelRaster(value, state.runs) : "None" :
                     input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · valid finite non-zero cells` :
-                        describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value) :
+                        describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value, invocation.vectorInputNames) :
                     input.type === "mask_source" && value.kind === "catalogRaster" ?
                     `${value.source.collectionId} / ${value.source.itemId} · valid cells greater than zero` :
                     ["raster", "catalog_raster"].includes(input.type) ? describeModelRaster(value, state.runs) :
                         input.type === "temporal_interval" ? describeTemporalInterval(value) :
                             input.type === "temporal_reduction" ? describeTemporalReduction(value) :
-                                input.type === "area_statistic" ? describeAreaStatistic(value) : describeModelArea(value);
+                                input.type === "area_statistic" ? describeAreaStatistic(value) : describeModelArea(value, invocation.vectorInputNames);
                 list.append(this.element("dt", input.label), this.element("dd", description));
             }
             for (const [name, parameter] of Object.entries(invocation.model.definition.parameters)) {

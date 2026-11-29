@@ -63,6 +63,27 @@ test("a hidden duplicate follows its own filter and keeps its identity across re
     await assert.rejects(views.bind("parcels", original.filter), /refer back/);
 });
 
+test("a collaborative drawing matches every contributor in bounded preview requests", async t => {
+    const polygons = Array.from({length: 501}, (_, index) => ({id: String(index), name: `Site ${index}`, note: "",
+        vertices: [[0,0],[1,0],[0,1]]}));
+    const layer = {key: "survey", polygons, filter: all};
+    const batches = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        assert.equal(url, "/api/vector-filters/drawings");
+        const {target, properties} = JSON.parse(options.body);
+        assert.equal(properties.length, target.polygons.length);
+        assert.ok(properties.length <= 500);
+        batches.push(properties.length);
+        return Response.json([properties.length - 1]);
+    });
+    const views = new SpatialFilterViews({drawingGeometry: annotationSummaryPolygons});
+    assert.deepEqual(await views.matchingDrawingIds(layer, all, () => true), ["499", "500"]);
+    assert.deepEqual(batches, [500, 1]);
+    batches.length = 0;
+    assert.deepEqual(await views.matchingDrawingIds(layer, all, () => !batches.length), ["499"]);
+    assert.deepEqual(batches, [500]);
+});
+
 test("redrawing an applied drawing filter reuses the comparison until a layer changes", async t => {
     const source = {id: copyId, key: "boundary", selection: {uploadId: copyId}, filter: all};
     const drawing = {id: firstId, key: "drawing", drawingSource: {id: firstId, revision: 1}};
@@ -84,7 +105,7 @@ test("redrawing an applied drawing filter reuses the comparison until a layer ch
 
 test("an active device-only boundary renews even when the map has not changed", async t => {
     t.mock.timers.enable({apis: ["Date", "setTimeout"], now: new Date("2026-01-01")});
-    const layer = {id: copyId, key: "local", polygons: [{id: "local-polygon"}], filter: all};
+    const layer = {id: copyId, key: "local", label: "Creek boundary", polygons: [{id: "local-polygon"}], filter: all};
     const requested = {...all, rules: [condition(copyId)]};
     const work = [];
     let uploads = 0;
@@ -93,10 +114,23 @@ test("an active device-only boundary renews even when the map has not changed", 
         upload: async () => ({polygonArea: {id: String(++uploads)}}), discard: async () => {},
         refresh: () => views.follow(targets)});
     views.follow(targets);
-    assert.equal((await work[0]).rules[0].source.polygonArea.id, "1");
+    targets[0].filter = await work[0];
+    const original = targets[0].filter.rules[0].source.polygonArea;
+    assert.equal(original.id, "1");
+    const captured = views.readStagedBoundary(original);
+    assert.deepEqual(captured, {name: "Creek boundary", polygons: [{id: "local-polygon"}]});
+    assert.equal(views.readStagedBoundary({...original, sha256: "different"}), null);
+    layer.polygons[0].id = "edited";
     t.mock.timers.tick(23 * 60 * 60 * 1000);
     assert.equal(work.length, 2);
-    assert.equal((await work[1]).rules[0].source.polygonArea.id, "2");
+    const renewed = await work[1];
+    assert.equal(renewed.rules[0].source.polygonArea.id, "2");
+    views.follow(targets);
+    assert.deepEqual(views.readStagedBoundary(original), captured, "the map still displays the preceding comparison");
+    targets[0].filter = renewed;
+    views.follow(targets);
+    assert.equal(views.readStagedBoundary(original), null, "retire a snapshot after its last applied filter changes");
+    assert.deepEqual(captured, {name: "Creek boundary", polygons: [{id: "local-polygon"}]});
     targets.length = 0;
     t.mock.timers.tick(23 * 60 * 60 * 1000);
     assert.equal(uploads, 2);

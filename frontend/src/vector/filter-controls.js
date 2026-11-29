@@ -119,7 +119,7 @@ export class VectorFilterControls {
      * Edit the chosen vector's current filter, discarding unapplied edits from a closed editor.
      * @param {string} key Layer or composed analysis-target identity.
      * @param {Object|null} [action=null] Explicit analysis action supplied by composition.
-     * @param {Function} action.apply Apply a complete predicate and return success or null.
+     * @param {(filter:Object,isCurrent:()=>boolean)=>Promise<Object|null>} action.apply Apply the predicate while this attempt is current.
      * @param {Function} action.complete Present the successfully selected area.
      * @param {Function} action.cancel Cancel the explicitly applied selection.
      * @param {Object|null} action.filter Current analysis predicate, if selected.
@@ -353,7 +353,8 @@ export class VectorFilterControls {
         this.applyButton.disabled = true;
         this.cancelButton.hidden = !action;
         try {
-            const result = await (action ? action.apply(candidate) : target.apply(candidate, applyContext));
+            const isCurrent = () => !this.destroyed && key === this.key && generation === this.generation && attempt === this.attempt;
+            const result = await (action ? action.apply(candidate, isCurrent) : target.apply(candidate, applyContext));
             if (result === null || attempt !== this.attempt || this.destroyed) return;
             if (action) {
                 if (key === this.key && generation === this.generation) this.close();

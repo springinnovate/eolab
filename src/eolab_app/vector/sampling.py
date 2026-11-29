@@ -22,6 +22,8 @@ from eolab_app.catalog_selection import (
     FeatureMatches,
     ResolvedCatalogSelection,
     ArtifactVectorSelection,
+    CapturedVectorSelection,
+    ModelVectorSelection,
     SelectionUnavailableError,
     UploadedSelection,
     UploadedVectorFilterRequest,
@@ -378,7 +380,7 @@ class VectorSamplingService:
         async with AsyncExitStack() as stack:
             original = await stack.enter_async_context(self._open_original(selection, source_owner))
 
-            async def read_layer(source: VectorSelection | DrawingSelection) -> IntersectionLayer:
+            async def read_layer(source: ModelVectorSelection | DrawingSelection) -> IntersectionLayer:
                 """Keep the chosen polygon source available until the consumer finishes."""
                 return await stack.enter_async_context(self.open_polygon_view(source, source_owner))
 
@@ -387,7 +389,7 @@ class VectorSamplingService:
 
     @asynccontextmanager
     async def open_polygon_view(
-        self, selection: VectorSelection | DrawingSelection, owners: str | VectorSourceOwners | None,
+        self, selection: ModelVectorSelection | DrawingSelection, owners: str | VectorSourceOwners | None,
     ) -> AsyncIterator[ResolvedCatalogSelection | tuple[SummaryPolygon, ...]]:
         """Keep a polygon view and every source of its selected features authorized during a read.
 
@@ -399,8 +401,10 @@ class VectorSamplingService:
             The authorized original file, or WGS84 drawings in their original order.
 
         Raises:
-            SelectionUnavailableError: If the browser has no access to the drawing.
+            SelectionUnavailableError: If this source requires an owning job or the browser lacks drawing access.
         """
+        if isinstance(selection, CapturedVectorSelection):
+            raise SelectionUnavailableError("This retained vector is available only to its model runs.")
         if not isinstance(selection, DrawingSelection):
             async with self.open_selection(selection, owners) as original:
                 yield original

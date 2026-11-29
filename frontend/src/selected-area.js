@@ -1,6 +1,25 @@
 /** Geographic areas and vector selection descriptors shared by maps and analysis. */
 import { normalizeSamplingBox, samplingBoxBounds } from "./sampling-box.js";
 import { validateCalculatedFields } from "./calculated-fields.js";
+
+/** Readable labels for attribute comparisons in vector selections. @type {Readonly<Record<string,string>>} */
+export const VECTOR_FILTER_OPERATOR_LABELS = Object.freeze({
+    eq: "equals", ne: "does not equal", gt: ">", ge: "≥", lt: "<", le: "≤",
+    contains: "contains", missing: "is missing", present: "is not missing",
+});
+
+/** Describe attribute and intersection rules in the order used by a vector selection.
+ * @param {Object} filter Validated vector predicate with all/any matching.
+ * @param {(id:string,source?:Object)=>string|undefined} layerName Name of the selected view or saved source.
+ * @return {string} Conditions joined by AND or OR.
+ */
+export function describeVectorFilterRules(filter, layerName) {
+    const rules = filter.rules.map(rule => rule.operator === "intersects"
+        ? `Intersects ${layerName(rule.layerId, rule.source) ?? "polygon layer"}`
+        : `${rule.field} ${VECTOR_FILTER_OPERATOR_LABELS[rule.operator]}${rule.value == null ? "" : ` ${JSON.stringify(rule.value)}`}`);
+    return rules.join(filter.match === "any" ? " OR " : " AND ");
+}
+
 /**
  * Build the stable validation error used for malformed selected bounds.
  *

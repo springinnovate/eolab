@@ -26,7 +26,7 @@ from eolab_app.catalog_selection import (
     SelectionUnavailableError,
     DrawingSelection,
     VectorFilter,
-    VectorSelection,
+    ModelVectorSelection,
 )
 from eolab_app.polygon_areas import SummaryPolygon
 
@@ -168,7 +168,7 @@ def _indexed_candidates(
 
 async def bind_intersections(
     target: ResolvedCatalogSelection,
-    read_layer: Callable[[VectorSelection | DrawingSelection], Awaitable[IntersectionLayer]],
+    read_layer: Callable[[ModelVectorSelection | DrawingSelection], Awaitable[IntersectionLayer]],
     *, limits: VectorReadLimits | None = VectorReadLimits(),
     compare: Callable[[IntersectionLayer, dict[str, IntersectionLayer], VectorFilter], Awaitable[FeatureMatches]] | None = None,
 ) -> ResolvedCatalogSelection:

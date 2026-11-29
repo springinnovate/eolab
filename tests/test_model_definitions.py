@@ -521,12 +521,15 @@ def test_saved_model_input_endpoint_preserves_ownership_and_expiry() -> None:
     class SessionJobStore:
         """Supply a saved run only to the test's authorized browser session."""
 
-        def get(self, identifier: str, requesting_owner: str) -> dict[str, Any]:
+        def get(
+            self, identifier: str, requesting_owner: str, *, include_input_names: bool = False
+        ) -> dict[str, Any]:
             """Read the test run after matching its job ID and session.
 
             Args:
                 identifier: Requested public job ID.
                 requesting_owner: Hash of the requesting session cookie.
+                include_input_names: Include names for this fixture's retained vector inputs.
 
             Returns:
                 The test's saved job record.
@@ -536,7 +539,7 @@ def test_saved_model_input_endpoint_preserves_ownership_and_expiry() -> None:
             """
             if identifier != "1" * 32 or requesting_owner != owner:
                 raise ProcessingError("job_not_found", "Job unavailable", 404)
-            return row
+            return {**row, "vector_input_names": {}} if include_input_names else row
 
     app = FastAPI()
     app.include_router(
