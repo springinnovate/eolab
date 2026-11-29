@@ -104,8 +104,6 @@ def _stage_work(
     predictors, responses = work["predictors"], work["responses"]
     if phase in ("opening_habitat_inputs", "assembling_habitat_bands"):
         return occupied * (predictors + responses)
-    if phase == "preparing_rasters":
-        return cells * (predictors + responses + work["masks"])
     if phase in (
         "Selecting sample pixels",
         "Reading sample values",
@@ -128,6 +126,7 @@ def _remaining_seconds(
     occupied: int,
     observed: dict[str, dict[str, Any]],
     now: datetime,
+    grid_blocks: int | None,
 ) -> tuple[float, float, bool]:
     """Project one historical timeline onto the current inputs and observed work.
 
@@ -138,6 +137,7 @@ def _remaining_seconds(
         occupied: Approximate count of cells covered by available inputs.
         observed: Current attempt's ordered stages keyed by phase.
         now: Status snapshot time for elapsed work in the active stage.
+        grid_blocks: Alignment blocks per raster mask on the planned grid, when known.
 
     Returns:
         Earliest and latest projected seconds through verified publication, and
@@ -168,13 +168,17 @@ def _remaining_seconds(
             stage and stage["endedAt"] is not None
         ):
             continue
-        scale = _stage_work(phase, work, cells, occupied, fits) / _stage_work(
-            phase,
-            old,
-            sample["cells"],
-            old_occupied,
-            old_fits,
-        )
+        if phase == "preparing_rasters":
+            if not work["masks"] or not old["masks"]:
+                continue
+            if grid_blocks is not None and historical["total"]:
+                scale = grid_blocks * work["masks"] / historical["total"]
+            else:
+                scale = (cells / sample["cells"]) * (work["masks"] / old["masks"])
+        else:
+            scale = _stage_work(phase, work, cells, occupied, fits) / _stage_work(
+                phase, old, sample["cells"], old_occupied, old_fits
+            )
         seconds = historical["seconds"] * scale
         if stage:
             start = datetime.fromisoformat(stage["startedAt"])
@@ -344,7 +348,13 @@ def estimate_habitat_completion(
             continue
         proximity = distance + 0.5 * (current_repeat != repeat) + 0.25 * (not same_area)
         lower, upper, overdue = _remaining_seconds(
-            sample, work, target_cells, target_occupied, observed, now
+            sample,
+            work,
+            target_cells,
+            target_occupied,
+            observed,
+            now,
+            grid.get("nativeBlocks") if grid else None,
         )
         comparable.append((proximity, lower, upper, overdue))
     if len(comparable) < 3:
