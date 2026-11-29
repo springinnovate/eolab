@@ -160,7 +160,15 @@ class JobManager:
             raise JobError("not_found", "Job not found")
         return record
 
-    async def submit(self, owner: str, key: str, request: SubmitJob) -> JobSnapshot:
+    async def submit(
+        self,
+        owner: str,
+        key: str,
+        request: SubmitJob,
+        *,
+        scheduling_group: str | None = None,
+        urgency: int = 1,
+    ) -> JobSnapshot:
         """Queue an operation or return the job from an identical submission retry.
 
         Each submission reserves its key and capacity while its ticket is being
@@ -170,6 +178,8 @@ class JobManager:
             owner: Authenticated principal, never a submitted owner field.
             key: Validated idempotency key, scoped to this principal.
             request: Validated HTTP request.
+            scheduling_group: Server-derived browser group, or the authenticated caller's own turn.
+            urgency: Trusted start class, defaulting to normal for direct calls.
 
         Returns:
             A copy of the new or previously accepted job's current status.
@@ -243,7 +253,12 @@ class JobManager:
         self.pending_admissions[request_key] = (fingerprint, done)
         try:
             await self.scheduler.admit(
-                job_id, request.operation, snapshot.submittedAt, queue
+                job_id,
+                request.operation,
+                snapshot.submittedAt,
+                queue,
+                scheduling_group=scheduling_group or f"service:{owner}",
+                urgency=urgency,
             )
             if not self.accepting:
                 await self.scheduler.withdraw({job_id})

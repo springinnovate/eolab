@@ -316,6 +316,7 @@ def create_app(
     @app.post(PREFIX, response_model=JobSnapshot, status_code=202, responses=errors)
     async def submit(
         payload: SubmitJob,
+        request: Request,
         owner: Owner,
         response: Response,
         idempotency_key: Annotated[
@@ -332,6 +333,7 @@ def create_app(
 
         Args:
             payload: Immutable invocation and timeout/priority settings.
+            request: Carries optional scheduling metadata from the trusted feature adapter.
             owner: Authenticated caller.
             response: Response used to publish the status Location.
             idempotency_key: Caller-scoped retry identity.
@@ -340,9 +342,22 @@ def create_app(
             Current admitted job snapshot, possibly terminal on a retry.
 
         Raises:
-            JobError: For invalid operation, conflict or exhausted capacity.
+            JobError: For invalid admission data, conflict or exhausted capacity.
+            HTTPException: If a caller supplies untrusted scheduling metadata.
         """
-        snapshot = await manager.submit(owner, idempotency_key, payload)
+        urgency, group = 1, None
+        if (signed := request.headers.get("X-EOLab-Scheduling")) is not None:
+            from eolab_jobs.scheduling import verify_scheduling_context
+
+            try:
+                urgency, group = verify_scheduling_context(
+                    configuration.scheduler_token, idempotency_key, signed
+                )
+            except ValueError:
+                raise HTTPException(403, "Invalid scheduling credentials") from None
+        snapshot = await manager.submit(
+            owner, idempotency_key, payload, scheduling_group=group, urgency=urgency
+        )
         response.headers["Location"] = f"{PREFIX}/{snapshot.jobId}"
         return snapshot
 

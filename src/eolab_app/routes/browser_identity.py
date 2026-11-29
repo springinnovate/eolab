@@ -6,6 +6,10 @@ import secrets
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request, Response
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from eolab_jobs.scheduling import request_scheduling_group
 
 COOKIE = "__Host-eolab-annotations"
 
@@ -26,9 +30,12 @@ def establish_browser_identity(request: Request, response: Response) -> str:
         SHA-256 of the existing valid cookie or a newly generated random token.
         The raw token is sent only in the private cookie.
     """
-    token = request.cookies.get(COOKIE, "")
+    token = getattr(
+        request.state, "browser_identity_token", None
+    ) or request.cookies.get(COOKIE, "")
     if not re.fullmatch(r"[a-f0-9]{64}", token):
         token = secrets.token_hex(32)
+    request.state.browser_identity_token = token
     response.set_cookie(
         COOKIE,
         token,
@@ -39,6 +46,67 @@ def establish_browser_identity(request: Request, response: Response) -> str:
         path="/",
     )
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+class BrowserSchedulingMiddleware:
+    """Supply one browser scheduling group to either executor during API admission."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        """Wrap the application without changing its streaming or disconnect handling.
+
+        Args:
+            app: Next ASGI application.
+        """
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Issue a common identity on first use and clear its context after the request.
+
+        Args:
+            scope: ASGI connection scope.
+            receive: Original request stream.
+            send: Response stream receiving a cookie only if admission needed one.
+        """
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope)
+        identity_response = Response()
+        group: str | None = None
+
+        def browser_group() -> str:
+            """Return the scheduling group derived from this request's common cookie."""
+            nonlocal group
+            if group is None:
+                group = "browser:" + establish_browser_identity(
+                    request, identity_response
+                )
+            return group
+
+        async def send_identity(message: Message) -> None:
+            """Attach a newly issued cookie to the outgoing response headers.
+
+            Args:
+                message: ASGI response headers or unmodified body chunk.
+            """
+            if message["type"] == "http.response.start" and group is not None:
+                if request.cookies.get(COOKIE) != request.state.browser_identity_token:
+                    headers = MutableHeaders(scope=message)
+                    if not any(
+                        value.startswith(COOKIE + "=")
+                        for value in headers.getlist("set-cookie")
+                    ):
+                        headers.append(
+                            "set-cookie", identity_response.headers["set-cookie"]
+                        )
+                    headers["cache-control"] = "private, no-store"
+            await send(message)
+
+        context = request_scheduling_group.set(browser_group)
+        try:
+            await self.app(scope, receive, send_identity)
+        finally:
+            request_scheduling_group.reset(context)
 
 
 def get_browser_owner_hash(

@@ -424,9 +424,9 @@ class JobStore(Protocol):
         supported_operations: list[str] | None = None,
         attempt_id: str | None = None,
     ) -> dict[str, Any] | None:
-        """Claim the oldest compatible request for the next eligible session.
+        """Claim a compatible request on its shared class and scheduling-group turn.
 
-        New sessions go first, followed by the least recently served. Ties use the
+        Within a class new groups go first, followed by the least recently served. Ties use the
         time each session subscribed. Running and cancelling jobs across all
         operations count toward capacity. A job with a lost lease holds its slot
         until the supervisor stops native work and records the terminal state.
@@ -444,6 +444,7 @@ class JobStore(Protocol):
         Raises:
             ProcessingError: If storage cannot confirm the claim outcome.
         """
+
         ...
 
     def recover_unstarted_claim(self, attempt_id: str) -> dict[str, Any] | None:

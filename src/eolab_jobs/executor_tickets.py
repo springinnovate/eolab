@@ -82,7 +82,13 @@ class ExecutorTickets:
         )
 
     def admit(
-        self, job_id: UUID, operation: str, submitted_at: datetime, expires_at: datetime
+        self,
+        job_id: UUID,
+        operation: str,
+        submitted_at: datetime,
+        expires_at: datetime,
+        scheduling_group: str,
+        urgency: int,
     ) -> None:
         """Queue one opaque ticket with the original admission time and deadline.
 
@@ -91,6 +97,8 @@ class ExecutorTickets:
             operation: Installed operation admitted by the executor endpoint.
             submitted_at: Original timezone-aware arrival time.
             expires_at: Time after which this ticket cannot start.
+            scheduling_group: Trusted group receiving the turn, independent of ticket ownership.
+            urgency: Class selected by the admission adapter.
         """
         identifier = str(job_id)
         self.cursor.execute(
@@ -100,14 +108,16 @@ class ExecutorTickets:
         )
         if self.cursor.rowcount:
             self.cursor.execute(
-                "INSERT INTO processing.job_subscribers(id,job_id,owner,request_key,created_at) "
-                "VALUES (%s,%s,%s,%s,%s)",
+                "INSERT INTO processing.job_subscribers(id,job_id,owner,request_key,created_at,scheduling_group,urgency) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s)",
                 (
                     identifier,
                     identifier,
                     f"executor:{self.scope}",
                     identifier,
                     submitted_at,
+                    scheduling_group,
+                    urgency,
                 ),
             )
 

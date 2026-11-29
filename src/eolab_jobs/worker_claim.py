@@ -7,6 +7,8 @@ from uuid import uuid4
 import psycopg
 from psycopg.types.json import Jsonb
 
+from eolab_jobs.job_notifications import JOB_QUEUE_CHANNEL
+
 # Deployed PostgreSQL single-bigint advisory key, shared by claims and queue writes.
 JOB_QUEUE_LOCK_ID: Final = 7_610_329
 
@@ -16,37 +18,60 @@ FROM processing.jobs
 WHERE status IN ('running', 'cancelling')
 """
 
-_CLAIM_NEXT_JOB_SQL: Final = """
-WITH waiting AS (
-    SELECT DISTINCT ON (s.owner) j.id, s.owner, s.created_at AS submitted_at, s.id AS subscriber_id
+_NEXT_CANDIDATES_SQL: Final = """
+WITH policy AS (
+    SELECT next_opportunity, waiting.id IS NOT NULL AS waiting_for_peer,
+           handoff_until <= clock_timestamp() AS handoff_expired
+    FROM processing.scheduling_state state LEFT JOIN processing.jobs waiting
+      ON waiting.id=state.waiting_job AND waiting.status='queued'
+      AND (waiting.executor_scope IS NULL OR waiting.expires_at > clock_timestamp())
+    WHERE state.singleton
+), opportunities AS (
+    -- Take the first remaining opportunity for each class on the 4:2:1 cycle.
+    SELECT DISTINCT ON (urgency) urgency, position, distance
+    FROM (SELECT urgency, ordinality-1 AS position,
+                 mod(ordinality-1-next_opportunity+7,7) AS distance
+          FROM policy, unnest(ARRAY[0,1,0,2,0,1,0]) WITH ORDINALITY AS cycle(urgency,ordinality)) cycle
+    ORDER BY urgency,distance
+), subscribers AS (
+    SELECT j.id, j.executor_scope, s.owner, s.created_at AS submitted_at, s.id AS subscriber_id,
+           COALESCE(s.scheduling_group,'processing:' || s.owner) AS scheduling_group,
+           s.urgency, min(s.urgency) OVER (PARTITION BY j.id) AS job_urgency,
+           j.executor_scope IS NOT DISTINCT FROM %(executor_scope)s::text AS compatible
     FROM processing.jobs AS j
     JOIN processing.job_subscribers AS s ON s.job_id = j.id
     WHERE j.status = 'queued' AND s.status IS NULL
-      AND j.executor_scope IS NOT DISTINCT FROM %(executor_scope)s::text
-      AND (%(ticket_ranks)s::jsonb IS NULL OR
-           (%(ticket_ranks)s::jsonb ? j.id AND j.expires_at > clock_timestamp()))
-      AND (%(supported_operations)s::text[] IS NULL OR j.operation = ANY(%(supported_operations)s))
-    ORDER BY s.owner, (%(ticket_ranks)s::jsonb ->> j.id)::integer, s.created_at, s.id
-), next_job AS (
-    SELECT waiting.id, waiting.owner, clock_timestamp() AS started_at
-    FROM waiting
-    LEFT JOIN LATERAL (
-        SELECT turn.started_at
-        FROM processing.job_turns AS turn
-        WHERE turn.owner = waiting.owner
-        ORDER BY turn.started_at DESC
-        LIMIT 1
-    ) AS last_served ON true
-    ORDER BY last_served.started_at NULLS FIRST, waiting.submitted_at, waiting.subscriber_id
-    LIMIT 1
+      AND (j.executor_scope IS NULL OR (j.expires_at > clock_timestamp() AND NOT EXISTS (
+          SELECT FROM processing.jobs busy WHERE busy.executor_scope=j.executor_scope
+          AND busy.status IN ('running','cancelling'))))
+      AND (j.executor_scope IS DISTINCT FROM %(executor_scope)s::text OR (
+          (%(supported_operations)s::text[] IS NULL OR j.operation=ANY(%(supported_operations)s))
+          AND (%(ticket_ranks)s::jsonb IS NULL OR %(ticket_ranks)s::jsonb ? j.id)))
+), group_heads AS (
+    -- Preserve the supervisor's bounded priority and stable FIFO within its
+    -- own caller and class. Compare the resulting heads across both executors.
+    SELECT DISTINCT ON (executor_scope,scheduling_group,urgency) *
+    FROM subscribers WHERE urgency=job_urgency
+    ORDER BY executor_scope,scheduling_group,urgency,
+             (%(ticket_ranks)s::jsonb ->> id)::integer,submitted_at,subscriber_id
+), contenders AS (
+    SELECT DISTINCT ON (g.compatible) g.id,g.owner,g.compatible,g.submitted_at,g.subscriber_id,
+           o.position,o.distance,t.started_at
+    FROM group_heads g JOIN opportunities o USING (urgency)
+    LEFT JOIN processing.job_turns t USING (scheduling_group,urgency)
+    ORDER BY g.compatible,o.distance,t.started_at NULLS FIRST,g.submitted_at,g.subscriber_id
 )
+SELECT contenders.*,policy.waiting_for_peer,policy.handoff_expired FROM contenders,policy
+ORDER BY distance,started_at NULLS FIRST,submitted_at,subscriber_id
+"""
+
+_CLAIM_SELECTED_JOB_SQL: Final = """
 UPDATE processing.jobs AS job
 SET status = 'running', attempt_id = %(attempt_id)s,
-    lease_until = next_job.started_at + %(lease_seconds)s * interval '1 second',
-    started_at = next_job.started_at, updated_at = next_job.started_at
-FROM next_job
-WHERE job.id = next_job.id
-RETURNING job.*, next_job.owner
+    lease_until = statement_timestamp() + %(lease_seconds)s * interval '1 second',
+    started_at = statement_timestamp(), updated_at = statement_timestamp()
+WHERE job.id = %(id)s
+RETURNING job.*, %(owner)s::text AS owner
 """
 
 
@@ -72,11 +97,13 @@ def claim_next_job(
     executor_scope: str | None = None,
     ticket_ranks: dict[str, int] | None = None,
 ) -> dict[str, Any] | None:
-    """Claim a compatible job for the next session under the shared worker limit.
+    """Claim the next shared class and group turn that this worker can execute.
 
     An idle connection commits the claim on return. Inside an existing transaction
     the caller controls the final commit or rollback, including the recorded turn.
-    Start native work only after commit.
+    Start native work only after commit. If the preferred request belongs to a
+    peer, wake it and give it up to three seconds to claim. An unresponsive peer
+    cannot indefinitely strand available capacity.
 
     Args:
         cursor: Dictionary-row cursor on the queue database at read committed isolation.
@@ -89,7 +116,7 @@ def claim_next_job(
             the scheduler generates the token.
         executor_scope: Supervisor that owns these tickets. None selects durable Processing work.
         ticket_ranks: Eligible transient ticket IDs and their zero-based dispatch
-            positions. The lowest position starts first. None uses session FIFO.
+            positions within a group and class. None uses subscriber FIFO.
 
     Returns:
         The running job row with its selected owner and new attempt ID, or None
@@ -104,15 +131,47 @@ def claim_next_job(
         if not cursor.fetchone()["available"]:
             return None
         cursor.execute(
-            _CLAIM_NEXT_JOB_SQL,
+            _NEXT_CANDIDATES_SQL,
             {
-                "attempt_id": uuid4().hex if attempt_id is None else attempt_id,
-                "lease_seconds": lease_seconds,
                 "supported_operations": supported_operations,
                 "executor_scope": executor_scope,
                 "ticket_ranks": (
                     Jsonb(ticket_ranks) if ticket_ranks is not None else None
                 ),
+            },
+        )
+        candidates = cursor.fetchall()
+        if not candidates:
+            return None
+        selected = candidates[0]
+        if not selected["compatible"]:
+            if len(candidates) == 1:
+                return None
+            local = candidates[1]
+            # Repeated polls share the deadline while the original contender is
+            # queued. Withdrawn work cannot spend a later contender's handoff.
+            if not selected["waiting_for_peer"]:
+                cursor.execute(
+                    "UPDATE processing.scheduling_state SET waiting_job=%s, "
+                    "handoff_until=clock_timestamp()+interval '3 seconds'",
+                    (local["id"],),
+                )
+                cursor.execute("SELECT pg_notify(%s, '')", (JOB_QUEUE_CHANNEL,))
+                return None
+            if not selected["handoff_expired"]:
+                return None
+            selected = local
+        cursor.execute(
+            "UPDATE processing.scheduling_state SET next_opportunity=%s, waiting_job=NULL, handoff_until=NULL",
+            ((selected["position"] + 1) % 7,),
+        )
+        cursor.execute(
+            _CLAIM_SELECTED_JOB_SQL,
+            {
+                "id": selected["id"],
+                "owner": selected["owner"],
+                "attempt_id": uuid4().hex if attempt_id is None else attempt_id,
+                "lease_seconds": lease_seconds,
             },
         )
         return cursor.fetchone()

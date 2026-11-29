@@ -16,6 +16,7 @@ from eolab_app.processing.shared_calculations import (
     present_calculation_rows,
 )
 from eolab_app.processing.statistics_csv import statistics_csv
+from eolab_jobs.scheduling import Urgency
 from eolab_app.processing.models import (
     ArtifactDownload,
     JobInputDocument,
@@ -453,7 +454,11 @@ class ProcessingService:
                 "selection_unavailable", "Catalog vector access is unavailable.", 503
             )
         try:
-            prepared = build_habitat_input_preparation_submission(request)
+            prepared = replace(
+                build_habitat_input_preparation_submission(request),
+                urgency=Urgency.BACKGROUND,
+                scheduling_group="system:habitat",
+            )
         except ValueError as error:
             raise ProcessingError(
                 "invalid_habitat_year",
@@ -603,7 +608,9 @@ class ProcessingService:
             self.jobs.submit,
             HABITAT_PREPARATION_OWNER,
             request.requestId,
-            prepared,
+            replace(
+                prepared, urgency=Urgency.BACKGROUND, scheduling_group="system:habitat"
+            ),
             request_hash,
         )
         return serialize_habitat_input_preparation(row)
@@ -960,7 +967,9 @@ class ProcessingService:
                 },
             )
         prepared = replace(
-            prepared, presentation={"utcOffsetMinutes": request.utcOffsetMinutes}
+            prepared,
+            presentation={"utcOffsetMinutes": request.utcOffsetMinutes},
+            urgency=Urgency.BACKGROUND,
         )
         selections = operation.vector_selections(calculation)
         references = model_vector_input_references(invocation.inputs)
@@ -1734,7 +1743,7 @@ class ProcessingService:
             row = await self._submit_job(
                 owner,
                 request.requestId,
-                submission.prepared,
+                replace(submission.prepared, urgency=Urgency.INTERACTIVE),
                 request_hash,
                 get_model_operation("raster.aggregate.v1").vector_selections(request),
                 upload_owner,

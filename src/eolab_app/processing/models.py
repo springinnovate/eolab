@@ -7,6 +7,7 @@ from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field
 from eolab_app.processing.artifact_manifest import ArtifactManifest, ProducedFile
+from eolab_jobs.scheduling import Urgency
 
 OpaqueId = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 
@@ -84,6 +85,9 @@ class PreparedJobPlan:
         minimum_retention_seconds: Optional minimum lifetime for both published
             results and saved details after completion. Storage captures the larger
             of this duration and the deployment's result and metadata lifetimes.
+        urgency: Admission intent of this subscriber, independent of the work key.
+        scheduling_group: Explicit group for system work. Browser requests use
+            the request's common scheduling identity.
     """
 
     specification: dict[str, object]
@@ -97,6 +101,8 @@ class PreparedJobPlan:
     minimum_retention_seconds: int | None = None
     input_references: tuple[JobInputReference, ...] = ()
     input_documents: tuple[JobInputDocument, ...] = ()
+    urgency: Urgency = Urgency.NORMAL
+    scheduling_group: str | None = None
 
 
 @dataclass(frozen=True)

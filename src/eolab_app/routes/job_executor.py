@@ -13,6 +13,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from eolab_jobs.executor_tickets import ExecutorReplaced, ExecutorTickets
+from eolab_jobs.scheduling import Urgency
 from eolab_jobs.worker_claim import lock_job_queue
 
 
@@ -28,6 +29,8 @@ class Ticket(BaseModel):
     operation: str
     submitted_at: AwareDatetime
     expires_at: AwareDatetime
+    scheduling_group: Annotated[str, Field(min_length=1, max_length=160)]
+    urgency: Urgency
 
 
 class ClaimRequest(BaseModel):
@@ -195,7 +198,12 @@ def create_executor_router(
             raise HTTPException(422, "Operation is not configured for this executor")
         with transaction(instance) as tickets:
             tickets.admit(
-                job_id, ticket.operation, ticket.submitted_at, ticket.expires_at
+                job_id,
+                ticket.operation,
+                ticket.submitted_at,
+                ticket.expires_at,
+                ticket.scheduling_group,
+                int(ticket.urgency),
             )
 
     @router.post("/{instance}/claim")
