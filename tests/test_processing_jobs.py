@@ -101,6 +101,9 @@ def store(request: pytest.FixtureRequest) -> PostgresJobStore:
         connection.execute(
             "TRUNCATE processing.habitat_preparation_selections, processing.input_files, processing.job_inputs, processing.job_subscribers, processing.job_turns, processing.transfers, processing.jobs, processing.calculation_results, processing.inputs"
         )
+        connection.execute(
+            "UPDATE processing.scheduling_state SET next_opportunity=0, waiting_job=NULL, handoff_until=NULL"
+        )
     return result
 
 

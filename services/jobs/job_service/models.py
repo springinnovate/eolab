@@ -39,7 +39,8 @@ class SubmitJob(Contract):
         examples=[{"mode": "delay", "seconds": 5, "value": "hello"}]
     )
     priority: Priority = Field(
-        default=0, description="Higher starts first; ties use arrival order."
+        default=0,
+        description="Within this caller's scheduling group and class, higher Jobs priority starts first. Ties use arrival order.",
     )
     executionTimeoutSeconds: int | None = Field(
         default=None, strict=True, gt=0, le=86400

@@ -57,7 +57,14 @@ class SchedulerClient:
             self.active = True
 
     async def admit(
-        self, job_id: UUID, operation: str, submitted: datetime, queue_seconds: float
+        self,
+        job_id: UUID,
+        operation: str,
+        submitted: datetime,
+        queue_seconds: float,
+        *,
+        scheduling_group: str,
+        urgency: int,
     ) -> None:
         """Register a transient ticket before acknowledging public admission.
 
@@ -66,6 +73,8 @@ class SchedulerClient:
             operation: Installed operation requested for this ticket.
             submitted: Time the Jobs API admitted the request.
             queue_seconds: Maximum time between submission and native start.
+            scheduling_group: Browser or service group receiving the shared turn.
+            urgency: Trusted class used to select a start opportunity.
 
         Raises:
             httpx2.HTTPError: If admission cannot be confirmed.
@@ -75,6 +84,8 @@ class SchedulerClient:
             f"{self.instance}/tickets/{job_id}",
             json={
                 "operation": operation,
+                "scheduling_group": scheduling_group,
+                "urgency": urgency,
                 "submitted_at": submitted.isoformat(),
                 "expires_at": (
                     submitted + timedelta(seconds=queue_seconds)

@@ -177,7 +177,9 @@ def test_rolled_back_shared_claim_is_available_to_processing(
                 assert observer.execute(
                     "SELECT pg_try_advisory_xact_lock(7610329)"
                 ).fetchone() == (False,)
-        turns = connection.execute("SELECT owner FROM processing.job_turns").fetchall()
+        turns = connection.execute(
+            "SELECT scheduling_group FROM processing.job_turns"
+        ).fetchall()
         assert turns == []
     retried = store.claim_next_job()
     assert retried["id"] == claim["id"] and retried["attempt_id"] != claim["attempt_id"]

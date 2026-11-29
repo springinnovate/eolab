@@ -10,6 +10,11 @@ from uuid import UUID, uuid4
 
 import httpx2
 from pydantic import BaseModel, JsonValue
+from eolab_jobs.scheduling import (
+    Urgency,
+    request_scheduling_group,
+    sign_scheduling_context,
+)
 
 JOBS_URL = "http://jobs:8080/api/jobs"
 MAX_REQUEST_BYTES = 65536
@@ -101,15 +106,22 @@ class JobsClient:
         self,
         client: httpx2.AsyncClient,
         token: str,
+        *,
+        scheduler_token: str = "",
+        urgency: Urgency = Urgency.NORMAL,
     ) -> None:
         """Bind transport and credentials for the internal Compose Jobs service.
 
         Args:
             client: Dedicated HTTP pool, closed by its composition owner.
             token: Private caller credential, never an operation input.
+            scheduler_token: Server credential permitting trusted scheduling metadata on admission.
+            urgency: Start class selected by the feature that owns this client.
         """
         self.client = client
         self._token = token
+        self._scheduler_token = scheduler_token
+        self._urgency = urgency
 
     async def _request(
         self,
@@ -139,6 +151,14 @@ class JobsClient:
             headers["Content-Type"] = "application/json"
         if key is not None:
             headers["Idempotency-Key"] = key
+            if self._scheduler_token:
+                group = request_scheduling_group.get()
+                headers["X-EOLab-Scheduling"] = sign_scheduling_context(
+                    self._scheduler_token,
+                    key,
+                    self._urgency,
+                    group() if group else None,
+                )
         async with self.client.stream(
             method,
             JOBS_URL + suffix,

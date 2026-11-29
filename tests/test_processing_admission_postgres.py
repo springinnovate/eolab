@@ -470,8 +470,8 @@ def test_concurrent_maintenance_and_submission_preserve_record_limit(
     assert admit(store, "owner", plan)["status"] == "queued"
 
 
-@pytest.mark.parametrize("installed_version", [22, 23, 24])
-def test_queue_upgrade_retains_known_turns_until_job_cleanup(
+@pytest.mark.parametrize("installed_version", [22, 23, 24, 25])
+def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
     store: PostgresJobStore, installed_version: int
 ) -> None:
     """Upgrade an existing job from each released queue layout and retain its service history.
@@ -515,15 +515,15 @@ def test_queue_upgrade_retains_known_turns_until_job_cleanup(
             store.migrate()
             store.migrate()
             assert connection.execute(
-                "SELECT owner FROM processing.job_turns WHERE job_id='shared'"
-            ).fetchall() == [("served",)]
+                "SELECT scheduling_group,urgency FROM processing.job_turns"
+            ).fetchall() == [("processing:served", 1)]
             assert connection.execute(
                 "SELECT count(*) FROM processing.job_inputs WHERE job_id='shared'"
             ).fetchone() == (0,)
             connection.execute("DELETE FROM processing.jobs WHERE id='shared'")
             assert connection.execute(
-                "SELECT count(*) FROM processing.job_turns"
-            ).fetchone() == (0,)
+                "SELECT scheduling_group FROM processing.job_turns"
+            ).fetchall() == [("processing:served",)]
         finally:
             with connection.transaction():
                 connection.execute("DROP SCHEMA IF EXISTS processing CASCADE")
@@ -544,6 +544,8 @@ def test_queue_upgrade_retains_known_turns_until_job_cleanup(
         "DROP TRIGGER record_job_turns ON processing.jobs",
         "ALTER TABLE processing.job_inputs DROP CONSTRAINT job_inputs_input_id_fkey",
         "ALTER TABLE processing.jobs DROP COLUMN executor_scope",
+        "ALTER TABLE processing.scheduling_state DROP COLUMN handoff_until",
+        "DELETE FROM processing.scheduling_state",
         "ALTER TABLE processing.transfers DROP CONSTRAINT transfers_job_id_fkey",
         "DELETE FROM processing.schema_version; INSERT INTO processing.schema_version VALUES (1)",
     ],
@@ -565,7 +567,7 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
             store.migrate()
             assert connection.execute(
                 "SELECT version FROM processing.schema_version ORDER BY version"
-            ).fetchall() == [(22,), (23,), (24,), (25,)]
+            ).fetchall() == [(22,), (23,), (24,), (25,), (26,)]
             assert (
                 connection.execute(
                     "SELECT column_name FROM information_schema.columns "

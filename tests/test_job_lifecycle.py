@@ -363,6 +363,8 @@ def test_executor_refuses_an_operation_outside_its_shared_queue(
         f"{prefix}/{instance}/tickets/{job_id}",
         json={
             "operation": "uninstalled.v1",
+            "urgency": 1,
+            "scheduling_group": "service:alice",
             "submitted_at": submitted.isoformat(),
             "expires_at": (submitted + timedelta(minutes=1)).isoformat(),
         },

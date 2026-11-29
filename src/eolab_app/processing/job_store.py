@@ -42,6 +42,7 @@ from eolab_jobs.worker_claim import (
     lock_job_queue,
     renew_job_lease,
 )
+from eolab_jobs.scheduling import request_scheduling_group
 
 UNFINISHED = ("queued", "running", "cancelling")
 
@@ -166,6 +167,7 @@ class PostgresJobStore:
         historical Habitat layouts used the same version marker. Version 23 records
         the owners served by each job. Version 24 separates executor restart scopes.
         Version 25 keeps private vector inputs available for retained runs.
+        Version 26 stores scheduling groups, class history and the next shared opportunity.
         An up-to-date database is checked without changing its contents.
 
         Raises:
@@ -174,7 +176,7 @@ class PostgresJobStore:
         """
 
         resources = files("eolab_jobs")
-        latest_version = 25
+        latest_version = 26
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("SELECT to_regnamespace('processing') AS namespace")
             if cursor.fetchone()["namespace"] is None:
@@ -210,6 +212,14 @@ class PostgresJobStore:
                         "The installed Processing schema has an unsupported version history. "
                         f"This worker requires a supported layout from version 22 through {latest_version}."
                     )
+                if installed_version >= 26:
+                    cursor.execute(
+                        "SELECT FROM processing.scheduling_state WHERE singleton"
+                    )
+                    if cursor.fetchone() is None:
+                        raise UnsupportedProcessingSchemaError(
+                            "The installed Processing schema is unsupported. The scheduling cursor is missing."
+                        )
             for version in range(installed_version + 1, latest_version + 1):
                 cursor.execute(resources.joinpath(f"schema_{version}.sql").read_text())
 
@@ -750,6 +760,12 @@ class PostgresJobStore:
                             "status": "queued",
                             "can_join": True,
                         }
+                group = expected.scheduling_group
+                if (
+                    group is None
+                    and (browser_group := request_scheduling_group.get()) is not None
+                ):
+                    group = browser_group()
                 new_subscribers.append(
                     (
                         identifier,
@@ -757,6 +773,8 @@ class PostgresJobStore:
                         owner,
                         item.request_key,
                         item.request_hash,
+                        group,
+                        int(expected.urgency),
                         (
                             Jsonb(expected.presentation)
                             if expected.presentation is not None
@@ -780,8 +798,8 @@ class PostgresJobStore:
                     )
                 if new_subscribers:
                     cursor.executemany(
-                        "INSERT INTO processing.job_subscribers(id,job_id,owner,request_key,request_hash,presentation) "
-                        "VALUES (%s,%s,%s,%s,%s,%s)",
+                        "INSERT INTO processing.job_subscribers(id,job_id,owner,request_key,request_hash,scheduling_group,urgency,presentation) "
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                         new_subscribers,
                     )
                 if new_inputs:
@@ -1300,9 +1318,9 @@ class PostgresJobStore:
     ) -> dict[str, Any] | None:
         """Claim the next eligible session's job when a shared worker slot is available.
 
-        Sessions are served by their most recent start, with newcomers first. Each
-        session's oldest compatible subscription goes first, including requests to
-        join shared work. A shared start serves all sessions subscribed at that time.
+        The shared class cycle selects start opportunities across executors. Within
+        a class the least recently served scheduling group takes the next turn.
+        A shared start credits each active subscriber's group and class.
         Running and cancelling jobs retain their slots until native exit is confirmed.
         A lost heartbeat never releases capacity. Container replacement interrupts
         unfinished jobs only after the previous worker and its native children stop.
@@ -1760,6 +1778,12 @@ class PostgresJobStore:
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("DELETE FROM processing.transfers WHERE expires_at<=now()")
             self._delete_old_job_records(cursor)
+            cursor.execute(
+                "DELETE FROM processing.job_turns t WHERE started_at < now()-interval '1 day' "
+                "AND NOT EXISTS (SELECT FROM processing.job_subscribers s "
+                "JOIN processing.jobs j ON j.id=s.job_id WHERE j.status='queued' AND s.status IS NULL "
+                "AND s.urgency=t.urgency AND COALESCE(s.scheduling_group,'processing:' || s.owner)=t.scheduling_group)"
+            )
             cursor.execute(
                 "DELETE FROM processing.jobs WHERE executor_scope IS NOT NULL "
                 "AND status='queued' AND expires_at<=clock_timestamp()"

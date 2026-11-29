@@ -34,6 +34,7 @@ from eolab_app.routes.admin_auth import create_administrator_dependency
 from eolab_app.saved_maps.models import Slug
 from eolab_app.routes.annotation_sessions import create_annotation_sessions_router
 from eolab_app.routes.browser_identity import (
+    BrowserSchedulingMiddleware,
     establish_browser_identity,
     get_browser_owner_hash,
 )
@@ -175,6 +176,7 @@ from eolab_app.vector.field_statistics_jobs import LayerStatisticsJobs
 from eolab_app.vector.extent_jobs import ExtentJobs
 from eolab_app.vector.parcel_jobs import ParcelJobs
 from eolab_jobs.client import JobsClient
+from eolab_jobs.scheduling import Urgency
 from eolab_app.routes.vector_edits import create_vector_edit_router
 from eolab_app.routes.vector_sampling import create_vector_sampling_router
 from eolab_app.routes.spatial_filters import create_spatial_filter_router
@@ -284,7 +286,14 @@ def create_app(
     vector_source_resolver = MountedVectorResolver(
         app_global_configuration.scan_mount_path
     )
-    vector_jobs = JobsClient(jobs_client, app_global_configuration.jobs_token)
+    feature_jobs = partial(
+        JobsClient,
+        jobs_client,
+        app_global_configuration.jobs_token,
+        scheduler_token=app_global_configuration.jobs_scheduler_token,
+    )
+    vector_jobs = feature_jobs()
+    interactive_jobs = feature_jobs(urgency=Urgency.INTERACTIVE)
     upload_storage = UploadStorage(
         app_global_configuration.vector_upload_data_path,
         app_global_configuration.upload_max_bytes,
@@ -329,14 +338,14 @@ def create_app(
     vector_selection_reader = VectorSamplingService(
         vector_catalog,
         vector_source_resolver,
-        OutlineJobs(vector_jobs),
-        selection_executor=SelectionJobs(vector_jobs),
+        OutlineJobs(feature_jobs(urgency=Urgency.BACKGROUND)),
+        selection_executor=SelectionJobs(interactive_jobs),
         comparison_executor=partial(
             compare_selection_job,
-            vector_jobs,
+            interactive_jobs,
             max_timeout_seconds=app_global_configuration.jobs_max_timeout_seconds,
         ),
-        extent_executor=ExtentJobs(vector_jobs),
+        extent_executor=ExtentJobs(interactive_jobs),
         parcel_executor=ParcelJobs(vector_jobs),
         layer_statistics_executor=LayerStatisticsJobs(vector_jobs),
         uploads=vector_uploads,
@@ -732,6 +741,7 @@ def create_app(
         version=app_global_configuration.app_version,
         lifespan=lifespan,
     )
+    application.add_middleware(BrowserSchedulingMiddleware)
     annotation_sessions = AnnotationSessionStore(
         layer_capacity=app_global_configuration.shared_layer_capacity,
         creation_limit=app_global_configuration.shared_layer_creation_limit,
@@ -759,11 +769,13 @@ def create_app(
     )
     application.include_router(
         create_artifact_vector_router(
-            artifact_vectors, vector_publication, vector_styles,
+            artifact_vectors,
+            vector_publication,
+            vector_styles,
             lambda request, response: get_processing_session_owner_hash(
                 request, response, processing_session_ttl
             ),
-            extent_executor=ExtentJobs(vector_jobs),
+            extent_executor=ExtentJobs(interactive_jobs),
         )
     )
     application.include_router(
