@@ -13,7 +13,9 @@ from eolab_jobs.job_notifications import JOB_QUEUE_CHANNEL
 JOB_QUEUE_LOCK_ID: Final = 7_610_329
 
 _WORKER_SLOT_AVAILABLE_SQL: Final = """
-SELECT count(*) < %(worker_count)s AS available
+SELECT count(*) < %(worker_count)s AS available,
+       %(worker_count)s > 1 AND count(*) FILTER (WHERE NOT started_interactive)
+           >= %(worker_count)s - 1 AS interactive_only
 FROM processing.jobs
 WHERE status IN ('running', 'cancelling')
 """
@@ -51,11 +53,12 @@ WITH policy AS (
     -- Preserve the supervisor's bounded priority and stable FIFO within its
     -- own caller and class. Compare the resulting heads across both executors.
     SELECT DISTINCT ON (executor_scope,scheduling_group,urgency) *
-    FROM subscribers WHERE urgency=job_urgency
+    FROM subscribers WHERE urgency=job_urgency AND (NOT %(interactive_only)s OR urgency=0)
     ORDER BY executor_scope,scheduling_group,urgency,
              (%(ticket_ranks)s::jsonb ->> id)::integer,submitted_at,subscriber_id
 ), contenders AS (
     SELECT DISTINCT ON (g.compatible) g.id,g.owner,g.compatible,g.submitted_at,g.subscriber_id,
+           g.urgency=0 AS interactive,
            o.position,o.distance,t.started_at
     FROM group_heads g JOIN opportunities o USING (urgency)
     LEFT JOIN processing.job_turns t USING (scheduling_group,urgency)
@@ -68,6 +71,7 @@ ORDER BY distance,started_at NULLS FIRST,submitted_at,subscriber_id
 _CLAIM_SELECTED_JOB_SQL: Final = """
 UPDATE processing.jobs AS job
 SET status = 'running', attempt_id = %(attempt_id)s,
+    started_interactive = %(interactive)s,
     lease_until = statement_timestamp() + %(lease_seconds)s * interval '1 second',
     started_at = statement_timestamp(), updated_at = statement_timestamp()
 WHERE job.id = %(id)s
@@ -101,6 +105,9 @@ def claim_next_job(
 
     An idle connection commits the claim on return. Inside an existing transaction
     the caller controls the final commit or rollback, including the recorded turn.
+    At two or more slots, normal and background attempts may occupy all but one.
+    Each attempt keeps its start class until native exit, including cancellation.
+    A start using the reserved capacity preserves the next general class turn.
     Start native work only after commit. If the preferred request belongs to a
     peer, wake it and give it up to three seconds to claim. An unresponsive peer
     cannot indefinitely strand available capacity.
@@ -120,7 +127,8 @@ def claim_next_job(
 
     Returns:
         The running job row with its selected owner and new attempt ID, or None
-        when the pool is full or no compatible subscribed job is waiting.
+        when the pool is full, the eligible peer has the next turn, or this worker
+        has no subscribed job eligible for the available capacity.
 
     Raises:
         psycopg.Error: If PostgreSQL cannot lock, select or update the queue.
@@ -128,13 +136,15 @@ def claim_next_job(
     with cursor.connection.transaction():
         lock_job_queue(cursor)
         cursor.execute(_WORKER_SLOT_AVAILABLE_SQL, {"worker_count": worker_count})
-        if not cursor.fetchone()["available"]:
+        capacity = cursor.fetchone()
+        if not capacity["available"]:
             return None
         cursor.execute(
             _NEXT_CANDIDATES_SQL,
             {
                 "supported_operations": supported_operations,
                 "executor_scope": executor_scope,
+                "interactive_only": capacity["interactive_only"],
                 "ticket_ranks": (
                     Jsonb(ticket_ranks) if ticket_ranks is not None else None
                 ),
@@ -162,14 +172,16 @@ def claim_next_job(
                 return None
             selected = local
         cursor.execute(
-            "UPDATE processing.scheduling_state SET next_opportunity=%s, waiting_job=NULL, handoff_until=NULL",
-            ((selected["position"] + 1) % 7,),
+            "UPDATE processing.scheduling_state SET next_opportunity="
+            "CASE WHEN %s THEN next_opportunity ELSE %s END, waiting_job=NULL, handoff_until=NULL",
+            (capacity["interactive_only"], (selected["position"] + 1) % 7),
         )
         cursor.execute(
             _CLAIM_SELECTED_JOB_SQL,
             {
                 "id": selected["id"],
                 "owner": selected["owner"],
+                "interactive": selected["interactive"],
                 "attempt_id": uuid4().hex if attempt_id is None else attempt_id,
                 "lease_seconds": lease_seconds,
             },

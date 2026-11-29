@@ -40,6 +40,11 @@ required_keys(relation, columns, partial) AS (VALUES
 SELECT 'the subscribed_jobs view' AS problem
 WHERE (SELECT relkind FROM pg_class WHERE oid='processing.subscribed_jobs'::regclass)<>'v'
 UNION ALL
+SELECT 'the interactive start flag' FROM processing.schema_version WHERE version=27 AND NOT EXISTS (
+    SELECT FROM pg_attribute WHERE attrelid='processing.jobs'::regclass AND attname='started_interactive'
+      AND atttypid='boolean'::regtype AND attnotnull AND atthasdef AND NOT attisdropped
+)
+UNION ALL
 SELECT 'shared scheduling fields' FROM version_26 WHERE EXISTS (
     SELECT FROM (VALUES ('job_subscribers','urgency','smallint'), ('job_subscribers','scheduling_group','text'),
                         ('scheduling_state','next_opportunity','smallint'), ('scheduling_state','waiting_job','text'),

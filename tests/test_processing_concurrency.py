@@ -32,7 +32,13 @@ from eolab_app.vector_uploads import VectorUploadStore
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_jobs.job_notifications import PostgresJobWakeup
 from eolab_jobs.client import JobsClient
-from scheduled_jobs_support import ScheduledJobsApp, scheduled_jobs_app, scheduler_api
+from eolab_jobs.scheduling import Urgency
+from scheduled_jobs_support import (
+    SCHEDULER_TOKEN,
+    ScheduledJobsApp,
+    scheduled_jobs_app,
+    scheduler_api,
+)
 from job_service.configuration import Settings as JobsSettings
 from eolab_app.processing.models import (
     Artifact,
@@ -53,13 +59,18 @@ from raster_source_support import SOURCE
 from test_processing_jobs import (
     boundary,
     store,
+    AREA,
     HEADERS,
     _paused_clip,
     clip_inputs,
     submitted,
 )
 from test_processing_calculations import ENDPOINT, request_body
-
+from test_model_runs_postgres import (
+    model_boundary,
+    model_request,
+    submit as submit_model,
+)
 
 def claim_from_process(
     arguments: tuple[str, ProcessingLimits, bool],
@@ -100,16 +111,10 @@ def test_cross_process_claims_bound_worker_count_and_preserve_fairness(
         store: Disposable PostgreSQL queue.
     """
     store.limits = replace(store.limits, worker_count=2)
+    plan = PreparedJobPlan({}, {}, operation="test.v1", urgency=Urgency.INTERACTIVE)
     for index in range(6):
-        store.submit(
-            "stack",
-            str(index),
-            PreparedJobPlan({}, {}, operation="test.v1"),
-            str(index),
-        )
-    visitor = store.submit(
-        "visitor", "first", PreparedJobPlan({}, {}, operation="test.v1"), "visitor"
-    )
+        store.submit("stack", str(index), plan, str(index))
+    visitor = store.submit("visitor", "first", plan, "visitor")
     with ProcessPoolExecutor(max_workers=4, mp_context=get_context("spawn")) as workers:
         claims = list(
             workers.map(
@@ -463,6 +468,91 @@ def _hold_native_clip(
         while not resume.exists():
             time.sleep(0.02)
     clip_process_target(queue, operation, arguments)
+
+
+@pytest.mark.parametrize("store", [ProcessingLimits(worker_count=2)], indirect=True)
+def test_interactive_jobs_result_while_a_background_model_is_running(
+    store: PostgresJobStore,
+    model_boundary: Any,
+    scheduled_jobs_app: ScheduledJobsApp,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Run an interactive Jobs child alongside a retained model and finish a queued model.
+
+    Args:
+        store: Real PostgreSQL ledger configured before either executor starts.
+        model_boundary: Models HTTP API and Processing raster worker.
+        scheduled_jobs_app: Restricted Jobs supervisor with its production scheduler client.
+        monkeypatch: Hold a native clip at a deterministic checkpoint.
+        tmp_path: Private checkpoint and release files.
+    """
+    client, worker, _ = model_boundary
+    first = submit_model(client, model_request(client, "raster-clip"))
+    first_url = f"/api/processing/jobs/{first['jobId']}"
+    checkpoint, resume = tmp_path / "clipping", tmp_path / "resume"
+    monkeypatch.setattr(
+        "eolab_app.processing.raster_operations.clip_process_target",
+        partial(_hold_native_clip, checkpoint, resume),
+    )
+    token = "reservation-test-" + "a" * 40
+    service = scheduled_jobs_app(
+        JobsSettings(callers={"app": hashlib.sha256(token.encode()).hexdigest()})
+    )
+
+    async def exercise() -> None:
+        """Observe the inline result before releasing the native model worker."""
+        async with (
+            service.router.lifespan_context(service),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=service)) as http,
+            asyncio.timeout(60),
+        ):
+            running = asyncio.create_task(worker.run_once())
+            try:
+                while not checkpoint.exists():
+                    await asyncio.sleep(0.02)
+                second = submit_model(
+                    client,
+                    model_request(
+                        client,
+                        "raster-clip",
+                        inputs={
+                            "raster": SOURCE,
+                            "area": {
+                                "kind": "selectedArea",
+                                "selectedBounds": {**AREA, "east": 0.5},
+                            },
+                        },
+                    ),
+                )
+                second_url = f"/api/processing/jobs/{second['jobId']}"
+                assert (
+                    store.claim_next_job(supported_operations=["model.run.v1"]) is None
+                ), "The second background model took the reserved slot"
+                jobs = JobsClient(
+                    http,
+                    token,
+                    scheduler_token=SCHEDULER_TOKEN,
+                    urgency=Urgency.INTERACTIVE,
+                )
+                result = await jobs.run(
+                    {"operation": "diagnostic.v1", "inputs": {"value": "observed"}},
+                    timeout_seconds=20,
+                    delete_on_completion=False,
+                )
+                assert result.value == {"value": "observed"}
+                assert client.get(first_url).json()["status"] == "running"
+                assert client.get(second_url).json()["status"] == "queued"
+            finally:
+                resume.touch()
+                await running
+            assert await worker.run_once()
+            for url, pixels in ((first_url, 6400), (second_url, 3200)):
+                snapshot = client.get(url).json()
+                assert snapshot["status"] == "ready", snapshot
+                assert snapshot["result"]["validPixels"] == pixels
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize(
@@ -830,9 +920,9 @@ def test_prepared_job_keeps_its_attempt_without_disk_admission(
     """Preparation keeps its running attempt until the worker publishes the result.
 
     Args:
-        store: Disposable PostgreSQL queue with two worker slots.
+        store: Disposable PostgreSQL queue with two general slots.
     """
-    store.limits = replace(store.limits, worker_count=2)
+    store.limits = replace(store.limits, worker_count=3)
     for owner in ("first", "second"):
         store.submit(
             owner, "request", PreparedJobPlan({}, {}, operation="test.v1"), "hash"
@@ -908,7 +998,8 @@ def test_two_real_native_workers_execute_and_deduplicate(
         store: Disposable PostgreSQL queue.
     """
     client, template, _, _, _ = boundary
-    store.limits = replace(store.limits, worker_count=2)
+    # Batch submissions need two general slots. Individual summaries can use both slots.
+    store.limits = replace(store.limits, worker_count=3 if batch else 2)
     payload = request_body()
     inputs = [
         {**payload, "requestId": uuid4().hex},
@@ -984,7 +1075,7 @@ def test_stopping_one_native_child_does_not_stop_other_jobs(
     import eolab_app.processing.worker as worker_module
 
     client, template, _, artifacts, _ = boundary
-    store.limits = replace(store.limits, worker_count=2)
+    store.limits = replace(store.limits, worker_count=3)  # Two general slots for clips.
     monkeypatch.setattr(
         "eolab_app.processing.raster_operations.clip_process_target", _paused_clip
     )

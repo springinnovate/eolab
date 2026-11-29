@@ -1,4 +1,4 @@
-"""Exercise mixed Jobs and Processing start decisions on a single PostgreSQL slot."""
+"""Exercise shared Jobs and Processing start decisions against PostgreSQL."""
 
 import asyncio
 from dataclasses import replace
@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from eolab_app.processing.job_store import PostgresJobStore
-from eolab_app.processing.models import PreparedJobPlan
+from eolab_app.processing.models import PreparedJobPlan, ProcessingLimits
 from eolab_app.routes.browser_identity import (
     BrowserSchedulingMiddleware,
     COOKIE as BROWSER_COOKIE,
@@ -240,6 +240,100 @@ def test_active_subscriber_sets_shared_work_urgency(
     if cancel:
         store.cancel(joined["id"], "interactive-user")
     assert store.claim_next_job()["id"] == (normal if cancel else first)["job_id"]
+
+
+@pytest.mark.parametrize(
+    "store", [ProcessingLimits(worker_count=n) for n in (2, 3)], indirect=True
+)
+def test_reserved_slot_counts_running_and_cancelling_attempts_at_their_start_class(
+    store: PostgresJobStore, executor: TestClient
+) -> None:
+    """Keep a general slot occupied across subscription changes and native cancellation.
+
+    Args:
+        store: Shared queue with two or three worker slots.
+        executor: Authenticated Jobs lane offering a normal request.
+    """
+    background = PreparedJobPlan(
+        {}, {}, "long.v1", work_key="shared", urgency=Urgency.BACKGROUND
+    )
+    first = store.submit("first", "long", background, "long")
+    running = store.claim_next_job()
+    for index in range(store.limits.worker_count - 2):
+        row = store.submit(
+            "normal", str(index), PreparedJobPlan({}, {}, "normal.v1"), str(index)
+        )
+        assert store.claim_next_job()["id"] == row["job_id"]
+    ticket = admit_ticket(executor, Urgency.NORMAL)
+
+    def offer(sequence: int) -> dict[str, Any] | None:
+        """Offer the waiting Jobs ticket and return any committed grant.
+
+        Args:
+            sequence: Next request number for this executor session.
+
+        Returns:
+            The private grant, or None while all general slots are occupied.
+        """
+        response = executor.post(
+            "claim",
+            json={
+                "sequence": sequence,
+                "attempt": str(uuid4()),
+                "ticket_order": [ticket],
+            },
+        )
+        response.raise_for_status()
+        return response.json()
+
+    late = store.submit(
+        "late", "urgent", replace(background, urgency=Urgency.INTERACTIVE), "urgent"
+    )
+    assert late["job_id"] == running["id"] == first["job_id"]
+    assert (
+        offer(1) is None
+    ), "An interactive subscriber joining a running job freed general capacity"
+    store.cancel(late["id"], "late")
+    assert store.cancel(first["id"], "first")["status"] == "cancelling"
+    assert offer(2) is None, "A cancelling native job released its general slot early"
+    high = store.submit(
+        "viewer",
+        "visible",
+        PreparedJobPlan({}, {}, "visible.v1", urgency=Urgency.INTERACTIVE),
+        "visible",
+    )
+    with psycopg.connect(store.conninfo) as db:
+        next_turn_query = "SELECT next_opportunity FROM processing.scheduling_state"
+        owed_turn = db.execute(next_turn_query).fetchone()
+        assert store.claim_next_job()["id"] == high["job_id"]
+        assert db.execute(next_turn_query).fetchone() == owed_turn
+    assert offer(3) is None
+    assert store.finish(running["id"], running["attempt_id"], None)
+    assert offer(4)["job_id"] == ticket
+
+
+@pytest.mark.parametrize("store", [ProcessingLimits(worker_count=2)], indirect=True)
+def test_interactive_first_leaves_general_capacity_for_background(
+    store: PostgresJobStore, executor: TestClient
+) -> None:
+    """Let background Processing start alongside an already running interactive Jobs claim.
+
+    Args:
+        store: Two shared worker slots.
+        executor: Jobs lane that claims an interactive ticket first.
+    """
+    ticket = admit_ticket(executor, Urgency.INTERACTIVE)
+    grant = executor.post(
+        "claim", json={"sequence": 1, "attempt": str(uuid4()), "ticket_order": [ticket]}
+    )
+    assert grant.json()["job_id"] == ticket
+    plan = PreparedJobPlan({}, {}, "background.v1", urgency=Urgency.BACKGROUND)
+    waiting = [store.submit("owner", str(i), plan, str(i)) for i in range(2)]
+    first = store.claim_next_job()
+    assert first["id"] == waiting[0]["job_id"]
+    assert store.claim_next_job() is None
+    assert store.finish(first["id"], first["attempt_id"], None)
+    assert store.claim_next_job()["id"] == waiting[1]["job_id"]
 
 
 def test_browser_turns_and_background_progress_with_real_workers(
