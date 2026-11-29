@@ -20,6 +20,7 @@ from eolab_app.processing.models import (
     JobInputFile,
     JobSubmission,
     ProcessingError,
+    QueueActivity,
     PreparedJobPlan,
 )
 from eolab_app.raster.source_models import (
@@ -1799,6 +1800,17 @@ class ProcessingService:
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner)
         return serialize_processing_job(row)
+
+    async def read_queue_activity(self) -> QueueActivity:
+        """Return the shared queue totals for display on the map.
+
+        Returns:
+            Counts of occupied worker slots and waiting jobs across sessions.
+
+        Raises:
+            ProcessingError: If job storage cannot be read.
+        """
+        return await asyncio.to_thread(self.jobs.read_queue_activity)
 
     async def list_owned(self, owner: str) -> list[dict[str, Any]]:
         """Recover bounded recent jobs for the current browser session.

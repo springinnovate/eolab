@@ -132,6 +132,7 @@ import { createArtifactPreviewLayer } from "./model-output-preview/leaflet.js";
 import { labeledRasterSource } from "./raster-source.js";
 import { ModelsView } from "./models/view.js";
 import "./models/style.css";
+import { showQueueActivity } from "./processing/queue-activity.js";
 import { ProcessingApiClient } from "./processing/api.js";
 import { CalculationRequests } from "./processing/calculation-requests.js";
 import { CalculationSessionStorage } from "./processing/calculation-session.js";
@@ -1033,6 +1034,7 @@ async function initializeCatalog(
             : catalogVisualization.restoreRemovedLayer(snapshot, identity => catalogItemClient.get(identity), isCurrent),
     });
     const processingApi = new ProcessingApiClient();
+    showQueueActivity(document, processingApi);
     const processingJobs = new ProcessingJobs(processingApi);
     outputLayers = new ModelOutputLayers({
         api: processingApi,

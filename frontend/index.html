@@ -750,6 +750,7 @@
           <button id="map-tool-chooser" class="map-tool-chooser" type="button"
             popovertarget="workspace-tool-actions" aria-controls="workspace-tool-actions"
             title="Choose a map tool"><span id="map-tool-name">Choose a tool</span><span aria-hidden="true">▾</span></button>
+          <span class="queue-activity" data-queue-activity title="Jobs across all users"></span>
         </header>
         <div class="map-filter-summary-group" data-pixel-picker-obstacle role="group" aria-labelledby="map-filter-summary-heading">
           <strong id="map-filter-summary-heading" class="map-filter-summary-heading">Currently filtered vector layers</strong>
@@ -763,7 +764,10 @@
         </div>
         <div class="workspace-tool-actions-group">
           <strong class="workspace-tool-actions-label">Analysis</strong>
-          <button id="open-models" class="workspace-tool-action" type="button" aria-controls="models-panel">Data tools</button>
+          <div class="data-tools-action">
+            <button id="open-models" class="workspace-tool-action" type="button" aria-controls="models-panel" aria-describedby="data-tools-queue">Data tools</button>
+            <span id="data-tools-queue" class="queue-activity" data-queue-activity title="Jobs across all users"></span>
+          </div>
           <button id="open-model-runs" class="workspace-tool-action" type="button" aria-controls="models-panel">Data tool runs</button>
           <button id="open-raster-series" class="workspace-tool-action" type="button"
             aria-controls="raster-series">Raster statistics</button>
