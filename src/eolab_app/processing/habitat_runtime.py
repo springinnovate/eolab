@@ -185,12 +185,32 @@ def _remaining_seconds(
             # Files have different sizes. Keep the grid/response cost of hashing
             # the diagnostic stack even after the small primary file is verified.
             if phase != "publishing_outputs" and total and historical["total"]:
-                factor = work["predictors"] / old["predictors"] if phase == FIT else 1.0
-                if phase == PREDICT:
-                    factor = (work["predictors"] + fits) / (
+                work_ratio = total / historical["total"]
+                if phase == FIT:
+                    work_ratio *= work["predictors"] / old["predictors"]
+                elif phase == PREDICT:
+                    # The sampler counts polygon-intersecting tiles, even on manual
+                    # grids. Dense fits cost more than visiting empty bounding windows.
+                    sampled = observed.get("Selecting sample pixels", {}).get("total")
+                    old_sampled = previous.get("Selecting sample pixels", {}).get(
+                        "total"
+                    )
+                    occupied_ratio = (
+                        sampled / old_sampled
+                        if sampled and old_sampled
+                        else occupied / old_occupied
+                    )
+                    band_ratio = (work["predictors"] + fits) / (
                         old["predictors"] + old_fits
                     )
-                seconds = historical["seconds"] * total / historical["total"] * factor
+                    # In measured 9/27-window equal-area runs, extra empty windows
+                    # cost about one eighth of a dense window. Weight the historical
+                    # mix by its occupied fraction when projecting a different shape.
+                    occupied_weight = 7 * old_occupied / sample["cells"]
+                    work_ratio = (
+                        work_ratio + occupied_weight * occupied_ratio * band_ratio
+                    ) / (1 + occupied_weight)
+                seconds = historical["seconds"] * work_ratio
             if phase != "publishing_outputs" and total and done and measured > 0:
                 # Blend toward measured throughput as the stage supplies real work.
                 fraction = done / total

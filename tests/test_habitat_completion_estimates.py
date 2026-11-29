@@ -251,11 +251,50 @@ def test_screened_responses_and_observed_prediction_windows_change_the_forecast(
         "completed": 0,
         "total": 9,
     }
-    compact = estimate_habitat_completion(summary, [alignment, fit, prediction], now)
-    fragmented = estimate_habitat_completion(
-        summary, [alignment, fit, {**prediction, "total": 27}], now
+    # Compare actual 9- and 27-window shapes. The dense control adds occupied cells;
+    # the separated pieces add rectangular windows while retaining their occupied area.
+    grid = {"width": 760, "height": 760}
+    expanded = {"width": 2296, "height": 760}
+    for sample in summary["timingHistory"]:
+        sample["work"] = {**sample["work"], "tiles": 36}
+        sample["cells"] = grid["width"] * grid["height"]
+        sample["stages"]["Predicting raster windows"]["total"] = 9
+        sample["stages"]["Selecting sample pixels"] = {
+            "total": 36,
+            "seconds": 1,
+            "position": 0,
+        }
+    work = {**summary["timingWork"], "tiles": 36}
+    compact = estimate_habitat_completion(
+        {**summary, "timingWork": work, "grid": grid}, [fit, prediction], now
     )
-    assert fragmented["lowerSeconds"] > compact["upperSeconds"]
+    expanded_prediction = {**prediction, "total": 27}
+    estimates = []
+    for sampled_tiles in (42, 108):
+        sampled = {
+            **alignment,
+            "phase": "Selecting sample pixels",
+            "total": sampled_tiles,
+        }
+        estimates.append(
+            estimate_habitat_completion(
+                {
+                    **summary,
+                    "timingWork": {**work, "tiles": sampled_tiles},
+                    "grid": expanded,
+                },
+                [sampled, fit, expanded_prediction],
+                now,
+            )
+        )
+    sparse, dense = estimates
+    # Median measured prediction cost rose about 22% for separated pieces and
+    # threefold for dense coverage. The later eight-second publication is scaled
+    # to the expanded grid by the existing publication estimate.
+    assert sparse["lowerSeconds"] <= 28 * 1.22 + 8 * 3 <= sparse["upperSeconds"]
+    assert dense["lowerSeconds"] <= 28 * 3 + 8 * 3 <= dense["upperSeconds"]
+    assert compact["lowerSeconds"] <= 36 <= compact["upperSeconds"]
+    assert dense["lowerSeconds"] > sparse["upperSeconds"]
 
 
 def test_partial_training_records_never_supply_time_to_ready() -> None:
