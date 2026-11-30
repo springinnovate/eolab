@@ -427,6 +427,7 @@ def _fixture_native_target(
         ("empty", False),
         ("wrong_year", False),
         ("no_references", False),
+        ("compact_references", False),
         ("selected", False),
         ("categorical_only", False),
         ("continuous_only", False),
@@ -445,6 +446,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         "empty",
         "wrong_year",
         "no_references",
+        "compact_references",
         "selected",
         "categorical_only",
         "continuous_only",
@@ -457,7 +459,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         tmp_path: Separate cache, reference polygons and ordinary worker storage.
         habitat_definition: Installed recipe with small-fixture fitting settings.
         monkeypatch: Supply controlled preparation pixels and reject model downloads.
-        coverage: Geographic cache availability, absence of reference sites, or
+        coverage: Geographic cache availability, reference site extent, or
             selected dataset subsets including the minimum categorical-only fit.
         mixed_interleave: Alternate GeoTIFF storage layouts across neighboring tiles.
     """
@@ -465,9 +467,14 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     if coverage == "selected":
         aoi = aoi.difference(box(12200, 2200, 14900, 4700))
     area = write_selection(tmp_path / "area.gpkg", [mapping(aoi)], crs="EPSG:6933")
+    reference_area = (
+        box(800, 13100, 2800, 14500)
+        if coverage == "compact_references"
+        else box(-2000, 10000, 26000, 18000)
+    )
     references = write_selection(
         tmp_path / "references.gpkg",
-        [mapping(box(-2000, 10000, 26000, 18000))],
+        [mapping(reference_area)],
         crs="EPSG:6933",
     )
     selected = {item.selection.item_id: item for item in (area, references)}
@@ -656,10 +663,19 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                 store.claim_next_job.return_value = row
                 assert await worker.run_once()
                 artifact = store.finish.call_args.args[2]
-                if coverage in {"empty", "wrong_year", "no_references"}:
+                if coverage in {
+                    "empty",
+                    "wrong_year",
+                    "no_references",
+                    "compact_references",
+                }:
                     assert artifact is None
                     error = store.finish.call_args.args[3]
-                    if coverage == "no_references":
+                    if coverage == "compact_references":
+                        assert error["code"] == "invalid_habitat_inputs"
+                        assert "1 spatial block (4 km wide)" in error["detail"]
+                        assert "3 validation groups" in error["detail"]
+                    elif coverage == "no_references":
                         assert error["code"] == "invalid_habitat_inputs"
                         assert "no_reference_values" in error["detail"]
                     else:
@@ -697,7 +713,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
 
     ready = asyncio.run(run())
     authorizer.authorize.assert_not_awaited()
-    if coverage in {"empty", "wrong_year", "no_references"}:
+    if coverage in {"empty", "wrong_year", "no_references", "compact_references"}:
         return
     persisted: dict[str, Any] = {}
     for call in store.heartbeat.call_args_list:

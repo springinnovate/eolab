@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 import rasterio
 from rasterio.transform import from_origin
 from shapely.geometry import box
@@ -12,11 +13,16 @@ from nhi_terrestrial_integrity_modeling.prepared_rasters import RasterBand
 from nhi_terrestrial_integrity_modeling.prepared_runner import run_habitat_condition
 
 
-def test_installed_runner_fits_and_writes_condition_maps(tmp_path: Path) -> None:
+@pytest.mark.parametrize("missing_reference_measurements", [False, True])
+def test_installed_runner_fits_and_writes_condition_maps(
+    tmp_path: Path, missing_reference_measurements: bool
+) -> None:
     """Fit reference sites and read the runner's five completed GeoTIFF outputs.
 
     Args:
         tmp_path: Directory for the aligned input stack and calculated maps.
+        missing_reference_measurements: Omit the observed values in two strips
+            that together occupy an entire original validation group.
     """
     rows, columns = np.indices((16, 24))
     environment = rows * 0.3 + columns * 0.07
@@ -29,6 +35,8 @@ def test_installed_runner_fits_and_writes_condition_maps(tmp_path: Path) -> None
         + 0.04 * np.sin(rows + columns)
         + 0.2 * (columns % 3) * ~reference_sites
     )
+    if missing_reference_measurements:
+        observed_condition[reference_sites & ((columns // 4) % 3 == 0)] = np.nan
     grid = from_origin(0, 16000, 1000, 1000)
     path = tmp_path / "inputs.tif"
     with rasterio.open(
