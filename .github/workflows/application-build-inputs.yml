@@ -20,9 +20,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 jobs:
-  fresh-builds:
+  select-checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 10
+    outputs:
+      application: ${{ steps.changes.outputs.application }}
+      frontend: ${{ steps.changes.outputs.frontend }}
+      reproducibility: ${{ steps.changes.outputs.reproducibility }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,8 +46,30 @@ jobs:
           python3 scripts/select_ci_checks.py --event "$CI_EVENT" \
             --base "$CI_BASE" --head "$CI_HEAD" \
             --reproducibility "$CI_REPRODUCIBILITY" | tee "$GITHUB_OUTPUT"
+      - name: No application tests needed for documentation-only changes
+        if: steps.changes.outputs.frontend == 'false'
+        run: echo 'Only documentation changed; application builds and tests are not needed.'
+
+  application-checks:
+    needs: select-checks
+    if: needs.select-checks.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.select-checks.outputs.application == 'true' && '["application","backend-a-p"]' || '["application"]') }}
+    name: ${{ matrix.group == 'application' && 'Application checks' || 'Backend tests A-P' }}
+    env:
+      CHECK_REPRODUCIBILITY: ${{ matrix.group == 'application' && needs.select-checks.outputs.reproducibility == 'true' }}
+      CHECK_SERVICES: ${{ matrix.group == 'application' && needs.select-checks.outputs.application == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
       - name: Build the installed application for regression tests
-        if: steps.changes.outputs.frontend == 'true' && steps.changes.outputs.reproducibility != 'true'
+        if: env.CHECK_REPRODUCIBILITY != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -59,7 +85,7 @@ jobs:
           docker image inspect eolab-build-inputs:2 \
             > artifacts/application-builds/image-2.json
       - name: Build twice without layer or pip caches
-        if: steps.changes.outputs.reproducibility == 'true'
+        if: env.CHECK_REPRODUCIBILITY == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -78,7 +104,7 @@ jobs:
           done
           diff -u artifacts/application-builds/environment-{1,2}.json
       - name: Reject an unreviewed wheel hash
-        if: steps.changes.outputs.reproducibility == 'true'
+        if: env.CHECK_REPRODUCIBILITY == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -96,7 +122,7 @@ jobs:
           fi
           grep -q 'DO NOT MATCH THE HASHES' artifacts/application-builds/invalid-hash.log
       - name: Reject an incompatible declared build backend
-        if: steps.changes.outputs.reproducibility == 'true'
+        if: env.CHECK_REPRODUCIBILITY == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -113,7 +139,7 @@ jobs:
           fi
           grep -q 'incompatible with setuptools>=9999' artifacts/application-builds/invalid-backend.log
       - name: Check frontend markup and source against the installed Python application
-        if: steps.changes.outputs.frontend == 'true' && steps.changes.outputs.application == 'false'
+        if: needs.select-checks.outputs.application == 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -131,25 +157,30 @@ jobs:
             ' 2>&1 | tee artifacts/application-builds/frontend-contracts.log
       - name: Backend and native fixtures against the installed application
         id: backend
-        if: steps.changes.outputs.application == 'true'
+        if: needs.select-checks.outputs.application == 'true'
         shell: bash
+        env:
+          BACKEND_GROUP: ${{ matrix.group }}
         run: |
           set -euo pipefail
           install -d -m 0777 "$RUNNER_TEMP/calculator-cogs"
           sudo sysctl -w kernel.core_pattern=/interop/core.%p
           docker run --rm --ulimit core=-1 --user 65534:65534 --entrypoint sh \
+            --env BACKEND_GROUP \
             --mount "type=bind,src=$PWD,dst=/repository,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/calculator-cogs,dst=/interop" \
             eolab-build-inputs:2 -ec '
               python -m venv --system-site-packages /tmp/check
               /tmp/check/bin/python -m pip install --no-cache-dir pytest==8.4.2
               cd /repository
-              /tmp/check/bin/python -m pytest tests/test_reusable_process.py \
-                -o pythonpath= -p no:cacheprovider --basetemp=/tmp/eolab-process-tests \
-                -ra --tb=short
-              /tmp/check/bin/python -m pytest -o pythonpath=services/jobs -p no:cacheprovider \
-                --ignore=tests/test_reusable_process.py \
+              if [ "$BACKEND_GROUP" = application ]; then
+                /tmp/check/bin/python -m pytest tests/test_reusable_process.py \
+                  -o pythonpath= -p no:cacheprovider --basetemp=/tmp/eolab-process-tests \
+                  -ra --tb=short
+              fi
+              sh .github/tests/run-backend-pytest.sh "$BACKEND_GROUP" /tmp/check/bin/python \
                 --basetemp=/tmp/eolab-build-tests -ra --tb=short
+              if [ "$BACKEND_GROUP" != application ]; then exit 0; fi
               # Give the deployed Java reader fresh outputs from the installed calculator.
               export_cog() {
                 /tmp/check/bin/python -m pytest "$2" -o pythonpath=services/jobs \
@@ -183,7 +214,7 @@ jobs:
             -ex 'bt 60' -ex 'source /results/libpython.py' -ex 'py-bt' \
             /usr/local/bin/python3.12 "/cores/$core" | tee artifacts/application-builds/native-stack.txt
       - name: Build and smoke the standalone Job service image
-        if: steps.changes.outputs.application == 'true'
+        if: env.CHECK_SERVICES == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -218,12 +249,12 @@ jobs:
           "${compose[@]}" exec -T jobs python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8080/api/jobs/openapi.json').read().decode())" > artifacts/application-builds/jobs-openapi.json
           "${compose[@]}" exec -T -e JOBS_SMOKE_TOKEN="$EOLAB_JOBS_TOKEN" jobs python - http://127.0.0.1:8080 < services/jobs/smoke.py
       - name: Frontend tests in the recorded Node build stage
-        if: steps.changes.outputs.frontend == 'true'
+        if: matrix.group == 'application'
         run: |
           docker build --target frontend-builder -f Dockerfile.app -t eolab-build-inputs:frontend .
           docker run --rm --network none eolab-build-inputs:frontend npm test
       - name: Native GeoServer extension and categorical rendering fixtures
-        if: steps.changes.outputs.application == 'true'
+        if: env.CHECK_SERVICES == 'true'
         run: |
           docker build --target reader-assessment-builder -f Dockerfile.geoserver -t eolab-build-inputs:geoserver-extension .
           docker run --rm --network none --env EOLAB_CALCULATOR_COGS=/interop \
@@ -232,13 +263,24 @@ jobs:
             mvn --offline --batch-mode --no-transfer-progress -Dtest=RasterCalculatorGeoTiffTest test
 
       - name: Verify native longitude wrapping correction
-        if: steps.changes.outputs.application == 'true'
+        if: env.CHECK_SERVICES == 'true'
         run: docker build --target longitude-wrap-builder -f Dockerfile.geoserver -t eolab-build-inputs:longitude-wrap .
-      - name: No application tests needed for documentation-only changes
-        if: steps.changes.outputs.frontend == 'false'
-        run: echo 'Only documentation changed; application builds and tests are not needed.'
       - uses: actions/upload-artifact@v4
-        if: always() && steps.changes.outputs.frontend == 'true'
+        if: ${{ !cancelled() }}
         with:
-          name: application-build-inputs-${{ github.run_id }}
+          name: application-build-inputs-${{ github.run_id }}${{ matrix.group == 'backend-a-p' && '-backend-a-p' || '' }}
           path: artifacts/application-builds/
+
+  fresh-builds:
+    needs: [select-checks, application-checks]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all selected application checks to pass
+        env:
+          SELECTION: ${{ needs.select-checks.result }}
+          CHECKS: ${{ needs.application-checks.result }}
+          EXPECTED: ${{ needs.select-checks.outputs.frontend == 'false' && 'skipped' || 'success' }}
+        run: |
+          echo "Selection $SELECTION, application checks $CHECKS (expected $EXPECTED)"
+          test "$SELECTION" = success && test "$CHECKS" = "$EXPECTED"
