@@ -38,7 +38,7 @@ jobs:
             --base "$CI_BASE" --head "$CI_HEAD" \
             --reproducibility "$CI_REPRODUCIBILITY" | tee "$GITHUB_OUTPUT"
       - name: Build the installed application for regression tests
-        if: steps.changes.outputs.application == 'true' && steps.changes.outputs.reproducibility != 'true'
+        if: steps.changes.outputs.frontend == 'true' && steps.changes.outputs.reproducibility != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -107,6 +107,23 @@ jobs:
             exit 1
           fi
           grep -q 'incompatible with setuptools>=9999' artifacts/application-builds/invalid-backend.log
+      - name: Check frontend markup and source against the installed Python application
+        if: steps.changes.outputs.frontend == 'true' && steps.changes.outputs.application == 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --user 65534:65534 --entrypoint sh \
+            --mount "type=bind,src=$PWD,dst=/repository,readonly" --workdir /repository \
+            eolab-build-inputs:2 -ec '
+              python -m venv --system-site-packages /tmp/check
+              /tmp/check/bin/python -m pip install --no-cache-dir pytest==8.4.2
+              /tmp/check/bin/python -m pytest -o pythonpath=services/jobs -p no:cacheprovider \
+                tests/test_calculation_validation.py::test_expression_help_lists_every_function_with_valid_examples \
+                tests/test_processing_architecture.py::test_retired_upload_runtime_is_absent \
+                tests/test_rendering_architecture.py::test_temporary_rasters_reuse_publication_without_processing_imports \
+                tests/test_vector_architecture.py::test_map_layer_client_contract_has_no_feature_imports \
+                -ra --tb=short
+            ' 2>&1 | tee artifacts/application-builds/frontend-contracts.log
       - name: Backend and native fixtures against the installed application
         id: backend
         if: steps.changes.outputs.application == 'true'
@@ -196,7 +213,7 @@ jobs:
           "${compose[@]}" exec -T jobs python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8080/api/jobs/openapi.json').read().decode())" > artifacts/application-builds/jobs-openapi.json
           "${compose[@]}" exec -T -e JOBS_SMOKE_TOKEN="$EOLAB_JOBS_TOKEN" jobs python - http://127.0.0.1:8080 < services/jobs/smoke.py
       - name: Frontend tests in the recorded Node build stage
-        if: steps.changes.outputs.application == 'true'
+        if: steps.changes.outputs.frontend == 'true'
         run: |
           docker build --target frontend-builder -f Dockerfile.app -t eolab-build-inputs:frontend .
           docker run --rm --network none eolab-build-inputs:frontend npm test
@@ -213,10 +230,10 @@ jobs:
         if: steps.changes.outputs.application == 'true'
         run: docker build --target longitude-wrap-builder -f Dockerfile.geoserver -t eolab-build-inputs:longitude-wrap .
       - name: No application tests needed for documentation-only changes
-        if: steps.changes.outputs.application == 'false'
+        if: steps.changes.outputs.frontend == 'false'
         run: echo 'Only documentation changed; application builds and tests are not needed.'
       - uses: actions/upload-artifact@v4
-        if: always() && steps.changes.outputs.application == 'true'
+        if: always() && steps.changes.outputs.frontend == 'true'
         with:
           name: application-build-inputs-${{ github.run_id }}
           path: artifacts/application-builds/

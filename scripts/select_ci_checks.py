@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 import subprocess
 from typing import Literal
 
-CHECK_NAMES = ("application", "reproducibility", "processing", "catalog")
+CHECK_NAMES = ("application", "frontend", "reproducibility", "processing", "catalog")
 DOCUMENTATION_FILES = {"README.md", "LICENSE", "AGENTS.md", ".gitignore"}
 DOCUMENTATION_SUFFIXES = {
     ".md",
@@ -74,20 +74,41 @@ def is_documentation_path(path: str) -> bool:
     )
 
 
-def select_checks(paths: Iterable[str]) -> dict[str, bool]:
-    """Choose application, reproducibility and database checks for changed files.
+def is_frontend_source_or_test(path: str) -> bool:
+    """Identify browser sources and tests covered by the frontend build and suites.
 
-    Application tests run for every non-documentation path, including unfamiliar
-    paths. Reproducibility and database suites follow their existing build inputs
-    and test launchers. Changes to CI selection itself run every check.
+    Args:
+        path: Repository-relative Git path, including paths removed by a change.
+
+    Returns:
+        True for the application entry page or a known browser file type under
+        the frontend source, test or test-support directories.
+    """
+    return path == "frontend/index.html" or (
+        path.startswith(("frontend/src/", "frontend/test/", "frontend/test-support/"))
+        and PurePosixPath(path).suffix in {".css", ".geojson", ".html", ".js", ".svg"}
+    )
+
+
+def select_checks(
+    paths: Iterable[str], *, event: Literal["pull_request", "push"]
+) -> dict[str, bool]:
+    """Choose frontend, full application, build and database checks for a Git diff.
+
+    Every application change builds and tests the frontend. Pull requests
+    confined to browser files and optional documentation also run the Python
+    contracts that read browser files. A push or any other application input
+    selects the full application suite. CI policy changes select every check.
 
     Args:
         paths: Changed repository-relative Git paths, including deleted paths and
             both names of renamed files.
+        event: Whether the change is being reviewed or has been pushed to main.
 
     Returns:
-        Four Boolean choices named application, reproducibility, processing and
-        catalog. An empty or documentation-only change selects no checks.
+        Boolean choices for the full application, frontend, reproducibility,
+        Processing database and Catalog database checks. An empty or
+        documentation-only diff selects no checks.
     """
     checks = dict.fromkeys(CHECK_NAMES, False)
     for path in paths:
@@ -96,6 +117,9 @@ def select_checks(paths: Iterable[str]) -> dict[str, bool]:
         ):
             return dict.fromkeys(CHECK_NAMES, True)
         if is_documentation_path(path):
+            continue
+        checks["frontend"] = True
+        if event == "pull_request" and is_frontend_source_or_test(path):
             continue
         checks["application"] = True
         application_requirements = fnmatch.fnmatchcase(
@@ -145,7 +169,7 @@ def get_changed_paths(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Print four lowercase key=value choices suitable for GITHUB_OUTPUT.
+    """Print the checks selected for a GitHub event as lowercase key=value lines.
 
     Missing or all-zero base revisions conservatively select every check. Manual
     dispatch also selects every check, with an option to omit the two cold builds.
@@ -176,7 +200,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         checks = dict.fromkeys(CHECK_NAMES, True)
     else:
         try:
-            checks = select_checks(get_changed_paths(args.event, args.base, args.head))
+            checks = select_checks(
+                get_changed_paths(args.event, args.base, args.head), event=args.event
+            )
         except subprocess.CalledProcessError as error:
             return error.returncode
     for name in CHECK_NAMES:
