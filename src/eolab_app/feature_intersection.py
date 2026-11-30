@@ -3,14 +3,14 @@
 import sqlite3
 from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from math import pi
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import fiona
-from fiona.transform import transform_geom
 from pyproj import Transformer
-from shapely import STRtree, get_num_coordinates
+from shapely import STRtree, get_num_coordinates, prepare
 from shapely.errors import GEOSException
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
@@ -39,6 +39,9 @@ from eolab_app.native_vector import (
     open_native_vector_layer,
 )
 
+if TYPE_CHECKING:
+    from osgeo import ogr, osr
+
 IntersectionLayer = ResolvedCatalogSelection | tuple[SummaryPolygon, ...]
 """An authorized original vector layer or committed WGS84 drawings, in browser order."""
 
@@ -46,61 +49,117 @@ _Envelope = tuple[float, float, float, float]
 """West, south, east and north in the coordinate system of the read."""
 
 
-def _project_index_envelopes(
-    epsg: int | None, envelope: _Envelope
-) -> tuple[_Envelope, _Envelope | None] | None:
-    """Return a conservative native search envelope for an eligible coordinate system.
+@dataclass(frozen=True)
+class _SourceLasso:
+    """A lasso with straight edges in the original layer's horizontal coordinates.
 
-    Web Mercator and EPSG:6933 transform longitude and latitude independently
-    and monotonically within their unwrapped domains. A feature's native
-    envelope therefore contains the inverse envelope of its projected vertices.
-    Other projected coordinate systems can have extrema along edges.
+    Attributes:
+        polygon: Projected outline used for both the index lookup and exact test.
+        domain: Single-world source bounds when coordinates can repeat by longitude.
+        to_wgs84: Forward transform for wrapped features or additional WGS84 predicates.
+    """
+
+    polygon: BaseGeometry
+    domain: _Envelope | None
+    to_wgs84: "ogr.GeomTransformer | None"
+
+    def intersects(self, geometry: BaseGeometry, wgs84_area: BaseGeometry) -> bool:
+        """Test a stored feature against the lasso, accounting for another longitude wrap.
+
+        Args:
+            geometry: Original normalized points, lines or polygons in source coordinates.
+            wgs84_area: Original drawing for a feature outside the single-world domain.
+
+        Returns:
+            Whether the feature touches or overlaps the lasso.
+
+        Raises:
+            fiona.errors.TransformError: A wrapped feature cannot be projected.
+            GEOSException: The feature and drawing cannot be compared.
+        """
+        if self.domain is not None:
+            west, south, east, north = geometry.bounds
+            left, bottom, right, top = self.domain
+            if west <= left or south <= bottom or east >= right or north >= top:
+                return wgs84_area.intersects(
+                    _transform_geometry(geometry, self.to_wgs84)
+                )
+        return self.polygon.intersects(geometry)
+
+
+def _project_lasso(area: BaseGeometry, crs: fiona.crs.CRS) -> _SourceLasso | None:
+    """Project the drawing's vertices once for exact intersections in the layer's CRS.
 
     Args:
-        epsg: The original layer's EPSG code, if it declares one.
-        envelope: WGS84 bounds of the area being tested.
+        area: Validated WGS84 drawing.
+        crs: Coordinate system of the authorized original layer.
 
     Returns:
-        The native search bounds and, for projected sources, the native domain
-        the whole source must fit inside to avoid wrapping. None indicates that
-        this envelope cannot safely narrow the original feature read.
+        A prepared source polygon, or None to compare in WGS84 when the drawing
+        crosses a coordinate seam or cannot be represented as a valid polygon.
+
+    Raises:
+        GEOSException: The projected drawing cannot be decoded or prepared.
     """
-    west, south, east, north = envelope
-    if not (
-        -180 <= west < east <= 180 and -90 <= south < north <= 90 and east - west < 180
+    from osgeo import ogr, osr
+
+    if not crs:
+        return None
+    west, south, east, north = area.bounds
+    if east - west >= 180:
+        return None
+    epsg = crs.to_epsg()
+    if epsg == 4326:
+        prepare(area)
+        return _SourceLasso(area, None, None)
+    domain = None
+    if crs.is_geographic:
+        half_turn = pi / crs.units_factor[1]
+        domain = (-half_turn, -half_turn / 2, half_turn, half_turn / 2)
+    elif epsg in (3857, 6933):
+        projection = Transformer.from_crs(4326, epsg, always_xy=True)
+        world = projection.target_crs.area_of_use.bounds
+        if south < world[1] or north > world[3]:
+            return None
+        domain = projection.transform_bounds(*world, errcheck=True)
+    try:
+        with osr.ExceptionMgr():
+            transform = _wgs84_coordinate_transform(crs.to_wkt())
+            inverse = transform.GetInverse()
+            if inverse is None:
+                return None
+            native = _transform_geometry(area, ogr.GeomTransformer(inverse))
+    except (RuntimeError, fiona.errors.TransformError):
+        return None
+    if (
+        native.geom_type not in {"Polygon", "MultiPolygon"}
+        or native.is_empty
+        or not native.is_valid
     ):
         return None
-    if epsg == 4326:
-        return envelope, None
-    if epsg not in (3857, 6933):
+    if (
+        domain is not None
+        and native.bounds[2] - native.bounds[0] >= (domain[2] - domain[0]) / 2
+    ):
         return None
-
-    projection = Transformer.from_crs(4326, epsg, always_xy=True)
-    domain = projection.target_crs.area_of_use.bounds
-    if not domain[1] <= south < north <= domain[3]:
-        return None
-    left, bottom, right, top = projection.transform_bounds(*envelope, errcheck=True)
-    # Pad by a centimeter for roundoff when the exact test projects back to WGS84.
-    return (
-        (left - 0.01, bottom - 0.01, right + 0.01, top + 0.01),
-        projection.transform_bounds(*domain, errcheck=True),
-    )
+    prepare(native)
+    return _SourceLasso(native, domain, ogr.GeomTransformer(transform))
 
 
 @contextmanager
 def _indexed_candidates(
-    target: ResolvedCatalogSelection, envelope: _Envelope
-) -> Iterator[tuple[Iterator[int], int] | None]:
+    target: ResolvedCatalogSelection, lasso: _SourceLasso
+) -> Iterator[Iterator[int] | None]:
     """Stream overlapping GeoPackage envelope IDs before reading their geometries.
 
     Args:
         target: Authorized original vector layer held by the requesting owner.
-        envelope: WGS84 bounds of the required area.
+        lasso: Drawing already projected into the layer's coordinates.
 
     Yields:
-        Candidate native IDs and the whole-layer count while the source is open.
-        None indicates that the layer, projection or index requires the ordinary
-        source scan. The IDs are candidates for an exact geometry test.
+        Native IDs whose stored bounds overlap the drawing's native bounds.
+        None requests a scan when an index is unavailable or would omit a
+        feature stored outside the normal longitude range.
 
     Raises:
         SelectionUnavailableError: If the source's spatial index cannot be read.
@@ -108,62 +167,58 @@ def _indexed_candidates(
     if target.driver != "GPKG":
         yield None
         return
-    with _source_collection(target) as dataset:
-        bounds = _project_index_envelopes(dataset.crs.to_epsg(), envelope)
-        if bounds is None:
-            yield None
-            return
-        query, domain = bounds
-        try:
-            with closing(
-                sqlite3.connect(target.path.resolve().as_uri() + "?mode=ro", uri=True)
-            ) as index:
-                if (
-                    index.execute(
-                        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gpkg_extensions'"
-                    ).fetchone()
-                    is None
-                ):
-                    yield None
-                    return
-                row = index.execute(
-                    """SELECT schema.name FROM gpkg_extensions AS extension
-                    JOIN sqlite_schema AS schema
-                      ON schema.name = 'rtree_' || extension.table_name || '_' || extension.column_name
-                    WHERE extension.table_name = ? AND extension.extension_name = 'gpkg_rtree_index'
-                      AND schema.type = 'table'""",
-                    (target.selection.layerName,),
+    try:
+        with closing(
+            sqlite3.connect(target.path.resolve().as_uri() + "?mode=ro", uri=True)
+        ) as index:
+            if (
+                index.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gpkg_extensions'"
                 ).fetchone()
-                if row is None:
-                    yield None
-                    return
-                table = '"' + row[0].replace('"', '""') + '"'
-                # Each arm can prune the R-tree. Bounds touching the domain edge
-                # use the full reader because inverse projection can wrap them.
-                if (
-                    domain is not None
-                    and index.execute(
-                        f"""SELECT 1 FROM {table} WHERE minx <= ?
-                    UNION ALL SELECT 1 FROM {table} WHERE miny <= ?
-                    UNION ALL SELECT 1 FROM {table} WHERE maxx >= ?
-                    UNION ALL SELECT 1 FROM {table} WHERE maxy >= ? LIMIT 1""",
-                        domain,
-                    ).fetchone()
-                    is not None
-                ):
-                    yield None
-                    return
-                with closing(
-                    index.execute(
-                        f"SELECT id FROM {table} WHERE maxx >= ? AND maxy >= ? AND minx <= ? AND miny <= ?",
-                        query,
-                    )
-                ) as rows:
-                    yield (row[0] for row in rows), len(dataset)
-        except sqlite3.Error as error:
-            raise SelectionUnavailableError(
-                "The GeoPackage spatial index could not be read."
-            ) from error
+                is None
+            ):
+                yield None
+                return
+            row = index.execute(
+                """SELECT schema.name FROM gpkg_extensions AS extension
+                JOIN sqlite_schema AS schema
+                  ON schema.name = 'rtree_' || extension.table_name || '_' || extension.column_name
+                JOIN gpkg_geometry_columns AS geometry
+                  ON geometry.table_name = extension.table_name AND geometry.column_name = extension.column_name
+                WHERE extension.table_name = ? AND extension.extension_name = 'gpkg_rtree_index'
+                  AND schema.type = 'table'""",
+                (target.selection.layerName,),
+            ).fetchone()
+            if row is None:
+                yield None
+                return
+            table = '"' + row[0].replace('"', '""') + '"'
+            # Each arm can prune the R-tree. A wrapped feature may intersect the
+            # drawing even though its stored envelope is in a different world.
+            if (
+                lasso.domain is not None
+                and index.execute(
+                    f"""SELECT 1 FROM {table} WHERE minx <= ?
+                UNION ALL SELECT 1 FROM {table} WHERE miny <= ?
+                UNION ALL SELECT 1 FROM {table} WHERE maxx >= ?
+                UNION ALL SELECT 1 FROM {table} WHERE maxy >= ? LIMIT 1""",
+                    lasso.domain,
+                ).fetchone()
+                is not None
+            ):
+                yield None
+                return
+            with closing(
+                index.execute(
+                    f"SELECT id FROM {table} WHERE maxx >= ? AND maxy >= ? AND minx <= ? AND miny <= ?",
+                    lasso.polygon.bounds,
+                )
+            ) as rows:
+                yield (row[0] for row in rows)
+    except sqlite3.Error as error:
+        raise SelectionUnavailableError(
+            "The GeoPackage spatial index could not be read."
+        ) from error
 
 
 async def bind_intersections(
@@ -251,8 +306,9 @@ def match_features(
 ) -> FeatureMatches:
     """Evaluate polygon and field conditions against original target features.
 
-    When the required area can use a GeoPackage index, only candidates from the
-    original layer reach the same exact WGS84 intersection test.
+    A lasso is projected once into the target layer's coordinates. Its native
+    bounds select GeoPackage index candidates for the exact polygon test.
+    Independent spatial filter layers are compared in WGS84.
 
     Args:
         target: Original vector features or committed drawing polygons in browser order.
@@ -286,32 +342,128 @@ def match_features(
             indexes[key] = STRtree(polygons)
         ids = set()
         with ExitStack() as sources:
-            indexed = (
-                sources.enter_context(_indexed_candidates(target, required_area.bounds))
-                if required_area is not None
-                and isinstance(target, ResolvedCatalogSelection)
-                else None
-            )
-            feature_ids, total = indexed if indexed is not None else (None, 0)
+            source_lasso = None
+            feature_ids = None
+            total = 0
+            if required_area is not None and isinstance(
+                target, ResolvedCatalogSelection
+            ):
+                dataset = sources.enter_context(_source_collection(target))
+                source_lasso = _project_lasso(required_area, dataset.crs)
+                if source_lasso is not None:
+                    feature_ids = sources.enter_context(
+                        _indexed_candidates(target, source_lasso)
+                    )
+                    if feature_ids is not None:
+                        total = len(dataset)
+                        # The index established that every feature is in the same world.
+                        source_lasso = replace(source_lasso, domain=None)
             features = sources.enter_context(
                 closing(
                     iter_original_features(
-                        target, limits, deadline, feature_ids=feature_ids
+                        target,
+                        limits,
+                        deadline,
+                        feature_ids=feature_ids,
+                        native_coordinates=source_lasso is not None,
                     )
                 )
             )
             for fid, properties, geometry in features:
-                if indexed is None:
+                if feature_ids is None:
                     total += 1
-                if required_area is not None and (geometry is None or not geometry.intersects(required_area)):
-                    continue
-                spatial = {key: geometry is not None and index.query(geometry, predicate="intersects").size > 0
-                           for key, index in indexes.items()}
-                if matches_filter(predicate, drawing_properties[fid] if drawing_properties else properties, spatial):
+                if required_area is not None:
+                    if geometry is None:
+                        continue
+                    if source_lasso is not None:
+                        if not source_lasso.intersects(geometry, required_area):
+                            continue
+                        if indexes:
+                            geometry = _transform_geometry(
+                                geometry, source_lasso.to_wgs84
+                            )
+                    elif not required_area.intersects(geometry):
+                        continue
+                spatial = {
+                    key: geometry is not None
+                    and index.query(geometry, predicate="intersects").size > 0
+                    for key, index in indexes.items()
+                }
+                if matches_filter(
+                    predicate,
+                    drawing_properties[fid] if drawing_properties else properties,
+                    spatial,
+                ):
                     ids.add(fid)
         return FeatureMatches(ids=ids, total=total)
     except (fiona.errors.TransformError, GEOSException) as error:
-        raise GeometryValidationError("The layer geometries could not be compared in WGS84.") from error
+        raise GeometryValidationError("The layer geometries could not be compared.") from error
+
+
+def _wgs84_coordinate_transform(source_wkt: str) -> "osr.CoordinateTransformation":
+    """Create GDAL's layer-to-WGS84 operation in longitude/latitude order.
+
+    Args:
+        source_wkt: Coordinate system of the open original layer in WKT format.
+
+    Returns:
+        A reusable operation whose inverse projects a WGS84 lasso into the layer.
+
+    Raises:
+        fiona.errors.TransformError: GDAL cannot set up the coordinate transformation.
+    """
+    from fiona.env import get_gdal_config
+    from osgeo import gdal, osr
+
+    try:
+        # Fiona enables inverse-projection checks when its dataset context is
+        # active. Its bundled GDAL can have different thread-local options.
+        inverse_check = get_gdal_config("CHECK_WITH_INVERT_PROJ", normalize=False)
+        with (
+            osr.ExceptionMgr(),
+            gdal.config_option("CHECK_WITH_INVERT_PROJ", inverse_check),
+        ):
+            source = osr.SpatialReference(source_wkt)
+            source.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            wgs84 = osr.SpatialReference()
+            wgs84.ImportFromEPSG(4326)
+            wgs84.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            return osr.CoordinateTransformation(source, wgs84)
+    except RuntimeError as error:
+        raise fiona.errors.TransformError(
+            "The layer's WGS84 coordinate transformation could not be created."
+        ) from error
+
+
+def _transform_geometry(
+    geometry: BaseGeometry, transform: "ogr.GeomTransformer | None"
+) -> BaseGeometry:
+    """Project a normalized geometry without expanding its vertices into Python objects.
+
+    Args:
+        geometry: Points, lines or polygons in the operation's input coordinates.
+        transform: GDAL geometry operation, or None to keep the input coordinates.
+
+    Returns:
+        The geometry in the requested coordinates.
+
+    Raises:
+        fiona.errors.TransformError: GDAL cannot project the geometry.
+        GEOSException: The projected geometry cannot be decoded.
+    """
+    if transform is None:
+        return geometry
+    from osgeo import ogr
+
+    try:
+        projected = transform.Transform(ogr.CreateGeometryFromWkb(geometry.wkb))
+    except RuntimeError as error:
+        raise fiona.errors.TransformError(
+            "The geometry could not be projected."
+        ) from error
+    if projected is None:
+        raise fiona.errors.TransformError("The geometry could not be projected.")
+    return native_spatial_geometry(projected)
 
 
 def iter_original_features(
@@ -321,6 +473,7 @@ def iter_original_features(
     *,
     feature_ids: Iterable[int] | None = None,
     read_geometry: bool = True,
+    native_coordinates: bool = False,
 ) -> Generator[tuple[int, Mapping[str, Any], BaseGeometry | None], None, None]:
     """Open the target's original point, line or polygon features with their IDs.
 
@@ -332,23 +485,26 @@ def iter_original_features(
             layer's exact field and bound spatial filters still apply.
         read_geometry: Whether to decode and project original geometry. False
             reads attributes only, without requiring a CRS or coordinate budget.
+        native_coordinates: Keep decoded coordinates in the file's CRS for
+            a lasso already projected into that layer. The default returns WGS84.
 
     Yields:
-        Selected native IDs, properties and optional WGS84 geometry while the
+        Selected native IDs, properties and optional requested geometry while the
         dataset remains open. JSON-subtype fields retain their decoded values;
         ordinary text remains text. Geometry is None when read_geometry is False.
         Rows contain Python values that remain valid after the dataset closes.
 
     Raises:
         GeometryValidationError: If requested geometry has no CRS, or the read
-            exceeds its feature, elapsed-time, or applicable coordinate budget.
+        exceeds its feature, elapsed-time, or applicable coordinate budget.
+        fiona.errors.TransformError: GDAL cannot project an original geometry into WGS84.
         SelectionUnavailableError: If the dataset or a requested original feature cannot be read.
     """
     if not isinstance(layer, ResolvedCatalogSelection):
         for index, polygon in enumerate(layer):
             yield index, {}, shape(polygon.model_dump()) if read_geometry else None
         return
-    from shapely.geometry import mapping
+    from osgeo import ogr
 
     with open_native_vector_layer(
         layer,
@@ -360,11 +516,12 @@ def iter_original_features(
             raise GeometryValidationError(
                 "The target layer has no coordinate reference system."
             )
-        projection = crs.ExportToWkt() if crs is not None else None
+        to_wgs84 = None
+        if crs is not None and not native_coordinates:
+            source_wkt = crs.ExportToWkt()
+            if fiona.crs.CRS.from_wkt(source_wkt).to_epsg() != 4326:
+                to_wgs84 = ogr.GeomTransformer(_wgs84_coordinate_transform(source_wkt))
         del crs
-        needs_projection = (
-            read_geometry and fiona.crs.CRS.from_wkt(projection).to_epsg() != 4326
-        )
         fields = native_field_types(original)
         originals = (
             iter_native_features(original)
@@ -413,16 +570,7 @@ def iter_original_features(
                     raise GeometryValidationError(
                         "A target feature exceeds the interactive coordinate limit."
                     )
-                if needs_projection:
-                    geometry = shape(
-                        transform_geom(
-                            projection,
-                            "EPSG:4326",
-                            mapping(geometry),
-                            antimeridian_cutting=False,
-                        )
-                    )
-                yield fid, properties, geometry
+                yield fid, properties, _transform_geometry(geometry, to_wgs84)
         finally:
             # GDAL's layer iterator also keeps its last yielded feature alive.
             native_geometry = None

@@ -4226,7 +4226,11 @@ article.raster-histogram-summary {
 #lasso-controls label { font-size: var(--font-size-support); color: var(--text-2); }
 #lasso-layer { flex: 1 1 110px; min-width: 0; max-width: 100%; }
 #map-interaction-status { margin: 6px 2px 0; color: var(--text-2); font-size: var(--font-size-support); overflow-wrap: anywhere; }
-.leaflet-container.is-lasso-active { cursor: crosshair; touch-action: none; }
+.leaflet-container.is-lasso-active { touch-action: none; }
+.leaflet-container.is-lasso-active,
+.is-lasso-active .leaflet-pane .leaflet-interactive {
+  cursor: url("./lasso-cursor.svg") 7 13, crosshair;
+}
 @media (pointer: coarse) {
   .map-interaction-strip button, #lasso-layer, #clear-lasso-selection { min-height: 44px; }
 }
