@@ -168,6 +168,7 @@ class PostgresJobStore:
         the owners served by each job. Version 24 separates executor restart scopes.
         Version 25 keeps private vector inputs available for retained runs.
         Version 26 stores scheduling groups, class history and the next shared opportunity.
+        Version 27 records whether each attempt started as interactive.
         An up-to-date database is checked without changing its contents.
 
         Raises:
@@ -176,7 +177,7 @@ class PostgresJobStore:
         """
 
         resources = files("eolab_jobs")
-        latest_version = 26
+        latest_version = 27
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("SELECT to_regnamespace('processing') AS namespace")
             if cursor.fetchone()["namespace"] is None:
