@@ -362,7 +362,7 @@ def describe_habitat_result(
         numerical_policy: Captured fitting settings, unused for these file counts.
 
     Returns:
-        Raster result fields with localValidation for compact-site fits and
+        Raster result fields with localValidation for adapted spatial holdouts and
         preparedInputCoverage for cached-input runs.
         Counts describe available files, not the coverage of valid source pixels.
     """
