@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -110,13 +111,14 @@ def temporal_rendering(
         source_access=sources,
     )
     scanner.items_updated = publication.invalidate_temporal_items
+    slots = LocalReadSlots(1)
     app = FastAPI()
     app.include_router(create_raster_feature(publication, registry).router)
     app.include_router(
         create_raster_analysis_router(
             RasterPixelService(sources, 1),
-            RasterStatisticsService(sources, LocalReadSlots(1), 2),
-            source_access=sources,
+            RasterStatisticsService(sources, slots, 2),
+            describe_source=partial(sources.describe, slots),
         )
     )
     tracker, queue = GetMapRequestTracker(2), GeoServerRenderQueue(2)
