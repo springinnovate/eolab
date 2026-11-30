@@ -24,6 +24,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from eolab_jobs.job_notifications import JOB_QUEUE_CHANNEL
+from eolab_jobs.request_slots import PostgresRequestSlots
 
 from eolab_app.processing.models import (
     MAX_STAGED_INPUT_BYTES,
@@ -106,6 +107,19 @@ class PostgresJobStore:
             check=ConnectionPool.check_connection,
             open=False,
             name="processing",
+        )
+
+    def request_slots(self) -> PostgresRequestSlots:
+        """Create the HTTP application's request executor over this durable queue.
+
+        Returns:
+            The executor to start once per app lifespan with this pool and worker limit.
+        """
+        return PostgresRequestSlots(
+            self._pool,
+            self.limits.worker_count,
+            self.limits.lease_seconds,
+            self.conninfo,
         )
 
     def open(self) -> None:

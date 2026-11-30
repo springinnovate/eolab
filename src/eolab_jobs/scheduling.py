@@ -1,4 +1,4 @@
-"""Scheduling metadata supplied by trusted admission adapters."""
+"""Scheduling classes, trusted browser context and request admission errors."""
 
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -12,6 +12,14 @@ class Urgency(IntEnum):
     INTERACTIVE = 0
     NORMAL = 1
     BACKGROUND = 2
+
+
+class RequestSchedulerUnavailable(Exception):
+    """The shared queue could not authorize or confirm a request's native work."""
+
+
+class RequestQueueTimeout(Exception):
+    """A request's queue deadline elapsed before native execution could begin."""
 
 
 # The HTTP composition root supplies this identity only during a browser request.

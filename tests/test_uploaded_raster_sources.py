@@ -34,6 +34,7 @@ from eolab_app.raster.source_models import (
     RasterSourceRequest,
 )
 from eolab_app.raster.sources import PublishedRasterRegistry
+from raster_source_support import LocalReadSlots
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.routes.browser_identity import COOKIE
 from eolab_app.routes.raster_analysis import create_raster_analysis_router
@@ -90,7 +91,7 @@ def test_uploaded_raster_uses_original_pixel_and_statistics_readers(
     uploads.initialize()
     sources = RasterSourceAccess(CatalogAuthority(path), uploads=uploads)
     pixels = RasterPixelService(sources, 2)
-    statistics = RasterStatisticsService(sources, 2, 8)
+    statistics = RasterStatisticsService(sources, LocalReadSlots(2), 8)
 
     async def exercise() -> None:
         """Compare source-backed numerical results and reject another browser."""
@@ -167,7 +168,7 @@ def test_shared_statistics_survive_first_waiter_cancellation(
     uploads = UploadStorage(tmp_path / "uploads")
     uploads.initialize()
     sources = RasterSourceAccess(CatalogAuthority(path), uploads=uploads)
-    statistics = RasterStatisticsService(sources, 1, 8)
+    statistics = RasterStatisticsService(sources, LocalReadSlots(1), 8)
 
     async def exercise() -> None:
         """Delete and cancel while another caller still awaits the same native read."""
@@ -272,7 +273,7 @@ def test_uploaded_raster_http_uses_upload_cookie_without_processing_session(
     app.include_router(
         create_raster_analysis_router(
             RasterPixelService(sources, 2),
-            RasterStatisticsService(sources, 2, 8),
+            RasterStatisticsService(sources, LocalReadSlots(2), 8),
             source_access=sources,
         )
     )

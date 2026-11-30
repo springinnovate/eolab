@@ -164,6 +164,8 @@ def test_shared_jobs_package_dependencies() -> None:
     }
     module_dependencies = {
         "job_notifications.py": sys.stdlib_module_names | {"psycopg"},
+        "request_slots.py": sys.stdlib_module_names
+        | {"psycopg", "psycopg_pool", "eolab_jobs"},
         "scheduling.py": {"collections", "contextvars", "enum", "hmac"},
         "executor_tickets.py": {
             "dataclasses",
@@ -189,6 +191,7 @@ def test_shared_jobs_package_dependencies() -> None:
     [
         ("eolab_jobs.client", ("psycopg", "psycopg_pool")),
         ("eolab_jobs.job_notifications", ("httpx2", "pydantic")),
+        ("eolab_jobs.request_slots", ("eolab_app", "fastapi", "httpx2", "pydantic")),
         (
             "eolab_jobs.executor_tickets",
             ("fastapi", "psycopg_pool", "httpx2", "pydantic"),

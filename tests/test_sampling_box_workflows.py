@@ -58,6 +58,7 @@ from eolab_app.raster.source_authorization import CatalogRasterSourceAuthorizer
 from eolab_app.raster.source_models import TemporalIntervalSelection
 from eolab_app.raster.sources import MountedRasterResolver
 from eolab_app.raster.statistics import read_raster_statistics
+from raster_source_support import LocalReadSlots
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.raster.temporal import TemporalObservation, ResolvedTemporalInterval
 from eolab_app.sampling_area import RasterSamplingArea
@@ -176,7 +177,7 @@ def test_statistics_service_retains_box_identity_through_authorization_cache_and
                         MountedRasterResolver(tmp_path),
                     )
                 ),
-                read_concurrency=1,
+                read_slots=LocalReadSlots(1),
                 cache_entries=32,
                 statistics_reader=read_statistics,
                 paired_statistics_reader=read_pair,

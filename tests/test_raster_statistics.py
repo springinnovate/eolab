@@ -42,6 +42,7 @@ from eolab_app.raster.statistics import (
     selected_raster_area_for_wgs84_bounds,
     strict_raster_value_range,
 )
+from raster_source_support import LocalReadSlots
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.raster.source_access import RasterSourceAccess
 from catalog_selection_support import write_selection
@@ -892,7 +893,9 @@ def test_histogram_window_separates_values_in_one_original_bin(
     )
     monkeypatch.setattr("eolab_app.raster.reader.GeoTiffReader", lambda _: dataset)
     authorizer = _SourceAuthorizer()
-    service = RasterStatisticsService(RasterSourceAccess(authorizer), 1, 32)
+    service = RasterStatisticsService(
+        RasterSourceAccess(authorizer), LocalReadSlots(1), 32
+    )
     identity = {"collectionId": "eolab-mounted-geotiffs", "itemId": ITEM_ID}
 
     async def inspect_windows() -> None:
@@ -1602,7 +1605,7 @@ def test_statistics_service_returns_stable_selection_conflicts(
 
     service = RasterStatisticsService(
         RasterSourceAccess(_SourceAuthorizer()),
-        1,
+        LocalReadSlots(1),
         32,
         statistics_reader=reader,  # type: ignore[arg-type]
     )
@@ -1813,7 +1816,9 @@ def test_statistics_service_coalesces_caches_and_keys_normalized_areas(
         "eolab_app.raster.statistics_service.asyncio.to_thread",
         to_thread,
     )
-    service = RasterStatisticsService(RasterSourceAccess(authorizer), 1, 32)
+    service = RasterStatisticsService(
+        RasterSourceAccess(authorizer), LocalReadSlots(1), 32
+    )
     whole_request = CatalogRasterStatisticsRequest.model_validate({
         "collectionId": "eolab-mounted-geotiffs",
         "itemId": ITEM_ID,
@@ -1895,7 +1900,9 @@ def test_cancelled_coalesced_waiter_preserves_shared_work_and_cache(
         "eolab_app.raster.statistics_service.asyncio.to_thread",
         to_thread,
     )
-    service = RasterStatisticsService(RasterSourceAccess(_SourceAuthorizer()), 1, 32)
+    service = RasterStatisticsService(
+        RasterSourceAccess(_SourceAuthorizer()), LocalReadSlots(1), 32
+    )
     request = CatalogRasterStatisticsRequest.model_validate({
         "collectionId": "eolab-mounted-geotiffs",
         "itemId": ITEM_ID,
@@ -1970,7 +1977,7 @@ def test_statistics_service_keys_cache_by_fixed_policy_parameters(
 
     service = RasterStatisticsService(
         RasterSourceAccess(_SourceAuthorizer()),
-        1,
+        LocalReadSlots(1),
         32,
         statistics_reader=statistics_reader,  # type: ignore[arg-type]
     )
@@ -2065,7 +2072,7 @@ def test_statistics_service_authorizes_selection_once_per_request(
 
     service = RasterStatisticsService(
         RasterSourceAccess(_SourceAuthorizer()),
-        1,
+        LocalReadSlots(1),
         32,
         catalog_selection_reader=reader,
         statistics_reader=compute,
@@ -2158,7 +2165,10 @@ def test_cancelled_statistics_request_keeps_admission_until_worker_finishes(
         to_thread,
     )
     service = RasterStatisticsService(
-        RasterSourceAccess(_SourceAuthorizer(authorizations)), 1, 32, queue_capacity=0
+        RasterSourceAccess(_SourceAuthorizer(authorizations)),
+        LocalReadSlots(1),
+        32,
+        queue_capacity=0,
     )
 
     async def cancel_during_read() -> None:
@@ -2246,7 +2256,10 @@ def test_statistics_service_caps_distinct_work_and_coalesces_at_capacity(
         to_thread,
     )
     service = RasterStatisticsService(
-        RasterSourceAccess(_SourceAuthorizer(authorizations)), 2, 32, queue_capacity=0
+        RasterSourceAccess(_SourceAuthorizer(authorizations)),
+        LocalReadSlots(2),
+        32,
+        queue_capacity=0,
     )
 
     async def exercise_admission() -> None:

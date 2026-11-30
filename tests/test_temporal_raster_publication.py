@@ -25,6 +25,7 @@ from eolab_app.raster.source_access import RasterSourceAccess
 from eolab_app.raster.source_authorization import CatalogRasterSourceAuthorizer
 from eolab_app.raster.source_models import RasterSourceRequest
 from eolab_app.raster.sources import MountedRasterResolver, PublishedRasterRegistry
+from raster_source_support import LocalReadSlots
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.rendering.composite import CompositeMapRenderingService
 from eolab_app.rendering.render_queue import GeoServerRenderQueue
@@ -114,7 +115,7 @@ def temporal_rendering(
     app.include_router(
         create_raster_analysis_router(
             RasterPixelService(sources, 1),
-            RasterStatisticsService(sources, 1, 2),
+            RasterStatisticsService(sources, LocalReadSlots(1), 2),
             source_access=sources,
         )
     )
