@@ -27,6 +27,7 @@ from eolab_app.raster.source_access import RasterSourceAccess
 from eolab_app.raster.source_authorization import CatalogRasterSourceAuthorizer
 from eolab_app.raster.source_models import TemporalIntervalSelection, TemporalTimeQuery
 from eolab_app.raster.sources import MountedRasterResolver
+from raster_source_support import LocalReadSlots
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.raster.reader import open_raster_data
 from eolab_app.routes.raster_analysis import create_raster_analysis_router
@@ -136,7 +137,7 @@ def test_api_reads_selections_and_refreshes_statistics(era5_archive: Path) -> No
         return read_raster_statistics(data, area, cancellation_requested)
 
     statistics = RasterStatisticsService(
-        sources, 1, 20, statistics_reader=count_statistics_reads
+        sources, LocalReadSlots(1), 20, statistics_reader=count_statistics_reads
     )
     scanner.items_updated = statistics.invalidate_temporal_items
     asyncio.run(scan(scanner))

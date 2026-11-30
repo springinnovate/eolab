@@ -13,9 +13,9 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 import rasterio
 from functools import partial
@@ -34,6 +34,7 @@ from eolab_app.raster.errors import (
     RasterSamplingBoxOutsideSourceError,
     RasterStatisticsCapacityError,
     RasterStatisticsQueueTimeoutError,
+    RasterUpstreamError,
 )
 from eolab_app.raster.models import (
     CatalogRasterPairRequest,
@@ -60,6 +61,7 @@ from eolab_app.raster.source_models import (
     raster_source_reference,
 )
 from eolab_app.source_files import finish_source_task
+from eolab_jobs.scheduling import RequestQueueTimeout, RequestSchedulerUnavailable
 from eolab_app.raster.read_cancellation import (
     RasterReadCancellationCheck,
     RasterReadCancelled,
@@ -102,9 +104,64 @@ def _private_vector_area(area: RasterSamplingArea) -> bool:
 
 _SingleRasterResult = RasterStatistics | RasterBoxPreview
 _StatisticsResult = _SingleRasterResult | RasterPairedStatistics
+
+
+async def _run_native_reader[Result](
+    private: bool,
+    cancellation: threading.Event,
+    reader: Callable[..., Result],
+    *arguments: Any,
+) -> Result:
+    """Return the native result after the supervised child or thread has exited.
+
+    Args:
+        private: Use the existing bounded child process for a private source.
+        cancellation: Stop predicate checked between native reads in a public thread.
+        reader: Installed numerical operation.
+        arguments: Authorized sources and sampling policy preceding the stop predicate.
+
+    Returns:
+        The operation's ordinary, categorical, preview, or paired statistics.
+
+    Raises:
+        asyncio.CancelledError: After native exit on cancellation or a lost grant.
+    """
+    if private:
+        return await read_private_raster(reader, *arguments, None)
+    task = asyncio.create_task(
+        asyncio.to_thread(reader, *arguments, cancellation.is_set)
+    )
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        cancellation.set()
+        await finish_source_task(task)
+        raise
+
+
 _StatisticsReader = Callable[
     [RasterData, RasterSamplingArea, RasterReadCancellationCheck | None], _SingleRasterResult
 ]
+
+
+class StatisticsReadSlots(Protocol):
+    """Shared worker capacity available to authorized, request-scoped raster reads."""
+
+    worker_count: int
+
+    def acquire(
+        self, operation: str, wait_seconds: float
+    ) -> AbstractAsyncContextManager[None]:
+        """Hold a worker slot for an ordinary or paired native read.
+
+        Args:
+            operation: Installed operation requesting a turn.
+            wait_seconds: Maximum time to wait for the committed start.
+
+        Returns:
+            A context kept open until the native read exits.
+        """
+        ...
 
 
 class _CategoricalStatisticsReader(Protocol):
@@ -157,7 +214,7 @@ class _InflightStatistics:
 class RasterStatisticsService:
     """Schedule authorized raster statistics reads and share identical requests.
 
-    Distinct computations wait in FIFO order for configured read capacity.
+    Cache misses claim shared execution capacity for the complete native read.
     Callers requesting an identical cache identity share one queued or active read.
     Ordinary and paired completed results share one configured cache budget.
     """
@@ -165,7 +222,7 @@ class RasterStatisticsService:
     def __init__(
         self,
         source_access: RasterSourceAccess,
-        read_concurrency: int,
+        read_slots: StatisticsReadSlots,
         cache_entries: int,
         catalog_selection_reader: CatalogSelectionReader | None = None,
         statistics_reader: Callable[
@@ -194,7 +251,7 @@ class RasterStatisticsService:
 
         Args:
             source_access: Scoped catalog/private source authorization.
-            read_concurrency: Maximum simultaneous native raster reads.
+            read_slots: Shared scheduler authority for new native reads.
             cache_entries: Maximum completed ordinary and paired statistics
                 documents retained in one combined cache.
             catalog_selection_reader: Resolves catalog feature selections to
@@ -213,8 +270,6 @@ class RasterStatisticsService:
         Raises:
             ValueError: If capacity limits are invalid or the wait is not finite and positive.
         """
-        if read_concurrency < 1:
-            raise ValueError("Raster statistics concurrency must be positive")
         if cache_entries < 1:
             raise ValueError("Raster statistics cache size must be positive")
         if queue_capacity < 0 or max_waiters < 1:
@@ -224,8 +279,8 @@ class RasterStatisticsService:
         if not math.isfinite(queue_wait_seconds) or queue_wait_seconds <= 0:
             raise ValueError("Statistics queue wait must be finite and positive")
         self._source_access = source_access
-        self._read_semaphore = asyncio.Semaphore(read_concurrency)
-        self._maximum_inflight = read_concurrency + queue_capacity
+        self._read_slots = read_slots
+        self._maximum_inflight = read_slots.worker_count + queue_capacity
         self._queue_wait_seconds = queue_wait_seconds
         self._max_waiters = max_waiters
         self._waiter_count = 0
@@ -242,6 +297,15 @@ class RasterStatisticsService:
         ] = OrderedDict()
         self._inflight: dict[tuple[object, ...], _InflightStatistics] = {}
         self._state_lock = asyncio.Lock()
+
+    async def close(self) -> None:
+        """Cancel queued reads and join active native work before the scheduler closes."""
+        tasks = tuple(self._tasks)
+        for work in self._inflight.values():
+            work.cancellation_requested.set()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def invalidate_temporal_items(
         self, item_keys: tuple[tuple[str, str], ...]
@@ -602,11 +666,13 @@ class RasterStatisticsService:
     async def _wait_for_read_capacity(
         self,
         cache_key: tuple[object, ...],
+        kind: Literal["ordinary", "paired"],
     ) -> AsyncIterator[None]:
-        """Wait in arrival order, then retain capacity until the reader returns.
+        """Wait for a shared interactive start and hold its slot through native exit.
 
         Args:
             cache_key: Identity of the queued ordinary or paired calculation.
+            kind: Numerical operation requesting an interactive start.
 
         Yields:
             None when this calculation may start its bounded raster read.
@@ -614,13 +680,33 @@ class RasterStatisticsService:
         Raises:
             RasterStatisticsQueueTimeoutError: If capacity is not available in time.
             RasterReadCancelled: If all callers have left before reading starts.
+            RasterUpstreamError: If the shared scheduler cannot confirm capacity or native exit.
             asyncio.CancelledError: If the queued calculation is canceled.
         """
         queued_at = time.perf_counter()
+        operation = (
+            "raster.paired-statistics.v1"
+            if kind == "paired"
+            else "raster.statistics.v1"
+        )
         try:
-            async with asyncio.timeout(self._queue_wait_seconds):
-                await self._read_semaphore.acquire()
-        except TimeoutError as error:
+            async with self._read_slots.acquire(operation, self._queue_wait_seconds):
+                read_started = time.perf_counter()
+                async with self._state_lock:
+                    work = self._inflight.get(cache_key)
+                    if work is None or work.task is not asyncio.current_task():
+                        raise RasterReadCancelled
+                    work.started = True
+                try:
+                    yield
+                finally:
+                    _LOGGER.info(
+                        "Histogram read finished: kind=%s queue_wait_seconds=%.3f read_seconds=%.3f",
+                        kind,
+                        read_started - queued_at,
+                        time.perf_counter() - read_started,
+                    )
+        except RequestQueueTimeout as error:
             _LOGGER.info(
                 "Histogram queue wait expired after %.3f seconds",
                 time.perf_counter() - queued_at,
@@ -628,22 +714,10 @@ class RasterStatisticsService:
             raise RasterStatisticsQueueTimeoutError(
                 "The histogram request waited too long for a reader. Try again shortly."
             ) from error
-        read_started = time.perf_counter()
-        try:
-            async with self._state_lock:
-                work = self._inflight.get(cache_key)
-                if work is None or work.task is not asyncio.current_task():
-                    raise RasterReadCancelled
-                work.started = True
-            yield
-        finally:
-            self._read_semaphore.release()
-            _LOGGER.info(
-                "Histogram read finished: kind=%s queue_wait_seconds=%.3f read_seconds=%.3f",
-                "paired" if cache_key[0] == "paired" else "ordinary",
-                read_started - queued_at,
-                time.perf_counter() - read_started,
-            )
+        except RequestSchedulerUnavailable as error:
+            raise RasterUpstreamError(
+                "The job scheduler is unavailable. Try again shortly."
+            ) from error
 
     async def _compute_paired(
         self,
@@ -678,7 +752,7 @@ class RasterStatisticsService:
             ValueError: If source or bounded-read contracts are invalid.
         """
         try:
-            async with self._wait_for_read_capacity(cache_key):
+            async with self._wait_for_read_capacity(cache_key, "paired"):
                 require_active_raster_read(cancellation_requested.is_set)
                 options = {}
                 if isinstance(sampling_area, CatalogSelectionSamplingArea):
@@ -692,26 +766,18 @@ class RasterStatisticsService:
                     or authorized_y.private
                     or _private_vector_area(sampling_area)
                 )
-                execute = read_private_raster if private else asyncio.to_thread
-                statistics = await execute(
+                statistics = await _run_native_reader(
+                    private,
+                    cancellation_requested,
                     partial(self._paired_statistics_reader, **options),
                     authorized_x.data,
                     authorized_y.data,
                     selected_bounds,
-                    None if private else cancellation_requested.is_set,
                 )
-                require_active_raster_read(cancellation_requested.is_set)
-                async with self._state_lock:
-                    work = self._inflight.get(cache_key)
-                    if (
-                        work is None
-                        or work.task is not asyncio.current_task()
-                        or work.waiter_count == 0
-                        or cancellation_requested.is_set()
-                    ):
-                        raise RasterReadCancelled
-                    self._remember_completed(cache_key, statistics)
-                return statistics
+            await self._remember_completed(
+                cache_key, statistics, cancellation_requested
+            )
+            return statistics
         finally:
             async with self._state_lock:
                 work = self._inflight.get(cache_key)
@@ -748,10 +814,10 @@ class RasterStatisticsService:
             work.cancellation_requested.set()
             if self._inflight.get(cache_key) is work:
                 self._inflight.pop(cache_key)
-            if not work.started or stop_native:
+            join = not work.started or stop_native
+            if join:
                 work.task.cancel()
-                self._tasks.discard(work.task)
-        if stop_native:
+        if join:
             await finish_source_task(work.task)
 
     async def _compute_statistics(
@@ -785,36 +851,19 @@ class RasterStatisticsService:
             ValueError: If source or sampling contracts are invalid.
         """
         try:
-            async with self._wait_for_read_capacity(cache_key):
+            async with self._wait_for_read_capacity(cache_key, "ordinary"):
                 require_active_raster_read(cancellation_requested.is_set)
-                execute = (
-                    read_private_raster
-                    if authorized_raster.private or _private_vector_area(sampling_area)
-                    else asyncio.to_thread
-                )
-                statistics = await execute(
+                statistics = await _run_native_reader(
+                    authorized_raster.private or _private_vector_area(sampling_area),
+                    cancellation_requested,
                     reader,
                     authorized_raster.data,
                     sampling_area,
-                    (
-                        None
-                        if authorized_raster.private
-                        or _private_vector_area(sampling_area)
-                        else cancellation_requested.is_set
-                    ),
                 )
-                require_active_raster_read(cancellation_requested.is_set)
-                async with self._state_lock:
-                    work = self._inflight.get(cache_key)
-                    if (
-                        work is None
-                        or work.task is not asyncio.current_task()
-                        or work.waiter_count == 0
-                        or cancellation_requested.is_set()
-                    ):
-                        raise RasterReadCancelled
-                    self._remember_completed(cache_key, statistics)
-                return statistics
+            await self._remember_completed(
+                cache_key, statistics, cancellation_requested
+            )
+            return statistics
         finally:
             async with self._state_lock:
                 work = self._inflight.get(cache_key)
@@ -823,27 +872,40 @@ class RasterStatisticsService:
                     if work.waiter_count == 0:
                         self._inflight.pop(cache_key)
 
-    def _remember_completed(
+    async def _remember_completed(
         self,
         cache_key: tuple[object, ...],
         statistics: _StatisticsResult,
+        cancellation: threading.Event,
     ) -> None:
         """Retain one completed result within the combined LRU budget.
 
-        The caller must hold ``_state_lock`` so ordinary and paired workers
-        cannot transiently exceed the configured process-wide limit.
+        Call only after the scheduler confirms the stopped attempt.
 
         Args:
             cache_key: Complete ordinary or paired computation identity.
             statistics: Valid completed result for that identity.
+            cancellation: Last-waiter stop signal for this read.
 
         Returns:
             None after retaining the result and evicting older entries.
+
+        Raises:
+            RasterReadCancelled: If no active waiter still owns this calculation.
         """
-        self._cache[cache_key] = statistics
-        self._cache.move_to_end(cache_key)
-        while len(self._cache) > self._cache_entries:
-            self._cache.popitem(last=False)
+        async with self._state_lock:
+            work = self._inflight.get(cache_key)
+            if (
+                work is None
+                or work.task is not asyncio.current_task()
+                or not work.waiter_count
+                or cancellation.is_set()
+            ):
+                raise RasterReadCancelled
+            self._cache[cache_key] = statistics
+            self._cache.move_to_end(cache_key)
+            while len(self._cache) > self._cache_entries:
+                self._cache.popitem(last=False)
 
     @asynccontextmanager
     async def _open_sampling_area(

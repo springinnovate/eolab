@@ -17,6 +17,7 @@ from rasterio.transform import from_origin
 from eolab_app.main import create_app
 import eolab_app.main as application_module
 from eolab_app.settings import load_settings
+from raster_source_support import local_statistics_slots
 from tests.app_support import (
     GeoServerPublicationMock,
     TEST_GEOTIFF_ITEM_ID,
@@ -102,10 +103,9 @@ def test_configuration_endpoint_reads_environment(
     settings = load_settings(version_file_path)
     assert (
         settings.raster_pixel_read_concurrency,
-        settings.raster_statistics_read_concurrency,
         settings.raster_statistics_cache_entries,
         settings.composite_tile_cache_bytes,
-    ) == (2, 1, 32, 134217728)
+    ) == (2, 32, 134217728)
     assert "valid-admin-password" not in repr(settings)
     assert "http://geoserver:8080" not in response.text
     assert "http://geoserver:9404" not in response.text
@@ -630,6 +630,7 @@ def test_pixel_probe_samples_catalog_raster_without_geoserver(
     }
 
 
+@pytest.mark.usefixtures("local_statistics_slots")
 def test_raster_statistics_sample_a_projected_catalog_raster(
     configured_environment: None,
     monkeypatch: pytest.MonkeyPatch,
@@ -951,6 +952,9 @@ def test_raster_statistics_disconnect_cancels_the_service_waiter(
             self.started = asyncio.Event()
             self.canceled = asyncio.Event()
 
+        async def close(self) -> None:
+            """Finish the route fixture after its request has observed cancellation."""
+
         async def invalidate_temporal_items(
             self, item_keys: tuple[tuple[str, str], ...]
         ) -> None:
@@ -1015,9 +1019,7 @@ def test_raster_statistics_disconnect_cancels_the_service_waiter(
     statistics_service = BlockingStatisticsService()
     monkeypatch.setattr(
         "eolab_app.main.RasterStatisticsService",
-        lambda _registry, _read_concurrency, _cache_entries, **_kwargs: (
-            statistics_service
-        ),
+        lambda _registry, _read_slots, _cache_entries, **_kwargs: (statistics_service),
     )
     application = create_app(version_file_path)
     request_body = json.dumps(request_document).encode()
@@ -1264,7 +1266,6 @@ def test_load_settings_rejects_blank_version(
         ("MAP_RENDER_QUEUE_CAPACITY", "1.5"),
         ("MAP_RENDER_QUEUE_WAIT_SECONDS", "invalid"),
         ("RASTER_PIXEL_READ_CONCURRENCY", "1.5"),
-        ("RASTER_STATISTICS_READ_CONCURRENCY", "1.5"),
         ("RASTER_STATISTICS_CACHE_ENTRIES", "1.5"),
         ("RASTER_STATISTICS_QUEUE_CAPACITY", "1.5"),
         ("RASTER_STATISTICS_MAX_WAITERS", "1.5"),
@@ -1356,7 +1357,6 @@ def test_load_settings_rejects_invalid_scan_path_lists(
         ("MAP_RENDER_QUEUE_WAIT_SECONDS", "nan"),
         ("MAP_RENDER_QUEUE_WAIT_SECONDS", "inf"),
         ("RASTER_PIXEL_READ_CONCURRENCY", "0"),
-        ("RASTER_STATISTICS_READ_CONCURRENCY", "0"),
         ("RASTER_STATISTICS_CACHE_ENTRIES", "0"),
         ("RASTER_STATISTICS_QUEUE_CAPACITY", "-1"),
         ("RASTER_STATISTICS_MAX_WAITERS", "0"),

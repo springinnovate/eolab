@@ -33,6 +33,7 @@ from eolab_app.raster.source_models import (
     RasterPairSourceRequest,
     RunArtifactReference,
 )
+from raster_source_support import LocalReadSlots
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.routes.raster_analysis import create_raster_analysis_router
 from eolab_app.source_files import (
@@ -347,7 +348,7 @@ def test_catalog_and_private_sources_use_the_same_native_analysis(
     authority = FileAuthority(path)
     sources = RasterSourceAccess(CatalogAuthority(path), authority.files())
     pixels, statistics = RasterPixelService(sources, 2), RasterStatisticsService(
-        sources, 2, 8
+        sources, LocalReadSlots(2), 8
     )
 
     async def exercise() -> None:
@@ -428,7 +429,7 @@ def test_metadata_and_services_support_embedded_validity_masks(
         )
         assert pixel.in_bounds and pixel.value is None
         statistics = asyncio.run(
-            RasterStatisticsService(sources, 1, 1).get(
+            RasterStatisticsService(sources, LocalReadSlots(1), 1).get(
                 RasterStatisticsSourceRequest(source=PRIVATE), "owner"
             )
         )
@@ -452,7 +453,8 @@ def test_sampling_box_coverage_uses_the_original_grid(
     app = FastAPI()
     app.include_router(
         create_raster_analysis_router(
-            RasterPixelService(sources, 1), RasterStatisticsService(sources, 1, 8)
+            RasterPixelService(sources, 1),
+            RasterStatisticsService(sources, LocalReadSlots(1), 8),
         )
     )
     with TestClient(app) as client:
@@ -514,7 +516,7 @@ def test_private_analysis_requests_are_path_free_and_keep_legacy_catalog_request
     app.include_router(
         create_raster_analysis_router(
             RasterPixelService(sources, 2),
-            RasterStatisticsService(sources, 2, 8),
+            RasterStatisticsService(sources, LocalReadSlots(2), 8),
             source_access=sources,
             session_owner=lambda request, response: request.cookies.get(
                 "session", "foreign"
@@ -585,7 +587,7 @@ def test_projected_grid_metadata_keeps_source_authorization_and_releases_reads(
     app.include_router(
         create_raster_analysis_router(
             RasterPixelService(sources, 2),
-            RasterStatisticsService(sources, 2, 8),
+            RasterStatisticsService(sources, LocalReadSlots(2), 8),
             source_access=sources,
             session_owner=lambda request, response: request.cookies.get(
                 "session", "foreign"
@@ -677,7 +679,7 @@ def test_coalesced_private_read_retains_files_until_its_last_waiter_stops(
             "eolab_app.raster.statistics_service.read_private_raster", native
         )
         sources = RasterSourceAccess(CatalogAuthority(path), authority.files())
-        service = RasterStatisticsService(sources, 1, 8)
+        service = RasterStatisticsService(sources, LocalReadSlots(1), 8)
         request = RasterStatisticsSourceRequest(source=PRIVATE)
         first = asyncio.create_task(service.get(request, "owner"))
         await asyncio.wait_for(entered.wait(), 10)
@@ -881,7 +883,7 @@ def test_vector_result_lease_outlives_coalesced_statistics_and_native_cancel(
             "eolab_app.raster.statistics_service.read_private_raster", native
         )
         service = RasterStatisticsService(
-            RasterSourceAccess(CatalogAuthority(path)), 1, 8, sampler
+            RasterSourceAccess(CatalogAuthority(path)), LocalReadSlots(1), 8, sampler
         )
         request = (
             CatalogRasterPairRequest(
@@ -942,7 +944,7 @@ def test_vector_result_statistics_recheck_owner_and_expiry_before_cached_deliver
         "eolab_app.raster.statistics_service.read_private_raster", native
     )
     service = RasterStatisticsService(
-        RasterSourceAccess(CatalogAuthority(path)), 1, 8, sampler
+        RasterSourceAccess(CatalogAuthority(path)), LocalReadSlots(1), 8, sampler
     )
 
     async def exercise() -> None:
@@ -978,7 +980,7 @@ def test_invalid_vector_result_calculation_returns_an_analysis_conflict(
         }
     )
     service = RasterStatisticsService(
-        RasterSourceAccess(CatalogAuthority(path)), 1, 8, sampler
+        RasterSourceAccess(CatalogAuthority(path)), LocalReadSlots(1), 8, sampler
     )
     request = CatalogRasterStatisticsRequest(**CATALOG, catalogSelection=invalid)
     with pytest.raises(RasterConflictError, match="Field 'missing' is unavailable"):
@@ -1015,7 +1017,7 @@ def test_revocation_during_read_prevents_delivery_and_cache_cannot_restore_acces
         "eolab_app.raster.statistics_service.read_private_raster", read_and_revoke
     )
     sources = RasterSourceAccess(CatalogAuthority(path), authority.files())
-    service = RasterStatisticsService(sources, 1, 8)
+    service = RasterStatisticsService(sources, LocalReadSlots(1), 8)
 
     async def exercise() -> None:
         """Reject both the completed read and a later request for its cached values."""
@@ -1072,7 +1074,9 @@ def test_private_statistics_cache_is_separate_for_each_owner(tmp_path: Path) -> 
     authority = FileAuthority(path)
     authority.owners.add("second-owner")
     service = RasterStatisticsService(
-        RasterSourceAccess(CatalogAuthority(path), authority.files()), 1, 8
+        RasterSourceAccess(CatalogAuthority(path), authority.files()),
+        LocalReadSlots(1),
+        8,
     )
 
     async def exercise() -> None:
@@ -1096,7 +1100,9 @@ def test_private_no_overlap_uses_the_existing_statistics_error(tmp_path: Path) -
     path = write_source(tmp_path / "source.tif")
     authority = FileAuthority(path)
     service = RasterStatisticsService(
-        RasterSourceAccess(CatalogAuthority(path), authority.files()), 1, 8
+        RasterSourceAccess(CatalogAuthority(path), authority.files()),
+        LocalReadSlots(1),
+        8,
     )
     bounds = {"west": 10, "south": 10, "east": 11, "north": 11}
 

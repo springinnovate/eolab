@@ -18,6 +18,7 @@ from eolab_app.raster.models import (
     CatalogRasterStatisticsRequest,
     CatalogRasterPairRequest,
 )
+from raster_source_support import LocalReadSlots
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.raster.source_access import RasterSourceAccess
 from eolab_app.routes.raster_analysis import create_raster_analysis_router
@@ -102,7 +103,7 @@ class ControlledReaders:
         """
         return RasterStatisticsService(
             RasterSourceAccess(_PairSourceAuthorizer(Path("."))),
-            1,
+            LocalReadSlots(1),
             8,
             statistics_reader=self.read,
             paired_statistics_reader=self.read,
@@ -395,7 +396,7 @@ def test_fifo_survives_a_failed_read_and_a_canceled_middle_request() -> None:
 
     service = RasterStatisticsService(
         RasterSourceAccess(_PairSourceAuthorizer(Path("."))),
-        1,
+        LocalReadSlots(1),
         8,
         statistics_reader=read,
     )

@@ -131,11 +131,6 @@ def test_raster_capacity_is_deployer_configurable() -> None:
         in compose
     )
     assert (
-        '"RASTER_STATISTICS_READ_CONCURRENCY='
-        '${EOLAB_RASTER_STATISTICS_READ_CONCURRENCY:-1}"'
-        in compose
-    )
-    assert (
         '"RASTER_STATISTICS_CACHE_ENTRIES='
         '${EOLAB_RASTER_STATISTICS_CACHE_ENTRIES:-32}"'
         in compose

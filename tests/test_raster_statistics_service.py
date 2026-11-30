@@ -20,6 +20,7 @@ from eolab_app.raster.models import (
     RasterValueRange,
 )
 from eolab_app.raster.read_cancellation import RasterReadCancellationCheck
+from raster_source_support import LocalReadSlots
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.raster.source_access import RasterSourceAccess
 from eolab_app.sampling_area import RasterSamplingArea
@@ -172,7 +173,7 @@ def test_statistics_service_caches_by_approved_source_signature(
 
     service = RasterStatisticsService(
         RasterSourceAccess(source_authorizer),
-        read_concurrency=1,
+        read_slots=LocalReadSlots(1),
         cache_entries=32,
         statistics_reader=reader,
     )
@@ -238,7 +239,7 @@ def test_statistics_service_keys_pairs_by_ordered_identities_and_signatures(
 
     service = RasterStatisticsService(
         RasterSourceAccess(source_authorizer),
-        read_concurrency=1,
+        read_slots=LocalReadSlots(1),
         cache_entries=32,
         paired_statistics_reader=reader,
     )
@@ -328,7 +329,7 @@ def test_paired_statistics_cancellation_preserves_a_coalesced_waiter(
 
     service = RasterStatisticsService(
         RasterSourceAccess(source_authorizer),
-        read_concurrency=1,
+        read_slots=LocalReadSlots(1),
         cache_entries=4,
         paired_statistics_reader=reader,
     )
@@ -426,7 +427,7 @@ def test_paired_last_waiter_cancellation_retains_shared_capacity(
 
     service = RasterStatisticsService(
         RasterSourceAccess(source_authorizer),
-        read_concurrency=1,
+        read_slots=LocalReadSlots(1),
         cache_entries=4,
         queue_capacity=0,
         statistics_reader=ordinary_reader,
@@ -530,7 +531,7 @@ def test_statistics_service_shares_one_completed_cache_budget(
 
     service = RasterStatisticsService(
         RasterSourceAccess(source_authorizer),
-        read_concurrency=1,
+        read_slots=LocalReadSlots(1),
         cache_entries=1,
         statistics_reader=ordinary_reader,
         paired_statistics_reader=paired_reader,
@@ -618,7 +619,7 @@ def test_categorical_statistics_share_admission_and_cache_by_codes_and_source(
         """
         service = RasterStatisticsService(
             RasterSourceAccess(authorizer),
-            1,
+            LocalReadSlots(1),
             8,
             categorical_statistics_reader=categorical_reader,
             statistics_reader=lambda *_: _statistics(1),

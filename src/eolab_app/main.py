@@ -426,9 +426,10 @@ def create_app(
                 "This drawn polygon area could not be read. Choose the polygon layer again."
             ) from error
 
+    request_slots = processing_store.request_slots()
     raster_statistics_service = RasterStatisticsService(
         raster_sources,
-        app_global_configuration.raster_statistics_read_concurrency,
+        request_slots,
         app_global_configuration.raster_statistics_cache_entries,
         catalog_selection_reader=vector_selection_reader,
         polygon_area_reader=read_histogram_polygon_area,
@@ -706,6 +707,8 @@ def create_app(
         async with AsyncExitStack() as client_stack:
             client_stack.push_async_callback(asyncio.to_thread, processing_store.close)
             processing_store.open()
+            request_slots.start()
+            client_stack.push_async_callback(request_slots.close)
             client_stack.push_async_callback(
                 asyncio.to_thread, habitat_preparation_selections.close
             )
@@ -721,6 +724,7 @@ def create_app(
             ):
                 client_stack.push_async_callback(client.aclose)
             client_stack.push_async_callback(render_queue.close)
+            client_stack.push_async_callback(raster_statistics_service.close)
             publication_cleanup = asyncio.create_task(reconcile_output_publications())
             upload_cleanup = asyncio.create_task(
                 remove_expired_uploads_and_unused_inputs()
