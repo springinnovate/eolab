@@ -1,6 +1,7 @@
 """Verify admitted temporal selections through the existing raster API and refresh."""
 
 import asyncio
+from functools import partial
 from pathlib import Path
 import shutil
 from unittest.mock import AsyncMock, Mock
@@ -136,8 +137,9 @@ def test_api_reads_selections_and_refreshes_statistics(era5_archive: Path) -> No
         read_count += 1
         return read_raster_statistics(data, area, cancellation_requested)
 
+    slots = LocalReadSlots(1)
     statistics = RasterStatisticsService(
-        sources, LocalReadSlots(1), 20, statistics_reader=count_statistics_reads
+        sources, slots, 20, statistics_reader=count_statistics_reads
     )
     scanner.items_updated = statistics.invalidate_temporal_items
     asyncio.run(scan(scanner))
@@ -149,7 +151,7 @@ def test_api_reads_selections_and_refreshes_statistics(era5_archive: Path) -> No
         create_raster_analysis_router(
             RasterPixelService(sources, 1),
             statistics,
-            source_access=sources,
+            describe_source=partial(sources.describe, slots),
         )
     )
     source = {

@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -119,7 +120,9 @@ def test_uploaded_raster_uses_original_pixel_and_statistics_readers(
             await statistics.get(request, owner=OWNER, upload_owner="b" * 64)
         with pytest.raises(SourceFileError):
             await sources.resolve(reference, OWNER)
-        metadata = await sources.describe(reference, upload_owner=OWNER)
+        metadata = await sources.describe(
+            LocalReadSlots(2), reference, upload_owner=OWNER
+        )
         assert metadata["source"] == reference.model_dump(by_alias=True)
         assert metadata["version"] == str(record.id)
 
@@ -269,12 +272,13 @@ def test_uploaded_raster_http_uses_upload_cookie_without_processing_session(
     uploads.initialize()
     record = asyncio.run(store_raster(uploads, path))
     sources = RasterSourceAccess(CatalogAuthority(path), uploads=uploads)
+    slots = LocalReadSlots(2)
     app = FastAPI()
     app.include_router(
         create_raster_analysis_router(
             RasterPixelService(sources, 2),
-            RasterStatisticsService(sources, LocalReadSlots(2), 8),
-            source_access=sources,
+            RasterStatisticsService(sources, slots, 8),
+            describe_source=partial(sources.describe, slots),
         )
     )
     body = {

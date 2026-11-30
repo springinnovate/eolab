@@ -22,6 +22,7 @@ from eolab_app.main import create_app
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.processing.models import PreparedJobPlan, ProcessingLimits
 from eolab_app.raster.errors import RasterUpstreamError
+from eolab_app.raster.models import CatalogRasterRequest
 from eolab_app.raster.source_access import RasterSourceAccess
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.routes.browser_identity import COOKIE
@@ -346,7 +347,7 @@ def test_stopping_read_holds_capacity_until_native_exit(
 def test_scheduler_outage_serves_cached_results_and_rejects_misses(
     store: PostgresJobStore, tmp_path: Path
 ) -> None:
-    """Authorize hits during a PostgreSQL outage without allowing a new native read.
+    """Serve a cached histogram during a PostgreSQL outage and reject new native reads.
 
     Args:
         store: Queue whose real connection pool can be taken offline after warming the cache.
@@ -355,8 +356,9 @@ def test_scheduler_outage_serves_cached_results_and_rejects_misses(
     readers = ControlledReaders()
     readers.release.set()
     slots = store.request_slots()
+    sources = RasterSourceAccess(_PairSourceAuthorizer(tmp_path))
     service = RasterStatisticsService(
-        RasterSourceAccess(_PairSourceAuthorizer(tmp_path)),
+        sources,
         slots,
         4,
         statistics_reader=readers.read,
@@ -371,6 +373,8 @@ def test_scheduler_outage_serves_cached_results_and_rejects_misses(
             assert await service.get(ordinary_request()) is warm
             with pytest.raises(RasterUpstreamError, match="scheduler is unavailable"):
                 await service.get_paired(paired_request())
+            with pytest.raises(RasterUpstreamError, match="scheduler is unavailable"):
+                await sources.describe(slots, CatalogRasterRequest(**SOURCE))
             assert readers.calls == ["ordinary"]
         finally:
             await service.close()

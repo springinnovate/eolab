@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 import hashlib
+from functools import partial
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -415,7 +416,9 @@ def test_metadata_and_services_support_embedded_validity_masks(
     path = write_source(tmp_path / "source.tif", masked)
     authority = FileAuthority(path)
     sources = RasterSourceAccess(CatalogAuthority(path), authority.files())
-    result = asyncio.run(sources.describe(RunArtifactReference(**PRIVATE), "owner"))
+    result = asyncio.run(
+        sources.describe(LocalReadSlots(2), RunArtifactReference(**PRIVATE), "owner")
+    )
     assert result["width"] == 4 and result["height"] == 4
     assert result["version"] == authority.sha256
     assert result["capabilities"]["pixels"]["supported"]
@@ -512,12 +515,13 @@ def test_private_analysis_requests_are_path_free_and_keep_legacy_catalog_request
     path = write_source(tmp_path / "source.tif")
     authority = FileAuthority(path)
     sources = RasterSourceAccess(CatalogAuthority(path), authority.files())
+    slots = LocalReadSlots(2)
     app = FastAPI()
     app.include_router(
         create_raster_analysis_router(
             RasterPixelService(sources, 2),
-            RasterStatisticsService(sources, LocalReadSlots(2), 8),
-            source_access=sources,
+            RasterStatisticsService(sources, slots, 8),
+            describe_source=partial(sources.describe, slots),
             session_owner=lambda request, response: request.cookies.get(
                 "session", "foreign"
             ),
@@ -583,12 +587,13 @@ def test_projected_grid_metadata_keeps_source_authorization_and_releases_reads(
     path = write_source(tmp_path / "source.tif")
     authority = FileAuthority(path)
     sources = RasterSourceAccess(CatalogAuthority(path), authority.files())
+    slots = LocalReadSlots(2)
     app = FastAPI()
     app.include_router(
         create_raster_analysis_router(
             RasterPixelService(sources, 2),
-            RasterStatisticsService(sources, LocalReadSlots(2), 8),
-            source_access=sources,
+            RasterStatisticsService(sources, slots, 8),
+            describe_source=partial(sources.describe, slots),
             session_owner=lambda request, response: request.cookies.get(
                 "session", "foreign"
             ),

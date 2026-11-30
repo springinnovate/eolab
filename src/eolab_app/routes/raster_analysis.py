@@ -27,7 +27,7 @@ from eolab_app.raster.models import (
 )
 from eolab_app.raster.pixel_service import RasterPixelService
 from eolab_app.raster.statistics_service import RasterStatisticsService
-from eolab_app.raster.source_access import RasterSourceAccess
+from eolab_app.raster.ports import RasterSourceDescriber
 from eolab_app.raster.source_models import (
     RasterSourceDescription,
     RasterSourceDescriptionRequest,
@@ -50,7 +50,7 @@ def create_raster_analysis_router(
     pixel_service: RasterPixelService,
     statistics_service: RasterStatisticsService,
     *,
-    source_access: RasterSourceAccess | None = None,
+    describe_source: RasterSourceDescriber | None = None,
     session_owner: Callable[[Request, Response], str] | None = None,
 ) -> APIRouter:
     """Create raster-analysis routes that read sources without publishing map layers.
@@ -58,7 +58,7 @@ def create_raster_analysis_router(
     Args:
         pixel_service: Source-authorized, capacity-limited pixel workflow.
         statistics_service: Source-authorized bounded histogram workflow.
-        source_access: Shared original-source metadata and capability access.
+        describe_source: Reads original-source metadata with the configured scheduler.
         session_owner: Composition-supplied session authority for private references.
 
     Returns:
@@ -160,14 +160,12 @@ def create_raster_analysis_router(
             HTTPException: If authorization, inspection or cancellation fails.
         """
         context = owner_context((body.source,), request, response)
-        if source_access is None:
+        if describe_source is None:
             raise HTTPException(503, "Raster metadata access is unavailable.")
         try:
             return await run_until_http_disconnect(
                 request,
-                source_access.describe(
-                    body.source, target_crs=body.target_crs, **context
-                ),
+                describe_source(body.source, target_crs=body.target_crs, **context),
             )
         except (RasterFeatureError, SourceFileError) as error:
             raise source_error(error) from error
