@@ -348,9 +348,9 @@ def test_catalog_and_private_sources_use_the_same_native_analysis(
     path = write_source(tmp_path / "source.tif")
     authority = FileAuthority(path)
     sources = RasterSourceAccess(CatalogAuthority(path), authority.files())
-    pixels, statistics = RasterPixelService(sources, 2), RasterStatisticsService(
-        sources, LocalReadSlots(2), 8
-    )
+    slots = LocalReadSlots(2)
+    pixels = RasterPixelService(sources, slots)
+    statistics = RasterStatisticsService(sources, slots, 8)
 
     async def exercise() -> None:
         """Use actual numerical readers and inspect cache reuse and lease cleanup."""
@@ -425,7 +425,7 @@ def test_metadata_and_services_support_embedded_validity_masks(
     assert result["capabilities"]["statistics"]["supported"]
     if masked:
         pixel = asyncio.run(
-            RasterPixelService(sources, 1).get(
+            RasterPixelService(sources, LocalReadSlots(1)).get(
                 RasterPixelSourceRequest(source=PRIVATE, longitude=-1.5, latitude=1.5),
                 "owner",
             )
@@ -454,10 +454,11 @@ def test_sampling_box_coverage_uses_the_original_grid(
     path = write_source(tmp_path / "masked.tif", masked=True)
     sources = RasterSourceAccess(CatalogAuthority(path))
     app = FastAPI()
+    slots = LocalReadSlots(1)
     app.include_router(
         create_raster_analysis_router(
-            RasterPixelService(sources, 1),
-            RasterStatisticsService(sources, LocalReadSlots(1), 8),
+            RasterPixelService(sources, slots),
+            RasterStatisticsService(sources, slots, 8),
         )
     )
     with TestClient(app) as client:
@@ -519,7 +520,7 @@ def test_private_analysis_requests_are_path_free_and_keep_legacy_catalog_request
     app = FastAPI()
     app.include_router(
         create_raster_analysis_router(
-            RasterPixelService(sources, 2),
+            RasterPixelService(sources, slots),
             RasterStatisticsService(sources, slots, 8),
             describe_source=partial(sources.describe, slots),
             session_owner=lambda request, response: request.cookies.get(
@@ -591,7 +592,7 @@ def test_projected_grid_metadata_keeps_source_authorization_and_releases_reads(
     app = FastAPI()
     app.include_router(
         create_raster_analysis_router(
-            RasterPixelService(sources, 2),
+            RasterPixelService(sources, slots),
             RasterStatisticsService(sources, slots, 8),
             describe_source=partial(sources.describe, slots),
             session_owner=lambda request, response: request.cookies.get(
@@ -1060,7 +1061,7 @@ def test_private_pixel_uses_the_original_grid_beyond_preview_resolution(
     authority = FileAuthority(path)
     sources = RasterSourceAccess(CatalogAuthority(path), authority.files())
     pixel = asyncio.run(
-        RasterPixelService(sources, 1).get(
+        RasterPixelService(sources, LocalReadSlots(1)).get(
             RasterPixelSourceRequest(source=PRIVATE, longitude=2.995, latitude=1.5),
             "owner",
         )
@@ -1204,7 +1205,9 @@ def test_private_pixel_reuses_short_reader_without_checksums_or_processes(
 
     monkeypatch.setattr("eolab_app.raster.source_access.run_bounded_process", forbidden)
     sources = RasterSourceAccess(CatalogAuthority(path), authority.files())
-    service = RasterPixelService(sources, 1, pixel_reader=read_raster_pixel)
+    service = RasterPixelService(
+        sources, LocalReadSlots(1), pixel_reader=read_raster_pixel
+    )
     request = RasterPixelSourceRequest(source=PRIVATE, longitude=-1.5, latitude=1.5)
 
     async def exercise() -> None:
@@ -1227,11 +1230,15 @@ def test_private_pixel_reuses_short_reader_without_checksums_or_processes(
     asyncio.run(exercise())
 
 
-def test_cancelled_private_pixel_retains_only_reader_capacity(tmp_path: Path) -> None:
-    """Cancelled picks discard results while the existing bounded thread finishes.
+@pytest.mark.parametrize("shutdown", [False, True])
+def test_cancelled_private_pixel_retains_only_reader_capacity(
+    tmp_path: Path, shutdown: bool
+) -> None:
+    """Retain a disconnected private reader's capacity through native exit and shutdown.
 
     Args:
         tmp_path: Original-file fixture directory.
+        shutdown: Close the service while another pick waits for the active reader.
     """
     path = write_source(tmp_path / "source.tif")
     authority = FileAuthority(path)
@@ -1259,7 +1266,9 @@ def test_cancelled_private_pixel_retains_only_reader_capacity(tmp_path: Path) ->
     async def exercise() -> None:
         """Keep a second pick queued until the cancelled first native read exits."""
         service = RasterPixelService(
-            RasterSourceAccess(CatalogAuthority(path), authority.files()), 1, reader
+            RasterSourceAccess(CatalogAuthority(path), authority.files()),
+            LocalReadSlots(1),
+            reader,
         )
         request = RasterPixelSourceRequest(source=PRIVATE, longitude=-1.5, latitude=1.5)
         first = asyncio.create_task(service.get(request, "owner"))
@@ -1270,9 +1279,18 @@ def test_cancelled_private_pixel_retains_only_reader_capacity(tmp_path: Path) ->
         second = asyncio.create_task(service.get(request, "owner"))
         await asyncio.sleep(0.02)
         assert len(calls) == 1 and not authority.leases
-        release.set()
-        await asyncio.wait_for(second, 3)
-        assert len(calls) == 2
+        if shutdown:
+            closing = asyncio.create_task(service.close())
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(second, 3)
+            assert not closing.done()
+            release.set()
+            await asyncio.wait_for(closing, 3)
+            assert len(calls) == 1
+        else:
+            release.set()
+            await asyncio.wait_for(second, 3)
+            assert len(calls) == 2
 
     try:
         asyncio.run(exercise())

@@ -4,14 +4,17 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 import httpx2
+import pytest
 
 from eolab_app.main import create_app
 from eolab_app.routes.browser_identity import COOKIE
+from raster_source_support import local_raster_slots
 from test_composite_map import _tile_url
 from test_raster_uploads import mask_bytes
 from test_temporary_raster_publication import OutputGeoServer, map_query, plan_request
 
 
+@pytest.mark.usefixtures("local_raster_slots")
 def test_upload_browser_owns_publication_wms_composites_and_analysis(
     configured_environment: None, version_file_path: Path, tmp_path: Path
 ) -> None:

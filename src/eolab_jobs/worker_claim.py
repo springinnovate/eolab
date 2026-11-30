@@ -26,7 +26,7 @@ WITH policy AS (
            handoff_until <= clock_timestamp() AS handoff_expired
     FROM processing.scheduling_state state LEFT JOIN processing.jobs waiting
       ON waiting.id=state.waiting_job AND waiting.status='queued'
-      AND (waiting.executor_scope IS NULL OR waiting.expires_at > clock_timestamp())
+      AND (waiting.executor_scope IS NULL OR waiting.expires_at IS NULL OR waiting.expires_at > clock_timestamp())
     WHERE state.singleton
 ), opportunities AS (
     -- Take the first remaining opportunity for each class on the 4:2:1 cycle.
@@ -43,7 +43,7 @@ WITH policy AS (
     FROM processing.jobs AS j
     JOIN processing.job_subscribers AS s ON s.job_id = j.id
     WHERE j.status = 'queued' AND s.status IS NULL
-      AND (j.executor_scope IS NULL OR (j.expires_at > clock_timestamp() AND NOT EXISTS (
+      AND (j.executor_scope IS NULL OR ((j.expires_at IS NULL OR j.expires_at > clock_timestamp()) AND NOT EXISTS (
           SELECT FROM processing.jobs busy WHERE busy.executor_scope=j.executor_scope
           AND busy.status IN ('running','cancelling'))))
       AND (j.executor_scope IS DISTINCT FROM %(executor_scope)s::text OR (

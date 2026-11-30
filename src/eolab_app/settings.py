@@ -142,7 +142,6 @@ class Settings:
         composite_tile_cache_bytes: Composite PNG response cache capacity.
         map_render_queue_capacity: Additional upstream GetMap requests allowed to wait.
         map_render_queue_wait_seconds: Maximum wait before sending a GetMap request.
-        raster_pixel_read_concurrency: Maximum concurrent raster pixel reads.
         raster_statistics_cache_entries: Completed statistics cache capacity.
         raster_statistics_queue_capacity: Additional distinct histogram reads allowed to wait.
         raster_statistics_queue_wait_seconds: Maximum histogram wait before reading starts.
@@ -208,7 +207,6 @@ class Settings:
     geoserver_metrics_internal_url: str
     geoserver_wms_render_count: int
     composite_tile_cache_bytes: int
-    raster_pixel_read_concurrency: int
     raster_statistics_cache_entries: int
     geoserver_admin_user: str
     geoserver_admin_password: str = field(repr=False)
@@ -352,10 +350,6 @@ class Settings:
         if self.composite_tile_cache_bytes < 1:
             raise ValueError(
                 "COMPOSITE_TILE_CACHE_BYTES must be greater than zero"
-            )
-        if self.raster_pixel_read_concurrency < 1:
-            raise ValueError(
-                "RASTER_PIXEL_READ_CONCURRENCY must be greater than zero"
             )
         if self.raster_statistics_cache_entries < 1:
             raise ValueError(
@@ -598,9 +592,6 @@ def load_settings(
         geoserver_wms_render_count=int(os.environ["GEOSERVER_WMS_RENDER_COUNT"]),
         composite_tile_cache_bytes=int(
             os.environ["COMPOSITE_TILE_CACHE_BYTES"]
-        ),
-        raster_pixel_read_concurrency=int(
-            os.environ["RASTER_PIXEL_READ_CONCURRENCY"]
         ),
         raster_statistics_cache_entries=int(
             os.environ["RASTER_STATISTICS_CACHE_ENTRIES"]

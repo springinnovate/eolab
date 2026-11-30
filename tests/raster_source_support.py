@@ -27,12 +27,14 @@ class LocalReadSlots:
         self._slots = asyncio.Semaphore(worker_count)
 
     @asynccontextmanager
-    async def acquire(self, operation: str, wait_seconds: float) -> AsyncIterator[None]:
+    async def acquire(
+        self, operation: str, wait_seconds: float | None
+    ) -> AsyncIterator[None]:
         """Offer local test capacity with the shared queue's timeout contract.
 
         Args:
             operation: Operation under test.
-            wait_seconds: Longest allowed wait before execution.
+            wait_seconds: Longest allowed wait before execution, or None for no deadline.
 
         Yields:
             Permission for one controlled native read.
@@ -58,7 +60,7 @@ class LocalReadSlots:
 
 
 @pytest.fixture
-def local_statistics_slots(monkeypatch: pytest.MonkeyPatch) -> None:
+def local_raster_slots(monkeypatch: pytest.MonkeyPatch) -> None:
     """Supply a test scheduler to HTTP tests focused on sources and numerical results.
 
     Args:

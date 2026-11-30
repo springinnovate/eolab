@@ -91,8 +91,9 @@ def test_uploaded_raster_uses_original_pixel_and_statistics_readers(
     uploads = UploadStorage(tmp_path / "uploads")
     uploads.initialize()
     sources = RasterSourceAccess(CatalogAuthority(path), uploads=uploads)
-    pixels = RasterPixelService(sources, 2)
-    statistics = RasterStatisticsService(sources, LocalReadSlots(2), 8)
+    slots = LocalReadSlots(2)
+    pixels = RasterPixelService(sources, slots)
+    statistics = RasterStatisticsService(sources, slots, 8)
 
     async def exercise() -> None:
         """Compare source-backed numerical results and reject another browser."""
@@ -120,9 +121,7 @@ def test_uploaded_raster_uses_original_pixel_and_statistics_readers(
             await statistics.get(request, owner=OWNER, upload_owner="b" * 64)
         with pytest.raises(SourceFileError):
             await sources.resolve(reference, OWNER)
-        metadata = await sources.describe(
-            LocalReadSlots(2), reference, upload_owner=OWNER
-        )
+        metadata = await sources.describe(slots, reference, upload_owner=OWNER)
         assert metadata["source"] == reference.model_dump(by_alias=True)
         assert metadata["version"] == str(record.id)
 
@@ -276,7 +275,7 @@ def test_uploaded_raster_http_uses_upload_cookie_without_processing_session(
     app = FastAPI()
     app.include_router(
         create_raster_analysis_router(
-            RasterPixelService(sources, 2),
+            RasterPixelService(sources, slots),
             RasterStatisticsService(sources, slots, 8),
             describe_source=partial(sources.describe, slots),
         )

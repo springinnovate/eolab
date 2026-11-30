@@ -22,7 +22,8 @@ from eolab_app.main import create_app
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.processing.models import PreparedJobPlan, ProcessingLimits
 from eolab_app.raster.errors import RasterUpstreamError
-from eolab_app.raster.models import CatalogRasterRequest
+from eolab_app.raster.models import CatalogPixelRequest, CatalogRasterRequest
+from eolab_app.raster.pixel_service import RasterPixelService
 from eolab_app.raster.source_access import RasterSourceAccess
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.routes.browser_identity import COOKIE
@@ -357,6 +358,7 @@ def test_scheduler_outage_serves_cached_results_and_rejects_misses(
     readers.release.set()
     slots = store.request_slots()
     sources = RasterSourceAccess(_PairSourceAuthorizer(tmp_path))
+    pixels = RasterPixelService(sources, slots)
     service = RasterStatisticsService(
         sources,
         slots,
@@ -375,8 +377,13 @@ def test_scheduler_outage_serves_cached_results_and_rejects_misses(
                 await service.get_paired(paired_request())
             with pytest.raises(RasterUpstreamError, match="scheduler is unavailable"):
                 await sources.describe(slots, CatalogRasterRequest(**SOURCE))
+            with pytest.raises(RasterUpstreamError, match="scheduler is unavailable"):
+                await pixels.get(
+                    CatalogPixelRequest(**SOURCE, longitude=1.5, latitude=0.5)
+                )
             assert readers.calls == ["ordinary"]
         finally:
+            await pixels.close()
             await service.close()
             await slots.close()
 

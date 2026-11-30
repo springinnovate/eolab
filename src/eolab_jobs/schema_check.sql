@@ -40,6 +40,13 @@ required_keys(relation, columns, partial) AS (VALUES
 SELECT 'the subscribed_jobs view' AS problem
 WHERE (SELECT relkind FROM pg_class WHERE oid='processing.subscribed_jobs'::regclass)<>'v'
 UNION ALL
+SELECT 'executor queue deadlines' FROM processing.schema_version WHERE version=28 AND (
+    NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='processing.jobs'::regclass AND attname='expires_at'
+                AND atttypid='timestamptz'::regtype AND NOT attnotnull AND NOT attisdropped)
+    OR NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='processing.jobs'::regclass
+                   AND conname='durable_job_expiry' AND contype='c' AND convalidated)
+)
+UNION ALL
 SELECT 'the interactive start flag' FROM processing.schema_version WHERE version=27 AND NOT EXISTS (
     SELECT FROM pg_attribute WHERE attrelid='processing.jobs'::regclass AND attname='started_interactive'
       AND atttypid='boolean'::regtype AND attnotnull AND atthasdef AND NOT attisdropped

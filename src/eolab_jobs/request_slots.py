@@ -34,7 +34,7 @@ class _RequestTicket:
         operation: Installed operation eligible for this request.
         group: Trusted scheduling group credited at start.
         submitted_at: Original queue arrival.
-        expires_at: Latest allowed start for this request.
+        expires_at: Latest allowed start, or None when only cancellation ends the wait.
         job_id: Unique ticket owned by the request holding the source scopes.
         attempt_id: Separate token fencing its native start and confirmed exit.
     """
@@ -42,7 +42,7 @@ class _RequestTicket:
     operation: str
     group: str
     submitted_at: datetime
-    expires_at: datetime
+    expires_at: datetime | None
     job_id: UUID = field(default_factory=uuid4)
     attempt_id: UUID = field(default_factory=uuid4)
 
@@ -242,12 +242,14 @@ class PostgresRequestSlots:
         )
 
     @asynccontextmanager
-    async def acquire(self, operation: str, wait_seconds: float) -> AsyncIterator[None]:
+    async def acquire(
+        self, operation: str, wait_seconds: float | None
+    ) -> AsyncIterator[None]:
         """Hold shared capacity from the committed start through the caller's native exit.
 
         Args:
             operation: Trusted installed request operation. Its inputs stay with the caller.
-            wait_seconds: Queue deadline, excluding native execution and cleanup.
+            wait_seconds: Maximum queue wait, or None for no deadline. Excludes native execution.
 
         Yields:
             Permission to execute. The caller must stop or join native work before exiting.
@@ -260,9 +262,12 @@ class PostgresRequestSlots:
         browser = request_scheduling_group.get()
         group = browser() if browser else "service:application"
         submitted = datetime.now(timezone.utc)
-        ticket = _RequestTicket(
-            operation, group, submitted, submitted + timedelta(seconds=wait_seconds)
+        deadline = (
+            submitted + timedelta(seconds=wait_seconds)
+            if wait_seconds is not None
+            else None
         )
+        ticket = _RequestTicket(operation, group, submitted, deadline)
         offered = False
         lease_lost = False
         owner = asyncio.current_task()
