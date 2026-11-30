@@ -116,7 +116,7 @@ def temporal_rendering(
     app.include_router(create_raster_feature(publication, registry).router)
     app.include_router(
         create_raster_analysis_router(
-            RasterPixelService(sources, 1),
+            RasterPixelService(sources, slots),
             RasterStatisticsService(sources, slots, 2),
             describe_source=partial(sources.describe, slots),
         )

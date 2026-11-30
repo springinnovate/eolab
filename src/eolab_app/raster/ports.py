@@ -31,13 +31,13 @@ class RasterReadSlots(Protocol):
     worker_count: int
 
     def acquire(
-        self, operation: str, wait_seconds: float
+        self, operation: str, wait_seconds: float | None
     ) -> AbstractAsyncContextManager[None]:
         """Claim an interactive slot for the duration of a native operation.
 
         Args:
             operation: Trusted installed operation requesting a start.
-            wait_seconds: Maximum time to wait for a committed start.
+            wait_seconds: Maximum time to wait for a committed start, or None to wait until cancelled.
 
         Returns:
             A context that the caller holds through native exit and cleanup.

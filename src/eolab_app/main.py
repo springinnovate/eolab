@@ -388,10 +388,8 @@ def create_app(
         processing_limits.result_ttl_seconds,
         processing_limits.metadata_ttl_seconds,
     )
-    raster_pixel_service = RasterPixelService(
-        raster_sources,
-        app_global_configuration.raster_pixel_read_concurrency,
-    )
+    request_slots = processing_store.request_slots()
+    raster_pixel_service = RasterPixelService(raster_sources, request_slots)
 
     async def read_histogram_polygon_area(
         owner: str, reference: PolygonAreaReference
@@ -426,7 +424,6 @@ def create_app(
                 "This drawn polygon area could not be read. Choose the polygon layer again."
             ) from error
 
-    request_slots = processing_store.request_slots()
     raster_statistics_service = RasterStatisticsService(
         raster_sources,
         request_slots,
@@ -725,6 +722,7 @@ def create_app(
                 client_stack.push_async_callback(client.aclose)
             client_stack.push_async_callback(render_queue.close)
             client_stack.push_async_callback(raster_statistics_service.close)
+            client_stack.push_async_callback(raster_pixel_service.close)
             publication_cleanup = asyncio.create_task(reconcile_output_publications())
             upload_cleanup = asyncio.create_task(
                 remove_expired_uploads_and_unused_inputs()

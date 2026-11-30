@@ -86,7 +86,7 @@ class ExecutorTickets:
         job_id: UUID,
         operation: str,
         submitted_at: datetime,
-        expires_at: datetime,
+        expires_at: datetime | None,
         scheduling_group: str,
         urgency: int,
     ) -> None:
@@ -96,7 +96,7 @@ class ExecutorTickets:
             job_id: Ticket identifier, stable across retries.
             operation: Installed operation admitted by the executor endpoint.
             submitted_at: Original timezone-aware arrival time.
-            expires_at: Time after which this ticket cannot start.
+            expires_at: Latest allowed start, or None to wait until withdrawn.
             scheduling_group: Trusted group receiving the turn, independent of ticket ownership.
             urgency: Class selected by the admission adapter.
         """

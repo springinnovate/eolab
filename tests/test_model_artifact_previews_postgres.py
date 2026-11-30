@@ -224,7 +224,7 @@ def preview_boundary(model_boundary: Any) -> Iterator[Any]:
     slots = worker.jobs.request_slots()
     app.include_router(
         create_raster_analysis_router(
-            RasterPixelService(sources, 2),
+            RasterPixelService(sources, slots),
             RasterStatisticsService(sources, slots, 8),
             describe_source=partial(sources.describe, slots),
             session_owner=lambda request, response: get_processing_session_owner_hash(

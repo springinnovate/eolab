@@ -149,7 +149,7 @@ def test_api_reads_selections_and_refreshes_statistics(era5_archive: Path) -> No
     app = FastAPI()
     app.include_router(
         create_raster_analysis_router(
-            RasterPixelService(sources, 1),
+            RasterPixelService(sources, slots),
             statistics,
             describe_source=partial(sources.describe, slots),
         )

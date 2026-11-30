@@ -1683,7 +1683,9 @@ def test_pixel_sampler_limits_concurrent_raster_reads(
             None.
         """
         authorizer = _SourceAuthorizer()
-        service = RasterPixelService(RasterSourceAccess(authorizer), read_concurrency=2)
+        service = RasterPixelService(
+            RasterSourceAccess(authorizer), read_slots=LocalReadSlots(2)
+        )
         requests = [
             CatalogPixelRequest.model_validate({
                 "collectionId": "eolab-mounted-geotiffs",
@@ -1753,7 +1755,7 @@ def test_cancelled_pixel_request_keeps_its_slot_until_reader_finishes(
             None.
         """
         service = RasterPixelService(
-            RasterSourceAccess(_SourceAuthorizer()), read_concurrency=1
+            RasterSourceAccess(_SourceAuthorizer()), read_slots=LocalReadSlots(1)
         )
         request = CatalogPixelRequest.model_validate({
             "collectionId": "eolab-mounted-geotiffs",
