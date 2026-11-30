@@ -7,7 +7,8 @@ import tempfile
 import unittest
 
 SELECTOR = Path(__file__).resolve().parents[2] / "scripts" / "select_ci_checks.py"
-CHECK_NAMES = {"application", "reproducibility", "processing", "catalog"}
+APPLICATION_CHECKS = {"application", "frontend"}
+CHECK_NAMES = APPLICATION_CHECKS | {"reproducibility", "processing", "catalog"}
 
 
 class SelectCiChecksTests(unittest.TestCase):
@@ -133,7 +134,7 @@ class SelectCiChecksTests(unittest.TestCase):
         head: str = "HEAD",
         reproducibility: bool | None = None,
     ) -> None:
-        """Check success and the complete four-Boolean public output contract.
+        """Check the CLI exit status and every check decision printed for Actions.
 
         Args:
             enabled: Names of checks expected to be selected.
@@ -147,7 +148,7 @@ class SelectCiChecksTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        self.assertEqual(len(lines), 4, result.stdout)
+        self.assertEqual(len(lines), len(CHECK_NAMES), result.stdout)
         decisions = dict(line.split("=", 1) for line in lines)
         self.assertEqual(set(decisions), CHECK_NAMES)
         self.assertTrue(all(value in {"true", "false"} for value in decisions.values()))
@@ -157,54 +158,74 @@ class SelectCiChecksTests(unittest.TestCase):
 
     def test_representative_inputs_select_their_owning_checks(self) -> None:
         """Cover omitted runtime paths and independent build/database dependencies."""
-        application_processing = {"application", "processing"}
+        application_processing = APPLICATION_CHECKS | {"processing"}
         cases = (
             ("src/eolab_app/raster/models.py", application_processing),
             (
                 "src/eolab_app/catalog/models.py",
-                {"application", "processing", "catalog"},
+                application_processing | {"catalog"},
             ),
             ("src/eolab_app/catalog/scanner.py", application_processing),
             ("tests/test_temporal_source_access.py", application_processing),
-            ("frontend/src/catalog/catalog-pane.js", {"application"}),
-            ("frontend/package-lock.json", {"application", "reproducibility"}),
-            ("Dockerfile.app", {"application", "reproducibility"}),
-            (".dockerignore", {"application", "reproducibility"}),
+            ("frontend/src/catalog/catalog-pane.js", {"frontend"}),
+            ("frontend/index.html", {"frontend"}),
+            ("frontend/src/style.css", {"frontend"}),
+            ("frontend/test-support/workspace-presentation.html", {"frontend"}),
+            ("frontend/vite.config.js", APPLICATION_CHECKS),
+            ("frontend/src/future.build-input", APPLICATION_CHECKS),
+            ("frontend/package.json", APPLICATION_CHECKS | {"reproducibility"}),
+            ("frontend/package-lock.json", APPLICATION_CHECKS | {"reproducibility"}),
+            ("Dockerfile.app", APPLICATION_CHECKS | {"reproducibility"}),
+            (".dockerignore", APPLICATION_CHECKS | {"reproducibility"}),
             ("deployment/application-runtime-requirements.txt", CHECK_NAMES),
             (
                 "deployment/application-gdal-requirements.txt",
-                {"application", "reproducibility", "processing"},
+                application_processing | {"reproducibility"},
             ),
             (
                 "deployment/build-beneficiaries.py",
-                {"application", "reproducibility", "processing"},
+                application_processing | {"reproducibility"},
             ),
             (
                 "deployment/build-pyflwdir.py",
-                {"application", "reproducibility", "processing"},
+                application_processing | {"reproducibility"},
             ),
             (
                 "catalog/migrations/0007_partition_maintenance_locking.sql",
-                {"application", "catalog"},
+                APPLICATION_CHECKS | {"catalog"},
             ),
-            ("Dockerfile.catalog-migrate", {"application", "catalog"}),
-            ("docker-compose.yml", {"application", "catalog"}),
+            ("Dockerfile.catalog-migrate", APPLICATION_CHECKS | {"catalog"}),
+            ("docker-compose.yml", APPLICATION_CHECKS | {"catalog"}),
             (
                 "scripts/test_processing_postgres.py",
-                {"application", "processing", "catalog"},
+                application_processing | {"catalog"},
             ),
-            ("scripts/test_catalog_postgres.py", {"application", "catalog"}),
+            ("scripts/test_catalog_postgres.py", APPLICATION_CHECKS | {"catalog"}),
             ("docs/model-examples/raster-summary.run.yaml", application_processing),
             (".github/workflows/application-build-inputs.yml", CHECK_NAMES),
             (".github/tests/test_select_ci_checks.py", CHECK_NAMES),
             ("scripts/select_ci_checks.py", CHECK_NAMES),
-            ("future-component/input.new-format", {"application"}),
+            ("future-component/input.new-format", APPLICATION_CHECKS),
         )
         for name, enabled in cases:
             with self.subTest(path=name):
                 base = self.git("rev-parse", "HEAD")
                 self.commit_files({name: "Representative changed input\n"})
                 self.assert_selection(enabled, base=base)
+
+    def test_frontend_pull_request_and_main_push(self) -> None:
+        """Run browser coverage on a presentation PR and full coverage after merge."""
+        self.commit_files(
+            {
+                "frontend/src/processing/presentation.js": "export const label = 'Run'",
+                "frontend/test/models/view.test.js": "// Check the displayed label",
+                "README.md": "Updated run instructions\n",
+            }
+        )
+        self.assert_selection({"frontend"})
+        self.assert_selection(APPLICATION_CHECKS, event="push")
+        self.commit_files({"tests/fixtures/saved-map-shared.json": "{}"})
+        self.assert_selection(APPLICATION_CHECKS | {"processing"})
 
     def test_documentation_only_changes_and_no_changes_skip_work(self) -> None:
         """Leave prose, screenshots and an unchanged tree out of expensive suites."""
@@ -227,7 +248,7 @@ class SelectCiChecksTests(unittest.TestCase):
                 "src/eolab_app/raster/models.py": "Runtime change\n",
             }
         )
-        self.assert_selection({"application", "processing"})
+        self.assert_selection(APPLICATION_CHECKS | {"processing"})
 
     def test_renaming_code_to_documentation_keeps_the_old_path(self) -> None:
         """Treat removing runtime code as relevant even when its new path is prose."""
@@ -235,13 +256,13 @@ class SelectCiChecksTests(unittest.TestCase):
         (self.repository / "docs").mkdir()
         self.git("mv", "src/eolab_app/retired.py", "docs/retired.md")
         self.git("commit", "--no-gpg-sign", "-m", "Move fixture contents")
-        self.assert_selection({"application", "processing"}, base=base)
+        self.assert_selection(APPLICATION_CHECKS | {"processing"}, base=base)
 
     def test_deleted_code_still_selects_its_checks(self) -> None:
         """Detect deleted files without relying on their presence in the worktree."""
         base = self.commit_files({"src/eolab_app/deleted.py": "Runtime input\n"})
         self.commit_files({"src/eolab_app/deleted.py": None})
-        self.assert_selection({"application", "processing"}, base=base)
+        self.assert_selection(APPLICATION_CHECKS | {"processing"}, base=base)
 
     def test_pull_requests_use_the_merge_base_when_the_base_advances(self) -> None:
         """Exclude base-only changes for PRs while pushes compare exact endpoints."""
@@ -253,7 +274,7 @@ class SelectCiChecksTests(unittest.TestCase):
         )
         self.assert_selection(set(), base=advanced_base, head=feature)
         self.assert_selection(
-            {"application", "processing"},
+            APPLICATION_CHECKS | {"processing"},
             event="push",
             base=advanced_base,
             head=feature,
@@ -263,13 +284,13 @@ class SelectCiChecksTests(unittest.TestCase):
         """Include earlier code changes when the final pushed commit changes prose."""
         self.commit_files({"src/eolab_app/raster/models.py": "Runtime change\n"})
         self.commit_files({"README.md": "Later documentation change\n"})
-        self.assert_selection({"application", "processing"}, event="push")
+        self.assert_selection(APPLICATION_CHECKS | {"processing"}, event="push")
 
     def test_manual_dispatch_runs_all_or_omits_only_reproducibility(self) -> None:
         """Preserve full manual verification and the explicit regular-check option."""
         self.assert_selection(CHECK_NAMES, event="workflow_dispatch")
         self.assert_selection(
-            {"application", "processing", "catalog"},
+            APPLICATION_CHECKS | {"processing", "catalog"},
             event="workflow_dispatch",
             reproducibility=False,
         )
@@ -282,7 +303,7 @@ class SelectCiChecksTests(unittest.TestCase):
         for event in ("pull_request", "push"):
             with self.subTest(event=event):
                 self.assert_selection(
-                    {"application", "reproducibility"},
+                    APPLICATION_CHECKS | {"reproducibility"},
                     event=event,
                     reproducibility=False,
                 )
