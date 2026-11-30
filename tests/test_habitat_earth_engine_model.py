@@ -428,6 +428,7 @@ def _fixture_native_target(
         ("wrong_year", False),
         ("no_references", False),
         ("compact_references", False),
+        ("separated_references", False),
         ("too_few_reference_pixels", False),
         ("selected", False),
         ("categorical_only", False),
@@ -448,6 +449,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         "wrong_year",
         "no_references",
         "compact_references",
+        "separated_references",
         "too_few_reference_pixels",
         "selected",
         "categorical_only",
@@ -476,9 +478,18 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     )
     if coverage == "too_few_reference_pixels":
         reference_area = box(500, 13000, 2600, 13500)
+    reference_polygons = [reference_area]
+    if coverage == "separated_references":
+        document = habitat_definition.to_document()
+        document["steps"][0]["inputs"]["settings"]["value"]["fold_count"] = 5
+        habitat_definition = ModelDefinition.model_validate(document)
+        reference_polygons = [
+            box(left, 13200, right, 14900)
+            for left, right in [(500, 2200), (7000, 9000), (16800, 18800)]
+        ]
     references = write_selection(
         tmp_path / "references.gpkg",
-        [mapping(reference_area)],
+        [mapping(polygon) for polygon in reference_polygons],
         crs="EPSG:6933",
     )
     selected = {item.selection.item_id: item for item in (area, references)}
@@ -754,6 +765,24 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         assert secret not in provenance_text
         assert secret not in export_model_job_yaml(ready, run=True).decode()
     provenance = json.loads(provenance_text)
+    if coverage == "separated_references":
+        assert response.result.localValidation.model_dump() == {
+            "blockWidthMeters": 4000,
+            "foldCount": 4,
+        }
+        assert (
+            provenance["local_validation"]
+            == response.result.localValidation.model_dump()
+        )
+        with rasterio.open(
+            artifacts.artifact_path(ready["attempt_id"], "result.tif")
+        ) as source:
+            scores = source.read(1, masked=True)
+            assert scores.count() == response.result.validPixels
+            assert 0 <= scores.min() < scores.max() <= 1
+            for polygon in reference_polygons:
+                assert scores.mask[source.index(polygon.centroid.x, polygon.centroid.y)]
+        return
     if coverage == "compact_references":
         assert response.result.validPixels > 0
         validation = response.result.localValidation

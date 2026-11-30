@@ -84,8 +84,8 @@ class HabitatArtifact(Artifact):
 
     Attributes:
         valid_pixels: Cells with a defined Reference similarity result.
-        local_validation: Local holdout width in meters and number of groups,
-            present when the fit validated predictions within compact sites.
+        local_validation: Actual holdout width in meters and number of groups
+            when the fit used fewer regional groups or smaller raster patches.
         prepared_input_coverage: Required, used and missing geographic cache
             tiles for the selected scientific configuration, or None for a
             manually selected raster stack. Tile availability is independent
@@ -610,11 +610,16 @@ def calculate_habitat(
     fitted = result.fitted
     prepared_samples = fitted.prepared_data
     local_validation = None
-    if prepared_samples.local_validation_block_pixels is not None:
+    patch_pixels = prepared_samples.local_validation_block_pixels
+    fold_count = int(prepared_samples.block_summary["spatial_fold"].nunique())
+    if patch_pixels is not None or fold_count != settings.fold_count:
         local_validation = {
-            "blockWidthMeters": prepared_samples.local_validation_block_pixels
-            * settings.output_grid.pixel_size[0],
-            "foldCount": int(prepared_samples.block_summary["spatial_fold"].nunique()),
+            "blockWidthMeters": (
+                settings.validation_block_size_meters
+                if patch_pixels is None
+                else patch_pixels * settings.output_grid.pixel_size[0]
+            ),
+            "foldCount": fold_count,
         }
     artifact = HabitatArtifact(
         size=primary.size,

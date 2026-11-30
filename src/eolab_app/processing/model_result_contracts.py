@@ -82,7 +82,7 @@ class PreparedInputCoverage(BaseModel):
 
 
 class LocalSpatialValidation(BaseModel):
-    """Describe prediction checks performed within a compact reference area.
+    """Describe spatial prediction checks that used fewer groups or smaller blocks.
 
     Attributes:
         blockWidthMeters: Side length of each square held out as a whole.
@@ -100,7 +100,7 @@ class ModelRasterResult(ModelResultFile):
     preparedInputCoverage is present when a run records which prepared geographic
     tiles it used. Other input modes and results saved before availability was
     recorded omit it. validPixels describes the written result. localValidation
-    gives the size and number of holdout groups when a fit used compact sites.
+    gives the block width and group count when the fit adapted its holdouts.
     """
 
     kind: Literal["raster"]
