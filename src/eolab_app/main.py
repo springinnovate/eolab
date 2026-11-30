@@ -906,7 +906,7 @@ def create_app(
         create_raster_analysis_router(
             raster_pixel_service,
             raster_statistics_service,
-            source_access=raster_sources,
+            describe_source=partial(raster_sources.describe, request_slots),
             session_owner=lambda request, response: get_processing_session_owner_hash(
                 request, response, processing_session_ttl
             ),

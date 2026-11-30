@@ -1,16 +1,23 @@
 """Private map previews through real Processing ownership, storage and HTTP boundaries."""
 
-from collections.abc import Iterator
+import asyncio
+from collections.abc import Callable, Iterator
 from dataclasses import replace
+from functools import partial
 import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import httpx2
 import psycopg
 import pytest
+from rasterio.io import MemoryFile
 
+from eolab_app.main import create_app
+from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.rendering.artifact_preview import ArtifactPreviewService
 from eolab_app.execution.bounded_process import ProcessResultWriter
 from eolab_app.processing.artifact_manifest import ProducedFile
@@ -26,7 +33,7 @@ from eolab_app.routes.processing import (
     get_processing_session_owner_hash,
 )
 from eolab_app.routes.raster_analysis import create_raster_analysis_router
-from eolab_app.raster.source_access import RasterSourceAccess
+from eolab_app.raster.source_access import RasterSourceAccess, read_private_raster
 from test_temporary_raster_publication import (
     attach_output_rendering,
     OutputGeoServer,
@@ -37,8 +44,166 @@ from test_composite_map import _tile_url
 from eolab_app.raster.pixel_service import RasterPixelService
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from test_model_runs_postgres import model_boundary, model_request, submit
-from test_processing_jobs import boundary, store, HEADERS, AREA
+from test_processing_concurrency import _hold_native_clip
+from test_processing_jobs import boundary, clip_inputs, store, submitted, HEADERS, AREA
 from raster_source_support import SOURCE
+
+
+def test_private_metadata_waits_for_clip_before_taking_source_lease(
+    store: PostgresJobStore,
+    model_boundary: Any,
+    configured_environment: None,
+    version_file_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read a private clip's native grid only after a second clip releases the sole slot.
+
+    Args:
+        store: Real migrated one-slot queue and source-transfer ledger.
+        model_boundary: Owned model outputs, Processing HTTP client and native worker.
+        configured_environment: Application settings isolated from the host deployment.
+        version_file_path: Build identity for the production application factory.
+        tmp_path: Native clip synchronization files.
+        monkeypatch: Point the app at the same database and coordinate both readers.
+    """
+    client, worker, _ = model_boundary
+    box = {"west": 0.25, "east": 0.75, "south": 9.5, "north": 9.75}
+    job = submit(
+        client,
+        model_request(
+            client,
+            "raster-clip",
+            inputs={
+                "raster": SOURCE,
+                "area": {"kind": "selectedArea", "selectedBounds": box},
+            },
+        ),
+    )
+    assert client.portal.call(worker.run_once)
+    ready = client.get(f"/api/processing/jobs/{job['jobId']}").json()
+    assert ready["status"] == "ready", ready
+    output = next(
+        f for f in ready["artifacts"]["files"] if f["mediaType"] == "image/tiff"
+    )
+    download = client.get(output["url"])
+    download.raise_for_status()
+    with MemoryFile(download.content) as geotiff, geotiff.open() as dataset:
+        grid = dataset.width, dataset.height, dataset.crs.to_string()
+    # The 50 by 25 selected cells have a one-cell border on the published clip.
+    assert grid == (52, 27, "EPSG:4326")
+    reference = {
+        "kind": "runArtifact",
+        "jobId": job["jobId"],
+        "artifactId": output["artifactId"],
+    }
+
+    for key, value in psycopg.conninfo.conninfo_to_dict(store.conninfo).items():
+        if key in {"host", "port", "dbname", "user", "password"}:
+            monkeypatch.setenv(
+                "PG" + ("DATABASE" if key == "dbname" else key.upper()), value
+            )
+    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
+    monkeypatch.setenv("PROCESSING_DATA_PATH", str(worker.artifacts.root))
+    app = create_app(version_file_path)
+    checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume-clip"
+    monkeypatch.setattr(
+        "eolab_app.processing.raster_operations.clip_process_target",
+        partial(_hold_native_clip, checkpoint, resume),
+    )
+    clip = submitted(client, clip_inputs(client))
+
+    async def exercise() -> None:
+        """Observe the actual transfer while queued, during metadata reading and after exit."""
+        reading, resume_read = asyncio.Event(), asyncio.Event()
+
+        async def observe_read(reader: Callable[..., Any], *args: Any) -> Any:
+            """Pause with the source open, then execute the supervised native reader.
+
+            Args:
+                reader: Production metadata reader selected by the HTTP request.
+                *args: Authorized source and requested grid options.
+
+            Returns:
+                The original reader's metadata for the private GeoTIFF.
+            """
+            reading.set()
+            await resume_read.wait()
+            return await read_private_raster(reader, *args)
+
+        monkeypatch.setattr(
+            "eolab_app.raster.source_access.read_private_raster", observe_read
+        )
+        async with (
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app),
+                base_url="https://testserver",
+                cookies=client.cookies,
+                headers=HEADERS,
+            ) as http,
+            asyncio.timeout(60),
+        ):
+            running = asyncio.create_task(worker.run_once())
+            request = None
+            try:
+                while not checkpoint.exists():
+                    await asyncio.sleep(0.02)
+                request = asyncio.create_task(
+                    http.post(
+                        "/api/raster-analysis/sources", json={"source": reference}
+                    )
+                )
+                with psycopg.connect(store.conninfo, autocommit=True) as db:
+                    tickets = (
+                        "SELECT j.status, s.urgency FROM processing.jobs j "
+                        "JOIN processing.job_subscribers s ON s.job_id=j.id "
+                        "WHERE j.operation='raster.metadata.v1'"
+                    )
+                    leases = "SELECT count(*) FROM processing.transfers"
+                    while db.execute(tickets).fetchall() != [("queued", 0)]:
+                        assert (
+                            not reading.is_set()
+                        ), "Metadata opened the private raster while the clip held the only slot"
+                        if request.done():
+                            pytest.fail(
+                                f"Metadata finished while the clip was running: {request.result().text}"
+                            )
+                        await asyncio.sleep(0.01)
+                    assert db.execute(leases).fetchone() == (0,)
+                    assert not reading.is_set()
+                    assert db.execute(
+                        "SELECT count(*) FROM processing.jobs WHERE status='running'"
+                    ).fetchone() == (1,)
+                    resume.touch()
+                    await reading.wait()
+                    assert db.execute(tickets).fetchall() == [("running", 0)]
+                    assert db.execute(leases).fetchone() == (1,)
+                    resume_read.set()
+                    response = await request
+                    assert response.status_code == 200, response.text
+                    info = response.json()
+                    assert (info["width"], info["height"], info["crs"]) == grid
+                    assert (
+                        info["source"] == reference
+                        and info["version"] == output["sha256"]
+                    )
+                    assert db.execute(leases).fetchone() == (0,)
+                    assert db.execute(tickets).fetchall() == []
+            finally:
+                resume.touch()
+                resume_read.set()
+                await running
+                if request is not None:
+                    await request
+            assert (
+                client.get(f"/api/processing/jobs/{clip['jobId']}").json()["result"][
+                    "validPixels"
+                ]
+                == 6400
+            )
+
+    asyncio.run(exercise())
 
 
 @pytest.fixture
@@ -56,11 +221,12 @@ def preview_boundary(model_boundary: Any) -> Iterator[Any]:
     files = create_model_source_files(service)
     renderer = ArtifactPreviewService(files)
     sources = RasterSourceAccess(worker.authorizer, files)
+    slots = worker.jobs.request_slots()
     app.include_router(
         create_raster_analysis_router(
             RasterPixelService(sources, 2),
-            RasterStatisticsService(sources, worker.jobs.request_slots(), 8),
-            source_access=sources,
+            RasterStatisticsService(sources, slots, 8),
+            describe_source=partial(sources.describe, slots),
             session_owner=lambda request, response: get_processing_session_owner_hash(
                 request, response, 7 * 86_400
             ),

@@ -1,9 +1,11 @@
 """Focused collaborator contracts used by raster application services."""
 
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any, Protocol
 
 from eolab_app.raster.source_models import (
+    RasterAnalysisSourceReference,
     TemporalRasterSelection,
     TemporalIntervalSelection,
     TemporalTimeChoices,
@@ -17,6 +19,63 @@ from eolab_app.raster.models import (
     AuthorizedRaster,
     CatalogRasterRequest,
 )
+
+
+class RasterReadSlots(Protocol):
+    """Shared worker capacity for request-scoped native raster reads.
+
+    Attributes:
+        worker_count: Number of execution slots available across all executors.
+    """
+
+    worker_count: int
+
+    def acquire(
+        self, operation: str, wait_seconds: float
+    ) -> AbstractAsyncContextManager[None]:
+        """Claim an interactive slot for the duration of a native operation.
+
+        Args:
+            operation: Trusted installed operation requesting a start.
+            wait_seconds: Maximum time to wait for a committed start.
+
+        Returns:
+            A context that the caller holds through native exit and cleanup.
+
+        Raises:
+            RequestQueueTimeout: On entry if the queue deadline expires.
+            RequestSchedulerUnavailable: If capacity or completion cannot be confirmed.
+        """
+        ...
+
+
+class RasterSourceDescriber(Protocol):
+    """Read original raster metadata under the configured worker and source authorities."""
+
+    async def __call__(
+        self,
+        reference: RasterAnalysisSourceReference,
+        owner: str | None = None,
+        upload_owner: str | None = None,
+        *,
+        target_crs: str | None = None,
+    ) -> dict[str, Any]:
+        """Return grid dimensions, CRS and reader capabilities for an authorized source.
+
+        Args:
+            reference: Catalog selection or opaque private source identity.
+            owner: Processing session for a private run artifact.
+            upload_owner: Browser owning a private upload.
+            target_crs: Optional projection for a suggested output grid.
+
+        Returns:
+            The path-free source description for the HTTP response.
+
+        Raises:
+            RasterFeatureError: If admission or native inspection fails.
+            SourceFileError: If the source is unavailable or the waiting limit is reached.
+        """
+        ...
 
 
 class RasterCatalog(Protocol):

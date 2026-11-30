@@ -13,7 +13,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
-from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
@@ -27,6 +27,7 @@ from eolab_app.raster.categorical_statistics import (
     read_raster_categorical_statistics,
 )
 
+from eolab_app.raster.ports import RasterReadSlots
 from eolab_app.raster.reader import RasterData
 
 from eolab_app.raster.errors import (
@@ -144,26 +145,6 @@ _StatisticsReader = Callable[
 ]
 
 
-class StatisticsReadSlots(Protocol):
-    """Shared worker capacity available to authorized, request-scoped raster reads."""
-
-    worker_count: int
-
-    def acquire(
-        self, operation: str, wait_seconds: float
-    ) -> AbstractAsyncContextManager[None]:
-        """Hold a worker slot for an ordinary or paired native read.
-
-        Args:
-            operation: Installed operation requesting a turn.
-            wait_seconds: Maximum time to wait for the committed start.
-
-        Returns:
-            A context kept open until the native read exits.
-        """
-        ...
-
-
 class _CategoricalStatisticsReader(Protocol):
     """A callable that reads raster statistics and estimates areas for category codes."""
 
@@ -222,7 +203,7 @@ class RasterStatisticsService:
     def __init__(
         self,
         source_access: RasterSourceAccess,
-        read_slots: StatisticsReadSlots,
+        read_slots: RasterReadSlots,
         cache_entries: int,
         catalog_selection_reader: CatalogSelectionReader | None = None,
         statistics_reader: Callable[

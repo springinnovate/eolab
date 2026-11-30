@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from functools import partial
 import json
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from eolab_app.raster.source_access import RasterSourceAccess
 from eolab_app.raster.source_models import RunArtifactReference
 from eolab_app.routes.raster_analysis import create_raster_analysis_router
 from eolab_app.source_files import SourceFileError, finish_source_task
+from raster_source_support import LocalReadSlots
 from test_raster_source_access import (
     PRIVATE,
     CatalogAuthority,
@@ -34,6 +36,7 @@ class MetadataReaders:
         self.sources = RasterSourceAccess(
             CatalogAuthority(path), self.authority.files()
         )
+        self.describe = partial(self.sources.describe, LocalReadSlots(2))
         self.release = asyncio.Event()
         self.started = asyncio.Event()
         self.calls = 0
@@ -99,13 +102,11 @@ def test_metadata_burst_keeps_two_readers_and_bounds_waiting(
     async def exercise() -> None:
         """Fill both readers and all waiting positions, then complete every request."""
         active = [
-            asyncio.create_task(readers.sources.describe(reference, "owner"))
-            for _ in range(2)
+            asyncio.create_task(readers.describe(reference, "owner")) for _ in range(2)
         ]
         await asyncio.wait_for(readers.started.wait(), 5)
         queued = [
-            asyncio.create_task(readers.sources.describe(reference, "owner"))
-            for _ in range(32)
+            asyncio.create_task(readers.describe(reference, "owner")) for _ in range(32)
         ]
         await wait_for_pending(readers.sources, 32)
         assert readers.authority.sequence == readers.calls == 2
@@ -113,7 +114,7 @@ def test_metadata_burst_keeps_two_readers_and_bounds_waiting(
         with pytest.raises(
             SourceFileError, match="Too many raster information"
         ) as full:
-            await readers.sources.describe(reference, "owner")
+            await readers.describe(reference, "owner")
         assert full.value.status == 429
         readers.release.set()
         results = await asyncio.wait_for(asyncio.gather(*active, *queued), 10)
@@ -150,8 +151,7 @@ def test_abandoned_metadata_wait_never_acquires_source(
     async def exercise() -> None:
         """End the queued request and admit a replacement behind the active readers."""
         active = [
-            asyncio.create_task(readers.sources.describe(reference, "owner"))
-            for _ in range(2)
+            asyncio.create_task(readers.describe(reference, "owner")) for _ in range(2)
         ]
         await asyncio.wait_for(readers.started.wait(), 5)
         if stop == "timeout":
@@ -175,7 +175,7 @@ def test_abandoned_metadata_wait_never_acquires_source(
                 create_raster_analysis_router(
                     None,
                     None,
-                    source_access=readers.sources,
+                    describe_source=readers.describe,
                     session_owner=lambda request, response: "owner",
                 )
             )
@@ -198,7 +198,7 @@ def test_abandoned_metadata_wait_never_acquires_source(
             }
             queued = asyncio.create_task(app(scope, messages.get, send))
         else:
-            queued = asyncio.create_task(readers.sources.describe(reference, "owner"))
+            queued = asyncio.create_task(readers.describe(reference, "owner"))
         await wait_for_pending(readers.sources, 1)
         assert readers.authority.sequence == readers.calls == 2
         if stop == "cancel":
@@ -224,7 +224,7 @@ def test_abandoned_metadata_wait_never_acquires_source(
         monkeypatch.setattr(
             "eolab_app.raster.source_access.METADATA_QUEUE_WAIT_SECONDS", 30
         )
-        replacement = asyncio.create_task(readers.sources.describe(reference, "owner"))
+        replacement = asyncio.create_task(readers.describe(reference, "owner"))
         await wait_for_pending(readers.sources, 1)
         readers.release.set()
         await asyncio.wait_for(asyncio.gather(*active, replacement), 5)
@@ -257,13 +257,10 @@ def test_metadata_wait_rechecks_source_access_when_admitted(
         """Revoke access while work is waiting and reject before native reading."""
         readers.authority.owners.add("queued-owner")
         active = [
-            asyncio.create_task(readers.sources.describe(reference, "owner"))
-            for _ in range(2)
+            asyncio.create_task(readers.describe(reference, "owner")) for _ in range(2)
         ]
         await asyncio.wait_for(readers.started.wait(), 5)
-        queued = asyncio.create_task(
-            readers.sources.describe(reference, "queued-owner")
-        )
+        queued = asyncio.create_task(readers.describe(reference, "queued-owner"))
         await wait_for_pending(readers.sources, 1)
         if unavailable == "owner":
             readers.authority.owners.remove("queued-owner")
@@ -276,7 +273,7 @@ def test_metadata_wait_rechecks_source_access_when_admitted(
         assert readers.calls == readers.authority.sequence == 2
         assert not readers.authority.leases
         readers.authority.ready = True
-        assert (await readers.sources.describe(reference, "owner"))["width"] == 4
+        assert (await readers.describe(reference, "owner"))["width"] == 4
 
     asyncio.run(exercise())
 
@@ -326,10 +323,10 @@ def test_cancelled_metadata_reader_keeps_slot_and_lease_until_native_exit(
         monkeypatch.setattr(
             "eolab_app.raster.source_access.read_private_raster", native
         )
-        first = asyncio.create_task(readers.sources.describe(reference, "owner"))
-        second = asyncio.create_task(readers.sources.describe(reference, "owner"))
+        first = asyncio.create_task(readers.describe(reference, "owner"))
+        second = asyncio.create_task(readers.describe(reference, "owner"))
         await asyncio.wait_for(readers.started.wait(), 5)
-        queued = asyncio.create_task(readers.sources.describe(reference, "owner"))
+        queued = asyncio.create_task(readers.describe(reference, "owner"))
         await wait_for_pending(readers.sources, 1)
         first.cancel()
         await asyncio.wait_for(stopping.wait(), 5)

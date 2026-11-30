@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -19,9 +19,13 @@ from eolab_app.execution.bounded_process import (
     run_bounded_process,
 )
 from eolab_app.raster.geographic_bounds import transform_bounds_to_wgs84
-from eolab_app.raster.errors import RasterAssetError, RasterConflictError
+from eolab_app.raster.errors import (
+    RasterAssetError,
+    RasterConflictError,
+    RasterUpstreamError,
+)
 from eolab_app.raster.models import CatalogRasterRequest
-from eolab_app.raster.ports import RasterSourceAuthorizer
+from eolab_app.raster.ports import RasterReadSlots, RasterSourceAuthorizer
 from eolab_app.raster.source_contract import (
     require_pixel_source_structure,
     require_bounded_source_structure,
@@ -39,6 +43,7 @@ from eolab_app.raster.temporal import TemporalObservation
 from eolab_app.raster.reader import RasterData, RasterDataset, open_raster_data
 from eolab_app.source_files import LeasedSourceFiles, SourceFileError
 from eolab_app.upload_storage import UploadStorage, UploadError
+from eolab_jobs.scheduling import RequestQueueTimeout, RequestSchedulerUnavailable
 
 METADATA_QUEUE_CAPACITY = 32
 METADATA_QUEUE_WAIT_SECONDS = 30
@@ -274,7 +279,6 @@ class RasterSourceAccess:
         """
         self.catalog, self.files = catalog, files
         self.uploads = uploads
-        self._metadata_slots = asyncio.Semaphore(2)
         self._waiting_metadata = 0
 
     @asynccontextmanager
@@ -429,18 +433,21 @@ class RasterSourceAccess:
         )
 
     @asynccontextmanager
-    async def _admit_metadata_read(self) -> AsyncIterator[None]:
-        """Wait for and hold one of two original-metadata readers.
+    async def _admit_metadata_read(self, slots: RasterReadSlots) -> AsyncIterator[None]:
+        """Claim shared interactive capacity before acquiring the requested source.
 
-        Up to 32 requests may wait in arrival order for at most 30 seconds.
-        Waiting requests acquire no source or lease. Active readers retain their
-        slot through native exit and source cleanup, including on cancellation.
+        Up to 32 metadata requests may wait for at most 30 seconds. An active
+        reader holds the claim through native exit and source cleanup.
+
+        Args:
+            slots: Shared scheduler supplied by application composition.
 
         Yields:
             None when this request may acquire and inspect its source.
 
         Raises:
             SourceFileError: If the waiting queue is full or its deadline expires.
+            RasterUpstreamError: If the scheduler cannot confirm a start or completion.
             asyncio.CancelledError: If the caller cancels waiting or active work.
         """
         if self._waiting_metadata >= METADATA_QUEUE_CAPACITY:
@@ -448,25 +455,29 @@ class RasterSourceAccess:
                 "Too many raster information requests are waiting. Try again shortly.",
                 429,
             )
-        self._waiting_metadata += 1
         try:
-            try:
-                async with asyncio.timeout(METADATA_QUEUE_WAIT_SECONDS):
-                    await self._metadata_slots.acquire()
-            except TimeoutError as error:
-                raise SourceFileError(
-                    "The raster information request waited too long to start. Try again shortly.",
-                    429,
-                ) from error
-        finally:
-            self._waiting_metadata -= 1
-        try:
-            yield
-        finally:
-            self._metadata_slots.release()
+            async with AsyncExitStack() as active:
+                self._waiting_metadata += 1
+                try:
+                    await active.enter_async_context(
+                        slots.acquire("raster.metadata.v1", METADATA_QUEUE_WAIT_SECONDS)
+                    )
+                finally:
+                    self._waiting_metadata -= 1
+                yield
+        except RequestQueueTimeout as error:
+            raise SourceFileError(
+                "The raster information request waited too long to start. Try again shortly.",
+                429,
+            ) from error
+        except RequestSchedulerUnavailable as error:
+            raise RasterUpstreamError(
+                "The job scheduler is unavailable. Try again shortly."
+            ) from error
 
     async def describe(
         self,
+        slots: RasterReadSlots,
         reference: RasterAnalysisSourceReference,
         owner: str | None = None,
         upload_owner: str | None = None,
@@ -476,6 +487,7 @@ class RasterSourceAccess:
         """Return original metadata and capabilities without exposing source paths.
 
         Args:
+            slots: Shared capacity held from admission through private source cleanup.
             reference: Requested file identity or temporal observation selection.
             owner: Server-derived private session hash when required.
             upload_owner: Separate browser hash authorizing uploaded rasters.
@@ -491,7 +503,7 @@ class RasterSourceAccess:
             asyncio.CancelledError: After active native reading and source cleanup stop.
         """
         async with (
-            self._admit_metadata_read(),
+            self._admit_metadata_read(slots),
             self.open(reference, owner, upload_owner) as source,
         ):
             try:
