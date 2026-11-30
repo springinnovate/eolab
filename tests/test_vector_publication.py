@@ -20,6 +20,7 @@ from eolab_app.vector.models import (
     original_vector_resource_name,
 )
 from eolab_app.vector.publication import VectorPublicationService
+from raster_source_support import LocalReadSlots
 from eolab_app.vector.sources import (
     MountedVectorResolver,
     PublishedVectorRegistry,
@@ -443,6 +444,7 @@ def test_publication_service_uses_stable_exact_layer_identity(
         resolver,
         publisher,
         registry,
+        count_slots=LocalReadSlots(2),
     )
     request = CatalogVectorRequest(
         collectionId=item["collection"],
@@ -484,6 +486,7 @@ def test_shapefile_flows_from_handler_assessment_to_publication(
         resolver,
         publisher,
         registry,
+        count_slots=LocalReadSlots(2),
     )
     request = CatalogVectorRequest(
         collectionId=item["collection"],

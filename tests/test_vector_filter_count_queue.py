@@ -15,6 +15,7 @@ from eolab_app.vector.errors import VectorConflictError
 from eolab_app.vector.filters import VectorFilter, VectorFilterCount
 from eolab_app.vector.models import ResolvedVectorSource
 from eolab_app.vector.publication import VectorPublicationService
+from raster_source_support import LocalReadSlots
 from tests.test_vector_filters import context, predicate, request_for
 
 
@@ -93,7 +94,8 @@ def test_counts_wait_in_order_without_blocking_filters_or_cached_counts(
         tmp_path: Mounted fixture directory.
     """
     reader = ControlledCountReader()
-    service, registry, item, _, _ = context(tmp_path, reader)
+    slots = LocalReadSlots(2)
+    service, registry, item, _, _ = context(tmp_path, reader, count_slots=slots)
     app = FastAPI()
     app.include_router(create_vector_feature(None, service, None, registry).router)
 
@@ -119,7 +121,8 @@ def test_counts_wait_in_order_without_blocking_filters_or_cached_counts(
                         )
                     )
                     await wait_until(
-                        lambda: len(reader.calls) + service._waiting_filter_counts
+                        lambda: len(reader.calls)
+                        + slots.waiting["vector.filter-count.v1"]
                         == value + 1
                     )
                 assert reader.calls == [0, 1]
@@ -141,7 +144,7 @@ def test_counts_wait_in_order_without_blocking_filters_or_cached_counts(
                 )
                 assert reader.calls == list(range(6))
                 assert reader.maximum_active == 2
-                assert service._waiting_filter_counts == 0
+                assert slots.waiting["vector.filter-count.v1"] == 0
             finally:
                 reader.release.set()
                 for task in tasks:
@@ -160,9 +163,10 @@ def test_count_queue_full_and_timeout_are_distinct_http_failures(
         tmp_path: Mounted fixture directory.
     """
     reader = ControlledCountReader()
-    service, registry, item, _, _ = context(tmp_path, reader)
-    service._filter_count_queue_capacity = 1
-    service._filter_count_queue_wait_seconds = 0.15
+    slots = LocalReadSlots(2)
+    service, registry, item, _, _ = context(
+        tmp_path, reader, count_slots=slots, queue_capacity=1, queue_wait_seconds=0.15
+    )
     app = FastAPI()
     app.include_router(create_vector_feature(None, service, None, registry).router)
     body = request_for(item, predicate(("score", "ge", 1))).model_dump(by_alias=True)
@@ -184,7 +188,7 @@ def test_count_queue_full_and_timeout_are_distinct_http_failures(
                 waiting = asyncio.create_task(
                     http.post("/api/vector-rendering/filter-counts", json=body)
                 )
-                await wait_until(lambda: service._waiting_filter_counts == 1)
+                await wait_until(lambda: slots.waiting["vector.filter-count.v1"] == 1)
                 rejected = await http.post(
                     "/api/vector-rendering/filter-counts", json=body
                 )
@@ -202,7 +206,7 @@ def test_count_queue_full_and_timeout_are_distinct_http_failures(
                     == expired.headers["Retry-After"]
                     == "2"
                 )
-                assert service._waiting_filter_counts == 0
+                assert slots.waiting["vector.filter-count.v1"] == 0
                 assert len(reader.calls) == 2
                 reader.release.set()
                 assert all(
@@ -238,8 +242,10 @@ def test_disconnect_removes_waiting_count_without_starting_a_read(
         tmp_path: Mounted fixture directory.
     """
     reader = ControlledCountReader()
-    service, registry, item, _, _ = context(tmp_path, reader)
-    service._filter_count_queue_capacity = 1
+    slots = LocalReadSlots(2)
+    service, registry, item, _, _ = context(
+        tmp_path, reader, count_slots=slots, queue_capacity=1
+    )
     router = create_vector_feature(None, service, None, registry).router
     endpoint = next(
         route.endpoint
@@ -260,14 +266,14 @@ def test_disconnect_removes_waiting_count_without_starting_a_read(
             waiting = asyncio.create_task(
                 endpoint(request, Request({"type": "http"}, messages.get))
             )
-            await wait_until(lambda: service._waiting_filter_counts == 1)
+            await wait_until(lambda: slots.waiting["vector.filter-count.v1"] == 1)
             await messages.put({"type": "http.disconnect"})
             with pytest.raises(HTTPException) as failure:
                 await waiting
             assert failure.value.status_code == 499
-            assert service._waiting_filter_counts == 0
+            assert slots.waiting["vector.filter-count.v1"] == 0
             replacement = asyncio.create_task(service.count_filter(request))
-            await wait_until(lambda: service._waiting_filter_counts == 1)
+            await wait_until(lambda: slots.waiting["vector.filter-count.v1"] == 1)
             assert len(reader.calls) == 2
             reader.release.set()
             assert (await replacement).complete
@@ -309,7 +315,6 @@ def test_reader_failure_releases_capacity_and_does_not_cache_partial_counts(
         reader.result = VectorFilterCount(matched=5, total=8, complete=True)
         assert (await service.count_filter(request)).complete
         assert len(reader.calls) == 3
-        assert not service._filter_slots.locked()
 
     asyncio.run(exercise())
 
@@ -330,4 +335,6 @@ def test_invalid_count_queue_limits(options: dict[str, float]) -> None:
         options: One invalid queue configuration.
     """
     with pytest.raises(ValueError, match="Filter count queue"):
-        VectorPublicationService(None, None, None, None, **options)
+        VectorPublicationService(
+            None, None, None, None, count_slots=LocalReadSlots(2), **options
+        )

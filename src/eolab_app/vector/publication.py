@@ -22,6 +22,7 @@ from eolab_app.vector.errors import (
     VectorConflictError,
     VectorFilterCountCapacityError,
     VectorFilterCountQueueTimeoutError,
+    VectorUpstreamError,
 )
 from eolab_app.vector.models import (
     CatalogVectorRequest,
@@ -41,7 +42,12 @@ from eolab_app.vector.artifact_sources import (
     parse_artifact_vector_name,
 )
 from eolab_app.source_files import SourceFileError, finish_source_task
-
+from eolab_jobs.scheduling import (
+    RequestQueueFull,
+    RequestQueueTimeout,
+    RequestSchedulerUnavailable,
+    RequestSlots,
+)
 
 class VectorPublicationService:
     """Publish eligible exact vector layers and authorize bounded WMS access."""
@@ -54,6 +60,7 @@ class VectorPublicationService:
         vector_registry: PublishedVectorRegistry,
         field_reader: VectorFieldReader | None = None,
         *,
+        count_slots: RequestSlots,
         filter_count_queue_capacity: int = 32,
         filter_count_queue_wait_seconds: float = 30,
         artifact_sources: ArtifactVectorSourceResolver | None = None,
@@ -67,8 +74,9 @@ class VectorPublicationService:
             publisher: Convergent GeoServer vector adapter.
             vector_registry: Process-local public-WMS authorization registry.
             field_reader: Existing bounded geometry-free scalar reader for counts.
-            filter_count_queue_capacity: Maximum count requests waiting behind
-                the two active readers. Cached counts do not wait.
+            count_slots: Shared interactive capacity for uncached native counts.
+            filter_count_queue_capacity: Maximum counts allowed to wait for a shared slot.
+                A zero limit allows only immediate starts. Cached counts do not wait.
             filter_count_queue_wait_seconds: Maximum wait for a reader, separate
                 from the existing 21-second counting deadline.
             artifact_sources: Neutral owned-file access for generated vector layers.
@@ -91,10 +99,9 @@ class VectorPublicationService:
         self._vector_registry = vector_registry
         self._publish_lock = asyncio.Lock()
         self._field_reader = field_reader
-        self._filter_slots = asyncio.Semaphore(2)
+        self._count_slots = count_slots
         self._filter_count_queue_capacity = filter_count_queue_capacity
         self._filter_count_queue_wait_seconds = filter_count_queue_wait_seconds
-        self._waiting_filter_counts = 0
         self._filter_counts: OrderedDict[str, VectorFilterCount] = OrderedDict()
         self._artifact_sources = artifact_sources
         self._source_available = source_available
@@ -386,6 +393,7 @@ class VectorPublicationService:
             VectorFilterCountCapacityError: If the waiting queue is full.
             VectorFilterCountQueueTimeoutError: If no reader becomes available
                 within the queue wait deadline.
+            VectorUpstreamError: If the scheduler cannot confirm the read.
             asyncio.CancelledError: If the requesting browser disconnects.
         """
         layer = await self._get_catalog_filter_layer(request)
@@ -396,7 +404,7 @@ class VectorPublicationService:
         layer: VectorLayer,
         candidate: VectorFilter,
     ) -> VectorFilterCount:
-        """Count matching features through the existing bounded field reader and queue.
+        """Count matching features on the original layer after acquiring a shared slot.
 
         Timeout and cancellation signal the native reader, then wait for its
         thread to stop before returning. Source owners may release their file
@@ -413,6 +421,7 @@ class VectorPublicationService:
             VectorConflictError: If source access or attribute validation fails.
             VectorFilterCountCapacityError: If the waiting queue is full.
             VectorFilterCountQueueTimeoutError: If waiting exceeds its deadline.
+            VectorUpstreamError: If the scheduler cannot confirm the read.
             asyncio.CancelledError: After the cancelled reader has stopped.
         """
         validated_filter, published_layer_name = self._validate_layer_filter(
@@ -430,39 +439,43 @@ class VectorPublicationService:
             return self._filter_counts[key]
         if self._field_reader is None:
             return VectorFilterCount()
-        await self._wait_for_filter_count_reader()
-        cancel_event = Event()
-        task = asyncio.create_task(
-            asyncio.to_thread(
-                self._field_reader.count_filter,
-                source,
-                validated_filter,
-                1_000_000,
-                cancel_event,
-            )
-        )
-
-        def release_filter_reader(completed: asyncio.Task[VectorFilterCount]) -> None:
-            """Release the filter-reader slot and collect any unobserved worker exception.
-
-            Args:
-                completed: Finished worker task, including failures.
-
-            Returns:
-                None.
-            """
-            self._filter_slots.release()
-            if not completed.cancelled():
-                completed.exception()
-
-        task.add_done_callback(release_filter_reader)
         try:
-            result = await asyncio.wait_for(asyncio.shield(task), timeout=21)
-        except TimeoutError:
-            return VectorFilterCount()
-        finally:
-            cancel_event.set()
-            await finish_source_task(task)
+            async with self._count_slots.acquire(
+                "vector.filter-count.v1",
+                self._filter_count_queue_wait_seconds,
+                max_waiting=self._filter_count_queue_capacity,
+            ):
+                cancel_event = Event()
+                task = asyncio.create_task(
+                    asyncio.to_thread(
+                        self._field_reader.count_filter,
+                        source,
+                        validated_filter,
+                        1_000_000,
+                        cancel_event,
+                    )
+                )
+                try:
+                    result = await asyncio.wait_for(asyncio.shield(task), timeout=21)
+                except TimeoutError:
+                    return VectorFilterCount()
+                finally:
+                    cancel_event.set()
+                    await finish_source_task(task)
+        except RequestQueueFull as error:
+            raise VectorFilterCountCapacityError(
+                "The filter count queue is full. The filter is still applied; "
+                "apply it again to retry counting."
+            ) from error
+        except RequestQueueTimeout as error:
+            raise VectorFilterCountQueueTimeoutError(
+                "The filter count waited too long for a reader. The filter is "
+                "still applied; apply it again to retry counting."
+            ) from error
+        except RequestSchedulerUnavailable as error:
+            raise VectorUpstreamError(
+                "The job scheduler is unavailable. Try again shortly."
+            ) from error
         if result.complete and result.total != total:
             raise VectorConflictError(
                 "The feature count read from the file disagrees with the layer metadata"
@@ -472,36 +485,3 @@ class VectorPublicationService:
             while len(self._filter_counts) > 256:
                 self._filter_counts.popitem(last=False)
         return result
-
-    async def _wait_for_filter_count_reader(self) -> None:
-        """Reserve one count reader, waiting in FIFO order when both are busy.
-
-        Returns:
-            None after acquiring a reader. The caller must keep that slot until
-            its native read actually exits, even if the HTTP request is canceled.
-
-        Raises:
-            VectorFilterCountCapacityError: If the bounded waiting queue is full.
-            VectorFilterCountQueueTimeoutError: If the wait deadline expires.
-            asyncio.CancelledError: If the caller cancels while waiting. Its
-                queue entry is removed without starting a read.
-        """
-        if not self._filter_slots.locked():
-            await self._filter_slots.acquire()
-            return
-        if self._waiting_filter_counts >= self._filter_count_queue_capacity:
-            raise VectorFilterCountCapacityError(
-                "The filter count queue is full. The filter is still applied; "
-                "apply it again to retry counting."
-            )
-        self._waiting_filter_counts += 1
-        try:
-            async with asyncio.timeout(self._filter_count_queue_wait_seconds):
-                await self._filter_slots.acquire()
-        except TimeoutError as error:
-            raise VectorFilterCountQueueTimeoutError(
-                "The filter count waited too long for a reader. The filter is "
-                "still applied; apply it again to retry counting."
-            ) from error
-        finally:
-            self._waiting_filter_counts -= 1

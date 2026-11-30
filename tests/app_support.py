@@ -1,13 +1,18 @@
 """Shared data builders for application integration tests."""
 
+import asyncio
 from collections.abc import Callable
+import json
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
+from fastapi import FastAPI
 import httpx2
 import rasterio
 from rasterio.transform import from_origin
+from starlette.types import Message, Scope
 
 from eolab_app.raster.source_identity import RasterSourceIdentity
 
@@ -186,3 +191,53 @@ def write_geotiff(path: Path) -> None:
         transform=from_origin(-123, 49, 1, 1),
     ):
         pass
+
+
+async def post_until_disconnect(
+    app: FastAPI, path: str, payload: dict[str, Any], disconnect: asyncio.Event
+) -> int:
+    """Send a JSON POST and deliver an ASGI disconnect when the test signals it.
+
+    Args:
+        app: Production application serving the request.
+        path: Request route in the application.
+        payload: JSON body sent to the route.
+        disconnect: Signal to close the browser connection.
+
+    Returns:
+        The final HTTP status emitted by the route.
+    """
+    body = json.dumps(payload).encode()
+    messages: asyncio.Queue[Message] = asyncio.Queue()
+    messages.put_nowait({"type": "http.request", "body": body, "more_body": False})
+    status = 0
+
+    async def receive() -> Message:
+        """Return the request body first, then the signaled client disconnect."""
+        if not messages.empty():
+            return messages.get_nowait()
+        await disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        """Record the HTTP status returned to the disconnecting client.
+
+        Args:
+            message: Outgoing ASGI response message.
+        """
+        nonlocal status
+        if message["type"] == "http.response.start":
+            status = message["status"]
+
+    scope: Scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "scheme": "https",
+        "method": "POST",
+        "path": path,
+        "query_string": b"",
+        "headers": [(b"host", b"testserver"), (b"content-type", b"application/json")],
+    }
+    await app(scope, receive, send)
+    return status

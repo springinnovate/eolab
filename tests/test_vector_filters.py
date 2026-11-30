@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 from threading import Event
+from typing import Any
 from xml.etree import ElementTree as ET
 
 import fiona
@@ -28,10 +29,17 @@ from eolab_app.vector.filters import (
     OGC, SLD, CatalogVectorFilterRequest, VectorFilter, VectorFilterCount,
     filter_ecql, filter_vector_sld, matches_filter, validate_filter,
 )
-from eolab_app.vector.models import CatalogVectorRequest, ResolvedVectorSource
+from eolab_app.vector.models import (
+    CatalogVectorRequest,
+    PublishedVector,
+    ResolvedVectorSource,
+)
+from eolab_app.vector.ports import VectorFieldReader
 from eolab_app.vector.publication import VectorPublicationService
 from eolab_app.vector.sources import MountedVectorResolver, PublishedVectorRegistry
 from eolab_app.vector.styles import build_vector_sld, default_vector_style
+from eolab_jobs.scheduling import RequestSlots
+from raster_source_support import LocalReadSlots
 from tests.test_vector_assessment import RecordingVectorAssessor, compatible_reader
 from tests.test_vector_categories import assessed_category_item
 from tests.test_vector_publication import StaticCatalog, RecordingPublisher
@@ -54,12 +62,28 @@ def predicate(*rules, match="all", enabled=True):
     ])
 
 
-def context(tmp_path, reader=None):
+def context(
+    tmp_path: Path,
+    reader: VectorFieldReader | None = None,
+    *,
+    count_slots: RequestSlots | None = None,
+    queue_capacity: int = 32,
+    queue_wait_seconds: float = 30,
+) -> tuple[
+    VectorPublicationService,
+    PublishedVectorRegistry,
+    dict[str, Any],
+    PublishedVector,
+    Path,
+]:
     """Publish a real assessed fixture through the vector application boundary.
 
     Args:
         tmp_path: Isolated mounted source root.
         reader: Optional bounded reader override.
+        count_slots: Controlled or real shared capacity for native count misses.
+        queue_capacity: Maximum allowed queue length for count misses.
+        queue_wait_seconds: Time allowed for a count to start before reporting timeout.
 
     Returns:
         Service, registry, authoritative Item, publication, and source path.
@@ -67,8 +91,14 @@ def context(tmp_path, reader=None):
     item, path = assessed_category_item(tmp_path)
     registry = PublishedVectorRegistry()
     service = VectorPublicationService(
-        StaticCatalog(item), MountedVectorResolver(tmp_path), RecordingPublisher(),
-        registry, field_reader=reader or OgrVectorFieldReader(),
+        StaticCatalog(item),
+        MountedVectorResolver(tmp_path),
+        RecordingPublisher(),
+        registry,
+        field_reader=reader or OgrVectorFieldReader(),
+        count_slots=count_slots if count_slots is not None else LocalReadSlots(2),
+        filter_count_queue_capacity=queue_capacity,
+        filter_count_queue_wait_seconds=queue_wait_seconds,
     )
     publication = asyncio.run(service.publish(CatalogVectorRequest(
         collectionId=item["collection"], itemId=item["id"],
@@ -290,8 +320,8 @@ def test_count_cancellation_holds_capacity_until_worker_exits(tmp_path: Path) ->
             assert cancel_event.is_set()
             return VectorFilterCount()
 
-    service, _, item, _, _ = context(tmp_path, BlockingReader())
-    service._filter_slots = asyncio.Semaphore(1)
+    slots = LocalReadSlots(1)
+    service, _, item, _, _ = context(tmp_path, BlockingReader(), count_slots=slots)
     request = request_for(item, predicate(("score", "ge", 1)))
 
     async def exercise() -> None:
@@ -305,19 +335,16 @@ def test_count_cancellation_holds_capacity_until_worker_exits(tmp_path: Path) ->
         task.cancel()
         await asyncio.sleep(0.05)
         assert not task.done()
-        assert service._filter_slots.locked()
         waiting = asyncio.create_task(service.count_filter(request))
         await asyncio.sleep(0.05)
-        assert not waiting.done()
+        assert not waiting.done() and slots.waiting["vector.filter-count.v1"] == 1
         waiting.cancel()
         with pytest.raises(asyncio.CancelledError):
             await waiting
         assert not task.done()
-        assert service._filter_slots.locked()
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert not service._filter_slots.locked()
 
     asyncio.run(exercise())
 
@@ -399,6 +426,7 @@ def test_catalog_text_filter_counts_geopackage_above_row_limit(
         RecordingPublisher(),
         registry,
         field_reader=OgrVectorFieldReader(),
+        count_slots=LocalReadSlots(2),
     )
     app = FastAPI()
     app.include_router(create_vector_feature(None, service, None, registry).router)

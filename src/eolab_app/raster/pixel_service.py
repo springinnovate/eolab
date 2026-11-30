@@ -8,7 +8,6 @@ import rasterio
 from eolab_app.raster.errors import RasterConflictError, RasterUpstreamError
 from eolab_app.raster.models import CatalogPixelRequest, RasterPixel
 from eolab_app.raster.pixel import read_raster_pixel
-from eolab_app.raster.ports import RasterReadSlots
 from eolab_app.raster.reader import RasterData
 from eolab_app.raster.source_access import RasterReadSource, RasterSourceAccess
 from eolab_app.raster.source_models import (
@@ -16,7 +15,7 @@ from eolab_app.raster.source_models import (
     raster_source_reference,
 )
 from eolab_app.source_files import finish_source_task
-from eolab_jobs.scheduling import RequestSchedulerUnavailable
+from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 class RasterPixelService:
     """Read authorized raster cells using interactive worker capacity."""
@@ -24,7 +23,7 @@ class RasterPixelService:
     def __init__(
         self,
         source_access: RasterSourceAccess,
-        read_slots: RasterReadSlots,
+        read_slots: RequestSlots,
         pixel_reader: Callable[
             [RasterData, float, float], RasterPixel
         ] = read_raster_pixel,

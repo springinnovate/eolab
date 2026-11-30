@@ -2,7 +2,6 @@
 
 import asyncio
 from functools import partial
-import json
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -14,9 +13,8 @@ import psycopg
 import pytest
 from rasterio.transform import from_origin
 from rasterio.windows import Window
-from starlette.types import Message, Scope
 
-from app_support import mounted_geotiff_item
+from app_support import mounted_geotiff_item, post_until_disconnect
 from eolab_app.main import create_app
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.raster.reader import RasterDataset
@@ -79,52 +77,6 @@ def pixel_app(
     )
 
 
-async def _disconnectable_pick(app: FastAPI, disconnect: asyncio.Event) -> int:
-    """Post the known cell and deliver an actual ASGI disconnect when signaled.
-
-    Args:
-        app: Production application serving the request.
-        disconnect: Signal to close the browser connection.
-
-    Returns:
-        The final HTTP status emitted by the pixel route.
-    """
-    body = json.dumps(_PICK).encode()
-    messages: asyncio.Queue[Message] = asyncio.Queue()
-    messages.put_nowait({"type": "http.request", "body": body, "more_body": False})
-    status = 0
-
-    async def receive() -> Message:
-        """Return the request body first, then the signaled client disconnect."""
-        if not messages.empty():
-            return messages.get_nowait()
-        await disconnect.wait()
-        return {"type": "http.disconnect"}
-
-    async def send(message: Message) -> None:
-        """Record the HTTP status returned to the disconnecting client.
-
-        Args:
-            message: Outgoing ASGI response message.
-        """
-        nonlocal status
-        if message["type"] == "http.response.start":
-            status = message["status"]
-
-    scope: Scope = {
-        "type": "http",
-        "asgi": {"version": "3.0"},
-        "http_version": "1.1",
-        "scheme": "https",
-        "method": "POST",
-        "path": _PIXELS,
-        "query_string": b"",
-        "headers": [(b"host", b"testserver"), (b"content-type", b"application/json")],
-    }
-    await app(scope, receive, send)
-    return status
-
-
 def test_clip_holds_only_slot_before_pixel_value_nodata_and_outside(
     pixel_app: FastAPI,
     boundary: Any,
@@ -184,7 +136,7 @@ def test_clip_holds_only_slot_before_pixel_value_nodata_and_outside(
                         ).fetchone() == (1,)
 
                     abandoned = asyncio.create_task(
-                        _disconnectable_pick(pixel_app, disconnect)
+                        post_until_disconnect(pixel_app, _PIXELS, _PICK, disconnect)
                     )
                     await wait_for_ticket(abandoned)
                     disconnect.set()
@@ -267,7 +219,9 @@ def test_disconnected_pixel_holds_only_slot_until_native_exit(
         """Disconnect the actual browser before allowing its native thread to exit."""
         async with pixel_app.router.lifespan_context(pixel_app), asyncio.timeout(60):
             disconnect = asyncio.Event()
-            pick = asyncio.create_task(_disconnectable_pick(pixel_app, disconnect))
+            pick = asyncio.create_task(
+                post_until_disconnect(pixel_app, _PIXELS, _PICK, disconnect)
+            )
             try:
                 assert await asyncio.to_thread(entered.wait, 10)
                 clip = submitted(client, clip_inputs(client))

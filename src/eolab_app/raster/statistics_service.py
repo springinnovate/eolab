@@ -27,7 +27,6 @@ from eolab_app.raster.categorical_statistics import (
     read_raster_categorical_statistics,
 )
 
-from eolab_app.raster.ports import RasterReadSlots
 from eolab_app.raster.reader import RasterData
 
 from eolab_app.raster.errors import (
@@ -62,7 +61,11 @@ from eolab_app.raster.source_models import (
     raster_source_reference,
 )
 from eolab_app.source_files import finish_source_task
-from eolab_jobs.scheduling import RequestQueueTimeout, RequestSchedulerUnavailable
+from eolab_jobs.scheduling import (
+    RequestQueueTimeout,
+    RequestSchedulerUnavailable,
+    RequestSlots,
+)
 from eolab_app.raster.read_cancellation import (
     RasterReadCancellationCheck,
     RasterReadCancelled,
@@ -203,7 +206,7 @@ class RasterStatisticsService:
     def __init__(
         self,
         source_access: RasterSourceAccess,
-        read_slots: RasterReadSlots,
+        read_slots: RequestSlots,
         cache_entries: int,
         catalog_selection_reader: CatalogSelectionReader | None = None,
         statistics_reader: Callable[
