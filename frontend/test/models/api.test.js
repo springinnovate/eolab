@@ -17,6 +17,17 @@ test("raster results retain valid prepared input coverage and reject inconsisten
     assert.equal((await h.api.getJob(job().jobId)).result.preparedInputCoverage, undefined);
 });
 
+test("raster results preserve the local scale and number of held-out groups", async () => {
+    const validation = {blockWidthMeters: 500, foldCount: 3};
+    const result = {...clipResult, localValidation: validation};
+    const h = fixture(() => job({status: "ready", result}));
+    assert.deepEqual((await h.api.getJob(job().jobId)).result.localValidation, validation);
+    for (const invalid of [null, {...validation, blockWidthMeters: 0}, {...validation, foldCount: 1}]) {
+        result.localValidation = invalid;
+        await assert.rejects(h.api.getJob(job().jobId), /invalid local validation scale/);
+    }
+});
+
 /** Compose the transport over recorded same-origin HTTP replies.
  * @param {Function} reply Return the requested response body.
  * @return {Object} Client and recorded HTTP requests.

@@ -428,6 +428,7 @@ def _fixture_native_target(
         ("wrong_year", False),
         ("no_references", False),
         ("compact_references", False),
+        ("too_few_reference_pixels", False),
         ("selected", False),
         ("categorical_only", False),
         ("continuous_only", False),
@@ -447,6 +448,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         "wrong_year",
         "no_references",
         "compact_references",
+        "too_few_reference_pixels",
         "selected",
         "categorical_only",
         "continuous_only",
@@ -472,6 +474,8 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         if coverage == "compact_references"
         else box(-2000, 10000, 26000, 18000)
     )
+    if coverage == "too_few_reference_pixels":
+        reference_area = box(500, 13000, 2600, 13500)
     references = write_selection(
         tmp_path / "references.gpkg",
         [mapping(reference_area)],
@@ -667,14 +671,14 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                     "empty",
                     "wrong_year",
                     "no_references",
-                    "compact_references",
+                    "too_few_reference_pixels",
                 }:
                     assert artifact is None
                     error = store.finish.call_args.args[3]
-                    if coverage == "compact_references":
+                    if coverage == "too_few_reference_pixels":
                         assert error["code"] == "invalid_habitat_inputs"
-                        assert "1 spatial block (4 km wide)" in error["detail"]
-                        assert "3 validation groups" in error["detail"]
+                        assert "4 usable reference pixels" in error["detail"]
+                        assert "more reference pixels" in error["detail"]
                     elif coverage == "no_references":
                         assert error["code"] == "invalid_habitat_inputs"
                         assert "no_reference_values" in error["detail"]
@@ -713,7 +717,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
 
     ready = asyncio.run(run())
     authorizer.authorize.assert_not_awaited()
-    if coverage in {"empty", "wrong_year", "no_references", "compact_references"}:
+    if coverage in {"empty", "wrong_year", "no_references", "too_few_reference_pixels"}:
         return
     persisted: dict[str, Any] = {}
     for call in store.heartbeat.call_args_list:
@@ -750,6 +754,21 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         assert secret not in provenance_text
         assert secret not in export_model_job_yaml(ready, run=True).decode()
     provenance = json.loads(provenance_text)
+    if coverage == "compact_references":
+        assert response.result.validPixels > 0
+        validation = response.result.localValidation
+        assert validation.blockWidthMeters < 4000
+        assert 2 <= validation.foldCount <= 3
+        assert provenance["local_validation"] == validation.model_dump()
+        with rasterio.open(
+            artifacts.artifact_path(ready["attempt_id"], "result.tif")
+        ) as source:
+            scores = source.read(1, masked=True)
+            assert scores.count() == response.result.validPixels
+            assert scores.mask[3:6, 2:6].all()
+            assert 0 <= scores.min() < scores.max() <= 1
+        return
+    assert response.result.localValidation is None
     assert provenance["prepared_input_coverage"] == {
         "configuration_sha256": _fixture_configuration(
             2018
