@@ -161,6 +161,8 @@ To inspect a published input, choose an **Assessment year** and expand the predi
 
 For reference sites, select saved polygons or a raster mask. With a Catalog raster mask, valid finite nonzero values inside the area designate reference sites. For an uploaded mask, use a single-band Byte GeoTIFF with its own coordinate system, `1` for reference sites and `0` elsewhere. NoData is excluded. The output uses the equal-area EPSG:6933 grid.
 
+Reference sites can lie in one small area. When they cannot support the usual 50 km validation blocks, the model checks its predictions on smaller patches within the reference area. The result card shows the patch width and number of groups. Accuracy farther from those sites is untested. The sites still need enough measured pixels with varying responses to fit the model.
+
 Administrators can open **Manage cached inputs** in model setup or visit `/admin-eolab`. Choose a Catalog polygon area and year, check coverage, and prepare missing tiles. Downloads continue after the page closes. Return to check progress, retry missing inputs, or download a preparation report. Locations without prepared data have no result, and the model needs enough usable reference sites to fit.
 
 </details>

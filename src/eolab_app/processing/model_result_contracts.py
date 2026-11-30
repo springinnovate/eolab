@@ -81,12 +81,26 @@ class PreparedInputCoverage(BaseModel):
     missingTiles: Annotated[int, Field(ge=0)]
 
 
+class LocalSpatialValidation(BaseModel):
+    """Describe prediction checks performed within a compact reference area.
+
+    Attributes:
+        blockWidthMeters: Side length of each square held out as a whole.
+        foldCount: Number of groups of blocks used for held-out predictions.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    blockWidthMeters: Annotated[FiniteFloat, Field(gt=0)]
+    foldCount: Annotated[int, Field(ge=2)]
+
+
 class ModelRasterResult(ModelResultFile):
     """A raster output produced by any registered operation supporting GeoTIFF.
 
     preparedInputCoverage is present when a run records which prepared geographic
     tiles it used. Other input modes and results saved before availability was
-    recorded omit it; validPixels always describes the written result itself.
+    recorded omit it. validPixels describes the written result. localValidation
+    gives the size and number of holdout groups when a fit used compact sites.
     """
 
     kind: Literal["raster"]
@@ -98,6 +112,9 @@ class ModelRasterResult(ModelResultFile):
         default=None, exclude_if=lambda value: value is None
     )
     preparedInputCoverage: PreparedInputCoverage | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    localValidation: LocalSpatialValidation | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 

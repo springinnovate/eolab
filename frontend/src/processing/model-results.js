@@ -19,7 +19,7 @@ export function validateCalculationRows(rows) {
     }
 }
 
-/** Check a raster result's grid, valid pixels and optional input coverage.
+/** Check a raster result's grid, valid pixels, input coverage and local validation scale.
  * Coverage describes the observations or prepared tiles used by the run.
  * @param {Object} result Raster output from the Processing API.
  * @return {void}
@@ -39,6 +39,13 @@ function validateRasterResult(result) {
             .every(count => Number.isSafeInteger(count) && count >= 0) || coverage.cachedTiles === 0 ||
             coverage.requiredTiles !== coverage.cachedTiles + coverage.missingTiles) {
             throw new Error("Processing returned invalid prepared input coverage.");
+        }
+    }
+    if (result.localValidation !== undefined) {
+        const validation = result.localValidation;
+        if (!validation || !Number.isFinite(validation.blockWidthMeters) || validation.blockWidthMeters <= 0 ||
+            !Number.isSafeInteger(validation.foldCount) || validation.foldCount < 2) {
+            throw new Error("Processing returned an invalid local validation scale.");
         }
     }
 }

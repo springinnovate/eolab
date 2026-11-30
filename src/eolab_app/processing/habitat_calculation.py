@@ -84,6 +84,8 @@ class HabitatArtifact(Artifact):
 
     Attributes:
         valid_pixels: Cells with a defined Reference similarity result.
+        local_validation: Local holdout width in meters and number of groups,
+            present when the fit validated predictions within compact sites.
         prepared_input_coverage: Required, used and missing geographic cache
             tiles for the selected scientific configuration, or None for a
             manually selected raster stack. Tile availability is independent
@@ -92,6 +94,7 @@ class HabitatArtifact(Artifact):
 
     valid_pixels: int
     prepared_input_coverage: HabitatCacheCoverage | None
+    local_validation: dict[str, float | int] | None = field(default=None, kw_only=True)
     media_type: str = field(default="image/tiff", kw_only=True)
 
 
@@ -578,6 +581,7 @@ def calculate_habitat(
                 else None
             ),
             progress=report_model_work,
+            allow_local_validation=True,
         )
     progress.report("finalizing_habitat_outputs")
     result.reference_similarity.replace(directory / "result.tif")
@@ -603,15 +607,24 @@ def calculate_habitat(
     diagnostics = describe_habitat_file(
         directory / "diagnostics.zip", "diagnostics", "application/zip"
     )
+    fitted = result.fitted
+    prepared_samples = fitted.prepared_data
+    local_validation = None
+    if prepared_samples.local_validation_block_pixels is not None:
+        local_validation = {
+            "blockWidthMeters": prepared_samples.local_validation_block_pixels
+            * settings.output_grid.pixel_size[0],
+            "foldCount": int(prepared_samples.block_summary["spatial_fold"].nunique()),
+        }
     artifact = HabitatArtifact(
         size=primary.size,
         sha256=primary.sha256,
         filename=primary.filename,
         valid_pixels=valid_pixels,
         prepared_input_coverage=input_coverage,
+        local_validation=local_validation,
         additional_outputs=(diagnostics,),
     )
-    fitted = result.fitted
     provenance = {
         **prepared.model_dump(mode="json", by_alias=True),
         "variables": {

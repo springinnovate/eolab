@@ -353,7 +353,7 @@ def describe_habitat_result(
     artifact: dict[str, Any],
     numerical_policy: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Describe the completed map and geographic gaps in its prepared inputs.
+    """Describe the map, its prepared input coverage and any local spatial validation.
 
     Args:
         summary: Persisted public output grid.
@@ -362,10 +362,13 @@ def describe_habitat_result(
         numerical_policy: Captured fitting settings, unused for these file counts.
 
     Returns:
-        Raster result fields with preparedInputCoverage for cached-input runs.
+        Raster result fields with localValidation for compact-site fits and
+        preparedInputCoverage for cached-input runs.
         Counts describe available files, not the coverage of valid source pixels.
     """
     result = {"grid": summary["grid"], "validPixels": artifact["valid_pixels"]}
+    if artifact.get("local_validation") is not None:
+        result["localValidation"] = artifact["local_validation"]
     coverage = artifact.get("prepared_input_coverage")
     if coverage is not None:
         result["preparedInputCoverage"] = {

@@ -52,6 +52,12 @@ test("ordinary raster results do not show temporal coverage", () => {
     assert.ok(text.includes("10 × 10 pixels · 90 valid pixels"));
 });
 
+test("a compact reference result describes where predictions were tested", () => {
+    const text = getResultCardText({...clipResult, localValidation: {blockWidthMeters: 1000, foldCount: 4}});
+    assert.ok(text.includes("The model checked predictions within your reference area using 4 groups of 1,000 m blocks. Accuracy farther from these sites is untested."));
+    assert.equal(getResultCardText(clipResult).some(value => value.includes("within your reference area")), false);
+});
+
 test("reopened period-map and CSV cards label the observations used by the run", () => {
     const base = {unit: "mm", observationCount: 2,
         firstObservation: "2024-01-01T00:00:00Z", lastObservation: "2025-01-01T00:00:00Z"};

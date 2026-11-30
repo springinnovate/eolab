@@ -22,7 +22,7 @@ function observationCoverageElements(coverage, element) {
     });
 }
 
-/** Build a raster file card with input coverage when the run records it.
+/** Build a raster file card with the run's input coverage and local validation scale.
  * @param {Object} result Raster output.
  * @param {(tag:string,text?:string,className?:string)=>HTMLElement} element Owning view's DOM element factory.
  * @return {HTMLElement[]} Result cards.
@@ -44,6 +44,10 @@ function rasterCards(result, element) {
         const {cachedTiles, requiredTiles, missingTiles} = result.preparedInputCoverage;
         card.append(element("span", `Prepared inputs: ${cachedTiles.toLocaleString()} of ${requiredTiles.toLocaleString()} tiles used.`));
         if (missingTiles > 0) card.append(element("span", "Areas without prepared inputs are shown as NoData."));
+    }
+    if (result.localValidation !== undefined) {
+        const {blockWidthMeters, foldCount} = result.localValidation;
+        card.append(element("p", `The model checked predictions within your reference area using ${foldCount} groups of ${blockWidthMeters.toLocaleString()} m blocks. Accuracy farther from these sites is untested.`, "models-help"));
     }
     return [card];
 }
