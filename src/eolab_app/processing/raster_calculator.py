@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from functools import cache
 import json
-from math import isfinite
+from math import isfinite, tau
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -444,6 +444,12 @@ def _calculator_tile_reader(
         A window reader returning stored band values as Float64 with invalid cells set to NaN.
     """
     offset = _native_grid_offset(source, resampling, grid)
+    # GDAL chooses between duplicate longitudes when a source spans more
+    # than one turn. Only centers beyond the overlap at both ends are unique.
+    overlap_columns = 0.0
+    if offset is not None and source.crs.is_geographic:
+        columns_per_turn = tau / source.crs.units_factor[1] / source.transform.a
+        overlap_columns = max(0.0, source.width - columns_per_turn)
 
     @cache
     def masked_source() -> rasterio.io.DatasetReader:
@@ -493,7 +499,8 @@ def _calculator_tile_reader(
             col = offset[0] + window.col_off
             row = offset[1] + window.row_off
             if (
-                0 <= col <= source.width - window.width
+                overlap_columns < col + 0.5
+                and col + window.width - 0.5 < source.width - overlap_columns
                 and 0 <= row <= source.height - window.height
             ):
                 native_window = Window(col, row, window.width, window.height)

@@ -1679,6 +1679,84 @@ def test_match_grid_reads_wrapped_longitudes(
         np.testing.assert_array_equal(output.read(1), [expected])
 
 
+@pytest.mark.parametrize(
+    ("western_sample", "eastern_sample"), [(361, 721), (361, -9999), (-9999, 721)]
+)
+@pytest.mark.parametrize(
+    ("east", "north", "columns"),
+    [
+        (180.35, 1.05, [356, 357, 358, 359, 0]),
+        (180.35, 3.05, [356, 357, 358, 359, 0]),
+        (178.35, 1.05, [356, 357, 358]),
+    ],
+    ids=["duplicate-endpoint", "beyond-source-rows", "unique-interior"],
+)
+def test_match_grid_reads_the_same_duplicate_longitude_as_the_warp(
+    tmp_path: Path,
+    western_sample: int,
+    eastern_sample: int,
+    east: float,
+    north: float,
+    columns: list[int],
+) -> None:
+    """Check the stored values and NoData chosen where the two end columns coincide.
+
+    Args:
+        tmp_path: Directory for the input files and finished raster.
+        western_sample: Southern row's stored value at the western endpoint.
+        eastern_sample: Its alternative at the eastern endpoint, one full turn away.
+        east: Eastern polygon edge in degrees relative to the source meridian.
+        north: Northern polygon edge in degrees, optionally beyond the source.
+        columns: Native indices supplying the output from west to east.
+    """
+    crs = CRS.from_epsg(4807)
+    grads_per_degree = math.radians(1) / crs.units_factor[1]
+    values = np.arange(722, dtype="int16").reshape(2, 361)
+    values[1, [0, -1]] = [western_sample, eastern_sample]
+    source = write_source(
+        tmp_path / "endpoints.tif",
+        values,
+        nodata=-9999,
+        transform=from_origin(
+            -180.5 * grads_per_degree,
+            2 * grads_per_degree,
+            grads_per_degree,
+            grads_per_degree,
+        ),
+        crs="EPSG:4807",
+    )
+    extent = [edge * grads_per_degree for edge in (175.8, 0.15, east, north)]
+    with fiona.Env(OSR_WKT_FORMAT="WKT2_2019"):
+        area = write_selection(
+            tmp_path / "aoi.gpkg", [mapping(box(*extent))], crs="EPSG:4807"
+        )
+    sources = RasterCalculatorSources({"a": source}, area)
+    request = RasterCalculatorRequest(
+        calculation=RasterFormulaInput(
+            layers=(
+                RasterFormulaLayer(alias="a", source=SOURCE, resampling="nearest"),
+            ),
+            expression="a",
+            grid=MatchRasterGrid(kind="match", alias="a"),
+        ),
+        catalogSelection=area.selection,
+    )
+    plan = plan_calculator_grid(
+        sources, QueuedRasterCalculator(request=request, polygonArea=None)
+    )
+    with patch.object(gdal, "Warp", wraps=gdal.Warp) as warp:
+        result = calculate_raster(sources, plan, tmp_path, RasterAggregateLimits())
+    expected = np.full((math.ceil(north), len(columns)), np.nan)
+    expected[-1] = values[1, columns]
+    if north > 2:
+        expected[-2] = values[0, columns]
+    expected[expected == -9999] = np.nan
+    with rasterio.open(tmp_path / "result.tif") as output:
+        np.testing.assert_array_equal(output.read(1), expected)
+    assert result.valid_pixels == np.isfinite(expected).sum()
+    assert warp.call_count == int(east > 180)
+
+
 @pytest.mark.parametrize("method", ["bilinear", "mean"])
 def test_warp_uses_native_neighbours_across_greenwich(
     tmp_path: Path, method: str
