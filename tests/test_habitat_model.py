@@ -29,7 +29,11 @@ from eolab_app.catalog_selection import ResolvedCatalogSelection, VectorSelectio
 from eolab_app.processing.aggregate_models import AggregateArea
 from eolab_app.processing.artifacts import LocalJobArtifacts
 from eolab_app.processing.clip_models import RasterClipLimits
-from eolab_app.processing.habitat_calculation import HabitatSources, read_habitat_area
+from eolab_app.processing.habitat_calculation import (
+    HabitatSources,
+    read_habitat_area,
+    write_habitat_map_cogs,
+)
 from eolab_app.processing.habitat_models import HabitatEarthEngineStack
 from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistry
 from eolab_app.processing.model_operations import get_model_operation
@@ -162,6 +166,51 @@ def test_whole_raster_aoi_preserves_curved_projected_edges(tmp_path: Path) -> No
     x, y = transform("EPSG:32613", "EPSG:6933", [500000, 500000], [5499900, 5500000])
     assert aoi.contains(Point(x[0], y[0]))
     assert aoi.bounds[3] == pytest.approx(y[1])
+
+
+def test_habitat_map_cogs_have_overviews_and_distinct_response_names(
+    tmp_path: Path,
+) -> None:
+    """Keep large maps zoomable and distinguish responses with similar names.
+
+    Args:
+        tmp_path: Attempt directory containing original scientific TIFFs and map COGs.
+    """
+    responses = ("Canopy / cover", "canopy-cover", "植" * 90)
+    profile = dict(
+        driver="GTiff",
+        width=1025,
+        height=64,
+        crs="EPSG:6933",
+        dtype="float32",
+        transform=from_origin(0, 32000, 500, 500),
+        nodata=-9999,
+    )
+    score_path = tmp_path / "score.tif"
+    difference_path = tmp_path / "differences.tif"
+    pixels = np.linspace(-2, 2, 64 * 1025, dtype="float32").reshape(64, 1025)
+    with (
+        rasterio.open(score_path, "w", count=1, **profile) as score,
+        rasterio.open(difference_path, "w", count=3, **profile) as differences,
+    ):
+        score.write(np.abs(pixels) / 2, 1)
+        differences.descriptions = responses
+        for band in differences.indexes:
+            differences.write(pixels * band, band)
+    members = write_habitat_map_cogs(score_path, difference_path, tmp_path)
+    assert len({member.name for member in members}) == len(responses)
+    assert [member.member_label for member in members[:2]] == list(responses[:2])
+    paths = [
+        tmp_path / "result.tif",
+        *(tmp_path / member.storage_name for member in members),
+    ]
+    for band, path in enumerate(paths):
+        with rasterio.open(path) as cog:
+            assert cog.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
+            assert cog.overviews(1)
+            if band:
+                assert cog.descriptions == (responses[band - 1],)
+                np.testing.assert_array_equal(cog.read(1), pixels * band)
 
 
 @pytest.mark.parametrize(
@@ -538,10 +587,23 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
     assert response.result.presentation == "map"
     assert response.result.preparedInputCoverage is None
     assert "preparedInputCoverage" not in response.model_dump(mode="json")["result"]
+    differences = [
+        file
+        for file in response.artifacts.files
+        if file.name.endswith("_observed_minus_expected")
+    ]
+    assert [file.label for file in differences] == [
+        "Observed minus expected · productivity",
+        "Observed minus expected · canopy",
+    ]
+    assert all(
+        file.role == "result" and file.mediaType == "image/tiff" for file in differences
+    )
     assert {file.name for file in response.artifacts.files} == {
         "reference_similarity",
         "diagnostics",
         "provenance",
+        *(file.name for file in differences),
     }
     diagnostics = next(
         file for file in response.artifacts.files if file.name == "diagnostics"
@@ -598,6 +660,7 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
     )
     actual_path = artifacts.artifact_path(row["attempt_id"], "result.tif")
     with rasterio.open(actual_path) as similarity:
+        assert similarity.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
         assert similarity.shape == (16, 24)
         assert similarity.transform == grid
         assert similarity.crs == rasterio.crs.CRS.from_epsg(6933)
@@ -628,6 +691,24 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
                 assert actual.transform == original.transform
                 assert actual.descriptions == original.descriptions
                 np.testing.assert_array_equal(actual.read(), original.read())
+    with rasterio.open(expected.observed_minus_expected) as multiband:
+        published = {file.id: file for file in artifact.manifest.files}
+        for band, file in enumerate(differences, start=1):
+            stored = published[file.artifactId]
+            with rasterio.open(actual_path.parent / stored.storage_name) as layer:
+                assert layer.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
+                assert layer.count == 1
+                assert layer.descriptions == (multiband.descriptions[band - 1],)
+                assert (
+                    layer.crs == multiband.crs
+                    and layer.transform == multiband.transform
+                )
+                assert layer.dtypes == (multiband.dtypes[band - 1],)
+                assert layer.nodata == multiband.nodata
+                np.testing.assert_array_equal(layer.read(1), multiband.read(band))
+                np.testing.assert_array_equal(
+                    layer.read_masks(1), multiband.read_masks(band)
+                )
     assert all(path.is_file() for path in actual_path.parent.iterdir())
 
 

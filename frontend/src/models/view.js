@@ -655,14 +655,15 @@ export class ModelsView {
             const reduction = inputs.find(([, input]) => input.type === "temporal_reduction");
             if (interval && reduction) result = {...result, label: describeTemporalResult(invocation.inputs[interval[0]], invocation.inputs[reduction[0]])};
         }
-        const signature = JSON.stringify([available, result, job?.artifacts]);
+        const listResultMaps = job?.model.id === "habitat-condition";
+        const signature = JSON.stringify([available, result, job?.artifacts, listResultMaps]);
         if (r.resultSignature !== signature) {
             r.resultSignature = signature; r.result.replaceChildren();
             r.fileActions = [];
             if (available && result) r.fileActions = renderModelResult(r.result, result,
-                job.artifacts?.availability === "available" ? job.artifacts : null, this.element.bind(this), this.handlers.onShowOutput);
+                job.artifacts?.availability === "available" ? job.artifacts : null, this.element.bind(this), this.handlers.onShowOutput, listResultMaps);
         }
-        updateModelFileActions(r.fileActions, state.outputPreviews);
+        updateModelFileActions(r.fileActions, state.outputPreviews, listResultMaps ? "Add to map" : "Show on map");
         r.expiry.hidden = job?.status === "deleted";
         r.inputs.hidden = job?.status === "deleted";
         r.expiry.textContent = job ? `Temporary run in this browser. Clearing cookies or losing this browser session loses access.${job.expiresAt ? ` Result files expire ${new Date(job.expiresAt).toLocaleString()}.` : ""}` +

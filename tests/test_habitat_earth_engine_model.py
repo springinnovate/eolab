@@ -754,8 +754,12 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         "cachedTiles": len(prepared_tiles),
         "missingTiles": 6 - len(prepared_tiles),
     }
-    assert {file.name for file in response.artifacts.files} == {
-        "reference_similarity",
+    other_files = [
+        file for file in response.artifacts.files if file.name != response.result.name
+    ]
+    response_maps = [file for file in other_files if file.role == "result"]
+    assert response_maps
+    assert {file.name for file in other_files if file.role != "result"} == {
         "diagnostics",
         "provenance",
     }
@@ -929,6 +933,24 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         window_size_pixels=settings.window_size_pixels,
         covariance_shrinkage=settings.covariance_shrinkage,
     )
+    with rasterio.open(expected.observed_minus_expected) as multiband:
+        assert [file.label for file in response_maps] == [
+            f"Observed minus expected · {name}" for name in multiband.descriptions
+        ]
+        published = {
+            file["id"]: file["storage_name"]
+            for file in ready["artifact"]["manifest"]["files"]
+        }
+        for band, file in enumerate(response_maps, start=1):
+            path = artifacts.artifact_path(
+                ready["attempt_id"], published[file.artifactId]
+            )
+            with rasterio.open(path) as layer:
+                assert layer.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
+                np.testing.assert_array_equal(layer.read(1), multiband.read(band))
+                np.testing.assert_array_equal(
+                    layer.read_masks(1), multiband.read_masks(band)
+                )
     with ZipFile(
         artifacts.artifact_path(ready["attempt_id"], "diagnostics.zip")
     ) as archive:

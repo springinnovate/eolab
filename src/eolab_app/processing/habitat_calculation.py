@@ -7,6 +7,7 @@ import hashlib
 import json
 from math import ceil
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 from typing import Any, Literal, cast
@@ -80,7 +81,7 @@ class HabitatSources:
 
 @dataclass(frozen=True)
 class HabitatArtifact(Artifact):
-    """Completed Reference similarity map and its prepared-input availability.
+    """The published similarity score, response maps, diagnostics and input coverage.
 
     Attributes:
         valid_pixels: Cells with a defined Reference similarity result.
@@ -232,11 +233,14 @@ def describe_habitat_file(path: Path, name: str, media_type: str) -> ProducedFil
 
     Args:
         path: Closed result file in the private attempt directory.
-        name: Registered operation output name.
-        media_type: GeoTIFF for the primary map or ZIP for its diagnostics.
+        name: Registered output or individual response map name.
+        media_type: GeoTIFF for a map or ZIP for the full diagnostics.
 
     Returns:
         File size, checksum and download name for publication integrity checks.
+
+    Raises:
+        OSError: If the completed file cannot be read or measured.
     """
     with path.open("rb") as stream:
         checksum = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -248,6 +252,85 @@ def describe_habitat_file(path: Path, name: str, media_type: str) -> ProducedFil
         size=path.stat().st_size,
         sha256=checksum,
     )
+
+
+def write_habitat_map_cogs(
+    similarity_path: Path, differences_path: Path, directory: Path
+) -> tuple[ProducedFile, ...]:
+    """Write the similarity score and one selectable difference map per fitted response.
+
+    Args:
+        similarity_path: Runner's single-band reference similarity GeoTIFF.
+        differences_path: Runner's observed-minus-expected GeoTIFF. Each band
+            description identifies the response actually fitted for that band.
+        directory: Private attempt directory for the score and response COGs.
+
+    Returns:
+        Publication entries for the response collection in scientific band order.
+        The primary score is written to the worker's ordinary result.tif.
+
+    Raises:
+        ProcessingError: If GDAL cannot read or convert a map.
+        OSError: If a completed file cannot be measured for publication.
+    """
+    from osgeo import gdal
+
+    def copy_band(source: gdal.Dataset, band: int, destination: Path) -> None:
+        """Copy one band losslessly, keeping its grid, NoData and description.
+
+        Args:
+            source: Open scientific output.
+            band: One-based source band number.
+            destination: Private COG with nearest-neighbor overviews for large maps.
+
+        Raises:
+            RuntimeError: If GDAL cannot create or finish the selected map.
+        """
+        with gdal.Translate(
+            str(destination),
+            source,
+            format="COG",
+            bandList=[band],
+            creationOptions=[
+                "COMPRESS=DEFLATE",
+                "PREDICTOR=FLOATING_POINT",
+                "OVERVIEW_RESAMPLING=NEAREST",
+                "BIGTIFF=IF_SAFER",
+            ],
+        ):
+            pass
+
+    maps = []
+    suffix = "_observed_minus_expected"
+    try:
+        with gdal.ExceptionMgr(), gdal.Open(str(similarity_path)) as similarity:
+            copy_band(similarity, 1, directory / "result.tif")
+        with gdal.ExceptionMgr(), gdal.Open(str(differences_path)) as differences:
+            for index in range(1, differences.RasterCount + 1):
+                response = differences.GetRasterBand(index).GetDescription()
+                slug = re.sub(r"[^a-z0-9]+", "_", response.lower()).strip("_")
+                # The band number keeps even identical normalized names distinct.
+                stem = f"response_{index}_{slug}"[: 64 - len(suffix)].rstrip("_")
+                name = stem + suffix
+                path = directory / f"{name}.tif"
+                copy_band(differences, index, path)
+                label = (
+                    response
+                    if len(response) <= 80
+                    else f"{response[:60]}… (band {index})"
+                )
+                maps.append(
+                    replace(
+                        describe_habitat_file(path, name, "image/tiff"),
+                        output_name="observed_minus_expected",
+                        member_label=label,
+                    )
+                )
+    except RuntimeError as error:
+        raise ProcessingError(
+            "invalid_output", "The ecosystem similarity maps could not be saved.", 500
+        ) from error
+    return tuple(maps)
 
 
 @contextmanager
@@ -356,11 +439,13 @@ def calculate_habitat(
         limits: Existing Processing settings used by temporary polygon rasterization.
 
     Returns:
-        Primary Reference similarity metadata and a ZIP of diagnostic TIFFs.
+        Publication metadata for the similarity and per-response difference COGs
+        and the ZIP of original diagnostic TIFFs.
 
     Raises:
         ValueError: If the upstream reader or numerical calculation rejects inputs.
-        ProcessingError: If no inputs are prepared for the selected area and year.
+        ProcessingError: If no inputs are prepared for the selected area and year
+            or a map cannot be converted to a COG.
         RasterioError: If a raster cannot be read or written.
         OSError: If result creation or cleanup fails.
     """
@@ -584,7 +669,10 @@ def calculate_habitat(
             allow_local_validation=True,
         )
     progress.report("finalizing_habitat_outputs")
-    result.reference_similarity.replace(directory / "result.tif")
+    response_maps = write_habitat_map_cogs(
+        result.reference_similarity, result.observed_minus_expected, directory
+    )
+    result.reference_similarity.unlink()
     with ZipFile(directory / "diagnostics.zip", "w", compression=ZIP_STORED) as archive:
         for name in (
             "expected_reference",
@@ -628,7 +716,7 @@ def calculate_habitat(
         valid_pixels=valid_pixels,
         prepared_input_coverage=input_coverage,
         local_validation=local_validation,
-        additional_outputs=(diagnostics,),
+        additional_outputs=(*response_maps, diagnostics),
     )
     provenance = {
         **prepared.model_dump(mode="json", by_alias=True),

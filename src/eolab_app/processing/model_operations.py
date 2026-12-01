@@ -510,6 +510,14 @@ OPERATIONS = MappingProxyType(
                 ),
                 additional_outputs=(
                     OperationOutput(
+                        "observed_minus_expected",
+                        "raster",
+                        "map",
+                        "image/tiff",
+                        "Observed minus expected",
+                        multiple_files=True,
+                    ),
+                    OperationOutput(
                         "diagnostics",
                         "raster",
                         "download",

@@ -60,6 +60,13 @@ outputs:
     role: result
     presentation: map
     saveEligible: true
+  observed_minus_expected:
+    type: raster
+    label: Observed minus expected
+    source: calculate.observed_minus_expected
+    role: result
+    presentation: map
+    saveEligible: true
   diagnostics:
     type: raster
     label: Model diagnostics (ZIP)
