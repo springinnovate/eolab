@@ -175,6 +175,138 @@ def test_selected_attributes_wait_for_a_clip_and_withdraw_on_disconnect(
     asyncio.run(exercise())
 
 
+def test_private_result_metadata_waits_for_clip_without_leasing(
+    boundary: Any,
+    store: PostgresJobStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> None:
+    """Queue both private metadata readers, then check the original polygon and attributes.
+
+    Args:
+        boundary: Processing HTTP client and real native clip worker.
+        store: One-slot PostgreSQL database shared by the app and worker.
+        tmp_path: Real GeoPackage and clip checkpoints.
+        monkeypatch: Hold the running clip and supply the owned result-file boundary.
+        request: Compose the vector application after installing the file authority.
+    """
+    from hashlib import sha256
+
+    from eolab_app.routes.processing import COOKIE
+    from tests.test_artifact_vector_rendering import (
+        BASE,
+        HEADERS,
+        PRIVATE,
+        VectorFileAuthority,
+    )
+
+    path = tmp_path / "private.gpkg"
+    write_layer(path, layer="features")
+    authority = VectorFileAuthority(path)
+    token = "c" * 64
+    authority.owners = {sha256(token.encode()).hexdigest()}
+    monkeypatch.setattr(
+        "eolab_app.main.create_model_source_files", lambda _: authority.files()
+    )
+    app, _ = request.getfixturevalue("vector_app")
+    client, worker, _, _, _ = boundary
+    checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume"
+    monkeypatch.setattr(
+        "eolab_app.processing.raster_operations.clip_process_target",
+        partial(_hold_native_clip, checkpoint, resume),
+    )
+    body = {
+        "selection": {**PRIVATE, "layerName": "features", "filter": {}},
+        "featureIds": ["1"],
+    }
+    endpoint = "/api/vector-sampling/features"
+
+    async def exercise() -> None:
+        """Observe both queued metadata reads and the delivered original file values."""
+        async with (
+            asyncio.timeout(60),
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app), base_url="https://testserver"
+            ) as http,
+            asyncio.TaskGroup() as requests,
+        ):
+            clip = submitted(client, clip_inputs(client))
+            running = requests.create_task(worker.run_once())
+            disconnect = asyncio.Event()
+            try:
+                while not checkpoint.exists():
+                    await asyncio.sleep(0.02)
+                assert (await http.get(BASE)).status_code == 404
+                http.cookies.set(COOKIE, token, domain="testserver.local", path="/")
+                abandoned = requests.create_task(
+                    send_until_disconnect(
+                        app, http.build_request("GET", BASE), disconnect
+                    )
+                )
+                sample = requests.create_task(
+                    http.post(endpoint, headers=HEADERS, json=body)
+                )
+                with psycopg.connect(store.conninfo, autocommit=True) as db:
+                    while len(rows := db.execute(_TICKETS).fetchall()) < 2:
+                        assert (
+                            not abandoned.done() and not sample.done()
+                        ), "Private metadata read bypassed the running clip"
+                        await asyncio.sleep(0.02)
+                    assert {row[3] for row in rows} == {
+                        "vector.result-layer-metadata.v1",
+                        "vector.result-selection-schema.v1",
+                    }
+                    assert all(
+                        row[:2] == ("queued", 0) and row[2].startswith("browser:")
+                        for row in rows
+                    )
+                    assert not authority.leases and authority.sequence == 0
+                    disconnect.set()
+                    assert await abandoned == 499
+                    assert not authority.leases
+                    (remaining,) = db.execute(_TICKETS).fetchall()
+                    assert remaining[3] == "vector.result-selection-schema.v1"
+                    describe = requests.create_task(http.get(BASE))
+                    resume.touch()
+                    description, selected = await asyncio.gather(describe, sample)
+                    description.raise_for_status()
+                    selected.raise_for_status()
+                    metadata = description.json()
+                    assert (
+                        metadata["layerName"] == "features"
+                        and metadata["featureCount"] == 1
+                    )
+                    assert metadata["fields"] == {
+                        "label": "str",
+                        "count": "int",
+                        "weight": "float",
+                    }
+                    assert metadata["geometryKind"] == "polygon"
+                    assert metadata["bbox"] == pytest.approx(
+                        [0, 0, 0.00898315, 0.00898315]
+                    )
+                    (feature,) = selected.json()["features"]
+                    assert (feature["id"], feature["properties"]) == (
+                        "1",
+                        {"label": "Café wetlands", "count": 7, "weight": 2.5},
+                    )
+                    assert not authority.leases and not db.execute(_TICKETS).fetchall()
+            finally:
+                disconnect.set()
+                resume.touch()
+                await running
+            assert (
+                client.get(f"/api/processing/jobs/{clip['jobId']}").json()["result"][
+                    "validPixels"
+                ]
+                == 6400
+            )
+
+    asyncio.run(exercise())
+
+
 def test_clip_blocks_only_uncached_counts(
     vector_app: tuple[FastAPI, dict[str, str]],
     boundary: Any,

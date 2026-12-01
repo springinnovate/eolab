@@ -335,6 +335,66 @@ def result_boundary(
     return owner, other, authority, renderer, services[0], forwarded
 
 
+def test_nonvector_result_rejected_while_worker_is_occupied(
+    configured_environment: None,
+    version_file_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject an owned TIFF immediately from both GeoPackage APIs under saturation.
+
+    Args:
+        configured_environment: Isolated application configuration.
+        version_file_path: Application build identity.
+        tmp_path: Completed private raster result.
+        monkeypatch: Inject the worker budget and the test result authority.
+    """
+    from tests.test_raster_source_access import write_source
+
+    slots = LocalReadSlots(1)
+    authority = FileAuthority(write_source(tmp_path / "private.tif"))
+    token = "c" * 64
+    authority.owners = {hashlib.sha256(token.encode()).hexdigest()}
+    monkeypatch.setattr(
+        application_module.PostgresJobStore, "request_slots", lambda _: slots
+    )
+    monkeypatch.setattr(
+        application_module, "create_model_source_files", lambda _: authority.files()
+    )
+    app = application_module.create_app(version_file_path)
+
+    async def exercise() -> None:
+        """Check the public errors and verify that the original raster was never retained."""
+        async with (
+            slots.acquire("occupied", None),
+            asyncio.timeout(2),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app), base_url="https://testserver"
+            ) as http,
+        ):
+            http.cookies.set(COOKIE, token)
+            result = await http.get(BASE)
+            assert (
+                result.status_code == 422
+                and "not a supported vector file" in result.text
+            )
+            selected = await http.post(
+                "/api/vector-sampling/features",
+                headers=HEADERS,
+                json={
+                    "selection": {**PRIVATE, "layerName": "features", "filter": {}},
+                    "featureIds": ["1"],
+                },
+            )
+            assert (
+                selected.status_code == 409
+                and "Choose a vector GeoPackage result" in selected.text
+            )
+            assert authority.sequence == 0
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize(
     ("result_boundary", "geometry_kind"),
     [("Polygon", "polygon"), ("Point", "point")],
@@ -757,13 +817,16 @@ def test_result_wms_and_cached_composite_recheck_ownership_and_expiry(
         assert stale.status_code == 409
 
 
+@pytest.mark.usefixtures("local_request_slots")
 def test_result_cleanup_waits_for_active_reads_and_removes_restart_publications(
     result_boundary: tuple[Any, ...],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Retain active native reads while expiry revokes new access and cleanup can retry.
 
     Args:
         result_boundary: Real publication service, renderer and source authority.
+        monkeypatch: Interrupt GeoServer discovery after the original result expires.
     """
     owner, _, authority, renderer, publication, _ = result_boundary
     name = owner.post(BASE + "/layers", headers=HEADERS).json()["layerName"]
@@ -779,6 +842,20 @@ def test_result_cleanup_waits_for_active_reads_and_removes_restart_publications(
                 await publication.cleanup_artifact_layers()
                 assert not renderer.removed
         assert not authority.leases
+        async def unavailable() -> tuple[str, ...]:
+            """Reproduce an unavailable external GeoServer catalog.
+
+            Raises:
+                OSError: The external service cannot be reached.
+            """
+            raise OSError("GeoServer offline")
+
+        with monkeypatch.context() as offline:
+            offline.setattr(renderer, "temporary_layers", unavailable)
+            with pytest.raises(OSError, match="GeoServer offline"):
+                await publication.cleanup_artifact_layers()
+            assert publication._artifact_sources.list_cached_references() == ()
+            assert not renderer.removed
         await publication.cleanup_artifact_layers()
         assert renderer.removed == [name.split(":", 1)[1]]
         assert authority.path.exists()
@@ -861,7 +938,7 @@ def test_cancelled_native_field_reads_keep_result_lease_until_exit(
     path = tmp_path / "result.gpkg"
     write_layer(path, layer="features")
     authority = VectorFileAuthority(path)
-    sources = ArtifactVectorSourceResolver(authority.files())
+    sources = ArtifactVectorSourceResolver(authority.files(), LocalReadSlots(1))
     reader = BlockingFieldReader()
     registry = PublishedVectorRegistry()
     renderer = ResultRenderer()

@@ -359,13 +359,17 @@ def test_cancelled_result_read_retains_lease_until_native_exit(
             await allow_exit.wait()
             raise
 
+    from eolab_app.vector.artifact_sources import ArtifactVectorSourceResolver
+    from raster_source_support import LocalReadSlots
+
     files = LeasedSourceFiles(acquire, release, check, renew)
+    sources = ArtifactVectorSourceResolver(files, LocalReadSlots(1))
     job_client = Mock(spec=JobsClient)
     job_client.run.side_effect = run_job
     service = VectorSamplingService(
         catalog,
         catalog,
-        artifact_files=lambda: files,
+        artifact_sources=lambda: sources,
         layer_statistics_executor=LayerStatisticsJobs(job_client),
     )
     request = VectorLayerStatisticsRequest.model_validate(

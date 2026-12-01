@@ -106,15 +106,51 @@ def resolve_vector_file_selection(
         SelectionUnavailableError: If the native layer cannot be read or its
             calculated fields or predicate do not match the original schema.
     """
+    return bind_vector_file_selection(
+        path, selection, read_vector_file_fields(path, selection.layerName)
+    )
+
+
+def read_vector_file_fields(path: Path, layer_name: str) -> dict[str, str]:
+    """Read the original field names and types for one private GeoPackage layer.
+
+    Args:
+        path: Authorized and retained original file.
+        layer_name: Exact native layer requested by the caller.
+
+    Returns:
+        The layer's original field names and Fiona field types.
+
+    Raises:
+        SelectionUnavailableError: If the original file or layer cannot be opened.
+    """
     try:
-        with fiona.open(
-            path, layer=selection.layerName, enabled_drivers=["GPKG"]
-        ) as dataset:
-            fields = dict(dataset.schema["properties"])
+        with fiona.open(path, layer=layer_name, enabled_drivers=["GPKG"]) as dataset:
+            return dict(dataset.schema["properties"])
     except (fiona.errors.FionaError, OSError) as error:
         raise SelectionUnavailableError(
             "The selected vector result could not be read."
         ) from error
+
+
+def bind_vector_file_selection(
+    path: Path,
+    selection: ArtifactVectorSelection | CapturedVectorSelection | UploadedSelection,
+    fields: dict[str, str],
+) -> ResolvedCatalogSelection:
+    """Prepare the requested filter and calculated fields using the original layer schema.
+
+    Args:
+        path: Authorized and retained original file.
+        selection: Private source, native layer and requested attribute programs.
+        fields: Original field names and types from that immutable layer.
+
+    Returns:
+        Original source and validated attribute programs for ordinary vector readers.
+
+    Raises:
+        SelectionUnavailableError: If a calculated field or filter is invalid.
+    """
     try:
         compiled = validate_calculated_fields(selection.calculated_fields, fields)
         calculated_names = frozenset(field.definition.name for field in compiled)
