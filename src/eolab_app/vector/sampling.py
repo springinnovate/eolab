@@ -70,6 +70,7 @@ from eolab_app.source_files import (
     SourceFileError,
     finish_source_task,
 )
+from eolab_jobs.scheduling import RequestSlots
 
 
 if TYPE_CHECKING:
@@ -186,6 +187,7 @@ class VectorSamplingService:
         artifact_files: Callable[[], LeasedSourceFiles] | None = None,
         read_drawing: Callable[[str, DrawingReference], Awaitable[tuple[SummaryPolygon, ...]]] | None = None,
         comparison_executor: Callable[[str, int], Awaitable[None]] | None = None,
+        attribute_slots: RequestSlots | None = None,
     ) -> None:
         """Connect vector source resolution with feature-count, extent and outline jobs.
 
@@ -208,6 +210,8 @@ class VectorSamplingService:
                 resolved when used, after the owning source service is composed.
             read_drawing: Read a saved drawing revision or a device-only input owned by this browser.
             comparison_executor: Run the credentialed native job with its execution deadline in seconds.
+            attribute_slots: Shared worker capacity for standalone selected-feature
+                attribute reads. Selection-only consumers may omit it.
         """
         self.catalog = catalog
         self.resolver = resolver
@@ -221,6 +225,7 @@ class VectorSamplingService:
         self._read_drawing = read_drawing
         self.spatial_reads = SpatialReads()
         self._comparison_executor = comparison_executor
+        self._attribute_slots = attribute_slots
 
     async def layer_statistics(
         self,
@@ -536,7 +541,9 @@ class VectorSamplingService:
 
         async with self.open_selection(request.selection, source_owner) as target:
             native_ids = tuple(int(feature_id) for feature_id in request.featureIds)
-            return await read_feature_attributes(target, native_ids)
+            return await read_feature_attributes(
+                target, native_ids, self._attribute_slots
+            )
 
     @asynccontextmanager
     async def _open_original(

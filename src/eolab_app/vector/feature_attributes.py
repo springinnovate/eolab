@@ -24,7 +24,8 @@ from eolab_app.execution.bounded_process import (
     run_bounded_process,
 )
 from eolab_app.feature_intersection import iter_original_features
-from eolab_app.vector.errors import VectorConflictError
+from eolab_app.vector.errors import VectorConflictError, VectorUpstreamError
+from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 MAX_FEATURE_ATTRIBUTE_BYTES = 8 * 1024**2
 """Maximum encoded inspection response, independent of map geometry budgets."""
@@ -107,13 +108,17 @@ class FeatureAttributesResult(BaseModel):
 
 
 async def read_feature_attributes(
-    target: ResolvedCatalogSelection, feature_ids: tuple[int, ...]
+    target: ResolvedCatalogSelection,
+    feature_ids: tuple[int, ...],
+    slots: RequestSlots | None,
 ) -> FeatureAttributesResult:
-    """Read all requested attributes while the caller holds the original source.
+    """Read selected attributes in a shared worker slot while the source is held.
 
     Args:
         target: Authorized original source with its exact filter already bound.
         feature_ids: Unique native IDs in the desired result order.
+        slots: Shared request scheduler, or None for selection-only consumers.
+            Empty reads need no slot.
 
     Returns:
         Every requested row and the unchanged public source descriptor, including
@@ -123,15 +128,23 @@ async def read_feature_attributes(
         VectorConflictError: If a requested ID is unavailable, excluded by the
             filter, or the complete read exceeds time, memory, feature, or
             eight-MiB encoded-response budgets.
+        VectorUpstreamError: If the scheduler is unavailable or its lease is lost.
         asyncio.CancelledError: After the native process stops reading the source.
     """
     if not feature_ids:
         return FeatureAttributesResult(selection=target.selection, features=())
     limits = VectorReadLimits()
     try:
-        result, error = await run_bounded_process(
-            _read_feature_attributes, (target, feature_ids, limits), limits.seconds
-        )
+        if slots is None:
+            raise RequestSchedulerUnavailable
+        async with slots.acquire("vector.feature-attributes.v1", None):
+            result, error = await run_bounded_process(
+                _read_feature_attributes, (target, feature_ids, limits), limits.seconds
+            )
+    except RequestSchedulerUnavailable as error:
+        raise VectorUpstreamError(
+            "The job scheduler is unavailable. Try again shortly."
+        ) from error
     except ProcessDeadlineError as error:
         raise VectorConflictError(
             "Reading these feature attributes took too long. "

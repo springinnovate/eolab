@@ -335,6 +335,9 @@ def create_app(
         except KeyError as error:
             raise ProcessingError("drawing_changed", "A selected drawing polygon is unavailable.", 409) from error
 
+    processing_limits = load_processing_limits()
+    processing_store = PostgresJobStore(processing_limits)
+    request_slots = processing_store.request_slots()
     vector_selection_reader = VectorSamplingService(
         vector_catalog,
         vector_source_resolver,
@@ -347,14 +350,13 @@ def create_app(
         ),
         extent_executor=ExtentJobs(interactive_jobs),
         parcel_executor=ParcelJobs(vector_jobs),
+        attribute_slots=request_slots,
         layer_statistics_executor=LayerStatisticsJobs(vector_jobs),
         uploads=vector_uploads,
         artifact_files=lambda: source_files,
         read_drawing=read_filter_drawing,
     )
-    processing_limits = load_processing_limits()
     processing_events = PostgresJobEvents()
-    processing_store = PostgresJobStore(processing_limits)
     habitat_preparation_selections = PostgresHabitatPreparationSelections()
     habitat_submission_dependencies = HabitatSubmissionDependencies(
         habitat_preparation_selections,
@@ -388,7 +390,6 @@ def create_app(
         processing_limits.result_ttl_seconds,
         processing_limits.metadata_ttl_seconds,
     )
-    request_slots = processing_store.request_slots()
     raster_pixel_service = RasterPixelService(raster_sources, request_slots)
 
     async def read_histogram_polygon_area(
