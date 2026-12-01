@@ -7,9 +7,10 @@ import hashlib
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from raster_source_support import LocalReadSlots
 
 from eolab_app.source_files import (
     LeasedSourceFiles,
@@ -21,6 +22,7 @@ from eolab_app.rendering.artifact_preview import (
     ArtifactPreviewService,
     read_vector_preview,
 )
+from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 
 def write_preview_vector(path: Path) -> Path:
@@ -231,9 +233,9 @@ def test_preview_rechecks_access_and_releases_lease(
     )
     with pytest.raises(SourceFileError):
         asyncio.run(
-            ArtifactPreviewService(preview_sources(acquire, release)).read(
-                "owner", "run", "file"
-            )
+            ArtifactPreviewService(
+                preview_sources(acquire, release), LocalReadSlots(1)
+            ).read("owner", "run", "file")
         )
     assert len(acquired) == 2 and released == ["lease"]
 
@@ -276,9 +278,9 @@ def test_supervised_native_preview_runs_without_geoserver(tmp_path: Path) -> Non
         return True
 
     result = asyncio.run(
-        ArtifactPreviewService(preview_sources(acquire, release)).read(
-            "owner", "run", "file"
-        )
+        ArtifactPreviewService(
+            preview_sources(acquire, release), LocalReadSlots(1)
+        ).read("owner", "run", "file")
     )
     assert result["kind"] == "vector" and result["sha256"] == file.sha256
     assert result["bounds"] == [0, 2, 0, 2]
@@ -286,40 +288,62 @@ def test_supervised_native_preview_runs_without_geoserver(tmp_path: Path) -> Non
     assert releases == ["lease", "lease"]
 
 
-def test_tiff_preview_rejection_authorizes_and_releases_without_decoding(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("media_type", "status", "detail"),
+    [
+        (
+            "image/tiff",
+            422,
+            "GeoTIFF outputs use ordinary raster rendering. "
+            "Download the file or use Show on map.",
+        ),
+        (
+            "application/geo+json",
+            503,
+            "The job scheduler is unavailable. Try again shortly.",
+        ),
+    ],
+)
+def test_unavailable_scheduler_preserves_file_access_and_error_responses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    media_type: str,
+    status: int,
+    detail: str,
 ) -> None:
-    """Reject an authorized TIFF format without starting the retired preview reader.
+    """Release the authorized file without decoding when a preview cannot start.
 
     Args:
         tmp_path: Isolated immutable-file location.
         monkeypatch: Observe the native preview execution boundary.
+        media_type: Published format known to the file authority.
+        status: Expected unsupported-format or scheduler-outage response.
+        detail: Path-free explanation for the requesting browser.
     """
-    path = tmp_path / "output.tif"
+    path = tmp_path / "output"
     path.write_bytes(b"not decoded by the preview service")
     file = LeasedFile(
         path,
         path.stat().st_size,
         hashlib.sha256(path.read_bytes()).hexdigest(),
-        media_type="image/tiff",
+        media_type=media_type,
     )
     acquire = AsyncMock(return_value=file)
     release = AsyncMock(return_value=True)
-    native = AsyncMock(side_effect=AssertionError("TIFF preview decoding is retired"))
+    slots = Mock(spec=RequestSlots)
+    slots.acquire.side_effect = RequestSchedulerUnavailable
+    native = AsyncMock(side_effect=AssertionError("Preview started without a slot"))
     monkeypatch.setattr(
         "eolab_app.rendering.artifact_preview.run_bounded_process", native
     )
     with pytest.raises(ArtifactPreviewError) as error:
         asyncio.run(
-            ArtifactPreviewService(preview_sources(acquire, release)).read(
+            ArtifactPreviewService(preview_sources(acquire, release), slots).read(
                 "owner", "run", "file"
             )
         )
-    assert error.value.status == 422
-    assert str(error.value) == (
-        "GeoTIFF outputs use ordinary raster rendering. "
-        "Download the file or use Show on map."
-    )
+    assert error.value.status == status
+    assert str(error.value) == detail
     acquire.assert_awaited_once_with("owner", "run", "file")
     release.assert_awaited_once_with("lease")
     native.assert_not_awaited()
@@ -365,9 +389,9 @@ def test_cancelled_acquisition_releases_its_late_lease(tmp_path: Path) -> None:
             return True
 
         task = asyncio.create_task(
-            ArtifactPreviewService(preview_sources(acquire, release)).read(
-                "owner", "run", "file"
-            )
+            ArtifactPreviewService(
+                preview_sources(acquire, release), LocalReadSlots(1)
+            ).read("owner", "run", "file")
         )
         await entered.wait()
         task.cancel()
@@ -384,7 +408,7 @@ def test_cancelled_acquisition_releases_its_late_lease(tmp_path: Path) -> None:
 def test_preview_concurrency_is_bounded_and_cancellation_releases_capacity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only two native previews can retain capacity, and both leases end on cancellation.
+    """A cancelled preview keeps its worker slot and file lease through native exit.
 
     Args:
         tmp_path: Isolated file location.
@@ -395,6 +419,8 @@ def test_preview_concurrency_is_bounded_and_cancellation_releases_capacity(
     async def exercise() -> None:
         """Fill preview capacity, reject extra work and cancel the admitted reads."""
         entered = asyncio.Event()
+        stopping = asyncio.Event()
+        finish = asyncio.Event()
         started = 0
 
         async def acquire(owner: str, run: str, artifact: str) -> LeasedFile:
@@ -434,25 +460,46 @@ def test_preview_concurrency_is_bounded_and_cancellation_releases_capacity(
             """
             nonlocal started
             started += 1
-            if started == 2:
+            if started == 3:
                 entered.set()
-            await asyncio.Event().wait()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopping.set()
+                await finish.wait()
 
         monkeypatch.setattr(
             "eolab_app.rendering.artifact_preview.run_bounded_process", native
         )
-        service = ArtifactPreviewService(preview_sources(acquire, release))
+        service = ArtifactPreviewService(
+            preview_sources(acquire, release), LocalReadSlots(3)
+        )
         tasks = [
             asyncio.create_task(service.read("owner", "run", str(index)))
-            for index in range(2)
+            for index in range(3)
         ]
-        await entered.wait()
-        with pytest.raises(ArtifactPreviewError) as error:
-            await service.read("owner", "run", "extra")
-        assert error.value.status == 429 and not released
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            with pytest.raises(ArtifactPreviewError) as error:
+                await service.read("owner", "run", "extra")
+            assert error.value.status == 429 and released == ["extra"]
+            for task in tasks:
+                task.cancel()
+            await stopping.wait()
+            with pytest.raises(ArtifactPreviewError) as error:
+                await service.read("owner", "run", "stopping")
+            assert error.value.status == 429 and released == ["extra", "stopping"]
+        finally:
+            finish.set()
+            for task in tasks:
+                if not task.cancelling():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        monkeypatch.setattr(
+            "eolab_app.rendering.artifact_preview.run_bounded_process",
+            AsyncMock(return_value={"data": {"kind": "vector"}}),
+        )
+        assert (await service.read("owner", "run", "retry"))["kind"] == "vector"
 
     asyncio.run(exercise())
-    assert sorted(released) == ["0", "1"]
+    assert sorted(released) == ["0", "1", "2", "extra", "retry", "retry", "stopping"]

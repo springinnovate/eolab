@@ -1,6 +1,5 @@
 """Read small GeoJSON map previews from leased, immutable model-run files."""
 
-import asyncio
 import json
 import math
 from pathlib import Path
@@ -12,6 +11,11 @@ from eolab_app.execution.bounded_process import (
     ProcessDeadlineError,
 )
 from eolab_app.source_files import LeasedSourceFiles
+from eolab_jobs.scheduling import (
+    RequestQueueFull,
+    RequestSchedulerUnavailable,
+    RequestSlots,
+)
 
 MAX_PREVIEW_BYTES = 8 * 1024 * 1024
 MAX_VECTOR_FEATURES = 5000
@@ -190,18 +194,21 @@ def artifact_preview_process(writer: Any, path: Path) -> None:
 class ArtifactPreviewService:
     """Deliver GeoJSON previews using injected file authorization and lifetime contracts."""
 
-    def __init__(self, files: LeasedSourceFiles) -> None:
-        """Connect the common immutable-file source access boundary.
+    def __init__(self, files: LeasedSourceFiles, slots: RequestSlots) -> None:
+        """Connect private file access and shared capacity for native GeoJSON reads.
 
         Args:
             files: Owner-authorized source access shared with raster analysis.
+            slots: Shared interactive worker capacity for the native preview process.
         """
         self.files = files
-        self._slots = asyncio.Semaphore(2)
+        self._slots = slots
 
     async def read(self, owner: str, run_id: str, artifact_id: str) -> dict[str, Any]:
         """Authorize, generate and reauthorize a GeoJSON preview without a server cache.
 
+        Start immediately when a shared worker is available. The native reader
+        holds its worker and the file lease through subprocess exit.
         GeoTIFFs retain the ordinary raster rendering and original-file download
         paths. Their preview requests are rejected after source authorization.
 
@@ -214,13 +221,11 @@ class ArtifactPreviewService:
             Bounded display data tied to the exact requested file and checksum.
 
         Raises:
-            ArtifactPreviewError: If busy, timed out or unsupported for display.
+            ArtifactPreviewError: If busy, unavailable, timed out or unsupported for display.
             Exception: Authorization failures from the owning delivery boundary.
             asyncio.CancelledError: After reclaiming native work and its file lease.
         """
-        if self._slots.locked():
-            raise ArtifactPreviewError("Map previews are busy. Try again shortly.", 429)
-        async with self._slots, self.files.open(owner, run_id, artifact_id) as source:
+        async with self.files.open(owner, run_id, artifact_id) as source:
             if source.media_type == "image/tiff":
                 raise ArtifactPreviewError(
                     "GeoTIFF outputs use ordinary raster rendering. "
@@ -231,11 +236,20 @@ class ArtifactPreviewService:
                     "This file has no map preview. Download it instead."
                 )
             try:
-                result = await run_bounded_process(
-                    artifact_preview_process,
-                    (source.path,),
-                    PREVIEW_SECONDS,
-                )
+                async with self._slots.acquire(
+                    "artifact.geojson-preview.v1", None, max_waiting=0
+                ):
+                    result = await run_bounded_process(
+                        artifact_preview_process, (source.path,), PREVIEW_SECONDS
+                    )
+            except RequestQueueFull as error:
+                raise ArtifactPreviewError(
+                    "Map previews are busy. Try again shortly.", 429
+                ) from error
+            except RequestSchedulerUnavailable as error:
+                raise ArtifactPreviewError(
+                    "The job scheduler is unavailable. Try again shortly.", 503
+                ) from error
             except ProcessDeadlineError as error:
                 raise ArtifactPreviewError(
                     "The preview took too long. Download the file instead.", 504
