@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
 from typing import Any
 from uuid import uuid4
 
@@ -133,6 +134,117 @@ def test_next_slot_ignores_which_executor_polls_first(
             ).json()["job_id"]
             == ticket
         )
+
+
+@pytest.mark.parametrize(
+    "jobs_poll_first", [False, True], ids=["processing-first", "jobs-first"]
+)
+def test_prioritized_diagnostic_uses_its_callers_turn_before_clip(
+    store: PostgresJobStore,
+    boundary: Any,
+    scheduler_api: FastAPI,
+    scheduled_jobs_app: ScheduledJobsApp,
+    jobs_poll_first: bool,
+) -> None:
+    """Start a later high-priority echo on its caller's earlier turn before its deadline.
+
+    Args:
+        store: One-slot PostgreSQL queue.
+        boundary: Public Processing client, real clip worker and mounted raster.
+        scheduler_api: Private HTTP scheduler backed by the same queue.
+        scheduled_jobs_app: Public Jobs service with its restricted native executor.
+        jobs_poll_first: Whether Jobs or Processing makes the first claim after release.
+    """
+    processing, worker, *_ = boundary
+    token = "a" * 48
+    transport = httpx2.ASGITransport(app=scheduler_api)
+    both_offered = asyncio.Event()
+
+    async def observe_offer(request: httpx2.Request) -> httpx2.Response:
+        """Forward the request and signal when the scheduler has seen both tickets.
+
+        Args:
+            request: Unmodified private supervisor request.
+
+        Returns:
+            The real scheduler response.
+        """
+        response = await transport.handle_async_request(request)
+        if (
+            request.url.path.endswith("/claim")
+            and len(json.loads(request.content)["ticket_order"]) == 2
+        ):
+            both_offered.set()
+        return response
+
+    jobs_app = scheduled_jobs_app(
+        Settings(callers={"app": hashlib.sha256(token.encode()).hexdigest()}),
+        transport=httpx2.MockTransport(observe_offer),
+    )
+    store.submit("incumbent", "hold", PreparedJobPlan({}, {}, "hold.v1"), "hold")
+    held = store.claim_next_job()
+
+    async def exercise() -> None:
+        """Release a fully queued backlog and verify both echoes and the raster result."""
+        async with (
+            jobs_app.router.lifespan_context(jobs_app),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=jobs_app)) as http,
+            asyncio.timeout(90),
+        ):
+            jobs = JobsClient(http, token)
+            low = await jobs.submit(
+                {
+                    "operation": "diagnostic.v1",
+                    "inputs": {"value": "low"},
+                    "priority": -5,
+                    "queueTimeoutSeconds": 20,
+                },
+                idempotency_key="low",
+            )
+            clip = submitted(processing, clip_inputs(processing))
+            high = await jobs.submit(
+                {
+                    "operation": "diagnostic.v1",
+                    "inputs": {"value": "high"},
+                    "priority": 5,
+                    "queueTimeoutSeconds": 1,
+                },
+                idempotency_key="high",
+            )
+            # An earlier in-flight offer may contain only the low-priority ticket.
+            await both_offered.wait()
+            both_offered.clear()
+            assert store.finish(held["id"], held["attempt_id"], None)
+            if jobs_poll_first:
+                await both_offered.wait()
+            else:
+                assert store.claim_next_job() is None
+            while not await worker.run_once():
+                await asyncio.sleep(0.02)
+            for receipt, value in ((high, "high"), (low, "low")):
+                while (snapshot := await jobs.status(receipt.jobId)).status in (
+                    "queued",
+                    "running",
+                ):
+                    await asyncio.sleep(0.02)
+                assert snapshot.status == "succeeded", snapshot
+                assert (await jobs.result(receipt.jobId)).value == {"value": value}
+            history = await http.get(
+                "http://jobs:8080/api/jobs",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            history.raise_for_status()
+            started = sorted(history.json()["jobs"], key=lambda row: row["startedAt"])
+            assert [row["jobId"] for row in started] == [
+                str(high.jobId),
+                str(low.jobId),
+            ]
+            result = processing.get(f"/api/processing/jobs/{clip['jobId']}").json()
+            assert (
+                result["status"] == "ready" and result["result"]["validPixels"] == 6400
+            )
+
+    asyncio.run(exercise())
 
 
 def test_unavailable_peer_cannot_strand_the_slot(

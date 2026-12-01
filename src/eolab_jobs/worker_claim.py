@@ -50,12 +50,17 @@ WITH policy AS (
           (%(supported_operations)s::text[] IS NULL OR j.operation=ANY(%(supported_operations)s))
           AND (%(ticket_ranks)s::jsonb IS NULL OR %(ticket_ranks)s::jsonb ? j.id)))
 ), group_heads AS (
-    -- Preserve the supervisor's bounded priority and stable FIFO within its
-    -- own caller and class. Compare the resulting heads across both executors.
-    SELECT DISTINCT ON (executor_scope,scheduling_group,urgency) *
+    -- Every executor sees the oldest request that puts this group in line.
+    -- The supervisor can spend that turn on its highest-priority eligible ticket.
+    SELECT DISTINCT ON (executor_scope,scheduling_group,urgency)
+           first_value(id) OVER dispatch AS id, first_value(owner) OVER dispatch AS owner,
+           compatible,scheduling_group,urgency,submitted_at,subscriber_id
     FROM subscribers WHERE urgency=job_urgency AND (NOT %(interactive_only)s OR urgency=0)
-    ORDER BY executor_scope,scheduling_group,urgency,
-             (%(ticket_ranks)s::jsonb ->> id)::integer,submitted_at,subscriber_id
+    WINDOW dispatch AS (
+        PARTITION BY executor_scope,scheduling_group,urgency
+        ORDER BY (%(ticket_ranks)s::jsonb ->> id)::integer,submitted_at,subscriber_id
+    )
+    ORDER BY executor_scope,scheduling_group,urgency,submitted_at,subscriber_id
 ), contenders AS (
     SELECT DISTINCT ON (g.compatible) g.id,g.owner,g.compatible,g.submitted_at,g.subscriber_id,
            g.urgency=0 AS interactive,
@@ -122,8 +127,9 @@ def claim_next_job(
             it can identify a committed claim if the reply is lost. When omitted,
             the scheduler generates the token.
         executor_scope: Supervisor that owns these tickets. None selects durable Processing work.
-        ticket_ranks: Eligible transient ticket IDs and their zero-based dispatch
-            positions within a group and class. None uses subscriber FIFO.
+        ticket_ranks: Eligible transient ticket IDs and their zero-based dispatch positions
+            within the winning group and class. Its oldest eligible request determines
+            its place against other executors. None uses subscriber FIFO for dispatch.
 
     Returns:
         The running job row with its selected owner and new attempt ID, or None
