@@ -1059,6 +1059,100 @@ test("deletion needs confirmation and removes captured inputs and choices after 
     assert.equal(h.controller.state.page, "runs");
 });
 
+test("clearing finished runs counts older pages and retries only unconfirmed deletions", async t => {
+    const doc = new SummaryControlDocument(), view = new ModelsView(doc);
+    const runs = ["queued", "running", "cancelling", "ready", "failed", "cancelled", "expired", "interrupted"]
+        .map((status, index) => job({jobId: String(index + 1).repeat(32), status}));
+    const deleted = [], mapOutputs = new Set([runs[3].jobId]);
+    let failOnce = true;
+    const h = fixture({
+        listModelRuns: async cursor => {
+            const older = runs.slice(3).filter(run => run.status !== "deleted");
+            return cursor ? {jobs: older, nextCursor: null} : {jobs: runs.slice(0, 3), nextCursor: older.length ? "older" : null};
+        },
+        deleteModelRun: async (id, options) => {
+            assert.deepEqual(options, {offerUndo: false});
+            deleted.push(id);
+            if (id === runs[4].jobId && failOnce) { failOnce = false; throw new Error("Offline"); }
+            const index = runs.findIndex(run => run.jobId === id);
+            runs[index] = {...runs[index], status: "deleted", updatedAt: "2026-10-09T00:00:00Z"};
+            return runs[index];
+        },
+    }, view, {onRunChange: run => { if (run.status === "deleted") mapOutputs.delete(run.jobId); }});
+    t.after(() => h.controller.destroy());
+    h.controller.setActive(true); h.controller.navigate("runs"); await new Promise(setImmediate);
+    const controls = view.elements;
+    assert.equal(controls["clear-runs"].disabled, false, "older pages can contain finished runs");
+    controls["clear-runs"].click(); await new Promise(setImmediate);
+    assert.equal(controls["clear-dialog"].open, true);
+    assert.equal(doc.activeElement, controls["keep-runs"]);
+    assert.equal(controls["clear-progress"].textContent, "5 finished runs will be deleted.");
+    assert.deepEqual(deleted, []);
+
+    runs[1] = {...runs[1], status: "ready", updatedAt: "2026-10-09T00:00:00Z"};
+    controls["confirm-clear"].click(); controls["confirm-clear"].click(); await new Promise(setImmediate);
+    assert.deepEqual(deleted, runs.slice(3).map(run => run.jobId));
+    assert.equal(mapOutputs.size, 0);
+    assert.equal(controls["clear-progress"].textContent, "Deleted 4 of 5 finished runs.");
+    assert.match(controls["clear-error"].textContent, /Offline/);
+    assert.equal(controls["confirm-clear"].textContent, "Retry deletion");
+    controls["confirm-clear"].click(); await new Promise(setImmediate);
+    assert.deepEqual(deleted.slice(5), [runs[4].jobId]);
+    assert.equal(controls["clear-dialog"].open, false);
+    assert.equal(controls["runs-status"].textContent, "Deleted 5 finished runs and their results.");
+    assert.deepEqual(h.controller.state.runs.map(run => run.status).sort(), ["cancelling", "queued", "ready"]);
+    assert.equal(controls.more.hidden, true);
+    assert.deepEqual([...h.controller.deletions], []);
+});
+
+test("Keep, Escape and an incomplete history read send no deletions", async t => {
+    const doc = new SummaryControlDocument(), view = new ModelsView(doc), ready = job({status: "ready"});
+    let deletes = 0;
+    const h = fixture({listModelRuns: async () => ({jobs: [ready], nextCursor: null}),
+        deleteModelRun: async () => { deletes++; return {...ready, status: "deleted"}; }}, view);
+    t.after(() => h.controller.destroy());
+    h.controller.setActive(true); h.controller.navigate("runs"); await new Promise(setImmediate);
+    const controls = view.elements;
+    controls["clear-runs"].click(); await new Promise(setImmediate);
+    controls["keep-runs"].click();
+    assert.equal(controls["clear-dialog"].open, false);
+    assert.equal(doc.activeElement, controls["clear-runs"]);
+
+    const older = Promise.withResolvers();
+    h.api.listModelRuns = async cursor => cursor ? older.promise : {jobs: [ready], nextCursor: "older"};
+    const checking = view.handlers.onClearRuns(); await new Promise(setImmediate);
+    assert.equal(controls["confirm-clear"].disabled, true);
+    await view.handlers.onConfirmClearRuns();
+    controls["clear-dialog"].dispatchEvent(new Event("cancel", {cancelable: true}));
+    older.resolve({jobs: [], nextCursor: null}); await checking;
+    assert.equal(controls["clear-dialog"].open, false);
+    assert.equal(doc.activeElement, controls["clear-runs"]);
+    h.api.listModelRuns = async cursor => {
+        if (cursor) throw new Error("History unavailable");
+        return {jobs: [ready], nextCursor: "older"};
+    };
+    await view.handlers.onClearRuns(); await view.handlers.onConfirmClearRuns();
+    assert.equal(controls["clear-dialog"].open, false);
+    assert.match(controls.error.textContent, /Could not list all finished runs.*History unavailable/);
+    assert.equal(deletes, 0);
+    assert.deepEqual(h.controller.state.runs, [ready]);
+
+    // Another tab deleted one run. The server has already pruned the other.
+    const pruned = job({jobId: "7".repeat(32), status: "expired"});
+    h.jobs.accept(pruned);
+    h.api.listModelRuns = async () => ({jobs: [], nextCursor: null});
+    h.api.readJobStatuses = async ids => {
+        assert.deepEqual(ids.sort(), [ready.jobId, pruned.jobId]);
+        return {jobs: [{...ready, status: "deleted"}], unavailableJobIds: [pruned.jobId]};
+    };
+    await view.handlers.onClearRuns();
+    h.jobs.notify();
+    assert.equal(controls["runs-status"].textContent, "There are no finished runs to delete.");
+    assert.deepEqual(h.controller.state.runs, []);
+    assert.equal(controls["clear-runs"].disabled, true);
+    assert.equal(deletes, 0);
+});
+
 test("inline deletion returns focus on Keep or Escape and keeps a failed confirmation available", async () => {
     const doc = new SummaryControlDocument(), view = new ModelsView(doc);
     const ready = job({status: "ready", expiresAt: "2099-01-01T00:00:00Z"});

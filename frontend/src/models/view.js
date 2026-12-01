@@ -97,7 +97,8 @@ export class ModelsView {
         this.getSetupIntegration = getSetupIntegration;
         this.deletionNotices = new Map(); this.waitStarted = null; this.waitTimer = null;
         this.elements = Object.fromEntries(["page", "setup-heading", "close", "library", "setup", "run", "runs", "error", "feedback-home", "feedback", "recovery", "recovery-message", "submission-elapsed", "recover", "query",
-            "library-items", "library-status", "runs-list", "runs-status", "more", "refresh-runs", "yaml", "deletions"]
+            "library-items", "library-status", "runs-list", "runs-status", "more", "refresh-runs", "clear-runs", "clear-dialog",
+            "clear-progress", "clear-error", "keep-runs", "confirm-clear", "yaml", "deletions"]
             .map(name => [name, documentContext.querySelector(`#models-${name}`)]));
         this.navigation = Object.fromEntries(["library", "setup", "runs"].map(name => [name, documentContext.querySelector(`#models-nav-${name}`)]));
         this.tabStrip = new ToolTabStrip(documentContext, "models");
@@ -131,6 +132,9 @@ export class ModelsView {
         this.listeners = [[this.openers[0], "click", handlers.onOpen], [this.openers[1], "click", () => { handlers.onPage("runs"); handlers.onOpen(); }],
             [this.elements.close, "click", handlers.onClose], [this.elements.query, "input", () => handlers.onQuery(this.elements.query.value)],
             [this.elements["refresh-runs"], "click", handlers.onRefreshRuns],
+            [this.elements["clear-runs"], "click", handlers.onClearRuns], [this.elements["confirm-clear"], "click", handlers.onConfirmClearRuns],
+            [this.elements["keep-runs"], "click", handlers.onKeepRuns],
+            [this.elements["clear-dialog"], "cancel", event => { event.preventDefault(); handlers.onKeepRuns(); }],
             [this.elements.more, "click", handlers.onMore], [this.elements.recover, "click", handlers.onRetry],
             ...Object.entries(this.navigation).map(([page, node]) => [node, "click", () => handlers.onPage(page)])];
         for (const [node, event, callback] of this.listeners) node.addEventListener(event, callback);
@@ -810,6 +814,7 @@ export class ModelsView {
         this.elements["library-status"].textContent = state.loading ? "Loading data tools…" : libraryStatus;
         this.renderSetup(state); this.renderSubmissionStatus(state); this.renderRun(state);
         if (state.active && state.page === "runs") this.renderRunHistory(state);
+        this.renderClearRunsDialog(state);
         this.elements.yaml.hidden = !state.yaml; this.elements.yaml.textContent = state.yaml ?? "";
     }
 
@@ -872,9 +877,43 @@ export class ModelsView {
             card.button.textContent = job.label; card.button.title = job.label; card.button.setAttribute("aria-label", job.label);
             card.status.textContent = `${describeModelProgress(job)} · ${formatModelRunCreatedTime(job)}`;
         }
-        this.elements["runs-status"].textContent = state.historyLoading ? "Loading runs…" : state.runs.length ? "Runs belong to this browser session. Closing Data tools does not cancel them." : "No data tool runs in this browser session yet.";
+        this.elements["runs-status"].textContent = state.clearRunsMessage || (state.historyLoading ? "Loading runs…" : state.runs.length ? "Runs belong to this browser session. Closing Data tools does not cancel them." : "No data tool runs in this browser session yet.");
         this.elements.more.hidden = !state.nextCursor; this.elements.more.disabled = state.historyLoading;
         this.elements["refresh-runs"].disabled = state.historyLoading;
+        this.elements["clear-runs"].disabled = Boolean(state.historyLoading || (!state.nextCursor && !state.runs.some(job => !ACTIVE_JOB_STATES.has(job.status))));
+    }
+
+    /** Show the finished-run count, confirmation choices and any incomplete deletions.
+     * @param {{active:boolean,page:string,clearRunsConfirmation:import("./controller.js").FinishedRunDeletion|null}} state Current page and deletion request.
+     * @return {void}
+     */
+    renderClearRunsDialog(state) {
+        const dialog = this.elements["clear-dialog"], confirmation = state.clearRunsConfirmation;
+        if (!confirmation || !state.active || state.page !== "runs") {
+            if (dialog.open) {
+                dialog.close();
+                if (state.active && state.page === "runs") {
+                    const trigger = this.elements["clear-runs"];
+                    (trigger.disabled ? this.navigation.runs : trigger).focus();
+                }
+            }
+            return;
+        }
+        const {remainingRunIds, total, deleting, error} = confirmation;
+        const keep = this.elements["keep-runs"], confirm = this.elements["confirm-clear"];
+        const progress = this.elements["clear-progress"], failure = this.elements["clear-error"];
+        const count = total === 1 ? "1 finished run" : `${total} finished runs`;
+        let message = "Checking all pages of run history…";
+        if (remainingRunIds) message = deleting || error
+            ? `Deleted ${total - remainingRunIds.size} of ${count}.` : `${count} will be deleted.`;
+        if (progress.textContent !== message) progress.textContent = message;
+        failure.hidden = !error || deleting;
+        failure.textContent = failure.hidden ? "" : `Could not confirm every deletion. ${error} Retry to finish.`;
+        keep.disabled = deleting;
+        keep.textContent = remainingRunIds && remainingRunIds.size < total ? "Keep remaining runs" : "Keep runs";
+        confirm.disabled = !remainingRunIds?.size || deleting;
+        confirm.textContent = deleting ? "Deleting…" : error ? "Retry deletion" : "Delete runs and results";
+        if (!dialog.open) { dialog.showModal(); keep.focus(); }
     }
 
     /** Release the page tab strip and detach the view’s persistent event listeners.
@@ -882,6 +921,7 @@ export class ModelsView {
      */
     destroy() {
         clearInterval(this.waitTimer);
+        if (this.elements["clear-dialog"].open) this.elements["clear-dialog"].close();
         for (const controls of Object.values(this.setup?.inputs ?? {})) controls.dispose?.();
         this.tabStrip.destroy();
         for (const [node, event, callback] of this.listeners) node.removeEventListener(event, callback);

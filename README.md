@@ -198,6 +198,8 @@ Private uploads are available to the uploading browser for seven days. **Your up
 
 Follow progress in **Runs** while you work. Choose **Cancel run** to stop a calculation, **Show on map** to inspect a supported output, or **Duplicate with changes** to try other inputs. Some tools accept a previous run’s raster. Runs are private to your browser and expire on the date shown. Download files to keep them or choose **Keep for another 7 days**.
 
+To clear your run history, choose **Delete all finished runs**. Review the count, then confirm to permanently delete those runs and their result files, including outputs shown on the map. Active runs continue.
+
 ## Deploy EOLab
 
 Start with Docker Compose and a folder on the Docker host containing a georeferenced GeoTIFF or a GeoPackage with a map layer. Set `EOLAB_SCAN_MOUNT_PATH` to the folder’s absolute path. EOLab mounts it read-only. Set the database password, separate GeoServer admin and master passwords, and two distinct tokens for Jobs API callers and scheduler access using the formats in [.env.example](.env.example).
