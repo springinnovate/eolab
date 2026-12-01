@@ -1749,7 +1749,7 @@ test("categorical styles round-trip through save, copy/paste and removed-layer u
     assert.deepEqual(undoRecord.adapter.exportSavedState(undoRecord), savedAppearance);
     assert.equal(undoRecord.entry.opacity, 0.4);
     assert.deepEqual(undoRecord.adapter.renderDescriptor(undoRecord).styleDefinition, savedAppearance.categorical);
-    assert.equal(h.mapLayers.removedLayer, null);
+    assert.deepEqual(h.mapLayers.removals, []);
     await flushPromises();
     assert.ok(h.controlsView.layerHistograms.every(summary => summary.state === "ready" && summary.categorical));
     h.destroy();
