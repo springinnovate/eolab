@@ -1,6 +1,5 @@
 """Admit private binary GeoTIFF masks through the shared upload lifecycle."""
 
-from collections.abc import AsyncIterable
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -27,11 +26,13 @@ from eolab_app.raster.source_contract import (
     require_signed_raster_dependencies,
 )
 from eolab_app.upload_storage import (
+    PendingUpload,
     UploadError,
     UploadRecord,
     UploadStorage,
     finish_upload_disk_operation,
 )
+from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 
 class RasterMaskMetadata(BaseModel):
@@ -146,6 +147,7 @@ class RasterUploadStore:
     def __init__(
         self,
         storage: UploadStorage,
+        inspection_slots: RequestSlots,
         maximum_decoded_bytes: int = 256 * 1024**2,
         maximum_block_bytes: int = 16 * 1024**2,
     ) -> None:
@@ -153,32 +155,34 @@ class RasterUploadStore:
 
         Args:
             storage: Sole upload writer shared with polygon admission.
+            inspection_slots: Shared worker capacity for native mask inspection.
             maximum_decoded_bytes: Maximum uncompressed Byte mask size.
             maximum_block_bytes: Maximum decoded native block allocation.
         """
         self.storage = storage
+        self.inspection_slots = inspection_slots
         self.maximum_decoded_bytes = maximum_decoded_bytes
         self.maximum_block_bytes = maximum_block_bytes
 
-    async def create(
-        self, owner: str, name: str, chunks: AsyncIterable[bytes]
+    async def inspect_and_publish(
+        self, pending: PendingUpload, name: str
     ) -> RasterUpload:
-        """Stream, validate and publish one immutable browser-owned reference mask.
+        """Validate a staged GeoTIFF in a shared worker slot and publish the original.
 
         Args:
-            owner: Hash supplied by the validated browser ownership boundary.
+            pending: Closed original inside its active upload storage staging context.
             name: Display name validated by the HTTP boundary, never a path.
-            chunks: Incoming GeoTIFF body without a multipart envelope.
 
         Returns:
             Admitted mask metadata and the opaque identity for ordinary readers.
 
         Raises:
-            UploadError: If admission, validation or storage rejects the file.
-            asyncio.CancelledError: After inspection and staging cleanup stop.
+            UploadError: If the scheduler is unavailable or the GeoTIFF fails inspection.
+            OSError: If the original cannot be published.
+            asyncio.CancelledError: After stopping the native inspector.
         """
         try:
-            async with self.storage.stage(owner, "raster", chunks) as pending:
+            async with self.inspection_slots.acquire("raster.mask-inspection", None):
                 metadata = await run_bounded_process(
                     inspect_raster_mask,
                     (
@@ -188,27 +192,27 @@ class RasterUploadStore:
                     ),
                     60,
                 )
-                if isinstance(metadata, str):
-                    raise UploadError(422, metadata)
-                upload = RasterUpload(
-                    **metadata.model_dump(),
-                    id=uuid4(),
-                    name=name,
-                    size_bytes=pending.size_bytes,
-                    created_at=datetime.now(timezone.utc),
-                    sha256=pending.sha256,
-                )
-                await finish_upload_disk_operation(
-                    lambda: self.storage.publish(pending, upload)
-                )
-                return upload
+        except RequestSchedulerUnavailable as error:
+            raise UploadError(
+                503, "Mask inspection is unavailable. Try again shortly."
+            ) from error
         except ProcessDeadlineError as error:
             raise UploadError(
                 422,
                 "The mask could not be inspected within 60 seconds. "
                 "Crop it to the area you need before uploading.",
             ) from error
-        except OSError as error:
-            raise UploadError(
-                503, "Upload storage is unavailable. Try again shortly."
-            ) from error
+        if isinstance(metadata, str):
+            raise UploadError(422, metadata)
+        upload = RasterUpload(
+            **metadata.model_dump(),
+            id=uuid4(),
+            name=name,
+            size_bytes=pending.size_bytes,
+            created_at=datetime.now(timezone.utc),
+            sha256=pending.sha256,
+        )
+        await finish_upload_disk_operation(
+            lambda: self.storage.publish(pending, upload)
+        )
+        return upload

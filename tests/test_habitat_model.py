@@ -1,14 +1,15 @@
 """Run Habitat model requests through native calculation and result publication."""
 
 import asyncio
-from collections.abc import AsyncIterator
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
 from unittest.mock import Mock
+from uuid import UUID
 from zipfile import ZipFile
 
 import numpy as np
@@ -56,11 +57,13 @@ from eolab_app.processing.worker import ProcessingWorker
 from eolab_app.raster.models import AuthorizedRaster, CatalogRasterRequest
 from eolab_app.raster.source_identity import RasterSourceIdentity
 from eolab_app.raster.source_models import UploadedRasterReference
-from eolab_app.raster_uploads import RasterUploadStore
+from eolab_app.routes.browser_identity import COOKIE
 from eolab_app.upload_storage import UploadStorage
 from eolab_app.vector.filters import VectorFilter
 from catalog_selection_support import write_selection
 from test_processing_worker_results import configure_prepared_job_store
+from test_raster_uploads import upload_client
+from test_vector_uploads import HEADERS as UPLOAD_HEADERS
 
 
 def test_automatic_dataset_defaults_and_selections_survive_saved_roundtrip() -> None:
@@ -323,26 +326,23 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         upload_storage = UploadStorage(tmp_path / "uploads")
         upload_storage.initialize()
 
-        async def mask_chunks() -> AsyncIterator[bytes]:
-            """Stream the fixture's original Byte GeoTIFF through real upload admission.
-
-            Yields:
-                Complete bytes from the closed, single-band mask fixture.
-            """
-            yield paths["references"].read_bytes()
-
-        uploaded = asyncio.run(
-            RasterUploadStore(upload_storage).create(
-                "c" * 64, "Reference sites", mask_chunks()
+        with upload_client(upload_storage) as http:
+            admitted = http.post(
+                "/api/raster-uploads",
+                params={"name": "Reference sites"},
+                headers=UPLOAD_HEADERS,
+                content=paths["references"].read_bytes(),
             )
-        )
+            admitted.raise_for_status()
+            upload_id = UUID(admitted.json()["id"])
+            owner = hashlib.sha256(http.cookies[COOKIE].encode()).hexdigest()
         upload_record, uploaded_path = upload_storage.get_upload_source(
-            "c" * 64, uploaded.id, "raster"
+            owner, upload_id, "raster"
         )
-        sources["references"] = {"kind": "uploadedRaster", "uploadId": str(uploaded.id)}
-        retained_uploads[str(uploaded.id)] = upload_storage.retain_source(uploaded_path)
-        upload_storage.delete("c" * 64, uploaded.id)
-        assert not upload_storage.is_available(uploaded.id, "raster")
+        sources["references"] = {"kind": "uploadedRaster", "uploadId": str(upload_id)}
+        retained_uploads[str(upload_id)] = upload_storage.retain_source(uploaded_path)
+        upload_storage.delete(owner, upload_id)
+        assert not upload_storage.is_available(upload_id, "raster")
     area = write_selection(tmp_path / "area.gpkg", [mapping(aoi)], crs="EPSG:6933")
     selected_references = write_selection(
         tmp_path / "references.gpkg",

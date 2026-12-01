@@ -2,6 +2,7 @@
 
 import hashlib
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import UUID
 
 from fastapi import FastAPI
@@ -18,6 +19,7 @@ from eolab_app.routes.uploads import create_uploads_router
 from eolab_app.routes.vector_uploads import create_vector_uploads_router
 from eolab_app.upload_storage import UploadStorage
 from eolab_app.vector_uploads import VectorUploadStore
+from raster_source_support import LocalReadSlots
 from test_vector_uploads import HEADERS, write_layer
 
 
@@ -86,7 +88,7 @@ def upload_client(
     application.include_router(create_uploads_router(storage))
     application.include_router(
         create_raster_uploads_router(
-            RasterUploadStore(storage, decoded_bytes, block_bytes)
+            RasterUploadStore(storage, LocalReadSlots(1), decoded_bytes, block_bytes)
         )
     )
     return TestClient(application, base_url="https://testserver")
@@ -174,6 +176,41 @@ def test_compressed_mask_is_checked_against_decoded_size(tmp_path: Path) -> None
         assert response.status_code == 422
         assert "uncompressed" in response.json()["detail"]
         assert client.get("/api/uploads").json()["used_files"] == 0
+
+
+def test_unavailable_inspection_releases_staging_for_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep scheduler failures private and accept the original when capacity recovers.
+
+    Args:
+        tmp_path: Isolated upload volume and real binary mask fixture.
+        monkeypatch: Fail only the first request's scheduling boundary.
+    """
+    from eolab_jobs.scheduling import RequestSchedulerUnavailable
+
+    storage = UploadStorage(tmp_path / "uploads")
+    body = mask_bytes(tmp_path / "mask.tif")
+    with upload_client(storage) as client:
+        with monkeypatch.context() as unavailable:
+            unavailable.setattr(
+                LocalReadSlots, "acquire", Mock(side_effect=RequestSchedulerUnavailable)
+            )
+            rejected = client.post(
+                "/api/raster-uploads?name=Mask", headers=HEADERS, content=body
+            )
+            assert rejected.status_code == 503
+            assert rejected.headers["cache-control"] == "private, no-store"
+            assert rejected.json() == {
+                "detail": "Mask inspection is unavailable. Try again shortly."
+            }
+            assert client.get("/api/uploads").json()["used_files"] == 0
+            assert list(storage.root.glob("*/.pending-*")) == []
+        accepted = client.post(
+            "/api/raster-uploads?name=Mask", headers=HEADERS, content=body
+        )
+        assert accepted.status_code == 201
+        assert accepted.json()["reference_cells"] == 1
 
 
 def test_polygons_and_rasters_share_slots_and_deletion_frees_one(

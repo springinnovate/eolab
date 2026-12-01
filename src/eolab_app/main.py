@@ -759,6 +759,7 @@ def create_app(
         create_raster_uploads_router(
             RasterUploadStore(
                 upload_storage,
+                request_slots,
                 app_global_configuration.raster_upload_max_decoded_bytes,
                 app_global_configuration.raster_upload_max_block_bytes,
             )
