@@ -12,6 +12,14 @@ import { observationPeriod } from "../observation-period.js";
 const RECOVERY_KEY = "eolab.models.pending.v1";
 const DELETIONS_KEY = "eolab.models.deletions.v1";
 
+/** The finished runs presented together for confirmation and any subsequent retry.
+ * @typedef {Object} FinishedRunDeletion
+ * @property {Set<string>|null} remainingRunIds Finished run IDs still awaiting deletion, or null while counting.
+ * @property {number} total Number of finished runs found across all history pages.
+ * @property {boolean} deleting Whether the confirmed requests are in progress.
+ * @property {string} error First failure from the latest deletion attempt.
+ */
+
 /** Compare the filter and calculated fields captured from the same vector view.
  * @param {Object|null|undefined} left Previous view or accepted selection.
  * @param {Object|null|undefined} right Current view or accepted selection.
@@ -74,9 +82,12 @@ export class ModelsController {
         this.deletions = new Map();
         this.state = {page: "library", active: false, library: [], missingModels: false, loading: false, libraryError: "", error: "", query: "", draft: null,
             runs: [], nextCursor: null, historyLoading: false, historyError: "", selectedRun: null, invocation: null, invocationError: "", yaml: null,
+            clearRunsConfirmation: null, clearRunsMessage: "",
             habitatDatasetLabels: null,
             pending: null, submitting: false, submissionWait: null, actionBusy: false, renamingRun: null, deleteConfirmation: null, actionMessage: ""};
         this.runSnapshots = new Map(); this.revision = 0; this.historyRevision = 0; this.temporalRevision = 0;
+        /** @type {Set<string>} Runs no longer available to this session, including when an older read arrives. */
+        this.unavailableRunIds = new Set();
         this.vectorSelectionRequests = new Map();
         /** @type {string[]} Device attachments for the currently recoverable request. */
         this.pendingInputIds = [];
@@ -101,6 +112,10 @@ export class ModelsController {
             onVector: (name, key) => void this.chooseVector(name, key), onEditFilter: name => void this.openVectorFilter(name),
             onSubmit: () => void this.submit(), onRetry: () => void this.submit(true),
             onRefreshRuns: () => void this.loadRuns(), onMore: () => void this.loadRuns(true), onRun: id => void this.showRun(id),
+            onClearRuns: () => this.requestClearFinishedRuns(), onConfirmClearRuns: () => this.deleteFinishedRuns(),
+            onKeepRuns: () => {
+                if (!this.state.clearRunsConfirmation?.deleting) { this.state.clearRunsConfirmation = null; this.render(); }
+            },
             onCancel: () => void this.cancelRun(), onDuplicate: () => void this.duplicateRun(), onYaml: () => void this.showYaml(),
             onRename: label => this.renameRun(label),
             onRenew: () => void this.renewRun(), onDelete: () => this.requestRunDeletion(), onConfirmDelete: () => void this.deleteRun(),
@@ -823,8 +838,9 @@ export class ModelsController {
      * @return {void}
      */
     rememberRun(job) {
-        if (job.operation !== "model.run.v1") return;
+        if (job.operation !== "model.run.v1" || this.unavailableRunIds.has(job.jobId)) return;
         const previous = this.runSnapshots.get(job.jobId);
+        if (job === previous && job.status === "deleted" && !job.deletionUndo) return;
         if (previous && (previous.updatedAt > job.updatedAt || previous.status === "deleted" && job.status !== "deleted" && previous.updatedAt === job.updatedAt)) return;
         this.runSnapshots.set(job.jobId, job);
         this.rememberDeletion(job);
@@ -856,7 +872,7 @@ export class ModelsController {
     async loadRuns(more = false) {
         if (this.state.historyLoading) return;
         const revision = ++this.historyRevision;
-        this.state.historyLoading = true; this.state.historyError = ""; this.render();
+        this.state.historyLoading = true; this.state.historyError = ""; this.state.clearRunsMessage = ""; this.render();
         try {
             const page = await this.api.listModelRuns(more ? this.state.nextCursor : null);
             if (revision !== this.historyRevision || this.destroyed) return;
@@ -867,6 +883,85 @@ export class ModelsController {
             this.state.nextCursor = page.nextCursor; this.jobs.schedule();
         } catch (error) { this.state.historyError = `Data tool runs unavailable: ${error.message}`; }
         finally { this.state.historyLoading = false; this.refreshMapLayers(); this.render(); }
+    }
+
+    /** Count finished runs across this session's history before offering to delete those exact runs.
+     * Dismissing the dialog discards the count, including any pages still arriving.
+     * @return {Promise<void>} Completion when the confirmation, empty history or read error is displayed.
+     */
+    async requestClearFinishedRuns() {
+        if (this.destroyed || !this.state.active || this.state.page !== "runs" || this.state.clearRunsConfirmation) return;
+        /** @type {FinishedRunDeletion} */
+        const confirmation = {remainingRunIds: null, total: 0, deleting: false, error: ""};
+        this.state.clearRunsConfirmation = confirmation;
+        this.state.clearRunsMessage = ""; this.state.historyError = ""; this.render();
+        const finishedRunIds = new Set();
+        const unlistedRunIds = new Set(this.state.runs.map(job => job.jobId));
+        let cursor = null;
+        try {
+            do {
+                const page = await this.api.listModelRuns(cursor);
+                if (this.destroyed || this.state.clearRunsConfirmation !== confirmation) return;
+                for (const job of page.jobs) {
+                    unlistedRunIds.delete(job.jobId);
+                    if (!ACTIVE_JOB_STATES.has(job.status)) finishedRunIds.add(job.jobId);
+                }
+                cursor = page.nextCursor;
+            } while (cursor);
+            if (unlistedRunIds.size) {
+                // A different tab may already have deleted a run still displayed here.
+                const statuses = await this.api.readJobStatuses([...unlistedRunIds]);
+                if (this.destroyed || this.state.clearRunsConfirmation !== confirmation) return;
+                for (const id of statuses.unavailableJobIds) {
+                    this.unavailableRunIds.add(id);
+                    this.runSnapshots.delete(id);
+                    this.#updateRunTracking(id);
+                }
+                this.state.runs = this.state.runs.filter(job => !this.unavailableRunIds.has(job.jobId));
+                for (const job of statuses.jobs) this.jobs.accept(job);
+            }
+            if (finishedRunIds.size) {
+                confirmation.remainingRunIds = finishedRunIds;
+                confirmation.total = finishedRunIds.size;
+            } else {
+                this.state.clearRunsConfirmation = null;
+                this.state.clearRunsMessage = "There are no finished runs to delete.";
+            }
+        } catch (error) {
+            if (this.destroyed || this.state.clearRunsConfirmation !== confirmation) return;
+            this.state.clearRunsConfirmation = null;
+            this.state.historyError = `Could not list all finished runs. Try again. ${error.message}`;
+        }
+        this.render();
+    }
+
+    /** Permanently delete the confirmed runs and update their outputs through the shared job observer.
+     * Failed requests stay in the confirmation so a retry targets only the outstanding runs.
+     * @return {Promise<void>} Completion after refreshing history or showing the remaining deletion count.
+     */
+    async deleteFinishedRuns() {
+        const confirmation = this.state.clearRunsConfirmation;
+        if (!confirmation?.remainingRunIds?.size || confirmation.deleting || this.destroyed) return;
+        confirmation.deleting = true; confirmation.error = ""; this.render();
+        for (const id of confirmation.remainingRunIds) {
+            try {
+                const job = await this.api.deleteModelRun(id, {offerUndo: false});
+                if (this.destroyed) return;
+                confirmation.remainingRunIds.delete(id);
+                this.jobs.accept(job);
+            } catch (error) {
+                if (this.destroyed) return;
+                confirmation.error ||= error.message;
+            }
+        }
+        confirmation.deleting = false;
+        if (!confirmation.remainingRunIds.size) {
+            this.state.clearRunsConfirmation = null;
+            await this.loadRuns();
+            const total = confirmation.total;
+            this.state.clearRunsMessage = total === 1 ? "Deleted 1 finished run and its results." : `Deleted ${total} finished runs and their results.`;
+        }
+        this.render();
     }
 
     /** Open one run and read its saved setup, discarding late navigation replies.
@@ -1144,6 +1239,7 @@ export class ModelsController {
      */
     render() {
         if (this.destroyed) return;
+        if ((!this.state.active || this.state.page !== "runs") && !this.state.clearRunsConfirmation?.deleting) this.state.clearRunsConfirmation = null;
         const job = this.runSnapshots.get(this.state.selectedRun);
         this.onViewLabel({
             library: "Choose a tool", setup: this.state.draft?.model.title ?? "Setup",

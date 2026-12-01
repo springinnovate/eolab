@@ -151,8 +151,13 @@ test("model deletion requests Undo and scopes restoration and dismissal to that 
         assert.deepEqual(JSON.parse(h.calls[index].options.body), {deletionId: deletionUndo.deletionId});
         assert.equal(h.calls[index].options.headers["X-EOLab-Processing"], "1");
     }
+    const permanent = fixture(() => job({status: "deleted"}));
+    await permanent.api.deleteModelRun(deleted.jobId, {offerUndo: false});
+    assert.equal(permanent.calls[1].url, `/api/processing/jobs/${deleted.jobId}`);
+    assert.equal(permanent.calls[1].options.method, "DELETE");
+    assert.equal(permanent.calls[1].options.headers["X-EOLab-Processing"], "1");
     for (const change of [{status: "ready"}, {deletionUndo: {...deletionUndo, expiresAt: "bad"}},
-        {deletionUndo: {...deletionUndo, deletionId: "../other"}}]) {
+        {deletionUndo: {...deletionUndo, deletionId: "../other"}}, {jobId: "2".repeat(32)}]) {
         const broken = fixture(() => ({...deleted, ...change}));
         await assert.rejects(broken.api.deleteModelRun(deleted.jobId));
     }

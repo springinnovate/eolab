@@ -677,14 +677,18 @@ export class ProcessingApiClient {
         return job;
     }
 
-    /** Delete a model run while keeping a thirty-second Undo opportunity.
+    /** Delete a finished model run and revoke access to its result files.
      * @param {string} id Owned model run ID.
-     * @return {Promise<Object>} Deleted run with its server-controlled Undo deadline.
+     * @param {Object} [options={}] Deletion options.
+     * @param {boolean} [options.offerUndo=true] Request the thirty-second Undo window for an individual deletion.
+     * @return {Promise<Object>} Deleted run, including any existing Undo deadline.
      * @throws {ProcessingRequestError|Error} If deletion fails or the reply is invalid.
      */
-    async deleteModelRun(id) {
+    async deleteModelRun(id, {offerUndo = true} = {}) {
         await this.ensureSession();
-        return validateJob(await this.request(`/jobs/${validateProcessingId(id)}?undo=true`, "DELETE"));
+        const job = validateJob(await this.request(`/jobs/${validateProcessingId(id)}${offerUndo ? "?undo=true" : ""}`, "DELETE"));
+        if (job.jobId !== id || job.operation !== "model.run.v1" || job.status !== "deleted") throw new Error("Could not confirm this run was deleted.");
+        return job;
     }
 
     /** Restore one exact model deletion before its Undo deadline.

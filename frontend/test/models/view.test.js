@@ -12,7 +12,7 @@ import { model, raster, area, invocation, job, clipModel, clipResult, statistics
 function fixture() {
     const doc = new SummaryControlDocument(); const actions = [];
     const view = new ModelsView(doc);
-    const callbacks = Object.fromEntries(["Open", "Close", "Page", "Query", "Choose", "Edit", "Input", "Area", "Vector", "EditFilter", "Submit", "Retry", "RefreshRuns", "More", "Run", "Cancel", "Duplicate", "Yaml", "ShowOutput", "Renew", "Rename", "Delete", "ConfirmDelete", "KeepRun", "UndoDelete", "DismissDelete", "TemporalDataset", "TemporalVariable", "TemporalMonth", "UseTemporalMonth", "RefreshTemporal", "TemporalEdit"]
+    const callbacks = Object.fromEntries(["Open", "Close", "Page", "Query", "Choose", "Edit", "Input", "Area", "Vector", "EditFilter", "Submit", "Retry", "RefreshRuns", "ClearRuns", "ConfirmClearRuns", "KeepRuns", "More", "Run", "Cancel", "Duplicate", "Yaml", "ShowOutput", "Renew", "Rename", "Delete", "ConfirmDelete", "KeepRun", "UndoDelete", "DismissDelete", "TemporalDataset", "TemporalVariable", "TemporalMonth", "UseTemporalMonth", "RefreshTemporal", "TemporalEdit"]
         .map(name => [`on${name}`, (...values) => actions.push([name, ...values])]));
     view.bind(callbacks);
     const state = {active: true, page: "setup", library: [model], query: "", draft: createModelDraft(model, {rasters: [raster], area}, "draft-1"),
@@ -359,6 +359,8 @@ test("choice parameters render each recipe's labels and defaults without coercin
 });
 
 test("all model controls exist in production markup and progress retains field focus", () => {
+    assert.ok(SUMMARY_MARKUP.indexOf('<dialog id="models-clear-dialog"') > SUMMARY_MARKUP.indexOf("</main>"),
+        "The deletion dialog must stay visible when its opener’s map workspace is hidden");
     const h = fixture(); const field = h.view.setup.parameters.summary;
     field.value = "mean(a)"; field.focus();
     h.state.runs = [job({status: "running", progress: {phase: "calculating", completed: 5, total: 10, unit: "blocks"}})];

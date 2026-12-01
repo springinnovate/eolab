@@ -99,6 +99,10 @@ article.models-result > .models-actions { margin: 0; }
 .models-error { color: var(--status-danger); overflow-wrap: anywhere; }
 .models-delete { margin: 4px 0 10px; min-width: 0; }
 .models-action-danger { color: var(--status-danger); }
+.models-clear-dialog { box-sizing: border-box; width: min(28rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 1.25rem; border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--surface-2); color: var(--text-1); box-shadow: var(--elevation-panel); }
+.models-clear-dialog::backdrop { background: rgb(15 23 42 / 42%); }
+.models-clear-dialog h2 { margin: 0; font-size: 1.1rem; }
+.models-clear-dialog .models-actions { margin-bottom: 0; }
 .models-delete-confirmation { border-inline-start: 2px solid var(--status-danger); padding-inline-start: 10px; font-size: var(--font-size-ui); overflow-wrap: anywhere; }
 .models-delete-confirmation p { margin: 0 0 4px; }
 .models-delete-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

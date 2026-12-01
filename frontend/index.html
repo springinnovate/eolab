@@ -925,7 +925,10 @@
               <div id="models-run" hidden></div>
               <div id="models-runs" hidden>
                 <p id="models-runs-status" class="models-help" role="status"></p>
-                <button id="models-refresh-runs" class="models-action" type="button">Refresh runs</button>
+                <div class="models-actions">
+                  <button id="models-refresh-runs" class="models-action" type="button">Refresh runs</button>
+                  <button id="models-clear-runs" class="models-action models-action-danger" type="button" aria-haspopup="dialog" disabled>Delete all finished runs</button>
+                </div>
                 <div id="models-runs-list"></div>
                 <button id="models-more" class="models-action" type="button" hidden>Load older runs</button>
               </div>
@@ -1930,6 +1933,17 @@
         </div>
       </aside>
     </main>
+
+    <dialog id="models-clear-dialog" class="models-clear-dialog" aria-labelledby="models-clear-title" aria-describedby="models-clear-warning models-clear-progress">
+      <h2 id="models-clear-title">Delete all finished runs?</h2>
+      <p id="models-clear-warning">This permanently deletes this browser session’s finished runs and their result files, including outputs shown on the map. Active runs continue. Keep this tab open until deletion finishes.</p>
+      <p id="models-clear-progress" role="status"></p>
+      <p id="models-clear-error" class="models-error" role="alert" hidden></p>
+      <div class="models-actions">
+        <button id="models-keep-runs" class="secondary-button" type="button" autofocus>Keep runs</button>
+        <button id="models-confirm-clear" class="models-action models-delete-confirm" type="button" disabled>Delete runs and results</button>
+      </div>
+    </dialog>
 
     <dialog id="vector-field-editor" class="saved-map-view-dialog vector-field-display" aria-labelledby="vector-field-editor-title">
       <form method="dialog">
