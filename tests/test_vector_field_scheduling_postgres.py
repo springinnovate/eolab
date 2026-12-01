@@ -17,14 +17,17 @@ from eolab_app.main import create_app
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.processing.models import ProcessingLimits
 from eolab_app.routes.vectors import create_vector_feature
+from eolab_app.routes.vector_sampling import create_vector_sampling_router
 from eolab_app.vector.publication import VectorPublicationService
-from eolab_app.vector.sources import PublishedVectorRegistry
+from eolab_app.vector.sampling import VectorSamplingService
+from eolab_app.vector.sources import MountedVectorResolver, PublishedVectorRegistry
 from eolab_app.vector.styles import default_vector_style
 from eolab_app.vector_fields import visit_vector_fields
 from test_processing_concurrency import _hold_native_clip
 from test_processing_jobs import boundary, clip_inputs, store, submitted
 from tests.test_vector_categories import assessed_category_item, category_service
 from tests.test_vector_filters import context, predicate
+from tests.test_vector_publication import StaticCatalog
 from tests.test_uploaded_vector_rendering import RecordingRenderer
 
 _ROOT = "/api/vector-rendering"
@@ -78,6 +81,97 @@ def vector_app(
         ),
     )
     return app, {"itemId": item["id"], "collectionId": item["collection"]}
+
+
+def test_selected_attributes_wait_for_a_clip_and_withdraw_on_disconnect(
+    vector_app: tuple[FastAPI, dict[str, str]],
+    boundary: Any,
+    store: PostgresJobStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read ordered GeoPackage attributes after a clip frees the only worker.
+
+    Args:
+        vector_app: Production HTTP routes and the admitted eight-row GeoPackage.
+        boundary: Processing client and native clip worker.
+        store: Shared one-worker PostgreSQL database.
+        tmp_path: Native clip checkpoints.
+        monkeypatch: Hold the clip after its native process starts.
+    """
+    app, source = vector_app
+    client, worker, _, _, _ = boundary
+    checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume"
+    monkeypatch.setattr(
+        "eolab_app.processing.raster_operations.clip_process_target",
+        partial(_hold_native_clip, checkpoint, resume),
+    )
+    endpoint = "/api/vector-sampling/features"
+    selection = {**source, "assetKey": "data", "layerName": "categories", "filter": {}}
+    body = {"selection": selection, "featureIds": ["6", "2"]}
+
+    async def exercise() -> None:
+        """Observe both browser requests in the queue and check the two final results."""
+        async with (
+            asyncio.timeout(60),
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app), base_url="https://testserver"
+            ) as http,
+            asyncio.TaskGroup() as reads,
+        ):
+            clip = submitted(client, clip_inputs(client))
+            running = reads.create_task(worker.run_once())
+            disconnect = asyncio.Event()
+            try:
+                while not checkpoint.exists():
+                    await asyncio.sleep(0.02)
+                empty = await http.post(endpoint, json={**body, "featureIds": []})
+                empty.raise_for_status()
+                assert empty.json()["features"] == []
+                pending = reads.create_task(http.post(endpoint, json=body))
+                abandoned = reads.create_task(
+                    post_until_disconnect(app, endpoint, body, disconnect)
+                )
+                with psycopg.connect(store.conninfo, autocommit=True) as db:
+                    while len(rows := db.execute(_TICKETS).fetchall()) < 2:
+                        assert (
+                            not pending.done() and not abandoned.done()
+                        ), "Selected attributes finished while the clip held the only worker"
+                        await asyncio.sleep(0.02)
+                    assert all(
+                        row[:2] == ("queued", 0)
+                        and row[2].startswith("browser:")
+                        and row[3:] == ("vector.feature-attributes.v1", True)
+                        for row in rows
+                    )
+                    disconnect.set()
+                    assert await abandoned == 499
+                    assert len(db.execute(_TICKETS).fetchall()) == 1
+                    resume.touch()
+                    result = await pending
+                    result.raise_for_status()
+                    assert db.execute(_TICKETS).fetchall() == []
+                assert [
+                    (
+                        row["id"],
+                        row["properties"]["category"],
+                        row["properties"]["score"],
+                    )
+                    for row in result.json()["features"]
+                ] == [("6", "C", 2.0), ("2", "A", 1.0)]
+            finally:
+                disconnect.set()
+                resume.touch()
+                await running
+            assert (
+                client.get(f"/api/processing/jobs/{clip['jobId']}").json()["result"][
+                    "validPixels"
+                ]
+                == 6400
+            )
+
+    asyncio.run(exercise())
 
 
 def test_clip_blocks_only_uncached_counts(
@@ -404,7 +498,7 @@ def test_wait_limits_and_cached_counts_during_scheduler_outage(
 def test_field_validation_and_reads_during_scheduler_outage(
     store: PostgresJobStore, tmp_path: Path
 ) -> None:
-    """Reject invalid fields locally and report the outage for both native operations.
+    """Preserve local queries and report the scheduler outage for native field reads.
 
     Args:
         store: Real request scheduler whose database pool will be closed.
@@ -417,6 +511,15 @@ def test_field_validation_and_reads_during_scheduler_outage(
     app.include_router(
         create_vector_feature(None, None, styles, PublishedVectorRegistry()).router
     )
+    app.include_router(
+        create_vector_sampling_router(
+            VectorSamplingService(
+                StaticCatalog(item),
+                MountedVectorResolver(tmp_path),
+                attribute_slots=slots,
+            )
+        )
+    )
     source = {"collectionId": item["collection"], "itemId": item["id"]}
     store.close()
 
@@ -426,6 +529,22 @@ def test_field_validation_and_reads_during_scheduler_outage(
             async with httpx2.AsyncClient(
                 transport=httpx2.ASGITransport(app), base_url="https://testserver"
             ) as http:
+                selection = {
+                    **source,
+                    "assetKey": "data",
+                    "layerName": "categories",
+                    "filter": {},
+                }
+                endpoint = "/api/vector-sampling/features"
+                empty = await http.post(
+                    endpoint, json={"selection": selection, "featureIds": []}
+                )
+                assert empty.status_code == 200 and empty.json()["features"] == []
+                unavailable = await http.post(
+                    endpoint, json={"selection": selection, "featureIds": ["1"]}
+                )
+                assert unavailable.status_code == 502
+                assert "scheduler is unavailable" in unavailable.json()["detail"]
                 for endpoint, payload in (
                     ("category-summaries", {"field": "category"}),
                     (

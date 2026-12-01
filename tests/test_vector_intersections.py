@@ -14,6 +14,7 @@ from osgeo import ogr
 import pytest
 from shapely.geometry import LineString, Point, Polygon, box, mapping
 from shapely.geometry.base import BaseGeometry
+from raster_source_support import LocalReadSlots
 
 from eolab_app import feature_intersection
 from eolab_app.native_vector import NativeField
@@ -330,7 +331,9 @@ def test_mixed_filter_counts_and_pages_original_features(tmp_path: Path, match: 
     assert display_feature_ranges(bound, bound.matches.ids) == ("1" if match == "all" else "1:4")
     page = read_parcel_rows(bound, "group", ("group",), 0, 10)
     assert [row.properties["group"] for row in page.rows] == expected
-    attributes = asyncio.run(read_feature_attributes(bound, tuple(sorted(bound.matches.ids))))
+    attributes = asyncio.run(
+        read_feature_attributes(bound, tuple(sorted(bound.matches.ids)), LocalReadSlots(1))
+    )
     assert [feature.properties["group"] for feature in attributes.features] == expected
 
 

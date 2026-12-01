@@ -710,12 +710,13 @@ def test_coalesced_private_read_retains_files_until_its_last_waiter_stops(
 
 
 def _vector_result_sampler(
-    directory: Path,
+    directory: Path, *, attribute_slots: LocalReadSlots | None = None,
 ) -> tuple[VectorSamplingService, FileAuthority, ArtifactVectorSelection]:
     """Compose original vector reading with real file leases and calculated filtering.
 
     Args:
         directory: Isolated directory for one immutable GeoPackage.
+        attribute_slots: Worker capacity for tests that inspect individual result features.
 
     Returns:
         Production sampler, controlled source authority and result selection.
@@ -725,7 +726,9 @@ def _vector_result_sampler(
     catalog = FixtureCatalog(
         ResolvedVectorSource("mounted", "geopackage", resolved.path, "data", "polygons")
     )
-    sampler = VectorSamplingService(catalog, catalog, artifact_files=authority.files)
+    sampler = VectorSamplingService(
+        catalog, catalog, artifact_files=authority.files, attribute_slots=attribute_slots
+    )
     selection = ArtifactVectorSelection(
         **PRIVATE,
         layerName="polygons",

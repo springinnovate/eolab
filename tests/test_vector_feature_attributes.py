@@ -15,6 +15,7 @@ from osgeo import gdal, ogr
 from shapely.geometry import box, mapping
 
 from catalog_selection_support import FixtureCatalog
+from raster_source_support import LocalReadSlots
 from eolab_app.attribute_filter import VectorFilter
 from eolab_app.bounded_vector import VectorReadLimits
 from eolab_app.calculated_fields import CalculatedField
@@ -34,6 +35,7 @@ from eolab_app.vector.feature_attributes import (
 )
 from eolab_app.vector.models import ResolvedVectorSource
 from eolab_app.vector.sampling import VectorSamplingService
+from eolab_jobs.scheduling import RequestQueueFull
 from tests.test_raster_source_access import _vector_result_sampler
 
 
@@ -107,7 +109,7 @@ def source(
             "features",
         )
     )
-    service = VectorSamplingService(catalog, catalog)
+    service = VectorSamplingService(catalog, catalog, attribute_slots=LocalReadSlots(1))
     selection = CatalogSelection(
         collectionId="eolab-mounted-vectors",
         itemId="features",
@@ -261,6 +263,7 @@ def test_http_round_trip_preserves_native_ids_outside_javascript_integer_range(
     """
     service, original, ids = source
     app = FastAPI()
+    slots = LocalReadSlots(1)
 
     async def open_original(
         client: httpx2.AsyncClient,
@@ -284,9 +287,14 @@ def test_http_round_trip_preserves_native_ids_outside_javascript_integer_range(
             token: One-request credential held by the feature selection service.
             execution_seconds: Outer native deadline supplied by the service.
         """
-        async with httpx2.AsyncClient(
-            mounts={"http://app:8000": httpx2.ASGITransport(app=app)}, trust_env=False
-        ) as client:
+        async with (
+            asyncio.timeout(10),
+            slots.acquire("vector.lasso", None),
+            httpx2.AsyncClient(
+                mounts={"http://app:8000": httpx2.ASGITransport(app=app)},
+                trust_env=False,
+            ) as client,
+        ):
             await selection_operation.deliver_intersection_result(
                 client, selection_operation.ComparisonInput(spatialRead=token)
             )
@@ -294,7 +302,10 @@ def test_http_round_trip_preserves_native_ids_outside_javascript_integer_range(
     monkeypatch.setattr(selection_operation, "_open_job_selection", open_original)
     monkeypatch.setattr(lasso, "MAX_DISPLAY_COORDINATES", 0)
     reader = VectorSamplingService(
-        service.catalog, service.resolver, comparison_executor=run_job
+        service.catalog,
+        service.resolver,
+        comparison_executor=run_job,
+        attribute_slots=slots,
     )
     app.include_router(create_vector_sampling_router(reader))
     selection = original.selection.model_dump(mode="json", by_alias=True)
@@ -448,7 +459,7 @@ def test_scalar_attributes_preserve_booleans_dates_and_missing_numbers(
     catalog = FixtureCatalog(
         ResolvedVectorSource("mounted", "geopackage", path, "data", "scalars")
     )
-    service = VectorSamplingService(catalog, catalog)
+    service = VectorSamplingService(catalog, catalog, attribute_slots=LocalReadSlots(1))
     selection = CatalogSelection(
         collectionId="eolab-mounted-vectors",
         itemId="scalars",
@@ -615,7 +626,7 @@ def test_failed_attribute_reads_never_return_partial_rows(
         )
         message = "took too long"
     with pytest.raises(VectorConflictError, match=message):
-        asyncio.run(read_feature_attributes(original, ids))
+        asyncio.run(read_feature_attributes(original, ids, LocalReadSlots(1)))
 
 
 def test_result_attributes_keep_ownership_expiry_and_cancellation(
@@ -628,7 +639,10 @@ def test_result_attributes_keep_ownership_expiry_and_cancellation(
         tmp_path: Original result file and controlled source authority.
         monkeypatch: Pause supervised work while observing the real lease owner.
     """
-    service, authority, selection = _vector_result_sampler(tmp_path)
+    slots = LocalReadSlots(1)
+    service, authority, selection = _vector_result_sampler(
+        tmp_path, attribute_slots=slots
+    )
     request = FeatureAttributesRequest(selection=selection, featureIds=("1",))
 
     async def exercise() -> None:
@@ -642,6 +656,18 @@ def test_result_attributes_keep_ownership_expiry_and_cancellation(
             await service.read_feature_attributes(request, "owner")
         authority.ready = True
         entered, cleaning, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async with slots.acquire("occupied", None), asyncio.timeout(10):
+            waiting = asyncio.create_task(
+                service.read_feature_attributes(request, "owner")
+            )
+            while not slots.waiting["vector.feature-attributes.v1"]:
+                await asyncio.sleep(0.01)
+            assert authority.leases
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+            assert not authority.leases
 
         async def supervised_read(*args: Any) -> None:
             """Delay cancellation completion while the source lease must remain live.
@@ -666,9 +692,14 @@ def test_result_attributes_keep_ownership_expiry_and_cancellation(
         pending.cancel()
         await cleaning.wait()
         assert authority.leases
+        with pytest.raises(RequestQueueFull):
+            async with slots.acquire("next", None, max_waiting=0):
+                pytest.fail("A second read started before the first finished cleanup")
         finished.set()
         with pytest.raises(asyncio.CancelledError):
             await pending
         assert not authority.leases
+        async with slots.acquire("next", None, max_waiting=0):
+            pass
 
     asyncio.run(exercise())

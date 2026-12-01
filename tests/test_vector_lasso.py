@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from pyproj import Transformer
 from shapely import transform
 from shapely.geometry import LineString, Point, box, mapping, shape
+from raster_source_support import LocalReadSlots
 
 from eolab_app.attribute_filter import VectorFilter
 from eolab_app.bounded_vector import VectorReadLimits
@@ -406,6 +407,7 @@ def test_private_lasso_uses_original_source_jobs_without_geoserver(
         MountedVectorResolver(tmp_path),
         uploads=uploads,
         comparison_executor=run_job,
+        attribute_slots=LocalReadSlots(1),
     )
     app.include_router(create_vector_sampling_router(reader))
     app.include_router(create_vector_uploads_router(uploads))
