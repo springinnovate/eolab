@@ -6,7 +6,8 @@ import json
 from itertools import islice
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import httpx2
@@ -24,6 +25,9 @@ from job_service.models import (
 )
 from job_service.operations_registry import OPERATIONS
 from job_service.scheduler import SchedulerClient, WorkerGrant
+
+if TYPE_CHECKING:
+    from eolab_jobs.scheduling import UnconfirmedAdmission
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "timed_out", "expired"})
 
@@ -98,7 +102,7 @@ class JobManager:
         self.scheduler = scheduler
         self.claim_lock = asyncio.Lock()
         self.pending_admissions: dict[tuple[str, str], tuple[str, asyncio.Event]] = {}
-        self.withdrawals: set[UUID] = set()
+        self.withdrawals: set[UUID | UnconfirmedAdmission] = set()
         self.activation: asyncio.Task[None] | None = None
         self.records: dict[UUID, JobRecord] = {}
         self.keys: dict[tuple[str, str], UUID] = {}
@@ -172,7 +176,8 @@ class JobManager:
         """Queue an operation or return the job from an identical submission retry.
 
         Each submission reserves its key and capacity while its ticket is being
-        registered. Only an identical retry waits for that admission.
+        registered. Only an identical retry waits for that admission. If its
+        acknowledgement is lost, the dispatcher withdraws the original ticket.
 
         Args:
             owner: Authenticated principal, never a submitted owner field.
@@ -229,10 +234,13 @@ class JobManager:
         queued = sum(
             record.snapshot.status == "queued" for record in self.records.values()
         )
+        # A failed admission has a withdrawal to retry but no public record.
+        # Bound either backlog while the scheduler is unreachable.
+        occupied_records = max(len(self.records), len(self.withdrawals))
         if (
             not self.accepting
             or queued + len(self.pending_admissions) >= self.settings.queue_capacity
-            or len(self.records) + len(self.pending_admissions)
+            or occupied_records + len(self.pending_admissions)
             >= self.settings.record_capacity
         ):
             raise JobError("capacity", "Job capacity is busy; retry later")
@@ -249,6 +257,7 @@ class JobManager:
             submittedAt=datetime.now(timezone.utc),
         )
         queue_deadline = time.monotonic() + queue
+        expires_at = snapshot.submittedAt + timedelta(seconds=queue)
         done = asyncio.Event()
         self.pending_admissions[request_key] = (fingerprint, done)
         try:
@@ -256,14 +265,26 @@ class JobManager:
                 job_id,
                 request.operation,
                 snapshot.submittedAt,
-                queue,
+                expires_at,
                 scheduling_group=scheduling_group or f"service:{owner}",
                 urgency=urgency,
             )
             if not self.accepting:
                 await self.scheduler.withdraw({job_id})
                 raise JobError("capacity", "Job service is stopping; retry later")
-        except httpx2.HTTPError:
+        except (httpx2.HTTPError, asyncio.CancelledError) as error:
+            from eolab_jobs.scheduling import UnconfirmedAdmission
+
+            self.withdrawals.add(
+                UnconfirmedAdmission(
+                    job_id=job_id,
+                    operation=request.operation,
+                    expires_at=expires_at,
+                )
+            )
+            self.wake.set()
+            if isinstance(error, asyncio.CancelledError):
+                raise
             raise JobError(
                 "capacity", "The shared job scheduler is unavailable; retry later"
             ) from None
@@ -621,7 +642,7 @@ class JobManager:
                 self._accept_claim(*claim)
 
     async def _dispatch(self) -> None:
-        """Run the highest-priority waiting job, reconciling expiry every 100 ms."""
+        """Reconcile withdrawals and expiry, then offer eligible jobs for a shared slot."""
         while True:
             self.wake.clear()
             self._expire_queued_jobs_and_remove_old_records()
@@ -650,7 +671,11 @@ class JobManager:
                         except httpx2.HTTPError:
                             # An unreachable scheduler recovers this generation on replacement.
                             pass
-                        if self.active is None:
+                        if (
+                            self.active is None
+                            and not self.pending_admissions
+                            and not self.wake.is_set()
+                        ):
                             break
             try:
                 await asyncio.wait_for(self.wake.wait(), timeout=0.1)

@@ -1782,7 +1782,8 @@ class PostgresJobStore:
         Already-cleaned terminal jobs are forgotten seven days after their last
         update, once their saved metadata has also expired and no transfer is active.
         Pruning runs even when no files need removal; submission and individual
-        cleanup acknowledgements do not prune.
+        cleanup acknowledgements do not prune. A withdrawn executor ticket can
+        be forgotten when its original admission deadline passes.
 
         Returns:
             At most 100 jobs whose files have no active transfer or dependent job.
@@ -1791,6 +1792,7 @@ class PostgresJobStore:
         Raises:
             ProcessingError: If the database cannot update expiration or read jobs.
         """
+
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("DELETE FROM processing.transfers WHERE expires_at<=now()")
             self._delete_old_job_records(cursor)
@@ -1802,7 +1804,7 @@ class PostgresJobStore:
             )
             cursor.execute(
                 "DELETE FROM processing.jobs WHERE executor_scope IS NOT NULL "
-                "AND status='queued' AND expires_at<=clock_timestamp()"
+                "AND status IN ('queued','cancelled') AND expires_at<=clock_timestamp()"
             )
             self._finalize_deleted_jobs(cursor)
             cursor.execute(

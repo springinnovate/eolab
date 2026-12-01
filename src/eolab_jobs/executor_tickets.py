@@ -8,6 +8,7 @@ from uuid import UUID
 import psycopg
 
 from eolab_jobs.job_notifications import JOB_QUEUE_CHANNEL
+from eolab_jobs.scheduling import UnconfirmedAdmission
 from eolab_jobs.worker_claim import claim_next_job, renew_job_lease
 
 
@@ -173,17 +174,40 @@ class ExecutorTickets:
         )
         return ClaimedTicket(UUID(job["id"]), True) if job else None
 
-    def withdraw(self, identifiers: list[UUID]) -> None:
-        """Remove cancelled or expired waiting tickets from this supervisor's queue.
+    def withdraw(self, tickets: list[UUID | UnconfirmedAdmission]) -> None:
+        """Withdraw queued tickets and fence late admissions until their original deadlines.
 
         Args:
-            identifiers: Tickets whose callers stopped waiting.
+            tickets: Known queued IDs, or admission details when a PUT may still arrive.
         """
+        unconfirmed = [
+            ticket for ticket in tickets if isinstance(ticket, UnconfirmedAdmission)
+        ]
+        identifiers = [str(ticket) for ticket in tickets if isinstance(ticket, UUID)]
+        identifiers.extend(str(ticket.job_id) for ticket in unconfirmed)
         self.cursor.execute(
             "DELETE FROM processing.jobs WHERE executor_scope=%s AND status='queued' "
             "AND id=ANY(%s)",
-            (self.scope, [str(identifier) for identifier in identifiers]),
+            (self.scope, identifiers),
         )
+        if self.cursor.rowcount:
+            self._notify_capacity()
+        # Admission uses ON CONFLICT DO NOTHING. Keep the ID ineligible even
+        # when withdrawal reaches the scheduler before the original admission.
+        if unconfirmed:
+            self.cursor.executemany(
+                "INSERT INTO processing.jobs(id,operation,executor_scope,status,expires_at,reserved_bytes) "
+                "VALUES (%s,%s,%s,'cancelled',%s,0) ON CONFLICT(id) DO NOTHING",
+                [
+                    (
+                        str(ticket.job_id),
+                        ticket.operation,
+                        self.scope,
+                        ticket.expires_at,
+                    )
+                    for ticket in unconfirmed
+                ],
+            )
 
     def renew(self, job_id: UUID, attempt: UUID) -> bool:
         """Extend a running child's lease while its ticket and attempt are current.
