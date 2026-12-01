@@ -12,7 +12,7 @@ import httpx2
 import psycopg
 import pytest
 
-from app_support import post_until_disconnect
+from app_support import post_until_disconnect, send_until_disconnect
 from eolab_app.main import create_app
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.processing.models import ProcessingLimits
@@ -26,6 +26,7 @@ from test_processing_jobs import boundary, clip_inputs, store, submitted
 from tests.test_vector_categories import assessed_category_item, category_service
 from tests.test_vector_filters import context, predicate
 from tests.test_uploaded_vector_rendering import RecordingRenderer
+from tests.test_vector_uploads import HEADERS as UPLOAD_HEADERS, write_layer
 
 _ROOT = "/api/vector-rendering"
 _COUNT = _ROOT + "/filter-counts"
@@ -191,6 +192,126 @@ def test_clip_blocks_only_uncached_counts(
                 ]
                 == 6400
             )
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    "store",
+    [ProcessingLimits(worker_count=n) for n in (1, 2)],
+    indirect=True,
+    ids=["one-slot", "two-slots"],
+)
+def test_uploaded_layer_metadata_shares_capacity_with_a_running_clip(
+    vector_app: tuple[FastAPI, dict[str, str]],
+    boundary: Any,
+    store: PostgresJobStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Check private upload counts and bounds with a real clip occupying a slot.
+
+    Args:
+        vector_app: Production upload and rendering routes with an external publisher fake.
+        boundary: Processing client and native clip worker.
+        store: Shared queue configured with one or two workers.
+        tmp_path: Projected GeoPackage and native clip checkpoints.
+        monkeypatch: Hold the clip after it starts.
+    """
+    app, _ = vector_app
+    client, worker, _, _, _ = boundary
+    checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume"
+    monkeypatch.setattr(
+        "eolab_app.processing.raster_operations.clip_process_target",
+        partial(_hold_native_clip, checkpoint, resume),
+    )
+
+    async def exercise() -> None:
+        """Check the HTTP results and the tickets belonging to the upload owner."""
+        async with (
+            asyncio.timeout(60),
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app), base_url="https://testserver"
+            ) as http,
+            asyncio.TaskGroup() as requests,
+        ):
+            upload = await http.post(
+                "/api/vector-uploads",
+                params={"name": "Wetlands"},
+                headers=UPLOAD_HEADERS,
+                content=write_layer(tmp_path / "wetlands.gpkg"),
+            )
+            upload.raise_for_status()
+            base = f"{_ROOT}/uploads/{upload.json()['id']}"
+            publish = base + "/layers"
+            clip = submitted(client, clip_inputs(client))
+            status_url = f"/api/processing/jobs/{clip['jobId']}"
+            running = asyncio.create_task(worker.run_once())
+            disconnect = asyncio.Event()
+            try:
+                while not checkpoint.exists():
+                    await asyncio.sleep(0.02)
+                pending = requests.create_task(
+                    http.post(publish, headers=UPLOAD_HEADERS)
+                )
+                if store.limits.worker_count == 1:
+                    abandoned = requests.create_task(
+                        send_until_disconnect(
+                            app,
+                            http.build_request("POST", publish, headers=UPLOAD_HEADERS),
+                            disconnect,
+                        )
+                    )
+                    with psycopg.connect(store.conninfo, autocommit=True) as db:
+                        while len(rows := db.execute(_TICKETS).fetchall()) < 2:
+                            assert (
+                                not pending.done()
+                            ), "Upload metadata bypassed the occupied slot"
+                            assert (
+                                not abandoned.done()
+                            ), "Disconnected test request did not queue"
+                            await asyncio.sleep(0.02)
+                        assert all(
+                            row[:2] == ("queued", 0)
+                            and row[2].startswith("browser:")
+                            and row[3] == "vector.upload-metadata.v1"
+                            for row in rows
+                        )
+                        assert rows[0][2] == rows[1][2]
+                        assert (
+                            await send_until_disconnect(
+                                app,
+                                httpx2.Request(
+                                    "POST",
+                                    f"https://testserver{publish}",
+                                    headers=UPLOAD_HEADERS,
+                                ),
+                                disconnect,
+                            )
+                            == 404
+                        )
+                        disconnect.set()
+                        assert await abandoned == 499
+                        assert len(db.execute(_TICKETS).fetchall()) == 1
+                    resume.touch()
+                layer = await pending
+                layer.raise_for_status()
+                assert layer.json()["bbox"] == pytest.approx(
+                    [0, 0, 0.00898315284, 0.00898315280]
+                )
+                assert layer.headers["Cache-Control"] == "private, no-store"
+                total = await http.post(
+                    base + "/filter-counts", headers=UPLOAD_HEADERS, json={"filter": {}}
+                )
+                assert total.json() == {"matched": 1, "total": 1, "complete": True}
+                if store.limits.worker_count == 2:
+                    assert client.get(status_url).json()["status"] == "running"
+            finally:
+                disconnect.set()
+                resume.touch()
+                await running
+            assert client.get(status_url).json()["result"]["validPixels"] == 6400
 
     asyncio.run(exercise())
 

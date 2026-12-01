@@ -784,7 +784,7 @@ def create_app(
     )
     application.include_router(
         create_uploaded_vector_router(
-            UploadedVectorSourceResolver(vector_uploads),
+            UploadedVectorSourceResolver(vector_uploads, request_slots),
             vector_publication,
             vector_styles,
         )
