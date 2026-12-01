@@ -236,12 +236,13 @@ def test_scan_status_is_available_before_first_scan(
 ) -> None:
     """Expose an idle scanner state for the browser on initial startup."""
     monkeypatch.setenv("SCAN_BATCH_SIZE", "250")
+    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "3")
     response = TestClient(create_app(version_file_path)).get("/api/scans/current")
 
     assert response.status_code == 200
     assert response.json()["state"] == "not_started"
     assert response.json()["sourceDatasetsDiscovered"] == 0
-    assert response.json()["workerCount"] == 8
+    assert response.json()["workerCount"] == 3
     assert response.json()["writerCount"] == 4
     assert response.json()["batchSize"] == 250
     assert response.json()["reconciliation"] == {
@@ -1253,7 +1254,6 @@ def test_load_settings_rejects_blank_version(
     ("environment_variable_name", "invalid_value"),
     (
         ("INITIAL_ZOOM", "not-a-number"),
-        ("SCAN_WORKER_COUNT", "1.5"),
         ("SCAN_WRITER_COUNT", "1.5"),
         ("SCAN_BATCH_SIZE", "1.5"),
         ("SCAN_ERROR_DETAIL_LIMIT", "1.5"),
@@ -1338,7 +1338,6 @@ def test_load_settings_rejects_invalid_scan_path_lists(
         ("INITIAL_LATITUDE", "91"),
         ("INITIAL_LONGITUDE", "-181"),
         ("INITIAL_ZOOM", "23"),
-        ("SCAN_WORKER_COUNT", "0"),
         ("SCAN_WRITER_COUNT", "0"),
         ("SCAN_BATCH_SIZE", "0"),
         ("SCAN_ERROR_DETAIL_LIMIT", "0"),

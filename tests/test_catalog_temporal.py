@@ -18,6 +18,7 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
+from raster_source_support import LocalReadSlots
 from eolab_app.catalog.handlers import create_default_dataset_handler_registry
 from eolab_app.catalog.discovery import FilesystemDatasetDiscovery
 from eolab_app.catalog.metadata import MetadataPipeline, build_dataset_metadata
@@ -271,17 +272,18 @@ def create_scanner(source_root: Path) -> tuple[ScanManager, RecordingCatalogWrit
     """
     registry = create_default_dataset_handler_registry()
     writer = RecordingCatalogWriter()
+    slots = LocalReadSlots(2)
     manager = ScanManager(
         source_root,
         (source_root,),
         writer,
         RecordingCatalogDatabase(writer),
-        2,
+        slots,
         1,
         10,
         dataset_handlers=registry,
         metadata_pipeline=MetadataPipeline(
-            source_root, 2, 4, registry, ThreadPoolExecutor
+            source_root, slots, 4, registry, ThreadPoolExecutor
         ),
     )
     return manager, writer

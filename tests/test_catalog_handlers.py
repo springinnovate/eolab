@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from raster_source_support import LocalReadSlots
 from eolab_app.catalog.handlers import (
     DatasetHandler,
     DatasetHandlerRegistry,
@@ -92,7 +93,7 @@ def test_mixed_handler_results_preserve_source_progress_and_item_batching(
     ),))
     metadata_pipeline = MetadataPipeline(
         tmp_path,
-        worker_count=2,
+        slots=LocalReadSlots(2),
         result_queue_size=4,
         dataset_handlers=registry,
         executor_factory=ThreadPoolExecutor,
@@ -103,7 +104,7 @@ def test_mixed_handler_results_preserve_source_progress_and_item_batching(
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        2,
+        metadata_pipeline.slots,
         1,
         2,
         dataset_handlers=registry,
@@ -178,17 +179,18 @@ def test_scan_notifies_source_consumers_only_after_successful_writes(
         assert all(key in writer.write_session.items for key in keys)
         notifications.append(keys)
 
+    slots = LocalReadSlots(1)
     manager = ScanManager(
         tmp_path,
         (tmp_path,),
         writer,
         RecordingCatalogDatabase(writer),
-        1,
+        slots,
         1,
         2,
         dataset_handlers=registry,
         metadata_pipeline=MetadataPipeline(
-            tmp_path, 1, 2, registry, executor_factory=ThreadPoolExecutor
+            tmp_path, slots, 2, registry, executor_factory=ThreadPoolExecutor
         ),
         items_updated=items_updated,
     )

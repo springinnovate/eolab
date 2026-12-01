@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from raster_source_support import LocalReadSlots
 from eolab_app.catalog.handlers import (
     DatasetHandler,
     DatasetHandlerRegistry,
@@ -129,7 +130,7 @@ def test_metadata_pipeline_owns_bounded_worker_completion() -> None:
         """
         pipeline = MetadataPipeline(
             Path("/scan-source"),
-            worker_count=2,
+            slots=LocalReadSlots(2),
             result_queue_size=2,
             dataset_handlers=create_default_dataset_handler_registry(),
             executor_factory=ThreadPoolExecutor,
@@ -180,14 +181,14 @@ def test_executor_failure_stops_scan_and_allows_restart(
     writer = RecordingCatalogWriter()
     database = RecordingCatalogDatabase(writer)
     pipeline = MetadataPipeline(
-        tmp_path, 1, 1, registry, executor_factory=Mock(return_value=executor)
+        tmp_path, LocalReadSlots(1), 1, registry, executor_factory=Mock(return_value=executor)
     )
     manager = ScanManager(
         tmp_path,
         (tmp_path,),
         writer,
         database,
-        1,
+        pipeline.slots,
         1,
         1,
         discovery=discovery,
@@ -232,7 +233,7 @@ def test_producer_failure_interrupts_result_wait(
     executor = Mock(spec=Executor)
     pipeline = MetadataPipeline(
         tmp_path,
-        2,
+        LocalReadSlots(2),
         1,
         create_default_dataset_handler_registry(),
         executor_factory=Mock(return_value=executor),
@@ -266,7 +267,7 @@ def test_worker_failure_while_iterator_is_suspended(
     executor.submit.side_effect = [first_future, second_future]
     pipeline = MetadataPipeline(
         tmp_path,
-        2,
+        LocalReadSlots(2),
         1,
         create_default_dataset_handler_registry(),
         executor_factory=Mock(return_value=executor),
@@ -312,7 +313,7 @@ def test_spawned_metadata_worker_exit_propagates(tmp_path: Path) -> None:
             ),
         )
     )
-    pipeline = MetadataPipeline(tmp_path, 1, 1, registry)
+    pipeline = MetadataPipeline(tmp_path, LocalReadSlots(1), 1, registry)
 
     async def collect_results() -> None:
         """Require native worker exit to finish iterator cleanup and raise."""
@@ -362,30 +363,41 @@ def test_cancellation_waits_for_native_metadata_work(tmp_path: Path) -> None:
     )
     executor = Mock(spec=Executor, wraps=create_metadata_executor(1))
     shutdown = executor.shutdown
+    slots = LocalReadSlots(1)
     pipeline = MetadataPipeline(
-        tmp_path, 1, 1, registry, executor_factory=Mock(return_value=executor)
+        tmp_path, slots, 1, registry, executor_factory=Mock(return_value=executor)
     )
 
     async def cancel_result_wait() -> None:
         """Cancel result consumption, release the worker, and await shutdown."""
         results = pipeline.results([DatasetCandidate(tmp_path / "blocked", "blocked")])
         next_result = asyncio.create_task(anext(results))
+
+        async def next_read() -> None:
+            """Verify that the next reader observes native exit before being admitted."""
+            async with slots.acquire("next-read", None):
+                assert (tmp_path / "exited").exists()
+
+        following = None
         try:
             async with asyncio.timeout(30):
                 while not (tmp_path / "started").exists():
                     await asyncio.sleep(0.01)
             next_result.cancel()
+            following = asyncio.create_task(next_read())
             async with asyncio.timeout(5):
-                while not shutdown.called:
+                while not slots.waiting["next-read"]:
+                    assert not following.done()
                     await asyncio.sleep(0)
             assert not next_result.done()
             assert not (tmp_path / "exited").exists()
         finally:
             (tmp_path / "release").touch()
-            if not shutdown.called:
-                next_result.cancel()
+            next_result.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await next_result
+            if following is not None:
+                await following
         assert (tmp_path / "exited").exists()
         shutdown.assert_called_once_with(wait=True, cancel_futures=True)
 

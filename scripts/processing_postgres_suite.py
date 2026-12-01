@@ -35,6 +35,7 @@ SUITES = (
     "test_processing_unified_calculations.py",
     "test_processing_shared_jobs.py",
     "test_processing_concurrency.py",
+    "test_catalog_scheduling_postgres.py",
     "test_scheduling_priority_postgres.py",
     "test_raster_statistics_postgres.py",
     "test_raster_pixel_postgres.py",

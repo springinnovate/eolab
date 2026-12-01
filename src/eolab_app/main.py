@@ -676,6 +676,7 @@ def create_app(
             vector_catalog,
             vector_source_resolver,
             vector_assessment_finalizer,
+            slots=request_slots,
         ),
         vector_publication,
         vector_styles,
@@ -727,6 +728,7 @@ def create_app(
             client_stack.push_async_callback(render_queue.close)
             client_stack.push_async_callback(raster_statistics_service.close)
             client_stack.push_async_callback(raster_pixel_service.close)
+            client_stack.push_async_callback(scan_manager.close)
             publication_cleanup = asyncio.create_task(reconcile_output_publications())
             upload_cleanup = asyncio.create_task(
                 remove_expired_uploads_and_unused_inputs()
@@ -994,7 +996,7 @@ def create_app(
             ),
         ),
         catalog_database,
-        app_global_configuration.scan_worker_count,
+        request_slots,
         app_global_configuration.scan_writer_count,
         app_global_configuration.scan_batch_size,
         item_finalizer=CompositeDatasetItemFinalizer((

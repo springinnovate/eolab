@@ -3,15 +3,20 @@
 import asyncio
 import logging
 from pathlib import Path
+from threading import Event
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx2
 import pytest
 from fastapi import FastAPI
 
+from raster_source_support import LocalReadSlots
 from eolab_app.catalog.scanner import ScanManager
+from eolab_app.catalog.models import DatasetCandidate, DescriptorSource, ScanError
+from eolab_app.catalog.ports import DatasetDiscovery
 from eolab_app.routes.scans import create_scan_router
+from eolab_jobs.scheduling import RequestQueueFull
 from tests.catalog_support import RecordingCatalogDatabase, RecordingCatalogWriter
 
 
@@ -25,7 +30,7 @@ def test_initial_scan_status_is_typed_but_preserves_public_shape(
         (tmp_path,),
         writer,
         RecordingCatalogDatabase(writer),
-        3,
+        LocalReadSlots(3),
         2,
         25,
     )
@@ -44,6 +49,68 @@ def test_initial_scan_status_is_typed_but_preserves_public_shape(
     assert second["catalogItemsWritten"] == 0
     assert second["catalogItemsAlreadyPresent"] == 0
     assert second["reconciliation"]["state"] == "not_started"
+
+
+@pytest.mark.parametrize("start_native", [False, True])
+def test_shutdown_waits_for_discovery_and_publishes_terminal_status(
+    tmp_path: Path, start_native: bool,
+) -> None:
+    """Release scan capacity only after native discovery exits, including immediate shutdown.
+
+    Args:
+        tmp_path: Empty mounted directory.
+        start_native: Let discovery enter the executor before stopping the app.
+    """
+    writer = RecordingCatalogWriter()
+    slots = LocalReadSlots(1)
+    entered, release = Event(), Event()
+
+    def hold_discovery(
+        retained_sources: tuple[DescriptorSource, ...],
+    ) -> tuple[list[DatasetCandidate], list[ScanError]]:
+        """Hold the real executor thread until the test releases it.
+
+        Args:
+            retained_sources: Retained Catalog descriptors, empty for this scan.
+
+        Returns:
+            An empty source inventory and error list.
+        """
+        assert not retained_sources
+        entered.set()
+        assert release.wait(10)
+        return [], []
+
+    manager = ScanManager(
+        tmp_path, (tmp_path,), writer, RecordingCatalogDatabase(writer), slots, 1, 1,
+        discovery=Mock(spec=DatasetDiscovery, discover=hold_discovery),
+    )
+
+    async def exercise() -> None:
+        """Stop this scan at the selected lifecycle point and check the released slot."""
+        async with asyncio.timeout(15):
+            await manager.start()
+            if start_native:
+                assert await asyncio.to_thread(entered.wait, 5)
+                closing = asyncio.create_task(manager.close())
+                await asyncio.sleep(0)
+                try:
+                    with pytest.raises(RequestQueueFull):
+                        async with slots.acquire("next", None, max_waiting=0):
+                            pytest.fail("The scan released its slot while discovery was running")
+                    assert not closing.done()
+                finally:
+                    release.set()
+                    await closing
+            else:
+                await manager.close()
+                assert not entered.is_set()
+            assert manager.status()["state"] == "failed"
+            assert manager.status()["finishedAt"] is not None
+            async with slots.acquire("next", None, max_waiting=0):
+                assert not writer.write_session.items
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize(
@@ -88,7 +155,7 @@ def test_scan_finishes_and_can_restart_after_cache_invalidation(
         + [None]
     )
     monkeypatch.setattr(database, "invalidate_search_count_cache", invalidate)
-    manager = ScanManager(tmp_path, (tmp_path,), writer, database, 1, 1, 25)
+    manager = ScanManager(tmp_path, (tmp_path,), writer, database, LocalReadSlots(1), 1, 25)
     application = FastAPI()
     application.include_router(create_scan_router(manager))
     caplog.set_level(logging.ERROR, logger="eolab_app.catalog.scanner")

@@ -155,11 +155,11 @@ class SourceFileError(Exception):
         self.code = code
 
 
-async def finish_source_task(task: asyncio.Task[Any]) -> None:
+async def finish_source_task(task: asyncio.Future[Any]) -> None:
     """Wait through repeated cancellation until source work or cleanup has finished.
 
     Args:
-        task: Owned task whose completion must precede file release.
+        task: Source task or executor future whose completion must precede release.
     """
     while not task.done():
         try:

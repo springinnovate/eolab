@@ -29,7 +29,7 @@ class RequestQueueFull(Exception):
 
 
 class RequestSlots(Protocol):
-    """Shared worker capacity for interactive native work owned by an application request.
+    """Shared worker capacity for native work that runs in the application.
 
     Attributes:
         worker_count: Total execution slots shared across executors.
@@ -43,14 +43,19 @@ class RequestSlots(Protocol):
         wait_seconds: float | None,
         *,
         max_waiting: int | None = None,
+        urgency: Urgency = Urgency.INTERACTIVE,
+        scheduling_group: str | None = None,
     ) -> AbstractAsyncContextManager[None]:
-        """Claim one interactive slot and hold it through native exit and cleanup.
+        """Claim one worker slot and hold it through native exit and cleanup.
 
         Args:
             operation: Trusted installed operation requesting a start.
             wait_seconds: Maximum queue wait, or None to wait until cancelled.
             max_waiting: Maximum queued app requests for this operation. Zero permits
                 immediate starts only. None leaves the waiting limit to the caller.
+            urgency: Start class chosen by the trusted application caller.
+            scheduling_group: Explicit system group for background work. When omitted,
+                use the browser group or the application's service identity.
 
         Returns:
             A context permitting one native operation while its claim is held.

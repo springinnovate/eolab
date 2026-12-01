@@ -34,6 +34,7 @@ class _RequestTicket:
     Attributes:
         operation: Installed operation eligible for this request.
         group: Trusted scheduling group credited at start.
+        urgency: Start class chosen by the application caller.
         submitted_at: Original queue arrival.
         expires_at: Latest allowed start, or None when only cancellation ends the wait.
         max_waiting: Optional bound on queued app tickets for this operation.
@@ -43,6 +44,7 @@ class _RequestTicket:
 
     operation: str
     group: str
+    urgency: Urgency
     submitted_at: datetime
     expires_at: datetime | None
     max_waiting: int | None
@@ -239,7 +241,7 @@ class PostgresRequestSlots:
                 ticket.submitted_at,
                 ticket.expires_at,
                 ticket.group,
-                Urgency.INTERACTIVE,
+                ticket.urgency,
             )
         claimed = claim_next_job(
             cursor,
@@ -270,6 +272,8 @@ class PostgresRequestSlots:
         wait_seconds: float | None,
         *,
         max_waiting: int | None = None,
+        urgency: Urgency = Urgency.INTERACTIVE,
+        scheduling_group: str | None = None,
     ) -> AsyncIterator[None]:
         """Hold shared capacity from the committed start through the caller's native exit.
 
@@ -278,6 +282,9 @@ class PostgresRequestSlots:
             wait_seconds: Maximum queue wait, or None for no deadline. Excludes native execution.
             max_waiting: Maximum queued app tickets for this operation, or None for no
                 scheduler-enforced waiting limit. Zero admits an immediate start only.
+            urgency: Trusted start class, normally interactive for browser reads.
+            scheduling_group: Explicit system group, or None to use the current browser
+                group or the application service identity.
 
         Yields:
             Permission to execute. The caller must stop or join native work before exiting.
@@ -288,15 +295,20 @@ class PostgresRequestSlots:
             RequestSchedulerUnavailable: If storage or the active attempt's lease is lost.
             asyncio.CancelledError: After withdrawing or acknowledging the attempt.
         """
-        browser = request_scheduling_group.get()
-        group = browser() if browser else "service:application"
+        if scheduling_group is None:
+            browser = request_scheduling_group.get()
+            group = browser() if browser else "service:application"
+        else:
+            group = scheduling_group
         submitted = datetime.now(timezone.utc)
         deadline = (
             submitted + timedelta(seconds=wait_seconds)
             if wait_seconds is not None
             else None
         )
-        ticket = _RequestTicket(operation, group, submitted, deadline, max_waiting)
+        ticket = _RequestTicket(
+            operation, group, urgency, submitted, deadline, max_waiting
+        )
         offered = False
         lease_lost = False
         owner = asyncio.current_task()

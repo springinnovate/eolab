@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from eolab_jobs.scheduling import RequestQueueFull, RequestQueueTimeout
+from eolab_jobs.scheduling import RequestQueueFull, RequestQueueTimeout, Urgency
 
 SOURCE: dict[str, str] = {
     "collectionId": "eolab-mounted-geotiffs",
@@ -40,6 +40,8 @@ class LocalReadSlots:
         wait_seconds: float | None,
         *,
         max_waiting: int | None = None,
+        urgency: Urgency = Urgency.INTERACTIVE,
+        scheduling_group: str | None = None,
     ) -> AsyncIterator[None]:
         """Offer local test capacity with the shared queue's timeout contract.
 
@@ -47,6 +49,8 @@ class LocalReadSlots:
             operation: Operation under test.
             wait_seconds: Longest allowed wait before execution, or None for no deadline.
             max_waiting: Number of requests for this operation permitted to queue.
+            urgency: Trusted start class; real PostgreSQL tests cover ordering.
+            scheduling_group: Trusted group; this fixture models capacity alone.
 
         Yields:
             Permission for one controlled native read.
