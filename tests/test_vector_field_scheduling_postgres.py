@@ -1,11 +1,14 @@
 """Exercise native vector field reads and Processing clips sharing worker slots."""
 
 import asyncio
-from collections.abc import Callable, Mapping
+import struct
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from threading import Event
-from typing import Any
+from typing import Any, BinaryIO
+from uuid import UUID
 
 from fastapi import FastAPI
 import httpx2
@@ -13,6 +16,8 @@ import psycopg
 import pytest
 
 from app_support import post_until_disconnect, send_until_disconnect
+from eolab_app.catalog_selection import FeatureMatches, VectorFilter
+from eolab_app.feature_intersection import IntersectionLayer, match_features
 from eolab_app.main import create_app
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.processing.models import ProcessingLimits
@@ -27,7 +32,7 @@ from test_processing_concurrency import _hold_native_clip
 from test_processing_jobs import boundary, clip_inputs, store, submitted
 from tests.test_vector_categories import assessed_category_item, category_service
 from tests.test_vector_filters import context, predicate
-from tests.test_vector_publication import StaticCatalog
+from tests.test_vector_publication import StaticCatalog, assessed_shapefile_item
 from tests.test_uploaded_vector_rendering import RecordingRenderer
 from tests.test_vector_uploads import HEADERS as UPLOAD_HEADERS, write_layer
 
@@ -42,19 +47,21 @@ _TICKETS = (
 
 @pytest.fixture
 def vector_app(
+    request: pytest.FixtureRequest,
     store: PostgresJobStore,
     configured_environment: None,
     version_file_path: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[FastAPI, dict[str, str]]:
-    """Compose vector HTTP routes with the clip's database and an eight-row GeoPackage.
+    """Compose vector HTTP routes with the clip's database and an assessed original.
 
     Args:
+        request: Optional assessed dataset fixture; defaults to the eight-row GeoPackage.
         store: Disposable PostgreSQL executor database.
         configured_environment: Isolated application settings.
         version_file_path: Application build identity.
-        tmp_path: Directory holding the assessed GeoPackage.
+        tmp_path: Directory holding the assessed vector dataset.
         monkeypatch: Configure the source mount, database and external publisher.
 
     Returns:
@@ -74,7 +81,7 @@ def vector_app(
         "eolab_app.main.VectorPublicationService",
         partial(VectorPublicationService, filter_count_queue_capacity=1),
     )
-    item, _ = assessed_category_item(tmp_path)
+    item, _ = getattr(request, "param", assessed_category_item)(tmp_path)
     app = create_app(
         version_file_path,
         catalog_transport=httpx2.MockTransport(
@@ -82,6 +89,168 @@ def vector_app(
         ),
     )
     return app, {"itemId": item["id"], "collectionId": item["collection"]}
+
+
+@pytest.mark.parametrize("vector_app", [assessed_shapefile_item], indirect=True)
+def test_map_index_waits_for_clip_and_keeps_slot_until_file_closes(
+    vector_app: tuple[FastAPI, dict[str, str]], boundary: Any, store: PostgresJobStore,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Apply a Shapefile map filter, withdraw a queued read and disconnect an active read.
+
+    Args:
+        vector_app: Production map routes and an admitted one-point Shapefile.
+        boundary: Processing clip client and native worker sharing the same database.
+        store: One-worker PostgreSQL scheduler.
+        tmp_path: Mounted source, index and clip checkpoints.
+        monkeypatch: Run the spatial comparison locally and observe actual index file closure.
+    """
+    app, source = vector_app
+    clip_api, worker, _, _, _ = boundary
+    index_path = tmp_path / "roads.fix"
+    index_path.write_bytes(struct.pack(">Bqiqi", 1, 1, 0, 41, 0))
+    comparison_count = 0
+    comparisons_done, return_matches = asyncio.Event(), asyncio.Event()
+    clip_started, resume = tmp_path / "clip-started", tmp_path / "resume"
+    opened, release, closed = Event(), Event(), Event()
+    path_open = Path.open
+
+    async def compare(
+        self: VectorSamplingService, target: IntersectionLayer,
+        boundaries: dict[str, IntersectionLayer], predicate: VectorFilter,
+    ) -> FeatureMatches:
+        """Read both requests' real features before the clip takes the only slot.
+
+        Args:
+            target: Authorized, unfiltered original passed by the production route.
+            boundaries: Selected drawing views keyed by their layer IDs.
+            predicate: Combined attribute and spatial conditions.
+
+        Returns:
+            Matching native record IDs and the whole-layer count.
+        """
+        nonlocal comparison_count
+        matches = await asyncio.to_thread(match_features, target, boundaries, predicate)
+        comparison_count += 1
+        if comparison_count >= 2:
+            comparisons_done.set()
+        await return_matches.wait()
+        return matches
+
+    @contextmanager
+    def held_index(file: BinaryIO) -> Iterator[BinaryIO]:
+        """Delay the file read and signal after the real handle is closed.
+
+        Args:
+            file: Open binary GeoTools index.
+
+        Yields:
+            The original file for the production parser.
+        """
+        try:
+            with file:
+                opened.set()
+                assert release.wait(15)
+                yield file
+        finally:
+            assert file.closed
+            closed.set()
+
+    def observe_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+        """Observe the map index while leaving every other filesystem access alone.
+
+        Args:
+            path: File passed to Path.open.
+            *args: Original positional arguments.
+            **kwargs: Original keyword arguments.
+
+        Returns:
+            The original file or the observed index context.
+        """
+        file = path_open(path, *args, **kwargs)
+        return held_index(file) if path == index_path else file
+
+    monkeypatch.setattr(VectorSamplingService, "compare_layers", compare)
+    monkeypatch.setattr(Path, "open", observe_open)
+    monkeypatch.setattr(
+        "eolab_app.processing.raster_operations.clip_process_target",
+        partial(_hold_native_clip, clip_started, resume),
+    )
+    endpoint = "/api/vector-filters/map"
+    headers = {**UPLOAD_HEADERS, "X-EOLab-Processing": "1"}
+    selection = {
+        **source, "assetKey": "shp", "layerName": "roads",
+        "filter": {"match": "any", "rules": [
+            {"operator": "intersects", "layerId": str(UUID(int=1)),
+             "source": {"kind": "drawing", "polygonArea": None}},
+            {"field": "name", "operator": "eq", "value": "site"},
+        ]},
+    }
+
+    async def exercise() -> None:
+        """Observe shared admission and cancellation through real request and file boundaries."""
+        async with (
+            asyncio.timeout(60), app.router.lifespan_context(app),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="https://testserver") as http,
+            asyncio.TaskGroup() as tasks,
+        ):
+            layer = await http.post(_ROOT + "/layers", json=source)
+            layer.raise_for_status()
+            body = {"layerName": layer.json()["layerName"], "selection": selection}
+            request = http.build_request("POST", endpoint, json=body, headers=headers)
+            abandon, disconnect = asyncio.Event(), asyncio.Event()
+            running = None
+            try:
+                pending = tasks.create_task(http.post(endpoint, json=body, headers=headers))
+                queued = tasks.create_task(send_until_disconnect(app, request, abandon))
+                while not comparisons_done.is_set():
+                    assert not pending.done(), pending.result().text
+                    await asyncio.sleep(0.01)
+                clip = submitted(clip_api, clip_inputs(clip_api))
+                running = tasks.create_task(worker.run_once())
+                while not clip_started.exists():
+                    await asyncio.sleep(0.02)
+                return_matches.set()
+                with psycopg.connect(store.conninfo, autocommit=True) as db:
+                    while len(rows := db.execute(_TICKETS).fetchall()) < 2:
+                        assert not opened.is_set(), "Map index opened while the clip held the only slot"
+                        await asyncio.sleep(0.01)
+                    assert all(r[:2] == ("queued", 0) and r[2].startswith("browser:")
+                               and r[3] == "vector.map-feature-ids.v1" for r in rows)
+                    abandon.set()
+                    assert await queued == 499 and not opened.is_set()
+                    assert len(db.execute(_TICKETS).fetchall()) == 1
+                    release.set()
+                    resume.touch()
+                    result = await pending
+                    result.raise_for_status()
+                    assert result.json()["count"] == {"matched": 1, "total": 1, "complete": True}
+                    assert opened.is_set() and closed.is_set()
+                    assert not db.execute(_TICKETS).fetchall()
+                    assert clip_api.get(f"/api/processing/jobs/{clip['jobId']}").json()["result"]["validPixels"] == 6400
+
+                    opened.clear()
+                    release.clear()
+                    closed.clear()
+                    active = tasks.create_task(send_until_disconnect(app, request, disconnect))
+                    assert await asyncio.to_thread(opened.wait, 4)
+                    disconnect.set()
+                    done, _ = await asyncio.wait({active}, timeout=0.15)
+                    assert not done and not closed.is_set()
+                    assert db.execute(_TICKETS).fetchone()[:2] == ("running", 0)
+                    release.set()
+                    assert await active == 499 and closed.is_set()
+                    assert not db.execute(_TICKETS).fetchall()
+            finally:
+                return_matches.set()
+                release.set()
+                resume.touch()
+                abandon.set()
+                disconnect.set()
+                if running is not None:
+                    await running
+
+    asyncio.run(exercise())
 
 
 def test_selected_attributes_wait_for_a_clip_and_withdraw_on_disconnect(
