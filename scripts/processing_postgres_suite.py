@@ -38,6 +38,7 @@ SUITES = (
     "test_scheduling_priority_postgres.py",
     "test_raster_statistics_postgres.py",
     "test_raster_pixel_postgres.py",
+    "test_raster_upload_scheduling_postgres.py",
     "test_vector_field_scheduling_postgres.py",
     "test_processing_connection_pool.py",
     "test_calculation_cache_postgres.py",

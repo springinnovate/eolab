@@ -4,10 +4,15 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
+from starlette.requests import ClientDisconnect
 
 from eolab_app.raster_uploads import RasterUpload, RasterUploadStore
+from eolab_app.routes.http_disconnect import (
+    HttpClientDisconnectedError,
+    run_until_http_disconnect,
+)
 from eolab_app.routes.uploads import PrivateUploadRoute, upload_browser
-from eolab_app.upload_storage import UploadRecord
+from eolab_app.upload_storage import UploadError, UploadRecord
 
 
 def create_raster_uploads_router(store: RasterUploadStore) -> APIRouter:
@@ -55,9 +60,22 @@ def create_raster_uploads_router(store: RasterUploadStore) -> APIRouter:
             Original mask metadata, opaque ID and seven-day expiry.
 
         Raises:
-            UploadError: If the file, quota or storage rejects admission.
+            UploadError: If the upload disconnects or admission, inspection or storage fails.
         """
-        return await store.create(browser, name, request.stream())
+        try:
+            async with store.storage.stage(
+                browser, "raster", request.stream()
+            ) as pending:
+                # The body must be consumed before the disconnect watcher reads ASGI.
+                return await run_until_http_disconnect(
+                    request, store.inspect_and_publish(pending, name)
+                )
+        except (ClientDisconnect, HttpClientDisconnectedError) as error:
+            raise UploadError(499, "Raster upload cancelled.") from error
+        except OSError as error:
+            raise UploadError(
+                503, "Upload storage is unavailable. Try again shortly."
+            ) from error
 
     @router.get("/{identifier}", response_model=UploadRecord)
     def describe_upload(identifier: UUID, browser: Browser) -> UploadRecord:
