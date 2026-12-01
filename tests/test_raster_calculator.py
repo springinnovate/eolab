@@ -10,6 +10,7 @@ from unittest.mock import patch
 from affine import Affine
 import fiona
 import numpy as np
+from osgeo import gdal
 from pyproj import CRS as ProjCRS, Transformer
 import pytest
 import rasterio
@@ -43,7 +44,7 @@ from eolab_app.processing.raster_expression import (
     compile_pixel_expression,
     evaluate_pixel_expression,
 )
-from eolab_app.processing.raster_preparation import read_warped_tile
+from eolab_app.raster import source_contract
 from eolab_app.raster.models import Wgs84Bounds
 from eolab_app.raster.paired_statistics import read_raster_paired_statistics
 from eolab_app.raster.pixel import read_raster_pixel
@@ -137,11 +138,19 @@ def test_calculator_rejects_names_and_operators_outside_its_grammar(
         compile_pixel_expression(expression, frozenset({"a"}))
 
 
+@pytest.mark.parametrize("reference_method", ["nearest", "bilinear"])
 def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    reference_method: str,
 ) -> None:
-    """Read different native grids and publish the actual masked output on a's lattice."""
+    """Read different native grids and publish the masked output on a's lattice.
+
+    Args:
+        tmp_path: Directory for the source rasters, polygon and finished GeoTIFF.
+        monkeypatch: Records which TIFFs the calculation materializes.
+        reference_method: Sampling requested for the already aligned input.
+    """
     extent = (0.0025, 0.0025, 0.0425, 0.0425)
     reference_transform = from_origin(0.0025, 0.0425, 0.01, 0.01)
     a = write_source(
@@ -184,7 +193,11 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
     request = RasterCalculatorRequest(
         calculation=RasterFormulaInput(
             layers=tuple(
-                RasterFormulaLayer(alias=alias, source=SOURCE, resampling="nearest")
+                RasterFormulaLayer(
+                    alias=alias,
+                    source=SOURCE,
+                    resampling=reference_method if alias == "a" else "nearest",
+                )
                 for alias in ("a", "b", "c")
             ),
             expression="max(0, b - a)",
@@ -207,7 +220,9 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
         return open_raster(path, mode, **kwargs)
 
     monkeypatch.setattr(rasterio, "open", record_raster_writes)
-    result = calculate_raster(sources, plan, tmp_path, RasterAggregateLimits())
+    with patch.object(gdal, "Warp", wraps=gdal.Warp) as warp:
+        result = calculate_raster(sources, plan, tmp_path, RasterAggregateLimits())
+    assert warp.call_count == (1 if reference_method == "nearest" else 2)
     assert result.valid_pixels == 11
     with rasterio.open(tmp_path / "result.tif") as output:
         assert output.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
@@ -215,7 +230,7 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
         assert output.transform == reference_transform
         assert output.dtypes == ("float64",)
         assert np.isnan(output.nodata)
-        np.testing.assert_array_equal(
+        np.testing.assert_allclose(
             output.read(1),
             [
                 [6, 5, 4, np.nan],
@@ -223,6 +238,8 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
                 [0, 0, 0, np.nan],
                 [0, 0, 0, np.nan],
             ],
+            rtol=0,
+            atol=0 if reference_method == "nearest" else 1e-12,
         )
     provenance = json.loads((tmp_path / "provenance.json").read_text(encoding="utf-8"))
     assert provenance["sourceBands"]["a"] == {
@@ -342,7 +359,7 @@ def test_area_functions_share_block_reads(
     expected_cells: list[float],
     passes_per_raster: list[int],
 ) -> None:
-    """Check output values and count actual warped block reads for each input.
+    """Check output values and count native block reads on matching input grids.
 
     Args:
         tmp_path: Working directory for real GeoTIFF inputs and the published output.
@@ -376,14 +393,15 @@ def test_area_functions_share_block_reads(
     plan = plan_calculator_grid(
         sources, QueuedRasterCalculator(request=request, polygonArea=None)
     )
-    with patch(
-        "eolab_app.processing.raster_calculator.read_warped_tile",
-        wraps=read_warped_tile,
+    with patch.object(
+        source_contract,
+        "read_native_raster_window",
+        wraps=source_contract.read_native_raster_window,
     ) as read:
         result = calculate_raster(sources, plan, tmp_path, RasterAggregateLimits())
     reads: dict[Window, Counter[str]] = defaultdict(Counter)
     for call in read.call_args_list:
-        raster, window, _ = call.args
+        raster, window = call.args
         reads[window][raster.name] += 1
     assert {window: sorted(counts.values()) for window, counts in reads.items()} == {
         Window(0, 0, 512, 1): passes_per_raster,
@@ -394,6 +412,71 @@ def test_area_functions_share_block_reads(
     with rasterio.open(tmp_path / "result.tif") as output:
         np.testing.assert_allclose(output.read(1), expected)
     assert result.valid_pixels == np.isfinite(expected_cells).sum()
+
+
+@pytest.mark.parametrize(
+    ("dtype", "nodata"),
+    [("float32", -9999), ("float64", -9999), ("int32", 1_000_000_000)],
+)
+def test_aligned_crop_preserves_validity_across_source_edge(
+    tmp_path: Path, dtype: str, nodata: int
+) -> None:
+    """Check native interior and warped edge tiles against the published cell values.
+
+    Args:
+        tmp_path: Directory for the input and finished GeoTIFFs.
+        dtype: Source band type.
+        nodata: Declared sentinel with neighbors GDAL also treats as missing.
+    """
+    values = np.arange(3 * 516, dtype=dtype).reshape(3, 516)
+    row = values[1]
+    row[2:6] = [0, nodata, nodata, nodata]
+    if np.issubdtype(values.dtype, np.floating):
+        infinity = values.dtype.type(np.inf)
+        row[4:6] = [np.nextafter(row[4], infinity), np.nextafter(row[5], -infinity)]
+        row[7:10] = [np.inf, -np.inf, np.nan]
+    else:
+        row[4:6] = [nodata + 1, nodata - 1]
+    source = write_source(
+        tmp_path / "source.tif", values, nodata, from_origin(0, 3, 1 / 64, 1)
+    )
+    mask = np.full(values.shape, 255, dtype="uint8")
+    mask[1, [6, 514]] = 0
+    with rasterio.open(source, "r+") as dataset:
+        dataset.write_mask(mask)
+    sources = RasterCalculatorSources({"a": source}, None)
+    request = RasterCalculatorRequest(
+        calculation=RasterFormulaInput(
+            layers=(
+                RasterFormulaLayer(alias="a", source=SOURCE, resampling="nearest"),
+            ),
+            expression="a",
+            grid=MatchRasterGrid(kind="match", alias="a"),
+        ),
+        selectedBounds=Wgs84Bounds(west=2 / 64, south=1, east=519 / 64, north=2),
+    )
+    plan = plan_calculator_grid(
+        sources, QueuedRasterCalculator(request=request, polygonArea=None)
+    )
+    with (
+        patch.object(gdal, "Warp", wraps=gdal.Warp) as warp,
+        patch.object(
+            source_contract,
+            "read_native_raster_window",
+            wraps=source_contract.read_native_raster_window,
+        ) as native,
+    ):
+        result = calculate_raster(sources, plan, tmp_path, RasterAggregateLimits())
+    assert [call.args[1] for call in native.call_args_list] == [Window(2, 1, 512, 1)]
+    assert warp.call_count == 1
+    expected = np.full(517, np.nan)
+    expected[:514] = row[2:]
+    expected[1:5] = np.nan  # Declared NoData, both neighbors and the embedded mask.
+    expected[512] = np.nan
+    expected[~np.isfinite(expected)] = np.nan
+    with rasterio.open(tmp_path / "result.tif") as output:
+        np.testing.assert_array_equal(output.read(1)[0], expected)
+    assert result.valid_pixels == np.isfinite(expected).sum()
 
 
 def test_area_standardization_preserves_small_spread_across_uneven_blocks(
@@ -2214,20 +2297,38 @@ def test_published_raster_keeps_reference_longitudes(
 
 
 @pytest.mark.parametrize(
-    ("method", "expected"),
+    ("method", "pixel_size", "source_left", "expected"),
     [
-        ("nearest", [[6, 12], [7, 16]]),
-        ("mean", [[3, 9], [4, 7]]),
-        ("min", [[2, 8], [3, 4]]),
-        ("max", [[6, 12], [7, 16]]),
-        ("mode", [[2, 8], [3, 4]]),
+        ("nearest", 0.02, 0, [[6, 12], [7, 16]]),
+        ("mean", 0.02, 0, [[3, 9], [4, 7]]),
+        ("min", 0.02, 0, [[2, 8], [3, 4]]),
+        ("max", 0.02, 0, [[6, 12], [7, 16]]),
+        ("mode", 0.02, 0, [[2, 8], [3, 4]]),
+        (
+            "nearest",
+            0.01,
+            -0.0025,
+            [[2, 2, 8, 8], [2, 6, 8, 12], [3, 3, 4, 4], [3, 7, 4, 16]],
+        ),
     ],
 )
 def test_calculator_custom_grid_uses_the_layer_method(
-    tmp_path: Path, method: str, expected: list[list[int]]
+    tmp_path: Path,
+    method: str,
+    pixel_size: float,
+    source_left: float,
+    expected: list[list[int]],
 ) -> None:
-    """Apply the selected native warp before evaluating a formula on a custom grid."""
-    transform = from_origin(0, 0.04, 0.01, 0.01)
+    """Warp fractional offsets and changed cell sizes with the requested resampling.
+
+    Args:
+        tmp_path: Directory for source and result GeoTIFFs.
+        method: Calculator resampling selection.
+        pixel_size: Square output-cell size in degrees.
+        source_left: Longitude of the input's western edge.
+        expected: Stored values at the output cell centers.
+    """
+    transform = from_origin(source_left, 0.04, 0.01, 0.01)
     source = write_source(
         tmp_path / "source.tif",
         np.array(
@@ -2239,7 +2340,11 @@ def test_calculator_custom_grid_uses_the_layer_method(
         {
             "layers": [{"alias": "a", "source": SOURCE, "resampling": method}],
             "expression": "a",
-            "grid": {"kind": "custom", "crs": "EPSG:4326", "pixelSize": [0.02, 0.02]},
+            "grid": {
+                "kind": "custom",
+                "crs": "EPSG:4326",
+                "pixelSize": [pixel_size, pixel_size],
+            },
         }
     )
     request = RasterCalculatorRequest(
@@ -2250,9 +2355,11 @@ def test_calculator_custom_grid_uses_the_layer_method(
     plan = plan_calculator_grid(
         sources, QueuedRasterCalculator(request=request, polygonArea=None)
     )
-    calculate_raster(sources, plan, tmp_path, RasterAggregateLimits())
+    with patch.object(gdal, "Warp", wraps=gdal.Warp) as warp:
+        calculate_raster(sources, plan, tmp_path, RasterAggregateLimits())
+    assert warp.call_count == 1
     with rasterio.open(tmp_path / "result.tif") as output:
-        assert output.transform == from_origin(0, 0.04, 0.02, 0.02)
+        assert output.transform == from_origin(0, 0.04, pixel_size, pixel_size)
         np.testing.assert_allclose(output.read(1), expected)
 
 

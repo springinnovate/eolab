@@ -1,7 +1,7 @@
 """Prepare temporary rasters on one common grid for a Processing calculation."""
 
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from math import ceil, floor, isclose, isfinite, radians, tau
 from pathlib import Path
@@ -195,8 +195,10 @@ def project_preparation_box(
     return {"type": "Polygon", "coordinates": [tuple(zip(x, y, strict=True))]}
 
 
-def _write_masked_source_vrt(source: rasterio.io.DatasetReader, path: Path) -> None:
-    """Exclude masks, NoData and nonfinite source values before interpolation.
+def open_masked_source_vrt(
+    source: rasterio.io.DatasetReader, path: Path
+) -> rasterio.io.DatasetReader:
+    """Open native-grid values and their original mask for Processing tile reads.
 
     GDAL can otherwise ignore an embedded mask when the same band declares
     NoData. An alpha band preserves that mask. Chained VRT sources normalize
@@ -208,6 +210,10 @@ def _write_masked_source_vrt(source: rasterio.io.DatasetReader, path: Path) -> N
     Args:
         source: Authorized single-band source with admitted validity semantics.
         path: Private VRT filename inside the preparation directory.
+
+    Returns:
+        A native-grid reader with Float64 values in band one and validity alpha
+        in band two. Close it before removing the temporary directory.
 
     Raises:
         RasterioError: If the source metadata cannot be copied.
@@ -253,6 +259,7 @@ def _write_masked_source_vrt(source: rasterio.io.DatasetReader, path: Path) -> N
     )
     ElementTree.SubElement(reference, "SourceBand").text = "mask,1"
     tree.write(path)
+    return rasterio.open(path)
 
 
 def _write_periodic_longitude_vrt(
@@ -469,26 +476,50 @@ def open_warped_raster(
         RasterioError: If the source or warp cannot be opened.
         OSError: If a virtual source cannot be written.
     """
-    with rasterio.Env(OSR_WKT_FORMAT="WKT2_2019"), GeoTiffReader(path) as source:
-        _write_masked_source_vrt(source, vrt_path)
-        axes = source.transform
-        periodic_longitude = False
-        if source.crs.is_geographic and axes.d == 0:
-            period = tau / source.crs.units_factor[1]
-            span = abs(axes.a) * source.width
-            if isclose(span, period, rel_tol=0, abs_tol=abs(axes.a) * 1e-6):
-                periodic_longitude = True
-                vrt_path = _write_periodic_longitude_vrt(source, vrt_path, period)
-        with rasterio.open(vrt_path) as masked_source:
-            warped_path = _write_warped_vrt(
-                masked_source,
-                vrt_path,
-                grid,
-                resampling,
-                periodic_longitude=periodic_longitude,
-            )
-        with rasterio.open(warped_path) as warped:
-            yield source, warped
+    with (
+        rasterio.Env(OSR_WKT_FORMAT="WKT2_2019"),
+        GeoTiffReader(path) as source,
+        open_masked_source_vrt(source, vrt_path) as masked,
+        open_warped_view(masked, resampling, grid) as warped,
+    ):
+        yield source, warped
+
+
+def open_warped_view(
+    source: rasterio.io.DatasetReader, resampling: Resampling, grid: RasterGrid
+) -> rasterio.io.DatasetReader:
+    """Open a GDAL view that samples the given raster on the destination grid.
+
+    Args:
+        source: Native-grid result of open_masked_source_vrt, including its alpha band.
+        resampling: GDAL sampling method.
+        grid: Destination dimensions, affine transform and CRS.
+    Returns:
+        Aligned Float64 reader. Close it before removing its temporary files.
+    Raises:
+        RasterioError: If the source or its warped view cannot be read.
+        OSError: If the temporary VRTs cannot be written.
+    """
+    vrt_path = Path(source.name)
+    axes = source.transform
+    periodic_longitude = False
+    if source.crs.is_geographic and axes.d == 0:
+        period = tau / source.crs.units_factor[1]
+        span = abs(axes.a) * source.width
+        if isclose(span, period, rel_tol=0, abs_tol=abs(axes.a) * 1e-6):
+            periodic_longitude = True
+            vrt_path = _write_periodic_longitude_vrt(source, vrt_path, period)
+    with (
+        rasterio.open(vrt_path) if periodic_longitude else nullcontext(source)
+    ) as masked_source:
+        warped_path = _write_warped_vrt(
+            masked_source,
+            vrt_path,
+            grid,
+            resampling,
+            periodic_longitude=periodic_longitude,
+        )
+    return rasterio.open(warped_path)
 
 
 def read_warped_tile(

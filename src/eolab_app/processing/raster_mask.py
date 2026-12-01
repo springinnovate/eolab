@@ -2,11 +2,12 @@
 
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, Protocol
 
+from affine import Affine
 import rasterio
+from rasterio.crs import CRS
 from rasterio.features import rasterize
-from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window, transform as window_transform
 
 from eolab_app.bounded_vector import PolygonRasterizer
@@ -15,9 +16,23 @@ from eolab_app.processing.aggregate_models import RasterAggregateLimits
 MASK_TILE_SIDE = 512
 
 
+class RasterMaskGrid(Protocol):
+    """Supply the pixel positions and coordinate system for rasterizing polygons."""
+
+    @property
+    def transform(self) -> Affine:
+        """Map pixel corners to coordinates in the mask CRS."""
+        ...
+
+    @property
+    def crs(self) -> CRS:
+        """Return the coordinate system shared by the grid and its polygons."""
+        ...
+
+
 @contextmanager
 def temporary_polygon_mask(
-    dataset: rasterio.io.DatasetReader | WarpedVRT,
+    dataset: RasterMaskGrid,
     raster_window: Window,
     polygons: tuple[dict[str, object], ...] | PolygonRasterizer,
     directory: Path,
@@ -32,7 +47,7 @@ def temporary_polygon_mask(
     its native process stops; no disk-space estimate precedes the write.
 
     Args:
-        dataset: Source raster supplying the CRS and pixel alignment.
+        dataset: Source raster or planned output grid supplying the mask CRS and alignment.
         raster_window: Source-pixel rectangle covered by the mask.
         polygons: Projected geometry dictionaries or a PolygonRasterizer retaining
             the calculation's filtered polygons. Empty means no mask is needed.
