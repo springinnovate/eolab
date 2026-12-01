@@ -1,15 +1,14 @@
 """Check immutable vector metadata concurrency through authorized source leases."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
-from dataclasses import replace
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from raster_source_support import LocalReadSlots
 
-from eolab_app.source_files import LeasedSourceFile, SourceFileError
+from eolab_app.source_files import ResolvedSourceFile, SourceFileError
 from eolab_app.vector import artifact_sources
 from eolab_app.vector.artifact_sources import (
     ArtifactVectorLayer,
@@ -24,20 +23,21 @@ METADATA = ("features", {"label": "str"}, 1, (0, 0, 1, 1), "polygon", {})
 
 @pytest.fixture
 def metadata_boundary(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> tuple[ArtifactVectorSourceResolver, FileAuthority, asyncio.Queue[str]]:
     """Compose real renewable leases with two fixture identities for one file.
 
     Args:
         tmp_path: Private original-file directory; native inspection is controlled.
         monkeypatch: Adapt the existing authority to two published vector identities.
+        request: Optional number of workers available to independent native reads.
 
     Returns:
         Resolver, source authority and a queue recording fully authorized reads.
     """
     path = tmp_path / "result.gpkg"
     path.write_bytes(b"immutable metadata fixture")
-    authority = FileAuthority(path)
+    authority = FileAuthority(path, "application/geopackage+sqlite3")
     check = authority.check
 
     async def check_artifact(owner: str, run: str, file: str) -> None:
@@ -57,32 +57,28 @@ def metadata_boundary(
 
     monkeypatch.setattr(authority, "check", check_artifact)
     files = authority.files()
-    open_file = files.open
     authorized: asyncio.Queue[str] = asyncio.Queue()
 
-    @asynccontextmanager
-    async def open_vector(
+    async def resolve_before_queue(
         owner: str, run: str, file: str
-    ) -> AsyncIterator[LeasedSourceFile]:
-        """Record admission immediately before the resolver can inspect its cache.
+    ) -> ResolvedSourceFile:
+        """Record a cold request's ownership check before it can wait for a worker.
 
         Args:
-            owner: Requesting browser identity.
-            run: Requested run ID.
-            file: Requested artifact ID.
+            owner: Browser identity.
+            run: Run owning the requested file.
+            file: Requested artifact identity.
 
-        Yields:
-            The retained file with its published vector MIME type.
-
-        Raises:
-            SourceFileError: If source authorization or successful delivery fails.
+        Returns:
+            Authorized original metadata without a read lease.
         """
-        async with open_file(owner, run, file) as source:
-            authorized.put_nowait(file)
-            yield replace(source, media_type="application/geopackage+sqlite3")
+        source = await authority.resolve(owner, run, file)
+        authorized.put_nowait(file)
+        return source
 
-    monkeypatch.setattr(files, "open", open_vector)
-    return ArtifactVectorSourceResolver(files), authority, authorized
+    monkeypatch.setattr(files, "resolve", resolve_before_queue)
+    slots = LocalReadSlots(getattr(request, "param", 1))
+    return ArtifactVectorSourceResolver(files, slots), authority, authorized
 
 
 async def read_metadata(
@@ -104,6 +100,101 @@ async def read_metadata(
     """
     async with sources.open_layer(owner, PRIVATE["jobId"], file) as metadata:
         return metadata
+
+
+def test_map_fields_bind_new_selections_while_the_worker_is_occupied(
+    tmp_path: Path,
+) -> None:
+    """Apply new filters and calculated fields to a warm original schema without taking a slot.
+
+    Args:
+        tmp_path: Private single-layer GeoPackage with measured numeric fields.
+    """
+    from eolab_app.catalog_selection import (
+        ArtifactVectorSelection,
+        SelectionUnavailableError,
+    )
+    from eolab_app.vector.feature_attributes import read_feature_attributes
+    from tests.test_vector_uploads import write_layer
+
+    path = tmp_path / "wetlands.gpkg"
+    write_layer(path, layer="features")
+    authority = FileAuthority(path, "application/geopackage+sqlite3")
+    slots = LocalReadSlots(1)
+    sources = ArtifactVectorSourceResolver(authority.files(), slots)
+    selection = ArtifactVectorSelection(
+        **PRIVATE,
+        layerName="features",
+        filter={"rules": [{"field": "doubled", "operator": "gt", "value": 13}]},
+        calculatedFields=[{"name": "doubled", "expression": "'count' * 2"}],
+    )
+
+    async def exercise() -> None:
+        """Deliver the cached schema with fresh predicates and retain each original read."""
+        described = await read_metadata(sources)
+        assert described.layer.fields["count"] == "int"
+        async with slots.acquire("occupied", None), asyncio.timeout(2):
+            async with sources.open_selection("owner", selection) as resolved:
+                assert resolved.read_lease in authority.leases
+                assert resolved.calculated_fields[0].definition.name == "doubled"
+            invalid = ArtifactVectorSelection(
+                **PRIVATE,
+                layerName="features",
+                filter={"rules": [{"field": "missing", "operator": "gt", "value": 1}]},
+            )
+            with pytest.raises(SelectionUnavailableError, match="missing"):
+                async with sources.open_selection("owner", invalid):
+                    pytest.fail("The previous request's filter was reused")
+        async with sources.open_selection("owner", selection) as resolved:
+            result = await read_feature_attributes(resolved, (1,), slots)
+            assert result.features[0].properties["doubled"] == 14
+        assert not authority.leases
+
+    asyncio.run(exercise())
+
+
+def test_analysis_reads_requested_layer_from_an_undisplayable_result(
+    tmp_path: Path,
+) -> None:
+    """Read each native schema independently when map metadata rejects the two-layer file.
+
+    Args:
+        tmp_path: Private GeoPackage containing unequal schemas and real scalar values.
+    """
+    from shapely.geometry import box, mapping
+    from catalog_selection_support import write_selection
+    from eolab_app.catalog_selection import ArtifactVectorSelection
+    from eolab_app.vector.feature_attributes import read_feature_attributes
+    from tests.test_vector_uploads import write_layer
+
+    path = tmp_path / "multilayer.gpkg"
+    write_selection(path, [mapping(box(0, 0, 1, 1))], values=[29])
+    write_layer(path, layer="wetlands")
+    authority = FileAuthority(path, "application/geopackage+sqlite3")
+    slots = LocalReadSlots(1)
+    sources = ArtifactVectorSourceResolver(authority.files(), slots)
+
+    async def exercise() -> None:
+        """Read both selections and require the original map eligibility decision to persist."""
+        for layer, field, value in (
+            ("wetlands", "label", "Café wetlands"),
+            ("polygons", "selected", 29),
+        ):
+            selection = ArtifactVectorSelection(
+                **PRIVATE,
+                layerName=layer,
+                filter={"rules": [{"field": field, "operator": "eq", "value": value}]},
+            )
+            async with sources.open_selection("owner", selection) as resolved:
+                result = await read_feature_attributes(resolved, (1,), slots)
+                assert result.features[0].properties[field] == value
+        with pytest.raises(SourceFileError, match="could not be opened for display"):
+            await read_metadata(sources)
+        assert not authority.leases
+        sources.forget_metadata(PRIVATE["jobId"], FIRST)
+        assert sources.list_cached_references() == ()
+
+    asyncio.run(exercise())
 
 
 def test_cached_metadata_does_not_wait_for_unrelated_cold_scan(
@@ -158,7 +249,6 @@ def test_cached_metadata_does_not_wait_for_unrelated_cold_scan(
             await asyncio.wait_for(entered.wait(), 5)
             assert await authorized.get() == SECOND
             warm = asyncio.create_task(read_metadata(sources))
-            assert await asyncio.wait_for(authorized.get(), 5) == FIRST
             assert await asyncio.wait_for(asyncio.shield(warm), 1) is cached
             assert not cold.done() and not release.is_set()
             assert len(authority.leases) == 1 and calls == 2
@@ -171,26 +261,32 @@ def test_cached_metadata_does_not_wait_for_unrelated_cold_scan(
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("second_file", [FIRST, SECOND])
-def test_cold_metadata_scans_remain_serialized_and_coalesced(
+@pytest.mark.parametrize(
+    ("metadata_boundary", "second_file", "active"),
+    [(1, FIRST, 1), (1, SECOND, 1), (2, FIRST, 1), (2, SECOND, 2)],
+    indirect=["metadata_boundary"],
+)
+def test_cold_metadata_shares_same_file_and_uses_available_workers(
     metadata_boundary: tuple[
         ArtifactVectorSourceResolver, FileAuthority, asyncio.Queue[str]
     ],
     monkeypatch: pytest.MonkeyPatch,
     second_file: str,
+    active: int,
 ) -> None:
-    """Keep a second miss queued and reuse metadata when both requests name one file.
+    """Coalesce one file while allowing separate files to use spare workers.
 
     Args:
         metadata_boundary: Real resolver and observable authorized source scopes.
         monkeypatch: Pause native scans at their existing execution boundary.
-        second_file: Same identity for coalescing or another identity for serialization.
+        second_file: Same or distinct identity requested by the second browser read.
+        active: Expected number of concurrent native inspections before releasing either.
     """
     sources, authority, authorized = metadata_boundary
 
     async def exercise() -> None:
-        """Observe both admissions while only the first native scan is allowed to run."""
-        release = asyncio.Event()
+        """Observe both admissions while the original native readers still hold their files."""
+        entered, second_entered, release = (asyncio.Event() for _ in range(3))
         calls = 0
 
         async def scan(
@@ -198,7 +294,7 @@ def test_cold_metadata_scans_remain_serialized_and_coalesced(
             arguments: tuple[Any, ...],
             timeout_seconds: float | None,
         ) -> tuple[Any, ...]:
-            """Count native scans and block the first until the test releases it.
+            """Count native scans and retain each until the test releases it.
 
             Args:
                 target: Existing native metadata reader.
@@ -211,7 +307,10 @@ def test_cold_metadata_scans_remain_serialized_and_coalesced(
             nonlocal calls
             calls += 1
             if calls == 1:
-                await release.wait()
+                entered.set()
+            else:
+                second_entered.set()
+            await release.wait()
             return METADATA
 
         monkeypatch.setattr(artifact_sources, "run_bounded_process", scan)
@@ -219,10 +318,13 @@ def test_cold_metadata_scans_remain_serialized_and_coalesced(
         second: asyncio.Task[ArtifactVectorLayer] | None = None
         try:
             assert await asyncio.wait_for(authorized.get(), 5) == FIRST
+            await asyncio.wait_for(entered.wait(), 5)
             second = asyncio.create_task(read_metadata(sources, second_file))
             assert await asyncio.wait_for(authorized.get(), 5) == second_file
-            assert calls == 1 and not first.done() and not second.done()
-            assert len(authority.leases) == 2
+            if active == 2:
+                await asyncio.wait_for(second_entered.wait(), 5)
+            assert calls == active and not first.done() and not second.done()
+            assert len(authority.leases) == active
             release.set()
             first_result, second_result = await asyncio.wait_for(
                 asyncio.gather(first, second), 5
@@ -283,7 +385,7 @@ def test_cached_metadata_preserves_authorization_delivery_and_expiry_cleanup(
                 await read_metadata(sources, file, owner)
             assert denied.value.status == 404
         with monkeypatch.context() as patch:
-            patch.setattr(sources.files, "open", authority.files().open)
+            patch.setattr(authority, "media_type", "image/tiff")
             with pytest.raises(SourceFileError, match="not a supported vector") as mime:
                 await read_metadata(sources)
             assert mime.value.status == 422
@@ -320,7 +422,7 @@ def test_cancelled_metadata_reads_release_leases_after_native_exit(
 
     async def exercise() -> None:
         """Keep a source retained until its controlled native cancellation has finished."""
-        release, stopping, stopped = (asyncio.Event() for _ in range(3))
+        entered, release, stopping, stopped = (asyncio.Event() for _ in range(4))
         calls = 0
 
         async def scan(
@@ -344,6 +446,7 @@ def test_cancelled_metadata_reads_release_leases_after_native_exit(
             nonlocal calls
             calls += 1
             if calls == 1:
+                entered.set()
                 try:
                     await release.wait()
                 except asyncio.CancelledError:
@@ -357,13 +460,14 @@ def test_cancelled_metadata_reads_release_leases_after_native_exit(
         second: asyncio.Task[ArtifactVectorLayer] | None = None
         try:
             assert await asyncio.wait_for(authorized.get(), 5) == FIRST
+            await asyncio.wait_for(entered.wait(), 5)
             second = asyncio.create_task(read_metadata(sources, SECOND))
             assert await asyncio.wait_for(authorized.get(), 5) == SECOND
             cancelled = second if cancelled_read == "waiting" else first
             cancelled.cancel()
             if cancelled_read == "running":
                 await asyncio.wait_for(stopping.wait(), 5)
-                assert len(authority.leases) == 2 and calls == 1
+                assert len(authority.leases) == 1 and calls == 1
                 assert not first.done() and not second.done()
                 stopped.set()
             with pytest.raises(asyncio.CancelledError):

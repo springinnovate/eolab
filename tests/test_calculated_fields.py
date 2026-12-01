@@ -270,8 +270,11 @@ def test_invalid_calculations_return_useful_selection_route_errors(
     )
     uploads = VectorUploadStore(tmp_path / "uploads", None)
     authority = FileAuthority(path, "application/geopackage+sqlite3")
+    from eolab_app.vector.artifact_sources import ArtifactVectorSourceResolver
+
+    result_sources = ArtifactVectorSourceResolver(authority.files(), LocalReadSlots(1))
     sampler = VectorSamplingService(
-        catalog, catalog, uploads=uploads, artifact_files=authority.files
+        catalog, catalog, uploads=uploads, artifact_sources=lambda: result_sources
     )
 
     def read_result_owner(request: Request, response: Response) -> str:

@@ -35,6 +35,7 @@ from eolab_app.raster.source_models import (
     RunArtifactReference,
 )
 from raster_source_support import LocalReadSlots
+from eolab_jobs.scheduling import RequestQueueTimeout
 from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.routes.raster_analysis import create_raster_analysis_router
 from eolab_app.source_files import (
@@ -48,6 +49,7 @@ from catalog_selection_support import FixtureCatalog, write_selection
 from eolab_app.calculated_fields import CalculatedField
 from eolab_app.catalog_selection import ArtifactVectorSelection
 from eolab_app.vector.models import ResolvedVectorSource
+from eolab_app.vector.artifact_sources import ArtifactVectorSourceResolver
 from eolab_app.vector.sampling import VectorSamplingService
 from shapely.geometry import box, mapping
 
@@ -726,8 +728,14 @@ def _vector_result_sampler(
     catalog = FixtureCatalog(
         ResolvedVectorSource("mounted", "geopackage", resolved.path, "data", "polygons")
     )
+    sources = ArtifactVectorSourceResolver(
+        authority.files(), attribute_slots or LocalReadSlots(1)
+    )
     sampler = VectorSamplingService(
-        catalog, catalog, artifact_files=authority.files, attribute_slots=attribute_slots
+        catalog,
+        catalog,
+        artifact_sources=lambda: sources,
+        attribute_slots=attribute_slots,
     )
     selection = ArtifactVectorSelection(
         **PRIVATE,
@@ -749,8 +757,7 @@ def test_vector_metadata_cancellation_retains_file_until_native_read_finishes(
         monkeypatch: Delay the native metadata reader at its actual thread boundary.
         lease_lost: Lose lease renewal instead of cancelling the caller twice.
     """
-    from eolab_app.bounded_vector import resolve_vector_file_selection
-    from eolab_app.catalog_selection import ResolvedCatalogSelection
+    from eolab_app.bounded_vector import read_vector_file_fields
 
     original_sampler, authority, selection = _vector_result_sampler(tmp_path)
 
@@ -762,23 +769,21 @@ def test_vector_metadata_cancellation_retains_file_until_native_read_finishes(
         files = authority.files(renewal_seconds=0.01)
         release = files.release
 
-        def read_metadata(
-            path: Path, selected: ArtifactVectorSelection
-        ) -> ResolvedCatalogSelection:
+        def read_metadata(path: Path, layer_name: str) -> dict[str, str]:
             """Read the real schema after the test allows the native thread to finish.
 
             Args:
                 path: Original file retained by the production source lease.
-                selected: Validated selection passed by the sampling service.
+                layer_name: Requested native layer.
 
             Returns:
-                Original-source metadata including the calculated attribute program.
+                Original field names and types from that layer.
             """
             loop.call_soon_threadsafe(entered.set)
             try:
                 assert finish.wait(5)
                 assert authority.leases
-                return resolve_vector_file_selection(path, selected)
+                return read_vector_file_fields(path, layer_name)
             finally:
                 stopped.set()
 
@@ -811,13 +816,15 @@ def test_vector_metadata_cancellation_retains_file_until_native_read_finishes(
         files.release = release_after_read
         if lease_lost:
             files.renew = lose_renewal
+        slots = LocalReadSlots(1)
+        sources = ArtifactVectorSourceResolver(files, slots)
         sampler = VectorSamplingService(
             original_sampler.catalog,
             original_sampler.resolver,
-            artifact_files=lambda: files,
+            artifact_sources=lambda: sources,
         )
         monkeypatch.setattr(
-            "eolab_app.bounded_vector.resolve_vector_file_selection", read_metadata
+            "eolab_app.bounded_vector.read_vector_file_fields", read_metadata
         )
 
         async def open_selection() -> None:
@@ -836,6 +843,11 @@ def test_vector_metadata_cancellation_retains_file_until_native_read_finishes(
                 request.cancel()
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(asyncio.shield(request), 0.02)
+            with pytest.raises(RequestQueueTimeout):
+                async with slots.acquire("competing", 0.02):
+                    pytest.fail(
+                        "Another reader started before the native schema read exited"
+                    )
             assert authority.leases and not stopped.is_set()
         finally:
             finish.set()
@@ -843,7 +855,8 @@ def test_vector_metadata_cancellation_retains_file_until_native_read_finishes(
                 SourceFileError if lease_lost else asyncio.CancelledError
             ):
                 await asyncio.wait_for(request, 5)
-        assert stopped.is_set() and not authority.leases
+        async with slots.acquire("competing", 1):
+            assert stopped.is_set() and not authority.leases
 
     asyncio.run(exercise())
 
@@ -860,7 +873,10 @@ def test_vector_result_lease_outlives_coalesced_statistics_and_native_cancel(
         paired: Exercise either ordinary or paired statistics over catalog rasters.
     """
     path = write_source(tmp_path / "source.tif")
-    sampler, authority, selection = _vector_result_sampler(tmp_path)
+    slots = LocalReadSlots(1)
+    sampler, authority, selection = _vector_result_sampler(
+        tmp_path, attribute_slots=slots
+    )
 
     async def exercise() -> None:
         """Cancel coalesced callers and ensure native stop precedes the final release."""
@@ -892,7 +908,7 @@ def test_vector_result_lease_outlives_coalesced_statistics_and_native_cancel(
             "eolab_app.raster.statistics_service.read_private_raster", native
         )
         service = RasterStatisticsService(
-            RasterSourceAccess(CatalogAuthority(path)), LocalReadSlots(1), 8, sampler
+            RasterSourceAccess(CatalogAuthority(path)), slots, 8, sampler
         )
         request = (
             CatalogRasterPairRequest(
@@ -931,7 +947,10 @@ def test_vector_result_statistics_recheck_owner_and_expiry_before_cached_deliver
         monkeypatch: Replace only numerical execution, retaining source boundaries.
     """
     path = write_source(tmp_path / "source.tif")
-    sampler, authority, selection = _vector_result_sampler(tmp_path)
+    slots = LocalReadSlots(1)
+    sampler, authority, selection = _vector_result_sampler(
+        tmp_path, attribute_slots=slots
+    )
     calls = 0
 
     async def native(reader: Any, *arguments: Any) -> Any:
@@ -953,19 +972,20 @@ def test_vector_result_statistics_recheck_owner_and_expiry_before_cached_deliver
         "eolab_app.raster.statistics_service.read_private_raster", native
     )
     service = RasterStatisticsService(
-        RasterSourceAccess(CatalogAuthority(path)), LocalReadSlots(1), 8, sampler
+        RasterSourceAccess(CatalogAuthority(path)), slots, 8, sampler
     )
 
     async def exercise() -> None:
         """Read once, reuse while authorized and reject foreign or expired requests."""
         request = CatalogRasterStatisticsRequest(**CATALOG, catalogSelection=selection)
         first = await service.get(request, "owner")
-        assert await service.get(request, "owner") is first
-        with pytest.raises(SourceFileError):
-            await service.get(request, "other-owner")
-        authority.ready = False
-        with pytest.raises(SourceFileError):
-            await service.get(request, "owner")
+        async with slots.acquire("occupied", None), asyncio.timeout(2):
+            assert await service.get(request, "owner") is first
+            with pytest.raises(SourceFileError):
+                await service.get(request, "other-owner")
+            authority.ready = False
+            with pytest.raises(SourceFileError):
+                await service.get(request, "owner")
         assert not authority.leases and calls == 1
 
     asyncio.run(exercise())

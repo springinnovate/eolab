@@ -65,16 +65,12 @@ from eolab_app.vector.spatial_read import (
     worker_layer,
 )
 from eolab_app.vector_uploads import VectorUploadStore
-from eolab_app.source_files import (
-    LeasedSourceFiles,
-    SourceFileError,
-    finish_source_task,
-)
 from eolab_jobs.scheduling import RequestSlots
 
 
 if TYPE_CHECKING:
     from eolab_app.feature_intersection import IntersectionLayer
+    from eolab_app.vector.artifact_sources import ArtifactVectorSourceResolver
 
 
 class VectorSelectionExecutor(Protocol):
@@ -184,7 +180,7 @@ class VectorSamplingService:
             Awaitable[tuple[VectorFieldStatistics, ...]],
         ] | None = None,
         uploads: VectorUploadStore | None = None,
-        artifact_files: Callable[[], LeasedSourceFiles] | None = None,
+        artifact_sources: Callable[[], ArtifactVectorSourceResolver] | None = None,
         read_drawing: Callable[[str, DrawingReference], Awaitable[tuple[SummaryPolygon, ...]]] | None = None,
         comparison_executor: Callable[[str, int], Awaitable[None]] | None = None,
         attribute_slots: RequestSlots | None = None,
@@ -206,8 +202,8 @@ class VectorSamplingService:
                 membership lookups and page reads; omit for consumers without them.
             layer_statistics_executor: Jobs adapter for complete-layer attribute statistics.
             uploads: Original browser-owned GeoPackages and their admission metadata.
-            artifact_files: Composition-supplied access to immutable result files;
-                resolved when used, after the owning source service is composed.
+            artifact_sources: Composition-supplied access to private result files,
+                their original field schemas and renewable read leases.
             read_drawing: Read a saved drawing revision or a device-only input owned by this browser.
             comparison_executor: Run the credentialed native job with its execution deadline in seconds.
             attribute_slots: Shared worker capacity for standalone selected-feature
@@ -221,7 +217,7 @@ class VectorSamplingService:
         self._extent_executor = extent_executor
         self._parcel_executor = parcel_executor
         self._layer_statistics_executor = layer_statistics_executor
-        self._artifact_files = artifact_files
+        self._artifact_sources = artifact_sources
         self._read_drawing = read_drawing
         self.spatial_reads = SpatialReads()
         self._comparison_executor = comparison_executor
@@ -568,24 +564,14 @@ class VectorSamplingService:
                 raise SelectionUnavailableError("The selected vector identity changed; select it again.")
             yield replace(resolved, upload_owner=source_owner) if isinstance(selection, UploadedSelection) else resolved
             return
-        from eolab_app.bounded_vector import resolve_vector_file_selection
-
-        if self._artifact_files is None or source_owner is None:
+        if self._artifact_sources is None or source_owner is None:
             raise SelectionUnavailableError(
                 "This vector result is unavailable to this browser."
             )
-        async with self._artifact_files().open(
-            source_owner, selection.jobId, selection.artifactId
-        ) as source:
-            if source.media_type != "application/geopackage+sqlite3":
-                raise SelectionUnavailableError("Choose a vector GeoPackage result.")
-            metadata = asyncio.create_task(
-                asyncio.to_thread(resolve_vector_file_selection, source.path, selection)
-            )
-            try:
-                yield replace(await asyncio.shield(metadata), read_lease=source.lease_id)
-            finally:
-                await finish_source_task(metadata)
+        async with self._artifact_sources().open_selection(
+            source_owner, selection
+        ) as resolved:
+            yield resolved
 
     async def _execute_selection(
         self,
@@ -615,11 +601,11 @@ class VectorSamplingService:
             source_owner = source_owner.for_source(selection)
         if not isinstance(selection, ArtifactVectorSelection):
             return await executor(selection, source_owner)
-        if self._artifact_files is None or source_owner is None:
+        if self._artifact_sources is None or source_owner is None:
             raise SelectionUnavailableError(
                 "This vector result is unavailable to this browser."
             )
-        async with self._artifact_files().open(
+        async with self._artifact_sources().files.open(
             source_owner, selection.jobId, selection.artifactId
         ) as source:
             return await executor(selection, None, source.lease_id)

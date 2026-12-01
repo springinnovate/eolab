@@ -247,34 +247,42 @@ class VectorPublicationService:
     async def cleanup_artifact_layers(self) -> None:
         """Remove expired vector publications and cached metadata, including restart leftovers.
 
-        Original file deletion remains with its source owner. Active upstream reads
-        retain their GeoServer publication; unavailable infrastructure is retried later.
+        Original file deletion remains with its source owner. Metadata eviction runs
+        independently of GeoServer discovery. Active upstream reads retain their publication.
 
         Raises:
             Exception: If discovery, lifetime checks or GeoServer removal fails.
         """
+
         if self._artifact_sources is None or self._source_available is None:
             return
         async with self._publish_lock:
-            names = await self._publisher.temporary_layers()
-            published = {
-                parse_artifact_vector_name(name): name
-                for name in names
-                if parse_artifact_vector_name(name)
-            }
-            references = set(published) | set(
-                self._artifact_sources.list_cached_references()
-            )
-            for reference in references:
-                if self._artifact_readers.get(
-                    reference
-                ) or await self._source_available(*reference):
+            retained: dict[tuple[str, str], bool] = {}
+
+            async def result_is_retained(reference: tuple[str, str]) -> bool:
+                """Check a result's active readers and lifetime once in this cleanup pass.
+
+                Args:
+                    reference: Original run ID and artifact ID.
+
+                Returns:
+                    Whether its metadata or GeoServer publication is still needed.
+                """
+                if reference not in retained:
+                    retained[reference] = bool(
+                        self._artifact_readers.get(reference)
+                    ) or await self._source_available(*reference)
+                return retained[reference]
+
+            for reference in self._artifact_sources.list_cached_references():
+                if not await result_is_retained(reference):
+                    self._artifact_sources.forget_metadata(*reference)
+            for name in await self._publisher.temporary_layers():
+                reference = parse_artifact_vector_name(name)
+                if reference is None or await result_is_retained(reference):
                     continue
-                name = published.get(reference)
-                if name is not None:
-                    self._vector_registry.revoke(f"{GEOSERVER_WORKSPACE_NAME}:{name}")
-                    await self._publisher.remove(name)
-                self._artifact_sources.forget_metadata(*reference)
+                self._vector_registry.revoke(f"{GEOSERVER_WORKSPACE_NAME}:{name}")
+                await self._publisher.remove(name)
 
     async def _get_catalog_filter_layer(
         self, request: CatalogVectorFilterRequest

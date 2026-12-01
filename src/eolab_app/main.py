@@ -353,7 +353,7 @@ def create_app(
         attribute_slots=request_slots,
         layer_statistics_executor=LayerStatisticsJobs(vector_jobs),
         uploads=vector_uploads,
-        artifact_files=lambda: source_files,
+        artifact_sources=lambda: artifact_vectors,
         read_drawing=read_filter_drawing,
     )
     processing_events = PostgresJobEvents()
@@ -382,7 +382,7 @@ def create_app(
         },
     )
     source_files = create_model_source_files(processing_service)
-    artifact_vectors = ArtifactVectorSourceResolver(source_files)
+    artifact_vectors = ArtifactVectorSourceResolver(source_files, request_slots)
     raster_sources = RasterSourceAccess(
         raster_source_authorizer, source_files, uploads=upload_storage
     )
