@@ -957,7 +957,7 @@ def create_app(
     application.include_router(
         create_processing_router(
             processing_service,
-            preview_artifact=ArtifactPreviewService(source_files).read,
+            preview_artifact=ArtifactPreviewService(source_files, request_slots).read,
             session_ttl_seconds=processing_session_ttl,
         )
     )

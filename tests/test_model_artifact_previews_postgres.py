@@ -19,7 +19,7 @@ from rasterio.io import MemoryFile
 from eolab_app.main import create_app
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.rendering.artifact_preview import ArtifactPreviewService
-from eolab_app.execution.bounded_process import ProcessResultWriter
+from eolab_app.execution.bounded_process import ProcessResultWriter, run_bounded_process
 from eolab_app.processing.artifact_manifest import ProducedFile
 from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistry
 from eolab_app.processing.model_operations import OperationOutput
@@ -219,9 +219,9 @@ def preview_boundary(model_boundary: Any) -> Iterator[Any]:
     _, worker, service = model_boundary
     app = FastAPI()
     files = create_model_source_files(service)
-    renderer = ArtifactPreviewService(files)
     sources = RasterSourceAccess(worker.authorizer, files)
     slots = worker.jobs.request_slots()
+    renderer = ArtifactPreviewService(files, slots)
     app.include_router(
         create_raster_analysis_router(
             RasterPixelService(sources, slots),
@@ -246,7 +246,10 @@ def preview_boundary(model_boundary: Any) -> Iterator[Any]:
         create_processing_router(service, preview_artifact=renderer.read)
     )
     with TestClient(app, base_url="https://testserver") as client:
-        yield client, worker, service
+        try:
+            yield client, worker, service
+        finally:
+            client.portal.call(slots.close)
 
 
 def clip_with_vector_target(
@@ -293,6 +296,7 @@ def test_geojson_preview_and_download_share_owned_file_lifetimes(
     store: Any,
     monkeypatch: pytest.MonkeyPatch,
     terminal: str,
+    tmp_path: Path,
 ) -> None:
     """Deliver real published GeoJSON only to its owner while the run remains available.
 
@@ -301,6 +305,7 @@ def test_geojson_preview_and_download_share_owned_file_lifetimes(
         store: Disposable PostgreSQL lifecycle authority.
         monkeypatch: Register one test-only vector output on the clip operation.
         terminal: Explicit deletion or retention expiry after successful delivery.
+        tmp_path: Checkpoint files for the native clip that occupies the only worker.
     """
     client, worker, service = preview_boundary
     original = operation_registry.get_model_operation("raster.clip.v1")
@@ -356,6 +361,81 @@ def test_geojson_preview_and_download_share_owned_file_lifetimes(
         if file["mediaType"] == "application/geo+json"
     )
     url = file["url"] + "/preview"
+    checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume-clip"
+    monkeypatch.setattr(
+        "eolab_app.processing.raster_operations.clip_process_target",
+        partial(_hold_native_clip, checkpoint, resume),
+    )
+    clip = submitted(client, clip_inputs(client))
+
+    async def preview_during_clip() -> None:
+        """Check the private busy response while the native clip owns the sole worker."""
+        async with (
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(client.app),
+                base_url="https://testserver",
+                cookies=client.cookies,
+            ) as http,
+            asyncio.timeout(60),
+        ):
+            running = asyncio.create_task(worker.run_once())
+            try:
+                while not checkpoint.exists():
+                    assert not running.done(), "Clip exited before its native read"
+                    await asyncio.sleep(0.02)
+                busy = await http.get(url)
+                assert busy.status_code == 429, busy.text
+                assert busy.json()["detail"] == (
+                    "Map previews are busy. Try again shortly."
+                )
+                assert busy.headers["cache-control"] == "private, no-store"
+                with psycopg.connect(store.conninfo) as db:
+                    assert db.execute(
+                        "SELECT id, status FROM processing.jobs "
+                        "WHERE status IN ('queued', 'running')"
+                    ).fetchall() == [(clip["jobId"], "running")]
+                    assert db.execute(
+                        "SELECT count(*) FROM processing.transfers"
+                    ).fetchone() == (0,)
+            finally:
+                resume.touch()
+                await running
+
+    client.portal.call(preview_during_clip)
+    assert (
+        client.get(f"/api/processing/jobs/{clip['jobId']}").json()["result"][
+            "validPixels"
+        ]
+        == 6400
+    )
+
+    async def read_claimed_preview(
+        target: Callable[..., None], arguments: tuple[Any, ...], timeout: float
+    ) -> Any:
+        """Run the native preview while observing its worker claim and source lease.
+
+        Args:
+            target: Native GeoJSON preview reader.
+            arguments: Leased private file for the reader.
+            timeout: Production preview execution deadline in seconds.
+
+        Returns:
+            The supervised native reader's result.
+        """
+        with psycopg.connect(store.conninfo) as db:
+            assert db.execute(
+                "SELECT j.operation, s.urgency FROM processing.jobs j "
+                "JOIN processing.job_subscribers s ON s.job_id=j.id "
+                "WHERE j.status='running'"
+            ).fetchall() == [("artifact.geojson-preview.v1", 0)]
+            assert db.execute(
+                "SELECT count(*) FROM processing.transfers"
+            ).fetchone() == (1,)
+        return await run_bounded_process(target, arguments, timeout)
+
+    monkeypatch.setattr(
+        "eolab_app.rendering.artifact_preview.run_bounded_process", read_claimed_preview
+    )
     response = client.get(url)
     assert response.status_code == 200, response.text
     preview = response.json()
