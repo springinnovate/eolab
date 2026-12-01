@@ -632,7 +632,7 @@ test("Habitat keeps raster reference and assessment choices separate through dup
     h.controller.destroy();
 });
 
-test("Habitat lists the score first, lets users add each response, and keeps diagnostics under Details", async () => {
+test("Habitat lists similarity first and environmental support second regardless of file order", async () => {
     const h = await fixture(); chooseStack(h);
     edit(h.view.setup.inputs.references.source, `raster:${modelSourceKey(h.context.rasters[3])}`);
     const artifacts = fileManifest(), [primary, diagnostics, provenance] = artifacts.files;
@@ -658,12 +658,12 @@ test("Habitat lists the score first, lets users add each response, and keeps dia
     await settle();
     await h.controller.submit();
     assert.equal(h.controller.state.error, "");
-    const [result, canopy, productivity, support, distance, details] = h.view.run.result.children;
+    const [result, support, canopy, productivity, distance, details] = h.view.run.result.children;
     assert.equal(result.children[0].textContent, "Reference similarity");
+    assert.equal(support.children[0].textContent, environmental[0].label);
     assert.equal(details.className, "models-details"); assert.equal(Boolean(details.open), false);
     assert.equal(result.children.at(-2).children[0].hidden, false);
     assert.deepEqual([canopy, productivity].map(card => card.children[0].textContent), differences.map(file => file.label));
-    assert.equal(support.children[0].textContent, environmental[0].label);
     assert.match(support.children[1].textContent, /outside support \(0\).*within support \(1\).*unknown \(2\)/);
     assert.match(distance.children[1].textContent, /exact match has distance zero/);
     support.children.at(-2).children[0].dispatchEvent(new Event("click"));

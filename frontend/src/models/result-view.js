@@ -139,7 +139,9 @@ export function renderModelResult(root, result, manifest, element, showOutput, l
     const controls = [appendFileActions(result.kind === "statistics" ? root : cards[0], primary, result.label, manifest.jobId, element, showOutput)];
     const details = element("details", "", "models-details");
     details.append(element("summary", "Additional outputs"));
-    for (const file of manifest.files) {
+    const support = listResultMaps ? manifest.files.find(file => file.name === "environmental_applicability") : null;
+    const files = support ? [support, ...manifest.files.filter(file => file !== support)] : manifest.files;
+    for (const file of files) {
         if (file === primary) continue;
         const card = element("article", "", "models-result");
         if (listResultMaps && file.role === "result" && file.mediaType === "image/tiff") {
