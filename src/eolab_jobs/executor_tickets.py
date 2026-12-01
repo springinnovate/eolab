@@ -8,7 +8,6 @@ from uuid import UUID
 import psycopg
 
 from eolab_jobs.job_notifications import JOB_QUEUE_CHANNEL
-from eolab_jobs.scheduling import UnconfirmedAdmission
 from eolab_jobs.worker_claim import claim_next_job, renew_job_lease
 
 
@@ -174,17 +173,18 @@ class ExecutorTickets:
         )
         return ClaimedTicket(UUID(job["id"]), True) if job else None
 
-    def withdraw(self, tickets: list[UUID | UnconfirmedAdmission]) -> None:
+    def withdraw(
+        self, confirmed_ids: list[UUID], unconfirmed: list[tuple[UUID, str, datetime]]
+    ) -> None:
         """Withdraw queued tickets and fence late admissions until their original deadlines.
 
         Args:
-            tickets: Known queued IDs, or admission details when a PUT may still arrive.
+            confirmed_ids: Known queued ticket IDs to remove.
+            unconfirmed: Ticket ID, installed operation and original queue deadline
+                for each admission whose PUT may still arrive.
         """
-        unconfirmed = [
-            ticket for ticket in tickets if isinstance(ticket, UnconfirmedAdmission)
-        ]
-        identifiers = [str(ticket) for ticket in tickets if isinstance(ticket, UUID)]
-        identifiers.extend(str(ticket.job_id) for ticket in unconfirmed)
+        identifiers = [str(job_id) for job_id in confirmed_ids]
+        identifiers.extend(str(job_id) for job_id, _, _ in unconfirmed)
         self.cursor.execute(
             "DELETE FROM processing.jobs WHERE executor_scope=%s AND status='queued' "
             "AND id=ANY(%s)",
@@ -199,13 +199,8 @@ class ExecutorTickets:
                 "INSERT INTO processing.jobs(id,operation,executor_scope,status,expires_at,reserved_bytes) "
                 "VALUES (%s,%s,%s,'cancelled',%s,0) ON CONFLICT(id) DO NOTHING",
                 [
-                    (
-                        str(ticket.job_id),
-                        ticket.operation,
-                        self.scope,
-                        ticket.expires_at,
-                    )
-                    for ticket in unconfirmed
+                    (str(job_id), operation, self.scope, expires_at)
+                    for job_id, operation, expires_at in unconfirmed
                 ],
             )
 

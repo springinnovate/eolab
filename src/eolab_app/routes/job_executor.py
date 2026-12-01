@@ -12,8 +12,9 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from eolab_jobs.executor_protocol import UnconfirmedAdmission
 from eolab_jobs.executor_tickets import ExecutorReplaced, ExecutorTickets
-from eolab_jobs.scheduling import UnconfirmedAdmission, Urgency
+from eolab_jobs.scheduling import Urgency
 from eolab_jobs.worker_claim import lock_job_queue
 
 
@@ -241,7 +242,14 @@ def create_executor_router(
             tickets: Confirmed IDs or unconfirmed admissions with their original deadlines.
         """
         with transaction(instance) as queue:
-            queue.withdraw(tickets)
+            queue.withdraw(
+                [ticket for ticket in tickets if isinstance(ticket, UUID)],
+                [
+                    (ticket.job_id, ticket.operation, ticket.expires_at)
+                    for ticket in tickets
+                    if isinstance(ticket, UnconfirmedAdmission)
+                ],
+            )
 
     @router.put("/{instance}/tickets/{job_id}/attempts/{attempt}")
     def heartbeat(instance: UUID, job_id: UUID, attempt: UUID) -> bool:

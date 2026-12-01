@@ -27,7 +27,7 @@ from job_service.operations_registry import OPERATIONS
 from job_service.scheduler import SchedulerClient, WorkerGrant
 
 if TYPE_CHECKING:
-    from eolab_jobs.scheduling import UnconfirmedAdmission
+    from eolab_jobs.executor_protocol import UnconfirmedAdmission
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "timed_out", "expired"})
 
@@ -273,7 +273,7 @@ class JobManager:
                 await self.scheduler.withdraw({job_id})
                 raise JobError("capacity", "Job service is stopping; retry later")
         except (httpx2.HTTPError, asyncio.CancelledError) as error:
-            from eolab_jobs.scheduling import UnconfirmedAdmission
+            from eolab_jobs.executor_protocol import UnconfirmedAdmission
 
             self.withdrawals.add(
                 UnconfirmedAdmission(

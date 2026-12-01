@@ -9,7 +9,7 @@ import httpx2
 from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
-    from eolab_jobs.scheduling import UnconfirmedAdmission
+    from eolab_jobs.executor_protocol import UnconfirmedAdmission
 
 
 class WorkerGrant(BaseModel):
