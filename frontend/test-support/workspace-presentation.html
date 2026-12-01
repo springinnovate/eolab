@@ -552,10 +552,10 @@
       }
     }
 
-    /** Check panel collapse and restore, then close individual tools from their tabs.
+    /** Check panel close icon placement, collapse and restore, then close individual tools from their tabs.
      * @param {MapInspectionController} inspection Mounted map inspection panel.
      * @returns {Promise<void>} Resolves with the Style tab selected after its peers close.
-     * @throws {Error} If a disclosure or tab close is unreachable or restores the wrong tool or focus.
+     * @throws {Error} If a close icon is misaligned, a control is unreachable, or the wrong tool or focus returns.
      */
     async function checkPanelDisclosures(inspection) {
       const collapseLeft = document.querySelector("#collapse-panel");
@@ -569,16 +569,25 @@
       document.querySelector("#close-vector-inspector").focus();
       inspection.hideFeatureInspector();
       check(document.activeElement === chooser, "When the last focused tool disappears, focus must return to the chooser");
-      const leftButton = collapseLeft.getBoundingClientRect(), rightButton = collapseRight.getBoundingClientRect();
-      check(leftButton.width === rightButton.width && leftButton.height === rightButton.height &&
-        leftButton.width === leftButton.height, "Panel close buttons have different target sizes");
+      const targetSize = matchMedia("(pointer: coarse)").matches ? 44 : 34;
+      const chevron = getComputedStyle(document.querySelector("#toggle-map-layers"), "::after");
+      // The chevron rotates about its center. Include its translation when measuring from the row's inner edge.
+      const chevronCenterInset = parseFloat(chevron.right) + parseFloat(chevron.transformOrigin) -
+        new DOMMatrixReadOnly(chevron.transform).e;
       for (const button of [collapseLeft, collapseRight]) {
         const target = button.getBoundingClientRect();
         const tile = button.querySelector("svg").getBoundingClientRect();
-        check(tile.width === tile.height && tile.width > 0 && tile.width < target.width &&
-          Math.abs((target.left + target.right) - (tile.left + tile.right)) < 1 &&
-          Math.abs((target.top + target.bottom) - (tile.top + tile.bottom)) < 1,
-          "Each close icon should be centered inside a larger square target");
+        const header = button.closest("header");
+        const bounds = header.getBoundingClientRect();
+        const centerX = (tile.left + tile.right) / 2;
+        const inset = button === collapseLeft ? bounds.right - centerX : centerX - bounds.left - header.clientLeft;
+        check(tile.width === 20 && tile.height === 20, `${button.id} close icon is ${tile.width} × ${tile.height}, expected 20 × 20`);
+        check(Math.abs(inset - chevronCenterInset) < 1,
+          `${button.id} center is ${inset}px from its edge, the workspace chevron is ${chevronCenterInset}px`);
+        check(Math.abs((target.top + target.bottom) - (tile.top + tile.bottom)) < 1,
+          `${button.id} close icon should be vertically centered`);
+        check(target.width === targetSize && target.height === targetSize && target.left >= bounds.left && target.right <= bounds.right,
+          `${button.id} must keep its full ${targetSize}px square target inside the header`);
       }
       collapseLeft.click();
       inspection.showStyle("Land cover");
