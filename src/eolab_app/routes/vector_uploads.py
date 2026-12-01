@@ -3,19 +3,26 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 
+from eolab_app.routes.http_disconnect import (
+    HttpClientDisconnectedError,
+    run_until_http_disconnect,
+)
 from eolab_app.routes.uploads import upload_browser
 from eolab_app.routes.vector_http import PrivateVectorRoute
 from eolab_app.vector.sources import resolve_uploaded_vector
 from eolab_app.vector_uploads import VectorUpload, VectorUploadError, VectorUploadStore
 from eolab_app.vector_field_values import VectorFieldValuePage, VectorFieldValueQuery
+from eolab_jobs.scheduling import RequestSlots
 
 
-def create_vector_uploads_router(store: VectorUploadStore) -> APIRouter:
+def create_vector_uploads_router(
+    store: VectorUploadStore, slots: RequestSlots
+) -> APIRouter:
     """Expose private upload access and clean interrupted writes at startup.
 
     POST accepts raw GeoPackage or GeoJSON and a display name query parameter. Both
@@ -24,6 +31,7 @@ def create_vector_uploads_router(store: VectorUploadStore) -> APIRouter:
 
     Args:
         store: Sole writer for this application's persistent upload directory.
+        slots: Interactive worker capacity for inspecting fully received uploads.
 
     Returns:
         Router independent of rendering, analysis and Processing services.
@@ -125,20 +133,26 @@ def create_vector_uploads_router(store: VectorUploadStore) -> APIRouter:
 
         Raises:
             VectorUploadError: If admission or storage fails.
+            HTTPException: If the browser leaves while a staged upload is being admitted.
         """
         media_type = (
             request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         )
-        return await store.create(
-            browser,
-            name,
-            request.stream(),
-            source_format=(
-                "geojson"
-                if media_type in {"application/geo+json", "application/json"}
-                else "geopackage"
-            ),
+        source_format: Literal["geojson", "geopackage"] = (
+            "geojson"
+            if media_type in {"application/geo+json", "application/json"}
+            else "geopackage"
         )
+        async with store.stage(browser, request.stream()) as pending:
+            try:
+                return await run_until_http_disconnect(
+                    request,
+                    store.inspect_and_publish(
+                        pending, name, slots, source_format=source_format
+                    ),
+                )
+            except HttpClientDisconnectedError as error:
+                raise HTTPException(499, "The polygon upload was canceled.") from error
 
     @router.get("/{identifier}/field-values", response_model=VectorFieldValuePage)
     def field_values(

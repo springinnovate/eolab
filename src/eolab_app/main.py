@@ -752,7 +752,7 @@ def create_app(
         creation_window_seconds=app_global_configuration.shared_layer_creation_window_seconds,
     )
     application.include_router(create_annotation_sessions_router(annotation_sessions))
-    application.include_router(create_vector_uploads_router(vector_uploads))
+    application.include_router(create_vector_uploads_router(vector_uploads, request_slots))
     application.include_router(create_uploads_router(upload_storage))
     application.include_router(
         create_raster_uploads_router(
@@ -933,6 +933,7 @@ def create_app(
             lambda request, response: get_processing_session_owner_hash(
                 request, response, processing_session_ttl
             ),
+            upload_slots=request_slots,
         )
     )
     application.include_router(

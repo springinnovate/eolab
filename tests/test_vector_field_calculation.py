@@ -228,6 +228,7 @@ def test_uploaded_calculation_reads_admitted_fields_without_rendering(
     """
     from collections.abc import AsyncIterator
     from eolab_app.vector_uploads import VectorUploadStore
+    from raster_source_support import LocalReadSlots
 
     path = tmp_path / "uploaded.gpkg"
     with fiona.open(
@@ -259,7 +260,9 @@ def test_uploaded_calculation_reads_admitted_fields_without_rendering(
         """
         yield path.read_bytes()
 
-    upload = asyncio.run(store.create("a" * 64, "Regions", chunks()))
+    upload = asyncio.run(
+        store.create("a" * 64, "Regions", chunks(), slots=LocalReadSlots(1))
+    )
     monkeypatch.setattr(
         "eolab_app.vector.field_calculation_operation.UPLOAD_MOUNT", root
     )

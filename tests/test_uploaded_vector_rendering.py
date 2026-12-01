@@ -118,6 +118,7 @@ RenderingFixture: TypeAlias = tuple[
 
 @pytest.fixture
 def rendered_upload(
+    local_request_slots: None,
     configured_environment: None,
     version_file_path: Path,
     tmp_path: Path,
@@ -126,6 +127,7 @@ def rendered_upload(
     """Upload a real GeoPackage using application-owned authorization and services.
 
     Args:
+        local_request_slots: Capacity for metadata and field reads in this HTTP fixture.
         configured_environment: Deployment settings with an isolated upload volume.
         version_file_path: Baked application version fixture.
         tmp_path: Directory containing the original GeoPackage.
@@ -222,7 +224,6 @@ def rendered_upload(
     return owner, other, response.json(), publisher, reader, forwarded
 
 
-@pytest.mark.usefixtures("local_request_slots")
 def test_each_private_rendering_action_uses_the_owned_original_source(
     rendered_upload: RenderingFixture,
     tmp_path: Path,

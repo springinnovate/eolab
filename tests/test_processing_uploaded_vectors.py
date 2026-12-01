@@ -2,9 +2,12 @@
 
 import asyncio
 from collections.abc import Iterator
+from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import replace
+from functools import partial
 import hashlib
+import json
 from pathlib import Path
 from threading import Event
 from typing import Any, TypeAlias
@@ -16,6 +19,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import httpx2
 import numpy
+import psycopg
 import pytest
 from rasterio.io import MemoryFile
 from rasterio.transform import from_origin
@@ -48,9 +52,18 @@ from eolab_app.vector.catalog import StacVectorCatalog
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.sources import MountedVectorResolver
 from eolab_app.vector_uploads import VectorUploadStore
-from app_support import mounted_geotiff_item
+from app_support import mounted_geotiff_item, send_until_disconnect
 from test_model_runs_postgres import downstream_boundary, model_request
-from test_processing_jobs import HEADERS, _paused_clip, store
+from test_processing_concurrency import _hold_native_clip
+from test_processing_jobs import (
+    HEADERS,
+    _paused_clip,
+    boundary,
+    clip_inputs,
+    store,
+    submitted,
+)
+from test_vector_field_scheduling_postgres import vector_app
 from raster_source_support import SOURCE
 from raster_fixture_support import write_source
 from test_vector_uploads import HEADERS as UPLOAD_HEADERS, write_layer
@@ -58,6 +71,141 @@ from test_vector_uploads import HEADERS as UPLOAD_HEADERS, write_layer
 UploadBoundary: TypeAlias = tuple[
     TestClient, ProcessingWorker, ProcessingService, VectorUploadStore, dict[str, Any]
 ]
+
+
+@pytest.mark.parametrize("geojson", [False, True], ids=["geopackage", "geojson"])
+def test_vector_upload_inspection_waits_for_a_native_clip(
+    store: PostgresJobStore,
+    vector_app: tuple[FastAPI, dict[str, str]],
+    boundary: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    geojson: bool,
+) -> None:
+    """Keep an upload private and staged until a real clip releases the only slot.
+
+    Args:
+        store: Real one-worker PostgreSQL scheduler.
+        vector_app: Composed HTTP application with its private upload volume.
+        boundary: Processing client and native clip worker.
+        tmp_path: Projected GeoPackage, uploaded originals and clip checkpoints.
+        monkeypatch: Hold the clip after native execution starts.
+        geojson: Exercise conversion before inspection or inspect the original GeoPackage.
+    """
+    app, _ = vector_app
+    client, worker, _, _, _ = boundary
+    checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume"
+    monkeypatch.setattr(
+        "eolab_app.processing.raster_operations.clip_process_target",
+        partial(_hold_native_clip, checkpoint, resume),
+    )
+    if geojson:
+        body = json.dumps(
+            {
+                "type": "Feature",
+                "properties": {"label": "Café wetlands", "count": 7},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[2, 3], [4, 3], [2, 5], [2, 3]]],
+                },
+            }
+        ).encode()
+        media_type = "application/geo+json"
+    else:
+        body = write_layer(tmp_path / "wetlands.gpkg")
+        media_type = "application/geopackage+sqlite3"
+
+    async def exercise() -> None:
+        """Withdraw a disconnected admission and then reopen its successful replacement."""
+        async with (
+            asyncio.timeout(90),
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app), base_url="https://testserver"
+            ) as http,
+        ):
+            path = "/api/vector-uploads"
+            assert (await http.get(path)).json() == []
+            owner = hashlib.sha256(http.cookies[UPLOAD_COOKIE].encode()).hexdigest()
+            directory = tmp_path / "vector-uploads" / owner
+            upload = http.build_request(
+                "POST",
+                path,
+                params={"name": "Wetlands"},
+                headers={**UPLOAD_HEADERS, "Content-Type": media_type},
+                content=body,
+            )
+            clip = submitted(client, clip_inputs(client))
+            running = asyncio.create_task(worker.run_once())
+            disconnect = asyncio.Event()
+            try:
+                while not checkpoint.exists():
+                    await asyncio.sleep(0.02)
+                with psycopg.connect(store.conninfo, autocommit=True) as db:
+                    query = (
+                        "SELECT j.status, s.urgency, s.scheduling_group FROM processing.jobs j "
+                        "JOIN processing.job_subscribers s ON s.job_id=j.id WHERE j.operation='vector.upload-inspection.v1'"
+                    )
+
+                    async def wait_for_ticket(request: asyncio.Task[Any]) -> None:
+                        """Wait for the closed upload body to be offered to the occupied worker.
+
+                        Args:
+                            request: Admission that must stay pending until the clip ends.
+                        """
+                        while (row := db.execute(query).fetchone()) is None:
+                            assert (
+                                not request.done()
+                            ), f"Upload completed during the clip: {request.result()}"
+                            await asyncio.sleep(0.02)
+                        assert row == ("queued", 0, f"browser:{owner}")
+                        assert (await http.get(path)).json() == []
+                        assert (
+                            next(directory.glob(".pending-*/source.gpkg")).read_bytes()
+                            == body
+                        )
+
+                    abandoned = asyncio.create_task(
+                        send_until_disconnect(app, upload, disconnect)
+                    )
+                    await wait_for_ticket(abandoned)
+                    disconnect.set()
+                    assert await abandoned == 499
+                    assert db.execute(query).fetchall() == []
+                    assert list(directory.iterdir()) == []
+                    pending = asyncio.create_task(http.send(upload))
+                    await wait_for_ticket(pending)
+                    resume.touch()
+                    response = await pending
+                assert response.status_code == 201, response.text
+                record = response.json()
+                assert record["name"] == "Wetlands"
+                source = next(directory.glob("*/source.gpkg"))
+                if not geojson:
+                    assert source.read_bytes() == body
+                with fiona.open(source) as layer:
+                    assert len(layer) == 1
+                    assert layer.crs.to_epsg() == (4326 if geojson else 3857)
+                    assert layer.bounds == (
+                        (2, 3, 4, 5) if geojson else (0, 0, 1000, 1000)
+                    )
+                    assert next(iter(layer)).properties["count"] == 7
+                choices = await http.get(
+                    f"{path}/{record['id']}/field-values", params={"field": "label"}
+                )
+                assert choices.json()["values"] == ["Café wetlands"]
+            finally:
+                resume.touch()
+                disconnect.set()
+                await running
+            assert (
+                client.get(f"/api/processing/jobs/{clip['jobId']}").json()["result"][
+                    "validPixels"
+                ]
+                == 6400
+            )
+
+    asyncio.run(exercise())
 
 
 @pytest.fixture
@@ -146,9 +294,14 @@ def upload_boundary(
     )
     app = FastAPI()
     app.state.vector_item = vector_item
-    app.include_router(create_vector_uploads_router(uploads))
+    slots = store.request_slots()
+    app.include_router(create_vector_uploads_router(uploads, slots))
     app.include_router(create_processing_router(service))
-    with TestClient(app, base_url="https://testserver") as owner:
+    with (
+        TestClient(app, base_url="https://testserver") as owner,
+        ExitStack() as cleanup,
+    ):
+        cleanup.callback(owner.portal.call, slots.close)
         response = owner.post(
             "/api/vector-uploads",
             params={"name": "Private wetlands"},
@@ -893,9 +1046,11 @@ def test_downstream_reads_retained_uploaded_starting_mask(
         native=existing_worker.native,
     )
     app = FastAPI()
-    app.include_router(create_vector_uploads_router(uploads))
+    slots = store.request_slots()
+    app.include_router(create_vector_uploads_router(uploads, slots))
     app.include_router(create_processing_router(service))
-    with TestClient(app, base_url="https://testserver") as owner:
+    with TestClient(app, base_url="https://testserver") as owner, ExitStack() as cleanup:
+        cleanup.callback(owner.portal.call, slots.close)
         uploaded = owner.post(
             "/api/vector-uploads",
             params={"name": "My starting basins"},

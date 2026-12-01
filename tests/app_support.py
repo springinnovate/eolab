@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Callable
-import json
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -207,7 +206,24 @@ async def post_until_disconnect(
     Returns:
         The final HTTP status emitted by the route.
     """
-    body = json.dumps(payload).encode()
+    request = httpx2.Request("POST", f"https://testserver{path}", json=payload)
+    return await send_until_disconnect(app, request, disconnect)
+
+
+async def send_until_disconnect(
+    app: FastAPI, request: httpx2.Request, disconnect: asyncio.Event
+) -> int:
+    """Send an HTTP request with its body, headers and cookies, then signal disconnect.
+
+    Args:
+        app: Application serving the request.
+        request: Prepared HTTP request delivered in a single ASGI body message.
+        disconnect: Signal to close the connection while the route is running.
+
+    Returns:
+        The HTTP status emitted by the application.
+    """
+    body = await request.aread()
     messages: asyncio.Queue[Message] = asyncio.Queue()
     messages.put_nowait({"type": "http.request", "body": body, "more_body": False})
     status = 0
@@ -233,11 +249,11 @@ async def post_until_disconnect(
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
-        "scheme": "https",
-        "method": "POST",
-        "path": path,
-        "query_string": b"",
-        "headers": [(b"host", b"testserver"), (b"content-type", b"application/json")],
+        "scheme": request.url.scheme,
+        "method": request.method,
+        "path": request.url.path,
+        "query_string": request.url.query,
+        "headers": [(key.lower(), value) for key, value in request.headers.raw],
     }
     await app(scope, receive, send)
     return status

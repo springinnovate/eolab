@@ -18,6 +18,7 @@ from eolab_app.routes.uploads import create_uploads_router
 from eolab_app.routes.vector_uploads import create_vector_uploads_router
 from eolab_app.upload_storage import UploadStorage
 from eolab_app.vector_uploads import VectorUploadStore
+from raster_source_support import LocalReadSlots
 from test_vector_uploads import HEADERS, write_layer
 
 
@@ -80,7 +81,7 @@ def upload_client(
     application = FastAPI()
     application.include_router(
         create_vector_uploads_router(
-            VectorUploadStore(storage.root, None, storage=storage)
+            VectorUploadStore(storage.root, None, storage=storage), LocalReadSlots(1)
         )
     )
     application.include_router(create_uploads_router(storage))

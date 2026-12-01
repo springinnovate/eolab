@@ -631,6 +631,7 @@ def test_disconnected_result_extent_keeps_lease_until_jobs_stops(
 
 
 @pytest.mark.parametrize("boundary", ["fields", "upload", "saved drawing"])
+@pytest.mark.usefixtures("local_request_slots")
 def test_result_wms_and_cached_composite_recheck_ownership_and_expiry(
     result_boundary: tuple[Any, ...], boundary: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

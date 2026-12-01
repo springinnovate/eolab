@@ -15,6 +15,7 @@ from eolab_app.routes.system import create_system_router
 from eolab_app.routes.uploads import create_uploads_router
 from eolab_app.routes.vector_uploads import create_vector_uploads_router
 from eolab_app.vector_uploads import VectorUploadStore
+from raster_source_support import LocalReadSlots
 from test_vector_uploads import write_layer
 
 
@@ -153,7 +154,7 @@ def test_delayed_usage_keeps_uploaded_file_accessible(
     app = FastAPI()
     app.include_router(create_system_router("test", {}, (establish_browser_identity,)))
     app.include_router(create_uploads_router(uploads.storage))
-    app.include_router(create_vector_uploads_router(uploads))
+    app.include_router(create_vector_uploads_router(uploads, LocalReadSlots(1)))
 
     async def exercise() -> None:
         """Bootstrap one real cookie jar, reorder responses, then read and delete."""

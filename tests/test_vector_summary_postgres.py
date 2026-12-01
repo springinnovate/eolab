@@ -523,13 +523,14 @@ def test_overlapping_retry_returns_job_accepted_before_source_error(model_bounda
 
 
 def test_clip_pixels_match_for_all_four_vector_sources(
-    model_boundary: Any, boundary: Any, tmp_path: Path
+    model_boundary: Any, boundary: Any, store: PostgresJobStore, tmp_path: Path
 ) -> None:
     """Clip the same raster with identical WGS84 features from four independent origins.
 
     Args:
         model_boundary: Processing API and native worker with private result storage.
         boundary: Original raster and catalog admission fixture.
+        store: Shared one-slot scheduler for the private vector upload.
         tmp_path: Isolated vector dataset and private upload directory.
     """
     client, worker, service = model_boundary
@@ -538,7 +539,8 @@ def test_clip_pixels_match_for_all_four_vector_sources(
     service.areas = worker.areas = VectorSamplingService(
         worker.areas.catalog, worker.areas.resolver, uploads=uploads
     )
-    client.app.include_router(create_vector_uploads_router(uploads))
+    slots = store.request_slots()
+    client.app.include_router(create_vector_uploads_router(uploads, slots))
     geometry = {
         "type": "Polygon",
         "coordinates": [
@@ -559,12 +561,15 @@ def test_clip_pixels_match_for_all_four_vector_sources(
             dataset.write({"geometry": shape, "properties": {"note": note, "count": 1}})
     predicate = drawing["filter"]
     catalog = {**register_selection(boundary[0], original), "filter": predicate}
-    response = client.post(
-        "/api/vector-uploads",
-        params={"name": "Study sites"},
-        headers=UPLOAD_HEADERS,
-        content=original.read_bytes(),
-    )
+    try:
+        response = client.post(
+            "/api/vector-uploads",
+            params={"name": "Study sites"},
+            headers=UPLOAD_HEADERS,
+            content=original.read_bytes(),
+        )
+    finally:
+        client.portal.call(slots.close)
     assert response.status_code == 201, response.text
     upload = {
         "uploadId": response.json()["id"],

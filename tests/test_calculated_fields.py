@@ -28,6 +28,7 @@ from eolab_app.routes.vector_uploads import create_vector_uploads_router
 from eolab_app.vector.models import ResolvedVectorSource
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector_uploads import VectorUploadStore
+from raster_source_support import LocalReadSlots
 from catalog_selection_support import FixtureCatalog
 from test_raster_source_access import FileAuthority, PRIVATE
 from test_vector_uploads import HEADERS, write_layer
@@ -286,7 +287,7 @@ def test_invalid_calculations_return_useful_selection_route_errors(
         return "owner"
 
     app = FastAPI()
-    app.include_router(create_vector_uploads_router(uploads))
+    app.include_router(create_vector_uploads_router(uploads, LocalReadSlots(1)))
     app.include_router(create_vector_sampling_router(sampler, read_result_owner))
     with TestClient(app, base_url="https://testserver") as client:
         source: dict[str, Any]

@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from threading import Event
 from typing import Any, IO
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import fiona
@@ -29,6 +30,8 @@ from eolab_app.vector.fields import OgrVectorFieldReader
 from eolab_app.vector.models import ResolvedVectorSource
 from eolab_app.vector.sources import resolve_uploaded_vector
 from eolab_app.vector_uploads import VectorUploadStore
+from eolab_jobs.scheduling import RequestSchedulerUnavailable
+from raster_source_support import LocalReadSlots
 
 BASE = "/api/vector-uploads"
 HEADERS = {"X-EOLab-Uploads": "1"}
@@ -93,8 +96,44 @@ def client_for(store: VectorUploadStore) -> TestClient:
         HTTPS client whose context starts and stops the router lifespan.
     """
     app = FastAPI()
-    app.include_router(create_vector_uploads_router(store))
+    app.include_router(create_vector_uploads_router(store, LocalReadSlots(1)))
     return TestClient(app, base_url="https://testserver")
+
+
+def test_scheduler_outage_discards_staged_upload_and_allows_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Return a private 503 during a scheduler outage and admit the same file on retry.
+
+    Args:
+        tmp_path: Isolated private storage and original GeoPackage.
+        monkeypatch: Fail only the first native inspection's slot acquisition.
+    """
+    store = VectorUploadStore(tmp_path / "uploads", None)
+    body = write_layer(tmp_path / "original.gpkg")
+    with client_for(store) as client:
+        with monkeypatch.context() as unavailable:
+            unavailable.setattr(
+                LocalReadSlots, "acquire", Mock(side_effect=RequestSchedulerUnavailable)
+            )
+            denied = client.post(
+                BASE, params={"name": "Wetlands"}, headers=HEADERS, content=body
+            )
+            assert denied.status_code == 503, denied.text
+            assert denied.headers["Cache-Control"] == "private, no-store"
+            assert denied.json() == {
+                "detail": "The job scheduler is unavailable. Try again shortly."
+            }
+            assert client.get(BASE).json() == []
+            assert list(store.root.glob("*/.pending-*")) == []
+        accepted = client.post(
+            BASE, params={"name": "Wetlands"}, headers=HEADERS, content=body
+        )
+        assert accepted.status_code == 201, accepted.text
+        assert accepted.json()["layer_name"] == "areas"
+        assert [record["id"] for record in client.get(BASE).json()] == [
+            accepted.json()["id"]
+        ]
 
 
 @pytest.mark.parametrize("envelope", ["FeatureCollection", "Feature", "Polygon"])
@@ -346,7 +385,7 @@ def test_annotation_identity_is_reused_and_uploads_remain_private(
     store = VectorUploadStore(tmp_path / "uploads", len(body))
     app, memberships = FastAPI(), Memberships()
     app.include_router(create_annotation_sessions_router(memberships))
-    app.include_router(create_vector_uploads_router(store))
+    app.include_router(create_vector_uploads_router(store, LocalReadSlots(1)))
     with (
         TestClient(app, base_url="https://testserver") as owner,
         client_for(store) as other,
@@ -608,7 +647,9 @@ def test_interrupted_body_cleans_staging(tmp_path: Path, cancel: bool) -> None:
                 raise ClientDisconnect()
             await asyncio.Event().wait()
 
-        task = asyncio.create_task(store.create("a" * 64, "Interrupted", chunks()))
+        task = asyncio.create_task(
+            store.create("a" * 64, "Interrupted", chunks(), slots=LocalReadSlots(1))
+        )
         await started.wait()
         if cancel:
             task.cancel()
@@ -678,7 +719,9 @@ def test_repeated_cancellation_waits_for_file_write(
     async def exercise() -> None:
         """Cancel twice, then release the real write and wait for cleanup."""
         store = VectorUploadStore(tmp_path / "uploads", 100)
-        task = asyncio.create_task(store.create("a" * 64, "Interrupted", chunks()))
+        task = asyncio.create_task(
+            store.create("a" * 64, "Interrupted", chunks(), slots=LocalReadSlots(1))
+        )
         try:
             assert await asyncio.to_thread(entered.wait, 5)
             for _ in range(2):

@@ -31,6 +31,7 @@ from eolab_app.vector.lasso import LassoSelectionRequest, encode_lasso_highlight
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.sources import MountedVectorResolver
 from eolab_app.vector_uploads import VectorUploadStore
+from raster_source_support import LocalReadSlots
 from tests.test_raster_source_access import _vector_result_sampler
 from tests.test_vector_intersections import _spatial_rule, _write_layer
 from tests.test_vector_publication import StaticCatalog
@@ -408,7 +409,7 @@ def test_private_lasso_uses_original_source_jobs_without_geoserver(
         comparison_executor=run_job,
     )
     app.include_router(create_vector_sampling_router(reader))
-    app.include_router(create_vector_uploads_router(uploads))
+    app.include_router(create_vector_uploads_router(uploads, LocalReadSlots(1)))
     with (
         TestClient(app, base_url="https://testserver") as owner,
         TestClient(app, base_url="https://testserver") as other,
