@@ -44,6 +44,7 @@ SUITES = (
     "test_processing_connection_pool.py",
     "test_calculation_cache_postgres.py",
     "test_polygon_summary_areas_postgres.py",
+    "test_polygon_edit_scheduling_postgres.py",
     "test_processing_events_postgres.py",
     "test_processing_area_limits.py",
     "test_processing_ground_area.py",

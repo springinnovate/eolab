@@ -37,6 +37,7 @@ from eolab_app.execution.bounded_process import (
     run_bounded_process,
 )
 from eolab_app.vector_uploads import VectorUploadError
+from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 if TYPE_CHECKING:
     from osgeo import ogr
@@ -403,24 +404,32 @@ def _read_edit_worker(
 async def read_polygon_edit(
     resolved: ResolvedCatalogSelection,
     target: ClickedPolygon | ChosenPolygon,
+    slots: RequestSlots,
 ) -> PolygonEditRead:
-    """Read original vertices with the ordinary interactive native-read deadline.
+    """Claim a shared worker and read original vertices from the authorized view.
 
     Args:
         resolved: Authorized source and exact applied predicate.
         target: Map point or native ID.
+        slots: Interactive capacity shared with Processing, Jobs and uploads.
 
     Returns:
         Complete polygon choices and the single match's exact editable vertices.
 
     Raises:
-        VectorUploadError: If the read fails or cannot fit the interactive budget.
-        asyncio.CancelledError: After the native read has stopped.
+        VectorUploadError: If the scheduler is unavailable or the native read fails
+            or exceeds its deadline after starting.
+        asyncio.CancelledError: After withdrawing the request or stopping its native read.
     """
     try:
-        result = await run_bounded_process(
-            _read_edit_worker, (resolved, target), VectorReadLimits().seconds
-        )
+        async with slots.acquire("vector.polygon-edit-read.v1", None):
+            result = await run_bounded_process(
+                _read_edit_worker, (resolved, target), VectorReadLimits().seconds
+            )
+    except RequestSchedulerUnavailable as error:
+        raise VectorUploadError(
+            503, "The job scheduler is unavailable. Try again shortly."
+        ) from error
     except ProcessDeadlineError as error:
         raise VectorUploadError(
             422, "The polygon read took too long. Filter the layer and try again."
@@ -630,7 +639,7 @@ async def write_polygon_edit(
     path: Path,
     limit: int,
 ) -> None:
-    """Write the validated edit inside the caller's existing private admission.
+    """Write the revised GeoPackage within the caller's worker slot and storage budget.
 
     Args:
         resolved: Authorized original source and current view predicate.

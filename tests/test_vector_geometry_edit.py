@@ -1,8 +1,11 @@
 """Exercise polygon edits through the real HTTP and immutable upload boundaries."""
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI
@@ -22,6 +25,7 @@ from eolab_app.catalog.vector_contract import (
     MOUNTED_VECTOR_COLLECTION_ID,
 )
 from eolab_app.catalog_selection import UploadedSelection
+from eolab_app.execution.bounded_process import run_bounded_process
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.sources import MountedVectorResolver
 from eolab_app.vector_uploads import VectorUploadStore
@@ -73,12 +77,14 @@ def _write_parcels(path: Path, first_id: int) -> None:
 def test_edit_reopens_a_private_snapshot_and_keeps_other_features(
     tmp_path: Path,
     from_catalog: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep exact native coordinates and other features while saving and rereading one edit.
 
     Args:
         tmp_path: Temporary upload volume and input.
         from_catalog: Exercise mounted Catalog admission or a private 64-bit-ID upload.
+        monkeypatch: Observe shared admission and the real native save stages.
     """
     original = tmp_path / "source.gpkg"
     first_id = 27 if from_catalog else 9007199254740995
@@ -125,11 +131,11 @@ def test_edit_reopens_a_private_snapshot_and_keeps_other_features(
         FixtureCatalog(), MountedVectorResolver(tmp_path), uploads=store
     )
     app = FastAPI()
-    upload_slots = LocalReadSlots(1)
-    app.include_router(create_vector_uploads_router(store, upload_slots))
+    slots = LocalReadSlots(1)
+    app.include_router(create_vector_uploads_router(store, slots))
     app.include_router(
         create_vector_edit_router(
-            service.open_selection, store, lambda *_: "unused", upload_slots=upload_slots
+            service.open_selection, store, lambda *_: "unused", slots=slots
         )
     )
     with TestClient(app, base_url="https://eolab.test") as client:
@@ -217,16 +223,64 @@ def test_edit_reopens_a_private_snapshot_and_keeps_other_features(
         assert not list((tmp_path / "uploads").glob("*/.pending-*"))
         store.max_bytes = None
 
-        response = client.post("/api/vector-edits/save", json=changes, headers=_HEADERS)
-        assert response.status_code == 200, response.text
-        saved_id = response.json()["id"]
-        assert saved_id != reference.get("uploadId")
-        assert (
-            client.post(
+        stages = Mock()
+        stages.write = AsyncMock(wraps=run_bounded_process)
+        stages.inspect = AsyncMock(wraps=run_bounded_process)
+        acquire = slots.acquire
+
+        @asynccontextmanager
+        async def claim_worker(
+            operation: str, wait_seconds: float | None, **options: Any
+        ) -> AsyncIterator[None]:
+            """Record the worker claim after the upload store has admitted staging.
+
+            Args:
+                operation: Trusted request operation.
+                wait_seconds: Shared queue deadline.
+                **options: Shared scheduling options for this request.
+
+            Yields:
+                The worker used to write and inspect one new private revision.
+            """
+            assert (
+                not stages.claim.called
+            ), "Saving one revision requested a second worker"
+            assert any(
+                store.root.glob("*/.pending-*")
+            ), "Claimed a worker before staging"
+            async with acquire(operation, wait_seconds, **options):
+                stages.claim()
+                try:
+                    yield
+                finally:
+                    stages.release()
+
+        with monkeypatch.context() as observe:
+            observe.setattr(slots, "acquire", claim_worker)
+            observe.setattr(
+                "eolab_app.vector.geometry_edit.run_bounded_process", stages.write
+            )
+            observe.setattr(
+                "eolab_app.vector_uploads.run_bounded_process", stages.inspect
+            )
+            response = client.post(
                 "/api/vector-edits/save", json=changes, headers=_HEADERS
-            ).json()["id"]
-            == saved_id
-        )
+            )
+            assert response.status_code == 200, response.text
+            saved_id = response.json()["id"]
+            assert saved_id != reference.get("uploadId")
+            assert (
+                client.post(
+                    "/api/vector-edits/save", json=changes, headers=_HEADERS
+                ).json()["id"]
+                == saved_id
+            )
+        assert [call[0] for call in stages.mock_calls] == [
+            "claim",
+            "write",
+            "inspect",
+            "release",
+        ]
         assert len(client.get("/api/vector-uploads").json()) == initial_count + 1
         saved_reference = {
             "uploadId": saved_id,

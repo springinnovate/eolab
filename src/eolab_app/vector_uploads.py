@@ -8,7 +8,7 @@ retains hard links separately until its accepted calculations stop.
 
 import asyncio
 from collections.abc import AsyncIterable, AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
 import logging
@@ -286,14 +286,15 @@ class VectorUploadStore:
         identifier: UUID | None = None,
         source_format: Literal["geopackage", "geojson"] = "geopackage",
     ) -> VectorUpload:
-        """Admit a polygon file and atomically publish its immutable GeoPackage.
+        """Admit a polygon file or generate a revision and publish its immutable GeoPackage.
 
         Args:
             owner: Hash produced by the browser identity boundary.
             name: Display name validated by the upload HTTP boundary.
             chunks: Incoming body chunks or a writer for a new file within the
                 upload budget. The complete file is never buffered.
-            slots: Shared worker capacity for the finished file's native inspection.
+            slots: Shared worker capacity. A native revision writer keeps its claim
+                through output inspection. Incoming byte streams claim after staging.
             identifier: Optional server-assigned ID for a retriable admission.
             source_format: Incoming format. GeoJSON is converted before the
                 existing GeoPackage inspection and publication steps.
@@ -302,13 +303,47 @@ class VectorUploadStore:
             Published metadata whose size describes the stored GeoPackage.
 
         Raises:
-            VectorUploadError: For oversized or invalid files and unavailable storage.
-            asyncio.CancelledError: After native inspection and staging cleanup stop.
+            VectorUploadError: For oversized or invalid files, unavailable storage
+                or a scheduler failure.
+            asyncio.CancelledError: After any native child and staging cleanup stop.
         """
-        async with self.stage(owner, chunks) as pending:
-            return await self.inspect_and_publish(
-                pending, name, slots, identifier=identifier, source_format=source_format
-            )
+        if not callable(chunks):
+            async with self.stage(owner, chunks) as pending:
+                return await self.inspect_and_publish(
+                    pending,
+                    name,
+                    slots,
+                    identifier=identifier,
+                    source_format=source_format,
+                )
+
+        try:
+            async with AsyncExitStack() as worker:
+
+                async def write_revision(path: Path, limit: int) -> None:
+                    """Claim a worker after storage has admitted the revision, then write it.
+
+                    Args:
+                        path: New file path in private staging.
+                        limit: Bytes still available to this upload.
+                    """
+                    await worker.enter_async_context(
+                        slots.acquire("vector.polygon-edit-write.v1", None)
+                    )
+                    await chunks(path, limit)
+
+                async with self.stage(owner, write_revision) as pending:
+                    pending, metadata, inventory = await self._inspect_staged(
+                        pending, source_format
+                    )
+                    await worker.aclose()
+                    return await self._publish_inspected_upload(
+                        pending, name, identifier, metadata, inventory
+                    )
+        except RequestSchedulerUnavailable as error:
+            raise VectorUploadError(
+                503, "The job scheduler is unavailable. Try again shortly."
+            ) from error
 
     async def inspect_and_publish(
         self,
@@ -339,30 +374,82 @@ class VectorUploadStore:
         """
         try:
             async with slots.acquire("vector.upload-inspection.v1", None):
-                if source_format == "geojson":
-                    file_limit = self.storage.max_bytes
-                    if self.max_bytes is not None:
-                        file_limit = min(file_limit, self.max_bytes)
-                    converted = await run_bounded_process(
-                        convert_geojson, (pending, file_limit), 60
-                    )
-                    if isinstance(converted, tuple):
-                        raise VectorUploadError(*converted)
-                    pending = converted
-                inspected = await run_bounded_process(
-                    inspect_geopackage, (pending.source_path,), 60
+                pending, metadata, inventory = await self._inspect_staged(
+                    pending, source_format
                 )
-                if isinstance(inspected, str):
-                    raise VectorUploadError(422, inspected)
         except RequestSchedulerUnavailable as error:
             raise VectorUploadError(
                 503, "The job scheduler is unavailable. Try again shortly."
             ) from error
+        return await self._publish_inspected_upload(
+            pending, name, identifier, metadata, inventory
+        )
+
+    async def _inspect_staged(
+        self,
+        pending: PendingUpload,
+        source_format: Literal["geopackage", "geojson"],
+    ) -> tuple[PendingUpload, UploadLayer, bytes]:
+        """Prepare the staged GeoPackage and read its fields in the caller's worker slot.
+
+        Args:
+            pending: Closed file inside an active private upload stage.
+            source_format: Format written to staging. GeoJSON requires conversion.
+
+        Returns:
+            The final staged file, its layer metadata and encoded field values.
+
+        Raises:
+            VectorUploadError: If conversion or inspection fails or exceeds its deadline.
+            asyncio.CancelledError: After the active native child exits.
+        """
+        try:
+            if source_format == "geojson":
+                file_limit = self.storage.max_bytes
+                if self.max_bytes is not None:
+                    file_limit = min(file_limit, self.max_bytes)
+                converted = await run_bounded_process(
+                    convert_geojson, (pending, file_limit), 60
+                )
+                if isinstance(converted, tuple):
+                    raise VectorUploadError(*converted)
+                pending = converted
+            inspected = await run_bounded_process(
+                inspect_geopackage, (pending.source_path,), 60
+            )
+            if isinstance(inspected, str):
+                raise VectorUploadError(422, inspected)
         except ProcessDeadlineError as error:
             raise VectorUploadError(
                 422, "The polygon file could not be prepared within 60 seconds."
             ) from error
         metadata, inventory = inspected
+        return pending, metadata, inventory
+
+    async def _publish_inspected_upload(
+        self,
+        pending: PendingUpload,
+        name: str,
+        identifier: UUID | None,
+        metadata: UploadLayer,
+        inventory: bytes,
+    ) -> VectorUpload:
+        """Publish an inspected GeoPackage together with its prepared field choices.
+
+        Args:
+            pending: Final staged file protected by upload storage admission.
+            name: Validated display name.
+            identifier: Stable ID for a saved revision, or None to generate a new ID.
+            metadata: Layer schema read from the file.
+            inventory: Encoded choices for the file's string fields.
+
+        Returns:
+            Published metadata that the browser can reopen with its upload identity.
+
+        Raises:
+            UploadError: If the file exceeds a quota or publication fails.
+            OSError: If the staged files cannot be published on disk.
+        """
         upload = VectorUpload(
             **metadata.model_dump(),
             id=identifier if identifier is not None else uuid4(),

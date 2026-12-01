@@ -84,7 +84,7 @@ def create_vector_edit_router(
     uploads: VectorUploadStore,
     read_artifact_owner: Callable[[Request, Response], str],
     *,
-    upload_slots: RequestSlots,
+    slots: RequestSlots,
 ) -> APIRouter:
     """Provide filtered geometry reads and saves of new private vector snapshots.
 
@@ -93,7 +93,7 @@ def create_vector_edit_router(
             and applied predicate, including references to other polygon layers.
         uploads: Existing private GeoPackage owner and admission.
         read_artifact_owner: Browser ownership used by run or drawing filter sources.
-        upload_slots: Shared capacity for inspecting the completed revision before publication.
+        slots: Shared workers for reading features and writing and inspecting revisions.
 
     Returns:
         Same-origin vector editing router. It requires no rendering publication.
@@ -167,7 +167,7 @@ def create_vector_edit_router(
         async def read_selected() -> PolygonEditRead:
             """Read the selected feature while its source is open."""
             async with open_edit_source(payload.source, owners) as source:
-                return await read_polygon_edit(source, payload.target)
+                return await read_polygon_edit(source, payload.target, slots)
 
         try:
             return await run_until_http_disconnect(request, read_selected())
@@ -225,7 +225,7 @@ def create_vector_edit_router(
                         owner,
                         payload.name.strip() or "Edited polygons",
                         partial(write_polygon_edit, source, payload),
-                        slots=upload_slots,
+                        slots=slots,
                         identifier=identifier,
                     )
             except VectorUploadError:
