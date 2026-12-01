@@ -20,7 +20,7 @@
         <p id="raster-first-sample-hint" role="status" hidden>
           <span class="sample-click-verb">Click</span><span class="sample-tap-verb">Tap</span> a spot on the raster to see a histogram for that area.
         </p>
-        <section id="temporal-scrubber" class="temporal-scrubber" data-map-panel aria-label="Map timeline" hidden>
+        <section id="temporal-scrubber" class="temporal-scrubber" data-map-panel data-pixel-picker-obstacle="bottom" aria-label="Map timeline" hidden>
           <div class="timeline-settings">
             <label>Layer <select data-timeline="layer"></select></label>
             <label><span data-timeline="monthCaption">Month</span> <select data-timeline="month"></select></label>
@@ -72,7 +72,7 @@
       <section
         class="control-panel"
         id="control-panel"
-        data-map-panel
+        data-map-panel data-pixel-picker-obstacle="left"
         aria-label="CONTROL LABEL TO BE SET BY CONFIGURATION"
       >
         <div class="panel-heading">
@@ -606,7 +606,7 @@
       <button
         class="map-panel-toggle map-panel-toggle--left map-panel-opener"
         id="open-panel"
-        data-map-panel
+        data-map-panel data-pixel-picker-obstacle="left"
         type="button"
         aria-controls="control-panel"
         aria-expanded="false"

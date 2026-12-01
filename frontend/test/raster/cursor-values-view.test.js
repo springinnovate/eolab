@@ -167,13 +167,18 @@ test("presentation refresh rejects changing the sampled point or numeric result"
 test("pixel picker anchors its marker and keeps the readout clear of Map tools and viewport edges", () => {
   const documentContext = new FakeRasterControlDocument();
   documentContext.defaultView = { innerWidth: 300, innerHeight: 220 };
+  const catalog = documentContext.querySelector("#control-panel");
+  catalog.setAttribute("data-pixel-picker-obstacle", "left");
+  catalog.getBoundingClientRect = () => ({ left: 8, right: 66, top: 8, bottom: 212 });
   const toolbar = documentContext.querySelector("#map-interaction-tools");
   toolbar.setAttribute("data-pixel-picker-obstacle", "");
   toolbar.getBoundingClientRect = () => ({ left: 210, right: 292, top: 8, bottom: 88 });
+  const timeline = documentContext.querySelector("#temporal-scrubber");
+  timeline.setAttribute("data-pixel-picker-obstacle", "bottom");
   const view = new RasterCursorValuesView(documentContext);
   const root = documentContext.querySelector("#raster-cursor-values");
+  const marker = documentContext.querySelector("#raster-cursor-marker");
 
-  view.move({ clientX: 290, clientY: 210 });
   const snapshot = {
     position: { latitude: 1, longitude: 2 },
     omittedCount: 0,
@@ -181,21 +186,24 @@ test("pixel picker anchors its marker and keeps the readout clear of Map tools a
       { label: "elevation", state: "value", value: 50, errorMessage: "" },
     ],
   };
+  // The 120 px readout reaches the 5 px gap at x = 71. Walk past it and back.
+  for (const [clientX, expectedLeft] of [[68, 82], [71, 85], [72, 85], [150, 85], [195, 85], [69, 83]]) {
+    view.move({ clientX, clientY: 32 });
+    view.render({ ...snapshot, position: { latitude: 3, longitude: clientX / 10 } });
+    assert.equal(root.style.left, `${expectedLeft}px`, `readout at pointer x = ${clientX}`);
+    assert.equal(root.style.top, "46px");
+    assert.equal(marker.style.left, `${clientX}px`);
+    assert.equal(marker.style.top, "32px");
+  }
+
+  view.move({ clientX: 290, clientY: 210 });
   view.render(snapshot);
 
-  assert.equal(root.style.left, "156px");
+  assert.equal(root.style.left, "172px", "the readout stops at the viewport edge below the tools");
   assert.equal(root.style.top, "148px");
-  const marker = documentContext.querySelector("#raster-cursor-marker");
   assert.equal(marker.style.left, "290px");
   assert.equal(marker.style.top, "210px");
   assert.equal(marker.hidden, false);
-
-  view.move({ clientX: 150, clientY: 32 });
-  view.render({ ...snapshot, position: { latitude: 3, longitude: 4 } });
-  assert.equal(root.style.left, "16px", "the readout fits the viewport on the right but overlaps Map tools");
-  assert.equal(root.style.top, "46px");
-  assert.equal(marker.style.left, "150px");
-  assert.equal(marker.style.top, "32px");
 
   view.move({ clientX: 150, clientY: 100 });
   view.render({ ...snapshot, position: { latitude: 5, longitude: 4 } });
@@ -204,8 +212,7 @@ test("pixel picker anchors its marker and keeps the readout clear of Map tools a
   toolbar.getBoundingClientRect = () => ({ left: 210, right: 292, top: 60, bottom: 110 });
   view.move({ clientX: 275, clientY: 55 });
   view.render({ ...snapshot, position: { latitude: 6, longitude: 4 } });
-  assert.ok(parseFloat(root.style.left) + root.getBoundingClientRect().width <= 210,
-    "a pick in a gap between controls clears the next row even when a simple flip still overlaps");
+  assert.equal(root.style.left, "85px", "a pick in a gap clears the next row of controls by 5 px");
 
   toolbar.getBoundingClientRect = () => ({ left: 8, right: 292, top: 60, bottom: 110 });
   view.move({ clientX: 150, clientY: 55 });
@@ -213,6 +220,27 @@ test("pixel picker anchors its marker and keeps the readout clear of Map tools a
   assert.ok(parseFloat(root.style.top) >= 110, "the readout clears a toolbar that spans the viewport");
   assert.ok(parseFloat(root.style.top) + root.getBoundingClientRect().height <= 212);
   assert.equal(marker.style.top, "55px");
+
+  toolbar.getBoundingClientRect = () => ({ left: 210, right: 292, top: 8, bottom: 212 });
+  view.move({ clientX: 180, clientY: 208 });
+  view.render({ ...snapshot, position: { latitude: 8, longitude: 4 } });
+  assert.equal(root.style.left, "85px");
+  assert.equal(root.style.top, "146px", "the readout flips above the pick at the bottom-right corner");
+
+  timeline.getBoundingClientRect = () => ({ left: 70, right: 205, top: 155, bottom: 210 });
+  view.move({ clientX: 185, clientY: 125 });
+  view.render({ ...snapshot, position: { latitude: 9, longitude: 4 } });
+  assert.equal(root.style.left, "85px");
+  assert.equal(root.style.top, "63px", "the timeline covers the space below but the readout fits above");
+  assert.equal(marker.style.left, "185px");
+  assert.equal(marker.style.top, "125px");
+
+  catalog.getBoundingClientRect = () => ({ left: 8, right: 130, top: 100, bottom: 212 });
+  view.move({ clientX: 180, clientY: 90 });
+  view.render({ ...snapshot, position: { latitude: 10, longitude: 4 } });
+  assert.equal(root.style.left, "85px");
+  assert.equal(root.style.top, "28px",
+    "the readout fits above the pick when the gap between the Catalog and Map tools is too narrow below");
 
   view.clear();
   assert.equal(marker.hidden, true);
