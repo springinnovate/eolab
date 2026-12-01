@@ -922,6 +922,7 @@ def create_app(
     application.include_router(create_spatial_filter_router(
         vector_selection_reader, published_vectors,
         lambda request, response: get_processing_session_owner_hash(request, response, processing_session_ttl),
+        request_slots,
     ))
     application.include_router(
         create_vector_sampling_router(

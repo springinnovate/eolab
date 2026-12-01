@@ -1,6 +1,8 @@
 """Check which original features survive exact layer intersection."""
 
 import asyncio
+import struct
+import tracemalloc
 import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -22,7 +24,9 @@ from eolab_app.attribute_filter import VectorFilter
 from eolab_app.bounded_geometry import GeometryValidationError
 from eolab_app.bounded_vector import VectorReadLimits, count_selected_features, resolve_vector_file_selection
 from eolab_app.catalog_selection import (
+    CatalogSelection,
     ResolvedCatalogSelection,
+    SelectionUnavailableError,
     UploadedSelection,
     DrawingSelection,
     VectorSelection,
@@ -328,7 +332,7 @@ def test_mixed_filter_counts_and_pages_original_features(tmp_path: Path, match: 
 
     bound = asyncio.run(bind_intersections(target, read_polygons))
     assert count_selected_features(bound) == {"matched": len(expected), "total": 4}
-    assert display_feature_ranges(bound, bound.matches.ids) == ("1" if match == "all" else "1:4")
+    assert asyncio.run(display_feature_ranges(bound, bound.matches.ids, LocalReadSlots(1))) == ("1" if match == "all" else "1:4")
     page = read_parcel_rows(bound, "group", ("group",), 0, 10)
     assert [row.properties["group"] for row in page.rows] == expected
     attributes = asyncio.run(
@@ -336,6 +340,80 @@ def test_mixed_filter_counts_and_pages_original_features(tmp_path: Path, match: 
     )
     assert [feature.properties["group"] for feature in attributes.features] == expected
 
+
+def test_shapefile_display_ranges_read_only_selected_mappings(tmp_path: Path) -> None:
+    """Translate sparse, reordered records and bound memory for one match in a large index.
+
+    Args:
+        tmp_path: Directory for the GeoTools format index and original Shapefile.
+    """
+    from tests.test_vector_assessment import write_point_shapefile
+
+    path = tmp_path / "roads.shp"
+    write_point_shapefile(path)
+    layer = ResolvedCatalogSelection(
+        CatalogSelection(collectionId="eolab-mounted-vectors", itemId="roads",
+                         assetKey="shp", layerName="roads", filter=VectorFilter()),
+        path, "ESRI Shapefile", None,
+    )
+    sidecar = path.with_suffix(".fix")
+
+    def ranges(*records: int, workers: int = 1) -> str:
+        """Return published WMS feature-ID intervals for the selected native records.
+
+        Args:
+            records: Zero-based Shapefile record numbers supplied by the spatial comparison.
+            workers: Available test capacity, including zero for a saturated worker.
+
+        Returns:
+            Display intervals in ascending persistent-ID order.
+        """
+        return asyncio.run(asyncio.wait_for(
+            display_feature_ranges(layer, frozenset(records), LocalReadSlots(workers)), 5
+        ))
+
+    assert ranges(0, 1, 4, workers=0) == "1:2,5"
+    pairs = [(40, 8), (91, 2), (43, 5), (41, 2), (42, 9)]
+    sidecar.write_bytes(
+        struct.pack(">Bqi", 1, len(pairs), 1)
+        + b"".join(struct.pack(">qi", *pair) for pair in pairs)
+    )
+    assert ranges(2) == "41"
+    assert ranges(9, 8, 5, 2) == "40:43"
+    with pytest.raises(SelectionUnavailableError, match="no display ID"):
+        ranges(7)
+    count = 100_000
+    with sidecar.open("wb") as index:
+        index.write(struct.pack(">Bqi", 1, count, 0))
+        for record in range(count):
+            index.write(struct.pack(">qi", record + 10, record))
+    tracemalloc.start()
+    try:
+        assert ranges(count - 1) == str(count + 9)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < sidecar.stat().st_size, "One selected feature retained the whole index"
+
+    sidecar.write_bytes(b"truncated")
+    assert ranges(workers=0) == ""
+    for invalid_index in (
+        b"truncated", struct.pack(">Bqi", 2, 0, 0),
+        struct.pack(">Bqiqi", 1, 2, 0, 15, 0),
+    ):
+        sidecar.write_bytes(invalid_index)
+        with pytest.raises(SelectionUnavailableError, match="could not be read"):
+            ranges(0)
+
+    outside = tmp_path / "other"
+    outside.mkdir()
+    external_index = sidecar.replace(outside / sidecar.name)
+    try:
+        sidecar.symlink_to(external_index)
+    except OSError:
+        return  # Some Windows filesystems do not permit unprivileged symbolic links.
+    with pytest.raises(SelectionUnavailableError, match="outside its source directory"):
+        ranges(0)
 
 def test_public_map_filter_requires_the_private_boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Apply a filtered upload to a public catalog layer and reject another browser and later deletion.
@@ -390,7 +468,7 @@ def test_public_map_filter_requires_the_private_boundary(tmp_path: Path, monkeyp
     reader = VectorSamplingService(StaticCatalog(item), MountedVectorResolver(tmp_path), uploads=uploads, comparison_executor=run_job, read_drawing=read_drawing)
     app.include_router(create_vector_sampling_router(reader))
     app.include_router(create_vector_uploads_router(uploads, LocalReadSlots(1)))
-    app.include_router(create_spatial_filter_router(reader, registry, lambda request, response: "unused"))
+    app.include_router(create_spatial_filter_router(reader, registry, lambda request, response: "unused", LocalReadSlots(1)))
     with TestClient(app, base_url="https://testserver") as owner, TestClient(app, base_url="https://testserver") as other:
         uploaded = owner.post(BASE, params={"name": "Private boundary"}, headers=HEADERS,
                               content=write_layer(tmp_path / "mask.gpkg"))

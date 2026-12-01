@@ -1,6 +1,5 @@
 """Apply map intersection filters with independent access to every original layer."""
 
-import asyncio
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 
@@ -26,6 +25,7 @@ from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.sources import PublishedVectorRegistry
 from eolab_app.drawings.models import DrawingProperties
 from eolab_app.attribute_filter import validate_filter, AttributeFilterError
+from eolab_jobs.scheduling import RequestSlots
 
 
 class SpatialMapFilter(BaseModel):
@@ -47,7 +47,7 @@ class DrawnIntersection(BaseModel):
 
 def create_spatial_filter_router(
     reader: VectorSamplingService, registry: PublishedVectorRegistry,
-    processing_owner: Callable[[Request, Response], str],
+    processing_owner: Callable[[Request, Response], str], slots: RequestSlots,
 ) -> APIRouter:
     """Connect map filtering to authorized original-vector and drawing reads.
 
@@ -55,6 +55,7 @@ def create_spatial_filter_router(
         reader: Source reader independent of map publication and visibility.
         registry: Map registry for the target's existing display.
         processing_owner: HTTP authority for private run files and drawings.
+        slots: Shared capacity for reading the selected Shapefile's display IDs.
 
     Returns:
         Private, same-origin map and drawing filter endpoints.
@@ -79,7 +80,7 @@ def create_spatial_filter_router(
                     raise HTTPException(409, "The target map layer changed. Open its filter again.")
                 if resolved.matches is None:
                     raise HTTPException(422, "Choose an Intersects layer condition.")
-                ranges = await asyncio.to_thread(display_feature_ranges, resolved, resolved.matches.ids)
+                ranges = await display_feature_ranges(resolved, resolved.matches.ids, slots)
                 alias = registry.authorize_filter(base.upstream_layer_name or body.layerName, body.selection.filter,
                                                   body.selection.calculated_fields, ranges)
                 return {"layerName": alias, "filter": body.selection.filter.model_dump(mode="json", by_alias=True),
