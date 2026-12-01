@@ -54,6 +54,9 @@ body,
   --catalog-inspector-width: clamp(340px, 25vw, 400px);
   --workspace-edge: 16px;
   --panel-toggle-size: 34px;
+  /* The 7px workspace row chevron sits 15px inside the edge. */
+  --workspace-chevron-center-inset: 18.5px;
+  --panel-close-edge-padding: max(0px, calc(var(--workspace-chevron-center-inset) - var(--panel-toggle-size) / 2));
   --workspace-gap: 16px;
 }
 
@@ -341,6 +344,9 @@ h5 {
 .map-panel-close {
   display: grid;
   place-items: center;
+  /* A larger touch target extends inward while its icon stays aligned with the chevron. */
+  grid-template-columns: min(100%, calc(2 * var(--workspace-chevron-center-inset)));
+  justify-content: end;
   flex: none;
   inline-size: var(--panel-toggle-size);
   block-size: var(--panel-toggle-size);
@@ -354,8 +360,8 @@ h5 {
 
 .map-panel-close[hidden] { display: none; }
 .map-panel-close svg {
-  inline-size: 26px;
-  block-size: 26px;
+  inline-size: 20px;
+  block-size: 20px;
   border-radius: inherit;
   background: var(--surface-3);
   fill: none;
@@ -364,6 +370,7 @@ h5 {
   stroke-linecap: round;
 }
 .map-panel-close:is(:hover, :focus-visible) svg { background: var(--surface-4); color: var(--text-1); }
+.map-panel-close:focus-visible { outline-offset: -2px; }
 .map-panel-close:active svg { background: var(--surface-selected); }
 
 .map-panel-opener::before {
@@ -2880,9 +2887,9 @@ div.chart-tooltip {
 
 #app:not(:is(.is-expanded-catalog-workspace, .is-expanded-map-layers-workspace)) .workspace-disclosure::after {
   top: 50%;
-  right: 15px;
+  right: var(--workspace-chevron-center-inset);
   left: auto;
-  transform: translateY(-50%) rotate(-45deg);
+  transform: translate(50%, -50%) rotate(-45deg);
 }
 
 #app:not(.is-control-panel-collapsed):not(:is(.is-expanded-catalog-workspace, .is-expanded-map-layers-workspace)) #map {
@@ -2908,7 +2915,7 @@ div.chart-tooltip {
 .panel-header {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-row: 1;
-  padding: 10px 14px;
+  padding: 10px var(--panel-close-edge-padding) 10px 14px;
 }
 
 .panel-identity {
@@ -3174,9 +3181,9 @@ div.chart-tooltip {
 
 .workspace-disclosure[aria-expanded="true"]::after {
   top: 50%;
-  right: 15px;
+  right: var(--workspace-chevron-center-inset);
   left: auto;
-  transform: translateY(-50%) rotate(135deg);
+  transform: translate(50%, -50%) rotate(135deg);
 }
 
 #toggle-catalog-workspace {
@@ -3744,13 +3751,13 @@ article.raster-histogram-summary {
 
   .workspace-disclosure::after {
     top: 50%;
-    right: 15px;
+    right: var(--workspace-chevron-center-inset);
     left: auto;
-    transform: translateY(-50%) rotate(-45deg);
+    transform: translate(50%, -50%) rotate(-45deg);
   }
 
   .workspace-disclosure[aria-expanded="true"]::after {
-    transform: translateY(-50%) rotate(45deg);
+    transform: translate(50%, -50%) rotate(45deg);
   }
 
   .workspace-disclosure[aria-expanded="true"] {
@@ -3805,7 +3812,7 @@ article.raster-histogram-summary {
   }
 
   .panel-header {
-    padding: 9px 11px;
+    padding: 9px var(--panel-close-edge-padding) 9px 11px;
   }
 
   .workspace-disclosure {
@@ -3843,7 +3850,7 @@ article.raster-histogram-summary {
   }
 
   .panel-header {
-    padding: 5px 8px;
+    padding: 5px var(--panel-close-edge-padding) 5px 8px;
   }
 
   .panel-header h1 {
@@ -4242,12 +4249,13 @@ article.raster-histogram-summary {
   grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
   align-self: flex-end;
   max-width: 100%;
-  padding: 4px 6px;
+  padding: 4px 6px 4px var(--panel-close-edge-padding);
   border: 1px solid var(--border-1);
   border-radius: var(--radius);
   background: var(--surface-1);
   pointer-events: auto;
 }
+.map-tools-header .map-panel-close { justify-content: start; }
 #app[data-inspection-expanded="true"] .map-tools-header { align-self: stretch; }
 .map-tool-chooser {
   display: inline-flex;
