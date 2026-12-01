@@ -527,35 +527,6 @@ h5 {
   display: none;
 }
 
-.map-layer-removal {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 4px;
-  padding: 6px;
-  border: 1px dashed var(--border-2);
-  border-radius: var(--radius);
-  color: var(--text-3);
-}
-
-.map-layer-removal[hidden] {
-  display: none;
-}
-
-.map-layer-removal .secondary-button {
-  margin: 0;
-  padding: 4px 6px;
-  font-size: var(--font-size-ui);
-}
-
-.map-layer-removal p {
-  grid-column: 1 / -1;
-  margin: 0;
-  font-size: var(--font-size-support);
-  color: var(--status-danger);
-  overflow-wrap: anywhere;
-}
-
 .map-layer-source-actions {
   --font-size-ui: 0.86rem;
   display: flex;
@@ -847,6 +818,8 @@ h5 {
 
 .raster-layer-list {
   display: grid;
+  align-content: start;
+  overflow-anchor: none;
   gap: 0;
   margin: 0;
   padding: 6px 0;
@@ -862,6 +835,8 @@ h5 {
 }
 
 .raster-layer-row {
+  --layer-close-size: 20px;
+  --layer-card-padding: 3px;
   position: relative;
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
@@ -871,7 +846,7 @@ h5 {
   border: 1px solid transparent;
   border-bottom-color: var(--border-2);
   border-radius: 0;
-  padding: 3px;
+  padding: var(--layer-card-padding);
   background: var(--surface-2);
   transition:
     border-color 120ms ease,
@@ -1173,14 +1148,26 @@ h5 {
 .map-layer-rename svg { width: 9px; height: 9px; }
 .raster-layer-row .map-layer-rename:hover { background: var(--surface-selected); }
 .map-layer-filter-action.has-active-filter { color: var(--brand-hover); text-decoration: underline; text-underline-offset: 3px; }
+.map-layer-primary-row:has(> .map-layer-remove-button),
+.has-group-heading:has(.map-layer-remove-button) > .map-layer-group-heading {
+  padding-inline-end: calc(var(--layer-close-size) + 4px);
+}
 .raster-layer-row .map-layer-remove-button {
-  flex: none;
-  margin-inline-start: auto;
+  position: absolute;
+  inset-block-start: var(--layer-card-padding);
+  inset-inline-end: var(--layer-card-padding);
+  width: var(--layer-close-size);
+  height: var(--layer-close-size);
   color: var(--text-3);
   font-size: 1rem;
   line-height: 1;
 }
 .raster-layer-row .map-layer-remove-button:hover { color: var(--status-danger); }
+.raster-layer-row.map-layer-removal { grid-template-rows: minmax(0, 1fr); }
+.map-layer-removal .map-layer-primary-row { min-height: 0; height: 100%; }
+.map-layer-removal .map-layer-identity { max-height: 100%; overflow: auto; padding-inline-start: 21px; }
+.map-layer-removal .raster-layer-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-layer-removal .map-layer-kind { margin-inline-start: 0; }
 .raster-layer-error { grid-column: 1 / -1; margin: 4px 0; font-size: var(--font-size-title); overflow-wrap: anywhere; }
 .temporal-layer-controls { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px; min-width: 0; }
 .temporal-layer-controls label { display: grid; gap: 3px; min-width: 0; color: var(--text-2); font-size: var(--font-size-support); }
@@ -1269,7 +1256,8 @@ h5 {
   .map-layer-source-actions .annotation-layer-tools > summary,
   .map-layer-visibility-actions button,
   #map-layers-sort { min-height: 44px; min-width: 44px; }
-  .raster-layer-row { grid-template-columns: 44px minmax(0, 1fr); }
+  .raster-layer-row { --layer-close-size: 44px; grid-template-columns: 44px minmax(0, 1fr); }
+  .map-layer-removal .map-layer-identity { padding-inline-start: 47px; }
   .map-layer-drag-handle { width: 44px; height: 44px; }
   .raster-layer-visibility,
   .raster-layer-row .secondary-button,

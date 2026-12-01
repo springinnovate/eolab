@@ -67,8 +67,9 @@ test("staged custom names survive attachment and removal Undo snapshots", async 
     const key = staged.key;
     assert.equal(controller.getRecord(key).entry.customName, "Countries");
     controller.removeWithUndo(key);
-    assert.equal(controller.removedLayer.customName, "Countries");
-    const restored = await controller.stage(catalogItem("boundaries"), adapter, controller.removedLayer);
+    const [removal] = controller.removals;
+    assert.equal(removal.snapshot.customName, "Countries");
+    const restored = await controller.stage(catalogItem("boundaries"), adapter, removal.snapshot);
     controller.restoreStagedLayer(restored, 0);
     assert.equal(controller.snapshots()[0].label, "Countries");
     assert.equal(controller.snapshots()[0].customName, "Countries");
@@ -945,7 +946,7 @@ test("saved ordering applies atomically without user-reorder callbacks or focus 
  */
 function undoFixture() {
     const view = createView();
-    view.showRemoval = (removal, busy, error) => { view.removal = { label: removal?.label ?? null, index: removal?.index, busy, error }; };
+    view.showRemovals = (cards, restoring) => { view.cards = cards; view.restoring = restoring; };
     const adapter = createAdapter("undo");
     adapter.exportSavedState = record => ({ color: record.state.color ?? "red" });
     const fixture = { beforeRestore: async () => {} };
@@ -993,7 +994,7 @@ test("Add another view restores copied presentation through its owner without re
     assert.equal(first.state.color, "blue");
     assert.deepEqual(first.fieldFormats, fieldFormats);
     assert.equal(first.entry.label, "Blue view");
-    assert.equal(controller.removedLayer, null, "adding a view does not replace removal Undo");
+    assert.deepEqual(controller.removals, [], "adding a view does not create a removal Undo");
     controller.destroy();
 });
 
@@ -1010,13 +1011,13 @@ test("Catalog and custom layers retain their explicit kind in a mixed stack thro
     const expected = [[otherKey, false], [customKey, true], [originalKey, false]];
     assert.deepEqual(controller.snapshots().map(layer => [layer.key, layer.isCustom]), expected);
     controller.removeWithUndo(customKey);
-    assert.equal(controller.removedLayer.isCustom, true);
+    assert.equal(controller.removals[0].snapshot.isCustom, true);
     await controller.undoLayerRemoval();
     assert.deepEqual(controller.snapshots().map(layer => [layer.key, layer.isCustom]), expected);
     assert.equal(controller.getRecord(customKey).entry.visible, false);
     assert.equal(controller.getRecord(customKey).entry.label, "Comparison");
     controller.removeWithUndo(originalKey);
-    assert.equal(controller.removedLayer.isCustom, false);
+    assert.equal(controller.removals[0].snapshot.isCustom, false);
     await controller.undoLayerRemoval();
     assert.deepEqual(controller.snapshots().map(layer => [layer.key, layer.isCustom]), expected);
     controller.destroy();
@@ -1113,21 +1114,30 @@ test("Undo restores the last removed layer's order, visibility, opacity and appe
     const priorLayer = controller.getLeafletLayer(key);
     view.handlers.onRemove(key);
     assert.equal(controller.getLeafletLayer(key), null);
-    assert.equal(view.removal.label, "undo b");
-    await controller.undoLayerRemoval();
+    assert.equal(view.cards[0].snapshot.label, "undo b");
+    const [middle] = view.cards;
+    view.handlers.onRemove(getCatalogItemKey(catalogItem("a")));
+    const bottom = view.cards[1];
+    await controller.undoLayerRemoval(middle);
+    assert.deepEqual(controller.snapshots().map(layer => layer.item.id), ["c", "b"]);
+    assert.deepEqual(view.cards, [bottom]);
+    await controller.undoLayerRemoval(bottom);
     assert.deepEqual(controller.snapshots().map(layer => layer.item.id), ["c", "b", "a"]);
     assert.equal(controller.activeKey, active);
     assert.equal(controller.getRecord(key).state.color, "blue");
     assert.equal(controller.getRecord(key).entry.opacity, 0.25);
     assert.equal(controller.getRecord(key).entry.visible, false);
     assert.notEqual(controller.getLeafletLayer(key), priorLayer);
-    assert.equal(view.removal.label, null);
+    assert.deepEqual(view.cards, []);
 });
 
 test("deleting a source cancels its pending Undo without affecting another layer", async () => {
     const h = undoFixture();
     await h.controller.show(catalogItem("a"), h.adapter);
     await h.controller.show(catalogItem("b"), h.adapter);
+    await h.controller.show(catalogItem("c"), h.adapter);
+    h.controller.removeWithUndo(getCatalogItemKey(catalogItem("c")));
+    const [other] = h.view.cards;
     const key = getCatalogItemKey(catalogItem("a"));
     h.controller.removeWithUndo(key);
     let finish;
@@ -1136,26 +1146,29 @@ test("deleting a source cancels its pending Undo without affecting another layer
     h.controller.forgetUnavailableRemoval(snapshot => snapshot.key === key);
     finish(); await pending;
     assert.equal(h.controller.getRecord(key), null);
-    assert.equal(h.view.removal.label, null);
+    assert.deepEqual(h.view.cards, [other]);
     assert.equal(h.controller.snapshots().length, 1);
+    h.beforeRestore = async () => {};
+    await h.controller.undoLayerRemoval(other);
+    assert.deepEqual(h.controller.snapshots().map(layer => layer.item.id), ["c", "b"]);
 });
 
-test("only the latest explicit removal is undoable, including the final layer; internal removals do not replace it", async () => {
+test("each explicit removal stays undoable, including the final layer, across internal removals", async () => {
     const { controller, view, adapter } = undoFixture();
     for (const id of ["a", "b", "c"]) await controller.show(catalogItem(id), adapter);
     controller.removeWithUndo(getCatalogItemKey(catalogItem("b")));
     controller.removeWithUndo(getCatalogItemKey(catalogItem("a")));
     controller.clear();
     assert.equal(controller.snapshots().length, 0);
-    assert.equal(view.removal.label, "undo a");
+    assert.deepEqual(view.cards.map(card => card.snapshot.label), ["undo b", "undo a"]);
     await controller.undoLayerRemoval();
     assert.deepEqual(controller.snapshots().map(layer => layer.item.id), ["a"]);
     controller.removeWithUndo(getCatalogItemKey(catalogItem("a")));
     assert.equal(controller.snapshots().length, 0);
-    assert.equal(view.removal.label, "undo a");
+    assert.equal(view.cards.some(card => card.snapshot.label === "undo a"), true);
     await controller.undoLayerRemoval();
     await controller.undoLayerRemoval();
-    assert.equal(controller.snapshots().length, 1);
+    assert.deepEqual(controller.snapshots().map(layer => layer.item.id), ["b", "a"]);
 });
 
 test("failed restoration keeps Undo for retry and never overwrites a re-added layer", async () => {
@@ -1167,21 +1180,21 @@ test("failed restoration keeps Undo for retry and never overwrites a re-added la
     controller.removeWithUndo(key);
     fixture.beforeRestore = async () => { throw new Error("Source unavailable"); };
     await controller.undoLayerRemoval();
-    assert.match(view.removal.error, /Source unavailable/);
-    assert.equal(view.removal.busy, false);
+    assert.match(view.cards[0].error, /Source unavailable/);
+    assert.equal(view.restoring, null);
     fixture.beforeRestore = async () => {};
     await controller.show(item, adapter);
     const readded = controller.getRecord(key);
     await controller.undoLayerRemoval();
     assert.equal(controller.getRecord(key), readded);
-    assert.ok(view.removal.error);
+    assert.ok(view.cards[0].error);
     controller.remove(item);
     await controller.undoLayerRemoval();
     assert.equal(controller.snapshots().length, 1);
-    assert.equal(view.removal.label, null);
+    assert.deepEqual(view.cards, []);
 });
 
-test("a delayed Undo cannot resurrect a layer after reset or replace a newer removal", async () => {
+test("reset invalidates a delayed Undo and removing another layer preserves both independent actions", async () => {
     for (const reset of [true, false]) {
         const fixture = undoFixture();
         const { controller, view, adapter } = fixture;
@@ -1194,11 +1207,11 @@ test("a delayed Undo cannot resurrect a layer after reset or replace a newer rem
         else controller.removeWithUndo(getCatalogItemKey(catalogItem("b")));
         release();
         await undo;
-        assert.equal(controller.snapshots().length, 0);
-        assert.equal(view.removal.label, reset ? "undo a" : "undo b");
+        assert.deepEqual(controller.snapshots().map(layer => layer.item.id), reset ? [] : ["a"]);
+        assert.equal(view.cards[0].snapshot.label, reset ? "undo a" : "undo b");
         fixture.beforeRestore = async () => {};
         await controller.undoLayerRemoval();
-        assert.deepEqual(controller.snapshots().map(layer => layer.item.id), [reset ? "a" : "b"]);
+        assert.deepEqual(controller.snapshots().map(layer => layer.item.id), reset ? ["a"] : ["b", "a"]);
     }
 });
 
@@ -1226,25 +1239,28 @@ test("owner cleanup invalidates in-flight Undo without replacing its saved data"
     release();
     await undo;
     assert.equal(controller.snapshots().length, 0);
-    assert.equal(view.removal.label, "undo a");
+    assert.equal(view.cards[0].snapshot.label, "undo a");
 });
 
-test("dismissal forgets Undo and a newer removal supplies its own row position", async () => {
+test("dismissing one card preserves neighboring Undo offers and their drawing positions", async () => {
     const { controller, view, adapter } = undoFixture();
     for (const id of ["a", "b", "c"]) await controller.show(catalogItem(id), adapter);
     controller.removeWithUndo(getCatalogItemKey(catalogItem("b")));
-    assert.equal(view.removal.index, 1);
+    const [middle] = view.cards;
+    assert.equal(middle.cardIndex, 1);
     controller.removeWithUndo(getCatalogItemKey(catalogItem("a")));
-    assert.equal(view.removal.label, "undo a");
-    assert.equal(view.removal.index, 1);
-    view.handlers.onDismissRemoval();
-    assert.equal(view.removal.label, null);
-    await controller.undoLayerRemoval();
-    assert.deepEqual(controller.snapshots().map(layer => layer.item.id), ["c"]);
+    const bottom = view.cards[1];
+    assert.equal(bottom.snapshot.label, "undo a");
+    assert.equal(bottom.cardIndex, 2);
+    view.handlers.onDismissRemoval(middle);
+    assert.deepEqual(view.cards, [bottom]);
+    assert.equal(bottom.cardIndex, 1);
+    await controller.undoLayerRemoval(bottom);
+    assert.deepEqual(controller.snapshots().map(layer => layer.item.id), ["c", "a"]);
     controller.removeWithUndo(getCatalogItemKey(catalogItem("c")));
-    assert.equal(view.removal.index, 0);
+    assert.equal(view.cards[0].cardIndex, 0);
     await controller.undoLayerRemoval();
-    assert.deepEqual(controller.snapshots().map(layer => layer.item.id), ["c"]);
+    assert.deepEqual(controller.snapshots().map(layer => layer.item.id), ["c", "a"]);
 });
 
 test("dismissing an in-flight Undo prevents its delayed response from restoring the layer", async () => {
@@ -1256,11 +1272,11 @@ test("dismissing an in-flight Undo prevents its delayed response from restoring 
     fixture.beforeRestore = () => new Promise(resolve => { release = resolve; });
     const undo = controller.undoLayerRemoval();
     controller.dismissLayerRemoval();
-    assert.equal(view.removal.label, null);
+    assert.deepEqual(view.cards, []);
     release();
     await undo;
     assert.equal(controller.snapshots().length, 0);
-    assert.equal(view.removal.label, null);
+    assert.deepEqual(view.cards, []);
 });
 
 test("legend inclusion changes presentation without changing visibility or requesting map tiles", async () => {

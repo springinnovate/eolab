@@ -57,15 +57,15 @@ class FakeLayerStackElement extends EventTarget {
   contains(node) { return node === this || this.children.some(child => child.contains(node)); }
 
   /**
-   * Find the first descendant matching a tag name.
-   * @param {string} tagName HTML tag name.
+   * Find the first descendant matching a tag name or a single CSS class.
+   * @param {string} selector HTML tag or class selector.
    * @return {FakeLayerStackElement|null} Matching element, if present.
    */
-  querySelector(tagName) {
+  querySelector(selector) {
     for (const child of this.children) {
       if (!(child instanceof FakeLayerStackElement)) continue;
-      if (child.tagName === tagName.toUpperCase()) return child;
-      const match = child.querySelector(tagName);
+      if (selector.startsWith(".") ? child.classList.contains(selector.slice(1)) : child.tagName === selector.toUpperCase()) return child;
+      const match = child.querySelector(selector);
       if (match) return match;
     }
     return null;
@@ -216,17 +216,11 @@ class FakeLayerStackDocument extends EventTarget {
       ["#map-layers-show-all", new FakeLayerStackElement("button", this)],
       ["#map-layers-hide-all", new FakeLayerStackElement("button", this)],
       ["#map-layers-sort", new FakeLayerStackElement("select", this)],
-      ["#map-layer-removal", new FakeLayerStackElement("li", this)],
-      ["#map-layer-removal-message", new FakeLayerStackElement("p", this)],
-      ["#undo-layer-removal", new FakeLayerStackElement("button", this)],
-      ["#dismiss-layer-removal", new FakeLayerStackElement("button", this)],
-      ["#map-layer-removal-error", new FakeLayerStackElement("p", this)],
       ["#map-filter-indicators", new FakeLayerStackElement("div", this)],
     ]);
     this.elements.get("#raster-layer-stack").parentElement =
       this.layerScrollContainer;
     this.elements.get("#raster-layer-stack").hidden = true;
-    this.elements.get("#map-layer-removal").hidden = true;
   }
 
   /**
@@ -388,8 +382,8 @@ test("shared viewer omits removal but retains included-layer interaction tools",
     assert.throws(() => actionControl(list.children[0], action), /expected one/);
   }
   for (const action of ["visibility", "zoom", "legend"]) actionControl(list.children[0], action);
-  view.showRemoval({ label: "Old removal", index: 0 }, false, null);
-  assert.equal(documentContext.querySelector("#map-layer-removal").hidden, true);
+  view.showRemovals([{ snapshot: LAYERS[0], cardIndex: 0, error: null }], null);
+  assert.equal(elementsByClass(list, "map-layer-removal").length, 0);
 });
 
 test("duplication names the data type and disables only its pending addition", () => {
@@ -1741,49 +1735,62 @@ test("Undo removal replaces the final layer and reports busy and retry states", 
   const view = new MapLayerStackView(doc);
   let undos = 0;
   view.bind({ onUndoRemove: () => { undos++; } });
+  view.render([LAYERS[0]], null);
+  const removal = { snapshot: { ...LAYERS[0], label: "Field notes" }, cardIndex: 0, error: null };
+  view.showRemovals([removal], null);
   view.render([], null);
-  view.showRemoval({ label: "Field notes", index: 0 }, false, null);
   assert.equal(doc.querySelector("#raster-layer-stack").hidden, false);
-  assert.equal(doc.querySelector("#map-layer-removal").hidden, false);
-  const button = doc.querySelector("#undo-layer-removal");
+  const list = doc.querySelector("#raster-layer-list");
+  const card = list.children[0];
+  const button = actionControl(card, "undo-removal");
   assert.equal(button.textContent, "Undo");
-  view.showRemoval({ label: "Field notes", index: 0 }, true, null);
+  assert.equal(button.getAttribute("aria-label"), "Undo removal of Field notes");
+  assert.equal(card.querySelector(".map-layer-kind").textContent, "Removed from map");
+  view.showRemovals([removal], removal);
   assert.equal(button.disabled, true);
-  view.showRemoval({ label: "Field notes", index: 0 }, false, "Device storage is full");
+  removal.error = "Device storage is full";
+  view.showRemovals([removal], null);
   assert.equal(button.disabled, false);
-  assert.match(doc.querySelector("#map-layer-removal-error").textContent, /Device storage is full/);
+  assert.match(card.querySelector(".raster-layer-error").textContent, /Device storage is full/);
   button.dispatchEvent(new Event("click"));
-  view.showRemoval(null, false, null);
-  assert.equal(doc.querySelector("#map-layer-removal").hidden, true);
+  view.showRemovals([], null);
+  assert.equal(list.children.length, 0);
   assert.equal(doc.querySelector("#raster-layer-stack").hidden, true);
   assert.equal(undos, 1);
 });
 
-test("Undo stays at the removed row across rerenders and moves when another layer is removed", () => {
+test("Undo stays in each removed card at its original height across rerenders and subsequent removals", () => {
   const doc = new FakeLayerStackDocument();
   const view = new MapLayerStackView(doc);
-  let dismissals = 0;
-  view.bind({ onDismissRemoval: () => { dismissals++; view.showRemoval(null, false, null); } });
+  const dismissals = [];
+  view.bind({ onDismissRemoval: removal => dismissals.push(removal) });
   const list = doc.querySelector("#raster-layer-list");
-  const notice = doc.querySelector("#map-layer-removal");
-  const undo = doc.querySelector("#undo-layer-removal");
-  view.render([LAYERS[0], LAYERS[2]], null);
+  view.render(LAYERS, null);
   const firstRow = list.children[0];
-  view.showRemoval({ label: "Middle layer", index: 1 }, false, null);
-  assert.equal(list.children[1], notice);
-  assert.equal(list.children[0], firstRow, "only the placeholder is inserted; live layer controls are not rebuilt");
+  const originalCard = list.children[1];
+  const originalHeight = originalCard.getBoundingClientRect().height;
+  const middle = { snapshot: LAYERS[1], cardIndex: 1, error: null };
+  view.showRemovals([middle], null);
+  assert.equal(list.children[0], firstRow, "changing a single card preserves neighboring controls");
+  view.render([LAYERS[0], LAYERS[2]], null);
+  assert.ok(list.children[1] === originalCard, "the removed layer keeps its own card");
+  assert.equal(list.children[1].style.height, `${originalHeight}px`);
   assert.equal(list.children.length, 3);
+  const undo = actionControl(originalCard, "undo-removal");
   undo.focus();
   view.render([LAYERS[0], LAYERS[2]], null);
-  assert.equal(list.children[1], notice);
+  assert.equal(list.children[1], originalCard);
   assert.equal(doc.activeElement, undo);
+  const first = { snapshot: LAYERS[0], cardIndex: 0, error: null };
+  view.showRemovals([first, middle], null);
   view.render([LAYERS[2]], null);
-  view.showRemoval({ label: "First layer", index: 0 }, false, null);
-  assert.equal(list.children[0], notice);
-  assert.equal(list.children.length, 2, "there is only one Undo row");
-  doc.querySelector("#dismiss-layer-removal").dispatchEvent(new Event("click"));
-  assert.equal(dismissals, 1);
-  assert.equal(list.children.length, 1);
+  assert.equal(list.children.length, 3);
+  assert.equal(list.children[1], originalCard);
+  actionControl(originalCard, "dismiss-removal").dispatchEvent(new Event("click"));
+  assert.deepEqual(dismissals, [middle]);
+  view.showRemovals([first], null);
+  assert.equal(list.children.length, 2);
+  assert.equal(doc.activeElement, actionControl(list.children[1], "remove"));
   assert.equal(doc.querySelector("#raster-layer-stack").hidden, false);
 });
 
@@ -1792,8 +1799,10 @@ test("pointer reorder ignores the Undo row when finding a real layer destination
   const view = new MapLayerStackView(doc);
   const moves = [];
   view.bind({ onReorder: (key, index) => moves.push([key, index]) });
+  const removed = { ...LAYERS[0], key: "removed-bottom" };
+  view.render([...LAYERS, removed], null);
+  view.showRemovals([{ snapshot: removed, cardIndex: 3, error: null }], null);
   view.render(LAYERS, null);
-  view.showRemoval({ label: "Removed bottom layer", index: 3 }, false, null);
   const rows = doc.querySelector("#raster-layer-list").children;
   const handle = actionControl(rows[0], "reorder");
   handle.dispatchEvent(interactionEvent("pointerdown", { pointerId: 9, button: 0, clientY: 10 }));
