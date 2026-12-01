@@ -1,4 +1,4 @@
-"""Exercise HTTP filter counts and real Processing clips sharing one worker slot."""
+"""Exercise native vector field reads and Processing clips sharing worker slots."""
 
 import asyncio
 from collections.abc import Callable, Mapping
@@ -15,32 +15,36 @@ import pytest
 from app_support import post_until_disconnect
 from eolab_app.main import create_app
 from eolab_app.processing.job_store import PostgresJobStore
+from eolab_app.processing.models import ProcessingLimits
 from eolab_app.routes.vectors import create_vector_feature
 from eolab_app.vector.publication import VectorPublicationService
+from eolab_app.vector.sources import PublishedVectorRegistry
+from eolab_app.vector.styles import default_vector_style
 from eolab_app.vector_fields import visit_vector_fields
 from test_processing_concurrency import _hold_native_clip
 from test_processing_jobs import boundary, clip_inputs, store, submitted
-from tests.test_vector_categories import assessed_category_item
+from tests.test_vector_categories import assessed_category_item, category_service
 from tests.test_vector_filters import context, predicate
-from tests.test_vector_publication import RecordingPublisher
+from tests.test_uploaded_vector_rendering import RecordingRenderer
 
 _ROOT = "/api/vector-rendering"
 _COUNT = _ROOT + "/filter-counts"
 _TICKETS = (
-    "SELECT j.status,s.urgency,s.scheduling_group FROM processing.jobs j "
-    "JOIN processing.job_subscribers s ON s.job_id=j.id WHERE j.operation='vector.filter-count.v1'"
+    "SELECT j.status,s.urgency,s.scheduling_group,j.operation,j.expires_at IS NULL "
+    "FROM processing.jobs j JOIN processing.job_subscribers s ON s.job_id=j.id "
+    "WHERE j.operation LIKE 'vector.%'"
 )
 
 
 @pytest.fixture
-def count_app(
+def vector_app(
     store: PostgresJobStore,
     configured_environment: None,
     version_file_path: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[FastAPI, dict[str, str]]:
-    """Compose the real count route with the clip's database and an eight-row GeoPackage.
+    """Compose vector HTTP routes with the clip's database and an eight-row GeoPackage.
 
     Args:
         store: Disposable PostgreSQL executor database.
@@ -57,10 +61,10 @@ def count_app(
             monkeypatch.setenv(
                 "PG" + ("DATABASE" if key == "dbname" else key.upper()), value
             )
-    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
+    monkeypatch.setenv("PROCESSING_WORKER_COUNT", str(store.limits.worker_count))
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
     monkeypatch.setattr(
-        "eolab_app.main.GeoServerVectorPublisher", lambda *args: RecordingPublisher()
+        "eolab_app.main.GeoServerVectorPublisher", lambda *args: RecordingRenderer()
     )
     monkeypatch.setattr(
         "eolab_app.main.VectorPublicationService",
@@ -77,7 +81,7 @@ def count_app(
 
 
 def test_clip_blocks_only_uncached_counts(
-    count_app: tuple[FastAPI, dict[str, str]],
+    vector_app: tuple[FastAPI, dict[str, str]],
     boundary: Any,
     store: PostgresJobStore,
     tmp_path: Path,
@@ -86,13 +90,13 @@ def test_clip_blocks_only_uncached_counts(
     """Serve cached and admitted totals during a clip and withdraw a disconnected miss.
 
     Args:
-        count_app: Composed vector HTTP application and admitted layer identity.
+        vector_app: Composed vector HTTP application and admitted layer identity.
         boundary: Real Processing HTTP client and worker.
         store: Shared one-slot database.
         tmp_path: Native clip checkpoints.
         monkeypatch: Hold the clip after its native start.
     """
-    app, source = count_app
+    app, source = vector_app
     client, worker, _, _, _ = boundary
     checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume"
     monkeypatch.setattr(
@@ -192,6 +196,151 @@ def test_clip_blocks_only_uncached_counts(
 
 
 @pytest.mark.parametrize(
+    "store",
+    [ProcessingLimits(worker_count=n) for n in (1, 2)],
+    indirect=True,
+    ids=["one-slot", "two-slots"],
+)
+def test_field_summaries_share_capacity_with_a_running_clip(
+    vector_app: tuple[FastAPI, dict[str, str]],
+    boundary: Any,
+    store: PostgresJobStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Check the actual field results on each side of the interactive reservation.
+
+    Args:
+        vector_app: Production vector HTTP routes backed by an eight-row GeoPackage.
+        boundary: Real Processing clip client and worker.
+        store: Shared queue configured with one or two workers.
+        tmp_path: Directory for the native clip checkpoint.
+        monkeypatch: Hold the clip until both field reads have queued or finished.
+    """
+    app, source = vector_app
+    client, worker, _, _, _ = boundary
+    checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume"
+    monkeypatch.setattr(
+        "eolab_app.processing.raster_operations.clip_process_target",
+        partial(_hold_native_clip, checkpoint, resume),
+    )
+    numeric = {**source, "field": "score", "method": "equal-interval", "classCount": 3}
+
+    async def exercise() -> None:
+        """Observe admission, disconnect and exact results while controlling native exit."""
+        async with (
+            asyncio.timeout(60),
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app), base_url="https://testserver"
+            ) as http,
+            asyncio.TaskGroup() as field_requests,
+        ):
+            clip = submitted(client, clip_inputs(client))
+            status_url = f"/api/processing/jobs/{clip['jobId']}"
+            running = asyncio.create_task(worker.run_once())
+            disconnect = asyncio.Event()
+            try:
+                while not checkpoint.exists():
+                    await asyncio.sleep(0.02)
+                categories = field_requests.create_task(
+                    http.post(
+                        _ROOT + "/category-summaries",
+                        json={**source, "field": "category"},
+                    )
+                )
+                numbers = field_requests.create_task(
+                    http.post(_ROOT + "/numeric-classifications", json=numeric)
+                )
+                if store.limits.worker_count == 1:
+                    (await http.post(_ROOT + "/layers", json=source)).raise_for_status()
+                    plain = default_vector_style("polygon").model_dump(
+                        by_alias=True, mode="json"
+                    )
+                    graduated = {
+                        **plain,
+                        "graduated": {
+                            "field": "score",
+                            "method": "equal-interval",
+                            "classCount": 3,
+                            "palette": "blues",
+                            "rules": [],
+                        },
+                    }
+                    abandoned = field_requests.create_task(
+                        post_until_disconnect(
+                            app,
+                            _ROOT + "/styles",
+                            {**source, "style": graduated},
+                            disconnect,
+                        )
+                    )
+                    with psycopg.connect(store.conninfo, autocommit=True) as db:
+                        while len(rows := db.execute(_TICKETS).fetchall()) < 3:
+                            for request in (categories, numbers, abandoned):
+                                if request.done():
+                                    pytest.fail(
+                                        f"A field request finished while the clip held the only slot: {request.result()}"
+                                    )
+                            await asyncio.sleep(0.02)
+                        assert sorted(row[3] for row in rows) == [
+                            "vector.category-summary.v1",
+                            "vector.numeric-classification.v1",
+                            "vector.numeric-classification.v1",
+                        ]
+                        assert all(
+                            row[:2] == ("queued", 0)
+                            and row[2].startswith("browser:")
+                            and row[4]
+                            for row in rows
+                        )
+                        async with asyncio.timeout(5):
+                            styled = await http.post(
+                                _ROOT + "/styles", json={**source, "style": plain}
+                            )
+                        styled.raise_for_status()
+                        assert styled.json()["style"] == plain
+                        disconnect.set()
+                        assert await abandoned == 499
+                        assert len(db.execute(_TICKETS).fetchall()) == 2
+                    resume.touch()
+                category_response, numeric_response = await asyncio.gather(
+                    categories, numbers
+                )
+                category_response.raise_for_status()
+                numeric_response.raise_for_status()
+                if store.limits.worker_count == 2:
+                    assert client.get(status_url).json()["status"] == "running"
+                summary = category_response.json()
+                assert [
+                    (entry["value"]["value"], entry["count"])
+                    for entry in summary["values"]
+                ] == [
+                    ("A", 3),
+                    ("B", 2),
+                    ("C", 1),
+                ]
+                assert (
+                    summary["scannedFeatureCount"],
+                    summary["nullCount"],
+                    summary["unsupportedValueCount"],
+                ) == (8, 1, 1)
+                classes = numeric_response.json()["classes"]
+                assert [c["count"] for c in classes] == [3, 3, 2]
+                assert classes[0]["minimum"] is None and classes[-1]["maximum"] is None
+                assert [c["maximum"] for c in classes[:-1]] == pytest.approx(
+                    [2 / 3, 4 / 3]
+                )
+            finally:
+                disconnect.set()
+                resume.touch()
+                await running
+            assert client.get(status_url).json()["result"]["validPixels"] == 6400
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
     ("queue_capacity", "status", "category"),
     [(0, 429, "filter_count_queue_full"), (1, 503, "filter_count_queue_timeout")],
 )
@@ -252,21 +401,87 @@ def test_wait_limits_and_cached_counts_during_scheduler_outage(
     asyncio.run(exercise())
 
 
-def test_disconnected_native_count_keeps_slot_until_dataset_exit(
-    count_app: tuple[FastAPI, dict[str, str]],
+def test_field_validation_and_reads_during_scheduler_outage(
+    store: PostgresJobStore, tmp_path: Path
+) -> None:
+    """Reject invalid fields locally and report the outage for both native operations.
+
+    Args:
+        store: Real request scheduler whose database pool will be closed.
+        tmp_path: Mount containing the authoritative GeoPackage.
+    """
+    item, _ = assessed_category_item(tmp_path)
+    slots = store.request_slots()
+    styles = category_service(item, tmp_path, field_slots=slots)
+    app = FastAPI()
+    app.include_router(
+        create_vector_feature(None, None, styles, PublishedVectorRegistry()).router
+    )
+    source = {"collectionId": item["collection"], "itemId": item["id"]}
+    store.close()
+
+    async def exercise() -> None:
+        """Submit valid and invalid fields through the same unavailable scheduler."""
+        try:
+            async with httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app), base_url="https://testserver"
+            ) as http:
+                for endpoint, payload in (
+                    ("category-summaries", {"field": "category"}),
+                    (
+                        "numeric-classifications",
+                        {"field": "score", "method": "quantile", "classCount": 3},
+                    ),
+                ):
+                    invalid = await http.post(
+                        f"{_ROOT}/{endpoint}",
+                        json={**source, **payload, "field": "unknown"},
+                    )
+                    assert invalid.status_code == 409
+                    unavailable = await http.post(
+                        f"{_ROOT}/{endpoint}", json={**source, **payload}
+                    )
+                    assert unavailable.status_code == 502
+                    assert "scheduler is unavailable" in unavailable.json()["detail"]
+        finally:
+            await slots.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "payload"),
+    [
+        (
+            "filter-counts",
+            {"filter": predicate(("score", "ge", 1)).model_dump(mode="json")},
+        ),
+        ("category-summaries", {"field": "category"}),
+        (
+            "numeric-classifications",
+            {"field": "score", "method": "equal-interval", "classCount": 3},
+        ),
+    ],
+)
+def test_disconnected_native_field_read_keeps_slot_until_dataset_exit(
+    vector_app: tuple[FastAPI, dict[str, str]],
     boundary: Any,
     store: PostgresJobStore,
     monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    payload: dict[str, Any],
 ) -> None:
     """Keep the sole slot through a cancelled GeoPackage row visit before starting a clip.
 
     Args:
-        count_app: Production vector application and original layer identity.
+        vector_app: Production vector application and original layer identity.
         boundary: Real clip HTTP client and Processing worker.
         store: Shared execution ledger.
         monkeypatch: Pause the real OGR iterator while its dataset is open.
+        endpoint: Field operation that owns the first native read.
+        payload: Filter or field options accepted by that operation.
     """
-    app, source = count_app
+    app, source = vector_app
     client, worker, _, _, _ = boundary
     entered, cancelled, release = Event(), Event(), Event()
 
@@ -309,7 +524,7 @@ def test_disconnected_native_count_keeps_slot_until_dataset_exit(
         return visit_vector_fields(path, layer, fields, limit, stop, on_row, **options)
 
     monkeypatch.setattr("eolab_app.vector.fields.visit_vector_fields", hold_first_row)
-    body = {**source, "filter": predicate(("score", "ge", 1)).model_dump(mode="json")}
+    body = {**source, **payload}
 
     async def exercise() -> None:
         """Attempt the clip before disconnect, during native cleanup, and after exit."""
@@ -322,23 +537,23 @@ def test_disconnected_native_count_keeps_slot_until_dataset_exit(
         ):
             (await http.post(_ROOT + "/layers", json=source)).raise_for_status()
             disconnect = asyncio.Event()
-            count = asyncio.create_task(
-                post_until_disconnect(app, _COUNT, body, disconnect)
+            reading = asyncio.create_task(
+                post_until_disconnect(app, f"{_ROOT}/{endpoint}", body, disconnect)
             )
             try:
                 assert await asyncio.to_thread(entered.wait, 10)
                 clip = submitted(client, clip_inputs(client))
                 assert (
                     not await worker.run_once()
-                ), "Clip started while a native vector count held the only slot"
+                ), "Clip started while the GeoPackage reader held the only slot"
                 disconnect.set()
                 assert await asyncio.to_thread(cancelled.wait, 5)
-                assert not count.done()
+                assert not reading.done()
                 with psycopg.connect(store.conninfo, autocommit=True) as db:
                     assert db.execute(_TICKETS).fetchone()[:2] == ("running", 0)
                     assert not await worker.run_once()
                     release.set()
-                    assert await count == 499
+                    assert await reading == 499
                     assert db.execute(_TICKETS).fetchall() == []
                 assert await worker.run_once()
                 assert (
@@ -350,6 +565,6 @@ def test_disconnected_native_count_keeps_slot_until_dataset_exit(
             finally:
                 disconnect.set()
                 release.set()
-                await count
+                await reading
 
     asyncio.run(exercise())

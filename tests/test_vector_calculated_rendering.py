@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from raster_source_support import LocalReadSlots
 from eolab_app.calculated_fields import CalculatedField
 from eolab_app.rendering.errors import PublishedLayerRequestError
 from eolab_app.rendering.render_queue import GeoServerRenderQueue
@@ -125,7 +126,10 @@ def test_calculated_source_read_classification_filter_and_source_identity(
     assert values.null_count == 3
     registry = PublishedVectorRegistry()
     registry.authorize("eolab:parcels", original, "vector-polygon")
-    service = VectorStyleService(None, None, RecordingStyler(), registry, reader)
+    service = VectorStyleService(
+        None, None, RecordingStyler(), registry, reader,
+        field_slots=LocalReadSlots(1),
+    )
     summary = asyncio.run(
         service.classify_layer_numeric(view, "density", "equal-interval", 2)
     )

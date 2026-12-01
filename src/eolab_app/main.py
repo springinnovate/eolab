@@ -666,6 +666,7 @@ def create_app(
         vector_publisher,
         published_vectors,
         vector_field_reader,
+        field_slots=request_slots,
     )
     vector_feature = create_vector_feature(
         VectorAssessmentService(

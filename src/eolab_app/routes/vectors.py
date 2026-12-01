@@ -1,7 +1,8 @@
 """Publish, style and filter catalog vectors and browser-owned polygon uploads."""
 
+from collections.abc import Awaitable
 from dataclasses import dataclass
-from typing import Annotated, cast
+from typing import Annotated, TypeVar, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -32,6 +33,30 @@ from eolab_app.vector.publication import VectorPublicationService
 from eolab_app.vector.sources import PublishedVectorRegistry
 from eolab_app.vector.styling import VectorStyleService
 from eolab_app.vector.uploaded_sources import UploadedVectorSourceResolver
+
+
+_Result = TypeVar("_Result")
+
+
+async def _read_field_until_disconnect(
+    request: Request, operation: Awaitable[_Result]
+) -> _Result:
+    """Cancel a queued or running field read when its browser leaves.
+
+    Args:
+        request: Browser connection that owns the native read.
+        operation: Field summary, classification, or graduated style using the read.
+
+    Returns:
+        The requested result once the field reader has finished.
+
+    Raises:
+        HTTPException: If the browser disconnects before the result is ready.
+    """
+    try:
+        return await run_until_http_disconnect(request, operation)
+    except HttpClientDisconnectedError as error:
+        raise HTTPException(499, "Vector field request cancelled") from error
 
 
 @dataclass(frozen=True)
@@ -111,21 +136,26 @@ def create_vector_feature(
     @router.post("/styles", response_model=AppliedVectorStyle)
     async def style_vector(
         request: CatalogVectorStyleRequest,
+        http_request: Request,
     ) -> AppliedVectorStyle:
         """Apply one validated style to a current published vector layer.
 
         Args:
             request: Authoritative catalog identity and complete style state.
+            http_request: Connection owning any graduated-style field read.
 
         Returns:
             Applied per-layer style identity and normalized state.
 
         Raises:
-            HTTPException: If the Item, publication, or GeoServer style is not
-                current and authorized.
+            HTTPException: If the source or style is unavailable, or the client
+                disconnects during a graduated-style field read.
         """
         try:
-            return await style_service.apply(request)
+            applying = style_service.apply(request)
+            if request.style.graduated is not None:
+                return await _read_field_until_disconnect(http_request, applying)
+            return await applying
         except VectorFeatureError as error:
             raise vector_http_exception(error) from error
 
@@ -135,21 +165,25 @@ def create_vector_feature(
     )
     async def summarize_vector_categories(
         request: CatalogVectorCategoryRequest,
+        http_request: Request,
     ) -> VectorCategorySummary:
         """Summarize one current scalar field through a bounded source read.
 
         Args:
             request: Authoritative Catalog identity and attribute field.
+            http_request: Connection owning the category read.
 
         Returns:
             Typed top values, observed counts, completeness, and server limits.
 
         Raises:
-            HTTPException: If the Item, source binding, field, or bounded
-                reader is not current and authorized for this operation.
+            HTTPException: If the item or field is unavailable, the scheduler
+                or reader fails, or the client disconnects.
         """
         try:
-            return await style_service.summarize_categories(request)
+            return await _read_field_until_disconnect(
+                http_request, style_service.summarize_categories(request)
+            )
         except VectorFeatureError as error:
             raise vector_http_exception(error) from error
 
@@ -159,22 +193,26 @@ def create_vector_feature(
     )
     async def classify_vector_numeric_field(
         request: CatalogVectorNumericClassificationRequest,
+        http_request: Request,
     ) -> VectorNumericClassificationSummary:
         """Classify one current numeric field through a bounded source read.
 
         Args:
             request: Catalog identity, numeric field, method, and class count.
+            http_request: Connection owning the numeric read.
 
         Returns:
             Open-ended numeric classes, counts, extent, completeness, and
             server-advertised class-count limits.
 
         Raises:
-            HTTPException: If the Item, source binding, numeric field, or
-                bounded reader cannot safely satisfy the operation.
+            HTTPException: If the item or numeric field is unavailable, the
+                scheduler or reader fails, or the client disconnects.
         """
         try:
-            return await style_service.classify_numeric(request)
+            return await _read_field_until_disconnect(
+                http_request, style_service.classify_numeric(request)
+            )
         except VectorFeatureError as error:
             raise vector_http_exception(error) from error
 
@@ -284,64 +322,81 @@ def create_uploaded_vector_router(
         return await publication_service.publish_layer(layer)
 
     @router.post("/styles", response_model=AppliedVectorStyle)
-    async def style_upload(layer: Layer, request: VectorStyleRequest) -> AppliedVectorStyle:
+    async def style_upload(
+        layer: Layer, request: VectorStyleRequest, http_request: Request
+    ) -> AppliedVectorStyle:
         """Apply the requested appearance to an owned uploaded polygon layer.
 
         Args:
             layer: Upload authorized by the route dependency.
             request: Complete vector style state.
+            http_request: Connection owning any graduated-style field read.
 
         Returns:
             Applied style name and normalized appearance.
 
         Raises:
             VectorFeatureError: If the style or published layer is unavailable.
+            HTTPException: If the client disconnects during a graduated-style read.
         """
-        return await style_service.apply_layer_style(
+        applying = style_service.apply_layer_style(
             with_calculated_fields(layer, request.calculated_fields), request.style
         )
+        if request.style.graduated is not None:
+            return await _read_field_until_disconnect(http_request, applying)
+        return await applying
 
     @router.post("/category-summaries", response_model=VectorCategorySummary)
     async def summarize_upload_categories(
-        layer: Layer, request: VectorCategoryRequest
+        layer: Layer, request: VectorCategoryRequest, http_request: Request
     ) -> VectorCategorySummary:
         """Read category counts from an owned upload's original attribute field.
 
         Args:
             layer: Upload authorized by the route dependency.
             request: Attribute field to summarize.
+            http_request: Connection owning the category read.
 
         Returns:
             Category values and counts within the ordinary interactive read budget.
 
         Raises:
             VectorFeatureError: If the field or bounded native read fails.
+            HTTPException: If the client disconnects before receiving the summary.
         """
-        return await style_service.summarize_layer_categories(
-            with_calculated_fields(layer, request.calculated_fields), request.field
+        return await _read_field_until_disconnect(
+            http_request,
+            style_service.summarize_layer_categories(
+                with_calculated_fields(layer, request.calculated_fields), request.field
+            ),
         )
 
     @router.post("/numeric-classifications", response_model=VectorNumericClassificationSummary)
     async def classify_upload_numbers(
-        layer: Layer, request: VectorNumericClassificationRequest
+        layer: Layer, request: VectorNumericClassificationRequest, http_request: Request
     ) -> VectorNumericClassificationSummary:
         """Calculate numeric style classes from an owned upload's attribute field.
 
         Args:
             layer: Upload authorized by the route dependency.
             request: Numeric field, classification method and class count.
+            http_request: Connection owning the numeric read.
 
         Returns:
             Class breaks and counts within the ordinary interactive read budget.
 
         Raises:
             VectorFeatureError: If field validation or bounded native reading fails.
+            HTTPException: If the client disconnects before receiving the classification.
         """
-        return await style_service.classify_layer_numeric(
-            with_calculated_fields(layer, request.calculated_fields),
-            request.field,
-            request.method,
-            request.class_count,
+        return await _read_field_until_disconnect(
+            http_request,
+            style_service.classify_layer_numeric(
+                with_calculated_fields(layer, request.calculated_fields),
+                request.field,
+                request.method,
+                request.class_count,
+            ),
         )
 
     @router.post("/filters", response_model=AppliedVectorFilter)

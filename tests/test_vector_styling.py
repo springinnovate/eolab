@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 import httpx2
 import pytest
 from pydantic import ValidationError
+from raster_source_support import LocalReadSlots
 from eolab_app.calculated_fields import CalculatedField
 
 from eolab_app.rendering.geoserver import GEOSERVER_WORKSPACE_NAME
@@ -607,6 +608,7 @@ def test_style_service_uses_catalog_identity_and_current_publication(
         styler,
         registry,
         UnusedFieldReader(),
+        field_slots=LocalReadSlots(1),
     )
     request = polygon_request(item, label_field="name")
 
@@ -649,6 +651,7 @@ def test_approved_style_is_sent_inline_with_operation_specific_buffer(
     registry.authorize(layer_name, source, "vector-polygon")
     service = VectorStyleService(
         StaticCatalog(item), resolver, RecordingStyler(), registry, UnusedFieldReader(),
+        field_slots=LocalReadSlots(1),
     )
     applied = asyncio.run(service.apply(polygon_request(item, label_field="name")))
     layer_parameter = "layer" if operation == "getlegendgraphic" else "layers"
@@ -694,6 +697,7 @@ def test_style_service_rejects_unpublished_or_wrong_geometry(
         RecordingStyler(),
         registry,
         UnusedFieldReader(),
+        field_slots=LocalReadSlots(1),
     )
     with pytest.raises(VectorConflictError, match="add the current vector"):
         asyncio.run(service.apply(polygon_request(item)))
@@ -751,6 +755,7 @@ def test_style_service_reports_source_rebinding_during_preparation(
 
     service = VectorStyleService(
         StaticCatalog(item), resolver, RebindingStyler(), registry, UnusedFieldReader(),
+        field_slots=LocalReadSlots(1),
     )
     with pytest.raises(VectorConflictError, match="add the current vector layer"):
         asyncio.run(service.apply(polygon_request(item)))
@@ -780,6 +785,7 @@ def test_style_service_rejects_label_fields_outside_authoritative_table(
         RecordingStyler(),
         registry,
         UnusedFieldReader(),
+        field_slots=LocalReadSlots(1),
     )
 
     with pytest.raises(VectorConflictError, match="known attribute of this vector layer"):
@@ -812,6 +818,7 @@ def test_style_service_revalidates_categorical_field_and_value_types(
         RecordingStyler(),
         registry,
         UnusedFieldReader(),
+        field_slots=LocalReadSlots(1),
     )
     base_request = polygon_request(item)
     request = CatalogVectorStyleRequest(
@@ -855,7 +862,8 @@ def test_style_service_accepts_explicit_csv_appearance_without_count_reads(
     )
     styler = RecordingStyler()
     service = VectorStyleService(
-        StaticCatalog(item), resolver, styler, registry, UnusedFieldReader()
+        StaticCatalog(item), resolver, styler, registry, UnusedFieldReader(),
+        field_slots=LocalReadSlots(1),
     )
     style = polygon_request(item).style.model_dump(by_alias=True)
     style["categorical"] = {
@@ -919,7 +927,8 @@ def test_style_service_applies_empty_class_lists(
     )
     styler = RecordingStyler()
     service = VectorStyleService(
-        StaticCatalog(item), resolver, styler, registry, OgrVectorFieldReader()
+        StaticCatalog(item), resolver, styler, registry, OgrVectorFieldReader(),
+        field_slots=LocalReadSlots(1),
     )
     selected_style: dict[str, Any] = {
         "field": "score",
@@ -1007,6 +1016,7 @@ def test_style_service_revalidates_numeric_field_and_accepts_exact_ranges(
         styler,
         registry,
         OgrVectorFieldReader(),
+        field_slots=LocalReadSlots(1),
     )
     summary = asyncio.run(service.classify_numeric(
         CatalogVectorNumericClassificationRequest(

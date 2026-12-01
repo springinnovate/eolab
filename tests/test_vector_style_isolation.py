@@ -60,7 +60,8 @@ def _vector_services(
             count_slots=LocalReadSlots(1),
         ),
         VectorStyleService(
-            catalog, resolver, RecordingStyler(), registry, UnusedFieldReader()
+            catalog, resolver, RecordingStyler(), registry, UnusedFieldReader(),
+            field_slots=LocalReadSlots(1),
         ),
     )
 

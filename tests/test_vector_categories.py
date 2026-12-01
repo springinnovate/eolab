@@ -8,6 +8,8 @@ from typing import Any, NoReturn
 import fiona
 import pytest
 
+from raster_source_support import LocalReadSlots
+from eolab_jobs.scheduling import RequestSlots
 from eolab_app.catalog.geopackage import build_stac_items
 from eolab_app.vector.assessment import VectorAssessmentFinalizer
 from eolab_app.vector.fields import OgrVectorFieldReader
@@ -95,12 +97,15 @@ def assessed_category_item(tmp_path: Path) -> tuple[dict[str, Any], Path]:
     return item, source_path
 
 
-def category_service(item: dict[str, Any], tmp_path: Path) -> VectorStyleService:
+def category_service(
+    item: dict[str, Any], tmp_path: Path, *, field_slots: RequestSlots | None = None
+) -> VectorStyleService:
     """Create the real bounded-reader service without a GeoServer dependency.
 
     Args:
         item: Authoritative assessed Catalog Item.
         tmp_path: Mounted source root.
+        field_slots: Shared scheduler to exercise, or isolated slots for reader tests.
 
     Returns:
         Vector style service using the production OGR batch field adapter.
@@ -111,6 +116,7 @@ def category_service(item: dict[str, Any], tmp_path: Path) -> VectorStyleService
         UnusedStyler(),
         PublishedVectorRegistry(),
         OgrVectorFieldReader(),
+        field_slots=field_slots if field_slots is not None else LocalReadSlots(1),
     )
 
 
