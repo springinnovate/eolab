@@ -1,9 +1,10 @@
 """Exercise temporal display publication through real source and rendering services."""
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 from xml.etree import ElementTree
 
@@ -298,6 +299,89 @@ def test_observations_publish_original_files_and_refresh_without_gating_analysis
     replacement = api.post("/api/rendering/layers", json={"source": SOURCE})
     assert replacement.status_code == 200, replacement.text
     assert replacement.json()["layerName"] != layer
+
+
+def test_refresh_revokes_warm_layers_while_another_observation_waits(
+    temporal_rendering: tuple[
+        TestClient, RasterPublicationService, OutputGeoServer, ScanManager, Path
+    ],
+    temporal_slots: LocalReadSlots,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refresh a visible layer and publish concurrent requests for the new identity once.
+
+    Args:
+        temporal_rendering: Real observation reader, publication registry and HTTP boundaries.
+        temporal_slots: Single worker occupied before submitting the cold publication.
+        monkeypatch: Pause after the native read and before GeoServer publication.
+    """
+    api, publication, upstream, _, _ = temporal_rendering
+    route = "/api/rendering/layers"
+    published = api.post(route, json={"source": SOURCE}).json()["layerName"]
+    other = {"source": {**SOURCE, "time": "2000-02-01T01:00:00Z"}}
+
+    async def exercise() -> None:
+        """Revoke queued and already-read observations before publishing the newest identity."""
+        inspected, finish = asyncio.Event(), asyncio.Event()
+        reads = 0
+
+        async def wait_after_read(reader: Callable[..., Any], *arguments: Any) -> Any:
+            """Pause after the supervised reader returns its actual grid.
+
+            Args:
+                reader: Original metadata operation.
+                *arguments: Authorized observation and requested projection.
+
+            Returns:
+                The original metadata from the completed child.
+            """
+            nonlocal reads
+            metadata = await read_private_raster(reader, *arguments)
+            reads += 1
+            inspected.set()
+            await finish.wait()
+            return metadata
+
+        monkeypatch.setattr(
+            "eolab_app.raster.source_access.read_private_raster", wait_after_read
+        )
+        async with (
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(api.app), base_url="https://test"
+            ) as http,
+            asyncio.timeout(15),
+            asyncio.TaskGroup() as requests,
+        ):
+            async with temporal_slots.acquire("test.clip", None):
+                cold = requests.create_task(http.post(route, json=other))
+                while not temporal_slots.waiting["raster.metadata.v1"]:
+                    assert not cold.done()
+                    await asyncio.sleep(0.01)
+                async with asyncio.timeout(2):
+                    await publication.invalidate_temporal_items((ITEM_KEY,))
+                tile = await http.get(
+                    "/geoserver/eolab/wms", params=map_query(published)
+                )
+                assert tile.status_code == 400
+                peer = requests.create_task(http.post(route, json=other))
+            await inspected.wait()
+            await publication.invalidate_temporal_items((ITEM_KEY,))
+            finish.set()
+            first, second = await asyncio.gather(cold, peer)
+            assert first.status_code == second.status_code == 200
+            assert reads == 2
+            assert first.json() == second.json()
+            replacement = await http.post(route, json={"source": SOURCE})
+            assert (
+                replacement.status_code == 200
+                and replacement.json()["layerName"] != published
+            )
+            assert (
+                sum(r.url.path.endswith("/external.geotiff") for r in upstream.requests)
+                == 3
+            )
+
+    api.portal.call(exercise)
 
 
 def test_browsing_dates_keeps_existing_maps_and_restart_preserves_source_files(

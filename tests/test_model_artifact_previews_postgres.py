@@ -46,6 +46,7 @@ from eolab_app.raster.statistics_service import RasterStatisticsService
 from test_model_runs_postgres import model_boundary, model_request, submit
 from test_processing_concurrency import _hold_native_clip
 from test_processing_jobs import boundary, clip_inputs, store, submitted, HEADERS, AREA
+from app_support import mounted_geotiff_item
 from raster_source_support import SOURCE
 
 
@@ -111,6 +112,12 @@ def test_private_metadata_waits_for_clip_before_taking_source_lease(
             )
     monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
     monkeypatch.setenv("PROCESSING_DATA_PATH", str(worker.artifacts.root))
+    catalog_root = tmp_path / "catalog"
+    catalog_root.mkdir()
+    monkeypatch.setenv("SCAN_MOUNT_PATH", str(catalog_root))
+    mounted = catalog_root / "catalog.tif"
+    mounted.write_bytes(download.content)
+    item = mounted_geotiff_item(mounted.as_uri())
     upstream = OutputGeoServer()
 
     def geoserver(request: httpx2.Request) -> httpx2.Response:
@@ -124,12 +131,16 @@ def test_private_metadata_waits_for_clip_before_taking_source_lease(
         """
         with psycopg.connect(store.conninfo) as db:
             assert db.execute(
-                "SELECT count(*) FROM processing.jobs WHERE operation='raster.metadata.v1'"
+                "SELECT count(*) FROM processing.jobs WHERE operation='raster.metadata.v1' AND status='running'"
             ).fetchone() == (0,)
         return upstream(request)
 
     app = create_app(
-        version_file_path, geoserver_transport=httpx2.MockTransport(geoserver)
+        version_file_path,
+        geoserver_transport=httpx2.MockTransport(geoserver),
+        catalog_transport=httpx2.MockTransport(
+            lambda request: httpx2.Response(200, json=item)
+        ),
     )
     checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume-clip"
     monkeypatch.setattr(
@@ -194,6 +205,15 @@ def test_private_metadata_waits_for_clip_before_taking_source_lease(
                             )
                         await asyncio.sleep(0.01)
                     assert db.execute(leases).fetchone() == (0,)
+                    if route == "/api/rendering/layers":
+                        async with asyncio.timeout(3):
+                            catalog = await http.post(route, json=SOURCE)
+                        assert catalog.status_code == 200, catalog.text
+                        assert catalog.json() == {
+                            "layerName": f"eolab:{SOURCE['itemId']}",
+                            "bbox": item["bbox"],
+                        }
+                        assert not request.done()
                     assert not reading.is_set()
                     assert db.execute(
                         "SELECT count(*) FROM processing.jobs WHERE status='running'"
