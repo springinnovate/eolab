@@ -255,18 +255,23 @@ def describe_habitat_file(path: Path, name: str, media_type: str) -> ProducedFil
 
 
 def write_habitat_map_cogs(
-    similarity_path: Path, differences_path: Path, directory: Path
+    similarity_path: Path,
+    differences_path: Path,
+    applicability_path: Path,
+    directory: Path,
 ) -> tuple[ProducedFile, ...]:
-    """Write the similarity score and one selectable difference map per fitted response.
+    """Publish the similarity, environmental support, distance and response difference maps.
 
     Args:
         similarity_path: Runner's single-band reference similarity GeoTIFF.
         differences_path: Runner's observed-minus-expected GeoTIFF. Each band
             description identifies the response actually fitted for that band.
+        applicability_path: Original two-band GeoTIFF with environmental support class,
+            nearest-reference distance and the model's held-out distance cutoff.
         directory: Private attempt directory for the score and response COGs.
 
     Returns:
-        Publication entries for the response collection in scientific band order.
+        Publication entries for the two environmental maps and response collection.
         The primary score is written to the worker's ordinary result.tif.
 
     Raises:
@@ -305,6 +310,13 @@ def write_habitat_map_cogs(
     try:
         with gdal.ExceptionMgr(), gdal.Open(str(similarity_path)) as similarity:
             copy_band(similarity, 1, directory / "result.tif")
+        with gdal.ExceptionMgr(), gdal.Open(str(applicability_path)) as applicability:
+            for band, name in enumerate(
+                ("environmental_applicability", "environmental_distance"), start=1
+            ):
+                path = directory / f"{name}.tif"
+                copy_band(applicability, band, path)
+                maps.append(describe_habitat_file(path, name, "image/tiff"))
         with gdal.ExceptionMgr(), gdal.Open(str(differences_path)) as differences:
             for index in range(1, differences.RasterCount + 1):
                 response = differences.GetRasterBand(index).GetDescription()
@@ -439,7 +451,7 @@ def calculate_habitat(
         limits: Existing Processing settings used by temporary polygon rasterization.
 
     Returns:
-        Publication metadata for the similarity and per-response difference COGs
+        Publication metadata for the similarity, environmental and response difference COGs
         and the ZIP of original diagnostic TIFFs.
 
     Raises:
@@ -669,8 +681,11 @@ def calculate_habitat(
             allow_local_validation=True,
         )
     progress.report("finalizing_habitat_outputs")
-    response_maps = write_habitat_map_cogs(
-        result.reference_similarity, result.observed_minus_expected, directory
+    additional_maps = write_habitat_map_cogs(
+        result.reference_similarity,
+        result.observed_minus_expected,
+        result.environmental_applicability,
+        directory,
     )
     result.reference_similarity.unlink()
     with ZipFile(directory / "diagnostics.zip", "w", compression=ZIP_STORED) as archive:
@@ -679,6 +694,7 @@ def calculate_habitat(
             "observed_minus_expected",
             "standardized_deviation",
             "inference_status",
+            "environmental_applicability",
         ):
             path = getattr(result, name)
             archive.write(path, arcname=path.name)
@@ -716,7 +732,7 @@ def calculate_habitat(
         valid_pixels=valid_pixels,
         prepared_input_coverage=input_coverage,
         local_validation=local_validation,
-        additional_outputs=(*response_maps, diagnostics),
+        additional_outputs=(*additional_maps, diagnostics),
     )
     provenance = {
         **prepared.model_dump(mode="json", by_alias=True),
@@ -727,6 +743,10 @@ def calculate_habitat(
         },
         "inputResampling": {name: method.name for name, (_, method) in inputs.items()},
         "fit": {
+            "environmentalApplicability": {
+                "distanceCutoff95": fitted.environmental_applicability.cutoff,
+                "validation": fitted.environmental_applicability.validation,
+            },
             "predictorCoverage": json.loads(
                 fitted.prepared_data.predictor_coverage.to_json(orient="records")
             ),

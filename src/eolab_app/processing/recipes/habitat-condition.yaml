@@ -60,6 +60,20 @@ outputs:
     role: result
     presentation: map
     saveEligible: true
+  environmental_applicability:
+    type: raster
+    label: Environmental support
+    source: calculate.environmental_applicability
+    role: result
+    presentation: map
+    saveEligible: true
+  environmental_distance:
+    type: raster
+    label: Distance to the nearest reference environment
+    source: calculate.environmental_distance
+    role: result
+    presentation: map
+    saveEligible: true
   observed_minus_expected:
     type: raster
     label: Observed minus expected

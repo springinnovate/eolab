@@ -1,6 +1,7 @@
 /** Keep opt-in output displays tied to their originating run and file lifetime. */
 import { readArtifactPreview } from "./api.js";
 import { describeRasterSource } from "../raster-source-api.js";
+import { DEFAULT_RASTER_PALETTE_NAME, DEFAULT_RASTER_STYLE } from "../raster/style.js";
 import { describeVectorArtifact } from "../vector/api.js";
 import { normalizeVectorStyle, vectorStyleLegend } from "../vector/style.js";
 
@@ -23,6 +24,25 @@ function initialAppearance(data) {
     return normalizeVectorStyle({geometryKind: data.geometryKind, fillColor: data.geometryKind === "line" ? null : "#3388ff",
         fillOpacity: data.geometryKind === "line" ? null : 0.35, strokeColor: "#0066aa", strokeOpacity: 1, strokeWidth: 2, pointSize: data.geometryKind === "point" ? 8 : null,
         label: null, categorical: null, graduated: null});
+}
+
+/** Choose the initial exact-value overlay for the Ecosystem Condition support map.
+ * @param {Object} job Run whose published model identifies the scientific output.
+ * @param {Object} file Manifest entry with its stable output name.
+ * @return {Object|undefined} Supported cells are transparent so the similarity layer remains visible.
+ * Other outputs use the ordinary raster or vector default.
+ */
+function environmentalSupportAppearance(job, file) {
+    if (job.model?.id !== "habitat-condition" || file.name !== "environmental_applicability") return undefined;
+    return {
+        kind: "raster", appearanceVersion: 1, mode: "categorical",
+        continuous: {definition: DEFAULT_RASTER_STYLE, paletteName: DEFAULT_RASTER_PALETTE_NAME, styleWasEdited: false},
+        categorical: {mode: "categorical", categories: [
+            {value: 0, label: "Outside reference support", color: "#d97706", opacity: 0.72},
+            {value: 1, label: "Within reference support", color: "#22845b", opacity: 0},
+            {value: 2, label: "Unknown support", color: "#6b7280", opacity: 0.60},
+        ], unmapped: {color: "#808080", opacity: 0}},
+    };
 }
 
 /** Keep private result layers tied to their originating run and file lifetime. */
@@ -145,7 +165,9 @@ export class ModelOutputLayers {
                         ...(vector ? {layerName: metadata.layerName} : {}), ...(filter ? {filter} : {}), ...(calculatedFields?.length ? {calculatedFields} : {})}),
                     /** Release display membership only; accepted calculations retain their own inputs. @return {void} */
                     removed: () => { this.layers.delete(key); this.schedule(); this.onChange(); },
-                }, {...presentation, key, canAddView: true, visible: restore?.visible ?? true, opacity: restore?.opacity ?? 1, appearance: restore?.local.appearance, filter: restore?.local.filter, signal: abort.signal,
+                }, {...presentation, key, canAddView: true, visible: restore?.visible ?? true, opacity: restore?.opacity ?? 1,
+                    appearance: restore?.local.appearance ?? environmentalSupportAppearance(job, file),
+                    filter: restore?.local.filter, signal: abort.signal,
                     calculatedFields: restore?.local.calculatedFields,
                     customName: restore?.customName ?? null,
                     isCurrent: () => !this.destroyed && !abort.signal.aborted && isCurrent() &&

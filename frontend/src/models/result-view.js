@@ -144,6 +144,11 @@ export function renderModelResult(root, result, manifest, element, showOutput, l
         const card = element("article", "", "models-result");
         if (listResultMaps && file.role === "result" && file.mediaType === "image/tiff") {
             card.append(element("strong", file.label, "models-name"));
+            if (file.name === "environmental_applicability") {
+                card.append(element("p", "Add above reference similarity to see where reference environments provide little support. Amber means outside support (0), clear means within support (1), and gray means unknown (2).", "models-help"));
+            } else if (file.name === "environmental_distance") {
+                card.append(element("p", "Smaller distances mean the pixel’s environmental conditions are closer to a measured reference environment. An exact match has distance zero.", "models-help"));
+            }
             controls.push(appendFileActions(card, file, file.label, manifest.jobId, element, showOutput));
             root.append(card);
             continue;

@@ -645,18 +645,29 @@ test("Habitat lists the score first, lets users add each response, and keeps dia
             label: `Observed minus expected · ${name}`, filename: `${name}_observed_minus_expected.tif`,
             url: `/api/processing/jobs/${artifacts.jobId}/artifacts/${artifactId}`};
     });
-    artifacts.files = [diagnostics, ...differences, provenance, primary];
+    const environmental = [["environmental_applicability", "Environmental support"],
+        ["environmental_distance", "Distance to the nearest reference environment"]].map(([name, label], index) => {
+        const artifactId = (index + 3).toString().repeat(32);
+        return {...primary, name, label, artifactId, filename: `${name}.tif`,
+            url: `/api/processing/jobs/${artifacts.jobId}/artifacts/${artifactId}`};
+    });
+    artifacts.files = [diagnostics, ...differences, ...environmental, provenance, primary];
     h.api.getJob = async () => job({model: habitat, status: "ready", expiresAt: artifacts.expiresAt, artifacts,
         result: {...clipResult, name: primary.name, label: primary.label}});
     h.controller.outputState = (_jobId, artifactId, file) => ({canShow: file.mediaType === "image/tiff", onMap: h.shownFiles.includes(artifactId)});
     await settle();
     await h.controller.submit();
     assert.equal(h.controller.state.error, "");
-    const [result, canopy, productivity, details] = h.view.run.result.children;
+    const [result, canopy, productivity, support, distance, details] = h.view.run.result.children;
     assert.equal(result.children[0].textContent, "Reference similarity");
     assert.equal(details.className, "models-details"); assert.equal(Boolean(details.open), false);
     assert.equal(result.children.at(-2).children[0].hidden, false);
     assert.deepEqual([canopy, productivity].map(card => card.children[0].textContent), differences.map(file => file.label));
+    assert.equal(support.children[0].textContent, environmental[0].label);
+    assert.match(support.children[1].textContent, /outside support \(0\).*within support \(1\).*unknown \(2\)/);
+    assert.match(distance.children[1].textContent, /exact match has distance zero/);
+    support.children.at(-2).children[0].dispatchEvent(new Event("click"));
+    assert.deepEqual(h.shownFiles.splice(0), [environmental[0].artifactId]);
     const buttons = [result, canopy, productivity].map(card => card.children.at(-2).children[0]);
     assert.deepEqual(buttons.map(button => button.textContent), ["Add to map", "Add to map", "Add to map"]);
     assert.deepEqual(h.shownFiles, []);

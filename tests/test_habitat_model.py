@@ -191,16 +191,38 @@ def test_habitat_map_cogs_have_overviews_and_distinct_response_names(
     )
     score_path = tmp_path / "score.tif"
     difference_path = tmp_path / "differences.tif"
+    applicability_path = tmp_path / "applicability.tif"
     pixels = np.linspace(-2, 2, 64 * 1025, dtype="float32").reshape(64, 1025)
     with (
         rasterio.open(score_path, "w", count=1, **profile) as score,
         rasterio.open(difference_path, "w", count=3, **profile) as differences,
+        rasterio.open(applicability_path, "w", count=2, **profile) as support,
     ):
         score.write(np.abs(pixels) / 2, 1)
+        classes = np.where(pixels > 0, 1, 0).astype("float32")
+        distances = np.abs(pixels)
+        classes[0, :4] = [0, 1, 2, -9999]
+        distances[0, :4] = [-9999, 0.25, -9999, -9999]
+        support.write(classes, 1)
+        support.write(distances, 2)
+        support.update_tags(distance_cutoff_95="0.5")
         differences.descriptions = responses
         for band in differences.indexes:
             differences.write(pixels * band, band)
-    members = write_habitat_map_cogs(score_path, difference_path, tmp_path)
+    support_class, distance, *members = write_habitat_map_cogs(
+        score_path, difference_path, applicability_path, tmp_path
+    )
+    for index, item in enumerate((support_class, distance), start=1):
+        with (
+            rasterio.open(tmp_path / item.storage_name) as layer,
+            rasterio.open(applicability_path) as original,
+        ):
+            assert layer.tags()["distance_cutoff_95"] == "0.5"
+            assert layer.overviews(1)
+            np.testing.assert_array_equal(layer.read(1), original.read(index))
+            np.testing.assert_array_equal(
+                layer.read_masks(1), original.read_masks(index)
+            )
     assert len({member.name for member in members}) == len(responses)
     assert [member.member_label for member in members[:2]] == list(responses[:2])
     paths = [
@@ -601,6 +623,8 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
     )
     assert {file.name for file in response.artifacts.files} == {
         "reference_similarity",
+        "environmental_applicability",
+        "environmental_distance",
         "diagnostics",
         "provenance",
         *(file.name for file in differences),
@@ -653,6 +677,7 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         ),
     )
     diagnostic_names = (
+        "environmental_applicability",
         "expected_reference",
         "observed_minus_expected",
         "standardized_deviation",
@@ -708,6 +733,29 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
                 np.testing.assert_array_equal(layer.read(1), multiband.read(band))
                 np.testing.assert_array_equal(
                     layer.read_masks(1), multiband.read_masks(band)
+                )
+    with rasterio.open(expected.environmental_applicability) as support:
+        for band, name in enumerate(
+            ("environmental_applicability", "environmental_distance"), start=1
+        ):
+            public = next(
+                file for file in response.artifacts.files if file.name == name
+            )
+            assert (
+                public.role == "result"
+                and habitat_definition.outputs[name].saveEligible
+            )
+            stored = published[public.artifactId]
+            with rasterio.open(actual_path.parent / stored.storage_name) as layer:
+                assert layer.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
+                assert (
+                    layer.tags()["distance_cutoff_95"]
+                    == support.tags()["distance_cutoff_95"]
+                )
+                assert layer.descriptions == (support.descriptions[band - 1],)
+                np.testing.assert_array_equal(layer.read(1), support.read(band))
+                np.testing.assert_array_equal(
+                    layer.read_masks(1), support.read_masks(band)
                 )
     assert all(path.is_file() for path in actual_path.parent.iterdir())
 
