@@ -5,12 +5,13 @@ import os
 from pathlib import Path
 from threading import Event
 from typing import Any, TypeAlias
+from unittest.mock import Mock
 from urllib.parse import parse_qsl, urlencode
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from raster_source_support import local_request_slots
+from raster_source_support import LocalReadSlots, local_request_slots
 
 import eolab_app.main as application_module
 from eolab_app.vector.filters import VectorFilter, VectorFilterCount
@@ -20,6 +21,7 @@ from eolab_app.vector.models import (
     VectorNumericRead,
 )
 from eolab_app.vector.styles import default_vector_style
+from eolab_jobs.scheduling import RequestSchedulerUnavailable
 from tests.test_vector_publication import RecordingPublisher
 from tests.test_vector_styling import RecordingStyler
 from tests.test_vector_uploads import HEADERS, write_layer
@@ -118,6 +120,7 @@ RenderingFixture: TypeAlias = tuple[
 
 @pytest.fixture
 def rendered_upload(
+    local_request_slots: None,
     configured_environment: None,
     version_file_path: Path,
     tmp_path: Path,
@@ -126,6 +129,7 @@ def rendered_upload(
     """Upload a real GeoPackage using application-owned authorization and services.
 
     Args:
+        local_request_slots: Capacity for metadata and field reads in this HTTP fixture.
         configured_environment: Deployment settings with an isolated upload volume.
         version_file_path: Baked application version fixture.
         tmp_path: Directory containing the original GeoPackage.
@@ -222,7 +226,6 @@ def rendered_upload(
     return owner, other, response.json(), publisher, reader, forwarded
 
 
-@pytest.mark.usefixtures("local_request_slots")
 def test_each_private_rendering_action_uses_the_owned_original_source(
     rendered_upload: RenderingFixture,
     tmp_path: Path,
@@ -291,6 +294,27 @@ def test_each_private_rendering_action_uses_the_owned_original_source(
         assert response.status_code == 404, response.text
         assert response.headers["Cache-Control"] == "private, no-store"
     assert calls == (len(publisher.requests), len(reader.sources))
+
+
+def test_private_layer_reports_scheduler_outage(
+    rendered_upload: RenderingFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject a metadata read when the shared scheduler cannot authorize it.
+
+    Args:
+        rendered_upload: Owned original file and private rendering routes.
+        monkeypatch: Fail admission after upload creation.
+    """
+    owner, _, upload, publisher, _, _ = rendered_upload
+    monkeypatch.setattr(
+        LocalReadSlots, "acquire", Mock(side_effect=RequestSchedulerUnavailable)
+    )
+    response = owner.post(
+        f"/api/vector-rendering/uploads/{upload['id']}/layers", headers=HEADERS
+    )
+    assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "private, no-store"
+    assert publisher.requests == []
 
 
 @pytest.mark.parametrize("method", ["GET", "POST"])

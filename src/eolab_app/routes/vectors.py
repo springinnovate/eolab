@@ -295,13 +295,19 @@ def create_uploaded_vector_router(
             Original file and metadata for the shared rendering services.
 
         Raises:
-            HTTPException: If the browser request is not same-origin.
-            VectorUploadError: If the upload is unavailable or cannot be read.
+            HTTPException: If the request is not same-origin or the browser disconnects.
+            VectorUploadError: If the upload is unavailable or its metadata cannot
+                be scheduled or read.
         """
         owner = get_browser_owner_hash(
             request, response, mutation_header="X-EOLab-Uploads"
         )
-        return await sources.get_layer(owner, identifier)
+        try:
+            return await run_until_http_disconnect(
+                request, sources.get_layer(owner, identifier)
+            )
+        except HttpClientDisconnectedError as error:
+            raise HTTPException(499, "The upload metadata request was canceled") from error
 
     Layer = Annotated[VectorLayer, Depends(upload_layer)]
 
