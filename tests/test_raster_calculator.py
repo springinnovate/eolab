@@ -479,6 +479,55 @@ def test_aligned_crop_preserves_validity_across_source_edge(
     assert result.valid_pixels == np.isfinite(expected).sum()
 
 
+@pytest.mark.parametrize(("dtype", "nodata"), [("uint8", None), ("float64", -9999)])
+def test_partial_mask_opacity_is_nodata_in_both_calculator_passes(
+    tmp_path: Path, dtype: str, nodata: int | None
+) -> None:
+    """Count and publish only opaque samples in both native and warped tiles.
+
+    Args:
+        tmp_path: Directory for the source and published raster.
+        dtype: Source band type for the native read.
+        nodata: Optional sentinel requiring GDAL's native-grid validity view.
+    """
+    values = np.full((1, 515), 7, dtype=dtype)
+    values[0, 255] = 0
+    source = write_source(
+        tmp_path / "opacity.tif", values, nodata, from_origin(0, 1, 1 / 64, 1)
+    )
+    opacity = np.resize(np.arange(256, dtype="uint8"), values.shape)
+    opacity[0, 512:] = [1, 254, 255]
+    # GDAL's mask writer packs its input into one bit. Append the byte values
+    # and identify that TIFF directory as the embedded transparency mask.
+    with tifffile.TiffWriter(source, append="force") as writer:
+        writer.write(opacity, photometric="minisblack", subfiletype=0, metadata=None)
+    with tifffile.TiffFile(source, mode="r+") as dataset:
+        tags = dataset.pages[1].tags
+        tags["NewSubfileType"].overwrite(4)
+        tags["PhotometricInterpretation"].overwrite(4)
+
+    sources = RasterCalculatorSources({"a": source}, None)
+    request = RasterCalculatorRequest(
+        calculation=RasterFormulaInput(
+            layers=(
+                RasterFormulaLayer(alias="a", source=SOURCE, resampling="nearest"),
+            ),
+            expression="a + area_count(a)",
+            grid=MatchRasterGrid(kind="match", alias="a"),
+        ),
+        selectedBounds=Wgs84Bounds(west=0, south=0, east=516 / 64, north=1),
+    )
+    plan = plan_calculator_grid(
+        sources, QueuedRasterCalculator(request=request, polygonArea=None)
+    )
+    result = calculate_raster(sources, plan, tmp_path, RasterAggregateLimits())
+    expected = np.full((1, 516), np.nan)
+    expected[0, [255, 511, 514]] = [3, 10, 10]
+    with rasterio.open(tmp_path / "result.tif") as output:
+        np.testing.assert_array_equal(output.read(1), expected)
+    assert result.valid_pixels == 3
+
+
 def test_area_standardization_preserves_small_spread_across_uneven_blocks(
     tmp_path: Path,
 ) -> None:

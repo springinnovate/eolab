@@ -16,7 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 import rasterio
 from rasterio.crs import CRS
-from rasterio.enums import Resampling
+from rasterio.enums import MaskFlags, Resampling
 from rasterio.features import bounds
 from rasterio.windows import Window
 from shapely.geometry import box, mapping
@@ -438,8 +438,8 @@ def _calculator_tile_reader(
         source: Authorized original raster, kept open for both formula passes.
         resampling: Method selected for this input.
         grid: Output grid on which tile windows are addressed.
-        vrt_path: Attempt-owned path for a warp when a tile requires it.
-        readers: Calculation scope that closes the warp before scratch cleanup.
+        vrt_path: Attempt-owned filename for the native-grid validity view.
+        readers: Calculation scope that closes native and warped views before cleanup.
     Returns:
         A window reader returning stored band values as Float64 with invalid cells set to NaN.
     """
@@ -461,14 +461,18 @@ def _calculator_tile_reader(
     # finite sentinel. Distinct 8- and 16-bit integers are far enough apart
     # for an integral sentinel to compare exactly.
     nodata = source.nodata
-    native = source
-    if (
-        offset is not None
-        and nodata is not None
+    needs_nodata_normalization = (
+        nodata is not None
         and isfinite(nodata)
         and not (
             source.dtypes[0] in {"uint8", "int16", "uint16"} and nodata.is_integer()
         )
+    )
+    # A masked array treats partial opacity as valid. The validity view also
+    # exposes the original mask bytes, so native reads can match the warp.
+    native = source
+    if offset is not None and (
+        needs_nodata_normalization or MaskFlags.per_dataset in source.mask_flag_enums[0]
     ):
         native = masked_source()
     warped: rasterio.io.DatasetReader | None = None
@@ -498,7 +502,7 @@ def _calculator_tile_reader(
                 )
                 values = samples.astype(np.float64, copy=False).filled(np.nan)
                 if native is not source:
-                    values[native.read(2, window=native_window) == 0] = np.nan
+                    values[native.read(2, window=native_window) != 255] = np.nan
                 return values
         if warped is None:
             warped = readers.enter_context(
