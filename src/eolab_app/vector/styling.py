@@ -6,15 +6,15 @@ from collections.abc import Callable
 from math import ceil
 from threading import Event
 from typing import Any, TypeVar
-from eolab_app.source_files import finish_source_task
 
 from eolab_app.rendering.errors import (
     PublishedLayerChangedError,
     PublishedLayerNotAuthorizedError,
 )
 from eolab_app.rendering.geoserver import GEOSERVER_WORKSPACE_NAME
+from eolab_app.source_files import finish_source_task
+from eolab_app.vector.errors import VectorConflictError, VectorUpstreamError
 from eolab_app.vector.metadata import get_catalog_vector_layer
-from eolab_app.vector.errors import VectorConflictError
 from eolab_app.vector.models import (
     AppliedVectorStyle,
     CatalogVectorCategoryRequest,
@@ -48,6 +48,7 @@ from eolab_app.vector.sources import (
     MountedVectorResolver,
     PublishedVectorRegistry,
 )
+from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 _FieldRead = TypeVar("_FieldRead", VectorCategoryRead, VectorNumericRead)
 
@@ -62,6 +63,7 @@ class VectorStyleService:
         styler: VectorStyler,
         vector_registry: PublishedVectorRegistry,
         field_reader: VectorFieldReader,
+        field_slots: RequestSlots,
     ) -> None:
         """Create authoritative vector styling and field-class use cases.
 
@@ -71,6 +73,7 @@ class VectorStyleService:
             styler: GeoServer vector style adapter.
             vector_registry: Current public-WMS authorization registry.
             field_reader: Bounded mounted-source attribute reader.
+            field_slots: Shared interactive capacity for native attribute reads.
         """
         self._catalog = catalog
         self._source_resolver = source_resolver
@@ -78,7 +81,7 @@ class VectorStyleService:
         self._vector_registry = vector_registry
         self._field_reader = field_reader
         self._style_lock = asyncio.Lock()
-        self._field_slots = asyncio.Semaphore(2)
+        self._field_slots = field_slots
 
     async def summarize_categories(
         self,
@@ -122,6 +125,7 @@ class VectorStyleService:
 
         Raises:
             VectorConflictError: If the field is unsupported or cannot be read.
+            VectorUpstreamError: If the shared worker scheduler is unavailable.
         """
         field_type = layer.fields.get(field)
         if field_type is None:
@@ -140,6 +144,7 @@ class VectorStyleService:
             field,
             self._field_reader.read_categories,
             "Category summary",
+            "vector.category-summary.v1",
         )
         if any(
             _category_value_kind(value) != category_kind
@@ -235,6 +240,7 @@ class VectorStyleService:
         Raises:
             VectorConflictError: If the numeric field or source is unavailable,
                 or the bounded read finds neither finite numbers nor nulls.
+            VectorUpstreamError: If the shared worker scheduler is unavailable.
         """
         field_type = layer.fields.get(field)
         if field_type is None or not _numeric_field_type(field_type):
@@ -247,6 +253,7 @@ class VectorStyleService:
             field,
             self._field_reader.read_numbers,
             "Numeric classification",
+            "vector.numeric-classification.v1",
         )
         values = numeric_read.values
         if not values and numeric_read.null_count == 0:
@@ -285,7 +292,8 @@ class VectorStyleService:
             [ResolvedVectorSource, str, int, Event],
             _FieldRead,
         ],
-        operation: str,
+        description: str,
+        scheduler_operation: str,
     ) -> _FieldRead:
         """Read an immutable vector field and wait for native exit before releasing it.
 
@@ -296,7 +304,8 @@ class VectorStyleService:
             layer: Original source and metadata from its owning source resolver.
             field: Attribute selected for this read.
             read: Focused field-reader operation.
-            operation: User-facing operation name for safe errors.
+            description: User-facing operation name for safe errors.
+            scheduler_operation: Installed operation identifying the interactive read.
 
         Returns:
             Field values and completion details returned by the existing reader.
@@ -304,27 +313,29 @@ class VectorStyleService:
         Raises:
             VectorConflictError: If the read result disagrees with the recorded
                 feature count.
+            VectorUpstreamError: If the scheduler cannot confirm a start or native exit.
             asyncio.CancelledError: After the cancelled native reader has stopped.
         """
         cancel_event = Event()
-        async with self._field_slots:
-            task = asyncio.create_task(
-                asyncio.to_thread(
-                    read,
-                    layer.source,
-                    field,
-                    VECTOR_FIELD_FEATURE_LIMIT,
-                    cancel_event,
+        try:
+            async with self._field_slots.acquire(scheduler_operation, None):
+                task = asyncio.create_task(
+                    asyncio.to_thread(
+                        read, layer.source, field, VECTOR_FIELD_FEATURE_LIMIT, cancel_event
+                    )
                 )
-            )
-            try:
-                result = await asyncio.shield(task)
-            finally:
-                cancel_event.set()
-                await finish_source_task(task)
+                try:
+                    result = await asyncio.shield(task)
+                finally:
+                    cancel_event.set()
+                    await finish_source_task(task)
+        except RequestSchedulerUnavailable as error:
+            raise VectorUpstreamError(
+                "The job scheduler is unavailable. Try again shortly."
+            ) from error
         if result.complete and result.scanned_feature_count != layer.feature_count:
             raise VectorConflictError(
-                f"{operation} unavailable: the feature count read from the file "
+                f"{description} unavailable: the feature count read from the file "
                 "disagrees with the layer metadata."
             )
         return result
@@ -360,7 +371,10 @@ class VectorStyleService:
         layer: VectorLayer,
         style: VectorStyle,
     ) -> AppliedVectorStyle:
-        """Approve an appearance for a published catalog or uploaded vector layer.
+        """Approve an appearance for a published catalog, upload, or model-result layer.
+
+        Graduated styles wait for their numeric field read before acquiring
+        the style lock, so other appearances can still be applied.
 
         Args:
             layer: Original source and metadata from catalog or upload lookup.
@@ -374,71 +388,72 @@ class VectorStyleService:
                 support the requested style.
             VectorPublicationError: If GeoServer cannot identify required label
                 geometry.
+            VectorUpstreamError: If a graduated style cannot obtain worker capacity.
         """
-        async with self._style_lock:
-            source = layer.source
-            calculated_fields = tuple(
-                value.definition for value in source.calculated_fields
+        source = layer.source
+        calculated_fields = tuple(
+            value.definition for value in source.calculated_fields
+        )
+        layer_name = f"{GEOSERVER_WORKSPACE_NAME}:{layer.resource_name}"
+        try:
+            authorization = self._vector_registry.require_current(layer_name)
+        except (
+            PublishedLayerChangedError,
+            PublishedLayerNotAuthorizedError,
+        ) as error:
+            raise VectorConflictError(
+                "Style unavailable: add the current vector layer to the map "
+                "before styling it."
+            ) from error
+        if source != authorization.source:
+            raise VectorConflictError(
+                "Style unavailable: the authoritative vector source no "
+                "longer matches the published layer."
             )
-            layer_name = f"{GEOSERVER_WORKSPACE_NAME}:{layer.resource_name}"
-            try:
-                authorization = self._vector_registry.require_current(layer_name)
-            except (
-                PublishedLayerChangedError,
-                PublishedLayerNotAuthorizedError,
-            ) as error:
+        if layer.geometry_kind != style.geometry_kind:
+            raise VectorConflictError(
+                "Style unavailable: the requested symbol geometry does not "
+                "match the assessed vector layer."
+            )
+        fields = layer.fields
+        if (
+            style.label is not None
+            and style.label.field not in fields
+        ):
+            raise VectorConflictError(
+                "Style unavailable: the selected label field is not a "
+                "known attribute of this vector layer."
+            )
+        if style.categorical is not None:
+            categorical = style.categorical
+            field_type = fields.get(categorical.field)
+            category_kind = (
+                _categorical_field_kind(field_type)
+                if field_type is not None else None
+            )
+            if category_kind is None:
                 raise VectorConflictError(
-                    "Style unavailable: add the current vector layer to the map "
-                    "before styling it."
-                ) from error
-            if source != authorization.source:
-                raise VectorConflictError(
-                    "Style unavailable: the authoritative vector source no "
-                    "longer matches the published layer."
+                    "Style unavailable: the selected category field is "
+                    "not a current scalar attribute of the authoritative "
+                    "vector layer."
                 )
-            if layer.geometry_kind != style.geometry_kind:
-                raise VectorConflictError(
-                    "Style unavailable: the requested symbol geometry does not "
-                    "match the assessed vector layer."
-                )
-            fields = layer.fields
-            if (
-                style.label is not None
-                and style.label.field not in fields
+            if any(
+                rule.value.kind != category_kind
+                for rule in categorical.rules
             ):
                 raise VectorConflictError(
-                    "Style unavailable: the selected label field is not a "
-                    "known attribute of this vector layer."
+                    "Style unavailable: a category value type does not "
+                    "match the layer's recorded field type."
                 )
-            if style.categorical is not None:
-                categorical = style.categorical
-                field_type = fields.get(categorical.field)
-                category_kind = (
-                    _categorical_field_kind(field_type)
-                    if field_type is not None else None
-                )
-                if category_kind is None:
-                    raise VectorConflictError(
-                        "Style unavailable: the selected category field is "
-                        "not a current scalar attribute of the authoritative "
-                        "vector layer."
-                    )
-                if any(
-                    rule.value.kind != category_kind
-                    for rule in categorical.rules
-                ):
-                    raise VectorConflictError(
-                        "Style unavailable: a category value type does not "
-                        "match the layer's recorded field type."
-                    )
-            if style.graduated is not None:
-                graduated = style.graduated
-                await self.classify_layer_numeric(
-                    layer,
-                    graduated.field,
-                    graduated.method,
-                    graduated.class_count,
-                )
+        if style.graduated is not None:
+            graduated = style.graduated
+            await self.classify_layer_numeric(
+                layer,
+                graduated.field,
+                graduated.method,
+                graduated.class_count,
+            )
+        async with self._style_lock:
             try:
                 prepared = await self._styler.prepare_style(
                     layer.resource_name,

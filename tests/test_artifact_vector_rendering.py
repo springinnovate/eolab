@@ -872,7 +872,10 @@ def test_cancelled_native_field_reads_keep_result_lease_until_exit(
         field_reader=reader,
         count_slots=LocalReadSlots(2),
     )
-    styles = VectorStyleService(None, None, renderer, registry, reader)
+    styles = VectorStyleService(
+        None, None, renderer, registry, reader,
+        field_slots=LocalReadSlots(1),
+    )
 
     if action == "count-timeout":
         original_wait = asyncio.wait_for
