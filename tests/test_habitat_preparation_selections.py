@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import create_autospec
 
 import pytest
+from raster_source_support import LocalReadSlots
 
 from eolab_app.catalog_selection import CatalogSelection, CatalogSelectionReader
 from eolab_app.processing.habitat_preparation_selections import (
@@ -54,7 +55,9 @@ def test_coverage_with_missing_services_fails_before_scientific_runtime_load() -
     """Explain missing configuration before attempting source or native inspection."""
     with pytest.raises(ProcessingError) as caught:
         asyncio.run(
-            get_habitat_preparation_coverage(make_selection(), 2018, None, None, None)
+            get_habitat_preparation_coverage(
+                make_selection(), 2018, None, None, None, None
+            )
         )
     assert caught.value.code == "habitat_preparation_selections_unavailable"
     assert caught.value.status == 503
@@ -69,7 +72,7 @@ def test_unknown_selection_cannot_start_source_or_coverage_inspection() -> None:
     with pytest.raises(ProcessingError) as caught:
         asyncio.run(
             get_habitat_preparation_coverage(
-                selection, 2018, store, reader, Path("private-cache")
+                selection, 2018, store, reader, Path("private-cache"), LocalReadSlots(1)
             )
         )
     assert caught.value.code == "habitat_preparation_selection_unavailable"

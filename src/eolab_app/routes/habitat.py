@@ -17,6 +17,7 @@ from eolab_app.processing.habitat_preparation_selections import (
     get_habitat_preparation_coverage,
 )
 from eolab_app.processing.models import ProcessingError
+from eolab_jobs.scheduling import RequestSlots
 from eolab_app.routes.habitat_datasets import (
     HabitatDatasetSource,
     describe_habitat_datasets,
@@ -93,6 +94,7 @@ def create_habitat_router(
     preparation_selections: HabitatPreparationSelections | None = None,
     selections: CatalogSelectionReader | None = None,
     cache_directory: Path | None = None,
+    request_slots: RequestSlots | None = None,
 ) -> APIRouter:
     """Expose model input choices and coverage for prepared Catalog selections.
 
@@ -100,13 +102,13 @@ def create_habitat_router(
         preparation_selections: Recorded Catalog references, or None when unavailable.
         selections: Existing original-source authorization and polygon reader.
         cache_directory: Server-controlled persistent Habitat input-cache root.
+        request_slots: Shared native-read capacity, or None when coverage is unavailable.
 
     Returns:
         Read-only, path-free setup routes without administrator credentials,
         Earth Engine requests or raster-pixel scans.
     """
     router = APIRouter(tags=["processing"], route_class=RequestSizeLimitedRoute)
-    coverage_lock = asyncio.Lock()
 
     @router.get("/api/processing/models/habitat-condition/preparation-selections")
     async def get_preparation_selections(
@@ -163,7 +165,7 @@ def create_habitat_router(
         response.headers["Cache-Control"] = "private, no-store"
 
         async def inspect_coverage() -> HabitatPreparationCoverageResponse:
-            """Authorize and inspect the selection after prior native reads finish.
+            """Check the recorded selection and read its cached tile counts.
 
             Returns:
                 Current tile counts for the requested selection and year.
@@ -172,14 +174,14 @@ def create_habitat_router(
                 ProcessingError: If configuration, recorded preparation or cache fails.
                 SelectionUnavailableError: If its original Catalog source is unavailable.
             """
-            async with coverage_lock:
-                coverage = await get_habitat_preparation_coverage(
-                    body.selection,
-                    body.year,
-                    preparation_selections,
-                    selections,
-                    cache_directory,
-                )
+            coverage = await get_habitat_preparation_coverage(
+                body.selection,
+                body.year,
+                preparation_selections,
+                selections,
+                cache_directory,
+                request_slots,
+            )
             return HabitatPreparationCoverageResponse(
                 year=coverage.year,
                 requiredTiles=coverage.required_tiles,

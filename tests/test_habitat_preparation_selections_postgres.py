@@ -3,16 +3,22 @@
 import asyncio
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from pathlib import Path
 import random
 import string
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import psycopg
+import httpx2
 from psycopg.types.json import Jsonb
 import pytest
 
-from eolab_app.catalog_selection import CatalogSelection
+from eolab_app.catalog_selection import CatalogSelection, ResolvedCatalogSelection
+from eolab_app.main import create_app
+from eolab_app.processing.habitat_earth_engine import load_habitat_stack
 from eolab_app.processing.habitat_preparation_selections import (
     PostgresHabitatPreparationSelections,
     import_retained_habitat_preparation_selections,
@@ -24,10 +30,15 @@ from eolab_app.processing.habitat_preparation_models import (
     HabitatInputPreparationSpec,
 )
 from eolab_app.processing.job_store import PostgresJobStore
+from eolab_app.processing.model_definitions import ModelRegistry
 from eolab_app.processing.models import PreparedJobPlan, ProcessingError
+from eolab_app.vector.sampling import VectorSamplingService
+from test_habitat_admin import ADMIN_HEADERS, PASSWORD, source
+from test_habitat_preparation_selection_admission import _request
+from test_habitat_preparation_selection_routes import BASE, COVERAGE
 from test_habitat_preparation_selections import make_selection
-from test_processing_jobs import store
-
+from test_processing_concurrency import _hold_native_clip
+from test_processing_jobs import HEADERS, boundary, clip_inputs, store, submitted
 
 @pytest.fixture
 def preparation_selections(
@@ -47,6 +58,173 @@ def preparation_selections(
         yield result
     finally:
         result.close()
+
+
+def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
+    store: PostgresJobStore,
+    preparation_selections: PostgresHabitatPreparationSelections,
+    boundary: Any,
+    source: ResolvedCatalogSelection,
+    configured_environment: None,
+    version_file_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Queue real coverage and inventory reads behind a native clip on one worker.
+
+    Args:
+        store: Disposable single-worker PostgreSQL queue.
+        preparation_selections: Durable references shared by model setup and submission.
+        boundary: Processing HTTP client, native clip worker and artifact storage.
+        source: Two disjoint polygons intersecting distinct acquisition tiles.
+        configured_environment: Application configuration isolated from the host deployment.
+        version_file_path: Build identity for the production application factory.
+        tmp_path: Native clip coordination files and the partial Habitat tile cache.
+        monkeypatch: Point the application at fixture storage and its authorized source.
+    """
+    client, worker, *_ = boundary
+    for key, value in psycopg.conninfo.conninfo_to_dict(store.conninfo).items():
+        if key in {"host", "port", "dbname", "user", "password"}:
+            monkeypatch.setenv(
+                "PG" + ("DATABASE" if key == "dbname" else key.upper()), value
+            )
+    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
+    monkeypatch.setenv("PROCESSING_DATA_PATH", str(tmp_path))
+    monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
+    monkeypatch.setattr(
+        VectorSamplingService, "resolve_for_sampling", AsyncMock(return_value=source)
+    )
+    preparation_selections.record(source.selection)
+    identity = load_habitat_stack(2018).raster_configuration_sha256
+    tile = tmp_path / "habitat-cache" / identity / "0_0"
+    tile.mkdir(parents=True)
+    (tile / "tile.tif").write_bytes(b"published bytes")
+    checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume-clip"
+    monkeypatch.setattr(
+        "eolab_app.processing.raster_operations.clip_process_target",
+        partial(_hold_native_clip, checkpoint, resume),
+    )
+    clip = submitted(client, clip_inputs(client))
+    app = create_app(version_file_path)
+    selection = source.selection.model_dump(mode="json", by_alias=True)
+    payload = {"selection": selection, "year": 2018}
+    model = _request(
+        ModelRegistry.load_installed(),
+        area={"kind": "catalogSelection", "selection": selection},
+        references={"kind": "vector", "selection": selection},
+    ).model_dump(mode="json")
+    auth = ("admin", PASSWORD)
+    inventory_url = "/api/admin/habitat/cache-inventory"
+
+    async def inspect() -> None:
+        """Check lightweight routes while native reads wait, then verify counts and admission."""
+        async with (
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app), base_url="https://testserver"
+            ) as http,
+            asyncio.timeout(60),
+        ):
+            running = asyncio.create_task(worker.run_once())
+            pending = []
+            try:
+                while not checkpoint.exists():
+                    assert not running.done(), "Clip exited before its native read"
+                    await asyncio.sleep(0.02)
+                assert (await http.get(inventory_url)).status_code == 401
+                rejected = await http.post(
+                    COVERAGE,
+                    json={
+                        **payload,
+                        "selection": make_selection().model_dump(
+                            mode="json", by_alias=True
+                        ),
+                    },
+                )
+                assert rejected.status_code == 409, rejected.text
+                listed = await http.get(BASE)
+                assert (
+                    listed.status_code == 200
+                    and selection in listed.json()["selections"]
+                )
+                pending = [
+                    asyncio.create_task(
+                        http.post(
+                            "/api/admin/habitat/cache-coverage",
+                            json=payload,
+                            auth=auth,
+                            headers=ADMIN_HEADERS,
+                        )
+                    ),
+                    asyncio.create_task(http.get(inventory_url, auth=auth)),
+                    asyncio.create_task(http.post(COVERAGE, json=payload)),
+                    asyncio.create_task(
+                        http.post(
+                            "/api/processing/model-runs", json=model, headers=HEADERS
+                        )
+                    ),
+                ]
+                with psycopg.connect(store.conninfo, autocommit=True) as db:
+                    while db.execute(
+                        "SELECT j.operation, s.urgency FROM processing.jobs j "
+                        "JOIN processing.job_subscribers s ON s.job_id=j.id "
+                        "WHERE j.status='queued' ORDER BY j.operation"
+                    ).fetchall() != [
+                        ("habitat.cache-coverage.v1", 0),
+                        ("habitat.cache-coverage.v1", 0),
+                        ("habitat.cache-coverage.v1", 0),
+                        ("habitat.cache-inventory.v1", 0),
+                    ]:
+                        for request in pending:
+                            if request.done():
+                                pytest.fail(
+                                    f"Cache inspection finished while the clip was running: {request.result().text}"
+                                )
+                        await asyncio.sleep(0.02)
+                    assert db.execute(
+                        "SELECT id FROM processing.jobs WHERE status='running'"
+                    ).fetchall() == [(clip["jobId"],)]
+                resume.touch()
+                admin, inventory, setup, submission = await asyncio.gather(*pending)
+                counts = {
+                    "year": 2018,
+                    "requiredTiles": 2,
+                    "cachedTiles": 1,
+                    "missingTiles": 1,
+                }
+                assert (
+                    admin.status_code
+                    == inventory.status_code
+                    == setup.status_code
+                    == 200
+                )
+                assert admin.json() == {**counts, "configurationSha256": identity}
+                assert setup.json() == counts
+                assert submission.status_code == 202, submission.text
+                assert submission.json()["status"] == "queued"
+                assert inventory.json()["configurations"] == [
+                    {
+                        "configurationSha256": identity,
+                        "year": 2018,
+                        "cachedTiles": 1,
+                        "storedBytes": len(b"published bytes"),
+                    }
+                ]
+            finally:
+                resume.touch()
+                await running
+                for request in pending:
+                    if not request.done():
+                        request.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+
+    asyncio.run(inspect())
+    assert (
+        client.get(f"/api/processing/jobs/{clip['jobId']}").json()["result"][
+            "validPixels"
+        ]
+        == 6400
+    )
 
 
 def test_preparation_references_use_jsonb_numeric_equality(

@@ -12,7 +12,7 @@ from eolab_app.catalog_selection import (
     SelectionUnavailableError,
 )
 from eolab_app.execution.bounded_process import ProcessResultWriter
-from eolab_app.processing.habitat_cache import get_habitat_cache_coverage
+from eolab_app.processing.habitat_cache import read_resolved_habitat_cache_coverage
 from eolab_app.processing.habitat_calculation import describe_habitat_file
 from eolab_app.processing.habitat_earth_engine import HabitatEarthEngineRuntime
 from eolab_app.processing.habitat_preparation import (
@@ -166,11 +166,11 @@ async def _check_and_queue_area(
         return HabitatBulkPreparationOutcome(
             name=request.name, year=request.year, status="active"
         )
-    coverage = await get_habitat_cache_coverage(
-        request.selection,
-        request.year,
-        cast(CatalogSelectionReader, context.areas),
-        runtime.cache_directory,
+    resolved = await cast(CatalogSelectionReader, context.areas).resolve_for_sampling(
+        request.selection
+    )
+    coverage = await read_resolved_habitat_cache_coverage(
+        resolved, request.year, runtime.cache_directory
     )
     if coverage.missing_tiles == 0:
         return HabitatBulkPreparationOutcome(

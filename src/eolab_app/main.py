@@ -362,6 +362,7 @@ def create_app(
         habitat_preparation_selections,
         vector_selection_reader,
         app_global_configuration.processing_data_path / "habitat-cache",
+        request_slots,
     )
     processing_service = ProcessingService(
         processing_store,
@@ -943,6 +944,7 @@ def create_app(
             habitat_preparation_selections,
             vector_selection_reader,
             app_global_configuration.processing_data_path / "habitat-cache",
+            request_slots,
         )
     )
     application.include_router(
@@ -955,6 +957,7 @@ def create_app(
             vector_selection_reader,
             app_global_configuration.processing_data_path / "habitat-cache",
             app_global_configuration.admin_password,
+            request_slots,
         )
     )
     application.include_router(

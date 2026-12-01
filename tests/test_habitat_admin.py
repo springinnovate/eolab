@@ -6,6 +6,7 @@ from collections.abc import Callable
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -14,6 +15,7 @@ from shapely.geometry import Point, box, mapping
 from starlette.types import ASGIApp, Message, Scope
 
 from catalog_selection_support import FixtureCatalog, write_selection
+from raster_source_support import LocalReadSlots
 from eolab_app.attribute_filter import VectorFilter
 from eolab_app.catalog_selection import ResolvedCatalogSelection
 from eolab_app.execution.bounded_process import ProcessDeadlineError
@@ -25,6 +27,7 @@ from eolab_app.processing.habitat_earth_engine import (
 from eolab_app.routes.habitat_admin import create_habitat_admin_router
 from eolab_app.vector.models import ResolvedVectorSource
 from eolab_app.vector.sampling import VectorSamplingService
+from eolab_jobs.scheduling import RequestSchedulerUnavailable
 
 PASSWORD = "test-habitat-admin-password"
 API = "/api/admin/habitat/cache-coverage"
@@ -83,7 +86,9 @@ def _create_client(
     selections = VectorSamplingService(catalog, catalog)
     app = FastAPI()
     app.include_router(
-        create_habitat_admin_router(selections, cache_directory, password)
+        create_habitat_admin_router(
+            selections, cache_directory, password, LocalReadSlots(1)
+        )
     )
     return TestClient(app)
 
@@ -560,12 +565,12 @@ def test_disconnect_keeps_native_cleanup_serial_and_skips_cancelled_waiters(
     asyncio.run(exercise())
 
 
-def test_child_without_result_returns_safe_private_failure(
+def test_child_or_scheduler_failure_returns_safe_private_errors(
     source: ResolvedCatalogSelection,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Translate a native child exiting without a result into a private HTTP error.
+    """Keep child failures and loss of shared worker capacity private to the administrator.
 
     Args:
         source: Real catalog source authorized before the failed native execution.
@@ -607,6 +612,20 @@ def test_child_without_result_returns_safe_private_failure(
     assert response.headers["cache-control"] == "private, no-store"
     assert str(tmp_path) not in response.text
     assert "Child exited" not in response.text
+    monkeypatch.setattr(
+        LocalReadSlots, "acquire", Mock(side_effect=RequestSchedulerUnavailable)
+    )
+    client.auth = ("admin", PASSWORD)
+    for unavailable in (
+        client.post(API, json=_request_body(source), headers=ADMIN_HEADERS),
+        client.get("/api/admin/habitat/cache-inventory"),
+    ):
+        assert unavailable.status_code == 503
+        assert (
+            unavailable.json()["detail"]
+            == "The job scheduler is unavailable. Try again shortly."
+        )
+        assert unavailable.headers["cache-control"] == "private, no-store"
 
 
 def test_cache_inventory_reports_current_storage_independent_of_catalog_or_jobs(

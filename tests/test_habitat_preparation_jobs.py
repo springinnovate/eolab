@@ -77,6 +77,7 @@ def preparation_boundary(
     artifacts.initialize()
     preparation_selections = PostgresHabitatPreparationSelections(store.conninfo)
     preparation_selections.open()
+    slots = store.request_slots()
     service = ProcessingService(
         store,
         artifacts,
@@ -86,6 +87,7 @@ def preparation_boundary(
                 preparation_selections,
                 areas,
                 tmp_path / "processing" / "habitat-cache",
+                slots,
             )
         },
     )
@@ -95,7 +97,10 @@ def preparation_boundary(
     try:
         with TestClient(app, base_url="https://testserver") as client:
             client.auth = ("admin", PASSWORD)
-            yield client, service, source, artifacts
+            try:
+                yield client, service, source, artifacts
+            finally:
+                client.portal.call(slots.close)
     finally:
         preparation_selections.close()
 

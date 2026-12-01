@@ -6,10 +6,12 @@ from unittest.mock import AsyncMock, Mock, create_autospec
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
+from raster_source_support import LocalReadSlots
 
 from eolab_app.catalog_selection import (
     CatalogSelection,
     CatalogSelectionReader,
+    ResolvedCatalogSelection,
     SelectionUnavailableError,
 )
 from eolab_app.processing.habitat_earth_engine import HabitatCacheCoverage
@@ -18,6 +20,7 @@ from eolab_app.processing.habitat_preparation_selections import (
 )
 from eolab_app.processing.models import ProcessingError
 from eolab_app.routes.habitat import create_habitat_router
+from eolab_jobs.scheduling import RequestSlots
 
 BASE = "/api/processing/models/habitat-condition/preparation-selections"
 COVERAGE = "/api/processing/models/habitat-condition/preparation-coverage"
@@ -49,6 +52,7 @@ def create_client(
     store: HabitatPreparationSelections | None,
     selections: CatalogSelectionReader | None = None,
     cache_directory: Path | None = None,
+    slots: RequestSlots | None = None,
 ) -> TestClient:
     """Compose the public Habitat router without map, administrator or GEE clients.
 
@@ -56,12 +60,17 @@ def create_client(
         store: Persistence boundary containing recorded Catalog selections.
         selections: Original-source authorization boundary for coverage inspection.
         cache_directory: Existing private input cache, never returned to the browser.
+        slots: Shared worker used when source resolution also needs a native comparison.
 
     Returns:
         HTTP client requiring no administrator password for read-only choices.
     """
     app = FastAPI()
-    app.include_router(create_habitat_router(store, selections, cache_directory))
+    app.include_router(
+        create_habitat_router(
+            store, selections, cache_directory, slots or LocalReadSlots(1)
+        )
+    )
     return TestClient(app)
 
 
@@ -102,6 +111,27 @@ def test_coverage_checks_the_recorded_selection_and_requested_year(
     store = create_autospec(HabitatPreparationSelections, instance=True)
     store.contains.return_value = True
     selections = create_autospec(CatalogSelectionReader, instance=True)
+    slots = LocalReadSlots(1)
+    resolved = ResolvedCatalogSelection(
+        selection, tmp_path / "source.gpkg", "GPKG", None
+    )
+
+    async def resolve_using_comparison(
+        selection: CatalogSelection,
+    ) -> ResolvedCatalogSelection:
+        """Take the same worker a spatial comparison needs before cache inspection.
+
+        Args:
+            selection: Requested source and predicate.
+
+        Returns:
+            Authorized source after the comparison releases its worker.
+        """
+        async with slots.acquire("vector.intersection.v1", 1):
+            assert selection == resolved.selection
+            return resolved
+
+    selections.resolve_for_sampling.side_effect = resolve_using_comparison
     inspect = AsyncMock(
         return_value=HabitatCacheCoverage(
             configuration_sha256="a" * 64,
@@ -112,9 +142,10 @@ def test_coverage_checks_the_recorded_selection_and_requested_year(
         )
     )
     monkeypatch.setattr(
-        "eolab_app.processing.habitat_cache.get_habitat_cache_coverage", inspect
+        "eolab_app.processing.habitat_cache.read_resolved_habitat_cache_coverage",
+        inspect,
     )
-    response = create_client(store, selections, tmp_path).post(
+    response = create_client(store, selections, tmp_path, slots).post(
         COVERAGE,
         json={
             "selection": selection.model_dump(mode="json", by_alias=True),
@@ -130,7 +161,8 @@ def test_coverage_checks_the_recorded_selection_and_requested_year(
     }
     assert response.headers["cache-control"] == "private, no-store"
     store.contains.assert_called_once_with(selection)
-    inspect.assert_awaited_once_with(selection, 2017, selections, tmp_path)
+    selections.resolve_for_sampling.assert_awaited_once_with(selection)
+    inspect.assert_awaited_once_with(resolved, 2017, tmp_path)
     assert str(tmp_path) not in response.text
 
 
@@ -150,7 +182,8 @@ def test_unrecorded_selection_is_rejected_before_reading_its_source(
         side_effect=AssertionError("Unrecorded selections must not be read")
     )
     monkeypatch.setattr(
-        "eolab_app.processing.habitat_cache.get_habitat_cache_coverage", inspect
+        "eolab_app.processing.habitat_cache.read_resolved_habitat_cache_coverage",
+        inspect,
     )
     response = create_client(store, Mock(spec=CatalogSelectionReader), tmp_path).post(
         COVERAGE,
@@ -191,24 +224,21 @@ def test_unavailable_preparation_storage_has_an_actionable_error(
 
 
 def test_original_source_unavailability_remains_a_public_conflict(
-    selection: CatalogSelection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    selection: CatalogSelection, tmp_path: Path
 ) -> None:
     """Authorize the original source even when its preparation reference remains.
 
     Args:
         selection: Recorded Catalog reference whose source is no longer available.
         tmp_path: Configured private input-cache root.
-        monkeypatch: Replace the original-source/cache boundary with an access failure.
     """
     store = create_autospec(HabitatPreparationSelections, instance=True)
     store.contains.return_value = True
-    inspect = AsyncMock(
+    selections = Mock(spec=CatalogSelectionReader)
+    selections.resolve_for_sampling = AsyncMock(
         side_effect=SelectionUnavailableError("This Catalog layer is unavailable.")
     )
-    monkeypatch.setattr(
-        "eolab_app.processing.habitat_cache.get_habitat_cache_coverage", inspect
-    )
-    response = create_client(store, Mock(spec=CatalogSelectionReader), tmp_path).post(
+    response = create_client(store, selections, tmp_path).post(
         COVERAGE,
         json={
             "selection": selection.model_dump(mode="json", by_alias=True),
