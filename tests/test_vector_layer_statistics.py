@@ -33,6 +33,7 @@ from eolab_app.vector.field_statistics import (
 )
 from eolab_app.vector.field_statistics_jobs import LayerStatisticsJobs
 from eolab_app.vector.models import ResolvedVectorSource
+from eolab_app.vector.artifact_sources import ArtifactVectorSourceResolver
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.selection_source import resolve_selection
 from eolab_app.vector_uploads import VectorUploadStore
@@ -310,17 +311,47 @@ def test_cancelled_result_read_retains_lease_until_native_exit(
     lease = "d" * 32
     released: list[str] = []
 
-    async def acquire(owner: str, job_id: str, artifact_id: str) -> _LeasedVectorFile:
-        """Return the original result only to its owner."""
+    async def resolve(owner: str, job_id: str, artifact_id: str) -> ResolvedSourceFile:
+        """Return the owner's immutable original metadata without acquiring a lease.
+
+        Args:
+            owner: Browser presenting the source.
+            job_id: Run owning the file.
+            artifact_id: Requested file identity.
+
+        Returns:
+            The original GeoPackage's path and publication metadata.
+
+        Raises:
+            SourceFileError: If the browser lacks access to this result.
+        """
         if (owner, job_id, artifact_id) != ("owner", "a" * 32, "b" * 32):
             raise SourceFileError("This result is unavailable.", 404)
         path = catalog.source.source_path
-        return _LeasedVectorFile(
+        return ResolvedSourceFile(
             path=path,
             size=path.stat().st_size,
             sha256="c" * 64,
             media_type="application/geopackage+sqlite3",
-            lease_id=lease,
+        )
+
+    async def acquire(owner: str, job_id: str, artifact_id: str) -> _LeasedVectorFile:
+        """Issue the controlled lease for an authorized GeoPackage.
+
+        Args:
+            owner: Browser presenting the source.
+            job_id: Run owning the file.
+            artifact_id: Requested file identity.
+
+        Returns:
+            The authorized file with the lease accepted by the Jobs reader.
+
+        Raises:
+            SourceFileError: If source authorization fails.
+        """
+        source = await resolve(owner, job_id, artifact_id)
+        return _LeasedVectorFile(
+            source.path, source.size, source.sha256, source.media_type, lease
         )
 
     async def release(lease_id: str) -> bool:
@@ -330,7 +361,7 @@ def test_cancelled_result_read_retains_lease_until_native_exit(
 
     async def check(owner: str, job_id: str, artifact_id: str) -> None:
         """Check that the result is still owned by this browser."""
-        await acquire(owner, job_id, artifact_id)
+        await resolve(owner, job_id, artifact_id)
 
     async def renew(lease_id: str) -> bool:
         """Keep the lease valid until the test cancels the read."""
@@ -359,10 +390,7 @@ def test_cancelled_result_read_retains_lease_until_native_exit(
             await allow_exit.wait()
             raise
 
-    from eolab_app.vector.artifact_sources import ArtifactVectorSourceResolver
-    from raster_source_support import LocalReadSlots
-
-    files = LeasedSourceFiles(acquire, release, check, renew)
+    files = LeasedSourceFiles(acquire, release, check, renew, resolve=resolve)
     sources = ArtifactVectorSourceResolver(files, LocalReadSlots(1))
     job_client = Mock(spec=JobsClient)
     job_client.run.side_effect = run_job
