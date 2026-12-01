@@ -4,6 +4,7 @@ import { requireRasterControl } from "./required-control.js";
 
 const POINTER_OFFSET_PIXELS = 14;
 const VIEWPORT_EDGE_PIXELS = 8;
+const PANEL_GAP_PIXELS = 5;
 const COPY_FEEDBACK_MILLISECONDS = 1200;
 
 /**
@@ -44,38 +45,42 @@ function formatPosition(position) {
 }
 
 /**
- * Choose the readout position beside the picked pixel, preferring the right.
- * If both sides overlap a tool, try the tool edges and prefer the least overlap.
+ * Place the readout below the pick, stopping horizontally at the side panels.
+ * Try above the pick when the space below is blocked, then try panel and viewport
+ * edges. If space is too tight, use the position with the least panel overlap.
  * @param {{clientX:number,clientY:number}} anchor Accepted pick in viewport coordinates.
  * @param {{width:number,height:number}} size Rendered readout dimensions in CSS pixels.
  * @param {number} viewportWidth Browser viewport width in CSS pixels.
  * @param {number} viewportHeight Browser viewport height in CSS pixels.
- * @param {ReadonlyArray<DOMRect>} panels Visible tool rectangles in viewport coordinates.
- * @return {{left:number,top:number}} Top-left corner of the readout.
+ * @param {ReadonlyArray<{side:string,rect:DOMRect}>} panels Visible map controls.
+ * Left and right controls bound horizontal placement. Bottom controls can trigger a flip above.
+ * @return {{left:number,top:number}} Top-left corner of the readout in viewport coordinates.
  */
 function chooseReadoutPosition(anchor, { width, height }, viewportWidth, viewportHeight, panels) {
-    const maxLeft = viewportWidth - width - VIEWPORT_EDGE_PIXELS;
-    const maxTop = viewportHeight - height - VIEWPORT_EDGE_PIXELS;
-    const leftOfPick = anchor.clientX - width - POINTER_OFFSET_PIXELS;
-    const rightOfPick = anchor.clientX + POINTER_OFFSET_PIXELS;
-    const belowPick = anchor.clientY + POINTER_OFFSET_PIXELS;
-    const preferredLeft = rightOfPick <= maxLeft ? rightOfPick : leftOfPick;
-    const preferredTop = belowPick <= maxTop ? belowPick : anchor.clientY - height - POINTER_OFFSET_PIXELS;
-    const candidates = [
-        [preferredLeft, preferredTop],
-        [leftOfPick, preferredTop],
-        ...panels.map(panel => [panel.left - width, preferredTop]),
-        ...panels.map(panel => [preferredLeft, panel.bottom]),
-        ...panels.map(panel => [preferredLeft, panel.top - height]),
+    const viewportMaxLeft = viewportWidth - width - VIEWPORT_EDGE_PIXELS;
+    const maxTop = Math.max(VIEWPORT_EDGE_PIXELS, viewportHeight - height - VIEWPORT_EDGE_PIXELS);
+    const candidateTops = [
+        anchor.clientY + POINTER_OFFSET_PIXELS,
+        anchor.clientY - height - POINTER_OFFSET_PIXELS,
+        ...panels.flatMap(({ rect }) => [rect.bottom + PANEL_GAP_PIXELS, rect.top - height - PANEL_GAP_PIXELS]),
+        VIEWPORT_EDGE_PIXELS, maxTop,
     ];
     let bestPosition;
     let leastOverlap = Infinity;
-    for (const [x, y] of candidates) {
-        const left = Math.max(VIEWPORT_EDGE_PIXELS, Math.min(x, maxLeft));
-        const top = Math.max(VIEWPORT_EDGE_PIXELS, Math.min(y, maxTop));
-        const overlap = panels.reduce((area, panel) => {
-            const overlapWidth = Math.max(0, Math.min(left + width, panel.right) - Math.max(left, panel.left));
-            const overlapHeight = Math.max(0, Math.min(top + height, panel.bottom) - Math.max(top, panel.top));
+    for (const top of candidateTops) {
+        if (top < VIEWPORT_EDGE_PIXELS || top > maxTop) continue;
+        const row = panels.filter(({ rect }) => top < rect.bottom && top + height > rect.top);
+        let minLeft = VIEWPORT_EDGE_PIXELS;
+        let maxLeft = viewportMaxLeft;
+        for (const { side, rect } of row) {
+            if (side === "left") minLeft = Math.max(minLeft, rect.right + PANEL_GAP_PIXELS);
+            if (side === "right") maxLeft = Math.min(maxLeft, rect.left - width - PANEL_GAP_PIXELS);
+        }
+        const desiredLeft = Math.max(minLeft, anchor.clientX + POINTER_OFFSET_PIXELS);
+        const left = Math.max(VIEWPORT_EDGE_PIXELS, Math.min(desiredLeft, maxLeft));
+        const overlap = row.reduce((area, { rect }) => {
+            const overlapWidth = Math.max(0, Math.min(left + width, rect.right) - Math.max(left, rect.left));
+            const overlapHeight = Math.min(top + height, rect.bottom) - Math.max(top, rect.top);
             return area + overlapWidth * overlapHeight;
         }, 0);
         if (overlap === 0) return { left, top };
@@ -415,15 +420,17 @@ export class RasterCursorValuesView {
         this.#showCopyFeedback();
     }
 
-    /** Anchor the marker and prefer a readout to its right when clear of map panels and viewport edges. @return {void} */
+    /** Anchor the marker at the accepted pixel and fit the readout around visible map controls. @return {void} */
     #applyPointerPosition() {
         if (this.anchorPosition === null || this.root.hidden) return;
         const { clientX, clientY } = this.anchorPosition;
         this.marker.style.left = `${clientX}px`;
         this.marker.style.top = `${clientY}px`;
         this.marker.hidden = false;
-        const panels = this.placementObstacles.map(element => element.getBoundingClientRect())
-            .filter(panel => panel.right > panel.left && panel.bottom > panel.top);
+        const panels = this.placementObstacles.map(element => ({
+            side: element.getAttribute("data-pixel-picker-obstacle") || "right",
+            rect: element.getBoundingClientRect(),
+        })).filter(({ rect }) => rect.right > rect.left && rect.bottom > rect.top);
         const { left, top } = chooseReadoutPosition(this.anchorPosition, this.root.getBoundingClientRect(),
             this.documentContext.defaultView?.innerWidth ?? 1024,
             this.documentContext.defaultView?.innerHeight ?? 768, panels);
