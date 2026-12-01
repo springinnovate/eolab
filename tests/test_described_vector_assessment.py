@@ -25,6 +25,7 @@ from eolab_app.vector.assessment import (
     VectorAssessmentFinalizer,
     VectorAssessmentService,
 )
+from raster_source_support import LocalReadSlots
 from eolab_app.vector.models import CatalogVectorRequest, VECTOR_RENDERING_METADATA_KEY
 from eolab_app.vector.sources import MountedVectorResolver, PublishedVectorRegistry
 from tests.test_vector_assessment import (
@@ -136,7 +137,8 @@ def assessment_service(
     resolver = MountedVectorResolver(tmp_path)
     assessor = RecordingVectorAssessor(compatible_reader("polygon"))
     service = VectorAssessmentService(
-        tmp_path, catalog, resolver, VectorAssessmentFinalizer(resolver, assessor)
+        tmp_path, catalog, resolver, VectorAssessmentFinalizer(resolver, assessor),
+        slots=LocalReadSlots(1),
     )
     return service, catalog, assessor
 

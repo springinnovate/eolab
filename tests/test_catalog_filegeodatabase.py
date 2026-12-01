@@ -12,6 +12,7 @@ from typing import Any
 import fiona
 import pytest
 
+from raster_source_support import LocalReadSlots
 from eolab_app.catalog import filegeodatabase
 from eolab_app.catalog.discovery import FilesystemDatasetDiscovery
 from eolab_app.catalog.filegeodatabase import (
@@ -388,7 +389,7 @@ def test_file_geodatabase_scan_tracks_one_source_and_multiple_items(
     registry = create_default_dataset_handler_registry()
     metadata_pipeline = MetadataPipeline(
         tmp_path,
-        worker_count=2,
+        slots=LocalReadSlots(2),
         result_queue_size=2,
         dataset_handlers=registry,
         executor_factory=ThreadPoolExecutor,
@@ -399,7 +400,7 @@ def test_file_geodatabase_scan_tracks_one_source_and_multiple_items(
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        2,
+        metadata_pipeline.slots,
         1,
         1,
         dataset_handlers=registry,

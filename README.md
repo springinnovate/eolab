@@ -202,6 +202,8 @@ Start with Docker Compose and a folder on the Docker host containing a georefere
 
 To adjust the upload allowance per browser, set `EOLAB_UPLOAD_OWNER_MAX_FILES` for the file count and `EOLAB_UPLOAD_OWNER_MAX_BYTES` for the total storage in bytes.
 
+Set `EOLAB_PROCESSING_WORKER_COUNT` to control the total native workers shared by Processing, Jobs, Catalog scans, and interactive reads. With two or more workers, one is reserved for interactive work such as reassessing a selected Catalog item.
+
 ### On your computer
 
 Copy `.env.example` to `.env` in a fresh checkout and fill in the settings above. From the repository root, start the services with the [local Compose file](docker-compose.local.yml).

@@ -22,7 +22,6 @@ DEFAULT_ENVIRONMENT = {
     "SCAN_MOUNT_PATH": str(Path.cwd()),
     "SCAN_PATHS_WITHIN_MOUNT": '["."]',
     "SCAN_DISPLAY_PATH_PREFIX": "bigboi -- Z:\\bigbucket",
-    "SCAN_WORKER_COUNT": "8",
     "SCAN_WRITER_COUNT": "4",
     "SCAN_BATCH_SIZE": "100",
     "SCAN_ERROR_DETAIL_LIMIT": "100",

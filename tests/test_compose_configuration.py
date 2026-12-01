@@ -79,7 +79,6 @@ def test_scan_paths_share_one_read_only_deployment_mount() -> None:
     for setting in (
         "SCAN_PATHS_WITHIN_MOUNT",
         "SCAN_DISPLAY_PATH_PREFIX",
-        "SCAN_WORKER_COUNT",
         "SCAN_WRITER_COUNT",
         "SCAN_BATCH_SIZE",
         "SCAN_ERROR_DETAIL_LIMIT",

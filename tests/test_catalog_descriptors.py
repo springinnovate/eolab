@@ -12,6 +12,7 @@ import rasterio
 from rasterio.transform import from_origin
 import yaml
 
+from raster_source_support import LocalReadSlots
 from eolab_app.catalog.asset_access import ASSET_SOURCE_KEY
 from eolab_app.catalog.descriptor_contract import NONSPATIAL_COLLECTION_ID
 from eolab_app.catalog.descriptors import DESCRIPTOR_SOURCE_KEY
@@ -121,18 +122,19 @@ def scan(
         Terminal scan report including admission and reconciliation errors.
     """
     handlers = registry or create_default_dataset_handler_registry()
+    slots = LocalReadSlots(1)
     manager = ScanManager(
         root,
         paths or (root,),
         writer,
         RecordingCatalogDatabase(writer),
-        1,
+        slots,
         1,
         2,
         dataset_handlers=handlers,
         metadata_pipeline=MetadataPipeline(
             root,
-            1,
+            slots,
             2,
             handlers,
             executor_factory=None if production_workers else ThreadPoolExecutor,

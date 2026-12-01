@@ -151,7 +151,6 @@ class Settings:
         scan_mount_path: Read-only mounted dataset root.
         scan_paths_within_mount: Relative mounted directories to scan.
         scan_display_path_prefix: User-facing mounted-source prefix.
-        scan_worker_count: Concurrent dataset metadata workers.
         scan_writer_count: Concurrent catalog writers.
         scan_batch_size: Maximum catalog Items per bulk write.
         scan_error_detail_limit: Scan failure details retained in memory.
@@ -213,7 +212,6 @@ class Settings:
     scan_mount_path: Path
     scan_paths_within_mount: tuple[Path, ...]
     scan_display_path_prefix: str
-    scan_worker_count: int
     scan_writer_count: int
     scan_batch_size: int
     scan_error_detail_limit: int
@@ -336,8 +334,6 @@ class Settings:
             raise ValueError("INITIAL_LONGITUDE must be between -180 and 180")
         if not 0 <= self.initial_zoom <= 22:
             raise ValueError("INITIAL_ZOOM must be between 0 and 22")
-        if self.scan_worker_count < 1:
-            raise ValueError("SCAN_WORKER_COUNT must be greater than zero")
         if self.geoserver_wms_render_count < 1:
             raise ValueError("GEOSERVER_WMS_RENDER_COUNT must be greater than zero")
         if self.map_render_queue_capacity < 0:
@@ -616,7 +612,6 @@ def load_settings(
         scan_mount_path=Path(os.environ["SCAN_MOUNT_PATH"]),
         scan_paths_within_mount=tuple(Path(scan_path) for scan_path in scan_paths),
         scan_display_path_prefix=os.environ["SCAN_DISPLAY_PATH_PREFIX"].strip(),
-        scan_worker_count=int(os.environ["SCAN_WORKER_COUNT"]),
         scan_writer_count=int(os.environ["SCAN_WRITER_COUNT"]),
         scan_batch_size=int(os.environ["SCAN_BATCH_SIZE"]),
         scan_error_detail_limit=int(os.environ["SCAN_ERROR_DETAIL_LIMIT"]),

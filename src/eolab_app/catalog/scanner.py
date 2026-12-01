@@ -18,7 +18,7 @@ from eolab_app.catalog.handlers import (
     DatasetHandlerRegistry,
     create_default_dataset_handler_registry,
 )
-from eolab_app.catalog.metadata import MetadataPipeline
+from eolab_app.catalog.metadata import MetadataPipeline, run_catalog_read
 from eolab_app.catalog.models import (
     DatasetCandidate,
     DescriptorSource,
@@ -37,6 +37,8 @@ from eolab_app.catalog.ports import (
     DatasetMetadataReader,
 )
 from eolab_app.catalog.reconciliation import MissingItemReconciler
+from eolab_app.source_files import finish_source_task
+from eolab_jobs.scheduling import RequestSlots, RequestSchedulerUnavailable
 from eolab_app.catalog.descriptors import (
     DESCRIPTOR_SOURCE_KEY,
     publish_descriptor_assets,
@@ -56,7 +58,7 @@ class ScanManager:
         source_paths: tuple[Path, ...],
         catalog_writer: CatalogWriter,
         catalog_database: CatalogDatabase,
-        metadata_worker_count: int,
+        slots: RequestSlots,
         catalog_writer_count: int,
         item_batch_size: int,
         *,
@@ -77,7 +79,7 @@ class ScanManager:
             source_paths: Directories within the mount to scan.
             catalog_writer: STAC Transactions writer port.
             catalog_database: Direct catalog database port.
-            metadata_worker_count: Concurrent metadata worker processes.
+            slots: Shared worker capacity for background discovery and extraction.
             catalog_writer_count: Concurrent catalog writes.
             item_batch_size: Maximum Items per bulk write or delete batch.
             dataset_handlers: Optional explicit handler registry shared by
@@ -98,7 +100,7 @@ class ScanManager:
         self.source_paths = source_paths
         self.catalog_writer = catalog_writer
         self.catalog_database = catalog_database
-        self.metadata_worker_count = metadata_worker_count
+        self.slots = slots
         self.catalog_writer_count = catalog_writer_count
         self.item_batch_size = item_batch_size
         self.error_detail_limit = error_detail_limit
@@ -112,7 +114,7 @@ class ScanManager:
         )
         self.metadata_pipeline = metadata_pipeline or MetadataPipeline(
             source_root,
-            metadata_worker_count,
+            slots,
             item_batch_size * 2,
             active_dataset_handlers,
         )
@@ -166,6 +168,21 @@ class ScanManager:
             self._task = asyncio.create_task(self._run())
             return self.status()
 
+    async def close(self) -> None:
+        """Cancel an active scan and wait for its native reads and catalog writes to exit."""
+        async with self._start_lock:
+            if self._task is None or self._task.done():
+                return
+            self._task.cancel()
+            await finish_source_task(self._task)
+            if self._task.cancelled():
+                self._status.state = "failed"
+                self._status.errors.append(
+                    {"path": None, "error": "Scan stopped during application shutdown."}
+                )
+                if self._status.finished_at is None:
+                    self._finish_status()
+
     async def _run(self) -> None:
         """Execute inventory, discovery, indexing, reconciliation, and cleanup."""
         reconciliation_task: asyncio.Task[int] | None = None
@@ -207,6 +224,11 @@ class ScanManager:
             await reconciliation_task
             await self._invalidate_search_count_cache()
             self._status.state = "completed"
+        except asyncio.CancelledError:
+            if reconciliation_task is not None:
+                reconciliation_task.cancel()
+                await finish_source_task(reconciliation_task)
+            raise
         except Exception as error:
             await self._record_scan_failure(error, reconciliation_task)
         finally:
@@ -297,7 +319,13 @@ class ScanManager:
         """
         phase_started = perf_counter()
         try:
-            return await asyncio.to_thread(self.discovery.discover, retained_sources)
+            return await run_catalog_read(
+                self.slots,
+                "catalog.discovery.v1",
+                self.discovery.discover,
+                retained_sources,
+                background=True,
+            )
         finally:
             self._status.timing.discovery_seconds = perf_counter() - phase_started
 
@@ -691,7 +719,11 @@ class ScanManager:
         self._status.errors.append(
             {
                 "path": None,
-                "error": f"Scan stopped: {error}",
+                "error": (
+                    "Scan stopped: the job scheduler is unavailable. Try scanning again shortly."
+                    if isinstance(error, RequestSchedulerUnavailable)
+                    else f"Scan stopped: {error}"
+                ),
             }
         )
         try:
@@ -736,7 +768,7 @@ class ScanManager:
         """
         return ScanStatus(
             state=state,
-            worker_count=self.metadata_worker_count,
+            worker_count=self.slots.worker_count,
             writer_count=self.catalog_writer_count,
             batch_size=self.item_batch_size,
         )

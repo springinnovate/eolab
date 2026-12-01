@@ -217,7 +217,7 @@ class ScanStatus:
     """Typed mutable state for one scan run.
 
     Attributes:
-        worker_count: Configured metadata worker processes.
+        worker_count: Total shared worker capacity available to native catalog reads.
         writer_count: Configured concurrent catalog writers.
         batch_size: Configured Item write and deletion batch size.
         state: Current scan state.

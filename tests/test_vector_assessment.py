@@ -10,6 +10,7 @@ import httpx2
 import pytest
 
 from eolab_app.catalog.geojson import build_stac_item as build_geojson_item
+from raster_source_support import LocalReadSlots
 from eolab_app.catalog.geopackage import build_stac_items as build_geopackage_items
 from eolab_app.catalog.shapefile import build_stac_item as build_shapefile_item
 from eolab_app.vector.assessment import (
@@ -351,6 +352,7 @@ def test_selected_assessment_rebuilds_only_the_exact_geopackage_item(
         catalog,
         resolver,
         finalizer,
+        slots=LocalReadSlots(1),
     )
 
     assessed = asyncio.run(service.assess(CatalogVectorRequest(

@@ -93,12 +93,13 @@ def create_vector_feature(
 
     @router.post("/assessments", response_model=dict[str, object])
     async def assess_vector(
-        request: CatalogVectorRequest,
+        request: CatalogVectorRequest, http_request: Request
     ) -> dict[str, object]:
         """Assess and update one selected catalog vector Item.
 
         Args:
             request: Authoritative Collection and Item identity.
+            http_request: Browser connection owning the queued or running rebuild.
 
         Returns:
             Updated browser-safe vector Item, with curated metadata retained and
@@ -108,8 +109,12 @@ def create_vector_feature(
             HTTPException: If the Item or exact source layer cannot be assessed.
         """
         try:
-            item = await assessment_service.assess(request)
+            item = await run_until_http_disconnect(
+                http_request, assessment_service.assess(request)
+            )
             return cast(dict[str, object], copy_public_catalog_metadata(item))
+        except HttpClientDisconnectedError as error:
+            raise HTTPException(499, "Vector assessment cancelled") from error
         except VectorFeatureError as error:
             raise vector_http_exception(error) from error
 

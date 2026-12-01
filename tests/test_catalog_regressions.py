@@ -29,6 +29,7 @@ from tests.catalog_support import (
     RecordingCatalogWriter,
 )
 
+from raster_source_support import LocalReadSlots
 from eolab_app.catalog.handlers import (
     DatasetHandler,
     DatasetHandlerRegistry,
@@ -741,7 +742,7 @@ def test_scan_status_reports_worker_count_before_start(tmp_path: Path) -> None:
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        17,
+        LocalReadSlots(17),
         3,
         100,
     )
@@ -889,7 +890,7 @@ def test_scan_continues_after_an_invalid_geotiff(tmp_path: Path) -> None:
         (tmp_path,),
         catalog_writer,
         catalog_database,
-        8,
+        LocalReadSlots(8),
         2,
         100,
     )
@@ -949,7 +950,7 @@ def test_scan_reports_null_geometry_before_catalog_write(tmp_path: Path) -> None
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        2,
+        LocalReadSlots(2),
         2,
         100,
     )
@@ -994,7 +995,7 @@ def test_scan_combines_multiple_directories_under_one_mount(tmp_path: Path) -> N
         (observations_path, model_outputs_path),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        8,
+        LocalReadSlots(8),
         2,
         100,
     )
@@ -1027,7 +1028,7 @@ def test_scan_catalogs_raster_and_shapefile_datasets_together(
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        4,
+        LocalReadSlots(4),
         2,
         100,
     )
@@ -1106,7 +1107,7 @@ def test_scan_removes_missing_raster_without_pruning_unscanned_paths(
         (scanned_path,),
         catalog_writer,
         catalog_database,
-        2,
+        LocalReadSlots(2),
         2,
         100,
     )
@@ -1121,7 +1122,7 @@ def test_scan_removes_missing_raster_without_pruning_unscanned_paths(
             (scanned_path,),
             catalog_writer,
             catalog_database,
-            2,
+            LocalReadSlots(2),
             2,
             100,
         )
@@ -1184,7 +1185,7 @@ def test_scan_removes_shapefile_when_a_required_component_is_missing(
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        2,
+        LocalReadSlots(2),
         2,
         100,
     )
@@ -1225,7 +1226,7 @@ def test_reconciliation_failure_never_deletes_candidates(
         (tmp_path,),
         catalog_writer,
         catalog_database,
-        2,
+        LocalReadSlots(2),
         2,
         100,
     )
@@ -1288,7 +1289,7 @@ def test_changed_mount_aborts_reconciliation_before_delete(
         (tmp_path,),
         catalog_writer,
         catalog_database,
-        1,
+        LocalReadSlots(1),
         1,
         100,
     )
@@ -1334,7 +1335,7 @@ def test_reconciliation_checks_and_deletes_in_bounded_batches(
         (tmp_path,),
         catalog_writer,
         catalog_database,
-        2,
+        LocalReadSlots(2),
         2,
         40,
         reconciler=MissingItemReconciler(
@@ -1405,7 +1406,7 @@ def test_reconciliation_overlaps_metadata_extraction(
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        1,
+        LocalReadSlots(1),
         1,
         100,
     )
@@ -1453,7 +1454,7 @@ def test_catalog_delete_failure_rolls_back_reconciliation(
         (tmp_path,),
         catalog_writer,
         catalog_database,
-        1,
+        LocalReadSlots(1),
         1,
         100,
     )
@@ -1483,7 +1484,7 @@ def test_scan_continues_after_an_incomplete_shapefile(tmp_path: Path) -> None:
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        2,
+        LocalReadSlots(2),
         2,
         100,
     )
@@ -1518,7 +1519,7 @@ def test_scan_continues_after_an_unreadable_shapefile(tmp_path: Path) -> None:
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        2,
+        LocalReadSlots(2),
         2,
         100,
     )
@@ -1567,7 +1568,7 @@ def test_scan_continues_after_item_finalization_failure(
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        2,
+        LocalReadSlots(2),
         1,
         100,
         item_finalizer=SelectiveFinalizer(),
@@ -1627,7 +1628,7 @@ def test_existing_items_are_classified_by_collection_and_identifier(
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        2,
+        LocalReadSlots(2),
         2,
         100,
     )
@@ -1699,7 +1700,7 @@ def test_scan_reads_metadata_concurrently_and_bulk_upserts(
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        3,
+        LocalReadSlots(3),
         2,
         40,
     )
@@ -1756,7 +1757,7 @@ def test_scan_runs_the_configured_number_of_catalog_writers(
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        8,
+        LocalReadSlots(8),
         4,
         100,
     )
@@ -1808,7 +1809,7 @@ def test_scan_cancels_concurrent_writers_after_one_fails(
         (tmp_path,),
         catalog_writer,
         catalog_database,
-        8,
+        LocalReadSlots(8),
         4,
         100,
     )
@@ -1884,7 +1885,7 @@ def test_scan_caps_error_details_without_losing_failure_count(
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        8,
+        LocalReadSlots(8),
         2,
         100,
         error_detail_limit=7,
@@ -1933,7 +1934,7 @@ def test_scan_stops_after_a_bulk_catalog_failure(
         (tmp_path,),
         catalog_writer,
         catalog_database,
-        8,
+        LocalReadSlots(8),
         1,
         100,
     )
@@ -1970,7 +1971,7 @@ def test_scan_prevents_overlap(tmp_path: Path) -> None:
         (tmp_path,),
         catalog_writer,
         RecordingCatalogDatabase(catalog_writer),
-        8,
+        LocalReadSlots(8),
         2,
         100,
     )

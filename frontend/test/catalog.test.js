@@ -764,7 +764,7 @@ test("formatScanTiming distinguishes wall and cumulative worker clocks", () => {
       { label: "Catalog inventory", value: "23 ms" },
       { label: "Dataset discovery", value: "1m 2s" },
       { label: "Waiting for metadata results", value: "59.6 s" },
-      { label: "Metadata workers (32, cumulative)", value: "3h 0m 0s" },
+      { label: "Metadata reads (32 shared workers, cumulative)", value: "3h 0m 0s" },
       {
         label: "Metadata I/O wait (estimated, cumulative)",
         value: "2h 30m 0s",

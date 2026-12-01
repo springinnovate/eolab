@@ -402,6 +402,7 @@ def test_replacing_stopped_app_recovers_its_read_and_preserves_a_processing_atte
     store.submit("owner", "long", PreparedJobPlan({}, {}, "long.v1"), "long")
     peer = store.claim_next_job()
     old = uuid4()
+    queued_scan = uuid4()
     scope = "app-request:" + str(old)
     operation = "raster.statistics.v1"
     now = datetime.now(timezone.utc)
@@ -420,6 +421,11 @@ def test_replacing_stopped_app_recovers_its_read_and_preserves_a_processing_atte
             supported_operations=[operation],
             executor_scope=scope,
         )["id"] == str(old)
+        ExecutorTickets(
+            cursor, "app-request:" + str(queued_scan), ("catalog.discovery.v1",), 2, 20
+        ).admit(
+            queued_scan, "catalog.discovery.v1", now, None, "system:catalog", 2
+        )
 
     async def replace() -> None:
         """Start a new app after the old reader exited before acknowledging its slot."""
@@ -431,7 +437,8 @@ def test_replacing_stopped_app_recovers_its_read_and_preserves_a_processing_atte
                         "SELECT count(*) FROM processing.jobs WHERE status='running'"
                     ).fetchone() == (2,)
                     assert not db.execute(
-                        "SELECT FROM processing.jobs WHERE id=%s", (str(old),)
+                        "SELECT FROM processing.jobs WHERE id IN (%s, %s)",
+                        (str(old), str(queued_scan)),
                     ).fetchone()
                     assert db.execute(
                         "SELECT attempt_id FROM processing.jobs WHERE id=%s AND status='running'",

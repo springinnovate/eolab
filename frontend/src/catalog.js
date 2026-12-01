@@ -367,7 +367,7 @@ export function formatScanReconciliation(reconciliation) {
  * Formats the performance clocks in a scan-status response.
  *
  * @param {Object} timing Scan timing values in seconds.
- * @param {number} workerCount Number of concurrent metadata processes.
+ * @param {number} workerCount Total worker slots shared with other native work.
  * @param {number} writerCount Number of concurrent catalog writers.
  * @param {number} batchSize Maximum Items in one catalog write.
  * @return {Object[]} Human-readable timing labels and values.
@@ -385,7 +385,7 @@ export function formatScanTiming(timing, workerCount, writerCount, batchSize) {
             seconds: timing.metadataResultWaitSeconds
         },
         {
-            label: `Metadata workers (${workerCount}, cumulative)`,
+            label: `Metadata reads (${workerCount} shared workers, cumulative)`,
             seconds: timing.metadataWorkerSeconds
         },
         {

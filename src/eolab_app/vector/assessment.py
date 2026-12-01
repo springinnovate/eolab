@@ -1,6 +1,5 @@
 """Authoritative catalog vector visualization assessment workflows."""
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +9,7 @@ from eolab_app.catalog.handlers import (
     create_default_dataset_handler_registry,
 )
 from eolab_app.catalog.models import DatasetCandidate
+from eolab_app.catalog.metadata import run_catalog_read
 from eolab_app.catalog.descriptors import (
     preserve_admitted_descriptor_metadata,
     publish_descriptor_assets,
@@ -18,6 +18,7 @@ from eolab_app.catalog.vector import MOUNTED_VECTOR_COLLECTION_ID
 from eolab_app.vector.errors import (
     VectorAssetError,
     VectorConflictError,
+    VectorUpstreamError,
 )
 from eolab_app.vector.models import (
     CatalogVectorRequest,
@@ -30,6 +31,7 @@ from eolab_app.vector.models import (
 )
 from eolab_app.vector.ports import VectorCatalog, VectorReaderAssessor
 from eolab_app.vector.sources import MountedVectorResolver
+from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 
 _UNSUPPORTED_FORMAT_REASONS = {
@@ -238,6 +240,8 @@ class VectorAssessmentService:
         source_resolver: MountedVectorResolver,
         finalizer: VectorAssessmentFinalizer,
         dataset_handlers: DatasetHandlerRegistry | None = None,
+        *,
+        slots: RequestSlots,
     ) -> None:
         """Create the selected-Item assessment workflow.
 
@@ -247,10 +251,12 @@ class VectorAssessmentService:
             source_resolver: Resolver preserving exact source/layer identity.
             finalizer: Shared scan and selected-Item assessment collaborator.
             dataset_handlers: Handler registry used to rebuild source metadata.
+            slots: Shared interactive worker capacity for the native rebuild.
         """
         self._scan_mount_path = scan_mount_path
         self._catalog = catalog
         self._source_resolver = source_resolver
+        self._slots = slots
         self._finalizer = finalizer
         self._dataset_handlers = (
             dataset_handlers or create_default_dataset_handler_registry()
@@ -273,6 +279,7 @@ class VectorAssessmentService:
             VectorFeatureError: If catalog, source, or reader boundaries fail.
             VectorConflictError: If rebuilt identity differs from the selected
                 Item or source metadata is unreadable.
+            VectorUpstreamError: If the scheduler cannot authorize the native rebuild.
         """
         item = await self._catalog.get_item(request)
         try:
@@ -281,7 +288,9 @@ class VectorAssessmentService:
                 updated_item = dict(item)
                 updated_item["properties"] = dict(item.get("properties", {}))
             else:
-                updated_item = await asyncio.to_thread(
+                updated_item = await run_catalog_read(
+                    self._slots,
+                    "catalog.rebuild-vector-item.v1",
                     self._rebuild_item,
                     request.item_id,
                     source,
@@ -293,6 +302,10 @@ class VectorAssessmentService:
         except DatasetBuildError as error:
             raise VectorConflictError(
                 "Visualization unavailable: the vector metadata could not be read."
+            ) from error
+        except RequestSchedulerUnavailable as error:
+            raise VectorUpstreamError(
+                "The job scheduler is unavailable. Try again shortly."
             ) from error
         if updated_item.get("id") != request.item_id:
             raise VectorConflictError(
