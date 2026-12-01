@@ -73,11 +73,44 @@ def test_pixel_formula_keeps_power_precedence_and_undefined_intermediates() -> N
 
 
 @pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ("a < 25", [1, 1, 0, 0, 0, np.nan]),
+        ("a >= 25", [0, 0, 1, 1, 1, np.nan]),
+        ("25 > a", [1, 1, 0, 0, 0, np.nan]),
+        ("a <= 25", [1, 1, 1, 0, 0, np.nan]),
+        ("a < b", [0, 1, np.nan, 0, 1, np.nan]),
+        ("(a >= 25) * (a < 100)", [0, 0, 1, 1, 0, np.nan]),
+        ("a / b > 0", [np.nan, 1, np.nan, 0, 1, np.nan]),
+    ],
+)
+def test_pixel_thresholds_produce_numeric_masks(
+    formula: str, expected: list[float]
+) -> None:
+    """Check strict and inclusive cutoffs at neighboring Float64 values.
+
+    Args:
+        formula: Raster calculator expression over the input samples.
+        expected: Numeric results, including NoData for missing or undefined values.
+    """
+    samples = {
+        "a": np.array(
+            [0, np.nextafter(25.0, 0), 25, np.nextafter(25.0, 100), 100, np.nan]
+        ),
+        "b": np.array([0, 25, np.nan, -1, 101, 1]),
+    }
+    root = compile_pixel_expression(formula, frozenset(samples))
+    np.testing.assert_array_equal(
+        evaluate_pixel_expression(root, samples, {}), expected
+    )
+
+
+@pytest.mark.parametrize(
     "expression",
     [
         "a + missing",
         "mean(a)",
-        "a >= 2",
+        "0 <= a < 25",
         "min(a)",
         "max(a, 1, 2)",
         "area_max()",
@@ -288,6 +321,7 @@ def test_area_statistics_use_each_rasters_valid_cells_on_the_output_grid(
     ("formula", "expected_cells", "passes_per_raster"),
     [
         ("a + b", [1, np.nan, 5, 7], [1, 1]),
+        ("a / 4 + 24 < 25", [1, 1, 0, 0], [1]),
         ("a + b + (area_max(a) - area_min(a))", [7, np.nan, 11, 13], [1, 2]),
         ("area_count(a)", [4] * 4, [2]),
         ("area_sum(a)", [12] * 4, [2]),

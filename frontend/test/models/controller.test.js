@@ -290,6 +290,10 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     const capture = () => captureModelSubmission(h.controller.state.draft, "calculator-request").inputs.calculation;
     assert.deepEqual(capture().grid, {kind: "match", alias: "a"});
     assert.deepEqual(capture().layers.map(({alias, resampling}) => [alias, resampling]), [["a", "nearest"], ["b", "mean"]]);
+    const lessThan = editor.root.querySelectorAll("button").find(button => button.textContent === "<");
+    assert.equal(lessThan?.getAttribute("aria-label"), "Less than");
+    change(editor.formula, "a < 25", "input");
+    assert.equal(capture().expression, "a < 25");
     const normalizedDifference = "a/area_max(a) - b/area_max(b)";
     change(editor.formula, normalizedDifference, "input");
     assert.equal(capture().expression, normalizedDifference);
