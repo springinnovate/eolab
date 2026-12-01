@@ -2,11 +2,17 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from functools import partial
+from multiprocessing import active_children
+import os
 from pathlib import Path
+import time
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
+import rasterio
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.testclient import TestClient
 
@@ -25,6 +31,9 @@ from eolab_app.routes.rasters import create_raster_feature
 from eolab_app.routes.wms_proxy import create_wms_proxy_router
 from eolab_app.routes.composite_map import create_composite_map_router
 from eolab_app.source_files import SourceFileError
+from eolab_jobs.scheduling import RequestSlots
+from raster_source_support import LocalReadSlots
+from app_support import post_until_disconnect
 from test_raster_source_access import FileAuthority, PRIVATE, write_source
 from test_composite_map import _tile_url
 
@@ -102,6 +111,7 @@ def attach_output_rendering(
     available: Callable[[str, str], Awaitable[bool]],
     session_owner: Callable[[Request, Response], str],
     upstream: OutputGeoServer,
+    slots: RequestSlots,
 ) -> tuple[RasterPublicationService, PublishedRasterRegistry]:
     """Compose the real publication, WMS and tile services with external HTTP replaced.
 
@@ -111,6 +121,7 @@ def attach_output_rendering(
         available: Authoritative result-lifetime callback.
         session_owner: Server-side session identity boundary.
         upstream: External GeoServer REST and WMS responses.
+        slots: Native metadata capacity shared with other readers in this test.
 
     Returns:
         Publication lifecycle and ordinary raster registry.
@@ -122,6 +133,7 @@ def attach_output_rendering(
         None,
         GeoServerRasterPublisher(client, "http://geoserver/geoserver"),
         registry,
+        slots,
         source_access=sources,
         source_available=available,
     )
@@ -254,6 +266,7 @@ def test_outputs_reuse_tiles_with_owner_expiry_and_retryable_cleanup(
         available,
         lambda request, response: request.headers.get("Owner", "owner"),
         upstream,
+        LocalReadSlots(1),
     )
     with TestClient(app) as client:
         unchanged = client.get(
@@ -355,3 +368,90 @@ def test_outputs_reuse_tiles_with_owner_expiry_and_retryable_cleanup(
         assert any("/gwc/rest/layers/" in request.url.path for request in deletes)
         assert deletes[-1].url.params["purge"] == "none"
         assert deletes[-1].url.params["recurse"] == "true"
+
+
+def _hold_open_raster(
+    started: Path, release: Path, path: Path, target_crs: str | None = None
+) -> dict[str, Any]:
+    """Keep a real dataset open until its native reader exits or the test releases it.
+
+    Args:
+        started: Receives the PID after GDAL opens the private GeoTIFF.
+        release: Allows a subsequent publication to complete its bounds read.
+        path: Retained original selected by the source authority.
+        target_crs: Unused optional projection accepted by the metadata reader.
+
+    Returns:
+        The actual bounds needed to publish this EPSG:4326 fixture.
+    """
+    with rasterio.open(path) as raster:
+        pending = started.with_suffix(".tmp")
+        pending.write_text(str(os.getpid()), encoding="ascii")
+        pending.replace(started)
+        while not release.exists():
+            time.sleep(0.01)
+        return {"bounds": list(raster.bounds)}
+
+
+def test_disconnect_stops_publication_reader_before_releasing_private_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Disconnect inside GDAL and publish the same result again after the child exits.
+
+    Args:
+        tmp_path: Immutable GeoTIFF and the reader's synchronization files.
+        monkeypatch: Hold the native metadata reader immediately after the file opens.
+    """
+    authority = FileAuthority(write_source(tmp_path / "result.tif"))
+    upstream = OutputGeoServer()
+    app = FastAPI()
+    attach_output_rendering(
+        app,
+        RasterSourceAccess(None, authority.files()),
+        AsyncMock(return_value=True),
+        lambda request, response: "owner",
+        upstream,
+        LocalReadSlots(1),
+    )
+    started, release = tmp_path / "opened", tmp_path / "release"
+    reader = partial(_hold_open_raster, started, release)
+    monkeypatch.setattr("eolab_app.raster.source_access.describe_raster_data", reader)
+
+    async def exercise() -> None:
+        """Observe the active process and source lease through a real ASGI disconnect."""
+        disconnect = asyncio.Event()
+        request = asyncio.create_task(
+            post_until_disconnect(
+                app, "/api/rendering/layers", {"source": PRIVATE}, disconnect
+            )
+        )
+        try:
+            async with asyncio.timeout(15):
+                while not started.exists():
+                    await asyncio.sleep(0.01)
+                pid = int(started.read_text(encoding="ascii"))
+                assert pid in {child.pid for child in active_children()}
+                assert len(authority.leases) == 1
+                disconnect.set()
+                assert await request == 499
+                assert pid not in {child.pid for child in active_children()}
+                assert not authority.leases
+                assert not upstream.requests
+        finally:
+            release.touch()
+            disconnect.set()
+            await request
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app), base_url="https://testserver"
+        ) as http:
+            response = await http.post(
+                "/api/rendering/layers", json={"source": PRIVATE}
+            )
+            assert response.status_code == 200, response.text
+            assert response.json() == {
+                "layerName": f"eolab:model_{PRIVATE['jobId']}_{PRIVATE['artifactId']}",
+                "bbox": [-2, -2, 2, 2],
+            }
+            assert not authority.leases
+
+    asyncio.run(exercise())

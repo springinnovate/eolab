@@ -15,6 +15,7 @@ from eolab_app.raster.geoserver import (
 )
 from eolab_app.raster.models import CatalogRasterRequest
 from eolab_app.raster.publication import RasterPublicationService
+from raster_source_support import LocalReadSlots
 from eolab_app.raster.sources import PublishedRasterRegistry
 
 RESOURCE_NAME = "geotiff-0123456789abcdef01234567"
@@ -293,6 +294,7 @@ def test_publication_coordinates_upstream_contract_and_authorization(
         _Resolver(source_path),
         publisher,
         registry,
+        LocalReadSlots(1),
     )
 
     result = asyncio.run(service.publish(_catalog_request()))
@@ -566,6 +568,7 @@ def test_app_restart_reauthorizes_existing_complete_publication(
                     "http://geoserver:8080/geoserver",
                 ),
                 registry,
+                LocalReadSlots(1),
             )
             return await service.publish(_catalog_request())
 

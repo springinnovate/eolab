@@ -339,6 +339,7 @@ def test_uploaded_raster_uses_normal_publication_and_cleanup(tmp_path: Path) -> 
                 None,
                 GeoServerRasterPublisher(client, "http://geoserver/geoserver"),
                 registry,
+                LocalReadSlots(1),
                 source_access=sources,
                 upload_available=available,
             )

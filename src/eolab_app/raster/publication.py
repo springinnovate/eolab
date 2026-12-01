@@ -10,8 +10,6 @@ from typing import cast
 import re
 from uuid import UUID, uuid4
 
-from rasterio.errors import RasterioError
-
 from eolab_app.raster.geoserver import GEOSERVER_WORKSPACE_NAME
 from eolab_app.raster.models import (
     CatalogRasterRequest,
@@ -22,10 +20,7 @@ from eolab_app.raster.sources import (
     MountedRasterResolver,
     PublishedRasterRegistry,
 )
-from eolab_app.raster.source_access import (
-    RasterSourceAccess,
-    describe_raster_data,
-)
+from eolab_app.raster.source_access import RasterSourceAccess, read_raster_metadata
 from eolab_app.raster.source_models import (
     RasterSourceRequest,
     RunArtifactReference,
@@ -39,7 +34,7 @@ from eolab_app.raster.errors import (
     RasterRequestError,
 )
 from eolab_app.source_files import SourceFileError
-
+from eolab_jobs.scheduling import RequestSlots
 
 def is_temporal_raster_layer(layer_name: str) -> bool:
     """Return whether a GeoServer layer name identifies a temporal observation.
@@ -111,6 +106,7 @@ class RasterPublicationService:
         source_resolver: MountedRasterResolver,
         publisher: RasterPublisher,
         raster_registry: PublishedRasterRegistry,
+        slots: RequestSlots,
         *,
         source_access: RasterSourceAccess | None = None,
         source_available: Callable[[str, str], Awaitable[bool]] | None = None,
@@ -123,6 +119,7 @@ class RasterPublicationService:
             source_resolver: Resolver confined to the scan mount.
             publisher: Concrete raster rendering adapter.
             raster_registry: Process-local WMS authorization registry.
+            slots: Shared capacity for native source inspection before GeoServer publication.
             source_access: Original-file and temporal-observation source authority.
             source_available: Composition-supplied lifetime check for cleanup only.
             upload_available: Upload-authority lifetime check for publication cleanup.
@@ -131,6 +128,7 @@ class RasterPublicationService:
         self._source_resolver = source_resolver
         self._publisher = publisher
         self._raster_registry = raster_registry
+        self._slots = slots
         self._publish_lock = asyncio.Lock()
         self._source_access = source_access
         self._source_available = source_available
@@ -158,6 +156,14 @@ class RasterPublicationService:
             RasterFeatureError: If the Item, Asset, or rendering adapter fails.
             SourceFileError: If temporary source access or expiry rejects publication.
         """
+        if isinstance(request, RasterSourceRequest) and isinstance(
+            request.source, TemporalRasterSelection
+        ):
+            # An existing layer stays usable while another publication waits for
+            # a native worker. A simultaneous cold miss is rechecked under the lock.
+            record = self._observations.get(request.source)
+            if record is not None:
+                return record.published
         async with self._publish_lock:
             if isinstance(request, RasterSourceRequest):
                 if isinstance(
@@ -202,18 +208,19 @@ class RasterPublicationService:
             return record.published
         if self._source_access is None:
             raise RasterConflictError("Temporal map display is unavailable.")
-        source = await self._source_access.resolve(selection)
-        try:
-            await asyncio.to_thread(describe_raster_data, source.data)
-        except (OSError, ValueError, RasterioError) as error:
-            raise RasterConflictError(
-                "The selected observation could not be opened for map display."
-            ) from error
+        async with self._source_access.open_for_metadata(
+            self._slots, selection
+        ) as source:
+            observation = cast(TemporalObservation, source.data)
+            try:
+                await read_raster_metadata(observation)
+            except RasterConflictError as error:
+                raise RasterConflictError(
+                    "The selected observation could not be opened for map display."
+                ) from error
         item = await self._catalog.get_item(selection)
         resource_name = f"slice_{uuid4().hex}"
-        await self._publisher.publish(
-            resource_name, cast(TemporalObservation, source.data).path, advertised=False
-        )
+        await self._publisher.publish(resource_name, observation.path, advertised=False)
         published = PublishedRaster(
             layerName=f"{GEOSERVER_WORKSPACE_NAME}:{resource_name}",
             bbox=tuple(item["bbox"]),
@@ -247,34 +254,32 @@ class RasterPublicationService:
         if not temporal_names:
             yield
             return
+        # These event-loop-local checks and increments have no await between
+        # them. Existing layers can render while a cold publication is queued.
         records: list[_TemporalPublication] = []
+        for name in temporal_names:
+            record = self._temporal_layers.get(name)
+            if record is None or record.revoked:
+                raise RasterRequestError(
+                    "This temporal map layer is no longer available. Refresh its dates."
+                )
+            records.append(record)
+        for record in records:
+            record.users += 1
         try:
-            async with self._publish_lock:
-                selected: list[_TemporalPublication] = []
-                for name in temporal_names:
-                    record = self._temporal_layers.get(name)
-                    if record is None or record.revoked:
-                        raise RasterRequestError(
-                            "This temporal map layer is no longer available. Refresh its dates."
-                        )
-                    selected.append(record)
-                records = selected
-                for record in records:
-                    record.users += 1
             yield
         finally:
-            if records:
+            for record in records:
+                record.users -= 1
+            revoked = tuple(
+                record.published.layer_name.split(":", 1)[1]
+                for record in records
+                if record.revoked and not record.users
+            )
+            if revoked:
                 async with self._publish_lock:
-                    for record in records:
-                        record.users -= 1
                     try:
-                        await self._cleanup_temporal_publications(
-                            tuple(
-                                record.published.layer_name.split(":", 1)[1]
-                                for record in records
-                                if record.revoked
-                            )
-                        )
+                        await self._cleanup_temporal_publications(revoked)
                     except RasterFeatureError:
                         # Cleanup must not replace a completed tile or its read error.
                         logging.getLogger(__name__).warning(
@@ -348,13 +353,17 @@ class RasterPublicationService:
         if self._source_access is None:
             raise SourceFileError("Temporary raster publication is unavailable.", 503)
         source = await self._source_access.resolve(reference, owner, upload_owner)
-        try:
-            metadata = await asyncio.to_thread(describe_raster_data, source.data)
-        except (OSError, ValueError, RasterioError) as error:
-            raise RasterConflictError(
-                "This raster could not be opened. Reopen its source and try again."
-            ) from error
-        if metadata["bounds"] is None:
+        async with self._source_access.open_for_metadata(
+            self._slots, reference, owner, upload_owner
+        ) as retained:
+            try:
+                metadata = await read_raster_metadata(retained.data)
+            except RasterConflictError as error:
+                raise RasterConflictError(
+                    "This raster could not be opened. Reopen its source and try again."
+                ) from error
+        bounds = metadata["bounds"]
+        if bounds is None:
             raise RasterConflictError("This raster cannot be placed on the map.")
         resource_name = (
             f"raster_upload_{reference.upload_id.hex}"
@@ -367,7 +376,7 @@ class RasterPublicationService:
         await self._source_access.resolve(reference, owner, upload_owner)
         layer_name = f"{GEOSERVER_WORKSPACE_NAME}:{resource_name}"
         self._raster_registry.authorize(layer_name)
-        return PublishedRaster(layerName=layer_name, bbox=metadata["bounds"])
+        return PublishedRaster(layerName=layer_name, bbox=bounds)
 
     async def authorize_layers(
         self,
