@@ -1,6 +1,5 @@
 """Protect read-only Habitat cache checks with the existing administrator login."""
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -17,11 +16,8 @@ from eolab_app.processing.habitat_cache import (
     get_habitat_cache_coverage,
     get_habitat_cache_inventory,
 )
-from eolab_app.processing.habitat_earth_engine import (
-    HabitatCacheCoverage,
-    HabitatCacheInventoryEntry,
-)
 from eolab_app.processing.models import ProcessingError
+from eolab_jobs.scheduling import RequestSlots
 from eolab_app.routes.admin_auth import create_administrator_dependency
 from eolab_app.routes.http_disconnect import (
     HttpClientDisconnectedError,
@@ -122,7 +118,10 @@ class HabitatAdminRoute(APIRoute):
 
 
 def create_habitat_admin_router(
-    selections: CatalogSelectionReader, cache_directory: Path, password: str
+    selections: CatalogSelectionReader,
+    cache_directory: Path,
+    password: str,
+    request_slots: RequestSlots,
 ) -> APIRouter:
     """Create protected cache inspection APIs without Earth Engine credentials.
 
@@ -130,9 +129,10 @@ def create_habitat_admin_router(
         selections: Existing Catalog reader authorizing original vector selections.
         cache_directory: Server-controlled Habitat cache on the read-only volume.
         password: Existing administrator password; blank disables this endpoint.
+        request_slots: Shared interactive capacity for native coverage and inventory.
 
     Returns:
-        Router serializing native inspections until completion or disconnection.
+        Router holding shared capacity until native inspection stops.
         POST requests require the existing same-origin administrator header.
     """
     router = APIRouter(
@@ -140,27 +140,6 @@ def create_habitat_admin_router(
         route_class=HabitatAdminRoute,
         dependencies=[Depends(create_administrator_dependency(password))],
     )
-    inspection_lock = asyncio.Lock()
-
-    async def inspect_selected_area(
-        payload: HabitatCacheCoverageRequest,
-    ) -> HabitatCacheCoverage:
-        """Read one selected area after previous native inspection has stopped.
-
-        Args:
-            payload: Validated Catalog selection and scientific year.
-
-        Returns:
-            Advisory cache coverage for the exact selected polygons.
-
-        Raises:
-            SelectionUnavailableError: If the Catalog selection is unavailable.
-            ProcessingError: If native polygon or cache inspection fails.
-        """
-        async with inspection_lock:
-            return await get_habitat_cache_coverage(
-                payload.selection, payload.year, selections, cache_directory
-            )
 
     @router.post("/api/admin/habitat/cache-coverage")
     async def inspect_cache(
@@ -180,7 +159,14 @@ def create_habitat_admin_router(
         """
         try:
             coverage = await run_until_http_disconnect(
-                request, inspect_selected_area(payload)
+                request,
+                get_habitat_cache_coverage(
+                    payload.selection,
+                    payload.year,
+                    selections,
+                    cache_directory,
+                    request_slots=request_slots,
+                ),
             )
         except HttpClientDisconnectedError as error:
             raise HTTPException(499, "Cache check cancelled.") from error
@@ -210,17 +196,10 @@ def create_habitat_admin_router(
             HTTPException: If disconnected or the private cache cannot be read.
         """
 
-        async def read_inventory() -> tuple[HabitatCacheInventoryEntry, ...]:
-            """Serialize enumeration with other cache inspections through native cleanup.
-
-            Returns:
-                Completed inventory rows after the existing reader slot is acquired.
-            """
-            async with inspection_lock:
-                return await get_habitat_cache_inventory(cache_directory)
-
         try:
-            entries = await run_until_http_disconnect(request, read_inventory())
+            entries = await run_until_http_disconnect(
+                request, get_habitat_cache_inventory(cache_directory, request_slots)
+            )
         except HttpClientDisconnectedError as error:
             raise HTTPException(499, "Cache inventory cancelled.") from error
         except ProcessingError as error:

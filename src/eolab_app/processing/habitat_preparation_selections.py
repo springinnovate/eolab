@@ -3,14 +3,14 @@
 These references outlive preparation jobs, but do not assert current cache
 coverage. Catalog selections retain their existing source, layer and filter
 identity; this module creates no separate named area or public identifier.
-Habitat owns the source/cache dependencies and native-read gate used at submission.
+Habitat owns source authorization and cache checks used at submission.
 """
 
 from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator, Protocol, TYPE_CHECKING
 
@@ -26,6 +26,7 @@ from eolab_app.catalog_selection import (
     SelectionUnavailableError,
 )
 from eolab_app.processing.models import ProcessingError
+from eolab_jobs.scheduling import RequestSlots
 
 if TYPE_CHECKING:
     from eolab_app.processing.habitat_earth_engine import HabitatCacheCoverage
@@ -78,21 +79,19 @@ class HabitatSubmissionDependencies:
     """Supply Habitat's submission checks with their own source and cache access.
 
     Composition binds this object only to Habitat operations. The shared
-    Processing service neither interprets these values nor owns the native-read
-    gate. Its lifetime spans submissions so cancellation cannot release a native
-    coverage slot before the previous reader has stopped.
+    Processing service delegates prepared-input eligibility to the Habitat operation.
 
     Attributes:
         preparation_selections: Durable references to administrator preparations.
         selections: Existing original-source authorization and polygon reader.
         cache_directory: Server-controlled Earth Engine input cache.
-        coverage_lock: Serialize Habitat admission reads without a work/time ceiling.
+        request_slots: Shared interactive capacity for a native request-time cache read.
     """
 
     preparation_selections: HabitatPreparationSelections
     selections: CatalogSelectionReader
     cache_directory: Path
-    coverage_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    request_slots: RequestSlots
 
 
 class PostgresHabitatPreparationSelections:
@@ -269,6 +268,7 @@ async def get_habitat_preparation_coverage(
     store: HabitatPreparationSelections | None,
     selections: CatalogSelectionReader | None,
     cache_directory: Path | None,
+    request_slots: RequestSlots | None,
 ) -> HabitatCacheCoverage:
     """Inspect current coverage for a Catalog selection referenced by preparation.
 
@@ -278,6 +278,7 @@ async def get_habitat_preparation_coverage(
         store: Preparation-reference store, or None when unconfigured.
         selections: Original-source authorization reader, or None when unconfigured.
         cache_directory: Server-controlled input cache, or None when unconfigured.
+        request_slots: Shared capacity for the native read, or None when unconfigured.
 
     Returns:
         Current required, cached and missing acquisition-tile counts, including zero.
@@ -288,7 +289,12 @@ async def get_habitat_preparation_coverage(
         SelectionUnavailableError: If the original source is unavailable or unauthorized.
         asyncio.CancelledError: After the existing reader stops its native child.
     """
-    if store is None or selections is None or cache_directory is None:
+    if (
+        store is None
+        or selections is None
+        or cache_directory is None
+        or request_slots is None
+    ):
         raise ProcessingError(
             "habitat_preparation_selections_unavailable",
             "Catalog selections for prepared Ecosystem Condition inputs are not available on this server. Ask an administrator to check the service configuration.",
@@ -303,7 +309,7 @@ async def get_habitat_preparation_coverage(
     from eolab_app.processing.habitat_cache import get_habitat_cache_coverage
 
     return await get_habitat_cache_coverage(
-        selection, year, selections, cache_directory
+        selection, year, selections, cache_directory, request_slots=request_slots
     )
 
 
@@ -313,15 +319,14 @@ async def validate_habitat_preparation_selection(
 ) -> "HabitatCacheCoverage | None":
     """Check prepared input eligibility and return the coverage already inspected.
 
-    Manual raster runs do not read preparation references or acquire the lock.
-    Partial coverage is accepted and retains the existing NoData behavior;
-    Reference sites remain independent. Cancellation holds the concurrency gate
-    until the existing coverage reader stops its native child.
+    Manual raster runs bypass preparation references and cache inspection.
+    Partial coverage retains the existing NoData behavior. Reference sites remain
+    independent. The coverage reader holds shared capacity through native exit.
 
     Args:
         request: Validated model calculation inputs.
-        dependencies: Habitat-owned source, preparation references, cache and native
-            read gate; None when composition has not configured the operation.
+        dependencies: Habitat-owned source, preparation references, cache and shared
+            worker capacity, or None when composition has not configured the operation.
 
     Returns:
         Admitted current tile counts for prepared inputs, or None for manual rasters.
@@ -347,17 +352,17 @@ async def validate_habitat_preparation_selection(
             "Prepared Catalog selections are temporarily unavailable. Try again later.",
             503,
         )
-    async with dependencies.coverage_lock:
-        try:
-            coverage = await get_habitat_preparation_coverage(
-                request.catalogSelection,
-                request.stack.year,
-                dependencies.preparation_selections,
-                dependencies.selections,
-                dependencies.cache_directory,
-            )
-        except SelectionUnavailableError as error:
-            raise ProcessingError("selection_unavailable", error.detail, 409) from error
+    try:
+        coverage = await get_habitat_preparation_coverage(
+            request.catalogSelection,
+            request.stack.year,
+            dependencies.preparation_selections,
+            dependencies.selections,
+            dependencies.cache_directory,
+            dependencies.request_slots,
+        )
+    except SelectionUnavailableError as error:
+        raise ProcessingError("selection_unavailable", error.detail, 409) from error
     if coverage.cached_tiles == 0:
         raise ProcessingError(
             "habitat_inputs_not_prepared",

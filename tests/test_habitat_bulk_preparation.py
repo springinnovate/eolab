@@ -13,7 +13,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from eolab_app.attribute_filter import VectorFilter
-from eolab_app.catalog_selection import CatalogSelection, SelectionUnavailableError
+from eolab_app.catalog_selection import (
+    CatalogSelection,
+    ResolvedCatalogSelection,
+    SelectionUnavailableError,
+)
 from eolab_app.execution.reusable_process import ReusableProcess
 from eolab_app.processing import habitat_bulk_preparation as bulk
 from eolab_app.processing import habitat_preparation
@@ -94,7 +98,13 @@ def _context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> OperationContex
     limits = RasterClipLimits()
     return OperationContext(
         jobs=store,
-        areas=SimpleNamespace(resolve_for_sampling=AsyncMock()),
+        areas=SimpleNamespace(
+            resolve_for_sampling=AsyncMock(
+                side_effect=lambda selection: ResolvedCatalogSelection(
+                    selection, tmp_path / "area.gpkg", "GPKG", None
+                )
+            )
+        ),
         limits=limits,
         aggregate_limits=RasterAggregateLimits.with_lifecycle(limits),
         native=None,
@@ -147,14 +157,13 @@ def test_bulk_checks_all_active_history_and_queues_more_than_fifty_areas(
     context.jobs.list_session_jobs_page.side_effect = [[older] * 100, [active]]
 
     async def coverage(
-        selection: CatalogSelection, year: int, reader: Any, cache: Path
+        resolved: ResolvedCatalogSelection, year: int, cache: Path
     ) -> HabitatCacheCoverage:
         """Authorize the selected source and return its controlled coverage or failure.
 
         Args:
-            selection: Saved Catalog polygon descriptor.
+            resolved: Authorized original polygon source and predicate.
             year: Assessment year passed by the operation.
-            reader: Existing source authorization boundary.
             cache: Server-controlled cache directory.
 
         Returns:
@@ -163,14 +172,12 @@ def test_bulk_checks_all_active_history_and_queues_more_than_fifty_areas(
         Raises:
             SelectionUnavailableError: For the unavailable third source.
         """
-        assert reader is context.areas
-        await reader.resolve_for_sampling(selection)
-        if selection.item_id == "area-2":
+        if resolved.selection.item_id == "area-2":
             raise SelectionUnavailableError("This saved polygon layer is unavailable.")
-        missing = 0 if selection.item_id == "area-1" else 90
+        missing = 0 if resolved.selection.item_id == "area-1" else 90
         return HabitatCacheCoverage("c" * 64, year, 90, 90 - missing, missing)
 
-    monkeypatch.setattr(bulk, "get_habitat_cache_coverage", coverage)
+    monkeypatch.setattr(bulk, "read_resolved_habitat_cache_coverage", coverage)
     prepared = asyncio.run(
         bulk.prepare_habitat_bulk_preparation(context, _queued(*requests), None)
     )
@@ -236,7 +243,7 @@ def test_bulk_recovers_child_before_rechecking_changed_sources(
     coverage = AsyncMock(
         side_effect=AssertionError("Recovery must precede source reads")
     )
-    monkeypatch.setattr(bulk, "get_habitat_cache_coverage", coverage)
+    monkeypatch.setattr(bulk, "read_resolved_habitat_cache_coverage", coverage)
     prepared = asyncio.run(
         bulk.prepare_habitat_bulk_preparation(context, _queued(request), None)
     )
@@ -267,7 +274,7 @@ def test_bulk_records_one_admission_failure_and_continues(
     context = _context(tmp_path, monkeypatch)
     monkeypatch.setattr(
         bulk,
-        "get_habitat_cache_coverage",
+        "read_resolved_habitat_cache_coverage",
         AsyncMock(return_value=HabitatCacheCoverage("c" * 64, 2018, 1, 0, 1)),
     )
     context.jobs.submit.side_effect = [failure, {"id": "e" * 32}]
@@ -298,14 +305,13 @@ def test_cancellation_stops_remaining_checks_but_keeps_accepted_children(
         started, stopped = asyncio.Event(), asyncio.Event()
 
         async def coverage(
-            selection: CatalogSelection, year: int, reader: Any, cache: Path
+            resolved: ResolvedCatalogSelection, year: int, cache: Path
         ) -> HabitatCacheCoverage:
             """Complete the first read and retain the second until it is cancelled.
 
             Args:
-                selection: Area being checked.
+                resolved: Authorized area being checked.
                 year: Requested assessment year.
-                reader: Unused controlled source reader.
                 cache: Unused private cache path.
 
             Returns:
@@ -314,7 +320,7 @@ def test_cancellation_stops_remaining_checks_but_keeps_accepted_children(
             Raises:
                 asyncio.CancelledError: For the second area after cleanup is marked.
             """
-            if selection.item_id == "area-1":
+            if resolved.selection.item_id == "area-1":
                 return HabitatCacheCoverage("c" * 64, year, 1, 0, 1)
             started.set()
             try:
@@ -322,7 +328,7 @@ def test_cancellation_stops_remaining_checks_but_keeps_accepted_children(
             finally:
                 stopped.set()
 
-        monkeypatch.setattr(bulk, "get_habitat_cache_coverage", coverage)
+        monkeypatch.setattr(bulk, "read_resolved_habitat_cache_coverage", coverage)
         task = asyncio.create_task(
             bulk.prepare_habitat_bulk_preparation(
                 context, _queued(_request(1), _request(2), _request(3)), None
@@ -383,7 +389,7 @@ def test_cancellation_waits_for_inflight_child_admission(
     context = _context(tmp_path, monkeypatch)
     monkeypatch.setattr(
         bulk,
-        "get_habitat_cache_coverage",
+        "read_resolved_habitat_cache_coverage",
         AsyncMock(return_value=HabitatCacheCoverage("c" * 64, 2018, 1, 0, 1)),
     )
 
@@ -459,7 +465,7 @@ def test_registered_worker_reports_checks_and_obeys_its_attempt_lease(
     context = _context(tmp_path, monkeypatch)
     monkeypatch.setattr(
         bulk,
-        "get_habitat_cache_coverage",
+        "read_resolved_habitat_cache_coverage",
         AsyncMock(return_value=HabitatCacheCoverage("c" * 64, 2018, 1, 0, 1)),
     )
     queued = _queued(_request(1), _request(2))

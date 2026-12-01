@@ -10,12 +10,14 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from raster_source_support import LocalReadSlots
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from eolab_app.catalog_selection import (
     CatalogSelection,
     CatalogSelectionReader,
+    ResolvedCatalogSelection,
     SelectionUnavailableError,
 )
 from eolab_app.polygon_areas import PolygonAreaReference, PolygonSummaryInput
@@ -247,8 +249,13 @@ def admission_boundary(
         lambda requested: requested == selection
     )
     coverage = AsyncMock(return_value=HabitatCacheCoverage("a" * 64, 2018, 4, 2, 2))
-    monkeypatch.setattr(habitat_cache, "get_habitat_cache_coverage", coverage)
+    monkeypatch.setattr(habitat_cache, "read_resolved_habitat_cache_coverage", coverage)
     selections = Mock(spec=CatalogSelectionReader)
+    selections.resolve_for_sampling = AsyncMock(
+        return_value=ResolvedCatalogSelection(
+            selection, tmp_path / "area.gpkg", "GPKG", None
+        )
+    )
     cache_directory = tmp_path / "habitat-cache"
     raster_authorizer = Mock()
     raster_authorizer.authorize = AsyncMock(
@@ -264,7 +271,7 @@ def admission_boundary(
         areas=selections,
         operation_submission_dependencies={
             OPERATION: HabitatSubmissionDependencies(
-                preparation_selections, selections, cache_directory
+                preparation_selections, selections, cache_directory, LocalReadSlots(1)
             )
         },
     )
@@ -321,8 +328,11 @@ def test_current_coverage_controls_admission_without_changing_captured_inputs(
             kind="earthEngine", year=2018
         )
     boundary.preparation_selections.contains.assert_called_once_with(_selection())
+    boundary.selections.resolve_for_sampling.assert_awaited_once_with(_selection())
     boundary.coverage.assert_awaited_once_with(
-        _selection(), 2018, boundary.selections, boundary.cache_directory
+        boundary.selections.resolve_for_sampling.return_value,
+        2018,
+        boundary.cache_directory,
     )
 
 
@@ -448,7 +458,7 @@ def test_source_authorization_failure_blocks_admission_before_persistence(
     """
     boundary = admission_boundary
     failure = SelectionUnavailableError("The selected Catalog layer is unavailable.")
-    boundary.coverage.side_effect = failure
+    boundary.selections.resolve_for_sampling.side_effect = failure
     request = _request(boundary.service.model_registry)
     with pytest.raises(ProcessingError) as error:
         asyncio.run(boundary.service.submit_model_run(OWNER, request))
@@ -468,7 +478,7 @@ def test_model_http_reports_unavailable_prepared_source_without_queueing(
         admission_boundary: Actual admission service whose saved source is gone.
     """
     boundary = admission_boundary
-    boundary.coverage.side_effect = SelectionUnavailableError(
+    boundary.selections.resolve_for_sampling.side_effect = SelectionUnavailableError(
         "The selected Catalog layer is unavailable."
     )
     request = _request(boundary.service.model_registry)
@@ -571,9 +581,8 @@ def test_concurrent_admission_waits_for_native_cleanup_without_blocking_manual_r
             return find_accepted(owner, request_id)
 
         async def inspect(
-            selection: CatalogSelection,
+            selection: ResolvedCatalogSelection,
             year: int,
-            reader: CatalogSelectionReader,
             cache_directory: Path,
         ) -> HabitatCacheCoverage:
             """Keep the first native read alive until cancellation cleanup completes.
@@ -581,7 +590,6 @@ def test_concurrent_admission_waits_for_native_cleanup_without_blocking_manual_r
             Args:
                 selection: Authorized descriptor passed by real admission.
                 year: Requested assessment year.
-                reader: Original-source reader supplied by composition.
                 cache_directory: Configured cache location.
 
             Returns:

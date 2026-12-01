@@ -12,7 +12,6 @@ import pytest
 from eolab_app.catalog_selection import ResolvedCatalogSelection
 from eolab_app.processing.artifacts import LocalJobArtifacts
 from eolab_app.processing.habitat_earth_engine import (
-    HabitatCacheCoverage,
     HabitatEarthEngineRuntime,
     HabitatEarthEngineSettings,
 )
@@ -295,14 +294,12 @@ def test_bulk_commands_preserve_admin_authorization_and_request_identity(
 def test_bulk_worker_finishes_after_browser_close_and_publishes_child_receipts(
     preparation_boundary: PreparationBoundary,
     store: PostgresJobStore,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Run the real parent after its browser closes and retain its independent child/report.
 
     Args:
         preparation_boundary: Real admin HTTP, Catalog source and artifact publication.
         store: PostgreSQL queue consumed by an ordinary Processing worker.
-        monkeypatch: Supply measured missing coverage without contacting Earth Engine.
     """
     client, service, source, artifacts = preparation_boundary
     original = _save_preparation(store, source)
@@ -310,11 +307,6 @@ def test_bulk_worker_finishes_after_browser_close_and_publishes_child_receipts(
     with TestClient(client.app, base_url="https://testserver") as browser:
         browser.auth = ("admin", PASSWORD)
         parent = _retry_all(browser, uuid4().hex)
-    coverage = AsyncMock(return_value=HabitatCacheCoverage("a" * 64, 2018, 2, 0, 2))
-    monkeypatch.setattr(
-        "eolab_app.processing.habitat_bulk_preparation.get_habitat_cache_coverage",
-        coverage,
-    )
     runtime = HabitatEarthEngineRuntime(
         HabitatEarthEngineSettings(
             "unused-project", artifacts.root / "unused-key.json"
@@ -329,8 +321,7 @@ def test_bulk_worker_finishes_after_browser_close_and_publishes_child_receipts(
         areas=service.areas,
         operation_settings={BULK_OPERATION: runtime},
     )
-    assert asyncio.run(worker.run_once())
-    coverage.assert_awaited_once()
+    assert asyncio.run(asyncio.wait_for(worker.run_once(), timeout=60))
     with TestClient(client.app, base_url="https://testserver") as reopened:
         reopened.auth = ("admin", PASSWORD)
         base = f"{BASE}/{parent['jobId']}"

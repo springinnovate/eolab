@@ -1,5 +1,7 @@
 """Inspect Habitat input availability using authorized original polygon sources."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import cast
 
@@ -27,6 +29,34 @@ from eolab_app.processing.habitat_earth_engine import (
     load_habitat_stack,
 )
 from eolab_app.processing.models import ProcessingError
+from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
+
+
+@asynccontextmanager
+async def _acquire_cache_read_slot(
+    slots: RequestSlots, operation: str
+) -> AsyncIterator[None]:
+    """Wait for one shared interactive worker to inspect the Habitat cache.
+
+    Args:
+        slots: Application's shared worker capacity.
+        operation: Installed coverage or inventory read name.
+
+    Yields:
+        Permission to run the native read through subprocess exit.
+
+    Raises:
+        ProcessingError: If the scheduler cannot confirm the claim or native exit.
+    """
+    try:
+        async with slots.acquire(operation, None):
+            yield
+    except RequestSchedulerUnavailable as error:
+        raise ProcessingError(
+            "scheduler_unavailable",
+            "The job scheduler is unavailable. Try again shortly.",
+            503,
+        ) from error
 
 
 def habitat_cache_coverage_process(
@@ -89,6 +119,8 @@ async def get_habitat_cache_coverage(
     year: int,
     selections: CatalogSelectionReader,
     cache_directory: Path,
+    *,
+    request_slots: RequestSlots,
 ) -> HabitatCacheCoverage:
     """Return current cached input counts for a Catalog polygon selection.
 
@@ -101,6 +133,7 @@ async def get_habitat_cache_coverage(
         year: Requested scientific assessment year.
         selections: Existing Catalog source authorization boundary.
         cache_directory: Server-controlled persistent Habitat cache root.
+        request_slots: Shared worker capacity for the requested native inspection.
 
     Returns:
         Advisory required, cached and missing tile counts for the selected area.
@@ -110,7 +143,31 @@ async def get_habitat_cache_coverage(
         ProcessingError: If polygons, the year, native execution or cache reads fail.
         asyncio.CancelledError: After the native child stops on cancellation.
     """
+    # Resolving a spatial predicate may itself need the only worker.
     resolved = await selections.resolve_for_sampling(selection)
+    async with _acquire_cache_read_slot(request_slots, "habitat.cache-coverage.v1"):
+        return await read_resolved_habitat_cache_coverage(
+            resolved, year, cache_directory
+        )
+
+
+async def read_resolved_habitat_cache_coverage(
+    resolved: ResolvedCatalogSelection, year: int, cache_directory: Path
+) -> HabitatCacheCoverage:
+    """Count cached tiles in an authorized polygon selection using the caller's worker.
+
+    Args:
+        resolved: Original source and fully evaluated selection predicate.
+        year: Assessment year for the scientific stack.
+        cache_directory: Server-controlled Habitat input cache.
+
+    Returns:
+        Required, cached and missing tile counts.
+
+    Raises:
+        ProcessingError: If the native source or cache read fails.
+        asyncio.CancelledError: After the native reader exits.
+    """
     try:
         status, result = await run_bounded_process(
             habitat_cache_coverage_process, (resolved, year, cache_directory), None
@@ -163,6 +220,7 @@ def habitat_cache_inventory_process(
 
 async def get_habitat_cache_inventory(
     cache_directory: Path,
+    request_slots: RequestSlots,
 ) -> tuple[HabitatCacheInventoryEntry, ...]:
     """Return cache-wide tile counts after supervised filesystem enumeration.
 
@@ -171,6 +229,7 @@ async def get_habitat_cache_inventory(
 
     Args:
         cache_directory: Server-controlled persistent Habitat cache root.
+        request_slots: Shared request capacity held until the native reader exits.
 
     Returns:
         Separate configuration rows with completed tiles and stored tile bytes.
@@ -180,9 +239,10 @@ async def get_habitat_cache_inventory(
         asyncio.CancelledError: After the native child stops on cancellation.
     """
     try:
-        status, result = await run_bounded_process(
-            habitat_cache_inventory_process, (cache_directory,), None
-        )
+        async with _acquire_cache_read_slot(request_slots, "habitat.cache-inventory.v1"):
+            status, result = await run_bounded_process(
+                habitat_cache_inventory_process, (cache_directory,), None
+            )
     except ProcessDeadlineError as error:
         raise ProcessingError(
             "habitat_cache_inventory_failed",
