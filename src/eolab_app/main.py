@@ -458,6 +458,7 @@ def create_app(
             app_global_configuration.geoserver_internal_url,
         ),
         published_rasters,
+        request_slots,
         source_access=raster_sources,
         source_available=processing_service.model_artifact_is_available,
         upload_available=raster_upload_is_available,

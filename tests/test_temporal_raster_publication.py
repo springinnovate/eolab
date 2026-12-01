@@ -1,9 +1,11 @@
 """Exercise temporal display publication through real source and rendering services."""
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
 from xml.etree import ElementTree
 
 from fastapi import FastAPI
@@ -22,7 +24,7 @@ from eolab_app.raster.publication import (
     RasterPublicationService,
     is_temporal_raster_layer,
 )
-from eolab_app.raster.source_access import RasterSourceAccess
+from eolab_app.raster.source_access import RasterSourceAccess, read_private_raster
 from eolab_app.raster.source_authorization import CatalogRasterSourceAuthorizer
 from eolab_app.raster.source_models import RasterSourceRequest
 from eolab_app.raster.sources import MountedRasterResolver, PublishedRasterRegistry
@@ -61,8 +63,15 @@ SOURCE = {
 
 
 @pytest.fixture
+def temporal_slots() -> LocalReadSlots:
+    """Return one shared worker slot for temporal metadata and raster analysis."""
+    return LocalReadSlots(1)
+
+
+@pytest.fixture
 def temporal_rendering(
     era5_archive: Path,
+    temporal_slots: LocalReadSlots,
 ) -> Iterator[
     tuple[TestClient, RasterPublicationService, OutputGeoServer, ScanManager, Path]
 ]:
@@ -70,6 +79,7 @@ def temporal_rendering(
 
     Args:
         era5_archive: Partial monthly archive with published per-variable coverage.
+        temporal_slots: Shared metadata and analysis capacity for this application.
 
     Yields:
         API client, publication service, external GeoServer double, scanner and
@@ -103,15 +113,16 @@ def temporal_rendering(
     resolver = MountedRasterResolver(era5_archive.parent)
     sources = RasterSourceAccess(CatalogRasterSourceAuthorizer(catalog, resolver))
     registry = PublishedRasterRegistry()
+    slots = temporal_slots
     publication = RasterPublicationService(
         catalog,
         resolver,
         GeoServerRasterPublisher(geoserver, "http://geoserver/geoserver"),
         registry,
+        slots,
         source_access=sources,
     )
     scanner.items_updated = publication.invalidate_temporal_items
-    slots = LocalReadSlots(1)
     app = FastAPI()
     app.include_router(create_raster_feature(publication, registry).router)
     app.include_router(
@@ -154,12 +165,21 @@ def test_observations_publish_original_files_and_refresh_without_gating_analysis
     temporal_rendering: tuple[
         TestClient, RasterPublicationService, OutputGeoServer, ScanManager, Path
     ],
+    monkeypatch: pytest.MonkeyPatch,
+    temporal_slots: LocalReadSlots,
 ) -> None:
     """Style two views of one observation and preserve files through source refresh.
 
     Args:
         temporal_rendering: Real source, publication and rendering services.
+        monkeypatch: Count supervised metadata reads across cold and cached publication.
+        temporal_slots: Capacity held while checking the already-published layer.
     """
+    native_read = AsyncMock(wraps=read_private_raster)
+    monkeypatch.setattr(
+        "eolab_app.raster.source_access.read_private_raster", native_read
+    )
+
     api, publication, upstream, scanner, archive = temporal_rendering
     original_files = set(archive.rglob("*.tif"))
     path = observation_path(archive, TEMPERATURE, 2, 0)
@@ -176,11 +196,38 @@ def test_observations_publish_original_files_and_refresh_without_gating_analysis
     assert len(writes) == 1 and writes[0].content.decode() == path.as_uri()
     before = len(upstream.requests)
     equivalent = {**SOURCE, "time": "2000-01-31T16:00:00-08:00"}
-    assert (
-        api.post("/api/rendering/layers", json={"source": equivalent}).json()
-        == first.json()
-    )
-    assert len(upstream.requests) == before
+    async def reuse_during_contention() -> None:
+        """Reuse the published observation while another cold request waits for capacity."""
+        async with (
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(api.app), base_url="https://test"
+            ) as http,
+            temporal_slots.acquire("test.clip", None),
+            asyncio.timeout(5),
+        ):
+            waiting = asyncio.create_task(
+                http.post(
+                    "/api/rendering/layers",
+                    json={"source": {**SOURCE, "time": "2000-02-01T01:00:00Z"}},
+                )
+            )
+            try:
+                while not temporal_slots.waiting["raster.metadata.v1"]:
+                    assert not waiting.done()
+                    await asyncio.sleep(0.01)
+                warm = await http.post(
+                    "/api/rendering/layers", json={"source": equivalent}
+                )
+                assert warm.json() == first.json()
+                assert len(upstream.requests) == before
+                tile = await http.get("/geoserver/eolab/wms", params=map_query(layer))
+                assert tile.content == b"tile" and not waiting.done()
+            finally:
+                waiting.cancel()
+                await asyncio.gather(waiting, return_exceptions=True)
+
+    api.portal.call(reuse_during_contention)
+    native_read.assert_awaited_once()
     assert set(archive.rglob("*.tif")) == original_files
     assert api.get("/geoserver/eolab/wms", params=map_query(layer)).content == b"tile"
     top = {**plan_request(layer)["layers"][0], "opacity": 0.25}
@@ -254,6 +301,89 @@ def test_observations_publish_original_files_and_refresh_without_gating_analysis
     assert replacement.json()["layerName"] != layer
 
 
+def test_refresh_revokes_warm_layers_while_another_observation_waits(
+    temporal_rendering: tuple[
+        TestClient, RasterPublicationService, OutputGeoServer, ScanManager, Path
+    ],
+    temporal_slots: LocalReadSlots,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refresh a visible layer and publish concurrent requests for the new identity once.
+
+    Args:
+        temporal_rendering: Real observation reader, publication registry and HTTP boundaries.
+        temporal_slots: Single worker occupied before submitting the cold publication.
+        monkeypatch: Pause after the native read and before GeoServer publication.
+    """
+    api, publication, upstream, _, _ = temporal_rendering
+    route = "/api/rendering/layers"
+    published = api.post(route, json={"source": SOURCE}).json()["layerName"]
+    other = {"source": {**SOURCE, "time": "2000-02-01T01:00:00Z"}}
+
+    async def exercise() -> None:
+        """Revoke queued and already-read observations before publishing the newest identity."""
+        inspected, finish = asyncio.Event(), asyncio.Event()
+        reads = 0
+
+        async def wait_after_read(reader: Callable[..., Any], *arguments: Any) -> Any:
+            """Pause after the supervised reader returns its actual grid.
+
+            Args:
+                reader: Original metadata operation.
+                *arguments: Authorized observation and requested projection.
+
+            Returns:
+                The original metadata from the completed child.
+            """
+            nonlocal reads
+            metadata = await read_private_raster(reader, *arguments)
+            reads += 1
+            inspected.set()
+            await finish.wait()
+            return metadata
+
+        monkeypatch.setattr(
+            "eolab_app.raster.source_access.read_private_raster", wait_after_read
+        )
+        async with (
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(api.app), base_url="https://test"
+            ) as http,
+            asyncio.timeout(15),
+            asyncio.TaskGroup() as requests,
+        ):
+            async with temporal_slots.acquire("test.clip", None):
+                cold = requests.create_task(http.post(route, json=other))
+                while not temporal_slots.waiting["raster.metadata.v1"]:
+                    assert not cold.done()
+                    await asyncio.sleep(0.01)
+                async with asyncio.timeout(2):
+                    await publication.invalidate_temporal_items((ITEM_KEY,))
+                tile = await http.get(
+                    "/geoserver/eolab/wms", params=map_query(published)
+                )
+                assert tile.status_code == 400
+                peer = requests.create_task(http.post(route, json=other))
+            await inspected.wait()
+            await publication.invalidate_temporal_items((ITEM_KEY,))
+            finish.set()
+            first, second = await asyncio.gather(cold, peer)
+            assert first.status_code == second.status_code == 200
+            assert reads == 2
+            assert first.json() == second.json()
+            replacement = await http.post(route, json={"source": SOURCE})
+            assert (
+                replacement.status_code == 200
+                and replacement.json()["layerName"] != published
+            )
+            assert (
+                sum(r.url.path.endswith("/external.geotiff") for r in upstream.requests)
+                == 3
+            )
+
+    api.portal.call(exercise)
+
+
 def test_browsing_dates_keeps_existing_maps_and_restart_preserves_source_files(
     temporal_rendering: tuple[
         TestClient, RasterPublicationService, OutputGeoServer, ScanManager, Path
@@ -297,6 +427,7 @@ def test_browsing_dates_keeps_existing_maps_and_restart_preserves_source_files(
         None,
         GeoServerRasterPublisher(fresh_client, "http://geoserver/geoserver"),
         PublishedRasterRegistry(),
+        LocalReadSlots(1),
     )
     api.portal.call(restarted.cleanup)
     assert not upstream.names and set(archive.rglob("*.tif")) == original_files

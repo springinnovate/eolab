@@ -265,6 +265,28 @@ def describe_raster_data(
         return metadata
 
 
+async def read_raster_metadata(
+    data: RasterData, target_crs: str | None = None
+) -> dict[str, Any]:
+    """Inspect the open source's grid and bounds in a supervised native process.
+
+    Args:
+        data: Raster retained by the caller for the duration of the read.
+        target_crs: Optional projection for a pixel-size suggestion.
+
+    Returns:
+        Grid metadata, map bounds and supported reader capabilities.
+
+    Raises:
+        RasterConflictError: If native inspection fails or times out.
+        asyncio.CancelledError: After the child process stops.
+    """
+    try:
+        return await read_private_raster(describe_raster_data, data, target_crs)
+    except ValueError as error:
+        raise RasterConflictError(str(error)) from error
+
+
 class RasterSourceAccess:
     """Open original raster data through its catalog or private file authority."""
 
@@ -437,22 +459,32 @@ class RasterSourceAccess:
         )
 
     @asynccontextmanager
-    async def _admit_metadata_read(self, slots: RequestSlots) -> AsyncIterator[None]:
-        """Claim shared interactive capacity before acquiring the requested source.
+    async def open_for_metadata(
+        self,
+        slots: RequestSlots,
+        reference: RasterAnalysisSourceReference,
+        owner: str | None = None,
+        upload_owner: str | None = None,
+    ) -> AsyncIterator[RasterReadSource]:
+        """Hold native metadata capacity and retain the selected raster for its reader.
 
-        Up to 32 metadata requests may wait for at most 30 seconds. An active
-        reader holds the claim through native exit and source cleanup.
+        Queued requests hold no source lease. Private files remain retained until
+        the supervised reader exits and the caller leaves this scope.
 
         Args:
-            slots: Shared scheduler supplied by application composition.
+            slots: Shared interactive capacity for native metadata reads.
+            reference: Validated catalog, observation, upload or result identity.
+            owner: Processing browser identity for a private result.
+            upload_owner: Upload browser identity for a private GeoTIFF.
 
         Yields:
-            None when this request may acquire and inspect its source.
+            The source for a supervised metadata read. A private file path may
+            be released when this scope exits.
 
         Raises:
-            SourceFileError: If the waiting queue is full or its deadline expires.
-            RasterUpstreamError: If the scheduler cannot confirm a start or completion.
-            asyncio.CancelledError: If the caller cancels waiting or active work.
+            SourceFileError: If authorization, expiry or the bounded queue rejects access.
+            RasterFeatureError: If the source, native read or shared scheduler fails.
+            asyncio.CancelledError: After active native work stops and its source is released.
         """
         if self._waiting_metadata >= METADATA_QUEUE_CAPACITY:
             raise SourceFileError(
@@ -468,7 +500,8 @@ class RasterSourceAccess:
                     )
                 finally:
                     self._waiting_metadata -= 1
-                yield
+                async with self.open(reference, owner, upload_owner) as source:
+                    yield source
         except RequestQueueTimeout as error:
             raise SourceFileError(
                 "The raster information request waited too long to start. Try again shortly.",
@@ -506,16 +539,10 @@ class RasterSourceAccess:
                 or lifetime checks.
             asyncio.CancelledError: After active native reading and source cleanup stop.
         """
-        async with (
-            self._admit_metadata_read(slots),
-            self.open(reference, owner, upload_owner) as source,
-        ):
-            try:
-                metadata = await read_private_raster(
-                    describe_raster_data, source.data, target_crs
-                )
-            except ValueError as error:
-                raise RasterConflictError(str(error)) from error
+        async with self.open_for_metadata(
+            slots, reference, owner, upload_owner
+        ) as source:
+            metadata = await read_raster_metadata(source.data, target_crs)
             return {
                 "source": reference.model_dump(by_alias=True),
                 "version": source.version,

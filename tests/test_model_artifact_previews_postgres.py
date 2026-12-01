@@ -46,10 +46,15 @@ from eolab_app.raster.statistics_service import RasterStatisticsService
 from test_model_runs_postgres import model_boundary, model_request, submit
 from test_processing_concurrency import _hold_native_clip
 from test_processing_jobs import boundary, clip_inputs, store, submitted, HEADERS, AREA
+from app_support import mounted_geotiff_item
 from raster_source_support import SOURCE
 
 
+@pytest.mark.parametrize(
+    "route", ["/api/raster-analysis/sources", "/api/rendering/layers"]
+)
 def test_private_metadata_waits_for_clip_before_taking_source_lease(
+    route: str,
     store: PostgresJobStore,
     model_boundary: Any,
     configured_environment: None,
@@ -60,6 +65,7 @@ def test_private_metadata_waits_for_clip_before_taking_source_lease(
     """Read a private clip's native grid only after a second clip releases the sole slot.
 
     Args:
+        route: Metadata or map publication endpoint reading the same retained raster.
         store: Real migrated one-slot queue and source-transfer ledger.
         model_boundary: Owned model outputs, Processing HTTP client and native worker.
         configured_environment: Application settings isolated from the host deployment.
@@ -90,6 +96,7 @@ def test_private_metadata_waits_for_clip_before_taking_source_lease(
     download.raise_for_status()
     with MemoryFile(download.content) as geotiff, geotiff.open() as dataset:
         grid = dataset.width, dataset.height, dataset.crs.to_string()
+        bounds = list(dataset.bounds)
     # The 50 by 25 selected cells have a one-cell border on the published clip.
     assert grid == (52, 27, "EPSG:4326")
     reference = {
@@ -105,7 +112,36 @@ def test_private_metadata_waits_for_clip_before_taking_source_lease(
             )
     monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
     monkeypatch.setenv("PROCESSING_DATA_PATH", str(worker.artifacts.root))
-    app = create_app(version_file_path)
+    catalog_root = tmp_path / "catalog"
+    catalog_root.mkdir()
+    monkeypatch.setenv("SCAN_MOUNT_PATH", str(catalog_root))
+    mounted = catalog_root / "catalog.tif"
+    mounted.write_bytes(download.content)
+    item = mounted_geotiff_item(mounted.as_uri())
+    upstream = OutputGeoServer()
+
+    def geoserver(request: httpx2.Request) -> httpx2.Response:
+        """Serve GeoServer REST only after the native metadata claim is released.
+
+        Args:
+            request: Internal publication request for the original result file.
+
+        Returns:
+            The external GeoServer fixture's response.
+        """
+        with psycopg.connect(store.conninfo) as db:
+            assert db.execute(
+                "SELECT count(*) FROM processing.jobs WHERE operation='raster.metadata.v1' AND status='running'"
+            ).fetchone() == (0,)
+        return upstream(request)
+
+    app = create_app(
+        version_file_path,
+        geoserver_transport=httpx2.MockTransport(geoserver),
+        catalog_transport=httpx2.MockTransport(
+            lambda request: httpx2.Response(200, json=item)
+        ),
+    )
     checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume-clip"
     monkeypatch.setattr(
         "eolab_app.processing.raster_operations.clip_process_target",
@@ -150,9 +186,7 @@ def test_private_metadata_waits_for_clip_before_taking_source_lease(
                 while not checkpoint.exists():
                     await asyncio.sleep(0.02)
                 request = asyncio.create_task(
-                    http.post(
-                        "/api/raster-analysis/sources", json={"source": reference}
-                    )
+                    http.post(route, json={"source": reference})
                 )
                 with psycopg.connect(store.conninfo, autocommit=True) as db:
                     tickets = (
@@ -171,6 +205,15 @@ def test_private_metadata_waits_for_clip_before_taking_source_lease(
                             )
                         await asyncio.sleep(0.01)
                     assert db.execute(leases).fetchone() == (0,)
+                    if route == "/api/rendering/layers":
+                        async with asyncio.timeout(3):
+                            catalog = await http.post(route, json=SOURCE)
+                        assert catalog.status_code == 200, catalog.text
+                        assert catalog.json() == {
+                            "layerName": f"eolab:{SOURCE['itemId']}",
+                            "bbox": item["bbox"],
+                        }
+                        assert not request.done()
                     assert not reading.is_set()
                     assert db.execute(
                         "SELECT count(*) FROM processing.jobs WHERE status='running'"
@@ -183,11 +226,14 @@ def test_private_metadata_waits_for_clip_before_taking_source_lease(
                     response = await request
                     assert response.status_code == 200, response.text
                     info = response.json()
-                    assert (info["width"], info["height"], info["crs"]) == grid
-                    assert (
-                        info["source"] == reference
-                        and info["version"] == output["sha256"]
-                    )
+                    if route == "/api/rendering/layers":
+                        name = f"model_{job['jobId']}_{output['artifactId']}"
+                        assert info == {"layerName": f"eolab:{name}", "bbox": bounds}
+                        assert name in upstream.names
+                    else:
+                        assert (info["width"], info["height"], info["crs"]) == grid
+                        assert info["source"] == reference
+                        assert info["version"] == output["sha256"]
                     assert db.execute(leases).fetchone() == (0,)
                     assert db.execute(tickets).fetchall() == []
             finally:
@@ -240,6 +286,7 @@ def preview_boundary(model_boundary: Any) -> Iterator[Any]:
             request, response, 7 * 86_400
         ),
         OutputGeoServer(),
+        slots,
     )
     app.state.output_publication = publication
     app.include_router(
