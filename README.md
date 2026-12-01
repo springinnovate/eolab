@@ -128,6 +128,8 @@ To clip to several polygon layers, open **Map contents → Polygon groups → Ne
 
 In **Data tools**, choose **Raster calculator** and add rasters from **Map contents** or completed runs. If `a` is last year’s biomass and `b` is this year’s, `max(0, b - a)` maps gains and sets losses to zero.
 
+For a threshold mask, enter `a < 25`. Cells below 25 become 1, cells at or above 25 become 0, and missing cells stay NoData. Use `a >= 25` to select the other side of the cutoff.
+
 Choose a resampling method for each input, an analysis area, and an output grid. Area functions such as `area_mean` use valid cells after resampling to that grid. A missing formula input or division by zero gives that cell NoData. Choose **Run tool**, then **Show on map** or **Download** in **Runs**.
 
 ### Run environmental models

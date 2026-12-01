@@ -20,15 +20,13 @@ MAX_DEPTH = 20
 TOKEN = re.compile(
     r"\s*(?:(\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-z][A-Za-z0-9_]*)|(>=|<=|==|!=|&&|\|\||[+*/^!<>()=,\-]))"
 )
+THRESHOLD_PRECEDENCE = {"<": 4, "<=": 4, ">": 4, ">=": 4}
 PRECEDENCE = {
     "||": 1,
     "&&": 2,
     "==": 3,
     "!=": 3,
-    ">": 4,
-    "<": 4,
-    ">=": 4,
-    "<=": 4,
+    **THRESHOLD_PRECEDENCE,
     "+": 5,
     "-": 5,
     "*": 6,
@@ -267,15 +265,22 @@ class Parser:
 
 
 class PixelExpressionParser(Parser):
-    """Parse cell arithmetic and selected-area statistics over named rasters."""
+    """Parse arithmetic, numeric threshold masks and area statistics over rasters."""
 
-    precedence: Mapping[str, int] = {"+": 5, "-": 5, "*": 6, "/": 6, "^": 7}
+    precedence: Mapping[str, int] = {
+        **THRESHOLD_PRECEDENCE,
+        "+": 5,
+        "-": 5,
+        "*": 6,
+        "/": 6,
+        "^": 7,
+    }
 
     def __init__(self, text: str, aliases: frozenset[str]) -> None:
         """Set the raster names available to a pixel formula.
 
         Args:
-            text: User formula using the calculator's arithmetic grammar.
+            text: User formula to evaluate on the output grid.
             aliases: Validated, distinct raster names.
         """
         super().__init__(text, "")
@@ -314,15 +319,24 @@ class PixelExpressionParser(Parser):
         return self.read_number(token)
 
     def read_binary_operator(self, op: str, left: Node, right: Node) -> Node:
-        """Construct arithmetic whose undefined values become missing at evaluation.
+        """Build an arithmetic or threshold operation over numeric cell values.
 
         Args:
-            op: Arithmetic operator selected by the calculator grammar.
+            op: Operator selected by the calculator grammar.
             left: First numerical operand.
             right: Second numerical operand.
         Returns:
-            Operator and its operands.
+            Numeric operation. A comparison yields 1 when true and 0 when false.
+        Raises:
+            ProcessingError: If comparisons are chained without parentheses.
         """
+        if (
+            op in THRESHOLD_PRECEDENCE
+            and self.tokens[self.index][0] in THRESHOLD_PRECEDENCE
+        ):
+            raise self.error(
+                "To test a range, multiply two comparisons, for example (a >= 0) * (a < 25)"
+            )
         return self.node(op, (left, right), scalar=left.scalar and right.scalar)
 
 

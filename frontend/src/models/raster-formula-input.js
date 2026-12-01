@@ -9,7 +9,10 @@ const RESAMPLING = [
 ];
 const AREA_FUNCTIONS = ["area_min", "area_max", "area_mean", "area_stdev", "area_sum", "area_count"];
 const FUNCTIONS = ["min", "max", ...AREA_FUNCTIONS];
-const OPERATORS = ["+", "-", "*", "/", "^"];
+const OPERATORS = {
+    "+": "Add", "-": "Subtract", "*": "Multiply", "/": "Divide", "^": "Raise to a power",
+    "<": "Less than", "<=": "Less than or equal to", ">": "Greater than", ">=": "Greater than or equal to",
+};
 const EPSG = /^EPSG:[1-9][0-9]{0,8}$/;
 const CUSTOM_GRID = "custom-grid";
 
@@ -139,7 +142,12 @@ class RasterFormulaView {
         this.variables = ui.element("div", "", "models-formula-insert");
         this.variableNames = "";
         const operators = ui.element("div", "", "models-formula-insert");
-        operators.append(...OPERATORS.map(token => this.button(token, () => this.insert(" " + token + " "))));
+        for (const [symbol, label] of Object.entries(OPERATORS)) {
+            const button = this.button(symbol, () => this.insert(" " + symbol + " "));
+            button.setAttribute("aria-label", label);
+            button.title = label;
+            operators.append(button);
+        }
         for (const name of FUNCTIONS) {
             const suffix = AREA_FUNCTIONS.includes(name) ? ")" : ", )";
             operators.append(this.button(name + "(…)", () => this.insert(name + "(", suffix)));
@@ -160,7 +168,9 @@ class RasterFormulaView {
         this.gridInfo = ui.element("p", "", "models-help");
         this.status = ui.element("p", "", "models-help"); this.status.setAttribute("aria-live", "polite");
         this.root.append(this.layers, this.add, ui.field("models-" + name + "-expression", "Formula", this.formula),
-            this.variables, operators, ui.element("p", "Area functions use the raster’s stored values after resampling to the output grid. area_count(a) counts valid cells inside the selected area, including zeros. area_stdev(a) gives their population standard deviation.", "models-help"),
+            this.variables, operators,
+            ui.element("p", "Use a < 25 to give cells below 25 a value of 1 and cells at or above 25 a value of 0. Missing cells stay NoData.", "models-help"),
+            ui.element("p", "Area functions use the raster’s stored values after resampling to the output grid. area_count(a) counts valid cells inside the selected area, including zeros. area_stdev(a) gives their population standard deviation.", "models-help"),
             ui.field("models-" + name + "-grid", "Output grid", this.grid), this.custom, this.gridInfo, this.status);
     }
 
