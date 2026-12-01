@@ -150,7 +150,7 @@ remains NoData.
 
 *Sabah, Malaysia. In this example, EOLab mapped the area downstream of a selected corridor and estimated that about 30,800 people were within it using LandScan 2023 population data.*
 
-**Map ecosystem similarity to reference conditions** uses the **Ecosystem Condition** model to learn expected responses from environmental predictors at reference sites. The **Reference similarity score (0–1)** is higher where observations more closely match expectations. Use **Add to map** beside the score or an individual **Observed minus expected** response. Positive differences mean the observation was higher than expected, and negative differences mean it was lower. Each map is available as a 500 m Cloud Optimized GeoTIFF. The full diagnostics are available as a ZIP. [See the model inputs.](docs/images/eolab-model-habitat-condition.jpg)
+**Map ecosystem similarity to reference conditions** uses the **Ecosystem Condition** model to learn expected responses from environmental predictors at reference sites. The **Reference similarity score (0–1)** is higher where observations more closely match expectations. Use **Add to map** beside the score or any **Observed minus expected** response. You can display any combination, including all of them together. Positive differences mean the observation was higher than expected, and negative differences mean it was lower. Each map is available as a 500 m Cloud Optimized GeoTIFF. The full diagnostics are available as a ZIP. [See the model inputs.](docs/images/eolab-model-habitat-condition.jpg)
 
 <details>
 <summary>Choose reference sites and prepare Ecosystem Condition inputs</summary>

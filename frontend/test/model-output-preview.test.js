@@ -89,6 +89,31 @@ test("outputs are opt-in, keep run identities, and remove without deleting any r
     await h.owner.show(h.run, h.file); assert.equal(h.calls.reads, 2);
 });
 
+test("all response rasters share the map while concurrent vector results retain their limit", async () => {
+    const attached = [];
+    const h = fixture({describe: async () => ({version: "a".repeat(64), bounds: [0, 0, 1, 1],
+        capabilities: {pixels: {supported: true}, statistics: {supported: true}}}),
+        addRaster: async source => { attached.push(source.source.artifactId); return {}; }});
+    const rasters = Array.from({length: 19}, (_, index) => ({...h.file, mediaType: "image/tiff",
+        artifactId: index.toString(16).padStart(32, "0"), label: index ? `Response ${index}` : "Similarity score"}));
+    const vectors = Array.from({length: 9}, (_, index) => ({...h.file, artifactId: (index + 19).toString(16).padStart(32, "0")}));
+    h.run.artifacts.files = [...rasters, ...vectors];
+    await Promise.all(rasters.map(file => h.owner.show(h.run, file)));
+    assert.deepEqual(attached, rasters.map(file => file.artifactId));
+    await Promise.all(vectors.map(file => h.owner.show(h.run, file)));
+    assert.equal(h.calls.reads, 8);
+    const last = vectors.at(-1);
+    assert.match(h.owner.state(h.run.jobId, last.artifactId, last).error, /eight vector results/i);
+    h.owner.removeLayer(artifactLayerKey(h.run.jobId, vectors[0].artifactId));
+    await h.owner.show(h.run, last);
+    assert.equal(h.owner.state(h.run.jobId, last.artifactId, last).onMap, true);
+    const statusRequests = [];
+    h.api.readJobStatuses = async ids => { statusRequests.push(ids); return {jobs: [h.run]}; };
+    await h.owner.refreshAvailability();
+    assert.deepEqual(statusRequests, [[h.run.jobId]]);
+    assert.ok(rasters.every(file => h.owner.state(h.run.jobId, file.artifactId, file).onMap));
+});
+
 /** Rename a run fixture and its output labels as returned by the API.
  * @param {Object} run Previous run response.
  * @param {string} name New readable run name.
