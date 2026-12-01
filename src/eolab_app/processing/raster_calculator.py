@@ -1,9 +1,11 @@
 """Calculate a raster formula inside a selected area on one output grid."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from functools import cache
 import json
+from math import isfinite, tau
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -14,7 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 import rasterio
 from rasterio.crs import CRS
-from rasterio.enums import Resampling
+from rasterio.enums import MaskFlags, Resampling
 from rasterio.features import bounds
 from rasterio.windows import Window
 from shapely.geometry import box, mapping
@@ -52,13 +54,15 @@ from eolab_app.processing.raster_output import write_float64_cog
 from eolab_app.processing.raster_preparation import (
     RasterGrid,
     calculate_raster_grid,
-    open_warped_raster,
+    open_masked_source_vrt,
+    open_warped_view,
     project_preparation_box,
     read_preparation_polygons,
     read_warped_tile,
 )
 from eolab_app.processing.raster_sample_statistics import RasterSampleStatistics
 from eolab_app.projected_boundary import BoundaryConvergenceError
+from eolab_app.raster import source_contract
 from eolab_app.raster.bounded_window import project_polygons_to_output_grid
 from eolab_app.raster.geotiff_crs import GeoTiffReader
 from eolab_app.raster.models import Wgs84Bounds
@@ -388,9 +392,137 @@ def plan_calculator_grid(
     )
 
 
+type TileReader = Callable[[Window], NDArray[np.float64]]
+
+
+def _native_grid_offset(
+    source: rasterio.io.DatasetReader, resampling: Resampling, grid: RasterGrid
+) -> tuple[int, int] | None:
+    """Locate the output origin in native pixels when nearest reads share its grid.
+
+    Args:
+        source: Authorized open raster with its native transform and CRS.
+        resampling: Sampling method selected for this input.
+        grid: North-up destination grid for the calculation.
+    Returns:
+        Source column and row of the output origin, or None when GDAL must sample it.
+    """
+    axes = source.transform
+    if (
+        resampling != Resampling.nearest
+        or source.crs != grid.crs
+        or axes.b
+        or axes.d
+        or axes.a != grid.transform.a
+        or axes.e != grid.transform.e
+    ):
+        return None
+    # Use the grid planner's eight decimal places in pixel units.
+    column = round((grid.transform.c - axes.c) / axes.a, 8)
+    row = round((grid.transform.f - axes.f) / axes.e, 8)
+    if column.is_integer() and row.is_integer():
+        return int(column), int(row)
+    return None
+
+
+def _calculator_tile_reader(
+    source: rasterio.io.DatasetReader,
+    resampling: Resampling,
+    grid: RasterGrid,
+    vrt_path: Path,
+    readers: ExitStack,
+) -> TileReader:
+    """Read matching native cells directly and open one GDAL view for any other tiles.
+
+    Args:
+        source: Authorized original raster, kept open for both formula passes.
+        resampling: Method selected for this input.
+        grid: Output grid on which tile windows are addressed.
+        vrt_path: Attempt-owned filename for the native-grid validity view.
+        readers: Calculation scope that closes native and warped views before cleanup.
+    Returns:
+        A window reader returning stored band values as Float64 with invalid cells set to NaN.
+    """
+    offset = _native_grid_offset(source, resampling, grid)
+    # GDAL chooses between duplicate longitudes when a source spans more
+    # than one turn. Only centers beyond the overlap at both ends are unique.
+    overlap_columns = 0.0
+    if offset is not None and source.crs.is_geographic:
+        columns_per_turn = tau / source.crs.units_factor[1] / source.transform.a
+        overlap_columns = max(0.0, source.width - columns_per_turn)
+
+    @cache
+    def masked_source() -> rasterio.io.DatasetReader:
+        """Open the native-grid validity VRT once for any tiles that need GDAL.
+
+        Returns:
+            A calculation-owned reader with normalized values and original alpha.
+        Raises:
+            RasterioError: If the source metadata or validity VRT cannot be read.
+            OSError: If the VRT cannot be written.
+        """
+        return readers.enter_context(open_masked_source_vrt(source, vrt_path))
+
+    # GDAL's VRT NoData comparison can also exclude values adjacent to a
+    # finite sentinel. Distinct 8- and 16-bit integers are far enough apart
+    # for an integral sentinel to compare exactly.
+    nodata = source.nodata
+    needs_nodata_normalization = (
+        nodata is not None
+        and isfinite(nodata)
+        and not (
+            source.dtypes[0] in {"uint8", "int16", "uint16"} and nodata.is_integer()
+        )
+    )
+    # A masked array treats partial opacity as valid. The validity view also
+    # exposes the original mask bytes, so native reads can match the warp.
+    native = source
+    if offset is not None and (
+        needs_nodata_normalization or MaskFlags.per_dataset in source.mask_flag_enums[0]
+    ):
+        native = masked_source()
+    warped: rasterio.io.DatasetReader | None = None
+
+    def read_tile(window: Window) -> NDArray[np.float64]:
+        """Read one output window, including GDAL's coverage and longitude-wrap rules.
+
+        Args:
+            window: Tile on the planned output grid.
+        Returns:
+            A Float64 tile with NaN for missing or nonfinite samples.
+        Raises:
+            RasterioError: If the native or warped window cannot be read.
+            OSError: If a required virtual raster cannot be created.
+        """
+        nonlocal warped
+        if offset is not None:
+            col = offset[0] + window.col_off
+            row = offset[1] + window.row_off
+            if (
+                overlap_columns < col + 0.5
+                and col + window.width - 0.5 < source.width - overlap_columns
+                and 0 <= row <= source.height - window.height
+            ):
+                native_window = Window(col, row, window.width, window.height)
+                samples = source_contract.read_native_raster_window(
+                    native, native_window
+                )
+                values = samples.astype(np.float64, copy=False).filled(np.nan)
+                if native is not source:
+                    values[native.read(2, window=native_window) != 255] = np.nan
+                return values
+        if warped is None:
+            warped = readers.enter_context(
+                open_warped_view(masked_source(), resampling, grid)
+            )
+        return read_warped_tile(warped, window, None)
+
+    return read_tile
+
+
 def iter_calculator_tiles(
     destination: rasterio.io.DatasetWriter,
-    rasters: Mapping[str, rasterio.io.DatasetReader],
+    rasters: Mapping[str, TileReader],
     polygon_mask: rasterio.io.DatasetReader | None,
 ) -> Iterator[tuple[Window, dict[str, NDArray[np.float64]]]]:
     """Read the selected rasters on each output tile inside the analysis area.
@@ -408,15 +540,16 @@ def iter_calculator_tiles(
         )
         samples = {}
         if inside is None or inside.any():
-            samples = {
-                alias: read_warped_tile(raster, window, inside)
-                for alias, raster in rasters.items()
-            }
+            for alias, read_tile in rasters.items():
+                values = read_tile(window)
+                if inside is not None:
+                    values[~inside] = np.nan
+                samples[alias] = values
         yield window, samples
 
 
 def write_calculator_tiles(
-    rasters: Mapping[str, rasterio.io.DatasetReader],
+    rasters: Mapping[str, TileReader],
     polygon_mask: rasterio.io.DatasetReader | None,
     spec: RasterCalculatorSpec,
     directory: Path,
@@ -424,7 +557,7 @@ def write_calculator_tiles(
     """Write the formula on aligned blocks, sharing one scan for any area statistics.
 
     Args:
-        rasters: Open, lazy GDAL warps keyed by the referenced variables.
+        rasters: Tile readers on the output grid, keyed by formula variable.
         polygon_mask: Byte mask on the output grid, or None for the entire grid.
         spec: Prepared formula and grid.
         directory: Private attempt directory.
@@ -531,7 +664,7 @@ def calculate_raster(
     directory: Path,
     limits: RasterAggregateLimits,
 ) -> RasterCalculatorArtifact:
-    """Warp, mask and calculate one Cloud Optimized GeoTIFF in a worker attempt.
+    """Evaluate the masked raster formula and publish a verified Cloud Optimized GeoTIFF.
 
     Args:
         sources: Authorized original files and polygon selection.
@@ -569,15 +702,17 @@ def calculate_raster(
     }
     write_progress(directory, "preparing_rasters", 0, len(inputs), unit="rasters")
     encodings: dict[str, dict[str, str | None]] = {}
-    rasters: dict[str, rasterio.io.DatasetReader] = {}
+    rasters: dict[str, TileReader] = {}
     with (
         TemporaryDirectory(prefix="warp-", dir=directory) as temporary,
+        rasterio.Env(OSR_WKT_FORMAT="WKT2_2019"),
         ExitStack() as readers,
     ):
         scratch = Path(temporary)
         for index, (alias, (path, method)) in enumerate(inputs.items()):
-            source, rasters[alias] = readers.enter_context(
-                open_warped_raster(path, method, grid, scratch / f"input-{index}.vrt")
+            source = readers.enter_context(GeoTiffReader(path))
+            rasters[alias] = _calculator_tile_reader(
+                source, method, grid, scratch / f"input-{index}.vrt", readers
             )
             encodings[alias] = {
                 "scale": str(source.scales[0]),
@@ -586,7 +721,7 @@ def calculate_raster(
             }
         polygon_mask = readers.enter_context(
             temporary_polygon_mask(
-                next(iter(rasters.values())),
+                grid,
                 Window(0, 0, grid.width, grid.height),
                 polygons,
                 scratch,
