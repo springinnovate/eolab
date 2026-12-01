@@ -32,6 +32,7 @@ from eolab_app.vector.geometry_edit import (
     write_polygon_edit,
 )
 from eolab_app.vector_uploads import VectorUpload, VectorUploadError, VectorUploadStore
+from eolab_jobs.scheduling import RequestSlots
 
 OpenEditSource = Callable[
     [EditSource, str | VectorSourceOwners | None],
@@ -82,6 +83,8 @@ def create_vector_edit_router(
     open_selection: OpenEditSource,
     uploads: VectorUploadStore,
     read_artifact_owner: Callable[[Request, Response], str],
+    *,
+    upload_slots: RequestSlots,
 ) -> APIRouter:
     """Provide filtered geometry reads and saves of new private vector snapshots.
 
@@ -90,6 +93,7 @@ def create_vector_edit_router(
             and applied predicate, including references to other polygon layers.
         uploads: Existing private GeoPackage owner and admission.
         read_artifact_owner: Browser ownership used by run or drawing filter sources.
+        upload_slots: Shared capacity for inspecting the completed revision before publication.
 
     Returns:
         Same-origin vector editing router. It requires no rendering publication.
@@ -221,6 +225,7 @@ def create_vector_edit_router(
                         owner,
                         payload.name.strip() or "Edited polygons",
                         partial(write_polygon_edit, source, payload),
+                        slots=upload_slots,
                         identifier=identifier,
                     )
             except VectorUploadError:

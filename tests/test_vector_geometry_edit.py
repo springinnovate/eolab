@@ -25,6 +25,7 @@ from eolab_app.catalog_selection import UploadedSelection
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.sources import MountedVectorResolver
 from eolab_app.vector_uploads import VectorUploadStore
+from raster_source_support import LocalReadSlots
 
 _HEADERS = {"X-EOLab-Uploads": "1"}
 
@@ -124,9 +125,12 @@ def test_edit_reopens_a_private_snapshot_and_keeps_other_features(
         FixtureCatalog(), MountedVectorResolver(tmp_path), uploads=store
     )
     app = FastAPI()
-    app.include_router(create_vector_uploads_router(store))
+    upload_slots = LocalReadSlots(1)
+    app.include_router(create_vector_uploads_router(store, upload_slots))
     app.include_router(
-        create_vector_edit_router(service.open_selection, store, lambda *_: "unused")
+        create_vector_edit_router(
+            service.open_selection, store, lambda *_: "unused", upload_slots=upload_slots
+        )
     )
     with TestClient(app, base_url="https://eolab.test") as client:
         assert client.get("/api/vector-uploads").json() == []

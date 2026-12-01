@@ -82,7 +82,7 @@ def upload_client(
     application = FastAPI()
     application.include_router(
         create_vector_uploads_router(
-            VectorUploadStore(storage.root, None, storage=storage)
+            VectorUploadStore(storage.root, None, storage=storage), LocalReadSlots(1)
         )
     )
     application.include_router(create_uploads_router(storage))

@@ -7,7 +7,8 @@ retains hard links separately until its accepted calculations stop.
 """
 
 import asyncio
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
 import logging
@@ -40,6 +41,7 @@ from eolab_app.vector_field_values import (
     page_field_values,
     read_field_value_inventory,
 )
+from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 LOGGER = logging.getLogger(__name__)
 
@@ -238,10 +240,41 @@ class VectorUploadStore:
         Raises:
             OSError: If the upload volume cannot be created or cleaned.
         """
+
         try:
             self.storage.initialize()
         except UploadError as error:
             raise VectorUploadError(error.status, str(error)) from error
+
+    @asynccontextmanager
+    async def stage(
+        self, owner: str, chunks: AsyncIterable[bytes] | UploadWriter
+    ) -> AsyncIterator[PendingUpload]:
+        """Finish writing a private polygon file before scheduling native inspection.
+
+        Args:
+            owner: Browser identity established by the upload boundary.
+            chunks: Incoming bytes or the writer producing a geometry revision.
+
+        Yields:
+            Closed original under the upload storage quota, ready for inspection.
+            The staging directory is cleaned when the caller finishes or disconnects.
+
+        Raises:
+            VectorUploadError: If staging or publication exceeds a quota or storage fails.
+        """
+        try:
+            async with self.storage.stage(
+                owner, "vector", chunks, max_bytes=self.max_bytes
+            ) as pending:
+                yield pending
+        except UploadError as error:
+            raise VectorUploadError(error.status, str(error)) from error
+        except OSError as error:
+            LOGGER.exception("Could not store vector upload")
+            raise VectorUploadError(
+                503, "Upload storage is unavailable. Try again shortly."
+            ) from error
 
     async def create(
         self,
@@ -249,6 +282,7 @@ class VectorUploadStore:
         name: str,
         chunks: AsyncIterable[bytes] | UploadWriter,
         *,
+        slots: RequestSlots,
         identifier: UUID | None = None,
         source_format: Literal["geopackage", "geojson"] = "geopackage",
     ) -> VectorUpload:
@@ -259,6 +293,7 @@ class VectorUploadStore:
             name: Display name validated by the upload HTTP boundary.
             chunks: Incoming body chunks or a writer for a new file within the
                 upload budget. The complete file is never buffered.
+            slots: Shared worker capacity for the finished file's native inspection.
             identifier: Optional server-assigned ID for a retriable admission.
             source_format: Incoming format. GeoJSON is converted before the
                 existing GeoPackage inspection and publication steps.
@@ -270,10 +305,40 @@ class VectorUploadStore:
             VectorUploadError: For oversized or invalid files and unavailable storage.
             asyncio.CancelledError: After native inspection and staging cleanup stop.
         """
+        async with self.stage(owner, chunks) as pending:
+            return await self.inspect_and_publish(
+                pending, name, slots, identifier=identifier, source_format=source_format
+            )
+
+    async def inspect_and_publish(
+        self,
+        pending: PendingUpload,
+        name: str,
+        slots: RequestSlots,
+        *,
+        identifier: UUID | None = None,
+        source_format: Literal["geopackage", "geojson"] = "geopackage",
+    ) -> VectorUpload:
+        """Convert and inspect the staged polygons under one claim, then publish them.
+
+        Args:
+            pending: Closed original inside the caller's live stage() context.
+            name: Validated display name.
+            slots: Interactive worker capacity held until both native stages exit.
+            identifier: Optional upload ID used to retry a saved revision.
+            source_format: Original format. GeoJSON is converted to a GeoPackage.
+
+        Returns:
+            The private record for the published GeoPackage and its field inventory.
+
+        Raises:
+            VectorUploadError: If scheduling fails or native conversion or inspection
+                fails or exceeds its 60-second deadline.
+            UploadError: If publication exceeds a storage quota.
+            asyncio.CancelledError: After any active native child or publication stops.
+        """
         try:
-            async with self.storage.stage(
-                owner, "vector", chunks, max_bytes=self.max_bytes
-            ) as pending:
+            async with slots.acquire("vector.upload-inspection.v1", None):
                 if source_format == "geojson":
                     file_limit = self.storage.max_bytes
                     if self.max_bytes is not None:
@@ -289,31 +354,26 @@ class VectorUploadStore:
                 )
                 if isinstance(inspected, str):
                     raise VectorUploadError(422, inspected)
-                metadata, inventory = inspected
-                upload = VectorUpload(
-                    **metadata.model_dump(),
-                    id=identifier if identifier is not None else uuid4(),
-                    name=name,
-                    size_bytes=pending.size_bytes,
-                    created_at=datetime.now(timezone.utc),
-                )
-                await finish_upload_disk_operation(
-                    lambda: self.storage.publish(
-                        pending, upload, {"values.json": inventory}
-                    )
-                )
-                return upload
-        except UploadError as error:
-            raise VectorUploadError(error.status, str(error)) from error
+        except RequestSchedulerUnavailable as error:
+            raise VectorUploadError(
+                503, "The job scheduler is unavailable. Try again shortly."
+            ) from error
         except ProcessDeadlineError as error:
             raise VectorUploadError(
                 422, "The polygon file could not be prepared within 60 seconds."
             ) from error
-        except OSError as error:
-            LOGGER.exception("Could not store vector upload")
-            raise VectorUploadError(
-                503, "Upload storage is unavailable. Try again shortly."
-            ) from error
+        metadata, inventory = inspected
+        upload = VectorUpload(
+            **metadata.model_dump(),
+            id=identifier if identifier is not None else uuid4(),
+            name=name,
+            size_bytes=pending.size_bytes,
+            created_at=datetime.now(timezone.utc),
+        )
+        await finish_upload_disk_operation(
+            lambda: self.storage.publish(pending, upload, {"values.json": inventory})
+        )
+        return upload
 
     def list_uploads(self, owner: str) -> list[VectorUpload]:
         """List this browser's published records without reopening their datasets.

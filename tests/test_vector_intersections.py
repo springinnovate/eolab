@@ -354,6 +354,7 @@ def test_public_map_filter_requires_the_private_boundary(tmp_path: Path, monkeyp
     from eolab_app.vector.sampling import VectorSamplingService
     from eolab_app.vector.sources import MountedVectorResolver
     from eolab_app.vector_uploads import VectorUploadStore
+    from raster_source_support import LocalReadSlots
     from tests.test_vector_filters import context
     from tests.test_vector_publication import StaticCatalog
     from tests.test_vector_uploads import BASE, HEADERS, write_layer
@@ -388,7 +389,7 @@ def test_public_map_filter_requires_the_private_boundary(tmp_path: Path, monkeyp
 
     reader = VectorSamplingService(StaticCatalog(item), MountedVectorResolver(tmp_path), uploads=uploads, comparison_executor=run_job, read_drawing=read_drawing)
     app.include_router(create_vector_sampling_router(reader))
-    app.include_router(create_vector_uploads_router(uploads))
+    app.include_router(create_vector_uploads_router(uploads, LocalReadSlots(1)))
     app.include_router(create_spatial_filter_router(reader, registry, lambda request, response: "unused"))
     with TestClient(app, base_url="https://testserver") as owner, TestClient(app, base_url="https://testserver") as other:
         uploaded = owner.post(BASE, params={"name": "Private boundary"}, headers=HEADERS,

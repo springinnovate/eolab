@@ -69,6 +69,7 @@ def run_native_job(root: Path, payload: dict[str, Any]) -> dict[str, Any]:
 
 @pytest.fixture
 def uploaded_selection(
+    local_request_slots: None,
     configured_environment: None,
     version_file_path: Path,
     tmp_path: Path,
@@ -77,6 +78,7 @@ def uploaded_selection(
     """Admit polygons and connect the app to real Jobs operations and raster files.
 
     Args:
+        local_request_slots: Shared test capacity for upload and raster reads.
         configured_environment: Isolated application and upload settings.
         version_file_path: Baked application version fixture.
         tmp_path: Original vector, raster, and private upload directories.
@@ -283,7 +285,6 @@ def test_uploaded_selection_uses_original_polygons_and_owned_jobs(
 
 
 @pytest.mark.parametrize("kind", ["continuous", "categorical", "paired"])
-@pytest.mark.usefixtures("local_request_slots")
 def test_uploaded_area_statistics_authorize_before_warm_cache(
     uploaded_selection: SelectionFixture,
     kind: str,

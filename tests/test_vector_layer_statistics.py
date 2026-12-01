@@ -36,6 +36,7 @@ from eolab_app.vector.models import ResolvedVectorSource
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.selection_source import resolve_selection
 from eolab_app.vector_uploads import VectorUploadStore
+from raster_source_support import LocalReadSlots
 from eolab_jobs.client import JobsClient
 from test_outline_jobs import outline_case
 from tests.test_vector_uploads import HEADERS, write_layer
@@ -258,7 +259,7 @@ def test_layer_statistics_require_the_upload_owner(
     """
     uploads = VectorUploadStore(tmp_path / "uploads", max_bytes=None)
     app = FastAPI()
-    app.include_router(create_vector_uploads_router(uploads))
+    app.include_router(create_vector_uploads_router(uploads, LocalReadSlots(1)))
     app.include_router(
         create_vector_sampling_router(
             VectorSamplingService(

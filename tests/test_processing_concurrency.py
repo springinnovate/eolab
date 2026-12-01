@@ -660,9 +660,13 @@ while not resume.exists():
     async def exercise() -> None:
         """Verify the queued peer, both final results and the private Jobs boundary."""
         owner = "a" * 64
-        upload = await uploads.create(
-            owner, "Scores", polygons(), source_format="geojson"
-        )
+        slots = store.request_slots()
+        try:
+            upload = await uploads.create(
+                owner, "Scores", polygons(), slots=slots, source_format="geojson"
+            )
+        finally:
+            await slots.close()
         if operation == "vector.selection-extent.v1":
             inputs = {
                 "selection": {
