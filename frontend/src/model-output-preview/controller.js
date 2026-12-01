@@ -61,7 +61,7 @@ export class ModelOutputLayers {
         const key = artifactLayerKey(jobId, artifactId);
         return {canShow: MAP_OUTPUT_MEDIA_TYPES.has(file.mediaType) && file.role !== "provenance",
             onMap: [...this.layers.values()].some(state => state.jobId === jobId && state.file.artifactId === artifactId),
-            busy: [...this.pending.values()].some(state => state.jobId === jobId && state.artifactId === artifactId),
+            busy: [...this.pending.values()].some(state => state.jobId === jobId && state.file.artifactId === artifactId),
             error: this.messages.get(key) ?? ""};
     }
 
@@ -82,7 +82,9 @@ export class ModelOutputLayers {
         return {label, sourceName: label, group: {id: jobId, label: job.label, actionLabel: "Delete run and results"}};
     }
 
-    /** Explicitly load a file, then attach it only if its run is still available.
+    /** Add one selected file to the map while its run is available.
+     * Tiled raster outputs can be displayed together. Up to eight vector results
+     * may be on the map or in the process of being added.
      * Run-name changes during layer publication are applied through the map owner
      * after attachment completes.
      * @param {Object} job Validated owning run snapshot.
@@ -101,13 +103,17 @@ export class ModelOutputLayers {
         this.updateRun(job);
         job = this.runStates.get(job.jobId);
         const abort = new AbortController();
-        this.pending.set(key, {abort, jobId: job.jobId, artifactId: file.artifactId});
+        this.pending.set(key, {abort, jobId: job.jobId, file});
         this.messages.delete(sourceKey); this.onChange();
         let layer;
         try {
-            if (this.layers.size + this.pending.size > 8) throw new Error("Remove a result layer before adding another. Up to eight results can be on the map at once.");
             if (!MAP_OUTPUT_MEDIA_TYPES.has(file.mediaType) || job.status !== "ready" || Date.parse(job.expiresAt) <= Date.now()) {
                 throw new Error("This result is no longer available. Run the tool again.");
+            }
+            if (file.mediaType !== "image/tiff") {
+                const viewsByKey = new Map([...this.layers, ...this.pending]);
+                const vectors = [...viewsByKey.values()].filter(view => view.file.mediaType !== "image/tiff");
+                if (vectors.length > 8) throw new Error("Up to eight vector results can be on the map at once. Remove a vector result to add another.");
             }
             if (["image/tiff", "application/geopackage+sqlite3"].includes(file.mediaType)) {
                 const vector = file.mediaType === "application/geopackage+sqlite3";
@@ -269,7 +275,7 @@ export class ModelOutputLayers {
         let changed = false;
         const available = job.status === "ready" && Date.parse(job.expiresAt) > Date.now();
         for (const pending of this.pending.values()) {
-            if (pending.jobId === job.jobId && (!available || !job.artifacts.files.some(file => file.artifactId === pending.artifactId))) pending.abort.abort();
+            if (pending.jobId === job.jobId && (!available || !job.artifacts.files.some(file => file.artifactId === pending.file.artifactId))) pending.abort.abort();
         }
         for (const state of [...this.layers.values()]) {
             if (state.jobId !== job.jobId) continue;

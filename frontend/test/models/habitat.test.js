@@ -100,7 +100,7 @@ function setCheckbox(checkbox, checked) {
  */
 async function fixture(contextOverrides = {}, showAreaOutline = async () => true, catalogRasters) {
     const requests = [], filters = [], values = new Map();
-    const uploads = [], released = [];
+    const uploads = [], released = [], shownFiles = [];
     const context = {
         rasters: ["Environment", "Habitat class", "Productivity", "Reference mask", "Assessment mask"].map((label, index) =>
             ({collectionId: "eolab-mounted-geotiffs", itemId: `geotiff-${index.toString(16).padStart(24, "0")}`, label, visible: false})),
@@ -126,7 +126,7 @@ async function fixture(contextOverrides = {}, showAreaOutline = async () => true
     const doc = new SummaryControlDocument(), view = new ModelsView(doc);
     const jobs = {subscribe: () => () => {}, tracked: new Set(), schedule() {}, accept() {}};
     let id = 0;
-    const controller = new ModelsController({api, jobs, view, getContext: () => ({...context,
+    const controller = new ModelsController({api, jobs, view, showOutput: async (_job, file) => { shownFiles.push(file.artifactId); }, getContext: () => ({...context,
         vectors: [...context.vectors.map(value => ({geometryKind: "polygon", ...value})),
             ...modelVectorSources([], (context.drawings ?? []).map(target => describeDrawingVectorLayer(target)))]}), showAreaOutline, catalogRasters,
         bindVectorInputs: (inputs, acquired, isCurrent) => bindModelVectorInputs(inputs, {readLayer: key => {
@@ -148,7 +148,7 @@ async function fixture(contextOverrides = {}, showAreaOutline = async () => true
     assert.deepEqual(controller.state.library.map(recipe => recipe.id), [model.id, habitat.id]);
     controller.setActive(true); controller.chooseModel(habitat);
     await settle();
-    return {controller, view, doc, context, api, jobs, requests, filters, uploads, released};
+    return {controller, view, doc, context, api, jobs, requests, filters, uploads, released, shownFiles};
 }
 
 /** Select a vector and review the named input's filter using the composed editor.
@@ -632,24 +632,38 @@ test("Habitat keeps raster reference and assessment choices separate through dup
     h.controller.destroy();
 });
 
-test("Habitat shows Reference similarity first and diagnostics under Details with an omitted mask", async () => {
+test("Habitat lists the score first, lets users add each response, and keeps diagnostics under Details", async () => {
     const h = await fixture(); chooseStack(h);
     edit(h.view.setup.inputs.references.source, `raster:${modelSourceKey(h.context.rasters[3])}`);
     const artifacts = fileManifest(), [primary, diagnostics, provenance] = artifacts.files;
     Object.assign(primary, {name: "reference_similarity", label: "Reference similarity", displayName: "Reference similarity · Habitat condition"});
     Object.assign(diagnostics, {name: "diagnostics", label: "Response diagnostics", displayName: "Response diagnostics · Habitat condition",
         filename: "diagnostics.zip", mediaType: "application/zip"});
-    artifacts.files = [diagnostics, provenance, primary];
+    const differences = ["canopy", "productivity"].map((name, index) => {
+        const artifactId = (index + 1).toString().repeat(32);
+        return {...primary, artifactId, name: `response_${index + 1}_${name}_observed_minus_expected`,
+            label: `Observed minus expected · ${name}`, filename: `${name}_observed_minus_expected.tif`,
+            url: `/api/processing/jobs/${artifacts.jobId}/artifacts/${artifactId}`};
+    });
+    artifacts.files = [diagnostics, ...differences, provenance, primary];
     h.api.getJob = async () => job({model: habitat, status: "ready", expiresAt: artifacts.expiresAt, artifacts,
         result: {...clipResult, name: primary.name, label: primary.label}});
-    h.controller.outputState = (_jobId, _artifactId, file) => ({canShow: file.mediaType === "image/tiff"});
+    h.controller.outputState = (_jobId, artifactId, file) => ({canShow: file.mediaType === "image/tiff", onMap: h.shownFiles.includes(artifactId)});
     await settle();
     await h.controller.submit();
     assert.equal(h.controller.state.error, "");
-    const [result, details] = h.view.run.result.children;
+    const [result, canopy, productivity, details] = h.view.run.result.children;
     assert.equal(result.children[0].textContent, "Reference similarity");
     assert.equal(details.className, "models-details"); assert.equal(Boolean(details.open), false);
     assert.equal(result.children.at(-2).children[0].hidden, false);
+    assert.deepEqual([canopy, productivity].map(card => card.children[0].textContent), differences.map(file => file.label));
+    const buttons = [result, canopy, productivity].map(card => card.children.at(-2).children[0]);
+    assert.deepEqual(buttons.map(button => button.textContent), ["Add to map", "Add to map", "Add to map"]);
+    assert.deepEqual(h.shownFiles, []);
+    buttons[2].dispatchEvent(new Event("click")); h.controller.render();
+    assert.deepEqual(buttons.map(button => button.textContent), ["Add to map", "Add to map", "On map"]);
+    buttons[2].dispatchEvent(new Event("click")); buttons[1].dispatchEvent(new Event("click"));
+    assert.deepEqual(h.shownFiles, [differences[1].artifactId, differences[0].artifactId]);
     assert.equal(details.children[1].children[0].textContent, diagnostics.displayName);
     assert.equal(details.children[1].children.at(-2).children[0].hidden, true);
     assert.equal(details.children[1].children.at(-2).children[1].href, diagnostics.url);

@@ -119,16 +119,17 @@ const RESULT_VIEWS = new Map([
     ["vector", {cards: vectorCards}],
 ]);
 
-/** Show the primary output and its actions before a collapsed list of supporting files.
+/** Show the primary output first, with optional individual result maps and supporting downloads.
  * @param {HTMLElement} root Container owned by the model run view.
  * @param {Object} result Output validated at the Processing API boundary.
  * @param {Object|null} manifest Available file inventory, or null while files are unavailable.
  * @param {(tag:string,text?:string,className?:string)=>HTMLElement} element Owning view's DOM element factory.
  * @param {(artifactId:string)=>void} showOutput Request display of one file.
+ * @param {boolean} [listResultMaps=false] List each additional result GeoTIFF below the primary card.
  * @return {Array<{artifactId:string,label:string,button:HTMLButtonElement,error:HTMLElement}>} Stable file controls for map-state updates.
  * @throws {TypeError} If an internal caller bypasses output-type validation.
  */
-export function renderModelResult(root, result, manifest, element, showOutput) {
+export function renderModelResult(root, result, manifest, element, showOutput, listResultMaps = false) {
     const view = RESULT_VIEWS.get(result.kind);
     if (!view) throw new TypeError("Unsupported model output type.");
     const cards = view.cards(result, element);
@@ -136,21 +137,25 @@ export function renderModelResult(root, result, manifest, element, showOutput) {
     if (!manifest) return [];
     const primary = manifest.files.find(file => file.name === result.name);
     const controls = [appendFileActions(result.kind === "statistics" ? root : cards[0], primary, result.label, manifest.jobId, element, showOutput)];
-    const supporting = manifest.files.filter(file => file !== primary);
-    if (supporting.length) {
-        const details = element("details", "", "models-details");
-        details.append(element("summary", "Additional outputs"));
-        for (const file of supporting) {
-            const card = element("article", "", "models-result");
-            const label = file.displayName ?? (file.role === "provenance" ? "Calculation details" : file.label);
-            const role = {result: "Result", intermediate: "Intermediate result", provenance: "Inputs and calculation settings"}[file.role];
-            card.append(element("h5", label, "models-name"), element("span", `${role} · ${formatDownloadBytes(file.bytes)}`, "models-help"),
-                element("span", file.filename, "models-help models-name"));
-            controls.push(appendFileActions(card, file, label, manifest.jobId, element, showOutput));
-            details.append(card);
+    const details = element("details", "", "models-details");
+    details.append(element("summary", "Additional outputs"));
+    for (const file of manifest.files) {
+        if (file === primary) continue;
+        const card = element("article", "", "models-result");
+        if (listResultMaps && file.role === "result" && file.mediaType === "image/tiff") {
+            card.append(element("strong", file.label, "models-name"));
+            controls.push(appendFileActions(card, file, file.label, manifest.jobId, element, showOutput));
+            root.append(card);
+            continue;
         }
-        root.append(details);
+        const label = file.displayName ?? (file.role === "provenance" ? "Calculation details" : file.label);
+        const role = {result: "Result", intermediate: "Intermediate result", provenance: "Inputs and calculation settings"}[file.role];
+        card.append(element("h5", label, "models-name"), element("span", `${role} · ${formatDownloadBytes(file.bytes)}`, "models-help"),
+            element("span", file.filename, "models-help models-name"));
+        controls.push(appendFileActions(card, file, label, manifest.jobId, element, showOutput));
+        details.append(card);
     }
+    if (details.children.length > 1) root.append(details);
     return controls;
 }
 
@@ -169,7 +174,7 @@ function appendFileActions(root, file, label, jobId, element, showOutput) {
     link.download = ""; link.title = label;
     link.setAttribute("aria-label", `Download ${label}`);
     const actions = element("div", "", "models-actions");
-    const button = element("button", "Show on map", "models-action");
+    const button = element("button", "", "models-action");
     button.type = "button"; button.hidden = true;
     button.setAttribute("aria-live", "polite"); button.setAttribute("aria-atomic", "true");
     button.addEventListener("click", () => {
@@ -184,12 +189,13 @@ function appendFileActions(root, file, label, jobId, element, showOutput) {
 /** Update each file's map action while preserving its button and download link.
  * @param {Array<{artifactId:string,label:string,button:HTMLButtonElement,error:HTMLElement}>} controls File controls returned by renderModelResult.
  * @param {Object<string,{canShow?:boolean,onMap?:boolean,busy?:boolean,error?:string}>} [previews={}] Map availability, inclusion and loading states keyed by file ID.
+ * @param {string} [mapActionLabel="Show on map"] Action offered for a file the user can add.
  * @return {void}
  */
-export function updateModelFileActions(controls, previews = {}) {
+export function updateModelFileActions(controls, previews = {}, mapActionLabel = "Show on map") {
     for (const {artifactId, label, button, error} of controls) {
         const state = previews[artifactId] ?? {};
-        const caption = state.onMap ? "On map" : state.busy ? "Adding to map…" : "Show on map";
+        const caption = state.onMap ? "On map" : state.busy ? "Adding to map…" : mapActionLabel;
         button.hidden = !state.canShow;
         if (button.textContent !== caption) button.textContent = caption;
         button.setAttribute("aria-label", `${caption}: ${label}`);
