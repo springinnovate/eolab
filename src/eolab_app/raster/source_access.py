@@ -25,7 +25,7 @@ from eolab_app.raster.errors import (
     RasterUpstreamError,
 )
 from eolab_app.raster.models import CatalogRasterRequest
-from eolab_app.raster.ports import RasterReadSlots, RasterSourceAuthorizer
+from eolab_app.raster.ports import RasterSourceAuthorizer
 from eolab_app.raster.source_contract import (
     require_pixel_source_structure,
     require_bounded_source_structure,
@@ -43,7 +43,11 @@ from eolab_app.raster.temporal import TemporalObservation
 from eolab_app.raster.reader import RasterData, RasterDataset, open_raster_data
 from eolab_app.source_files import LeasedSourceFiles, SourceFileError
 from eolab_app.upload_storage import UploadStorage, UploadError
-from eolab_jobs.scheduling import RequestQueueTimeout, RequestSchedulerUnavailable
+from eolab_jobs.scheduling import (
+    RequestQueueTimeout,
+    RequestSchedulerUnavailable,
+    RequestSlots,
+)
 
 METADATA_QUEUE_CAPACITY = 32
 METADATA_QUEUE_WAIT_SECONDS = 30
@@ -433,7 +437,7 @@ class RasterSourceAccess:
         )
 
     @asynccontextmanager
-    async def _admit_metadata_read(self, slots: RasterReadSlots) -> AsyncIterator[None]:
+    async def _admit_metadata_read(self, slots: RequestSlots) -> AsyncIterator[None]:
         """Claim shared interactive capacity before acquiring the requested source.
 
         Up to 32 metadata requests may wait for at most 30 seconds. An active
@@ -477,7 +481,7 @@ class RasterSourceAccess:
 
     async def describe(
         self,
-        slots: RasterReadSlots,
+        slots: RequestSlots,
         reference: RasterAnalysisSourceReference,
         owner: str | None = None,
         upload_owner: str | None = None,

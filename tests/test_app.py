@@ -17,7 +17,7 @@ from rasterio.transform import from_origin
 from eolab_app.main import create_app
 import eolab_app.main as application_module
 from eolab_app.settings import load_settings
-from raster_source_support import local_raster_slots
+from raster_source_support import local_request_slots
 from tests.app_support import (
     GeoServerPublicationMock,
     TEST_GEOTIFF_ITEM_ID,
@@ -514,7 +514,7 @@ def test_raster_publication_rejects_a_mismatched_catalog_item(
     assert geoserver_requests == []
 
 
-@pytest.mark.usefixtures("local_raster_slots")
+@pytest.mark.usefixtures("local_request_slots")
 def test_pixel_probe_samples_catalog_raster_without_geoserver(
     configured_environment: None,
     monkeypatch: pytest.MonkeyPatch,
@@ -630,7 +630,7 @@ def test_pixel_probe_samples_catalog_raster_without_geoserver(
     }
 
 
-@pytest.mark.usefixtures("local_raster_slots")
+@pytest.mark.usefixtures("local_request_slots")
 def test_raster_statistics_sample_a_projected_catalog_raster(
     configured_environment: None,
     monkeypatch: pytest.MonkeyPatch,

@@ -33,7 +33,7 @@ class VectorConflictError(VectorFeatureError):
 
 
 class VectorUpstreamError(VectorFeatureError):
-    """Raised when a required catalog or rendering adapter fails."""
+    """Raised when a required catalog, rendering, or scheduling service fails."""
 
 
 class VectorFilterCountCapacityError(VectorFeatureError):

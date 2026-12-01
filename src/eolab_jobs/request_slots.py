@@ -15,6 +15,7 @@ from psycopg_pool import ConnectionPool
 from eolab_jobs.executor_tickets import ExecutorTickets
 from eolab_jobs.job_notifications import JOB_QUEUE_CHANNEL, PostgresJobWakeup
 from eolab_jobs.scheduling import (
+    RequestQueueFull,
     RequestQueueTimeout,
     RequestSchedulerUnavailable,
     Urgency,
@@ -35,6 +36,7 @@ class _RequestTicket:
         group: Trusted scheduling group credited at start.
         submitted_at: Original queue arrival.
         expires_at: Latest allowed start, or None when only cancellation ends the wait.
+        max_waiting: Optional bound on queued app tickets for this operation.
         job_id: Unique ticket owned by the request holding the source scopes.
         attempt_id: Separate token fencing its native start and confirmed exit.
     """
@@ -43,6 +45,7 @@ class _RequestTicket:
     group: str
     submitted_at: datetime
     expires_at: datetime | None
+    max_waiting: int | None
     job_id: UUID = field(default_factory=uuid4)
     attempt_id: UUID = field(default_factory=uuid4)
 
@@ -115,6 +118,7 @@ class PostgresRequestSlots:
             The committed result.
 
         Raises:
+            RequestQueueFull: If a requested admission exceeds its waiting limit.
             RequestSchedulerUnavailable: If storage cannot confirm the transition.
             asyncio.CancelledError: After the outstanding database transaction returns.
         """
@@ -123,7 +127,11 @@ class PostgresRequestSlots:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
             while not task.done():
-                with suppress(asyncio.CancelledError, RequestSchedulerUnavailable):
+                with suppress(
+                    asyncio.CancelledError,
+                    RequestQueueFull,
+                    RequestSchedulerUnavailable,
+                ):
                     await asyncio.shield(task)
             if not task.cancelled():
                 task.exception()
@@ -213,6 +221,10 @@ class PostgresRequestSlots:
 
         Returns:
             Whether this request owns a committed worker slot on return from the transaction.
+
+        Raises:
+            RequestQueueFull: If an immediate start failed and queueing would exceed the
+                operation's waiting limit. The admission transaction is rolled back.
         """
         if admit:
             ExecutorTickets(
@@ -229,32 +241,49 @@ class PostgresRequestSlots:
                 ticket.group,
                 Urgency.INTERACTIVE,
             )
-        return (
-            claim_next_job(
-                cursor,
-                worker_count=self.worker_count,
-                lease_seconds=self.lease_seconds,
-                supported_operations=[ticket.operation],
-                attempt_id=ticket.attempt_id.hex,
-                executor_scope=ticket.scope,
-            )
-            is not None
+        claimed = claim_next_job(
+            cursor,
+            worker_count=self.worker_count,
+            lease_seconds=self.lease_seconds,
+            supported_operations=[ticket.operation],
+            attempt_id=ticket.attempt_id.hex,
+            executor_scope=ticket.scope,
         )
+        if claimed is not None:
+            return True
+        if admit and ticket.max_waiting is not None:
+            # The new ticket is already visible inside this queue-locked transaction.
+            cursor.execute(
+                "SELECT 1 FROM processing.jobs WHERE operation=%s AND status='queued' "
+                "AND starts_with(executor_scope,%s) AND (expires_at IS NULL OR expires_at>clock_timestamp()) "
+                "LIMIT 1 OFFSET %s",
+                (ticket.operation, _APP_SCOPE, ticket.max_waiting),
+            )
+            if cursor.fetchone() is not None:
+                raise RequestQueueFull
+        return False
 
     @asynccontextmanager
     async def acquire(
-        self, operation: str, wait_seconds: float | None
+        self,
+        operation: str,
+        wait_seconds: float | None,
+        *,
+        max_waiting: int | None = None,
     ) -> AsyncIterator[None]:
         """Hold shared capacity from the committed start through the caller's native exit.
 
         Args:
             operation: Trusted installed request operation. Its inputs stay with the caller.
             wait_seconds: Maximum queue wait, or None for no deadline. Excludes native execution.
+            max_waiting: Maximum queued app tickets for this operation, or None for no
+                scheduler-enforced waiting limit. Zero admits an immediate start only.
 
         Yields:
             Permission to execute. The caller must stop or join native work before exiting.
 
         Raises:
+            RequestQueueFull: If this request would exceed the operation's waiting limit.
             RequestQueueTimeout: If capacity is unavailable within the queue deadline.
             RequestSchedulerUnavailable: If storage or the active attempt's lease is lost.
             asyncio.CancelledError: After withdrawing or acknowledging the attempt.
@@ -267,7 +296,7 @@ class PostgresRequestSlots:
             if wait_seconds is not None
             else None
         )
-        ticket = _RequestTicket(operation, group, submitted, deadline)
+        ticket = _RequestTicket(operation, group, submitted, deadline, max_waiting)
         offered = False
         lease_lost = False
         owner = asyncio.current_task()
@@ -309,6 +338,9 @@ class PostgresRequestSlots:
                             break
                         first = False
                         await self._wakeup.wait(1)
+            except RequestQueueFull:
+                offered = False  # The rejected admission was rolled back.
+                raise
             except TimeoutError as error:
                 raise RequestQueueTimeout from error
             heartbeat = asyncio.create_task(renew())

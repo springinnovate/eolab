@@ -19,6 +19,7 @@ from eolab_app.source_files import ResolvedSourceFile, SourceFileError
 from eolab_app.vector.geoserver import GeoServerVectorPublisher
 from eolab_app.vector.models import VectorFormat, VectorGeometryKind
 from eolab_app.vector.publication import VectorPublicationService
+from raster_source_support import LocalReadSlots, local_request_slots
 from tests.test_raster_source_access import FileAuthority, FileLease, PRIVATE
 from tests.test_drawings import collection
 from tests.test_uploaded_vector_rendering import RecordingRenderer, FILTER
@@ -339,6 +340,7 @@ def result_boundary(
     [("Polygon", "polygon"), ("Point", "point")],
     indirect=["result_boundary"],
 )
+@pytest.mark.usefixtures("local_request_slots")
 def test_result_uses_ordinary_vector_fields_filters_and_owned_original(
     result_boundary: tuple[Any, ...], geometry_kind: VectorGeometryKind
 ) -> None:
@@ -754,7 +756,6 @@ def test_result_wms_and_cached_composite_recheck_ownership_and_expiry(
         assert stale.status_code == 409
 
 
-
 def test_result_cleanup_waits_for_active_reads_and_removes_restart_publications(
     result_boundary: tuple[Any, ...],
 ) -> None:
@@ -864,7 +865,12 @@ def test_cancelled_native_field_reads_keep_result_lease_until_exit(
     registry = PublishedVectorRegistry()
     renderer = ResultRenderer()
     publication = VectorPublicationService(
-        None, None, renderer, registry, field_reader=reader
+        None,
+        None,
+        renderer,
+        registry,
+        field_reader=reader,
+        count_slots=LocalReadSlots(2),
     )
     styles = VectorStyleService(None, None, renderer, registry, reader)
 

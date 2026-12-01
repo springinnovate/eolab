@@ -1,6 +1,5 @@
 """Focused collaborator contracts used by raster application services."""
 
-from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -19,34 +18,6 @@ from eolab_app.raster.models import (
     AuthorizedRaster,
     CatalogRasterRequest,
 )
-
-
-class RasterReadSlots(Protocol):
-    """Shared worker capacity for request-scoped native raster reads.
-
-    Attributes:
-        worker_count: Number of execution slots available across all executors.
-    """
-
-    worker_count: int
-
-    def acquire(
-        self, operation: str, wait_seconds: float | None
-    ) -> AbstractAsyncContextManager[None]:
-        """Claim an interactive slot for the duration of a native operation.
-
-        Args:
-            operation: Trusted installed operation requesting a start.
-            wait_seconds: Maximum time to wait for a committed start, or None to wait until cancelled.
-
-        Returns:
-            A context that the caller holds through native exit and cleanup.
-
-        Raises:
-            RequestQueueTimeout: On entry if the queue deadline expires.
-            RequestSchedulerUnavailable: If capacity or completion cannot be confirmed.
-        """
-        ...
 
 
 class RasterSourceDescriber(Protocol):

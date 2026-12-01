@@ -656,6 +656,7 @@ def create_app(
         vector_publisher,
         published_vectors,
         field_reader=vector_field_reader,
+        count_slots=request_slots,
         artifact_sources=artifact_vectors,
         source_available=processing_service.model_artifact_is_available,
     )

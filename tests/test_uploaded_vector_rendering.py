@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, urlencode
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from raster_source_support import local_request_slots
 
 import eolab_app.main as application_module
 from eolab_app.vector.filters import VectorFilter, VectorFilterCount
@@ -221,6 +222,7 @@ def rendered_upload(
     return owner, other, response.json(), publisher, reader, forwarded
 
 
+@pytest.mark.usefixtures("local_request_slots")
 def test_each_private_rendering_action_uses_the_owned_original_source(
     rendered_upload: RenderingFixture,
     tmp_path: Path,

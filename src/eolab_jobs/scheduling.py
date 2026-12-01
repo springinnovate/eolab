@@ -1,9 +1,11 @@
-"""Scheduling classes, trusted browser context and request admission errors."""
+"""Define interactive request slots, scheduling classes and trusted browser scheduling groups."""
 
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from enum import IntEnum
 import hmac
+from typing import Protocol
 
 
 class Urgency(IntEnum):
@@ -20,6 +22,45 @@ class RequestSchedulerUnavailable(Exception):
 
 class RequestQueueTimeout(Exception):
     """A request's queue deadline elapsed before native execution could begin."""
+
+
+class RequestQueueFull(Exception):
+    """The request could not start immediately and its operation's waiting queue is full."""
+
+
+class RequestSlots(Protocol):
+    """Shared worker capacity for interactive native work owned by an application request.
+
+    Attributes:
+        worker_count: Total execution slots shared across executors.
+    """
+
+    worker_count: int
+
+    def acquire(
+        self,
+        operation: str,
+        wait_seconds: float | None,
+        *,
+        max_waiting: int | None = None,
+    ) -> AbstractAsyncContextManager[None]:
+        """Claim one interactive slot and hold it through native exit and cleanup.
+
+        Args:
+            operation: Trusted installed operation requesting a start.
+            wait_seconds: Maximum queue wait, or None to wait until cancelled.
+            max_waiting: Maximum queued app requests for this operation. Zero permits
+                immediate starts only. None leaves the waiting limit to the caller.
+
+        Returns:
+            A context permitting one native operation while its claim is held.
+
+        Raises:
+            RequestQueueFull: If this request would exceed the waiting limit.
+            RequestQueueTimeout: If the deadline expires before a start.
+            RequestSchedulerUnavailable: If capacity or completion cannot be confirmed.
+        """
+        ...
 
 
 # The HTTP composition root supplies this identity only during a browser request.

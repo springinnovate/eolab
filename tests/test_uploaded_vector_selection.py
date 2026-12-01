@@ -20,7 +20,7 @@ from rasterio.transform import from_origin
 from eolab_app.catalog.geotiff import build_stac_item
 from eolab_app.main import create_app
 from eolab_app.routes.browser_identity import COOKIE
-from raster_source_support import local_raster_slots
+from raster_source_support import local_request_slots
 from tests.test_raster_categorical_statistics import write_categories
 from tests.test_vector_uploads import HEADERS, write_layer
 
@@ -283,7 +283,7 @@ def test_uploaded_selection_uses_original_polygons_and_owned_jobs(
 
 
 @pytest.mark.parametrize("kind", ["continuous", "categorical", "paired"])
-@pytest.mark.usefixtures("local_raster_slots")
+@pytest.mark.usefixtures("local_request_slots")
 def test_uploaded_area_statistics_authorize_before_warm_cache(
     uploaded_selection: SelectionFixture,
     kind: str,

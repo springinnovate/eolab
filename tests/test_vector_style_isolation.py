@@ -18,6 +18,7 @@ from eolab_app.routes.wms_proxy import create_wms_proxy_router
 from eolab_app.vector.filters import CatalogVectorFilterRequest, VectorFilter
 from eolab_app.vector.models import CatalogVectorRequest, VectorStyle
 from eolab_app.vector.publication import VectorPublicationService
+from raster_source_support import LocalReadSlots
 from eolab_app.vector.sources import MountedVectorResolver, PublishedVectorRegistry
 from eolab_app.vector.styles import (
     OGC_NAMESPACE,
@@ -51,7 +52,13 @@ def _vector_services(
     """
     catalog, resolver = StaticCatalog(item), MountedVectorResolver(mount)
     return (
-        VectorPublicationService(catalog, resolver, RecordingPublisher(), registry),
+        VectorPublicationService(
+            catalog,
+            resolver,
+            RecordingPublisher(),
+            registry,
+            count_slots=LocalReadSlots(1),
+        ),
         VectorStyleService(
             catalog, resolver, RecordingStyler(), registry, UnusedFieldReader()
         ),
