@@ -1,11 +1,15 @@
 """Submit opaque job tickets to EOLab's shared worker scheduler."""
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import httpx2
 from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    from eolab_jobs.executor_protocol import UnconfirmedAdmission
 
 
 class WorkerGrant(BaseModel):
@@ -61,7 +65,7 @@ class SchedulerClient:
         job_id: UUID,
         operation: str,
         submitted: datetime,
-        queue_seconds: float,
+        expires_at: datetime,
         *,
         scheduling_group: str,
         urgency: int,
@@ -72,7 +76,7 @@ class SchedulerClient:
             job_id: Opaque ticket supplied by this supervisor.
             operation: Installed operation requested for this ticket.
             submitted: Time the Jobs API admitted the request.
-            queue_seconds: Maximum time between submission and native start.
+            expires_at: Original queue deadline, also used to withdraw an unconfirmed admission.
             scheduling_group: Browser or service group receiving the shared turn.
             urgency: Trusted class used to select a start opportunity.
 
@@ -87,9 +91,7 @@ class SchedulerClient:
                 "scheduling_group": scheduling_group,
                 "urgency": urgency,
                 "submitted_at": submitted.isoformat(),
-                "expires_at": (
-                    submitted + timedelta(seconds=queue_seconds)
-                ).isoformat(),
+                "expires_at": expires_at.isoformat(),
             },
         )
         response.raise_for_status()
@@ -143,17 +145,26 @@ class SchedulerClient:
         response.raise_for_status()
         return response.json() is True
 
-    async def withdraw(self, identifiers: set[UUID]) -> None:
-        """Remove cancelled or expired waiting tickets without affecting active claims.
+    async def withdraw(self, tickets: "set[UUID | UnconfirmedAdmission]") -> None:
+        """Remove waiting tickets and prevent unconfirmed submissions from arriving late.
 
         Args:
-            identifiers: IDs that the local API will no longer offer for execution.
+            tickets: Known queued IDs, or original admission details when the
+                scheduler may still receive a delayed admission request.
 
         Raises:
             httpx2.HTTPError: If withdrawal has not been confirmed.
         """
         response = await self.http.post(
-            f"{self.instance}/withdraw", json=[str(value) for value in identifiers]
+            f"{self.instance}/withdraw",
+            json=[
+                (
+                    str(ticket)
+                    if isinstance(ticket, UUID)
+                    else ticket.model_dump(mode="json")
+                )
+                for ticket in tickets
+            ],
         )
         response.raise_for_status()
 

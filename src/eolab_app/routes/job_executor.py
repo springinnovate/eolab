@@ -12,6 +12,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from eolab_jobs.executor_protocol import UnconfirmedAdmission
 from eolab_jobs.executor_tickets import ExecutorReplaced, ExecutorTickets
 from eolab_jobs.scheduling import Urgency
 from eolab_jobs.worker_claim import lock_job_queue
@@ -231,16 +232,24 @@ def create_executor_router(
 
     @router.post("/{instance}/withdraw", status_code=204)
     def withdraw(
-        instance: UUID, identifiers: Annotated[list[UUID], Body(max_length=10_000)]
+        instance: UUID,
+        tickets: Annotated[list[UUID | UnconfirmedAdmission], Body(max_length=10_000)],
     ) -> None:
-        """Discard cancelled or expired waiting tickets without releasing a claimed child.
+        """Withdraw waiting work, including admissions whose original reply was lost.
 
         Args:
             instance: Active executor generation.
-            identifiers: Tickets whose local Jobs requests stopped waiting.
+            tickets: Confirmed IDs or unconfirmed admissions with their original deadlines.
         """
-        with transaction(instance) as tickets:
-            tickets.withdraw(identifiers)
+        with transaction(instance) as queue:
+            queue.withdraw(
+                [ticket for ticket in tickets if isinstance(ticket, UUID)],
+                [
+                    (ticket.job_id, ticket.operation, ticket.expires_at)
+                    for ticket in tickets
+                    if isinstance(ticket, UnconfirmedAdmission)
+                ],
+            )
 
     @router.put("/{instance}/tickets/{job_id}/attempts/{attempt}")
     def heartbeat(instance: UUID, job_id: UUID, attempt: UUID) -> bool:

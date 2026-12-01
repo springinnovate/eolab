@@ -6,8 +6,9 @@ import json
 import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import httpx2
@@ -17,6 +18,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from eolab_app.processing.job_store import PostgresJobStore
+from eolab_app.rendering.artifact_preview import (
+    ArtifactPreviewError,
+    ArtifactPreviewService,
+)
 from eolab_jobs.client import JobsClient, JobSnapshot
 from job_service.app import create_app
 from job_service.configuration import Settings, load_settings
@@ -27,6 +32,7 @@ from scheduled_jobs_support import (
     scheduled_jobs_app,
     scheduler_api,
 )
+from test_artifact_previews import LeasedFile, preview_sources, write_preview_vector
 from test_processing_jobs import boundary, clip_inputs, store, submitted
 
 BASE = "/api/jobs"
@@ -910,5 +916,154 @@ def test_vector_runs_during_diagnostic_admission(
             ).status_code == 503
             recovered = await jobs.submit(payload, idempotency_key="retry-after-error")
             await wait_for_status(jobs, recovered.jobId, "succeeded")
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    "delivery", ["committed", "never-delivered", "late", "cancelled"]
+)
+def test_unconfirmed_admission_releases_the_next_preview(
+    scheduled_jobs_app: ScheduledJobsApp,
+    scheduler_api: FastAPI,
+    store: PostgresJobStore,
+    tmp_path: Path,
+    delivery: str,
+) -> None:
+    """Recover a failed Jobs submission while a private GeoJSON preview needs the slot.
+
+    Args:
+        scheduled_jobs_app: Factory for Jobs over the real shared scheduler.
+        scheduler_api: Private HTTP service used to control request and reply delivery.
+        store: The one-worker PostgreSQL queue used by both consumers.
+        tmp_path: Directory for the authorized GeoJSON file.
+        delivery: Whether the admission arrives before recovery, after it, never,
+            or immediately before the caller cancels the submission.
+    """
+    private = httpx2.ASGITransport(app=scheduler_api)
+    original: httpx2.Request | None = None
+    connection_restored, withdrawn = asyncio.Event(), asyncio.Event()
+    committed = asyncio.Event()
+    failed_withdrawal = False
+
+    async def interrupt_admission(request: httpx2.Request) -> httpx2.Response:
+        """Lose one admission outcome and interrupt its first withdrawal.
+
+        Args:
+            request: Authenticated private control-plane request.
+
+        Returns:
+            The actual scheduler reply when the connection is available.
+
+        Raises:
+            httpx2.ReadError: When the simulated connection drops.
+        """
+        nonlocal original, failed_withdrawal
+        if (
+            original is None
+            and request.method == "PUT"
+            and "/tickets/" in request.url.path
+        ):
+            original = request
+            if delivery in {"committed", "cancelled"}:
+                assert (await private.handle_async_request(request)).status_code == 204
+                committed.set()
+                if delivery == "cancelled":
+                    await connection_restored.wait()
+            raise httpx2.ReadError("Lost admission", request=request)
+        if request.url.path.endswith("/withdraw"):
+            if not failed_withdrawal or not connection_restored.is_set():
+                failed_withdrawal = True
+                raise httpx2.ReadError("Connection unavailable", request=request)
+            response = await private.handle_async_request(request)
+            assert response.status_code == 204
+            withdrawn.set()
+            return response
+        return await private.handle_async_request(request)
+
+    async def exercise() -> None:
+        """Check the public error, first available preview, and same-key resubmission."""
+        service = scheduled_jobs_app(
+            Settings(callers=CALLERS),
+            transport=httpx2.MockTransport(interrupt_admission),
+        )
+        slots = store.request_slots()
+        path = write_preview_vector(tmp_path / "point.geojson")
+        source = LeasedFile(
+            path, path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest()
+        )
+        preview = ArtifactPreviewService(
+            preview_sources(
+                AsyncMock(return_value=source), AsyncMock(return_value=True)
+            ),
+            slots,
+        )
+        payload = {"operation": "diagnostic.v1", "inputs": {"value": "retry"}}
+        headers = {**ALICE, "Idempotency-Key": "unconfirmed"}
+        try:
+            async with (
+                service.router.lifespan_context(service),
+                httpx2.AsyncClient(
+                    transport=httpx2.ASGITransport(app=service),
+                    base_url="http://jobs:8080",
+                ) as http,
+                asyncio.timeout(20),
+            ):
+                async with slots.acquire("artifact.geojson-preview.v1", None):
+                    pass  # The next opportunity belongs to a normal Jobs request.
+                submission = asyncio.create_task(
+                    http.post(BASE, headers=headers, json=payload)
+                )
+                if delivery == "cancelled":
+                    await committed.wait()
+                    submission.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await submission
+                else:
+                    assert (await submission).status_code == 503
+                assert (await http.get(BASE, headers=ALICE)).json()["jobs"] == []
+                if delivery in {"committed", "cancelled"}:
+                    with pytest.raises(ArtifactPreviewError, match="busy"):
+                        await preview.read("owner", "run", "point")
+                connection_restored.set()
+                if delivery == "late":
+                    await asyncio.wait_for(withdrawn.wait(), 3)
+                    assert original is not None
+                    assert (
+                        await private.handle_async_request(original)
+                    ).status_code == 204
+
+                deadline = time.monotonic() + 3
+                while True:
+                    try:
+                        result = await preview.read("owner", "run", "point")
+                        break
+                    except ArtifactPreviewError as error:
+                        if error.status != 429 or time.monotonic() >= deadline:
+                            raise
+                        await asyncio.sleep(0.02)
+                assert result["bounds"] == [0, 2, 0, 2]
+                await asyncio.wait_for(withdrawn.wait(), 3)
+                jobs = JobsClient(http, "a" * 48)
+                retry = await jobs.submit(payload, idempotency_key="unconfirmed")
+                await wait_for_status(jobs, retry.jobId, "succeeded")
+                assert (await jobs.result(retry.jobId)).value == {"value": "retry"}
+                assert original is not None
+                ticket_id = original.url.path.rsplit("/", 1)[1]
+                assert ticket_id != str(retry.jobId)
+                with psycopg.connect(store.conninfo, autocommit=True) as db:
+                    db.execute(
+                        "UPDATE processing.jobs SET expires_at=now() WHERE id=%s",
+                        (ticket_id,),
+                    )
+                    await asyncio.to_thread(store.cleanup_candidates)
+                    assert (
+                        db.execute(
+                            "SELECT id FROM processing.jobs WHERE id=%s", (ticket_id,)
+                        ).fetchone()
+                        is None
+                    )
+        finally:
+            await slots.close()
 
     asyncio.run(exercise())
