@@ -19,7 +19,6 @@ from eolab_app.routes.uploads import create_uploads_router
 from eolab_app.routes.vector_uploads import create_vector_uploads_router
 from eolab_app.upload_storage import UploadStorage
 from eolab_app.vector_uploads import VectorUploadStore
-from eolab_jobs.scheduling import RequestSchedulerUnavailable
 from raster_source_support import LocalReadSlots
 from test_vector_uploads import HEADERS, write_layer
 
@@ -188,6 +187,8 @@ def test_unavailable_inspection_releases_staging_for_retry(
         tmp_path: Isolated upload volume and real binary mask fixture.
         monkeypatch: Fail only the first request's scheduling boundary.
     """
+    from eolab_jobs.scheduling import RequestSchedulerUnavailable
+
     storage = UploadStorage(tmp_path / "uploads")
     body = mask_bytes(tmp_path / "mask.tif")
     with upload_client(storage) as client:
