@@ -473,6 +473,15 @@ def test_download_preserves_pixels_and_reuses_completed_tiles(
     settings = HabitatEarthEngineSettings("habitat-test", tmp_path / "key.json")
     area = MultiPolygon([box(7, 31, 27, 51), box(27, 11, 47, 31)])
     cache = tmp_path / "cache"
+    # Published 2019 stack v3 namespace, before coarse predictors were interpolated.
+    previous = (
+        cache / "a16a2a542da559d54f41f0e4acf994dcaa02ffaf27d307ee125a1d3b32753998"
+    )
+    old_tile = previous / "0_-2" / "tile.tif"
+    old_tile.parent.mkdir(parents=True)
+    old_tile.write_bytes(_tile_bytes(7, 51))
+    assert inspect_habitat_cache(area, stack, cache).cached_tiles == 0
+    assert not get_cached_habitat_tiles(area, stack, cache).tiles
     result = get_habitat_tiles(
         area,
         stack,
