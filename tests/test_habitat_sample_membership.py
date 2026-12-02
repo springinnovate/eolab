@@ -209,6 +209,10 @@ def test_rotated_whole_raster_matches_full_grid_training_and_outputs(
                     wraps=prepared_runner.fit_habitat_condition,
                 ) as fit,
                 patch.object(
+                    prepared_runner, "geometry_mask",
+                    side_effect=AssertionError("Prediction should reuse the full-grid area mask"),
+                ),
+                patch.object(
                     habitat_raster_cache,
                     "_write_aligned_band",
                     wraps=habitat_raster_cache._write_aligned_band,
