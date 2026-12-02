@@ -563,7 +563,7 @@ def write_calculator_tiles(
         spec: Prepared formula and grid.
         directory: Private attempt directory.
     Returns:
-        Staging file and valid-cell count.
+        Private Float64 staging TIFF and the number of valid output cells.
     Raises:
         ProcessingError: If no cell has all inputs or valid arithmetic.
         RasterioError: If the input tiles or output raster cannot be read or written.
@@ -605,8 +605,9 @@ def write_calculator_tiles(
         tiled=True,
         blockxsize=tile_side,
         blockysize=tile_side,
-        compress="DEFLATE",
-        zlevel=1,  # The COG writer recompresses this temporary TIFF.
+        compress="ZSTD",
+        zstd_level=1,  # The COG writer recompresses this temporary TIFF.
+        num_threads=2,
         BIGTIFF="IF_SAFER",
     ) as destination:
         if statistics:
@@ -749,6 +750,7 @@ def calculate_raster(
             else None
         ),
         use_floating_point_predictor=not is_known_mask_formula(calculation.formula),
+        encoder_threads=4,
         output_name="raster",
         description="The raster calculator result",
     )

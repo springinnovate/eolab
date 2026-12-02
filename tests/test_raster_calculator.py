@@ -24,6 +24,7 @@ from shapely import contains_xy
 from shapely.geometry import MultiPolygon, Point, Polygon, box, mapping
 
 from eolab_app.catalog.geotiff import build_stac_item
+from eolab_app.processing import raster_output
 from eolab_app.processing.aggregate_models import RasterAggregateLimits
 from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.raster_calculator import (
@@ -148,7 +149,7 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
 
     Args:
         tmp_path: Directory for the source rasters, polygon and finished GeoTIFF.
-        monkeypatch: Records which TIFFs the calculation materializes.
+        monkeypatch: Records the TIFFs created by the calculator and their write options.
         reference_method: Sampling requested for the already aligned input.
     """
     extent = (0.0025, 0.0025, 0.0425, 0.0425)
@@ -220,9 +221,15 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
         return open_raster(path, mode, **kwargs)
 
     monkeypatch.setattr(rasterio, "open", record_raster_writes)
-    with patch.object(gdal, "Warp", wraps=gdal.Warp) as warp:
+    with (
+        patch.object(gdal, "Warp", wraps=gdal.Warp) as warp,
+        patch.object(
+            raster_output, "copy_raster", wraps=raster_output.copy_raster
+        ) as encode,
+    ):
         result = calculate_raster(sources, plan, tmp_path, RasterAggregateLimits())
     assert warp.call_count == (1 if reference_method == "nearest" else 2)
+    assert encode.call_args.kwargs["NUM_THREADS"] == "4"
     assert result.valid_pixels == 11
     with rasterio.open(tmp_path / "result.tif") as output:
         assert output.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
@@ -255,8 +262,9 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
         "polygon-mask.tif",
     ]
     stage_options = dict(raster_writes)["calculated.tif"]
-    assert stage_options["compress"] == "DEFLATE"
-    assert stage_options.get("zlevel") == 1
+    assert stage_options["compress"] == "ZSTD"
+    assert stage_options["zstd_level"] == 1
+    assert stage_options["num_threads"] == 2
     assert not list(tmp_path.rglob("*.vrt"))
     assert not list(tmp_path.rglob("polygon-mask.tif"))
 
