@@ -473,6 +473,15 @@ def test_download_preserves_pixels_and_reuses_completed_tiles(
     settings = HabitatEarthEngineSettings("habitat-test", tmp_path / "key.json")
     area = MultiPolygon([box(7, 31, 27, 51), box(27, 11, 47, 31)])
     cache = tmp_path / "cache"
+    # Both omitted and explicitly selected defaults reuse the published 2019 v4 namespace.
+    assert (
+        stack.raster_configuration_sha256
+        == "d43b5358d5d27564d6ccb5c60329e556c5239768f06ec10e33beff123d0f2e6b"
+    )
+    assert (
+        load_habitat_stack(2019, dict(stack.interpolation)).raster_configuration_sha256
+        == stack.raster_configuration_sha256
+    )
     # Published 2019 stack v3 namespace, before coarse predictors were interpolated.
     previous = (
         cache / "a16a2a542da559d54f41f0e4acf994dcaa02ffaf27d307ee125a1d3b32753998"

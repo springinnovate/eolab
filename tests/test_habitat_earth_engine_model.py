@@ -34,6 +34,7 @@ from eolab_app.processing.artifacts import LocalJobArtifacts
 from eolab_app.processing.clip_models import RasterClipLimits
 from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineSettings,
+    HabitatInterpolation,
     HabitatTiles,
     get_habitat_tiles,
     get_cached_habitat_tiles,
@@ -58,16 +59,19 @@ from test_habitat_model import habitat_definition
 from test_processing_worker_results import configure_prepared_job_store
 
 
-def _fixture_configuration(year: int) -> RasterStackConfiguration:
+def _fixture_configuration(
+    year: int, interpolation: HabitatInterpolation | None = None
+) -> RasterStackConfiguration:
     """Use nine original variables, including shared sources, on six cache tiles.
 
     Args:
         year: Supported source year passed by the production operation.
+        interpolation: Source methods captured by the preparation or model run.
 
     Returns:
         Scientific definitions with a tiny grid, six predictors and three responses.
     """
-    original = load_habitat_stack(year)
+    original = load_habitat_stack(year, interpolation)
     return replace(
         original,
         bands=tuple(

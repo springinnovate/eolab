@@ -158,14 +158,15 @@ def build_habitat_input_preparation_submission(
         Summary and retained metadata contain descriptors, never AOI geometry.
 
     Raises:
-        ValueError: If the packaged scientific configuration rejects the year.
+        ValueError: If the packaged scientific configuration rejects the year or source methods.
         OSError: If the packaged scientific configuration cannot be read.
     """
-    configuration = load_habitat_stack(request.year)
+    configuration = load_habitat_stack(request.year, request.interpolation)
     inputs = HabitatInputPreparationInputs(
         name=request.name,
         selection=request.selection,
         year=request.year,
+        interpolation=request.interpolation,
         configurationSha256=configuration.raster_configuration_sha256,
     )
     captured = inputs.model_dump(mode="json", by_alias=True)
@@ -260,7 +261,7 @@ def prepare_habitat_input_cache(
         OSError: If cache, staging or report files cannot be written.
     """
     inputs = spec.inputs
-    configuration = load_habitat_stack(inputs.year)
+    configuration = load_habitat_stack(inputs.year, inputs.interpolation)
     if configuration.raster_configuration_sha256 != inputs.configurationSha256:
         raise ProcessingError(
             "habitat_configuration_changed",

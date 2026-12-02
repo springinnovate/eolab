@@ -44,7 +44,7 @@ const annual = Object.fromEntries(years.map(year => [year, String(year)]));
 const growingSeason = Object.fromEntries(years.map(year => [year, `${year} growing season`]));
 const rainfallWindow = Object.fromEntries(years.map(year => [year, `${year - 9}–${year} rainfall variability`]));
 
-const earthEngineOptions = {defaultYear: 2018, minimumYear: 2015, maximumYear: 2019,
+const earthEngineOptions = {interpolation: {era5_daily: "bilinear", modis_phenology: "nearest", landsat_ndvi: "nearest"}, defaultYear: 2018, minimumYear: 2015, maximumYear: 2019,
     grid: {crs: "EPSG:6933", pixelSize: [500, 500], origin: [0, 0], unit: "metre", approximate: false}, datasets: [
         {id: "era5_daily", label: "ERA5 daily aggregates", url: "https://developers.google.com/earth-engine/datasets/catalog/ECMWF_ERA5_DAILY", roles: ["predictor"],
             inputsByRole: {predictor: [
@@ -202,7 +202,8 @@ test("Map choices use the published variable and year independently of the analy
     assert.equal(searches.length, 1);
     assert.deepEqual(landsat.variable.children.map(option => option.textContent), ["NDVI 95th percentile", "NDVI median"]);
     assert.equal(cycles.variable.hidden, true);
-    assert.equal(cycles.mapLabel.textContent, "Growing cycles");
+    assert.equal(cycles.mapLabel.textContent, "Published map · Growing cycles");
+    edit(landsat.interpolation, "bicubic");
     assert.equal(landsat.add.disabled, true);
     setCheckbox(landsat.checkbox, false);
     edit(landsat.variable, "NDVI median");
@@ -223,6 +224,7 @@ test("Map choices use the published variable and year independently of the analy
     assert.equal(landsat.add.textContent, "On map", "Recognizes a layer already added through the Catalog");
     assert.equal(landsat.add.disabled, true);
     assert.deepEqual(additions, []);
+    assert.match(landsat.message.textContent, /interpolation from its published tiles/);
     retained.delete(median.id); h.controller.refreshMapLayers();
     assert.equal(landsat.add.disabled, false);
     landsat.add.dispatchEvent(new Event("click")); h.controller.render();
@@ -780,6 +782,37 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     await choosePreparationSelection(h, null);
     assert.throws(() => captureModelSubmission(h.controller.state.draft, "missing-area"), /Choose a Catalog selection/);
     h.controller.destroy();
+});
+
+test("prepared interpolation is shared across roles, checks the matching cache and survives duplication", async t => {
+    const h = await fixture(); t.after(() => h.controller.destroy());
+    const checks = [];
+    h.api.getHabitatPreparationCoverage = async (_area, year, signal, interpolation) => {
+        checks.push({signal, interpolation}); return {year, requiredTiles: 1, cachedTiles: 1, missingTiles: 0};
+    };
+    await choosePreparationSelection(h);
+    await chooseVector(h, "references", h.context.vectors[0], "North");
+    const groups = h.view.setup.inputs.stack.datasetGroups;
+    const predictor = groups.predictor.controls.get("modis_phenology").interpolation;
+    const response = groups.response.controls.get("modis_phenology").interpolation;
+    assert.equal(groups.predictor.controls.get("era5_daily").interpolation.value, "bilinear");
+    assert.equal(groups.predictor.controls.get("srtm_landforms").interpolation, null);
+    assert.equal(response.value, "nearest");
+    assert.deepEqual(response.children.map(option => option.value), ["nearest", "bilinear", "bicubic"]);
+    edit(response, "bicubic"); await settle();
+    assert.equal(predictor.value, "bicubic");
+    assert.deepEqual(checks.at(-1).interpolation, {modis_phenology: "bicubic"});
+    edit(groups.response.controls.get("landsat_ndvi").interpolation, "bilinear"); await settle();
+    const methods = {modis_phenology: "bicubic", landsat_ndvi: "bilinear"};
+    assert.deepEqual(checks.at(-1).interpolation, methods);
+    assert.ok(checks.at(-2).signal.aborted);
+    // Excluding a response still uses the same complete set of prepared tiles.
+    setCheckbox(groups.response.controls.get("landsat_ndvi").checkbox, false); await settle();
+    await h.controller.submit();
+    assert.deepEqual(h.requests[0].inputs.stack.interpolation, methods);
+    await h.controller.duplicateRun(); await settle();
+    assert.equal(h.view.setup.inputs.stack.datasetGroups.response.controls.get("landsat_ndvi").interpolation.value, "bilinear");
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "copied-methods").inputs.stack.interpolation, methods);
 });
 
 test("dataset roles remain independent and keep focus and disclosure state through refreshes", async t => {
@@ -1357,7 +1390,7 @@ for (const cachedTiles of [0, 2, 4]) test("preparation selection with " + cached
     assert.equal(controls.source.getAttribute("aria-describedby"), controls.status.id);
     assert.equal(h.view.setup.run.disabled, cachedTiles === 0);
     if (cachedTiles === 0) {
-        assert.match(controls.status.textContent, /No prepared inputs.*area and year/);
+        assert.match(controls.status.textContent, /No prepared inputs.*area, year and interpolation/);
         await h.controller.submit(); assert.equal(h.requests.length, 0);
     } else {
         assert.match(controls.status.textContent, cachedTiles === 4 ? /all 4 required tiles/ : /2 of 4 tiles.*results will be missing/);

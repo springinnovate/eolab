@@ -333,6 +333,7 @@ def test_current_coverage_controls_admission_without_changing_captured_inputs(
         boundary.selections.resolve_for_sampling.return_value,
         2018,
         boundary.cache_directory,
+        {},
     )
 
 
@@ -584,6 +585,7 @@ def test_concurrent_admission_waits_for_native_cleanup_without_blocking_manual_r
             selection: ResolvedCatalogSelection,
             year: int,
             cache_directory: Path,
+            interpolation: dict[str, str],
         ) -> HabitatCacheCoverage:
             """Keep the first native read alive until cancellation cleanup completes.
 
@@ -591,6 +593,7 @@ def test_concurrent_admission_waits_for_native_cleanup_without_blocking_manual_r
                 selection: Authorized descriptor passed by real admission.
                 year: Requested assessment year.
                 cache_directory: Configured cache location.
+                interpolation: Methods identifying the requested tiles.
 
             Returns:
                 Partial coverage for a later request after the first child exits.

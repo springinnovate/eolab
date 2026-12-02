@@ -4,6 +4,7 @@ import {
     findPaginationLink,
 } from "../catalog.js";
 import { getCatalogItemKey } from "../catalog-item-identity.js";
+import { interpolationInput } from "../habitat-interpolation.js";
 import { validateVectorSelection } from "../selected-area.js";
 import { EMPTY_VECTOR_FILTER, normalizeVectorFilter } from "../vector/filter.js";
 
@@ -99,7 +100,7 @@ function readPreparation(value, expectedId = null) {
             source.selection?.collectionId !== MOUNTED_VECTOR_COLLECTION_ID) {
                 throw new TypeError("Invalid preparation inputs");
             }
-            inputs = {name: source.name, year: source.year,
+            inputs = {name: source.name, year: source.year, ...interpolationInput(source.interpolation),
                 configurationSha256: source.configurationSha256,
                 selection: validateVectorSelection(source.selection)};
         }
@@ -343,15 +344,16 @@ export class HabitatAdminApi {
      * @param {Object} selection Immutable Catalog source and attribute predicate.
      * @param {number} year Assessment year to inspect.
      * @param {AbortSignal} [signal] Cancel an obsolete coverage check.
+     * @param {Record<string,string>} [interpolation] Custom methods for the prepared stack.
      * @return {Promise<{configurationSha256:string,year:number,requiredTiles:number,cachedTiles:number,missingTiles:number}>}
      * Advisory tile counts observed by the existing cache owner.
      * @throws {HabitatAdminRequestError} If inspection fails or returns invalid counts.
      * @throws {DOMException} When the check is cancelled.
      */
-    coverage(selection, year, signal) {
+    coverage(selection, year, signal, interpolation) {
         return this.#request("/api/admin/habitat/cache-coverage", {
             method: "POST", signal, headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({selection, year}),
+            body: JSON.stringify({selection, year, ...interpolationInput(interpolation)}),
         }, value => {
             if (!value || value.year !== year || !DIGEST.test(value.configurationSha256) ||
                 [value.requiredTiles, value.cachedTiles, value.missingTiles].some(count => !Number.isInteger(count) || count < 0) ||
@@ -384,7 +386,7 @@ export class HabitatAdminApi {
 
     /**
      * Submit the exact captured command, including its stable idempotency identifier.
-     * @param {{requestId:string,name:string,selection:Object,year:number}} request Captured preparation command.
+     * @param {{requestId:string,name:string,selection:Object,year:number,interpolation?:Record<string,string>}} request Captured preparation command.
      * @param {AbortSignal} [signal] HTTP cancellation; accepted server work continues.
      * @return {Promise<Object>} Accepted or previously accepted administrator-owned job.
      * @throws {HabitatAdminRequestError} On definite rejection or uncertain acceptance.
@@ -516,7 +518,7 @@ export class HabitatAdminApi {
                     throw new TypeError("Invalid saved-area outcome");
                 }
                 counts[outcome.status]++;
-                if (outcome.status === "failed") failures.push({name: outcome.name, year: outcome.year, detail: outcome.detail});
+                if (outcome.status === "failed") failures.push({name: outcome.name, year: outcome.year, ...interpolationInput(outcome.interpolation), detail: outcome.detail});
             }
             if (Object.entries(counts).some(([status, count]) => count !== report[`${status}Count`])) throw new TypeError("Invalid saved-area outcome counts");
             return failures;

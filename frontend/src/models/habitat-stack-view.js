@@ -1,5 +1,7 @@
 /** Choose Earth Engine inputs or a named raster stack for Habitat condition. */
 
+import { changeInterpolation, interpolationLabels } from "../habitat-interpolation.js";
+
 /** List the source bands included by this role's choices, grouped by analysis period.
  * @param {import("../processing/api.js").HabitatDatasetSource} dataset Prepared source shown in this row.
  * @param {string} role Predictor or response group containing the row.
@@ -117,7 +119,7 @@ export class HabitatStackView {
     /** Create one stable checkbox for a dataset's use as predictor or response.
      * @param {"predictor"|"response"} role Scientific role controlled by this checkbox.
      * @param {import("../processing/api.js").HabitatDatasetSource} dataset Configured source and role requirements.
-     * @return {{root:HTMLElement,checkbox:HTMLInputElement,label:HTMLElement,link:HTMLAnchorElement,details:HTMLElement,maps:HTMLElement,mapLabel:HTMLElement,variable:HTMLSelectElement,add:HTMLButtonElement,message:HTMLElement}} Stable analysis and map controls.
+     * @return {{root:HTMLElement,checkbox:HTMLInputElement,interpolation:HTMLSelectElement|null,label:HTMLElement,link:HTMLAnchorElement,details:HTMLElement,maps:HTMLElement,mapLabel:HTMLElement,variable:HTMLSelectElement,add:HTMLButtonElement,message:HTMLElement}} Stable analysis and map controls.
      */
     buildDatasetChoice(role, dataset) {
         const root = this.element("li"), label = this.element("label", "", "models-habitat-dataset-choice");
@@ -130,6 +132,19 @@ export class HabitatStackView {
         details.id = `models-${this.inputName}-${role}-${dataset.id}-details`;
         checkbox.setAttribute("aria-describedby", details.id);
         root.append(label, link, details);
+        let interpolation = null;
+        const defaultMethod = this.value.configuration.interpolation?.[dataset.id];
+        if (defaultMethod) {
+            interpolation = this.element("select");
+            this.options(interpolation, Object.entries(interpolationLabels).map(([value, label]) => ({value, label})), defaultMethod);
+            const caption = dataset.id === "modis_phenology" ? "Interpolation for continuous phenology responses" : "Continuous value interpolation";
+            const field = this.field(`models-${this.inputName}-${role}-${dataset.id}-interpolation`, caption, interpolation);
+            interpolation.setAttribute("aria-label", `${caption} for ${dataset.label} (${role})`);
+            interpolation.addEventListener("change", () => this.handlers.onInput(this.inputName, {
+                interpolation: changeInterpolation(this.value.interpolation, dataset.id, interpolation.value, defaultMethod),
+            }));
+            root.append(field);
+        }
         const maps = this.element("div", "", "models-habitat-map-choice");
         const mapLabel = this.element("span");
         const variable = this.element("select");
@@ -147,7 +162,7 @@ export class HabitatStackView {
             const selected = this.value[fieldName];
             this.handlers.onInput(this.inputName, {[fieldName]: checkbox.checked ? [...selected, dataset.id] : selected.filter(id => id !== dataset.id)});
         });
-        return {root, checkbox, label: name, link, details, maps, mapLabel, variable, add, message};
+        return {root, checkbox, interpolation, label: name, link, details, maps, mapLabel, variable, add, message};
     }
 
     /** Show the published variable for this row and its current map membership.
@@ -163,17 +178,19 @@ export class HabitatStackView {
         const selected = labels.includes(variable.value) ? variable.value : labels[0];
         this.options(variable, labels.map(label => ({value: label, label})), selected);
         variable.hidden = labels.length === 1;
-        mapLabel.textContent = variable.hidden ? selected : "Map layer";
+        mapLabel.textContent = variable.hidden ? `Published map · ${selected}` : "Published map layer";
         const matches = this.mapLayers?.matches.get(selected) ?? [];
         const state = matches.length === 1 ? this.catalogRasters.state(matches[0]) : null;
         add.textContent = state?.busy ? "Adding…" : state?.onMap ? "On map" : "Add to map";
-        add.setAttribute("aria-label", `${add.textContent} · ${selected} (${this.value.year})`);
+        add.setAttribute("aria-label", `${add.textContent} · published ${selected} (${this.value.year})`);
         add.disabled = !state || state.busy || state.onMap;
         let status = state?.error ?? "";
         if (this.mapLayers?.loading) status = "Checking catalog…";
         else if (this.mapLayers?.error) status = this.mapLayers.error;
         else if (!matches.length) status = `Unavailable for ${this.value.year}`;
         else if (matches.length > 1) status = "Multiple layers match. Choose one in the Catalog.";
+        else if (!status && Object.keys(this.value.interpolation).length)
+            status = "This Catalog layer uses the interpolation from its published tiles. Changing the run settings only affects the model.";
         message.textContent = status;
         message.hidden = !status;
     }
@@ -199,6 +216,10 @@ export class HabitatStackView {
                 controls.details.textContent = describeSelectedBands(dataset, role, selected, this.value.year);
                 this.renderMapChoice(controls, dataset.inputsByRole[role]);
                 controls.checkbox.checked = selected.includes(dataset.id);
+                if (controls.interpolation) {
+                    controls.interpolation.value = this.value.interpolation[dataset.id] ?? configuration.interpolation[dataset.id];
+                    controls.interpolation.disabled = !controls.checkbox.checked;
+                }
                 controls.link.href = dataset.url;
                 controls.link.setAttribute("aria-label", `Source information for ${dataset.label}`);
             }

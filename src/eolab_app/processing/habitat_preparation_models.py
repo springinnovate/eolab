@@ -6,7 +6,10 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from eolab_app.catalog_selection import CatalogSelection
-from eolab_app.processing.habitat_earth_engine import HabitatTileFailure
+from eolab_app.processing.habitat_earth_engine import (
+    HabitatInterpolation,
+    HabitatTileFailure,
+)
 from eolab_app.processing.models import Artifact
 
 OPERATION = "habitat.prepare-inputs.v1"
@@ -26,6 +29,9 @@ class _HabitatPreparationArea(BaseModel):
     name: Annotated[str, Field(strict=True, min_length=1, max_length=80, pattern=r"\S")]
     selection: CatalogSelection
     year: Annotated[int, Field(strict=True)]
+    interpolation: HabitatInterpolation = Field(
+        default_factory=dict, exclude_if=lambda methods: not methods
+    )
 
 
 class HabitatInputPreparationRequest(_HabitatPreparationArea):
@@ -36,6 +42,7 @@ class HabitatInputPreparationRequest(_HabitatPreparationArea):
         name: Administrator's description of the area being prepared.
         selection: Original Catalog source and exact attribute predicate.
         year: Assessment year supported by the packaged scientific configuration.
+        interpolation: Source interpolation overrides for these prepared tiles.
     """
 
     requestId: PreparationRequestId
@@ -48,6 +55,7 @@ class HabitatInputPreparationInputs(_HabitatPreparationArea):
         name: Administrator's description retained with the preparation job.
         selection: Immutable Catalog identity and predicate, without copied polygons.
         year: Assessment year chosen when the job was admitted.
+        interpolation: Source interpolation overrides captured at admission.
         configurationSha256: Packaged stack digest captured at admission, including
             source definitions, bands, year and the globally anchored tile grid.
     """
@@ -106,6 +114,7 @@ class HabitatBulkPreparationOutcome(BaseModel):
     Attributes:
         name: Saved administrator label for this polygon selection.
         year: Saved assessment year.
+        interpolation: Source methods selecting the cache checked for this outcome.
         status: Whether preparation was queued, cached, already active, or failed.
         jobId: Accepted ordinary preparation identifier, only for queued outcomes.
         detail: Sanitized explanation, only for failed outcomes.
@@ -114,6 +123,9 @@ class HabitatBulkPreparationOutcome(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     name: str
     year: int
+    interpolation: HabitatInterpolation = Field(
+        default_factory=dict, exclude_if=lambda methods: not methods
+    )
     status: Literal["queued", "cached", "active", "failed"]
     jobId: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")] | None = None
     detail: str | None = None
