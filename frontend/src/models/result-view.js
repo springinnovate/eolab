@@ -133,23 +133,25 @@ export function renderModelResult(root, result, manifest, element, showOutput, l
     const view = RESULT_VIEWS.get(result.kind);
     if (!view) throw new TypeError("Unsupported model output type.");
     const cards = view.cards(result, element);
+    if (listResultMaps && result.name === "reference_similarity") {
+        cards[0].append(element("p", "How closely observed vegetation matches the model’s expectation for this pixel. Scores range from 0 to 1. Higher means a closer match.", "models-help"));
+    }
     root.append(...cards);
     if (!manifest) return [];
     const primary = manifest.files.find(file => file.name === result.name);
     const controls = [appendFileActions(result.kind === "statistics" ? root : cards[0], primary, result.label, manifest.jobId, element, showOutput)];
     const details = element("details", "", "models-details");
     details.append(element("summary", "Additional outputs"));
-    const support = listResultMaps ? manifest.files.find(file => file.name === "environmental_applicability") : null;
-    const files = support ? [support, ...manifest.files.filter(file => file !== support)] : manifest.files;
+    const distance = listResultMaps && manifest.files.find(file => file.name === "environmental_distance");
+    const files = distance ? [distance, ...manifest.files.filter(file => file !== distance)] : manifest.files;
     for (const file of files) {
-        if (file === primary) continue;
+        // Earlier Habitat manifests may also contain the retired cutoff mask.
+        if (file === primary || (listResultMaps && file.name === "environmental_applicability")) continue;
         const card = element("article", "", "models-result");
         if (listResultMaps && file.role === "result" && file.mediaType === "image/tiff") {
             card.append(element("strong", file.label, "models-name"));
-            if (file.name === "environmental_applicability") {
-                card.append(element("p", "Add above reference similarity to see where reference environments provide little support. Amber means outside support (0), clear means within support (1), and gray means unknown (2).", "models-help"));
-            } else if (file.name === "environmental_distance") {
-                card.append(element("p", "Smaller distances mean the pixel’s environmental conditions are closer to a measured reference environment. An exact match has distance zero.", "models-help"));
+            if (file.name === "environmental_distance") {
+                card.append(element("p", "Distance to the reference pixel with the closest predictor values. Each varying predictor is scaled by its reference standard deviation. Zero means an exact match.", "models-help"));
             }
             controls.push(appendFileActions(card, file, file.label, manifest.jobId, element, showOutput));
             root.append(card);

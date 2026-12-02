@@ -21,6 +21,7 @@ import shapely
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from eolab_app.processing.model_definitions import (
+    EQUIVALENT_RECIPE_DIGEST,
     PREVIOUS_RECIPE_DIGEST,
     FixedInputBinding,
     ModelSchema,
@@ -226,7 +227,11 @@ def build_model_calculation_request(
     """
     definition = registry.get(request.model.id, request.model.version)
     digest = definition.digest
-    if digest != request.model.definitionSha256 and (
+    same_inputs_and_parameters = request.model.definitionSha256 in (
+        digest,
+        EQUIVALENT_RECIPE_DIGEST.get(digest),
+    )
+    if not same_inputs_and_parameters and (
         PREVIOUS_RECIPE_DIGEST.get(digest) != request.model.definitionSha256
         or request.parameters
     ):
@@ -488,6 +493,8 @@ def declare_model_files(
     outputs = summary["outputs"]
     declarations = []
     for name, output in outputs.items():
+        if name in operation.retired_outputs:
+            continue
         if (
             name not in by_output
             or name not in contracts
@@ -550,7 +557,16 @@ def record_model_preparation(
     spec = operation.prepared_type.model_validate(prepared.specification)
     metadata = json.loads(encode_canonical_json(row["retained_metadata"]))
     invocation = ModelInvocation.model_validate(metadata["invocation"])
-    validate_operation(invocation.model.definition)
+    definition = invocation.model.definition
+    if operation.retired_outputs:
+        # Keep the captured recipe intact while validating the outputs this worker publishes.
+        active_outputs = {
+            name: output
+            for name, output in definition.outputs.items()
+            if output.source.split(".")[1] not in operation.retired_outputs
+        }
+        definition = definition.model_copy(update={"outputs": active_outputs})
+    validate_operation(definition)
     if invocation.model.definition.steps[0].operation != spec.operation:
         raise ValueError("Prepared operation does not match the saved recipe")
     execution = metadata["execution"]

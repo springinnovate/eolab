@@ -11,6 +11,7 @@ import { SummaryControlDocument } from "../../test-support/processing/summary-do
 import { model, selection, job, fileManifest, clipResult } from "../../test-support/models/fixtures.js";
 
 const habitat = {...model, id: "habitat-condition", title: "Ecosystem Condition", previousDefinitionSha256: "b".repeat(64),
+    equivalentDefinitionSha256: "c".repeat(64),
     description: "Fit expected habitat responses from reference sites and map their similarity.", parameters: {
         family: {type: "choice", label: "Response model family", default: "ridge", choices: [
             {value: "ridge", label: "Ridge"}, {value: "lasso", label: "Lasso"},
@@ -643,11 +644,11 @@ test("Habitat keeps raster reference and assessment choices separate through dup
     h.controller.destroy();
 });
 
-test("Habitat lists similarity first and environmental support second regardless of file order", async () => {
+test("Habitat shows score and predictor distance before response maps and omits a legacy mask", async () => {
     const h = await fixture(); chooseStack(h);
     edit(h.view.setup.inputs.references.source, `raster:${modelSourceKey(h.context.rasters[3])}`);
     const artifacts = fileManifest(), [primary, diagnostics, provenance] = artifacts.files;
-    Object.assign(primary, {name: "reference_similarity", label: "Reference similarity", displayName: "Reference similarity · Habitat condition"});
+    Object.assign(primary, {name: "reference_similarity", label: "Reference similarity score", displayName: "Reference similarity score · Habitat condition"});
     Object.assign(diagnostics, {name: "diagnostics", label: "Response diagnostics", displayName: "Response diagnostics · Habitat condition",
         filename: "diagnostics.zip", mediaType: "application/zip"});
     const differences = ["canopy", "productivity"].map((name, index) => {
@@ -656,8 +657,8 @@ test("Habitat lists similarity first and environmental support second regardless
             label: `Observed minus expected · ${name}`, filename: `${name}_observed_minus_expected.tif`,
             url: `/api/processing/jobs/${artifacts.jobId}/artifacts/${artifactId}`};
     });
-    const environmental = [["environmental_applicability", "Environmental support"],
-        ["environmental_distance", "Distance to the nearest reference environment"]].map(([name, label], index) => {
+    const environmental = [["environmental_applicability", "Predictor distance within 95th-percentile cutoff?"],
+        ["environmental_distance", "Predictor distance to nearest reference (in standard deviations)"]].map(([name, label], index) => {
         const artifactId = (index + 3).toString().repeat(32);
         return {...primary, name, label, artifactId, filename: `${name}.tif`,
             url: `/api/processing/jobs/${artifacts.jobId}/artifacts/${artifactId}`};
@@ -669,16 +670,16 @@ test("Habitat lists similarity first and environmental support second regardless
     await settle();
     await h.controller.submit();
     assert.equal(h.controller.state.error, "");
-    const [result, support, canopy, productivity, distance, details] = h.view.run.result.children;
-    assert.equal(result.children[0].textContent, "Reference similarity");
-    assert.equal(support.children[0].textContent, environmental[0].label);
+    const [result, distance, canopy, productivity, details] = h.view.run.result.children;
+    assert.equal(result.children[0].textContent, primary.label);
+    assert.equal(distance.children[0].textContent, environmental[1].label);
+    assert.ok(result.children.some(node => node.textContent.includes("0 to 1")));
     assert.equal(details.className, "models-details"); assert.equal(Boolean(details.open), false);
     assert.equal(result.children.at(-2).children[0].hidden, false);
     assert.deepEqual([canopy, productivity].map(card => card.children[0].textContent), differences.map(file => file.label));
-    assert.match(support.children[1].textContent, /outside support \(0\).*within support \(1\).*unknown \(2\)/);
-    assert.match(distance.children[1].textContent, /exact match has distance zero/);
-    support.children.at(-2).children[0].dispatchEvent(new Event("click"));
-    assert.deepEqual(h.shownFiles.splice(0), [environmental[0].artifactId]);
+    assert.match(distance.children[1].textContent, /Zero means an exact match/);
+    distance.children.at(-2).children[0].dispatchEvent(new Event("click"));
+    assert.deepEqual(h.shownFiles.splice(0), [environmental[1].artifactId]);
     const buttons = [result, canopy, productivity].map(card => card.children.at(-2).children[0]);
     assert.deepEqual(buttons.map(button => button.textContent), ["Add to map", "Add to map", "Add to map"]);
     assert.deepEqual(h.shownFiles, []);
@@ -892,6 +893,22 @@ test("optional dataset label failures and obsolete reads leave saved inputs and 
     finishLabels(earthEngineOptions); await settle();
     assert.equal(h.controller.state.page, "library");
     assert.equal(h.controller.state.habitatDatasetLabels, null);
+});
+
+test("copying a run saved before the output relabel keeps the selected family", async t => {
+    const h = await fixture(); t.after(() => h.controller.destroy());
+    await choosePreparationSelection(h);
+    await chooseVector(h, "references", h.context.vectors[0], "North");
+    h.api.readModelInvocation = async () => {
+        const saved = structuredClone(h.requests[0]);
+        return {...saved, parameters: {family: "lasso"}, model: {...saved.model,
+            definitionSha256: habitat.equivalentDefinitionSha256, definition: habitat}};
+    };
+    await h.controller.submit();
+    await h.controller.duplicateRun();
+    const copied = captureModelSubmission(h.controller.state.draft, "copied-lasso");
+    assert.equal(copied.model.definitionSha256, habitat.definitionSha256);
+    assert.equal(copied.parameters.family, "lasso");
 });
 
 test("saved Ridge-only runs display and duplicate the model and dataset defaults", async t => {
