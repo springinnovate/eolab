@@ -18,6 +18,7 @@ from eolab_app.processing.aggregate_models import AggregateArea
 from eolab_app.processing.clip_models import ClipGrid
 from eolab_app.processing.habitat_earth_engine import (
     HabitatInterpolation,
+    HabitatTilePlan,
     load_habitat_stack,
 )
 from eolab_app.polygon_areas import PolygonAreaReference
@@ -388,6 +389,21 @@ class HabitatRequest(HabitatSchema):
             sources["habitat_mask"] = self.habitat_mask
         return sources
 
+    _admitted_tile_plan: HabitatTilePlan | None = PrivateAttr(default=None)
+
+    @property
+    def admitted_tile_plan(self) -> HabitatTilePlan | None:
+        """Return the server-derived area plan for building this run's private queue record."""
+        return self._admitted_tile_plan
+
+    def retain_tile_plan(self, plan: HabitatTilePlan | None) -> None:
+        """Capture the source-derived plan for this request's private queue record.
+
+        Args:
+            plan: Authorized area and grid positions, or None for a manual raster run.
+        """
+        self._admitted_tile_plan = plan
+
     @model_validator(mode="after")
     def check_preparation(self) -> Self:
         """Require one explicit resampling method for each active raster.
@@ -446,7 +462,8 @@ class QueuedHabitat(HabitatSchema):
 
     polygonArea holds drawn assessment geometry. referencePolygons holds
     drawn reference sites. The persisted prepareMissingInputs flag requires complete
-    local coverage for newer submissions. All runs read cached pixels only. Each is absent when its role uses another source.
+    local coverage for newer submissions. tilePlan contains only server-derived
+    tile positions and their source/grid identity. Availability is checked at execution.
     """
 
     operation: Literal["habitat.condition.v1"] = OPERATION
@@ -454,6 +471,9 @@ class QueuedHabitat(HabitatSchema):
     polygonArea: AggregateArea | None = None
     referencePolygons: AggregateArea | None = None
     prepareMissingInputs: bool = False
+    tilePlan: HabitatTilePlan | None = Field(
+        default=None, exclude_if=lambda plan: plan is None
+    )
 
 
 class HabitatCalculationInputs(HabitatSchema):
@@ -467,6 +487,7 @@ class HabitatCalculationInputs(HabitatSchema):
     inputs; it contains no credentials, local paths or generated reference sites.
     referencePolygons retains the admitted drawing for the worker to rasterize
     as reference sites on this grid. prepareMissingInputs retains the queued requirement for complete local coverage.
+    tilePlan carries the admitted positions through worker planning and restart.
     """
 
     operation: Literal["habitat.condition.v1"] = OPERATION
@@ -476,6 +497,9 @@ class HabitatCalculationInputs(HabitatSchema):
     earthEngine: RasterStackConfiguration | None = None
     referencePolygons: AggregateArea | None = None
     prepareMissingInputs: bool = False
+    tilePlan: HabitatTilePlan | None = Field(
+        default=None, exclude_if=lambda plan: plan is None
+    )
 
     @field_validator("earthEngine")
     @classmethod

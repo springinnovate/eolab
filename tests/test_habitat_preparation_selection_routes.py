@@ -1,20 +1,28 @@
 """Exercise prepared Catalog selections and current coverage at the HTTP boundary."""
 
+from dataclasses import replace
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, create_autospec
+from unittest.mock import ANY, AsyncMock, Mock, create_autospec
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 from raster_source_support import LocalReadSlots
+from test_habitat_admin import source
 
 from eolab_app.catalog_selection import (
     CatalogSelection,
     CatalogSelectionReader,
     ResolvedCatalogSelection,
     SelectionUnavailableError,
+    VectorFilter,
 )
-from eolab_app.processing.habitat_earth_engine import HabitatCacheCoverage
+from eolab_app.processing import habitat_cache
+from eolab_app.processing.habitat_earth_engine import (
+    HabitatCacheCoverage,
+    load_habitat_stack,
+    nearest_habitat_interpolation,
+)
 from eolab_app.processing.habitat_preparation_selections import (
     HabitatPreparationSelections,
 )
@@ -142,7 +150,7 @@ def test_coverage_checks_the_recorded_selection_and_requested_year(
         )
     )
     monkeypatch.setattr(
-        "eolab_app.processing.habitat_cache.read_resolved_habitat_cache_coverage",
+        "eolab_app.processing.habitat_cache.read_planned_habitat_coverage",
         inspect,
     )
     response = create_client(store, selections, tmp_path, slots).post(
@@ -164,9 +172,67 @@ def test_coverage_checks_the_recorded_selection_and_requested_year(
     store.contains.assert_called_once_with(selection)
     selections.resolve_for_sampling.assert_awaited_once_with(selection)
     inspect.assert_awaited_once_with(
-        resolved, 2017, tmp_path, {"era5_daily": "nearest"}, ()
+        ANY, resolved, 2017, tmp_path, {"era5_daily": "nearest"}, (), slots
     )
     assert str(tmp_path) not in response.text
+
+
+def test_repeat_coverage_reuses_only_matching_areas_and_observes_published_tiles(
+    source: ResolvedCatalogSelection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reuse one plan across publication and year changes, then plan a different feature filter.
+
+    Args:
+        source: Two authorized polygons in distinct acquisition tiles.
+        tmp_path: Private publication root for the fixture.
+        monkeypatch: Count calls to the real supervised polygon reader.
+    """
+    store = Mock(spec=HabitatPreparationSelections)
+    store.contains.return_value = True
+    selections = Mock(spec=CatalogSelectionReader)
+    selections.resolve_for_sampling = AsyncMock(
+        side_effect=lambda selected: replace(source, selection=selected)
+    )
+    native = AsyncMock(wraps=habitat_cache.run_bounded_process)
+    monkeypatch.setattr(habitat_cache, "run_bounded_process", native)
+    cache = tmp_path / "cache"
+    digest = load_habitat_stack(
+        2018, nearest_habitat_interpolation()
+    ).raster_configuration_sha256
+    payload = {
+        "selection": source.selection.model_dump(mode="json", by_alias=True),
+        "year": 2018,
+    }
+    with create_client(store, selections, cache) as client:
+        first = client.post(COVERAGE, json=payload)
+        assert first.json() == {
+            "year": 2018,
+            "requiredTiles": 2,
+            "cachedTiles": 0,
+            "missingTiles": 2,
+        }
+        (cache / digest / "0_0").mkdir(parents=True)
+        assert client.post(COVERAGE, json=payload).json() == {
+            **first.json(),
+            "cachedTiles": 1,
+            "missingTiles": 1,
+        }
+        assert client.post(COVERAGE, json={**payload, "year": 2019}).json() == {
+            **first.json(),
+            "year": 2019,
+        }
+        assert native.await_count == 1
+        payload["selection"]["filter"] = VectorFilter(
+            rules=[{"field": "selected", "operator": "eq", "value": 1}]
+        ).model_dump(mode="json")
+        assert client.post(COVERAGE, json=payload).json() == {
+            "year": 2018,
+            "requiredTiles": 1,
+            "cachedTiles": 1,
+            "missingTiles": 0,
+        }
+    assert native.await_count == 2
+    assert selections.resolve_for_sampling.await_count == store.contains.call_count == 4
 
 
 def test_unrecorded_selection_is_rejected_before_reading_its_source(
@@ -185,7 +251,7 @@ def test_unrecorded_selection_is_rejected_before_reading_its_source(
         side_effect=AssertionError("Unrecorded selections must not be read")
     )
     monkeypatch.setattr(
-        "eolab_app.processing.habitat_cache.read_resolved_habitat_cache_coverage",
+        "eolab_app.processing.habitat_cache.read_planned_habitat_coverage",
         inspect,
     )
     response = create_client(store, Mock(spec=CatalogSelectionReader), tmp_path).post(

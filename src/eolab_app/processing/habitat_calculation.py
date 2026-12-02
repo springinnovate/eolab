@@ -43,12 +43,15 @@ from eolab_app.processing.habitat_models import (
 )
 from eolab_app.processing.habitat_earth_engine import (
     HabitatCacheCoverage,
-    get_prepared_habitat_tiles,
+    HabitatTilePlan,
+    locate_prepared_habitat_tiles,
+    plan_habitat_tiles,
     habitat_band_method,
     load_habitat_stack,
     prepare_habitat_band_views,
 )
 from eolab_app.processing.habitat_raster_cache import prepare_manual_habitat_bands
+from eolab_app.processing.model_yaml import compute_document_checksum
 from eolab_app.processing.models import Artifact, ProcessingError
 from eolab_app.processing.raster_mask import temporary_polygon_mask
 from eolab_app.processing.raster_preparation import (
@@ -101,6 +104,22 @@ class HabitatArtifact(Artifact):
     input_map_bands: dict[str, str] | None = field(default=None, kw_only=True)
     local_validation: dict[str, float | int] | None = field(default=None, kw_only=True)
     media_type: str = field(default="image/tiff", kw_only=True)
+
+
+def habitat_plan_selection_key(resolved: ResolvedCatalogSelection) -> str:
+    """Identify the authorized original and exact feature selection behind a tile plan.
+
+    Args:
+        resolved: Authorized Catalog selection, typed predicate and spatial matches.
+
+    Returns:
+        Opaque digest of the descriptor and selected IDs. No source contents are read.
+    """
+    identity = [
+        resolved.selection.model_dump(mode="json", by_alias=True),
+        sorted(resolved.matches.ids) if resolved.matches is not None else None,
+    ]
+    return compute_document_checksum(identity)
 
 
 def read_habitat_polygons(
@@ -180,6 +199,7 @@ def prepare_habitat_inputs(
     area: AggregateArea,
     reference_polygons: AggregateArea | None,
     prepare_missing_inputs: bool = False,
+    tile_plan: HabitatTilePlan | None = None,
 ) -> HabitatCalculationInputs:
     """Calculate the AOI grid and collect the inputs for a Habitat calculation.
 
@@ -187,7 +207,8 @@ def prepare_habitat_inputs(
         sources: Authorized input paths and AOI vector reader.
         request: Captured layer, preparation and model-owned scientific settings.
         area: Assessment descriptor, with exact geometry for a drawn area.
-        prepare_missing_inputs: Whether admission authorized on-demand preparation.
+        prepare_missing_inputs: Whether admission requires complete prepared coverage.
+        tile_plan: Server-derived geographic positions captured for this queued run.
         reference_polygons: Drawn reference sites captured at admission, if selected.
 
     Returns:
@@ -231,6 +252,7 @@ def prepare_habitat_inputs(
         earthEngine=acquisition,
         referencePolygons=reference_polygons,
         prepareMissingInputs=prepare_missing_inputs,
+        tilePlan=tile_plan,
     )
 
 
@@ -528,8 +550,17 @@ def calculate_habitat(
                 )
             )
             selected_bands = predictor_names + response_names
-            tiles = get_prepared_habitat_tiles(
-                aoi, acquisition, cast(Path, sources.cache_directory), selected_bands
+            plan = prepared.tilePlan
+            if (
+                plan is None
+                or plan.grid != acquisition.grid
+                or "area" not in sources.vectors
+                or plan.selection_key
+                != habitat_plan_selection_key(sources.vectors["area"])
+            ):
+                plan = plan_habitat_tiles(aoi, acquisition.grid)
+            tiles = locate_prepared_habitat_tiles(
+                plan, acquisition, cast(Path, sources.cache_directory), selected_bands
             )
             if not tiles.tiles or (
                 prepared.prepareMissingInputs and tiles.missing_tiles
@@ -765,7 +796,7 @@ def calculate_habitat(
     )
     provenance = {
         **({"preparedInputVariants": input_variants} if input_variants else {}),
-        **prepared.model_dump(mode="json", by_alias=True),
+        **prepared.model_dump(mode="json", by_alias=True, exclude={"tilePlan"}),
         "variables": {
             "predictors": predictor_names,
             "responses": response_names,

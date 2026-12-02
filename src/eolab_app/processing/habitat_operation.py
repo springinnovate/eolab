@@ -58,10 +58,13 @@ async def validate_habitat_submission(
             selection or cannot be inspected.
         asyncio.CancelledError: After the native coverage reader has stopped.
     """
-    coverage = await validate_habitat_preparation_selection(
+    plan = await validate_habitat_preparation_selection(
         request, cast(HabitatSubmissionDependencies | None, dependencies)
     )
-    return describe_habitat_workload(request, coverage)
+    request.retain_tile_plan(plan)
+    return describe_habitat_workload(
+        request, len(plan.coordinates) if plan is not None else None
+    )
 
 
 def bind_habitat(
@@ -190,6 +193,7 @@ def build_habitat_submission(
     queued = QueuedHabitat(
         request=request,
         prepareMissingInputs=isinstance(request.stack, HabitatEarthEngineStack),
+        tilePlan=request.admitted_tile_plan,
         polygonArea=polygons.get("area"),
         referencePolygons=polygons.get("reference_sites"),
     )
@@ -290,6 +294,7 @@ async def prepare_habitat(
                 area,
                 queued.referencePolygons,
                 queued.prepareMissingInputs,
+                queued.tilePlan,
             ),
         ),
         None,

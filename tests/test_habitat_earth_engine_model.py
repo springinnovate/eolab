@@ -36,6 +36,7 @@ from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineRuntime,
     HabitatEarthEngineSettings,
     HabitatInterpolation,
+    HabitatTilePlan,
     HabitatTiles,
     get_habitat_tiles,
     get_cached_habitat_tiles,
@@ -558,6 +559,16 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     submission = build_model_job_submission(
         operation.queue(calculation, {}), invocation, None, {}
     )
+    if coverage == "selected":
+        # A recovered job must ignore positions for a different grid or selection.
+        grid = _fixture_configuration(2018, run_methods).grid
+        selection_key = habitat_calculation.habitat_plan_selection_key(area)
+        stale_plan = HabitatTilePlan(
+            grid if mixed_interleave else replace(grid, tile_size_pixels=16),
+            ((999, 999),),
+            "different-selection" if mixed_interleave else selection_key,
+        )
+        submission.specification["calculation"]["tilePlan"] = asdict(stale_plan)
     if coverage != "on_demand":
         # Historical queued calculations may have been admitted for arbitrary
         # areas. They retain cache-only execution, including partial coverage.

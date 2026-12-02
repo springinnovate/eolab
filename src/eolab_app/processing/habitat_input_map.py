@@ -148,6 +148,7 @@ async def validate_input_map(
             deps.request_slots,
             _input_map_methods(request),
             (request.band,),
+            tile_plans=deps.tile_plans,
         )
     except SelectionUnavailableError as error:
         raise ProcessingError("selection_unavailable", error.detail, 409) from error
