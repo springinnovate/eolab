@@ -230,6 +230,7 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
         result = calculate_raster(sources, plan, tmp_path, RasterAggregateLimits())
     assert warp.call_count == (1 if reference_method == "nearest" else 2)
     assert encode.call_args.kwargs["NUM_THREADS"] == "4"
+    assert encode.call_args.kwargs.get("LEVEL") == 1
     assert result.valid_pixels == 11
     with rasterio.open(tmp_path / "result.tif") as output:
         assert output.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
@@ -437,6 +438,9 @@ def test_area_functions_share_block_reads(
     with rasterio.open(tmp_path / "result.tif") as output:
         np.testing.assert_allclose(output.read(1), expected)
     with tifffile.TiffFile(tmp_path / "result.tif") as output_tiff:
+        assert {page.compression for page in output_tiff.pages} == {
+            tifffile.COMPRESSION.ZSTD
+        }
         assert {page.predictor for page in output_tiff.pages} == {expected_predictor}
     assert result.valid_pixels == np.isfinite(expected_cells).sum()
 

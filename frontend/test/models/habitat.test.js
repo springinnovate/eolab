@@ -216,6 +216,9 @@ test("Habitat starts with all datasets selected in collapsed role groups", async
     assert.equal(stack.source.children[0].textContent, "Prepared Earth Engine rasters");
     assert.equal(stack.manual.hidden, true); assert.equal(stack.manual.disabled, true);
     assert.equal(stack.year.value, "2018");
+    assert.deepEqual(stack.automatic.querySelectorAll("select").filter(control =>
+        control !== stack.year && !stack.datasetSources.contains(control)).map(control => control.id), [],
+        "Raster choices in setup belong to the individual dataset rows");
     const links = stack.root.querySelectorAll("a");
     assert.equal(links[0].textContent, "NHI Terrestrial Integrity Modeling");
     assert.equal(links[0].href, "https://github.com/springinnovate/nhi-terrestrial-integrity-modeling");
