@@ -1,4 +1,5 @@
 /** Register model-owned setup behavior while the shared UI hosts its lifecycle. */
+import { HabitatInputMaps } from "./habitat-input-maps.js";
 import { habitatSetup } from "./habitat-setup.js";
 
 /** Element builders and ordinary input presentation available to a setup integration.
@@ -67,6 +68,7 @@ import { habitatSetup } from "./habitat-setup.js";
  * @property {(ui:ModelSetupUi,handlers:ModelSetupActions,name:string,definition:Object,draft:Object)=>ModelSetupControls|null} buildInput Build owned controls or defer to ordinary controls.
  * @property {(invocation:Object,name:string)=>Array<{label:string,value:string}>|null} [describeInput] Describe an owned saved input using its captured model definition; null defers to ordinary descriptions and an empty array omits the input.
  * @property {(draft:Object,helpers:{sourceKey:(source:Object)=>string,describeFilter:(filter:Object)=>string})=>ModelSubmissionWait|null} [describeSubmissionWait] Describe work before acceptance at the moment a new request is captured. Null uses the ordinary starting message.
+ * @property {(ui:Object)=>Object} [buildRunInputMap] Create a model-owned map control for completed scientific inputs.
  * @property {(draft:Object,dependencies:ModelSetupDependencies)=>ModelSetupSession} createSession Bind transport and explicit UI notifications to one draft.
  */
 
@@ -77,6 +79,12 @@ import { habitatSetup } from "./habitat-setup.js";
  * @property {(action:string,value:unknown)=>Promise<void>|void} action Handle an action emitted by the integration's own controls.
  * @property {()=>void} dispose Cancel reads and prevent abandoned-draft updates.
  */
+
+/** Connect the installed input-map integration to the ordinary model-run lifecycle.
+ * @param {ConstructorParameters<typeof HabitatInputMaps>[0]} dependencies Model transport, job observation and display capabilities.
+ * @return {HabitatInputMaps} Input map actions available in setup and completed runs.
+ */
+export function createModelInputMaps(dependencies) { return new HabitatInputMaps(dependencies); }
 
 /** Find setup behavior for the recipe's installed input family.
  * @param {Object} model Validated installed recipe.

@@ -1,6 +1,6 @@
 /** Own model setup and run navigation while accepted work remains on the server. */
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
-import { getModelSetupIntegration } from "./model-setup.js";
+import { createModelInputMaps, getModelSetupIntegration } from "./model-setup.js";
 import { ProcessingRequestError } from "../processing/api.js";
 import { createModelDraft, captureModelSubmission, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, modelResultSources, getModelRasterFields, getModelRasterSources, isModelSpatialInput, updateClipPolygonGroup } from "./inputs.js";
 import { getTemporalStatistics } from "./temporal-inputs.js";
@@ -91,6 +91,8 @@ export class ModelsController {
         this.vectorSelectionRequests = new Map();
         /** @type {string[]} Device attachments for the currently recoverable request. */
         this.pendingInputIds = [];
+        this.habitatInputMaps = createModelInputMaps({api, newId, showOutput, outputState, render: () => this.render(),
+            accept: job => { this.rememberRun(job); this.jobs.accept(job); }});
         this.tracked = new Set(); this.destroyed = false;
         this.unsubscribe = jobs.subscribe(() => this.observeJobs());
         view.bind({onOpen: () => this.open(), onClose, onPage: page => this.navigate(page),
@@ -845,6 +847,7 @@ export class ModelsController {
         this.runSnapshots.set(job.jobId, job);
         this.rememberDeletion(job);
         this.onRunChange(job);
+        this.habitatInputMaps.observe(job);
         if (job.status === "deleted" && this.state.selectedRun === job.jobId) {
             this.revision += 1;
             this.state.selectedRun = null; this.state.invocation = null; this.state.invocationError = "";
@@ -1248,7 +1251,7 @@ export class ModelsController {
             library: "Choose a tool", setup: this.state.draft?.model.title ?? "Setup",
             runs: "Runs", run: job?.label ?? "Data tool run",
         }[this.state.page]);
-        this.view.render({...this.state, catalogRasters: this.catalogRasters, noModelsSelected: this.allowedModelIds?.size === 0,
+        this.view.render({...this.state, habitatInputMaps: this.#allowsModel("habitat-condition") ? this.habitatInputMaps : null, catalogRasters: this.catalogRasters, noModelsSelected: this.allowedModelIds?.size === 0,
             duplicateRestricted: !this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id),
             deletions: [...this.deletions.values()], outputPreviews: Object.fromEntries((job?.artifacts?.files ?? [])
             .map(file => [file.artifactId, this.outputState(job.jobId, file.artifactId, file)]))});

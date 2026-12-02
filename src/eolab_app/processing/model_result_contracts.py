@@ -81,6 +81,14 @@ class PreparedInputCoverage(BaseModel):
     missingTiles: Annotated[int, Field(ge=0)]
 
 
+class HabitatInputMaps(BaseModel):
+    """Identify the exact input bands and scientific configuration used by a fit."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    configurationSha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    bands: dict[str, str]
+
+
 class LocalSpatialValidation(BaseModel):
     """Describe spatial prediction checks that used fewer groups or smaller blocks.
 
@@ -112,6 +120,9 @@ class ModelRasterResult(ModelResultFile):
         default=None, exclude_if=lambda value: value is None
     )
     preparedInputCoverage: PreparedInputCoverage | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    inputMaps: HabitatInputMaps | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     localValidation: LocalSpatialValidation | None = Field(

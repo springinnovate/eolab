@@ -1,0 +1,25 @@
+schema: eolab.model/v1
+id: habitat-input-map
+version: "1.0.0"
+title: Map an ecosystem input
+description: Prepare one ecosystem predictor or observed response for the selected study area, year and interpolation.
+inputs:
+  variable:
+    type: habitat_input_map
+    label: Ecosystem input and analysis area
+parameters: {}
+steps:
+  - id: prepare
+    operation: habitat.input-map.v1
+    inputs:
+      variable: {input: variable}
+    parameters: {}
+outputs:
+  input_map:
+    type: raster
+    label: Ecosystem input
+    source: prepare.input_map
+    role: result
+    presentation: map
+    saveEligible: true
+executionProfile: habitat-condition

@@ -263,6 +263,9 @@ def admission_boundary(
             tmp_path / "authorized.tif", RasterSourceIdentity(1, 20, 30, 40)
         )
     )
+    dependencies = HabitatSubmissionDependencies(
+        preparation_selections, selections, cache_directory, LocalReadSlots(1)
+    )
     service = ProcessingService(
         jobs,
         Mock(),
@@ -270,9 +273,8 @@ def admission_boundary(
         model_authorizer=raster_authorizer,
         areas=selections,
         operation_submission_dependencies={
-            OPERATION: HabitatSubmissionDependencies(
-                preparation_selections, selections, cache_directory, LocalReadSlots(1)
-            )
+            OPERATION: dependencies,
+            "habitat.input-map.v1": dependencies,
         },
     )
     return AdmissionBoundary(
@@ -286,11 +288,66 @@ def admission_boundary(
     )
 
 
+@pytest.mark.parametrize(
+    ("area", "band", "error"),
+    [
+        ("prepared-aoi", "d02", None),
+        ("arbitrary-area", "d02", "habitat_preparation_selection_unavailable"),
+        ("prepared-aoi", "d01", "invalid_habitat_band"),
+    ],
+)
+def test_input_map_checks_catalog_membership_and_band(
+    admission_boundary: AdmissionBoundary, area: str, band: str, error: str | None
+) -> None:
+    """Queue only an eligible Catalog area and a scientific data band.
+
+    Args:
+        admission_boundary: Real model submission with an isolated job store.
+        area: Recorded or unknown area identifier.
+        band: Configured response or reference-only band.
+        error: Expected admission error, or None for an accepted map.
+    """
+    service = admission_boundary.service
+    definition = service.model_registry.get("habitat-input-map", "1.0.0")
+    request = ModelRunRequest(
+        requestId=uuid4().hex,
+        label="Input map",
+        utcOffsetMinutes=0,
+        model={
+            "id": definition.id,
+            "version": definition.version,
+            "definitionSha256": definition.digest,
+        },
+        inputs={
+            "variable": {
+                "selection": _selection(area).model_dump(mode="json", by_alias=True),
+                "year": 2018,
+                "grid": {
+                    "crs": "EPSG:6933",
+                    "pixel_size": [500, 500],
+                    "origin": [0, 0],
+                },
+                "band": band,
+            }
+        },
+    )
+    if error:
+        with pytest.raises(ProcessingError) as failure:
+            asyncio.run(service.submit_model_run(OWNER, request))
+        assert failure.value.code == error
+        admission_boundary.jobs.submit.assert_not_called()
+    else:
+        assert (
+            asyncio.run(service.submit_model_run(OWNER, request))["status"] == "queued"
+        )
+        assert admission_boundary.jobs.submit.call_args.args[0] == OWNER
+
+
 @pytest.mark.parametrize("cached_tiles", [0, 2, 4])
 def test_current_coverage_controls_admission_without_changing_captured_inputs(
     admission_boundary: AdmissionBoundary, cached_tiles: int
 ) -> None:
-    """Block zero coverage, accept partial/full coverage and retain independent references.
+    """Admit cold, partial and fully prepared areas and retain independent references.
 
     Args:
         admission_boundary: Actual service with one saved assessment selection.
@@ -301,32 +358,25 @@ def test_current_coverage_controls_admission_without_changing_captured_inputs(
         "a" * 64, 2018, 4, cached_tiles, 4 - cached_tiles
     )
     request = _request(boundary.service.model_registry)
-    if cached_tiles == 0:
-        with pytest.raises(ProcessingError) as error:
-            asyncio.run(boundary.service.submit_model_run(OWNER, request))
-        assert error.value.code == "habitat_inputs_not_prepared"
-        assert error.value.status == 409
-        boundary.jobs.submit.assert_not_called()
-    else:
-        response = asyncio.run(boundary.service.submit_model_run(OWNER, request))
-        assert response["status"] == "queued"
-        plan = boundary.jobs.submit.call_args.args[2]
-        boundary.jobs.recent_model_stage_timings.assert_called_once()
-        assert plan.summary["timingWork"]["tiles"] == cached_tiles
-        assert plan.summary["timingWork"]["predictors"] == 20
-        assert plan.summary["timingWork"]["responses"] == 18
-        assert response["completionEstimate"] == {
-            "lowerSeconds": None,
-            "upperSeconds": None,
-        }
-        queued = ModelRunSpec.model_validate(plan.specification).calculation
-        assert isinstance(queued, QueuedHabitat)
-        assert queued.request.catalogSelection == _selection()
-        assert queued.request.references.selection == _selection("reference-sites")
-        assert plan.retained_metadata["invocation"]["inputs"] == request.inputs
-        assert queued.request.stack == HabitatEarthEngineStack(
-            kind="earthEngine", year=2018
-        )
+    response = asyncio.run(boundary.service.submit_model_run(OWNER, request))
+    assert response["status"] == "queued"
+    plan = boundary.jobs.submit.call_args.args[2]
+    boundary.jobs.recent_model_stage_timings.assert_called_once()
+    assert plan.summary["timingWork"]["tiles"] == 4
+    assert plan.summary["timingWork"]["predictors"] == 20
+    assert plan.summary["timingWork"]["responses"] == 18
+    assert response["completionEstimate"] == {
+        "lowerSeconds": None,
+        "upperSeconds": None,
+    }
+    queued = ModelRunSpec.model_validate(plan.specification).calculation
+    assert isinstance(queued, QueuedHabitat)
+    assert queued.request.catalogSelection == _selection()
+    assert queued.request.references.selection == _selection("reference-sites")
+    assert plan.retained_metadata["invocation"]["inputs"] == request.inputs
+    assert queued.request.stack == HabitatEarthEngineStack(
+        kind="earthEngine", year=2018
+    )
     boundary.preparation_selections.contains.assert_called_once_with(_selection())
     boundary.selections.resolve_for_sampling.assert_awaited_once_with(_selection())
     boundary.coverage.assert_awaited_once_with(

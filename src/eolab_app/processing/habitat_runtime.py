@@ -60,7 +60,7 @@ def describe_habitat_workload(
         "folds": request.settings.fold_count,
         "masks": int(request.references.kind == "raster")
         + int(request.habitat_mask is not None),
-        "tiles": None if coverage is None else coverage.cached_tiles,
+        "tiles": None if coverage is None else coverage.required_tiles,
         "tileCells": tile_cells,
         "sourceArea": source_area,
     }

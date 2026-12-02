@@ -580,8 +580,9 @@ export class ModelsView {
         const inputs = this.element("details", "", "models-details"); inputs.append(this.element("summary", "Inputs used for this run"));
         const inputsBody = this.element("div"); inputs.append(inputsBody);
         const details = this.recipeDetails();
-        this.elements.run.replaceChildren(heading, created, nameEditor, status, progress, estimate, stageTimings, error, result, actions, deletion, feedback, expiry, inputs, details.root);
-        this.run = {id, title, created, rename, nameEditor, nameInput, saveName, cancelName, editingName: false,
+        const inputMapHost = this.element("div");
+        this.elements.run.replaceChildren(heading, created, nameEditor, status, progress, estimate, stageTimings, error, result, inputMapHost, actions, deletion, feedback, expiry, inputs, details.root);
+        this.run = {id, inputMapHost, title, created, rename, nameEditor, nameInput, saveName, cancelName, editingName: false,
             status, progress, estimate, stageTimings, stageList, error, result, cancel, duplicate, renew, deletion, remove, confirmation, warning, confirm, keep, feedback, expiry, inputs, inputsBody, details};
     }
 
@@ -660,6 +661,16 @@ export class ModelsView {
             const reduction = inputs.find(([, input]) => input.type === "temporal_reduction");
             if (interval && reduction) result = {...result, label: describeTemporalResult(invocation.inputs[interval[0]], invocation.inputs[reduction[0]])};
         }
+        r.inputMapHost.hidden = !(available && result?.inputMaps && invocation && state.habitatInputMaps);
+        if (!r.inputMapHost.hidden) {
+            if (!r.inputMap) {
+                const ui = {element: this.element.bind(this), field: this.field.bind(this),
+                    button: this.button.bind(this), options: this.options.bind(this)};
+                r.inputMap = this.getSetupIntegration(invocation.model.definition)?.buildRunInputMap?.(ui);
+                if (r.inputMap) r.inputMapHost.append(r.inputMap.root);
+            }
+            r.inputMap?.renderResult(invocation, result.inputMaps, state.habitatInputMaps);
+        }
         const listResultMaps = job?.model.id === "habitat-condition";
         const signature = JSON.stringify([available, result, job?.artifacts, listResultMaps]);
         if (r.resultSignature !== signature) {
@@ -682,6 +693,13 @@ export class ModelsView {
                 const owned = integration?.describeInput?.(invocation, name);
                 if (owned != null) {
                     for (const row of owned) list.append(this.element("dt", row.label), this.element("dd", row.value));
+                    continue;
+                }
+                if (input.type === "habitat_input_map") {
+                    list.append(this.element("dt", "Input raster"), this.element("dd", `${value.band} · ${value.year}`),
+                        this.element("dt", "Analysis area"), this.element("dd", describeModelArea({kind: "catalogSelection", selection: value.selection}, invocation.vectorInputNames)));
+                    for (const [alias, method] of Object.entries(value.interpolation ?? {}))
+                        list.append(this.element("dt", `Interpolation for ${alias}`), this.element("dd", interpolationLabels[method]));
                     continue;
                 }
                 if (input.type === "habitat_stack") {

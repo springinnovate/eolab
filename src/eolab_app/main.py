@@ -74,6 +74,9 @@ from eolab_app.catalog_selection import (
 from eolab_app.processing.habitat_raster_cache import HabitatInputCacheCleanup
 from eolab_app.processing.artifacts import LocalJobArtifacts
 from eolab_app.processing.job_store import PostgresJobStore
+from eolab_app.processing.habitat_input_map import (
+    OPERATION as HABITAT_INPUT_MAP_OPERATION,
+)
 from eolab_app.processing.habitat_preparation_selections import (
     HabitatSubmissionDependencies,
     PostgresHabitatPreparationSelections,
@@ -378,6 +381,7 @@ def create_app(
         read_filter_drawing=read_filter_drawing,
         operation_submission_dependencies={
             HABITAT_CONDITION_OPERATION: habitat_submission_dependencies,
+            HABITAT_INPUT_MAP_OPERATION: habitat_submission_dependencies,
             HABITAT_INPUT_PREPARATION_OPERATION: habitat_submission_dependencies,
         },
     )
@@ -1192,6 +1196,10 @@ async def run_processing_worker() -> None:
             lambda identifier: uploads.storage.is_available(identifier, "raster"),
             lambda identifier: jobs.available_result(identifier) is not None,
         )
+        habitat_input_runtime = (
+            settings.habitat_earth_engine
+            or settings.processing_data_path / "habitat-cache"
+        )
         async with asyncio.TaskGroup() as workers:
             for _ in range(limits.worker_count):
                 execution_native = create_native_process(limits)
@@ -1208,9 +1216,8 @@ async def run_processing_worker() -> None:
                     upload_storage=uploads.storage,
                     cleanup_operation_files=cleanup_habitat_inputs,
                     operation_settings={
-                        "habitat.condition.v1": (
-                            settings.processing_data_path / "habitat-cache"
-                        ),
+                        HABITAT_INPUT_MAP_OPERATION: habitat_input_runtime,
+                        HABITAT_CONDITION_OPERATION: habitat_input_runtime,
                         HABITAT_INPUT_PREPARATION_OPERATION: settings.habitat_earth_engine,
                         HABITAT_BULK_PREPARATION_OPERATION: settings.habitat_earth_engine,
                     },

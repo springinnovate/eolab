@@ -85,6 +85,7 @@ from eolab_app.processing.downstream_models import (
 from eolab_app.processing.prepared_hydrology import HydrologySources
 from eolab_app.processing import flow_area, flow_area_operation as flow
 from eolab_app.processing.habitat_runtime import estimate_habitat_completion
+from eolab_app.processing import habitat_input_map as input_map
 from eolab_app.processing import habitat_operation as habitat
 from eolab_app.processing import habitat_preparation as habitat_inputs
 from eolab_app.processing import habitat_bulk_preparation as habitat_bulk
@@ -360,6 +361,51 @@ OPERATIONS = MappingProxyType(
                 ),
             ),
             ModelOperation[
+                input_map.InputMapRequest,
+                input_map.QueuedInputMap,
+                input_map.InputMapPlan,
+            ](
+                id=input_map.OPERATION,
+                inputs=(("variable", "habitat_input_map"),),
+                parameters=(),
+                output=OperationOutput(
+                    "input_map", "raster", "map", "image/tiff", "Ecosystem input"
+                ),
+                execution_profile="habitat-condition",
+                queued_type=input_map.QueuedInputMap,
+                prepared_type=input_map.InputMapPlan,
+                policy_type=input_map.InputMapPolicy,
+                bind=lambda inputs, parameters, request_id, label: input_map.InputMapRequest.model_validate(
+                    inputs["variable"]
+                ),
+                before_queue=input_map.validate_input_map,
+                source=None,
+                primary_input=None,
+                polygon_inputs=lambda request: {},
+                vector_selections=lambda request: {"area": request.selection},
+                queue=lambda request, polygons: input_map.queue_input_map(request),
+                prepare=input_map.prepare_input_map,
+                execution_inputs=input_map.prepare_map_execution,
+                execution=lambda spec, context: (
+                    input_map.input_map_target,
+                    "map",
+                    context.aggregate_limits,
+                ),
+                policy=lambda spec: spec.policy,
+                result=raster.describe_raster_result,
+                outcome=raster.describe_raster_outcome,
+                input_adapters=(
+                    ("habitat_input_map", TypeAdapter(input_map.InputMapRequest)),
+                ),
+                progress_descriptions=(
+                    (
+                        "fetching_habitat_tiles",
+                        "Preparing missing ecosystem input tiles",
+                    ),
+                    ("creating_input_map", "Writing the selected input map"),
+                ),
+            ),
+            ModelOperation[
                 HabitatBulkPreparationInputs,
                 QueuedHabitatBulkPreparation,
                 HabitatBulkPreparationSpec,
@@ -576,6 +622,10 @@ OPERATIONS = MappingProxyType(
                     (
                         "preparing_habitat_grid",
                         "Reading the analysis area and building the model grid",
+                    ),
+                    (
+                        "fetching_habitat_tiles",
+                        "Preparing missing ecosystem input tiles",
                     ),
                     ("opening_habitat_inputs", "Opening the selected input rasters"),
                     (
