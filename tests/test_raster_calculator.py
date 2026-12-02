@@ -341,22 +341,30 @@ def test_area_statistics_use_each_rasters_valid_cells_on_the_output_grid(
 
 
 @pytest.mark.parametrize(
-    ("formula", "expected_cells", "passes_per_raster"),
+    ("formula", "expected_cells", "passes_per_raster", "expected_predictor"),
     [
-        ("a + b", [1, np.nan, 5, 7], [1, 1]),
-        ("a / 4 + 24 < 25", [1, 1, 0, 0], [1]),
-        ("a + b + (area_max(a) - area_min(a))", [7, np.nan, 11, 13], [1, 2]),
-        ("area_count(a)", [4] * 4, [2]),
-        ("area_sum(a)", [12] * 4, [2]),
-        ("area_mean(a)", [3] * 4, [2]),
-        ("area_stdev(a)", [math.sqrt(5)] * 4, [2]),
+        ("a + b", [1, np.nan, 5, 7], [1, 1], 3),
+        ("a / 4 + 24 < 25", [1, 1, 0, 0], [1], 1),
+        ("(a >= 2) * (a < 6)", [0, 1, 1, 0], [1], 1),
+        ("+(max(0, min(1, a > 0)))", [0, 1, 1, 1], [1], 1),
+        ("(a > 0) ^ (a > 5) / (a >= 2)", [np.nan, 1, 1, 1], [1], 1),
+        ("a >= area_mean(a)", [0, 0, 1, 1], [2], 1),
+        ("(a >= 2) + (a < 6)", [1, 2, 2, 1], [1], 3),
+        ("a * (a < 5)", [0, 2, 4, 0], [1], 3),
+        ("a - a", [0, 0, 0, 0], [1], 3),
+        ("a + b + (area_max(a) - area_min(a))", [7, np.nan, 11, 13], [1, 2], 3),
+        ("area_count(a)", [4] * 4, [2], 3),
+        ("area_sum(a)", [12] * 4, [2], 3),
+        ("area_mean(a)", [3] * 4, [2], 3),
+        ("area_stdev(a)", [math.sqrt(5)] * 4, [2], 3),
         (
             "b + area_min(a) + area_max(a) + area_count(a) + area_sum(a)"
             " + area_mean(a) + area_stdev(a) + area_mean(a)",
             [29 + math.sqrt(5), np.nan, 29 + math.sqrt(5), 29 + math.sqrt(5)],
             [1, 2],
+            3,
         ),
-        ("area_count(b) - area_count(a)", [511, np.nan, 511, 511], [2, 2]),
+        ("area_count(b) - area_count(a)", [511, np.nan, 511, 511], [2, 2], 3),
     ],
 )
 def test_area_functions_share_block_reads(
@@ -364,14 +372,17 @@ def test_area_functions_share_block_reads(
     formula: str,
     expected_cells: list[float],
     passes_per_raster: list[int],
+    expected_predictor: int,
 ) -> None:
-    """Check output values and count native block reads on matching input grids.
+    """Check published values and encoding while counting native block reads.
 
     Args:
         tmp_path: Working directory for real GeoTIFF inputs and the published output.
         formula: Calculator expression submitted to the worker.
         expected_cells: Published values at the four positions where A has data.
         passes_per_raster: Sorted read counts per referenced input for each block.
+        expected_predictor: TIFF predictor for full resolution and overviews, 1
+            for no predictor or 3 for floating-point differencing.
     """
     a = np.full((1, 516), -9999, dtype="float64")
     a[0, [0, 2, 511, 512]] = [0, 2, 4, 6]
@@ -417,6 +428,8 @@ def test_area_functions_share_block_reads(
     expected[0, [0, 2, 511, 512]] = expected_cells
     with rasterio.open(tmp_path / "result.tif") as output:
         np.testing.assert_allclose(output.read(1), expected)
+    with tifffile.TiffFile(tmp_path / "result.tif") as output_tiff:
+        assert {page.predictor for page in output_tiff.pages} == {expected_predictor}
     assert result.valid_pixels == np.isfinite(expected_cells).sum()
 
 

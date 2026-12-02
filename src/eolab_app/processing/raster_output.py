@@ -164,6 +164,7 @@ def write_float64_cog(
     unit: str | None,
     *,
     reference: Path | None = None,
+    use_floating_point_predictor: bool = True,
     output_name: str,
     description: str,
 ) -> ProducedFile:
@@ -180,6 +181,8 @@ def write_float64_cog(
             Compound grids explicitly label this as unknown so the vertical
             coordinate unit cannot be mistaken for the unit of the formula.
         reference: Authorized GeoTIFF when matching an existing raster grid.
+        use_floating_point_predictor: Apply floating-point differencing before
+            DEFLATE compression. Disable it for known 0/1 masks.
         output_name: Recipe output name associated with the destination.
         description: File description for output-integrity errors, such as
             "The temporal result".
@@ -210,7 +213,7 @@ def write_float64_cog(
         destination,
         driver="COG",
         BLOCKSIZE=block_size,
-        PREDICTOR="YES",
+        PREDICTOR="YES" if use_floating_point_predictor else "NO",
         OVERVIEW_RESAMPLING="NEAREST",
         COMPRESS="DEFLATE",
         NUM_THREADS="2",
