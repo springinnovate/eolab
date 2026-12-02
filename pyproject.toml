@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = { file = "LICENSE" }
 dependencies = [
-    "nhi-terrestrial-integrity-modeling[xgboost] @ https://codeload.github.com/springinnovate/nhi-terrestrial-integrity-modeling/tar.gz/2ecd77ebf6ef445f7734af2327bc50d518c42ae7#sha256=635682cbb894965cec8f31aa52beaa8d09161f8a45f1fbbe02fed5d200adf16c",
+    "nhi-terrestrial-integrity-modeling[xgboost] @ https://codeload.github.com/springinnovate/nhi-terrestrial-integrity-modeling/tar.gz/f71b7d2f6fdc4d9fd8b3eaa9d8ef18f96800f124#sha256=1a2142dcc0a72380225b227c54a785936867a85c3e697a27c3b7b83c05f46a61",
     "earthengine-api==1.7.50",
     "wwf-es-beneficiaries==0.0.0+ga4022421baa2",
     "ecoshard @ https://github.com/springinnovate/ecoshard/archive/6bd106862a2cb2517f91f9bd7ca8bb071ccb6013.tar.gz#sha256=e751808a1dc57dfc2236e96f41209ed82dfa85ee492d146da339a8249a001f3b",

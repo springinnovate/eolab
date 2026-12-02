@@ -363,7 +363,7 @@ def mask_habitat_bands(
     aoi: BaseGeometry,
     directory: Path,
     limits: RasterAggregateLimits,
-) -> Iterator[list[RasterBand]]:
+) -> Iterator[tuple[list[RasterBand], RasterBand | None]]:
     """Expose the full-grid AOI membership that governs sampling and prediction.
 
     Rasterizing a polygon clipped to each sampling tile can select different
@@ -378,8 +378,9 @@ def mask_habitat_bands(
         limits: Processing settings for the existing disk-backed rasterizer.
 
     Yields:
-        Bands in caller order. A single virtual dataset shares the AOI mask
-        without writing data rasters or modifying reusable sources.
+        Bands in caller order and their full-grid binary area mask for prediction.
+        The mask is None when every pixel center is inside the area. Both the
+        mask and the virtual bands remain readable for the life of this context.
 
     Raises:
         OSError: If temporary files cannot be written, read or removed.
@@ -390,7 +391,7 @@ def mask_habitat_bands(
     left, top = dataset.transform * (0.25, 0.25)
     right, bottom = dataset.transform * (dataset.width - 0.25, dataset.height - 0.25)
     if aoi.covers(box(left, bottom, right, top)):
-        yield bands
+        yield bands, None
         return
 
     with (
@@ -436,10 +437,11 @@ def mask_habitat_bands(
         ElementTree.SubElement(source, "SourceBand").text = "1"
         path = Path(temporary) / "bands.vrt"
         ElementTree.ElementTree(root).write(path, encoding="utf-8")
-        yield [
+        masked_bands = [
             RasterBand(band.name, path, index)
             for index, band in enumerate(bands, start=1)
         ]
+        yield masked_bands, RasterBand("assessment_area", Path(mask.name))
 
 
 def acquire_habitat_inputs(
@@ -738,7 +740,7 @@ def calculate_habitat(
             )
             for index, name in enumerate(names)
         ]
-        bands_in_area = resources.enter_context(
+        bands_in_area, prediction_aoi_mask = resources.enter_context(
             mask_habitat_bands(bands, dataset, aoi, directory, limits)
         )
         result = run_habitat_condition(
@@ -762,6 +764,7 @@ def calculate_habitat(
             ),
             progress=report_model_work,
             allow_local_validation=True,
+            prediction_aoi_mask=prediction_aoi_mask,
         )
     progress.report("finalizing_habitat_outputs")
     additional_maps = write_habitat_map_cogs(
