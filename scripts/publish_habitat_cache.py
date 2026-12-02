@@ -16,7 +16,10 @@ from nhi_terrestrial_integrity_modeling.analysis_config import (
     load_raster_stack_configuration,
 )
 from osgeo import gdal
-from eolab_app.processing.habitat_earth_engine import habitat_band_method
+from eolab_app.processing.habitat_earth_engine import (
+    habitat_band_method,
+    habitat_interpolation_source,
+)
 
 STACK_RESOURCE = files("nhi_terrestrial_integrity_modeling.config").joinpath(
     "south_africa_reference_condition_analysis.toml"
@@ -181,7 +184,7 @@ def publish_stack(
                         "BLOCKSIZE=512",
                         (
                             "RESAMPLING=NEAREST"
-                            if band.data_type != "continuous"
+                            if habitat_interpolation_source(stack, band) is None
                             else "RESAMPLING=AVERAGE"
                         ),
                     ],

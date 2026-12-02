@@ -97,6 +97,14 @@ def test_publish_years_bands_masks_and_resume(tmp_path: Path) -> None:
             assert dataset.count == 1
             assert dataset.descriptions == (label,)
             assert dataset.overviews(1)
+            if dataset.tags()["EOLAB_BAND_ID"] in {"d17", "d30", "d35"}:
+                downsampled = dataset.read(
+                    1, out_shape=(2, dataset.width // 2), masked=True
+                )
+                assert np.isin(
+                    downsampled.compressed(),
+                    [0, year + i, year + i + 1, year + i + 150],
+                ).all()
             assert dataset.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
             assert dataset.transform == from_origin(0, 0, 500, 500)
             pixels = dataset.read(1, masked=True)
