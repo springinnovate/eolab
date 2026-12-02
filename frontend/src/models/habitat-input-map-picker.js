@@ -1,24 +1,57 @@
-/** Map a prepared raster from a dataset row or a completed ecosystem fit. */
-export class HabitatInputMapPicker {
-    /** Build a stable variable selector and accessible action status.
-     * @param {Object} ui Element, field, options and button builders.
-     * @param {string} id Unique form control identity.
-     * @param {string} caption Variable label identifying this dataset or completed fit.
+/** Map one prepared band using the fit area's independent input-map action. */
+export class HabitatBandMapAction {
+    /** Build a button and live status for the displayed band.
+     * @param {Object} ui Element and button builders.
      */
-    constructor(ui, id, caption) {
-        this.ui = ui;
+    constructor(ui) {
         this.root = ui.element("div", "", "models-habitat-map-choice");
-        this.variable = ui.element("select");
         this.add = ui.button("Add to map", () => {
-            if (this.input) void this.maps.add(this.input, this.bands[this.variable.value]);
+            if (this.input) void this.maps.add(this.input, this.label);
         }, "models-action");
         this.status = ui.element("p", "", "models-help");
         this.status.setAttribute("role", "status");
-        this.field = ui.field(id, caption, this.variable);
-        this.name = ui.element("span");
         this.progress = ui.element("progress");
         this.progress.setAttribute("aria-label", "Input map preparation");
-        this.root.append(this.field, this.name, this.add, this.progress, this.status);
+        this.root.append(this.add, this.progress, this.status);
+    }
+
+    /** Bind the displayed band and report its preparation or map status.
+     * @param {Object|null} input Prepared band, year and analysis area, or null until an area is chosen.
+     * @param {string} label Band name identifying this action.
+     * @param {Object} maps Map submission and status callbacks.
+     * @return {void}
+     */
+    showBand(input, label, maps) {
+        Object.assign(this, {input, label, maps});
+        const state = this.input && maps?.status(input);
+        this.add.disabled = !maps || !input || Boolean(state?.busy || state?.onMap);
+        this.add.textContent = state?.busy ? "Working…" : state?.onMap ? "On map" : "Add to map";
+        this.add.setAttribute("aria-label", `${this.add.textContent} · ${label}`);
+        this.progress.hidden = !state?.busy;
+        if (state?.progress?.total > 0) {
+            this.progress.max = state.progress.total;
+            this.progress.value = state.progress.completed ?? 0;
+        } else this.progress.removeAttribute("value");
+        this.status.textContent = state?.message || (!input ? "Choose an analysis area to map its inputs." : "");
+        this.status.hidden = !this.status.textContent;
+    }
+}
+
+/** Choose among the input rasters recorded by a completed fit. */
+export class HabitatInputMapPicker extends HabitatBandMapAction {
+    /** Build the saved-run variable selector.
+     * @param {Object} ui Element, field, options and button builders.
+     * @param {string} id Unique select identity.
+     * @param {string} caption Accessible variable label.
+     */
+    constructor(ui, id, caption) {
+        super(ui);
+        this.ui = ui;
+        this.variable = ui.element("select");
+        this.field = ui.field(id, caption, this.variable);
+        this.name = ui.element("span");
+        this.root.insertBefore(this.field, this.add);
+        this.root.insertBefore(this.name, this.add);
         this.variable.addEventListener("change", () => this.updateAction());
     }
 
@@ -42,17 +75,7 @@ export class HabitatInputMapPicker {
      * @return {void}
      */
     updateAction() {
-        this.input = this.settings && this.variable.value ? {...this.settings, band: this.variable.value} : null;
-        const state = this.input && this.maps?.status(this.input);
-        this.add.disabled = !this.maps || !this.input || Boolean(state?.busy || state?.onMap);
-        this.add.textContent = state?.busy ? "Working…" : state?.onMap ? "On map" : "Add to map";
-        this.add.setAttribute("aria-label", `${this.add.textContent} · ${this.bands[this.variable.value] ?? "input raster"}`);
-        this.progress.hidden = !state?.busy;
-        if (state?.progress?.total > 0) {
-            this.progress.max = state.progress.total;
-            this.progress.value = state.progress.completed ?? 0;
-        } else this.progress.removeAttribute("value");
-        this.status.textContent = state?.message || (!this.settings ? "Choose an analysis area to map its inputs." : "");
-        this.status.hidden = !this.status.textContent;
+        const band = this.variable.value;
+        this.showBand(this.settings && band ? {...this.settings, band} : null, this.bands[band] ?? "input raster", this.maps);
     }
 }

@@ -133,12 +133,8 @@ class HabitatEarthEngineStack(HabitatSchema):
         kind: Selects the literal string "earthEngine".
         year: Supported source year.
         interpolation: Overrides for continuous source values used to prepare this stack.
-        predictorDatasets: Configured source aliases used as predictors. Omission
-            selects all predictor datasets; explicit empty selections are invalid.
-        responseDatasets: Configured source aliases used as observed responses.
-            Omission selects all response datasets; at least one is required.
-            Role membership is independent. Both roles share source interpolation. A band with
-            several sources is included only when all are selected for its role.
+        predictorBands: Selected scientific predictor IDs. Omission selects all.
+        responseBands: Selected scientific response IDs. Omission selects all.
     """
 
     kind: Literal["earthEngine"]
@@ -146,21 +142,14 @@ class HabitatEarthEngineStack(HabitatSchema):
         default_factory=dict, exclude_if=lambda methods: not methods
     )
     year: Annotated[int, Field(strict=True)]
-    predictorDatasets: Annotated[tuple[str, ...], Field(min_length=1)] = Field(
+    predictorBands: Annotated[tuple[str, ...], Field(min_length=1)] = Field(
         default_factory=tuple
     )
-    responseDatasets: Annotated[tuple[str, ...], Field(min_length=1)] = Field(
+    responseBands: Annotated[tuple[str, ...], Field(min_length=1)] = Field(
         default_factory=tuple
     )
 
-    _band_ids: tuple[str, ...] = PrivateAttr()
-    _selected_band_counts: dict[str, int] = PrivateAttr(default_factory=dict)
     _tile_pixels: int = PrivateAttr()
-
-    @property
-    def selected_band_ids(self) -> tuple[str, ...]:
-        """Return selected scientific band IDs for local cache availability checks."""
-        return self._band_ids
 
     def selected_grid_work(self) -> tuple[int, int, int]:
         """Return the accepted predictor and response counts and pixels per prepared tile.
@@ -170,61 +159,47 @@ class HabitatEarthEngineStack(HabitatSchema):
             configuration. These measurements are private and need no second file read.
         """
         return (
-            self._selected_band_counts["predictor"],
-            self._selected_band_counts["response"],
+            len(self.predictorBands),
+            len(self.responseBands),
             self._tile_pixels,
         )
 
     @model_validator(mode="after")
-    def check_dataset_selection(self) -> Self:
-        """Admit known role-specific datasets and expand omitted choices to all.
+    def check_band_selection(self) -> Self:
+        """Expand omitted roles and admit role-specific bands in scientific stack order.
 
         Returns:
-            This immutable selection with effective aliases in configuration order.
+            The selected bands for this assessment year.
 
         Raises:
-            ValueError: If the year or dataset choices are invalid or provide no usable band for a role.
+            ValueError: If a band is unknown, repeated, or ineligible for its role.
             OSError: If the installed scientific configuration cannot be read.
         """
         configuration = load_habitat_stack(self.year, self.interpolation)
-        roles = get_habitat_dataset_roles(configuration)
         self._tile_pixels = configuration.grid.tile_size_pixels**2
         for field_name, role in (
-            ("predictorDatasets", "predictor"),
-            ("responseDatasets", "response"),
+            ("predictorBands", "predictor"),
+            ("responseBands", "response"),
         ):
-            available = tuple(key for key, values in roles.items() if role in values)
+            available = tuple(
+                band.identifier for band in configuration.bands if band.role == role
+            )
             selected = (
                 getattr(self, field_name)
                 if field_name in self.model_fields_set
                 else available
             )
-            if len(selected) != len(set(selected)):
-                raise ValueError("Choose each dataset only once within a model role.")
-            if set(selected) - set(available):
-                raise ValueError(f"Choose configured {role} datasets.")
-            band_count = sum(
-                band.role == role and set(band.source_dataset_keys).issubset(selected)
-                for band in configuration.bands
-            )
-            if not band_count:
+            if (
+                not selected
+                or len(set(selected)) != len(selected)
+                or set(selected) - set(available)
+            ):
                 raise ValueError(
-                    f"Choose datasets that supply at least one {role} band."
+                    f"Choose one or more distinct configured {role} bands."
                 )
-            self._selected_band_counts[role] = band_count
             object.__setattr__(
                 self, field_name, tuple(key for key in available if key in selected)
             )
-        self._band_ids = tuple(
-            band.identifier
-            for band in configuration.bands
-            if band.role in ("predictor", "response")
-            and set(band.source_dataset_keys).issubset(
-                self.predictorDatasets
-                if band.role == "predictor"
-                else self.responseDatasets
-            )
-        )
         return self
 
 

@@ -192,7 +192,6 @@ class HabitatBandUse(BaseModel):
         variable: Display name of the prepared raster produced by this computation.
         bands: Earth Engine band names read from this dataset.
         interpolationSource: Source whose interpolation controls this band, or None for fixed nearest.
-        requiredDatasets: Dataset choices that must all be selected in this role.
         periods: Time period used from this source for each allowed assessment year.
     """
 
@@ -200,7 +199,6 @@ class HabitatBandUse(BaseModel):
     variable: str
     interpolationSource: str | None
     bands: tuple[str, ...]
-    requiredDatasets: tuple[str, ...]
     periods: dict[int, str]
 
 
@@ -208,7 +206,7 @@ class HabitatDatasetSource(BaseModel):
     """Describe a linked dataset used by the configured Habitat input bands.
 
     Attributes:
-        id: Stable configured dataset alias used in submitted selections.
+        id: Configured alias identifying this band's source dataset.
         label: Human-readable dataset name shown in model setup.
         url: Catalog page describing the configured Earth Engine source.
         roles: Predictor and/or response roles derived from the configured bands.
@@ -285,7 +283,6 @@ def describe_habitat_datasets(
                         configuration, band
                     ),
                     bands=source.computation_bands[band.computation],
-                    requiredDatasets=band.source_dataset_keys,
                     periods={
                         year: _analysis_period(
                             configuration, key, band.computation, year

@@ -536,18 +536,12 @@ def calculate_habitat(
             predictor_names = tuple(
                 name
                 for name, band in bands.items()
-                if band.role == "predictor"
-                and all(
-                    key in stack.predictorDatasets for key in band.source_dataset_keys
-                )
+                if band.identifier in stack.predictorBands
             )
             response_names = tuple(
                 name
                 for name, band in bands.items()
-                if band.role == "response"
-                and all(
-                    key in stack.responseDatasets for key in band.source_dataset_keys
-                )
+                if band.identifier in stack.responseBands
             )
             selected_bands = predictor_names + response_names
             plan = prepared.tilePlan

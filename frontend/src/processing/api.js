@@ -10,11 +10,11 @@ import { PendingModelInputs } from "./model-inputs.js";
 
 /** A prepared Earth Engine dataset offered in Ecosystem Condition setup.
  * @typedef {Object} HabitatDatasetSource
- * @property {string} id Dataset identifier submitted with the model.
+ * @property {string} id Configured source dataset alias.
  * @property {string} label Human-readable dataset name.
  * @property {string} url Catalog entry for the configured source.
  * @property {Array<"predictor"|"response">} roles Roles served by the dataset.
- * @property {Record<string,Array<{id:string,variable:string,interpolationSource:string|null,bands:string[],requiredDatasets:string[],periods:Record<string,string>}>>} inputsByRole Prepared variable names, source bands, dependencies and time periods for the calculations in each role.
+ * @property {Record<string,Array<{id:string,variable:string,interpolationSource:string|null,bands:string[],periods:Record<string,string>}>>} inputsByRole Prepared variable names, source bands, dependencies and time periods for the calculations in each role.
  */
 
 /** Serialize one raster identity without carrying display state or file paths.
