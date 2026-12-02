@@ -10,6 +10,7 @@ import rasterio
 from rasterio.transform import from_origin
 
 from eolab_app.catalog.geotiff import build_stac_item
+from eolab_app.processing.habitat_earth_engine import load_habitat_stack
 from scripts.publish_habitat_cache import installed_stacks
 
 
@@ -32,6 +33,8 @@ def test_publish_years_bands_masks_and_resume(tmp_path: Path) -> None:
     for stack in installed_stacks().values():
         if stack.year not in years:
             continue
+        if stack.year == 2019:
+            stack = load_habitat_stack(2019, {"landsat_ndvi": "bilinear"})
         namespace = cache / stack.raster_configuration_sha256
         bands = {
             name: band
@@ -67,7 +70,13 @@ def test_publish_years_bands_masks_and_resume(tmp_path: Path) -> None:
                     dataset.write_mask(mask)
         if stack.year == 2019:
             (namespace / "configuration.json").write_text(
-                json.dumps({"year": stack.year, "configuration_sha256": namespace.name})
+                json.dumps(
+                    {
+                        "year": stack.year,
+                        "configuration_sha256": namespace.name,
+                        "interpolation": dict(stack.interpolation),
+                    }
+                )
             )
         for i, (name, band) in enumerate(bands.items(), 1):
             expected[name] = (stack.year, i, band.display_name, band.role)

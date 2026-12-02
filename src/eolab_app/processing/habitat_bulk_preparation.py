@@ -109,7 +109,11 @@ async def _active_preparation_areas(context: OperationContext) -> set[bytes]:
             if inputs is not None:
                 active.add(
                     encode_canonical_json(
-                        [inputs.selection.model_dump(mode="json"), inputs.year]
+                        [
+                            inputs.selection.model_dump(mode="json"),
+                            inputs.year,
+                            inputs.interpolation,
+                        ]
                     )
                 )
         if len(rows) < 100:
@@ -160,7 +164,7 @@ async def _check_and_queue_area(
             name=request.name, year=request.year, status="queued", jobId=previous["id"]
         )
     key = encode_canonical_json(
-        [request.selection.model_dump(mode="json"), request.year]
+        [request.selection.model_dump(mode="json"), request.year, request.interpolation]
     )
     if key in active:
         return HabitatBulkPreparationOutcome(
@@ -170,7 +174,7 @@ async def _check_and_queue_area(
         request.selection
     )
     coverage = await read_resolved_habitat_cache_coverage(
-        resolved, request.year, runtime.cache_directory
+        resolved, request.year, runtime.cache_directory, request.interpolation
     )
     if coverage.missing_tiles == 0:
         return HabitatBulkPreparationOutcome(
@@ -274,7 +278,9 @@ async def prepare_habitat_bulk_preparation(
                     status="failed",
                     detail="The Ecosystem Condition inputs for this area and year could not be prepared. Ask the administrator to check its source and scientific configuration.",
                 )
-            outcomes.append(outcome)
+            outcomes.append(
+                outcome.model_copy(update={"interpolation": request.interpolation})
+            )
             await context.report_progress(
                 {
                     "phase": "checking_habitat_areas",

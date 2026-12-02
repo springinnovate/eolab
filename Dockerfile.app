@@ -119,7 +119,7 @@ RUN python -m pip install --no-cache-dir --no-index --no-build-isolation \
     && python -m pip check \
     && cd /tmp && python -c "from eolab_app.processing.model_definitions import ModelRegistry; assert ModelRegistry.load_installed().list_models()" && cd /app \
     && python -c "from eolab_app.processing.downstream_runner import load_beneficiaries; assert callable(load_beneficiaries().calculate_downstream_coverage_from_conditional_raster)" \
-    && python -c "from nhi_terrestrial_integrity_modeling.prepared_runner import run_habitat_condition" \
+    && python -c "from nhi_terrestrial_integrity_modeling.prepared_runner import run_habitat_condition; from xgboost import XGBRegressor" \
     && python -c "import fiona; import rasterio; assert 'ESRI Shapefile' in fiona.supported_drivers; from osgeo import ogr, gdal_array; assert hasattr(ogr.Layer, 'GetArrowStreamAsNumPy'); from ecoshard.geoprocessing import routing; assert callable(routing.flow_dir_mfd)" \
     && python /usr/local/bin/application-build-report.py > /app/build-environment.json \
     && mkdir -p /processing-data /vector-uploads \

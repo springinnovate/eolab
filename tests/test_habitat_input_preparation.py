@@ -25,6 +25,8 @@ from eolab_app.processing.clip_models import RasterClipLimits
 from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineRuntime,
     HabitatEarthEngineSettings,
+    HabitatInterpolation,
+    inspect_habitat_cache,
 )
 from eolab_app.processing.habitat_preparation import (
     HabitatPreparationSources,
@@ -139,6 +141,7 @@ def _consumer_run_plan(
     definition: ModelDefinition,
     area: ResolvedCatalogSelection,
     references: ResolvedCatalogSelection,
+    interpolation: HabitatInterpolation,
 ) -> PreparedJobPlan:
     """Capture an ordinary Habitat model run consuming the prepared scientific tiles.
 
@@ -146,6 +149,7 @@ def _consumer_run_plan(
         definition: Existing small-fixture Habitat recipe.
         area: Original Catalog area also used by acquisition.
         references: Independent reference polygons needed only by model fitting.
+        interpolation: Source methods requested by the model user.
 
     Returns:
         Ordinary model job submission without a preparation-specific rendering path.
@@ -160,7 +164,11 @@ def _consumer_run_plan(
             "definitionSha256": definition.digest,
         },
         inputs={
-            "stack": {"kind": "earthEngine", "year": 2018},
+            "stack": {
+                "kind": "earthEngine",
+                "year": 2018,
+                "interpolation": interpolation,
+            },
             "area": {
                 "kind": "catalogSelection",
                 "selection": area.selection.model_dump(mode="json", by_alias=True),
@@ -187,12 +195,22 @@ def _consumer_run_plan(
     )
 
 
-@pytest.mark.parametrize("outcome", ["ready", "cancelled", "partial", "no_tiles"])
+@pytest.mark.parametrize(
+    ("outcome", "interpolation"),
+    [
+        ("ready", {}),
+        ("ready", {"era5_daily": "nearest", "landsat_ndvi": "bicubic"}),
+        ("cancelled", {}),
+        ("partial", {}),
+        ("no_tiles", {}),
+    ],
+)
 def test_preparation_worker_publishes_reports_and_preserves_shared_tiles(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     habitat_definition: ModelDefinition,
     outcome: str,
+    interpolation: HabitatInterpolation,
 ) -> None:
     """Acquire once, reuse in a model, or retain completed tiles after interruption.
 
@@ -201,6 +219,7 @@ def test_preparation_worker_publishes_reports_and_preserves_shared_tiles(
         monkeypatch: Bind controlled pixel transport at the native target boundary.
         habitat_definition: Existing recipe configured for small scientific fixtures.
         outcome: Complete all tiles, cancel a blocking request, or fail some or all requests.
+        interpolation: Source methods to prepare and reuse during inference.
     """
     area = write_selection(
         tmp_path / "areas.gpkg",
@@ -222,16 +241,19 @@ def test_preparation_worker_publishes_reports_and_preserves_shared_tiles(
         name="Selected landscape",
         selection=area.selection,
         year=2018,
+        interpolation=interpolation,
     )
     monkeypatch.setattr(
         habitat_preparation, "load_habitat_stack", _fixture_configuration
     )
     plan = build_habitat_input_preparation_submission(request)
+    configuration = _fixture_configuration(2018, interpolation)
     captured = {
+        **({"interpolation": interpolation} if interpolation else {}),
         "name": request.name,
         "selection": area.selection.model_dump(mode="json", by_alias=True),
         "year": 2018,
-        "configurationSha256": _fixture_configuration(2018).raster_configuration_sha256,
+        "configurationSha256": configuration.raster_configuration_sha256,
     }
     assert plan.summary == captured
     assert plan.retained_metadata == {"inputs": captured}
@@ -360,10 +382,28 @@ def test_preparation_worker_publishes_reports_and_preserves_shared_tiles(
             if outcome != "ready":
                 return
 
+            projected_area = box(0, 0, 24000, 16000)
+            assert (
+                inspect_habitat_cache(projected_area, configuration, cache).cached_tiles
+                == 6
+            )
+            if interpolation:
+                assert (
+                    inspect_habitat_cache(
+                        projected_area, _fixture_configuration(2018), cache
+                    ).cached_tiles
+                    == 0
+                )
+
             # A second preparation and an ordinary model run make no new pixel requests.
             for number, next_plan in (
                 (2, plan),
-                (3, _consumer_run_plan(habitat_definition, area, references)),
+                (
+                    3,
+                    _consumer_run_plan(
+                        habitat_definition, area, references, interpolation
+                    ),
+                ),
             ):
                 row = _claimed_job(next_plan, number)
                 configure_prepared_job_store(store, row)
@@ -409,7 +449,9 @@ def test_changed_scientific_identity_is_rejected_before_reading_sources(
     configuration = _fixture_configuration(2018)
     # The loader materializes this digest; replacing bands alone preserves it.
     changed = replace(configuration, raster_configuration_sha256="b" * 64)
-    monkeypatch.setattr(habitat_preparation, "load_habitat_stack", lambda year: changed)
+    monkeypatch.setattr(
+        habitat_preparation, "load_habitat_stack", lambda year, interpolation: changed
+    )
     monkeypatch.setattr(
         habitat_preparation, "read_habitat_polygons", Mock(side_effect=AssertionError)
     )

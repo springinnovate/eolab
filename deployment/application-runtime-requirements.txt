@@ -1,6 +1,9 @@
 # Linux x86_64 / CPython 3.12 wheels.
 # Generated from the deployed resolution; review changes before building.
 
+# The manylinux2014 XGBoost wheel is the upstream CPU build for this worker.
+xgboost @ https://files.pythonhosted.org/packages/f8/6a/41956f91ab984f2fa44529b2551d825a20d33807eba051a60d06ede2a87c/xgboost-2.1.4-py3-none-manylinux2014_x86_64.whl --hash=sha256:f1343a512e634822eab30d300bfc00bf777dc869d881cc74854b42173cfcdb14
+
 # Habitat condition fitting and scikit-learn's runtime dependencies.
 scikit-learn==1.6.1 --hash=sha256:2e69fab4ebfc9c9b580a7a80111b43d214ab06250f8a7ef590a4edf72464dd86
 joblib==1.5.0 --hash=sha256:206144b320246485b712fc8cc51f017de58225fa8b414a1fe1764a7231aca491

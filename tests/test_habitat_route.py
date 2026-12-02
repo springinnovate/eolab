@@ -45,6 +45,15 @@ def test_habitat_options_use_the_packaged_configuration_without_credentials(
     assert response.status_code == 200
     options = response.json()
     datasets = options.pop("datasets")
+    interpolation = options.pop("interpolation")
+    assert interpolation["era5_daily"] == "bilinear"
+    assert (
+        interpolation["landsat_ndvi"] == interpolation["modis_phenology"] == "nearest"
+    )
+    assert (
+        "srtm_landforms" not in interpolation
+        and "viirs_burned_area" not in interpolation
+    )
     assert options == {
         "defaultYear": 2018,
         "minimumYear": 2015,

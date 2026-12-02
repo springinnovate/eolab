@@ -165,10 +165,11 @@ def test_rotated_whole_raster_matches_full_grid_training_and_outputs(
                 polygon,
                 golden / "maps",
                 IntegrityConfiguration(
-                    **{
-                        key: getattr(settings, key)
-                        for key in IntegrityConfiguration.__dataclass_fields__
-                    }
+                    family="ridge",
+                    **settings.model_dump(
+                        include=set(IntegrityConfiguration.__dataclass_fields__)
+                        - {"family"}
+                    ),
                 ),
                 categorical_predictor_name=None,
                 samples_per_class_per_block=settings.samples_per_class_per_block,

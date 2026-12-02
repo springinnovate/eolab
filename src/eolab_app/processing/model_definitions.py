@@ -599,7 +599,11 @@ def validate_operation(definition: ModelDefinition) -> None:
                 name: definition.parameters[item.parameter].type
                 for name, item in step.parameters.items()
             }
-            == dict(contract.parameters)
+            == {
+                name: kind
+                for name, kind in contract.parameters
+                if name in step.parameters or name not in contract.optional_parameters
+            }
             and contract.output.kind in ("raster", "statistics", "timeSeries", "vector")
             and (
                 contract.output.kind != "vector"
@@ -631,6 +635,13 @@ def validate_operation(definition: ModelDefinition) -> None:
             "unsupported_model_operation",
             "The definition does not match an installed operation contract.",
         )
+
+
+# The Habitat recipe gained only a defaulted Ridge family choice between these
+# two definitions. Any other change still requires a fresh setup.
+PREVIOUS_RECIPE_DIGEST = {
+    "c1c5eb43fbbdba9c855501820078029ce105610df0e40aa354b01e776ceae4df": "bc59d02467536672845d4fa7c0202842a902dcfb974e4fab4df4f89d3b1a7fff",
+}
 
 
 class ModelRegistry:
@@ -714,7 +725,11 @@ class ModelRegistry:
         Returns:
             Definitions and their checksums, sorted by model ID and version.
         """
-        return [
-            {**item.to_document(), "definitionSha256": item.digest}
-            for _, item in sorted(self._entries.items())
-        ]
+        models = []
+        for _, item in sorted(self._entries.items()):
+            digest = item.digest
+            model = {**item.to_document(), "definitionSha256": digest}
+            if digest in PREVIOUS_RECIPE_DIGEST:
+                model["previousDefinitionSha256"] = PREVIOUS_RECIPE_DIGEST[digest]
+            models.append(model)
+        return models

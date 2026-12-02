@@ -512,9 +512,17 @@ class ModelRunList(ModelSchema):
 
 
 class AvailableModel(ModelDefinition):
-    """An installed recipe returned by discovery, including its definition checksum."""
+    """An installed recipe and the checksums accepted for its setup.
+
+    Attributes:
+        definitionSha256: Exact checksum to submit for a new run.
+        previousDefinitionSha256: Earlier setup that can be copied with recipe defaults.
+    """
 
     definitionSha256: Digest
+    previousDefinitionSha256: Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ModelLibrary(ModelSchema):

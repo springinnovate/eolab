@@ -1,4 +1,5 @@
 /** Present current Habitat cache storage, selected-area coverage and preparation history. */
+import { interpolationLabels } from "../habitat-interpolation.js";
 import { VectorFilterControls } from "../vector/filter-controls.js";
 import { EMPTY_VECTOR_FILTER, vectorFilterSummary } from "../vector/filter.js";
 import { ACTIVE_PREPARATION_STATES, RETRY_ALL_OPERATION, canRetryPreparation, preparationStatus } from "./api.js";
@@ -119,7 +120,11 @@ export class HabitatAdminView {
         selection.append(this.filterSummary, this.editFilter, this.filterHost, this.addArea);
         this.areas = this.element("div", "", "habitat-cards"); selection.append(this.areas);
         this.years = this.element("fieldset", "", "habitat-years"); this.years.append(this.element("legend", "Assessment years"));
-        selection.append(this.years);
+        this.interpolationControls = new Map();
+        this.interpolationGroup = this.element("details");
+        this.interpolationGroup.append(this.element("summary", "Source interpolation"),
+            this.element("p", "Choose how continuous source values are sampled onto the prepared grid. Counts, classes and masks use nearest neighbor."));
+        selection.append(this.years, this.interpolationGroup);
         const actions = this.element("div", "", "habitat-actions");
         this.check = this.button("Check cached inputs", () => this.handlers.check());
         this.prepare = this.button("Prepare inputs", () => this.handlers.prepare()); actions.append(this.check, this.prepare); selection.append(actions);
@@ -362,6 +367,10 @@ export class HabitatAdminView {
                 const status = failure.httpStatus === null ? "" : ` · HTTP ${failure.httpStatus}`;
                 const row = this.element("li");
                 row.append(this.element("strong", bulk ? `${failure.name} · ${failure.year}` : `Tile column ${failure.column}, row ${failure.row} · ${stage}${status}`));
+                for (const [alias, method] of Object.entries(failure.interpolation ?? {})) {
+                    const label = this.datasetLabels?.get(alias) ?? alias;
+                    row.append(this.element("p", `${label}: ${interpolationLabels[method]}`));
+                }
                 if (!bulk && failure.code === "earth_engine_empty_image") {
                     row.append(this.element("p", "A source calculation returned no image data, so this tile could not be prepared. Ask the administrator to check the source data and calculation for the selected year."),
                         this.element("p", `Technical details: ${failure.detail}`));
@@ -426,6 +435,24 @@ export class HabitatAdminView {
             this.yearControls.set(year, input); this.years.append(this.field(`habitat-year-${year}`, String(year), input));
         }
         for (const [year, input] of this.yearControls) { input.checked = state.years.includes(year); input.disabled = this.busy; }
+        if (state.options && !this.interpolationControls.size) {
+            this.datasetLabels = new Map(state.options.datasets.map(dataset => [dataset.id, dataset.label]));
+            for (const dataset of state.options.datasets) {
+                if (!state.options.interpolation?.[dataset.id]) continue;
+                const select = this.element("select");
+                for (const [method, label] of Object.entries(interpolationLabels)) {
+                    const option = this.element("option", label); option.value = method; select.append(option);
+                }
+                this.listen(select, "change", () => this.handlers.setInterpolation(dataset.id, select.value));
+                this.interpolationControls.set(dataset.id, select);
+                this.interpolationGroup.append(this.field(`habitat-interpolation-${dataset.id}`, dataset.label, select));
+            }
+        }
+        this.interpolationGroup.hidden = !state.options;
+        if (state.options) for (const [alias, select] of this.interpolationControls) {
+            select.value = state.interpolation[alias] ?? state.options.interpolation[alias];
+            select.disabled = this.busy;
+        }
         this.check.disabled = !state.areas.length || !state.years.length || state.checking || this.busy;
         this.check.textContent = state.checking ? "Checking cached inputs…" : "Check cached inputs";
         const bulkSubmission = state.submissions.findLast(row => row.kind === "retryAll");
@@ -504,6 +531,10 @@ export class HabitatAdminView {
         this.renderCards("status", this.history, state.areaRows, row => row.key, row => this.statusRow(row), (card, row) => {
             card.title.textContent = `${row.name} · ${row.year}`;
             card.source.textContent = `${row.selection.itemId} · ${vectorFilterSummary(row.selection.filter)}`;
+            for (const [alias, method] of Object.entries(row.interpolation ?? {})) {
+                const label = this.datasetLabels?.get(alias) ?? alias;
+                card.source.textContent += ` · ${label}: ${interpolationLabels[method]}`;
+            }
             const active = row.previous.filter(job => ACTIVE_PREPARATION_STATES.has(job.status)).length;
             card.previousSummary.textContent = `Earlier attempts (${row.previous.length}${active ? `; ${active} still active` : ""})`;
             card.previous.hidden = !row.previous.length;

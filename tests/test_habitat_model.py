@@ -39,6 +39,7 @@ from eolab_app.processing.habitat_models import HabitatEarthEngineStack
 from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistry
 from eolab_app.processing.model_operations import get_model_operation
 from eolab_app.processing.model_run_contracts import (
+    ModelInvocation,
     ModelJobResponse,
     ModelRunRequest,
     RunDocument,
@@ -239,18 +240,26 @@ def test_habitat_map_cogs_have_overviews_and_distinct_response_names(
 
 
 @pytest.mark.parametrize(
-    "reference_kind", ["raster", "uploadedRaster", "vector", "polygonArea"]
+    ("reference_kind", "family"),
+    [
+        ("raster", None),
+        ("uploadedRaster", "lasso"),
+        ("vector", "random_forest"),
+        ("polygonArea", "xgboost"),
+    ],
 )
 def test_habitat_worker_matches_library_and_publishes_outputs(
     tmp_path: Path,
     habitat_definition: ModelDefinition,
     reference_kind: Literal["raster", "uploadedRaster", "vector", "polygonArea"],
+    family: str | None,
 ) -> None:
     """Match nonzero raster references and polygons to an independent binary run.
 
     Args:
         tmp_path: Isolated source files, direct library outputs and worker artifacts.
         habitat_definition: Installed recipe with settings suitable for this fixture.
+        family: Submitted response estimator, or None to exercise the recipe default.
         reference_kind: Coarse catalog/uploaded raster, filtered vector, or drawing.
             The drawn case uses independent polygons for both area and references.
             The upload case admits a Byte mask and deletes its public source before execution.
@@ -457,11 +466,14 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
             "definitionSha256": habitat_definition.digest,
         },
         inputs=inputs,
-        parameters={},
+        parameters={} if family is None else {"family": family},
     )
     calculation, invocation = build_model_calculation_request(
         request, ModelRegistry((habitat_definition,))
     )
+    expected_family = family or "ridge"
+    assert invocation.parameters == {"family": expected_family}
+    assert calculation.settings.family == expected_family
     assert calculation.settings.output_grid.model_dump(mode="json") == {
         "crs": "EPSG:6933",
         "pixel_size": [500, 500],
@@ -537,6 +549,44 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         "progress": {},
         "error": None,
     }
+    if family is None:
+        registry = ModelRegistry.load_installed()
+        installed = next(
+            model
+            for model in registry.list_models()
+            if model["id"] == "habitat-condition"
+        )
+        previous = invocation.model.model_dump(mode="json", by_alias=True)
+        previous["definition"] = registry.get(
+            "habitat-condition", "1.0.0"
+        ).to_document()
+        previous["definition"]["parameters"] = {}
+        previous["definition"]["steps"][0]["parameters"] = {}
+        previous["definitionSha256"] = installed["previousDefinitionSha256"]
+        saved = ModelInvocation.model_validate(
+            {**invocation.model_dump(), "model": previous, "parameters": {}}
+        )
+        saved_request = request.model_copy(
+            update={
+                "model": request.model.model_copy(
+                    update={"definitionSha256": saved.model.definitionSha256}
+                )
+            }
+        )
+        restored, copied = build_model_calculation_request(saved_request, registry)
+        assert restored.settings.family == "ridge"
+        assert copied.model.definitionSha256 == installed["definitionSha256"]
+        assert copied.parameters == {"family": "ridge"}
+        # Exercise the exact queued shapes written before family selection.
+        queued_invocation = row["retained_metadata"]["invocation"]
+        old_recipe = queued_invocation["model"]["definition"]
+        old_recipe["parameters"] = {}
+        old_recipe["steps"][0]["parameters"] = {}
+        old_digest = ModelDefinition.model_validate(old_recipe).digest
+        queued_invocation["model"]["definitionSha256"] = old_digest
+        queued_invocation["parameters"] = {}
+        row["summary"]["model"]["definitionSha256"] = old_digest
+        del row["spec"]["calculation"]["request"]["settings"]["family"]
     store = Mock()
     configure_prepared_job_store(store, row)
     store.claim_next_job.return_value = row
@@ -638,6 +688,7 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
     provenance = json.loads(
         artifacts.artifact_path(row["attempt_id"], "provenance.json").read_text()
     )
+    assert provenance["inputs"]["settings"]["family"] == expected_family
     assert provenance["inputs"]["settings"]["output_grid"] == {
         "crs": "EPSG:6933",
         "pixel_size": [500, 500],
@@ -658,10 +709,10 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         aoi,
         tmp_path / "direct",
         IntegrityConfiguration(
-            **{
-                name: getattr(settings, name)
-                for name in IntegrityConfiguration.__dataclass_fields__
-            }
+            family=expected_family,
+            **settings.model_dump(
+                include=set(IntegrityConfiguration.__dataclass_fields__) - {"family"}
+            ),
         ),
         categorical_predictor_name="habitat_type",
         samples_per_class_per_block=settings.samples_per_class_per_block,
@@ -766,6 +817,7 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         "duplicate-name",
         "missing-category",
         "reserved-name",
+        "unknown-family",
         "missing-resampling",
         "grid-crs",
         "grid-pixel-size",
@@ -847,6 +899,8 @@ def test_habitat_rejects_ambiguous_stack_or_preparation(
         },
         parameters={},
     )
+    if invalid == "unknown-family":
+        request.parameters["family"] = "linear"
     if invalid.startswith("automatic-"):
         request.inputs["stack"] = {"kind": "earthEngine", "year": 2018}
         if invalid == "automatic-whole-raster":

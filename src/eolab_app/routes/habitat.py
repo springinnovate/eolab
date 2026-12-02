@@ -11,7 +11,10 @@ from eolab_app.catalog_selection import (
     CatalogSelectionReader,
     SelectionUnavailableError,
 )
-from eolab_app.processing.habitat_earth_engine import load_habitat_stack
+from eolab_app.processing.habitat_earth_engine import (
+    HabitatInterpolation,
+    load_habitat_stack,
+)
 from eolab_app.processing.habitat_preparation_selections import (
     HabitatPreparationSelections,
     get_habitat_preparation_coverage,
@@ -34,6 +37,7 @@ class HabitatEarthEngineOptions(BaseModel):
     """Scientific source choices available to Habitat model setup.
 
     Attributes:
+        interpolation: Default methods by configurable source alias.
         defaultYear: Assessment year selected by the packaged configuration.
         minimumYear: First year supported by the complete input stack.
         maximumYear: Last year supported by the complete input stack.
@@ -42,6 +46,7 @@ class HabitatEarthEngineOptions(BaseModel):
             sources used only to generate upstream reference sites.
     """
 
+    interpolation: HabitatInterpolation
     defaultYear: int
     minimumYear: int
     maximumYear: int
@@ -66,11 +71,15 @@ class HabitatPreparationCoverageRequest(BaseModel):
     Attributes:
         selection: Existing Catalog descriptor, including its complete feature filter.
         year: Assessment year checked by the installed scientific configuration.
+        interpolation: Overrides for the requested prepared sources.
     """
 
     model_config = ConfigDict(extra="forbid")
     selection: CatalogSelection
     year: int = Field(strict=True)
+    interpolation: HabitatInterpolation = Field(
+        default_factory=dict, exclude_if=lambda methods: not methods
+    )
 
 
 class HabitatPreparationCoverageResponse(BaseModel):
@@ -181,6 +190,7 @@ def create_habitat_router(
                 selections,
                 cache_directory,
                 request_slots,
+                body.interpolation,
             )
             return HabitatPreparationCoverageResponse(
                 year=coverage.year,
@@ -224,6 +234,7 @@ def create_habitat_router(
         grid = configuration.grid
         return HabitatEarthEngineOptions(
             defaultYear=configuration.year,
+            interpolation=dict(configuration.interpolation),
             minimumYear=configuration.minimum_year,
             maximumYear=configuration.maximum_year,
             grid=ProjectedRasterGrid(

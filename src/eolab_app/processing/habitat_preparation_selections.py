@@ -29,7 +29,10 @@ from eolab_app.processing.models import ProcessingError
 from eolab_jobs.scheduling import RequestSlots
 
 if TYPE_CHECKING:
-    from eolab_app.processing.habitat_earth_engine import HabitatCacheCoverage
+    from eolab_app.processing.habitat_earth_engine import (
+        HabitatCacheCoverage,
+        HabitatInterpolation,
+    )
     from eolab_app.processing.habitat_models import HabitatRequest
     from eolab_app.processing.ports import JobStore
 
@@ -269,12 +272,14 @@ async def get_habitat_preparation_coverage(
     selections: CatalogSelectionReader | None,
     cache_directory: Path | None,
     request_slots: RequestSlots | None,
+    interpolation: HabitatInterpolation | None = None,
 ) -> HabitatCacheCoverage:
     """Inspect current coverage for a Catalog selection referenced by preparation.
 
     Args:
         selection: Validated original Catalog source, layer and exact filter.
         year: Assessment year checked by the existing scientific loader.
+        interpolation: Choices for the continuous sources in the requested tile stack.
         store: Preparation-reference store, or None when unconfigured.
         selections: Original-source authorization reader, or None when unconfigured.
         cache_directory: Server-controlled input cache, or None when unconfigured.
@@ -309,7 +314,12 @@ async def get_habitat_preparation_coverage(
     from eolab_app.processing.habitat_cache import get_habitat_cache_coverage
 
     return await get_habitat_cache_coverage(
-        selection, year, selections, cache_directory, request_slots=request_slots
+        selection,
+        year,
+        selections,
+        cache_directory,
+        request_slots=request_slots,
+        interpolation=interpolation,
     )
 
 
@@ -360,13 +370,14 @@ async def validate_habitat_preparation_selection(
             dependencies.selections,
             dependencies.cache_directory,
             dependencies.request_slots,
+            request.stack.interpolation,
         )
     except SelectionUnavailableError as error:
         raise ProcessingError("selection_unavailable", error.detail, 409) from error
     if coverage.cached_tiles == 0:
         raise ProcessingError(
             "habitat_inputs_not_prepared",
-            "No Ecosystem Condition inputs are prepared for this selection and year. Ask an administrator to prepare them before running the model.",
+            "No Ecosystem Condition inputs are prepared for this selection, year and interpolation. Ask an administrator to prepare them before running the model.",
             409,
         )
     return coverage

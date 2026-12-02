@@ -55,6 +55,10 @@ from eolab_app.processing.habitat_tile_downloads import (
 )
 from eolab_app.processing.raster_preparation import RasterGrid, calculate_raster_grid
 
+HabitatInterpolation = dict[str, Literal["nearest", "bilinear", "bicubic"]]
+"""Interpolation overrides keyed by the scientific package's configurable dataset aliases."""
+
+
 # Interactive Earth Engine computations can take five minutes; allow another
 # minute for network transfer before the SDK retries a stalled socket operation.
 _HTTP_SOCKET_TIMEOUT_SECONDS = 360
@@ -252,12 +256,14 @@ class HabitatCacheConfiguration(BaseModel):
     Attributes:
         configuration_sha256: Existing scientific configuration digest naming the namespace.
         year: Source assessment year selected by acquisition.
+        interpolation: Effective source methods for reconstructing the scientific stack on export.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     configuration_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     year: int = Field(strict=True)
+    interpolation: HabitatInterpolation = Field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -434,7 +440,9 @@ def prepare_habitat_band_views(
         yield paths
 
 
-def load_habitat_stack(year: int | None = None) -> RasterStackConfiguration:
+def load_habitat_stack(
+    year: int | None = None, interpolation: HabitatInterpolation | None = None
+) -> RasterStackConfiguration:
     """Load the original Habitat variables and acquisition grid for a source year.
 
     The upstream configuration filename names its original study area, but this
@@ -443,19 +451,22 @@ def load_habitat_stack(year: int | None = None) -> RasterStackConfiguration:
     Args:
         year: Source year supported by the packaged scientific configuration,
             or None to use its configured default year.
+        interpolation: Per-source method overrides. Omitted aliases use the packaged defaults.
 
     Returns:
-        Original band computations, datasets and fixed acquisition grid.
+        Scientific computations, effective interpolation, cache identity and acquisition grid.
 
     Raises:
-        ValueError: If the year is outside the configuration's supported range.
+        ValueError: If the year, dataset alias or interpolation method is unsupported.
         OSError: If the installed configuration cannot be read.
     """
     resource = files("nhi_terrestrial_integrity_modeling.config").joinpath(
         "south_africa_reference_condition_analysis.toml"
     )
     with as_file(resource) as path:
-        return load_raster_stack_configuration(path, year=year)
+        return load_raster_stack_configuration(
+            path, year=year, interpolation=interpolation
+        )
 
 
 def _select_tile_grids(
@@ -631,6 +642,7 @@ def _describe_cache_configuration(
     return HabitatCacheConfiguration.model_construct(
         configuration_sha256=configuration.raster_configuration_sha256,
         year=configuration.year,
+        interpolation=dict(configuration.interpolation),
     )
 
 

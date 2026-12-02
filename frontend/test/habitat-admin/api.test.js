@@ -90,7 +90,8 @@ test("all admin commands use the fixed endpoints, exact request IDs and browser-
     });
     const abort = new AbortController();
     assert.deepEqual(await api.getOptions(abort.signal), options);
-    assert.equal((await api.coverage(selection, 2018, abort.signal)).missingTiles, 2);
+    const methods = {era5_daily: "nearest"};
+    assert.equal((await api.coverage(selection, 2018, abort.signal, methods)).missingTiles, 2);
     await api.submit(command, abort.signal);
     assert.equal((await api.list({cursor: "older page+token", limit: 20, signal: abort.signal})).nextCursor, "next-page");
     await api.get(ID, abort.signal);
@@ -103,6 +104,7 @@ test("all admin commands use the fixed endpoints, exact request IDs and browser-
         `${PREPARATIONS}?limit=20&cursor=older+page%2Btoken`, `${PREPARATIONS}/${ID}`,
         `${PREPARATIONS}/${ID}/cancel`, `${PREPARATIONS}/${ID}/retry`, "/api/admin/habitat/cache-inventory",
     ]);
+    assert.deepEqual(JSON.parse(calls[1].init.body), {selection, year: 2018, interpolation: methods});
     assert.deepEqual(JSON.parse(calls[2].init.body), command);
     assert.deepEqual(JSON.parse(calls[6].init.body), {requestId: "retry-countries-2018"});
     for (const {init} of calls) {

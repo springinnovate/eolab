@@ -57,7 +57,9 @@ def test_cached_failed_and_downloaded_tiles_reach_admin_with_distinct_measuremen
             *[({"status": "200"}, pixels) for pixels in responses],
         ],
     )
-    monkeypatch.setattr(habitat_preparation, "load_habitat_stack", lambda year: stack)
+    monkeypatch.setattr(
+        habitat_preparation, "load_habitat_stack", lambda year, interpolation: stack
+    )
     monkeypatch.setattr(
         habitat_preparation,
         "read_habitat_polygons",

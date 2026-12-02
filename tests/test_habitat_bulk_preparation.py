@@ -89,7 +89,9 @@ def _context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> OperationContex
     monkeypatch.setattr(
         habitat_preparation,
         "load_habitat_stack",
-        lambda year: SimpleNamespace(raster_configuration_sha256="c" * 64),
+        lambda year, interpolation: SimpleNamespace(
+            raster_configuration_sha256="c" * 64
+        ),
     )
     runtime = HabitatEarthEngineRuntime(
         HabitatEarthEngineSettings("project", tmp_path / "credentials.json"),
@@ -141,7 +143,14 @@ def test_bulk_checks_all_active_history_and_queues_more_than_fifty_areas(
         monkeypatch: Controlled source and cache boundaries.
     """
     context = _context(tmp_path, monkeypatch)
-    requests = tuple(_request(number) for number in range(61))
+    requests = [_request(number) for number in range(61)]
+    # The default configuration is active for area zero. Its custom stack still needs work.
+    requests[3] = requests[3].model_copy(
+        update={
+            "selection": requests[0].selection,
+            "interpolation": {"era5_daily": "nearest"},
+        }
+    )
     now = datetime.now(timezone.utc)
     older = {"status": "failed", "created_at": now, "id": "f" * 32}
     active_plan = habitat_preparation.build_habitat_input_preparation_submission(
@@ -157,7 +166,10 @@ def test_bulk_checks_all_active_history_and_queues_more_than_fifty_areas(
     context.jobs.list_session_jobs_page.side_effect = [[older] * 100, [active]]
 
     async def coverage(
-        resolved: ResolvedCatalogSelection, year: int, cache: Path
+        resolved: ResolvedCatalogSelection,
+        year: int,
+        cache: Path,
+        interpolation: dict[str, str],
     ) -> HabitatCacheCoverage:
         """Authorize the selected source and return its controlled coverage or failure.
 
@@ -165,6 +177,7 @@ def test_bulk_checks_all_active_history_and_queues_more_than_fifty_areas(
             resolved: Authorized original polygon source and predicate.
             year: Assessment year passed by the operation.
             cache: Server-controlled cache directory.
+            interpolation: Methods identifying the requested tiles.
 
         Returns:
             Complete cached coverage for area one and missing coverage otherwise.
@@ -172,6 +185,8 @@ def test_bulk_checks_all_active_history_and_queues_more_than_fifty_areas(
         Raises:
             SelectionUnavailableError: For the unavailable third source.
         """
+        if resolved.selection.item_id == "area-0":
+            assert interpolation == {"era5_daily": "nearest"}
         if resolved.selection.item_id == "area-2":
             raise SelectionUnavailableError("This saved polygon layer is unavailable.")
         missing = 0 if resolved.selection.item_id == "area-1" else 90
@@ -195,6 +210,7 @@ def test_bulk_checks_all_active_history_and_queues_more_than_fifty_areas(
         "failed",
         "queued",
     ]
+    assert report.outcomes[3].interpolation == {"era5_daily": "nearest"}
     assert report.outcomes[2].detail == "This saved polygon layer is unavailable."
     assert context.jobs.list_session_jobs_page.call_args_list[1].args == (
         HABITAT_PREPARATION_OWNER,
@@ -305,7 +321,10 @@ def test_cancellation_stops_remaining_checks_but_keeps_accepted_children(
         started, stopped = asyncio.Event(), asyncio.Event()
 
         async def coverage(
-            resolved: ResolvedCatalogSelection, year: int, cache: Path
+            resolved: ResolvedCatalogSelection,
+            year: int,
+            cache: Path,
+            interpolation: dict[str, str],
         ) -> HabitatCacheCoverage:
             """Complete the first read and retain the second until it is cancelled.
 
@@ -313,6 +332,7 @@ def test_cancellation_stops_remaining_checks_but_keeps_accepted_children(
                 resolved: Authorized area being checked.
                 year: Requested assessment year.
                 cache: Unused private cache path.
+                interpolation: Methods identifying the requested tiles.
 
             Returns:
                 Missing coverage for the first area.
