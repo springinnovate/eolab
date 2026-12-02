@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import errno
 from functools import partial
@@ -23,11 +23,12 @@ from affine import Affine
 from pydantic import BaseModel, ConfigDict, Field
 import ee
 from google.auth.exceptions import GoogleAuthError
-from google.oauth2.service_account import Credentials
+from google.auth.credentials import CredentialsWithQuotaProject
 from google_auth_httplib2 import AuthorizedHttp
 from googleapiclient.errors import HttpError
 from httplib2 import Http, HttpLib2Error, Response
 from nhi_terrestrial_integrity_modeling.analysis_config import (
+    DEFAULT_INTERPOLATION,
     RasterBandDefinition,
     RasterCacheGrid,
     RasterStackConfiguration,
@@ -59,6 +60,46 @@ HabitatInterpolation = dict[str, Literal["nearest", "bilinear", "bicubic"]]
 """Interpolation overrides keyed by the scientific package's configurable dataset aliases."""
 
 
+def nearest_habitat_interpolation() -> HabitatInterpolation:
+    """Return explicit nearest-neighbor methods for every configurable prepared source.
+
+    Returns:
+        A new method map for model setup and new fits. Historical runs and the
+        offline preparation workflow can still load their recorded methods.
+    """
+    return dict.fromkeys(DEFAULT_INTERPOLATION, "nearest")
+
+
+# Only these exact v4 all-nearest graphs reproduce the published v3 annual stacks.
+# A different method, year or future scientific change gets a different digest.
+_ORIGINAL_NEAREST_CACHE = {
+    "57ebc233ac1555c0ec0010c5fadcd4b3c15f4c0ecb9c461005e343dd39db54b3": "eec31c9bd11ce0826c37f372d157ab2901f38930e39b8cabc43cad8c256a1dc6",
+    "6d582e97b9f900c6ea45da7758aadbfb2da6252ca7c18cb78c5e65fc5df55e86": "fd0ff14a71cae882a45b2fdd9505bda8ee84c25359322fa1d2b1c3fe806a869b",
+    "781d24fef89fce6026d0ac9688458dde6077c9e2c70b0f0164841bc18b14b288": "2fab812bafb590df24afa8b101afc7873cd5fd58cd9a98edfd20da5214f9ec35",
+    "e7efb3286d8dce3021aef9d90933ef052ab766d7e26f93170eceb032e9b3a14b": "9be91a81026eedb9dcdb9c1705c1fe489c51634f006c3338b9068947dc917597",
+    "dbbaa377d32627e6cf3ca64e012947ba971021ecf3ac4b12bfd6b932ed7666e3": "a16a2a542da559d54f41f0e4acf994dcaa02ffaf27d307ee125a1d3b32753998",
+}
+
+
+def _cached_tile_file(entry: Path) -> Path | None:
+    """Find the immutable tile for the requested scientific configuration and position.
+
+    Args:
+        entry: Grid coordinate directory under the requested configuration digest.
+
+    Returns:
+        The current tile, its reviewed original nearest equivalent, or None on a miss.
+    """
+    if entry.is_dir():
+        return entry / "tile.tif"
+    original = _ORIGINAL_NEAREST_CACHE.get(entry.parent.name)
+    if original is not None:
+        historical = entry.parent.parent / original / entry.name
+        if historical.is_dir():
+            return historical / "tile.tif"
+    return None
+
+
 # Interactive Earth Engine computations can take five minutes; allow another
 # minute for network transfer before the SDK retries a stalled socket operation.
 _HTTP_SOCKET_TIMEOUT_SECONDS = 360
@@ -80,11 +121,11 @@ _PROVIDER_SECRETS = re.compile(
 class _HabitatEarthEngineTransport:
     """Give each Earth Engine request thread its own connection and auth state."""
 
-    def __init__(self, credentials: Credentials | None) -> None:
-        """Keep the service account as a template for independent thread credentials.
+    def __init__(self, credentials: CredentialsWithQuotaProject | None) -> None:
+        """Keep the authorized account as a template for independent thread credentials.
 
         Args:
-            credentials: Scoped Earth Engine service account, or None for offline tests.
+            credentials: Scoped Earth Engine credentials, or None for offline tests.
         """
         self._credentials = credentials
         self._thread = local()
@@ -164,12 +205,13 @@ class HabitatEarthEngineSettings:
 
     Attributes:
         project: Google Cloud project registered for Earth Engine.
-        credentials_file: Mounted service-account JSON key, outside source mounts.
+        credentials_file: Mounted service-account JSON key for a server worker, or
+            None for an operator command using an existing Earth Engine login.
             Never include its contents in requests, provenance or logs.
     """
 
     project: str
-    credentials_file: Path
+    credentials_file: Path | None
 
 
 class HabitatEarthEngineConnectionError(RuntimeError):
@@ -208,12 +250,30 @@ class HabitatTiles:
             Contains predictors and responses, never computed reference sites.
         required_tiles: Number of acquisition grid tiles intersecting the AOI.
         failures: Sanitized remote errors from attempted downloads, in tile order.
+        band_files: For mixed-method tiles, the full-stack file supplying each requested band.
     """
 
     tiles: tuple[Path, ...]
     bands: dict[str, RasterBandDefinition]
     required_tiles: int
     failures: tuple[HabitatTileFailure, ...] = ()
+    band_files: dict[Path, dict[str, Path]] = field(default_factory=dict)
+
+    def producing_configurations(self, band_name: str) -> list[str]:
+        """List scientific cache digests supplying a band's pixels for run provenance.
+
+        Args:
+            band_name: Selected scientific export name.
+
+        Returns:
+            Distinct producer configuration hashes in stable order.
+        """
+        return sorted(
+            {
+                self.band_files.get(tile, {}).get(band_name, tile).parent.parent.name
+                for tile in self.tiles
+            }
+        )
 
     @property
     def missing_tiles(self) -> int:
@@ -409,9 +469,18 @@ def prepare_habitat_band_views(
         root = Path(temporary)
         sources = []
         for number, tile in enumerate(tiles.tiles):
-            sources.append(
-                _get_tile_band_sources(tile, indexes, root / f"tile-{number}")
-            )
+            files = tiles.band_files.get(tile, {})
+            groups_by_file: dict[Path, list[int]] = {}
+            for name, index in zip(band_names, indexes, strict=True):
+                groups_by_file.setdefault(files.get(name, tile), []).append(index)
+            selected = {}
+            for part, (source, channels) in enumerate(groups_by_file.items()):
+                selected.update(
+                    _get_tile_band_sources(
+                        source, tuple(channels), root / f"tile-{number}-{part}"
+                    )
+                )
+            sources.append(selected)
             if on_tile is not None:
                 on_tile(len(sources))
         if on_band is not None:
@@ -474,8 +543,8 @@ def _select_tile_grids(
 ) -> tuple[RasterGrid, ...]:
     """Select full acquisition tiles with positive-area overlap with the AOI.
 
-    Prepared predicates skip disjoint tiles and accept strictly contained tiles;
-    boundary candidates retain an exact overlay to exclude edge/point contacts.
+    Prepared predicates select intersecting polygon interiors and exclude contacts
+    along only an edge or point without constructing intersection geometries.
 
     Args:
         area: Nonempty AOI already projected into the acquisition CRS.
@@ -484,6 +553,7 @@ def _select_tile_grids(
     Returns:
         Intersecting tile grids ordered north to south, then west to east.
     """
+
     span = grid.pixel_size_meters * grid.tile_size_pixels
     tiles = calculate_raster_grid(
         area.bounds,
@@ -499,10 +569,7 @@ def _select_tile_grids(
             tile = box(left, top - span, left + span, top)
             if not prepared_area.intersects(tile):
                 continue
-            if (
-                prepared_area.contains_properly(tile)
-                or area.intersection(tile).area > 0
-            ):
+            if prepared_area.contains_properly(tile) or not prepared_area.touches(tile):
                 selected.append(
                     RasterGrid(
                         tiles.crs,
@@ -521,6 +588,53 @@ def _select_tile_grids(
     return tuple(selected)
 
 
+@dataclass(frozen=True)
+class HabitatTilePlan:
+    """Ordered acquisition tile coordinates for one area on a specific scientific grid.
+
+    Attributes:
+        grid: Globally anchored acquisition grid used to assign column and row.
+        coordinates: (column, row) pairs in north-to-south, west-to-east order.
+        selection_key: Identity of the authorized selection for a queued run, when captured.
+    """
+
+    grid: RasterCacheGrid
+    coordinates: tuple[tuple[int, int], ...]
+    selection_key: str | None = None
+
+
+def _tile_coordinate(tile: RasterGrid, grid: RasterCacheGrid) -> tuple[int, int]:
+    """Return the global (column, row) address of an acquisition tile.
+
+    Args:
+        tile: Full tile aligned to the acquisition grid.
+        grid: Scientific grid supplying the origin and tile span.
+
+    Returns:
+        Integer column and row used in persistent cache directory names.
+    """
+    span = grid.pixel_size_meters * grid.tile_size_pixels
+    return round((tile.transform.c - grid.origin_x) / span), round(
+        (grid.origin_y - tile.transform.f) / span
+    )
+
+
+def plan_habitat_tiles(area: BaseGeometry, grid: RasterCacheGrid) -> HabitatTilePlan:
+    """Find every acquisition tile with a positive-area overlap in traversal order.
+
+    Args:
+        area: Area polygon already projected into the acquisition grid's CRS.
+        grid: Installed scientific grid defining the pixel and geographic tile sizes.
+
+    Returns:
+        Grid and ordered global tile coordinates, independent of year and available files.
+    """
+    return HabitatTilePlan(
+        grid,
+        tuple(_tile_coordinate(tile, grid) for tile in _select_tile_grids(area, grid)),
+    )
+
+
 def _get_tile_cache_directory(
     tile: RasterGrid, cache_grid: RasterCacheGrid, stack_directory: Path
 ) -> Path:
@@ -534,9 +648,7 @@ def _get_tile_cache_directory(
     Returns:
         Tile directory named by its grid column and row, without creating it.
     """
-    span = cache_grid.pixel_size_meters * cache_grid.tile_size_pixels
-    column = round((tile.transform.c - cache_grid.origin_x) / span)
-    row = round((cache_grid.origin_y - tile.transform.f) / span)
+    column, row = _tile_coordinate(tile, cache_grid)
     return stack_directory / f"{column}_{row}"
 
 
@@ -615,16 +727,204 @@ def get_cached_habitat_tiles(
     Raises:
         OSError: If the cache entries cannot be inspected.
     """
-    grids = _select_tile_grids(area, configuration.grid)
+    plan = plan_habitat_tiles(area, configuration.grid)
+    return _cached_tiles_for_plan(plan, configuration, cache_directory)
+
+
+def _cached_tiles_for_plan(
+    plan: HabitatTilePlan,
+    configuration: RasterStackConfiguration,
+    cache_directory: Path,
+    check_cancelled: Callable[[], None] | None = None,
+) -> HabitatTiles:
+    """Find complete local files at the plan's coordinates in the requested stack.
+
+    Args:
+        plan: Ordered geographic positions on this scientific grid.
+        configuration: Requested stack identity and variable definitions.
+        cache_directory: Private root of the published cache.
+        check_cancelled: Optional cancellation check between filesystem operations.
+
+    Returns:
+        Complete current or reviewed equivalent original tiles in plan order.
+    """
     stack_directory = cache_directory / configuration.raster_configuration_sha256
-    entries = (
-        _get_tile_cache_directory(grid, configuration.grid, stack_directory)
-        for grid in grids
-    )
+    paths = []
+    for col, row in plan.coordinates:
+        if check_cancelled is not None:
+            check_cancelled()
+        path = _cached_tile_file(stack_directory / f"{col}_{row}")
+        if path is not None:
+            paths.append(path)
     return HabitatTiles(
-        tuple(entry / "tile.tif" for entry in entries if entry.exists()),
+        tuple(paths),
         _get_habitat_model_bands(configuration),
-        len(grids),
+        len(plan.coordinates),
+    )
+
+
+def habitat_interpolation_source(
+    configuration: RasterStackConfiguration, band: RasterBandDefinition
+) -> str | None:
+    """Identify the source whose interpolation controls this scientific band.
+
+    Args:
+        configuration: Installed scientific configuration including effective methods.
+        band: Predictor or response defined by the scientific stack.
+
+    Returns:
+        A configurable source alias, or None when the band always uses nearest.
+        Mixed growing-season outputs interpolate daily ERA5 climate using fixed phenology masks.
+    """
+    if band.data_type != "continuous" or band.computation in (
+        "growing_season_count",
+        "burned_month_count",
+    ):
+        return None
+    source = (
+        band.source_dataset_keys[0]
+        if len(band.source_dataset_keys) == 1
+        else "era5_daily"
+    )
+    return source if source in configuration.interpolation else None
+
+
+def habitat_band_method(
+    configuration: RasterStackConfiguration, band: RasterBandDefinition
+) -> str:
+    """Return the effective native-source interpolation for one prepared band.
+
+    Args:
+        configuration: Scientific stack producing or requesting this variable.
+        band: Predictor or response in that stack.
+
+    Returns:
+        The source method, or nearest for discrete and fixed-method products.
+    """
+    source = habitat_interpolation_source(configuration, band)
+    return configuration.interpolation[source] if source else "nearest"
+
+
+def get_prepared_habitat_tiles(
+    area: BaseGeometry,
+    configuration: RasterStackConfiguration,
+    cache_directory: Path,
+    band_names: tuple[str, ...],
+) -> HabitatTiles:
+    """Locate local tiles containing every requested variable with its effective method.
+
+    Args:
+        area: Authorized polygon in the cache grid CRS.
+        configuration: Scientific identity requested by a map or fit.
+        cache_directory: Persistent EOLab preparation cache.
+        band_names: Export names needed together on each geographic tile.
+
+    Returns:
+        Complete geographic tile positions and the physical file for each selected band.
+        Never opens a network connection or creates pixels.
+    """
+    return locate_prepared_habitat_tiles(
+        plan_habitat_tiles(area, configuration.grid),
+        configuration,
+        cache_directory,
+        band_names,
+    )
+
+
+def locate_prepared_habitat_tiles(
+    plan: HabitatTilePlan,
+    configuration: RasterStackConfiguration,
+    cache_directory: Path,
+    band_names: tuple[str, ...],
+    *,
+    check_cancelled: Callable[[], None] | None = None,
+) -> HabitatTiles:
+    """Look up current local files for each requested band at the plan's coordinates.
+
+    Args:
+        plan: Ordered positions computed for this configuration's acquisition grid.
+        configuration: Installed scientific source settings and year.
+        cache_directory: Private root containing complete published tiles.
+        band_names: Scientific export names required together at each position.
+        check_cancelled: Optional cancellation check between filesystem operations.
+
+    Returns:
+        Available tiles in plan order, including the producing files for mixed stacks.
+    """
+    exact = _cached_tiles_for_plan(
+        plan, configuration, cache_directory, check_cancelled
+    )
+    if not exact.missing_tiles or not band_names or not cache_directory.is_dir():
+        return exact
+    default = load_habitat_stack(configuration.year)
+    candidates = {default.raster_configuration_sha256: default}
+    for metadata in sorted(cache_directory.glob("*/configuration.json")):
+        if check_cancelled is not None:
+            check_cancelled()
+        if not re.fullmatch(r"[a-f0-9]{64}", metadata.parent.name):
+            continue
+        if metadata.parent.is_symlink() or metadata.is_symlink():
+            raise ValueError(
+                "Cache configuration metadata must be local to its namespace."
+            )
+        with metadata.open("rb") as stream:
+            payload = stream.read(4097)
+        if len(payload) > 4096:
+            raise ValueError("Cache configuration metadata is too large.")
+        record = HabitatCacheConfiguration.model_validate_json(payload)
+        if (
+            record.year != configuration.year
+            or record.configuration_sha256 != metadata.parent.name
+        ):
+            continue
+        if record.configuration_sha256 in (
+            configuration.raster_configuration_sha256,
+            default.raster_configuration_sha256,
+        ):
+            continue
+        try:
+            producer = load_habitat_stack(record.year, record.interpolation)
+        except ValueError:
+            continue  # An older stack may use retired source aliases.
+        if producer.raster_configuration_sha256 == record.configuration_sha256:
+            candidates[record.configuration_sha256] = producer
+    bands = exact.bands
+    sources = [
+        (
+            cache_directory / digest,
+            tuple(
+                name
+                for name in band_names
+                if habitat_band_method(producer, bands[name])
+                == habitat_band_method(configuration, bands[name])
+            ),
+        )
+        for digest, producer in candidates.items()
+        if digest != configuration.raster_configuration_sha256
+    ]
+    present = {tile.parent.name: tile for tile in exact.tiles}
+    paths = []
+    band_files = {}
+    for col, row in plan.coordinates:
+        if check_cancelled is not None:
+            check_cancelled()
+        address = f"{col}_{row}"
+        if address in present:
+            paths.append(present[address])
+            continue
+        selected: dict[str, Path] = {}
+        for namespace, matching in sources:
+            tile = namespace / address
+            if matching and tile.is_dir():
+                for name in matching:
+                    selected.setdefault(name, tile / "tile.tif")
+                if len(selected) == len(band_names):
+                    first = selected[band_names[0]]
+                    paths.append(first)
+                    band_files[first] = selected
+                    break
+    return HabitatTiles(
+        tuple(paths), bands, exact.required_tiles, band_files=band_files
     )
 
 
@@ -804,7 +1104,7 @@ def _name_downloaded_bands(
 
 
 def _describe_provider_failure(
-    error: Exception, credentials_file: Path
+    error: Exception, credentials_file: Path | None
 ) -> tuple[str, str, int | None]:
     """Extract a bounded safe reason and HTTP status from an Earth Engine failure.
 
@@ -877,8 +1177,9 @@ def _describe_provider_failure(
             "earth_engine_request_failed",
             "Earth Engine could not download the tile.",
         )
-    for spelling in (str(credentials_file), credentials_file.as_posix()):
-        message = message.replace(spelling, "[redacted]")
+    if credentials_file is not None:
+        for spelling in (str(credentials_file), credentials_file.as_posix()):
+            message = message.replace(spelling, "[redacted]")
     message = _PROVIDER_SECRETS.sub("[redacted]", message[:8192])
     message = " ".join(
         "".join(char if char.isprintable() else " " for char in message).split()
@@ -906,10 +1207,16 @@ def _build_habitat_image(
             expression construction fail. Only sanitized reasons are reported.
     """
     try:
-        credentials = ee.ServiceAccountCredentials(
-            key_file=str(settings.credentials_file)
+        credentials = (
+            ee.ServiceAccountCredentials(key_file=str(settings.credentials_file))
+            if settings.credentials_file is not None
+            else ee.data.get_persistent_credentials()
         )
     except (ValueError, OSError, GoogleAuthError, ee.EEException):
+        if settings.credentials_file is None:
+            raise HabitatEarthEngineConnectionError(
+                "An existing Earth Engine login is required for this operator command."
+            ) from None
         raise HabitatEarthEngineConnectionError(
             "Ecosystem Condition could not load the mounted service-account credentials. "
             "Ask the administrator to check the configured project and credentials."
@@ -1083,8 +1390,8 @@ def get_habitat_tiles(
     for index, grid in enumerate(grids):
         check_cancelled()
         entry = _get_tile_cache_directory(grid, configuration.grid, stack_directory)
-        if entry.exists():
-            paths[index] = entry / "tile.tif"
+        if (cached := _cached_tile_file(entry)) is not None:
+            paths[index] = cached
         else:
             pending.append(HabitatTileDownload(index, grid, entry))
     cached_tiles = len(paths)

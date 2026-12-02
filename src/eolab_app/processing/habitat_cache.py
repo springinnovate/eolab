@@ -1,10 +1,18 @@
 """Inspect Habitat input availability using authorized original polygon sources."""
 
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field, replace
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Event
 from typing import cast
+from weakref import WeakValueDictionary
 
+from nhi_terrestrial_integrity_modeling.analysis_config import (
+    RasterCacheGrid,
+    RasterStackConfiguration,
+)
 from rasterio.crs import CRS
 from shapely.geometry import shape
 from shapely.ops import unary_union
@@ -20,16 +28,23 @@ from eolab_app.execution.bounded_process import (
     ProcessResultWriter,
     run_bounded_process,
 )
-from eolab_app.processing.habitat_calculation import read_habitat_polygons
+from eolab_app.processing.habitat_calculation import (
+    habitat_plan_selection_key,
+    read_habitat_polygons,
+)
 from eolab_app.processing.habitat_earth_engine import (
     HabitatCacheCoverage,
     HabitatInterpolation,
     HabitatCacheInventoryEntry,
     inspect_habitat_cache_inventory,
+    HabitatTilePlan,
+    locate_prepared_habitat_tiles,
+    plan_habitat_tiles,
     inspect_habitat_cache,
     load_habitat_stack,
 )
 from eolab_app.processing.models import ProcessingError
+from eolab_app.source_files import finish_source_task
 from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 
@@ -60,6 +75,225 @@ async def _acquire_cache_read_slot(
         ) from error
 
 
+def plan_habitat_selection_process(
+    writer: ProcessResultWriter,
+    selection: ResolvedCatalogSelection,
+    grid: RasterCacheGrid,
+) -> None:
+    """Read authorized polygons and send their ordered acquisition tiles to the parent.
+
+    Args:
+        writer: Supervised result pipe receiving the plan or a path-free error.
+        selection: Original source and exact filter already resolved by the Catalog.
+        grid: Scientific grid defining tile boundaries and projection.
+    """
+    try:
+        polygons = read_habitat_polygons(selection, CRS.from_string(grid.crs))
+        area = unary_union([shape(polygon) for polygon in polygons])
+        writer.put(("ok", plan_habitat_tiles(area, grid)))
+    except SelectionUnavailableError as error:
+        writer.put(("error", ("selection_unavailable", error.detail, 409)))
+    except ValueError as error:
+        writer.put(
+            (
+                "error",
+                (
+                    "invalid_habitat_area",
+                    str(error).replace(str(selection.path), "selected polygon source"),
+                    422,
+                ),
+            )
+        )
+    except OSError:
+        writer.put(
+            (
+                "error",
+                (
+                    "habitat_cache_unavailable",
+                    "The selected area could not be read.",
+                    409,
+                ),
+            )
+        )
+
+
+@dataclass
+class HabitatTilePlans:
+    """Keep ordered tile coordinates for authorized preparation selections in one app instance.
+
+    Each entry contains grid positions only. The caller resolves Catalog membership
+    and the source before every lookup. Availability is read again for every coverage request.
+    """
+
+    _plans: dict[tuple[str, Path, RasterCacheGrid], HabitatTilePlan] = field(
+        default_factory=dict, init=False
+    )
+    _pending: WeakValueDictionary[tuple[str, Path, RasterCacheGrid], asyncio.Lock] = (
+        field(default_factory=WeakValueDictionary, init=False)
+    )
+
+    async def get_tile_plan(
+        self,
+        resolved: ResolvedCatalogSelection,
+        grid: RasterCacheGrid,
+        slots: RequestSlots,
+    ) -> HabitatTilePlan:
+        """Return the ordered tiles, sharing simultaneous cold reads of the same authorized area.
+
+        Args:
+            resolved: Original source, exact typed filter and any evaluated feature matches.
+            grid: Installed acquisition grid, independent of year or chosen variables.
+            slots: Shared capacity acquired only when the polygons must be read.
+
+        Returns:
+            Exact positive-area tile coordinates in scientific traversal order.
+
+        Raises:
+            ProcessingError: If the native reader fails to plan the selected area.
+        """
+        selection_key = habitat_plan_selection_key(resolved)
+        key = selection_key, resolved.path, grid
+        if key in self._plans:
+            return self._plans[key]
+        lock = self._pending.setdefault(key, asyncio.Lock())
+        async with lock:
+            if key not in self._plans:
+                async with _acquire_cache_read_slot(slots, "habitat.cache-coverage.v1"):
+                    try:
+                        status, value = await run_bounded_process(
+                            plan_habitat_selection_process, (resolved, grid), None
+                        )
+                    except ProcessDeadlineError as error:
+                        raise ProcessingError(
+                            "habitat_cache_inspection_failed",
+                            "The area tiles could not be checked. Try again later.",
+                            500,
+                        ) from error
+                    if status != "ok":
+                        raise ProcessingError(*value)
+                    self._plans[key] = replace(value, selection_key=selection_key)
+        return self._plans[key]
+
+
+def _prepared_coverage(
+    plan: HabitatTilePlan,
+    configuration: RasterStackConfiguration,
+    cache_directory: Path,
+    band_ids: tuple[str, ...],
+    check_cancelled: Callable[[], None],
+) -> HabitatCacheCoverage:
+    """Count current tile publications for all selected variables without opening rasters.
+
+    Args:
+        plan: Authorized acquisition coordinates in grid order.
+        configuration: Installed year and scientific dataset settings.
+        cache_directory: Private root holding the published tile directories.
+        band_ids: Required predictor/response identifiers, or empty for all variables.
+        check_cancelled: Stop between file reads when the requester disconnects.
+
+    Returns:
+        Current required, cached and missing tile counts.
+
+    Raises:
+        ProcessingError: If a requested ID is outside the configured variables.
+        OSError: If a publication directory cannot be inspected.
+    """
+    names = {
+        band.identifier: name
+        for name, band in zip(configuration.band_names(), configuration.bands)
+        if band.role in ("predictor", "response")
+    }
+    if any(identifier not in names for identifier in band_ids):
+        raise ProcessingError(
+            "invalid_habitat_band",
+            "Choose configured Habitat predictor or response bands.",
+            422,
+        )
+    selected = (
+        tuple(dict.fromkeys(names[key] for key in band_ids))
+        if band_ids
+        else tuple(names.values())
+    )
+    tiles = locate_prepared_habitat_tiles(
+        plan, configuration, cache_directory, selected, check_cancelled=check_cancelled
+    )
+    return HabitatCacheCoverage(
+        configuration.raster_configuration_sha256,
+        configuration.year,
+        tiles.required_tiles,
+        len(tiles.tiles),
+        tiles.missing_tiles,
+    )
+
+
+async def read_planned_habitat_coverage(
+    plans: HabitatTilePlans,
+    resolved: ResolvedCatalogSelection,
+    year: int,
+    cache_directory: Path,
+    interpolation: HabitatInterpolation | None,
+    band_ids: tuple[str, ...],
+    slots: RequestSlots,
+) -> HabitatCacheCoverage:
+    """Count currently published tiles after resolving this area and its scientific grid.
+
+    Args:
+        plans: Tile coordinates retained by this application instance.
+        resolved: Catalog-authorized source and evaluated feature filter.
+        year: Requested scientific assessment year.
+        cache_directory: Private root of the immutable tile publications.
+        interpolation: Effective method overrides for the requested stack.
+        band_ids: Required scientific variables, or empty for all model variables.
+        slots: Shared capacity held through native planning and file lookup.
+
+    Returns:
+        Fresh required, present and missing counts, including partial coverage.
+
+    Raises:
+        ProcessingError: If the area, stack or cache cannot be inspected.
+        asyncio.CancelledError: After the calculation or pending filesystem read has stopped.
+    """
+    try:
+        configuration = load_habitat_stack(year, interpolation)
+        plan = await plans.get_tile_plan(resolved, configuration.grid, slots)
+        async with _acquire_cache_read_slot(slots, "habitat.cache-coverage.v1"):
+            stopped = Event()
+
+            def check_cancelled() -> None:
+                """Stop the file lookup when the caller has canceled the coverage request."""
+                if stopped.is_set():
+                    raise asyncio.CancelledError
+
+            read = asyncio.create_task(
+                asyncio.to_thread(
+                    _prepared_coverage,
+                    plan,
+                    configuration,
+                    cache_directory,
+                    band_ids,
+                    check_cancelled,
+                )
+            )
+            try:
+                return await asyncio.shield(read)
+            except asyncio.CancelledError:
+                stopped.set()
+                await finish_source_task(read)
+                raise
+    except ValueError as error:
+        raise ProcessingError(
+            "invalid_habitat_area",
+            str(error).replace(str(cache_directory), "Ecosystem Condition input cache"),
+            422,
+        ) from error
+    except OSError as error:
+        raise ProcessingError(
+            "habitat_cache_unavailable",
+            "Cached Ecosystem Condition inputs could not be checked. Try again later.",
+            409,
+        ) from error
+
+
 def habitat_cache_coverage_process(
     writer: ProcessResultWriter,
     selection: ResolvedCatalogSelection,
@@ -82,7 +316,8 @@ def habitat_cache_coverage_process(
             selection, CRS.from_string(configuration.grid.crs)
         )
         area = unary_union([shape(polygon) for polygon in polygons])
-        writer.put(("ok", inspect_habitat_cache(area, configuration, cache_directory)))
+        coverage = inspect_habitat_cache(area, configuration, cache_directory)
+        writer.put(("ok", coverage))
     except SelectionUnavailableError as error:
         writer.put(("error", ("selection_unavailable", error.detail, 409)))
     except ValueError as error:

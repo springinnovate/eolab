@@ -953,6 +953,7 @@ def create_app(
             vector_selection_reader,
             app_global_configuration.processing_data_path / "habitat-cache",
             request_slots,
+            habitat_submission_dependencies.tile_plans,
         )
     )
     application.include_router(

@@ -23,7 +23,11 @@ from eolab_app.catalog_selection import (
 from eolab_app.polygon_areas import PolygonAreaReference, PolygonSummaryInput
 from eolab_app.processing import habitat_cache
 from eolab_app.processing.aggregate_models import AggregateArea
-from eolab_app.processing.habitat_earth_engine import HabitatCacheCoverage
+from eolab_app.processing.habitat_earth_engine import (
+    HabitatTilePlan,
+    load_habitat_stack,
+    nearest_habitat_interpolation,
+)
 from eolab_app.processing.habitat_models import (
     OPERATION,
     HabitatEarthEngineStack,
@@ -189,7 +193,7 @@ class AdmissionBoundary:
         service: Actual model admission, retry and serialization implementation.
         jobs: Recording storage adapter returning complete queued job rows.
         preparation_selections: Durable set containing only the assessment selection.
-        coverage: Current cache inspection replaced at its I/O boundary.
+        planning: Supervised polygon planner replaced at its process boundary.
         selections: Original vector reader passed through to cache inspection.
         cache_directory: Server-controlled cache root supplied by composition.
         raster_authorizer: Original-source authorization for independent raster roles.
@@ -198,7 +202,7 @@ class AdmissionBoundary:
     service: ProcessingService
     jobs: Mock
     preparation_selections: Mock
-    coverage: AsyncMock
+    planning: AsyncMock
     selections: Mock
     cache_directory: Path
     raster_authorizer: Mock
@@ -248,8 +252,11 @@ def admission_boundary(
     preparation_selections.contains.side_effect = (
         lambda requested: requested == selection
     )
-    coverage = AsyncMock(return_value=HabitatCacheCoverage("a" * 64, 2018, 4, 2, 2))
-    monkeypatch.setattr(habitat_cache, "read_resolved_habitat_cache_coverage", coverage)
+    grid = load_habitat_stack(2018).grid
+    planning = AsyncMock(
+        return_value=("ok", HabitatTilePlan(grid, ((0, 0), (1, 0), (0, 1), (1, 1))))
+    )
+    monkeypatch.setattr(habitat_cache, "run_bounded_process", planning)
     selections = Mock(spec=CatalogSelectionReader)
     selections.resolve_for_sampling = AsyncMock(
         return_value=ResolvedCatalogSelection(
@@ -281,7 +288,7 @@ def admission_boundary(
         service,
         jobs,
         preparation_selections,
-        coverage,
+        planning,
         selections,
         cache_directory,
         raster_authorizer,
@@ -343,8 +350,30 @@ def test_input_map_checks_catalog_membership_and_band(
         assert admission_boundary.jobs.submit.call_args.args[0] == OWNER
 
 
+def test_new_fit_rejects_explicit_interpolated_inputs(
+    admission_boundary: AdmissionBoundary,
+) -> None:
+    """Reject a stale interpolated fit submission before a worker can be queued.
+
+    Args:
+        admission_boundary: Ordinary recipe admission with a saved assessment area.
+    """
+    registry = admission_boundary.service.model_registry
+    request = _request(
+        registry,
+        stack={
+            "kind": "earthEngine",
+            "year": 2018,
+            "interpolation": {"smap": "bicubic"},
+        },
+    )
+    with pytest.raises(ProcessingError, match="nearest-neighbor"):
+        asyncio.run(admission_boundary.service.submit_model_run(OWNER, request))
+    admission_boundary.jobs.submit.assert_not_called()
+
+
 @pytest.mark.parametrize("cached_tiles", [0, 2, 4])
-def test_current_coverage_controls_admission_without_changing_captured_inputs(
+def test_submission_captures_tile_plan_independently_of_current_coverage(
     admission_boundary: AdmissionBoundary, cached_tiles: int
 ) -> None:
     """Admit cold, partial and fully prepared areas and retain independent references.
@@ -354,9 +383,15 @@ def test_current_coverage_controls_admission_without_changing_captured_inputs(
         cached_tiles: Current availability for the requested area and year.
     """
     boundary = admission_boundary
-    boundary.coverage.return_value = HabitatCacheCoverage(
-        "a" * 64, 2018, 4, cached_tiles, 4 - cached_tiles
+    coordinates = boundary.planning.return_value[1].coordinates
+    namespace = (
+        boundary.cache_directory
+        / load_habitat_stack(
+            2018, nearest_habitat_interpolation()
+        ).raster_configuration_sha256
     )
+    for col, row in coordinates[:cached_tiles]:
+        (namespace / f"{col}_{row}").mkdir(parents=True)
     request = _request(boundary.service.model_registry)
     response = asyncio.run(boundary.service.submit_model_run(OWNER, request))
     assert response["status"] == "queued"
@@ -375,15 +410,20 @@ def test_current_coverage_controls_admission_without_changing_captured_inputs(
     assert queued.request.references.selection == _selection("reference-sites")
     assert plan.retained_metadata["invocation"]["inputs"] == request.inputs
     assert queued.request.stack == HabitatEarthEngineStack(
-        kind="earthEngine", year=2018
+        kind="earthEngine", year=2018, interpolation=nearest_habitat_interpolation()
     )
+    assert set(queued.request.stack.interpolation.values()) == {"nearest"}
     boundary.preparation_selections.contains.assert_called_once_with(_selection())
     boundary.selections.resolve_for_sampling.assert_awaited_once_with(_selection())
-    boundary.coverage.assert_awaited_once_with(
-        boundary.selections.resolve_for_sampling.return_value,
-        2018,
-        boundary.cache_directory,
-        {},
+    assert queued.tilePlan.coordinates == coordinates
+    boundary.planning.assert_awaited_once()
+    assert (
+        boundary.planning.call_args.args[0]
+        is habitat_cache.plan_habitat_selection_process
+    )
+    assert (
+        boundary.planning.call_args.args[1][0]
+        == boundary.selections.resolve_for_sampling.return_value
     )
 
 
@@ -419,7 +459,7 @@ def test_arbitrary_earth_engine_areas_are_rejected_before_private_input_reads(
     assert error.value.code == "habitat_preparation_selection_required"
     assert error.value.status == 422
     boundary.preparation_selections.contains.assert_not_called()
-    boundary.coverage.assert_not_awaited()
+    boundary.planning.assert_not_awaited()
     boundary.jobs.get_input.assert_not_called()
     boundary.jobs.submit.assert_not_called()
 
@@ -460,7 +500,7 @@ def test_forged_selection_is_not_admitted_by_another_areas_cached_tiles(
         asyncio.run(boundary.service.submit_model_run(OWNER, request))
     assert error.value.code == "habitat_preparation_selection_unavailable"
     assert error.value.status == 409
-    boundary.coverage.assert_not_awaited()
+    boundary.planning.assert_not_awaited()
     boundary.jobs.submit.assert_not_called()
 
 
@@ -478,14 +518,14 @@ def test_accepted_retry_recovers_before_membership_coverage_or_model_revalidatio
     boundary.preparation_selections.contains.side_effect = AssertionError(
         "saved selections unavailable"
     )
-    boundary.coverage.side_effect = AssertionError("cache unavailable")
+    boundary.planning.side_effect = AssertionError("cache unavailable")
     boundary.service.model_registry = Mock()
     boundary.service.model_registry.get.side_effect = AssertionError("recipe removed")
     recovered = asyncio.run(boundary.service.submit_model_run(OWNER, request))
     assert recovered == accepted
     boundary.jobs.recent_model_stage_timings.assert_called_once()
     boundary.jobs.submit.assert_called_once()
-    assert boundary.coverage.await_count == 1
+    assert boundary.planning.await_count == 1
     assert boundary.preparation_selections.contains.call_count == 1
     changed = request.model_dump(mode="json")
     changed["label"] = "Conflicting request"
@@ -567,7 +607,7 @@ def test_earth_engine_submission_fails_closed_without_operation_dependencies(
     assert error.value.code == "habitat_preparation_selections_unavailable"
     assert error.value.status == 503
     boundary.preparation_selections.contains.assert_not_called()
-    boundary.coverage.assert_not_awaited()
+    boundary.planning.assert_not_awaited()
     boundary.jobs.submit.assert_not_called()
 
 
@@ -582,11 +622,11 @@ def test_manual_rasters_keep_arbitrary_areas_without_preparation_dependencies(
     boundary = admission_boundary
     boundary.service.operation_submission_dependencies.clear()
     boundary.service.areas = None
-    boundary.coverage.side_effect = AssertionError("manual mode must not inspect cache")
+    boundary.planning.side_effect = AssertionError("manual mode must not inspect cache")
     request = _manual_request(boundary.service.model_registry)
     response = asyncio.run(boundary.service.submit_model_run(OWNER, request))
     assert response["status"] == "queued"
-    boundary.coverage.assert_not_awaited()
+    boundary.planning.assert_not_awaited()
     boundary.preparation_selections.contains.assert_not_called()
     assert boundary.raster_authorizer.authorize.await_count == 2
     plan = boundary.jobs.submit.call_args.args[2]
@@ -632,25 +672,9 @@ def test_concurrent_admission_waits_for_native_cleanup_without_blocking_manual_r
             return find_accepted(owner, request_id)
 
         async def inspect(
-            selection: ResolvedCatalogSelection,
-            year: int,
-            cache_directory: Path,
-            interpolation: dict[str, str],
-        ) -> HabitatCacheCoverage:
-            """Keep the first native read alive until cancellation cleanup completes.
-
-            Args:
-                selection: Authorized descriptor passed by real admission.
-                year: Requested assessment year.
-                cache_directory: Configured cache location.
-                interpolation: Methods identifying the requested tiles.
-
-            Returns:
-                Partial coverage for a later request after the first child exits.
-
-            Raises:
-                asyncio.CancelledError: After the first inspection's cleanup completes.
-            """
+            target: Any, arguments: tuple[Any, ...], deadline: float | None
+        ) -> tuple[str, HabitatTilePlan]:
+            """Hold the supervised area planner until the canceling caller finishes cleanup."""
             nonlocal inspections
             inspections += 1
             if inspections == 1:
@@ -660,10 +684,10 @@ def test_concurrent_admission_waits_for_native_cleanup_without_blocking_manual_r
                 finally:
                     cleanup_started.set()
                     await cleanup_finished.wait()
-            return HabitatCacheCoverage("a" * 64, year, 4, 2, 2)
+            return "ok", HabitatTilePlan(arguments[1], ((0, 0), (1, 0), (0, 1), (1, 1)))
 
         boundary.jobs.find_request.side_effect = find_accepted_request
-        boundary.coverage.side_effect = inspect
+        boundary.planning.side_effect = inspect
         first = asyncio.create_task(
             boundary.service.submit_model_run(OWNER, first_request)
         )
@@ -681,7 +705,7 @@ def test_concurrent_admission_waits_for_native_cleanup_without_blocking_manual_r
             )
             assert manual["status"] == "queued"
             assert not waiting.done()
-            assert boundary.coverage.await_count == 1
+            assert boundary.planning.await_count == 1
             waiting.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await waiting
@@ -693,7 +717,7 @@ def test_concurrent_admission_waits_for_native_cleanup_without_blocking_manual_r
                 boundary.service.submit_model_run(OWNER, next_request), timeout=10
             )
             assert accepted["status"] == "queued"
-            assert boundary.coverage.await_count == 2
+            assert boundary.planning.await_count == 2
             assert boundary.jobs.submit.call_count == 2
         finally:
             cleanup_finished.set()

@@ -22,6 +22,7 @@ from eolab_app.processing.clip_models import RasterClipLimits
 from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineRuntime,
     HabitatEarthEngineSettings,
+    get_habitat_tiles,
 )
 from eolab_app.processing.habitat_input_map import input_map_target
 from eolab_app.processing.model_definitions import ModelRegistry
@@ -59,24 +60,25 @@ def _local_map_target(
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(habitat_input_map, "load_habitat_stack", _fixture_configuration)
         if action == "map":
-            replies = [
-                ({"status": "200"}, _tile_response(col, row))
-                for row in range(2)
-                for col in range(3)
-            ]
-            if (arguments[0].cache_directory.parent / "fail-one-download").exists():
-                replies[0] = (
-                    {"status": "403"},
-                    '{"error":{"code":403,"message":"Test tile unavailable"}}',
-                )
-            _use_offline_earth_engine(patch, replies)
+            import ee
+
+            patch.setattr(
+                ee,
+                "Initialize",
+                Mock(side_effect=AssertionError("Maps must use the local cache")),
+            )
+            patch.setattr(
+                ee.data,
+                "computePixels",
+                Mock(side_effect=AssertionError("Maps must use the local cache")),
+            )
         input_map_target(writer, action, arguments)
 
 
-def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
+def test_input_map_requires_prepared_pixels_and_reads_the_selected_band(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Retry an interrupted acquisition, then publish a predictor and a saved-fit response.
+    """Reject a cold map even with credentials, then map a prepared predictor and a saved-fit response.
 
     Args:
         tmp_path: Isolated polygons, cache and run artifacts.
@@ -114,13 +116,10 @@ def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
     async def run_maps() -> None:
         """Run the installed recipe through publication and compare every pixel."""
         try:
-            marker = tmp_path / "fail-one-download"
-            marker.touch()
             for index, band in enumerate(("d20", "d20", "d03")):
                 variable = {
                     "selection": area.selection.model_dump(mode="json", by_alias=True),
                     "year": 2018,
-                    "interpolation": methods,
                     "band": band,
                     "grid": {
                         "crs": "EPSG:6933",
@@ -128,11 +127,30 @@ def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
                         "origin": [0, 0],
                     },
                 }
+                if index == 1:
+                    config = _fixture_configuration(2018, methods)
+                    with pytest.MonkeyPatch.context() as patch:
+                        _use_offline_earth_engine(
+                            patch,
+                            [
+                                ({"status": "200"}, _tile_response(col, row))
+                                for row in range(2)
+                                for col in range(3)
+                            ],
+                        )
+                        get_habitat_tiles(
+                            aoi,
+                            config,
+                            runtime.connection,
+                            cache_directory=cache,
+                            working_directory=tmp_path,
+                            progress=lambda _: None,
+                            check_cancelled=lambda: None,
+                        )
                 if index == 2:
                     variable["configurationSha256"] = digest
-                    worker.operation_settings[op.id] = (
-                        cache  # Cached response requires no connection.
-                    )
+                    variable["interpolation"] = methods
+                    worker.operation_settings[op.id] = cache
                 request = ModelRunRequest(
                     requestId="input-map-test-0001",
                     utcOffsetMinutes=0,
@@ -145,13 +163,28 @@ def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
                     inputs={"variable": variable},
                 )
                 bound, invocation = build_model_calculation_request(request, registry)
+                if index == 0:
+                    for stale_methods in (methods, {"unknown_dataset": "nearest"}):
+                        with pytest.raises(ProcessingError, match="nearest-neighbor"):
+                            op.queue(
+                                bound.model_copy(
+                                    update={"interpolation": stale_methods}
+                                ),
+                                {},
+                            )
                 if index == 2:
                     with pytest.raises(ProcessingError, match="no longer installed"):
                         op.queue(
                             bound.model_copy(update={"configurationSha256": "0" * 64}),
                             {},
                         )
-                plan = build_model_job_submission(op.queue(bound, {}), invocation, None)
+                queued = op.queue(bound, {})
+                effective = queued.specification["request"]["interpolation"]
+                if index == 2:
+                    assert effective == methods  # Exact inputs from the historical fit.
+                else:
+                    assert set(effective.values()) == {"nearest"}
+                plan = build_model_job_submission(queued, invocation, None)
                 row = _claimed_job(plan, index + 1)
                 configure_prepared_job_store(store, row)
                 store.claim_next_job.return_value = row
@@ -161,11 +194,9 @@ def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
                     error = store.finish.call_args.args[3]
                     assert (
                         artifact is None
-                        and error["code"] == "habitat_tile_download_failed"
+                        and error["code"] == "habitat_inputs_not_prepared"
                     )
-                    assert "Test tile unavailable" in error["detail"]
-                    assert len(list((cache / digest).rglob("tile.tif"))) == 5
-                    marker.unlink()
+                    assert not list(cache.rglob("tile.tif"))
                     continue
                 assert artifact is not None, store.finish.call_args
                 prepared = store.save_prepared_job.call_args.args[2]
@@ -192,7 +223,7 @@ def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
                     np.testing.assert_array_equal(dataset.read(1), expected)
                     assert result.result.validPixels == np.isfinite(expected).sum()
                     assert dataset.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
-                assert len(list((cache / digest).rglob("tile.tif"))) == 6
+                assert len(list(cache.rglob("tile.tif"))) == 6
         finally:
             await native.close()
 

@@ -49,17 +49,17 @@ const earthEngineOptions = {interpolation: {era5_daily: "bilinear", modis_phenol
     grid: {crs: "EPSG:6933", pixelSize: [500, 500], origin: [0, 0], unit: "metre", approximate: false}, datasets: [
         {id: "era5_daily", label: "ERA5 daily aggregates", url: "https://developers.google.com/earth-engine/datasets/catalog/ECMWF_ERA5_DAILY", roles: ["predictor"],
             inputsByRole: {predictor: [
-                {id: "d20", variable: "Annual precipitation", bands: ["total_precipitation"], requiredDatasets: ["era5_daily"], periods: annual},
-                {variable: "Growing season climate", bands: ["mean_2m_air_temperature", "total_precipitation"], requiredDatasets: ["era5_daily", "modis_phenology"], periods: growingSeason},
-                {variable: "Rainfall variability", bands: ["total_precipitation"], requiredDatasets: ["era5_daily"], periods: rainfallWindow},
+                {id: "d20", interpolationSource: "era5_daily", variable: "Annual precipitation", bands: ["total_precipitation"], requiredDatasets: ["era5_daily"], periods: annual},
+                {id: "d25", variable: "Growing season climate", bands: ["mean_2m_air_temperature", "total_precipitation"], requiredDatasets: ["era5_daily", "modis_phenology"], periods: growingSeason},
+                {id: "d26", variable: "Rainfall variability", bands: ["total_precipitation"], requiredDatasets: ["era5_daily"], periods: rainfallWindow},
             ]}},
         {id: "modis_phenology", label: "MODIS phenology", url: "https://developers.google.com/earth-engine/datasets/catalog/MODIS_061_MCD12Q2", roles: ["predictor", "response"],
-            inputsByRole: {predictor: [{variable: "Growing season climate", bands: ["Greenup_1", "Senescence_1"], requiredDatasets: ["era5_daily", "modis_phenology"], periods: annual}],
-                response: [{variable: "Growing cycles", bands: ["NumCycles"], requiredDatasets: ["modis_phenology"], periods: annual}]}},
+            inputsByRole: {predictor: [{id: "d25", variable: "Growing season climate", bands: ["Greenup_1", "Senescence_1"], requiredDatasets: ["era5_daily", "modis_phenology"], periods: annual}],
+                response: [{id: "d04", variable: "Growing cycles", bands: ["NumCycles"], requiredDatasets: ["modis_phenology"], periods: annual}]}},
         {id: "landsat_ndvi", label: "Landsat NDVI", url: "https://developers.google.com/earth-engine/datasets/catalog/LANDSAT_COMPOSITES_C02_T1_L2_8DAY_NDVI", roles: ["response"],
-            inputsByRole: {response: ["NDVI 95th percentile", "NDVI median"].map((variable, index) => ({id: ["d02", "d03"][index], variable, bands: ["NDVI"], requiredDatasets: ["landsat_ndvi"], periods: annual}))}},
+            inputsByRole: {response: ["NDVI 95th percentile", "NDVI median"].map((variable, index) => ({id: ["d02", "d03"][index], variable, interpolationSource: "landsat_ndvi", bands: ["NDVI"], requiredDatasets: ["landsat_ndvi"], periods: annual}))}},
         {id: "srtm_landforms", label: "SRTM landforms", url: "https://developers.google.com/earth-engine/datasets/catalog/CSP_ERGo_1_0_Global_SRTM_landforms", roles: ["predictor"],
-            inputsByRole: {predictor: [{variable: "Landform class", bands: ["constant"], requiredDatasets: ["srtm_landforms"],
+            inputsByRole: {predictor: [{id: "d35", variable: "Landform class", bands: ["constant"], requiredDatasets: ["srtm_landforms"],
                 periods: Object.fromEntries(years.map(year => [year, "Fixed map for every assessment year"]))}]}},
     ]};
 
@@ -101,10 +101,9 @@ function setCheckbox(checkbox, checked) {
 /** Open Habitat setup with real Models components and explicit API boundaries.
  * @param {Object} [contextOverrides={}] Map choices to replace in the starting context.
  * @param {import("../../src/models/model-setup.js").ModelSetupDependencies["showAreaOutline"]} [showAreaOutline] Display the selected Catalog polygons for the lifetime of a signal.
- * @param {import("../../src/models/model-setup.js").ModelCatalogRasters} [catalogRasters] Catalog lookup and map actions for published variables.
  * @return {Promise<Object>} Controller, view, source choices and captured API requests.
  */
-async function fixture(contextOverrides = {}, showAreaOutline = async () => true, catalogRasters) {
+async function fixture(contextOverrides = {}, showAreaOutline = async () => true) {
     const requests = [], filters = [], values = new Map();
     const uploads = [], released = [], shownFiles = [];
     const context = {
@@ -134,7 +133,7 @@ async function fixture(contextOverrides = {}, showAreaOutline = async () => true
     let id = 0;
     const controller = new ModelsController({api, jobs, view, showOutput: async (_job, file) => { shownFiles.push(file.artifactId); }, getContext: () => ({...context,
         vectors: [...context.vectors.map(value => ({geometryKind: "polygon", ...value})),
-            ...modelVectorSources([], (context.drawings ?? []).map(target => describeDrawingVectorLayer(target)))]}), showAreaOutline, catalogRasters,
+            ...modelVectorSources([], (context.drawings ?? []).map(target => describeDrawingVectorLayer(target)))]}), showAreaOutline,
         bindVectorInputs: (inputs, acquired, isCurrent) => bindModelVectorInputs(inputs, {readLayer: key => {
             const target = context.drawings?.find(value => value.key === key);
             return target && exportAnnotationGeoJSON({name: target.label, polygons: target.polygons});
@@ -190,62 +189,20 @@ function chooseStack(harness) {
     edit(controls.categorical, "habitat_type");
 }
 
-test("Map choices use the published variable and year independently of the analysis checkboxes", async () => {
-    const searches = [], additions = [], retained = new Set(["median-2019"]);
-    const h = await fixture({}, undefined, {
-        findByTitles: (titles, signal) => new Promise((resolve, reject) => searches.push({titles, signal, resolve, reject})),
-        state: item => ({onMap: retained.has(item.id), busy: false, error: ""}),
-        add: async item => { additions.push(item.id); retained.add(item.id); },
-    });
+test("dataset rows map their own variables for the selected year without starting work while editing", async t => {
+    const h = await fixture(); t.after(() => h.controller.destroy());
     const stack = h.view.setup.inputs.stack;
-    const landsat = stack.datasetGroups.response.controls.get("landsat_ndvi");
-    const cycles = stack.datasetGroups.response.controls.get("modis_phenology");
-    assert.equal(searches.length, 1);
-    assert.deepEqual(landsat.variable.children.map(option => option.textContent), ["NDVI 95th percentile", "NDVI median"]);
-    assert.equal(cycles.variable.hidden, true);
-    assert.equal(cycles.mapLabel.textContent, "Published map · Growing cycles");
-    edit(landsat.interpolation, "bicubic");
-    assert.equal(landsat.add.disabled, true);
-    setCheckbox(landsat.checkbox, false);
-    edit(landsat.variable, "NDVI median");
-    edit(stack.year, "2019");
-    assert.equal(searches.length, 2);
-    assert.equal(searches[0].signal.aborted, true);
-    assert.ok(searches[1].titles.includes("NDVI median (assessment year 2019)"));
-    assert.equal(new Set(searches[1].titles).size, searches[1].titles.length);
-    const median = {id: "median-2019", collection: "eolab-mounted-geotiffs",
-        properties: {title: "NDVI median (assessment year 2019)", description: "Prepared Ecosystem Condition response for assessment year 2019."},
-        assets: {data: {"raster:bands": [{description: "NDVI median"}]}}};
-    const percentile = {...median, id: "p95", properties: {...median.properties, title: "NDVI 95th percentile (assessment year 2019)"},
-        assets: {data: {"raster:bands": [{description: "NDVI 95th percentile"}]}}};
-    searches[1].resolve([median, {...median, id: "unrelated", properties: {...median.properties, description: "Other survey"}},
-        percentile, {...percentile, id: "another-p95"}]);
-    await settle();
-    searches[0].resolve([]); await settle();
-    assert.equal(landsat.add.textContent, "On map", "Recognizes a layer already added through the Catalog");
-    assert.equal(landsat.add.disabled, true);
-    assert.deepEqual(additions, []);
-    assert.match(landsat.message.textContent, /interpolation from its published tiles/);
-    retained.delete(median.id); h.controller.refreshMapLayers();
-    assert.equal(landsat.add.disabled, false);
-    landsat.add.dispatchEvent(new Event("click")); h.controller.render();
-    assert.deepEqual(additions, ["median-2019"]);
-    assert.equal(landsat.checkbox.checked, false);
-    assert.equal(landsat.add.textContent, "On map");
-    assert.equal(landsat.add.disabled, true);
-    assert.equal(cycles.add.disabled, true);
-    assert.match(cycles.message.textContent, /Unavailable for 2019/);
-    edit(landsat.variable, "NDVI 95th percentile");
-    assert.equal(landsat.add.disabled, true);
-    assert.match(landsat.message.textContent, /Multiple layers match/);
-    edit(stack.year, "2017");
-    searches[2].reject(new Error("Catalog offline")); await settle();
-    assert.equal(stack.mapRetry.hidden, false);
-    stack.mapRetry.dispatchEvent(new Event("click"));
-    searches[3].resolve([]); await settle();
-    assert.equal(stack.mapRetry.hidden, true);
-    assert.match(landsat.message.textContent, /Unavailable for 2017/);
+    const row = stack.datasetGroups.predictor.controls.get("era5_daily").map;
+    assert.equal(row.add.disabled, true);
+    await choosePreparationSelection(h);
+    edit(stack.year, "2019"); await settle();
     assert.equal(h.requests.length, 0);
+    const preview = {...model, id: "habitat-input-map"};
+    h.api.discoverModels = async () => [habitat, preview];
+    h.api.submitModelRun = async request => { h.requests.push(request); return job({model: preview}); };
+    row.add.dispatchEvent(new Event("click")); await settle();
+    assert.equal(h.requests[0].inputs.variable.year, 2019);
+    assert.equal(h.requests[0].inputs.variable.band, "d20");
 });
 
 test("Habitat starts with all datasets selected in collapsed role groups", async () => {
@@ -788,35 +745,19 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     h.controller.destroy();
 });
 
-test("prepared interpolation is shared across roles, checks the matching cache and survives duplication", async t => {
+test("new and duplicated prepared fits omit interpolation choices for both dataset roles", async t => {
     const h = await fixture(); t.after(() => h.controller.destroy());
-    const checks = [];
-    h.api.getHabitatPreparationCoverage = async (_area, year, signal, interpolation) => {
-        checks.push({signal, interpolation}); return {year, requiredTiles: 1, cachedTiles: 1, missingTiles: 0};
-    };
     await choosePreparationSelection(h);
     await chooseVector(h, "references", h.context.vectors[0], "North");
     const groups = h.view.setup.inputs.stack.datasetGroups;
-    const predictor = groups.predictor.controls.get("modis_phenology").interpolation;
-    const response = groups.response.controls.get("modis_phenology").interpolation;
-    assert.equal(groups.predictor.controls.get("era5_daily").interpolation.value, "bilinear");
-    assert.equal(groups.predictor.controls.get("srtm_landforms").interpolation, null);
-    assert.equal(response.value, "nearest");
-    assert.deepEqual(response.children.map(option => option.value), ["nearest", "bilinear", "bicubic"]);
-    edit(response, "bicubic"); await settle();
-    assert.equal(predictor.value, "bicubic");
-    assert.deepEqual(checks.at(-1).interpolation, {modis_phenology: "bicubic"});
-    edit(groups.response.controls.get("landsat_ndvi").interpolation, "bilinear"); await settle();
-    const methods = {modis_phenology: "bicubic", landsat_ndvi: "bilinear"};
-    assert.deepEqual(checks.at(-1).interpolation, methods);
-    assert.ok(checks.at(-2).signal.aborted);
-    // Excluding a response still uses the same complete set of prepared tiles.
-    setCheckbox(groups.response.controls.get("landsat_ndvi").checkbox, false); await settle();
+    for (const role of ["predictor", "response"]) {
+        for (const row of groups[role].controls.values()) assert.equal("interpolation" in row, false);
+    }
     await h.controller.submit();
-    assert.deepEqual(h.requests[0].inputs.stack.interpolation, methods);
+    assert.equal(h.requests[0].inputs.stack.interpolation, undefined);
+    h.requests[0].inputs.stack.interpolation = {era5_daily: "bilinear", landsat_ndvi: "bicubic"};
     await h.controller.duplicateRun(); await settle();
-    assert.equal(h.view.setup.inputs.stack.datasetGroups.response.controls.get("landsat_ndvi").interpolation.value, "bilinear");
-    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "copied-methods").inputs.stack.interpolation, methods);
+    assert.equal(captureModelSubmission(h.controller.state.draft, "copied-methods").inputs.stack.interpolation, undefined);
 });
 
 test("dataset roles remain independent and keep focus and disclosure state through refreshes", async t => {
@@ -837,7 +778,7 @@ test("dataset roles remain independent and keep focus and disclosure state throu
     assert.equal(predictors.controls.get("modis_phenology").checkbox, checkbox);
     assert.equal(h.doc.activeElement, checkbox); assert.equal(checkbox.checked, false);
     assert.equal(predictors.root.open, true); assert.equal(responses.root.open, false);
-    setCheckbox(checkbox, true);
+    setCheckbox(checkbox, true); await settle();
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "all-datasets").inputs.stack,
     {kind: "earthEngine", year: 2019, predictorDatasets: ["era5_daily", "modis_phenology", "srtm_landforms"],
         responseDatasets: ["modis_phenology", "landsat_ndvi"]});
@@ -947,7 +888,7 @@ test("an empty response selection stays empty on refresh and prevents submission
     assert.equal(stack.status.textContent, "Select at least one observed response dataset.");
     assert.equal(stack.datasetGroups.response.summary.textContent, "Select observed response datasets · 0 of 2 selected");
     assert.throws(() => captureModelSubmission(h.controller.state.draft, "empty-responses"), /at least one observed response dataset/);
-    setCheckbox(stack.datasetGroups.response.controls.get("landsat_ndvi").checkbox, true);
+    setCheckbox(stack.datasetGroups.response.controls.get("landsat_ndvi").checkbox, true); await settle();
     assert.equal(h.view.setup.run.disabled, false);
 });
 
@@ -1408,10 +1349,44 @@ for (const cachedTiles of [0, 2, 4]) test("preparation selection with " + cached
     assert.equal(controls.status.getAttribute("role"), "status");
     assert.equal(controls.status.hidden, false);
     assert.equal(controls.source.getAttribute("aria-describedby"), controls.status.id);
-    assert.equal(h.view.setup.run.disabled, false);
-    assert.match(controls.status.textContent, cachedTiles === 4 ? /all 4 required tiles/ : new RegExp(`prepare ${4-cachedTiles} missing input tiles before fitting`));
+    assert.equal(h.view.setup.run.disabled, cachedTiles !== 4);
+    assert.match(controls.status.textContent, cachedTiles === 4 ? /all 4 required tiles/ : new RegExp(`missing for ${4-cachedTiles} of 4 tiles`));
+    if (cachedTiles !== 4) return;
     await h.controller.submit(); assert.equal(h.requests.length, 1);
     assert.deepEqual(h.requests[0].inputs.area, {kind: "catalogSelection", selection: preparationSelections[0]});
+});
+
+test("map a response from its dataset row and show local preparation progress", async t => {
+    const h = await fixture(); t.after(() => h.controller.destroy());
+    const preview = {...model, id: "habitat-input-map", inputs: {variable: {type: "habitat_input_map", label: "Input"}}};
+    h.api.discoverModels = async () => [habitat, preview];
+    const stack = h.view.setup.inputs.stack;
+    h.api.getHabitatPreparationCoverage = async (_area, year) => ({year, requiredTiles: 4, cachedTiles: 0, missingTiles: 4});
+    await choosePreparationSelection(h);
+    assert.equal(h.view.setup.run.disabled, true, "a fit still needs reference sites");
+    const row = stack.datasetGroups.response.controls.get("landsat_ndvi").map;
+    assert.equal(row.add.disabled, false);
+    edit(row.variable, "d03");
+    h.api.submitModelRun = async request => { h.requests.push(request); return job({model: preview, jobId: "2".repeat(32)}); };
+    row.add.dispatchEvent(new Event("click")); await settle();
+    assert.match(h.requests[0].label, /NDVI median/);
+    const variable = h.requests[0].inputs.variable;
+    assert.deepEqual(variable, {selection: preparationSelections[0], year: 2018, interpolation: {},
+        grid: habitat.steps[0].inputs.settings.value.output_grid, band: "d03"});
+    assert.equal(h.controller.state.page, "setup");
+    assert.equal(row.add.disabled, true);
+    h.controller.rememberRun(job({model: preview, jobId: "2".repeat(32), status: "running",
+        progress: {description: "Preparing input tiles", completed: 2, total: 4, unit: "tiles"}}));
+    h.controller.render();
+    assert.equal(row.progress.hidden, false);
+    assert.equal(row.progress.value, 2);
+    assert.equal(row.progress.max, 4);
+    assert.match(row.status.textContent, /2 of 4 tiles/);
+    const maps = fileManifest();
+    maps.files[0].name = "input_map";
+    h.controller.rememberRun(job({model: preview, jobId: "2".repeat(32), status: "ready", artifacts: maps}));
+    await settle();
+    assert.deepEqual(h.shownFiles, [maps.files[0].artifactId]);
 });
 
 test("map a predictor using the input settings and area recorded by a completed fit", async t => {
@@ -1452,7 +1427,7 @@ test("coverage is checked automatically for the chosen year and area, including 
     pending[1].resolve({year: 2017, requiredTiles: 4, cachedTiles: 0, missingTiles: 4}); await settle();
     pending[0].resolve({year: 2018, requiredTiles: 4, cachedTiles: 4, missingTiles: 0}); await settle();
     assert.equal(h.controller.state.draft.setupState.coverage.year, 2017);
-    assert.equal(h.view.setup.run.disabled, false);
+    assert.equal(h.view.setup.run.disabled, true);
     await choosePreparationSelection(h, 1);
     pending[2].reject(new Error("Connection interrupted")); await settle();
     assert.match(h.view.setup.inputs.area.preparationSelection.status.textContent, /reselect the analysis area.*Connection interrupted/);
@@ -1461,7 +1436,7 @@ test("coverage is checked automatically for the chosen year and area, including 
     await choosePreparationSelection(h, 1);
     assert.deepEqual(pending[3].selection, preparationSelections[1]);
     pending[3].resolve({year: 2017, requiredTiles: 4, cachedTiles: 2, missingTiles: 2}); await settle();
-    assert.equal(h.view.setup.run.disabled, false);
+    assert.equal(h.view.setup.run.disabled, true);
     await choosePreparationSelection(h, 0);
     edit(h.view.setup.inputs.stack.source, "manual");
     assert.equal(pending[4].signal.aborted, true);

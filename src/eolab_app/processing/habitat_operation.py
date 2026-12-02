@@ -12,7 +12,10 @@ from eolab_app.processing.habitat_calculation import (
     HabitatSources,
     habitat_process_target,
 )
-from eolab_app.processing.habitat_earth_engine import HabitatEarthEngineRuntime
+from eolab_app.processing.habitat_earth_engine import (
+    HabitatEarthEngineRuntime,
+    nearest_habitat_interpolation,
+)
 from eolab_app.processing.habitat_runtime import describe_habitat_workload
 from eolab_app.processing.habitat_models import (
     OPERATION,
@@ -55,10 +58,13 @@ async def validate_habitat_submission(
             selection or cannot be inspected.
         asyncio.CancelledError: After the native coverage reader has stopped.
     """
-    coverage = await validate_habitat_preparation_selection(
+    plan = await validate_habitat_preparation_selection(
         request, cast(HabitatSubmissionDependencies | None, dependencies)
     )
-    return describe_habitat_workload(request, coverage)
+    request.retain_tile_plan(plan)
+    return describe_habitat_workload(
+        request, len(plan.coordinates) if plan is not None else None
+    )
 
 
 def bind_habitat(
@@ -77,8 +83,9 @@ def bind_habitat(
 
     Raises:
         ValidationError: If the selected layers or settings are invalid.
+        ProcessingError: If a new fit explicitly asks for interpolated inputs.
     """
-    return HabitatRequest(
+    request = HabitatRequest(
         stack=inputs["stack"],
         references=inputs["references"],
         habitat_mask=inputs["habitat_mask"],
@@ -86,6 +93,18 @@ def bind_habitat(
         settings=HabitatSettings(**inputs["settings"].model_dump(), **parameters),
         **bind_area_arguments(inputs["area"]),
     )
+    if isinstance(request.stack, HabitatEarthEngineStack):
+        if any(method != "nearest" for method in request.stack.interpolation.values()):
+            raise ProcessingError(
+                "invalid_interpolation",
+                "New Habitat runs use nearest-neighbor inputs.",
+                422,
+            )
+        stack = request.stack.model_copy(
+            update={"interpolation": nearest_habitat_interpolation()}
+        )
+        return request.model_copy(update={"stack": stack})
+    return request
 
 
 def get_habitat_request(
@@ -174,6 +193,7 @@ def build_habitat_submission(
     queued = QueuedHabitat(
         request=request,
         prepareMissingInputs=isinstance(request.stack, HabitatEarthEngineStack),
+        tilePlan=request.admitted_tile_plan,
         polygonArea=polygons.get("area"),
         referencePolygons=polygons.get("reference_sites"),
     )
@@ -274,6 +294,7 @@ async def prepare_habitat(
                 area,
                 queued.referencePolygons,
                 queued.prepareMissingInputs,
+                queued.tilePlan,
             ),
         ),
         None,
@@ -324,11 +345,6 @@ async def prepare_habitat_execution(
             sources.rasters,
             sources.vectors,
             cache_directory,
-            connection=(
-                runtime.connection
-                if isinstance(runtime, HabitatEarthEngineRuntime)
-                else None
-            ),
         )
     elif cache_directory is not None:
         root = cache_directory.parent / "habitat-aligned"

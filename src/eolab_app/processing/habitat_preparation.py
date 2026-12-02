@@ -365,7 +365,10 @@ def habitat_input_preparation_process_target(
             (runtime.cache_directory, "Ecosystem Condition input cache"),
             (runtime.connection.credentials_file, "Earth Engine credentials"),
         ):
-            detail = detail.replace(str(path), label).replace(path.as_posix(), label)
+            if path is not None:
+                detail = detail.replace(str(path), label).replace(
+                    path.as_posix(), label
+                )
         writer.put(("error", ("invalid_habitat_inputs", detail, 422)))
     except (OSError, rasterio.errors.RasterioError):
         writer.put(

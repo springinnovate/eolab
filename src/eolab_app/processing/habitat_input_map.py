@@ -20,14 +20,16 @@ from eolab_app.processing.artifacts import NativeStageProgress
 from eolab_app.processing.clip_models import ClipArtifact
 from eolab_app.processing.habitat_calculation import (
     HabitatSources,
-    acquire_habitat_inputs,
     mask_habitat_bands,
     read_habitat_polygons,
 )
 from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineRuntime,
     HabitatInterpolation,
+    get_prepared_habitat_tiles,
+    habitat_band_method,
     load_habitat_stack,
+    nearest_habitat_interpolation,
     prepare_habitat_band_views,
 )
 from eolab_app.processing.habitat_models import HabitatOutputGrid, HabitatSchema
@@ -85,6 +87,40 @@ class InputMapPlan(HabitatSchema):
     grid: RasterResultGrid
 
 
+def _input_map_methods(request: InputMapRequest) -> HabitatInterpolation:
+    """Choose nearest for setup maps or recover the methods used by a completed fit.
+
+    Args:
+        request: A setup selection or a completed fit's recorded scientific digest.
+
+    Returns:
+        Methods for the requested raster. A recorded nearest digest also identifies
+        new fits submitted without explicit methods in their public recipe.
+
+    Raises:
+        ProcessingError: If a setup map requests unsupported source settings.
+    """
+    nearest = nearest_habitat_interpolation()
+    uses_nearest = all(
+        nearest.get(alias) == method for alias, method in request.interpolation.items()
+    )
+    if request.configurationSha256 is None:
+        if not uses_nearest:
+            raise ProcessingError(
+                "invalid_interpolation",
+                "New Habitat input maps use nearest-neighbor inputs.",
+                422,
+            )
+        return nearest
+    if (
+        uses_nearest
+        and load_habitat_stack(request.year, nearest).raster_configuration_sha256
+        == request.configurationSha256
+    ):
+        return nearest
+    return request.interpolation
+
+
 async def validate_input_map(
     request: InputMapRequest, dependencies: object | None
 ) -> None:
@@ -110,7 +146,9 @@ async def validate_input_map(
             deps.selections,
             deps.cache_directory,
             deps.request_slots,
-            request.interpolation,
+            _input_map_methods(request),
+            (request.band,),
+            tile_plans=deps.tile_plans,
         )
     except SelectionUnavailableError as error:
         raise ProcessingError("selection_unavailable", error.detail, 409) from error
@@ -128,6 +166,7 @@ def queue_input_map(request: InputMapRequest) -> PreparedJobPlan:
     Raises:
         ProcessingError: If the variable is unavailable or the fit's configuration changed.
     """
+    request = request.model_copy(update={"interpolation": _input_map_methods(request)})
     config = load_habitat_stack(request.year, request.interpolation)
     digest = config.raster_configuration_sha256
     if (
@@ -175,7 +214,7 @@ async def resolve_map_sources(
         request: Accepted descriptor for the selected Catalog polygons.
 
     Returns:
-        Ephemeral native sources, including credentials only when configured.
+        Authorized area and the local worker cache directory.
 
     Raises:
         ProcessingError: If the source reader or input cache is unavailable.
@@ -194,9 +233,7 @@ async def resolve_map_sources(
         )
     area = await context.areas.resolve_for_sampling(request.selection)
     if isinstance(runtime, HabitatEarthEngineRuntime):
-        return HabitatSources(
-            {}, {"area": area}, runtime.cache_directory, connection=runtime.connection
-        )
+        return HabitatSources({}, {"area": area}, runtime.cache_directory)
     return HabitatSources({}, {"area": area}, cast(Path, runtime))
 
 
@@ -295,24 +332,50 @@ def input_map_target(
             return
         directory, limits = arguments[2:]
         progress = NativeStageProgress(directory)
-        tiles = acquire_habitat_inputs(aoi, config, sources, directory, progress)
+        band = spec.policy.bandName
+        tiles = get_prepared_habitat_tiles(
+            aoi, config, sources.cache_directory, (band,)
+        )
+        if tiles.missing_tiles:
+            raise ProcessingError(
+                "habitat_inputs_not_prepared",
+                f"The selected raster is missing for {tiles.missing_tiles} of {tiles.required_tiles} tiles. Ask an administrator to prepare the missing inputs.",
+                409,
+            )
         grid = RasterGrid(
             crs, Affine(*spec.grid.transform), spec.grid.width, spec.grid.height
         )
-        band = spec.policy.bandName
         progress.report("creating_input_map")
         with (
-            prepare_habitat_band_views(tiles, directory, (band,), grid=grid) as views,
+            prepare_habitat_band_views(
+                tiles,
+                directory,
+                (band,),
+                grid=grid,
+                on_tile=lambda count: progress.report(
+                    "creating_input_map", count, len(tiles.tiles), "tiles"
+                ),
+            ) as views,
             rasterio.open(views[band]) as dataset,
         ):
+            method = habitat_band_method(config, tiles.bands[band])
             with mask_habitat_bands(
-                [RasterBand(band, views[band])], dataset, aoi, directory, limits
+                [RasterBand(f"{band}_{method}", views[band])],
+                dataset,
+                aoi,
+                directory,
+                limits,
             ) as masked:
                 masked_bands, _ = masked
                 artifact = write_input_map(masked_bands[0], spec.grid, directory)
         (directory / "provenance.json").write_text(
             json.dumps(
-                {**spec.model_dump(mode="json", by_alias=True), **asdict(artifact)}
+                {
+                    **spec.model_dump(mode="json", by_alias=True),
+                    "effectiveInterpolation": method,
+                    "producerConfigurations": tiles.producing_configurations(band),
+                    **asdict(artifact),
+                }
             ),
             encoding="utf-8",
         )

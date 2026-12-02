@@ -14,7 +14,9 @@ from eolab_app.catalog_selection import (
 from eolab_app.processing.habitat_earth_engine import (
     HabitatInterpolation,
     load_habitat_stack,
+    nearest_habitat_interpolation,
 )
+from eolab_app.processing.habitat_cache import HabitatTilePlans
 from eolab_app.processing.habitat_preparation_selections import (
     HabitatPreparationSelections,
     get_habitat_preparation_coverage,
@@ -72,11 +74,13 @@ class HabitatPreparationCoverageRequest(BaseModel):
         selection: Existing Catalog descriptor, including its complete feature filter.
         year: Assessment year checked by the installed scientific configuration.
         interpolation: Overrides for the requested prepared sources.
+        bandIds: Scientific variables needed for the fit, or empty for all variables.
     """
 
     model_config = ConfigDict(extra="forbid")
     selection: CatalogSelection
     year: int = Field(strict=True)
+    bandIds: tuple[str, ...] = ()
     interpolation: HabitatInterpolation = Field(
         default_factory=dict, exclude_if=lambda methods: not methods
     )
@@ -103,6 +107,7 @@ def create_habitat_router(
     selections: CatalogSelectionReader | None = None,
     cache_directory: Path | None = None,
     request_slots: RequestSlots | None = None,
+    tile_plans: HabitatTilePlans | None = None,
 ) -> APIRouter:
     """Expose model input choices and coverage for prepared Catalog selections.
 
@@ -111,11 +116,13 @@ def create_habitat_router(
         selections: Existing original-source authorization and polygon reader.
         cache_directory: Server-controlled persistent Habitat input-cache root.
         request_slots: Shared native-read capacity, or None when coverage is unavailable.
+        tile_plans: Application-scoped tile plans also used by submission.
 
     Returns:
         Read-only, path-free setup routes without administrator credentials,
         Earth Engine requests or raster-pixel scans.
     """
+    plans = tile_plans if tile_plans is not None else HabitatTilePlans()
     router = APIRouter(tags=["processing"], route_class=RequestSizeLimitedRoute)
 
     @router.get("/api/processing/models/habitat-condition/preparation-selections")
@@ -189,7 +196,9 @@ def create_habitat_router(
                 selections,
                 cache_directory,
                 request_slots,
-                body.interpolation,
+                body.interpolation or nearest_habitat_interpolation(),
+                body.bandIds,
+                tile_plans=plans,
             )
             return HabitatPreparationCoverageResponse(
                 year=coverage.year,
@@ -233,7 +242,7 @@ def create_habitat_router(
         grid = configuration.grid
         return HabitatEarthEngineOptions(
             defaultYear=configuration.year,
-            interpolation=dict(configuration.interpolation),
+            interpolation=dict.fromkeys(configuration.interpolation, "nearest"),
             minimumYear=configuration.minimum_year,
             maximumYear=configuration.maximum_year,
             grid=ProjectedRasterGrid(

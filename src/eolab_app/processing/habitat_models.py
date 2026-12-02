@@ -18,6 +18,7 @@ from eolab_app.processing.aggregate_models import AggregateArea
 from eolab_app.processing.clip_models import ClipGrid
 from eolab_app.processing.habitat_earth_engine import (
     HabitatInterpolation,
+    HabitatTilePlan,
     load_habitat_stack,
 )
 from eolab_app.polygon_areas import PolygonAreaReference
@@ -152,8 +153,14 @@ class HabitatEarthEngineStack(HabitatSchema):
         default_factory=tuple
     )
 
+    _band_ids: tuple[str, ...] = PrivateAttr()
     _selected_band_counts: dict[str, int] = PrivateAttr(default_factory=dict)
     _tile_pixels: int = PrivateAttr()
+
+    @property
+    def selected_band_ids(self) -> tuple[str, ...]:
+        """Return selected scientific band IDs for local cache availability checks."""
+        return self._band_ids
 
     def selected_grid_work(self) -> tuple[int, int, int]:
         """Return the accepted predictor and response counts and pixels per prepared tile.
@@ -208,6 +215,16 @@ class HabitatEarthEngineStack(HabitatSchema):
             object.__setattr__(
                 self, field_name, tuple(key for key in available if key in selected)
             )
+        self._band_ids = tuple(
+            band.identifier
+            for band in configuration.bands
+            if band.role in ("predictor", "response")
+            and set(band.source_dataset_keys).issubset(
+                self.predictorDatasets
+                if band.role == "predictor"
+                else self.responseDatasets
+            )
+        )
         return self
 
 
@@ -372,6 +389,21 @@ class HabitatRequest(HabitatSchema):
             sources["habitat_mask"] = self.habitat_mask
         return sources
 
+    _admitted_tile_plan: HabitatTilePlan | None = PrivateAttr(default=None)
+
+    @property
+    def admitted_tile_plan(self) -> HabitatTilePlan | None:
+        """Return the server-derived area plan for building this run's private queue record."""
+        return self._admitted_tile_plan
+
+    def retain_tile_plan(self, plan: HabitatTilePlan | None) -> None:
+        """Capture the source-derived plan for this request's private queue record.
+
+        Args:
+            plan: Authorized area and grid positions, or None for a manual raster run.
+        """
+        self._admitted_tile_plan = plan
+
     @model_validator(mode="after")
     def check_preparation(self) -> Self:
         """Require one explicit resampling method for each active raster.
@@ -429,8 +461,9 @@ class QueuedHabitat(HabitatSchema):
     """Keep accepted inputs and both owned polygon roles until worker preparation.
 
     polygonArea holds drawn assessment geometry. referencePolygons holds
-    drawn reference sites. prepareMissingInputs authorizes acquisition for newly
-    admitted Catalog selections. Older jobs remain cache-only. Each is absent when its role uses another source.
+    drawn reference sites. The persisted prepareMissingInputs flag requires complete
+    local coverage for newer submissions. tilePlan contains only server-derived
+    tile positions and their source/grid identity. Availability is checked at execution.
     """
 
     operation: Literal["habitat.condition.v1"] = OPERATION
@@ -438,6 +471,9 @@ class QueuedHabitat(HabitatSchema):
     polygonArea: AggregateArea | None = None
     referencePolygons: AggregateArea | None = None
     prepareMissingInputs: bool = False
+    tilePlan: HabitatTilePlan | None = Field(
+        default=None, exclude_if=lambda plan: plan is None
+    )
 
 
 class HabitatCalculationInputs(HabitatSchema):
@@ -450,8 +486,8 @@ class HabitatCalculationInputs(HabitatSchema):
     earthEngine captures the packaged scientific source definitions for automatic
     inputs; it contains no credentials, local paths or generated reference sites.
     referencePolygons retains the admitted drawing for the worker to rasterize
-    as reference sites on this grid. prepareMissingInputs carries the queued
-    permission to acquire tiles through worker retries.
+    as reference sites on this grid. prepareMissingInputs retains the queued requirement for complete local coverage.
+    tilePlan carries the admitted positions through worker planning and restart.
     """
 
     operation: Literal["habitat.condition.v1"] = OPERATION
@@ -461,6 +497,9 @@ class HabitatCalculationInputs(HabitatSchema):
     earthEngine: RasterStackConfiguration | None = None
     referencePolygons: AggregateArea | None = None
     prepareMissingInputs: bool = False
+    tilePlan: HabitatTilePlan | None = Field(
+        default=None, exclude_if=lambda plan: plan is None
+    )
 
     @field_validator("earthEngine")
     @classmethod
