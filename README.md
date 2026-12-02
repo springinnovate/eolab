@@ -263,6 +263,8 @@ Use the installed EOLab application environment with GDAL and the pinned Habitat
 python -m scripts.prepare_habitat_variants exported-cache/YEAR_DIGEST habitat-cache --year 2018 --project PROJECT --credentials-file service-account.json
 ```
 
+If only the published mosaics remain, supply the year folder’s `tiles.json` as the footprint. The command checks its recorded extent and resolution against a published mosaic. Omit `--credentials-file` to use the operator’s existing Earth Engine login.
+
 Run once per assessment year. Only this operator preparation step needs an Earth Engine connection. It uses the existing tile footprints and resumes completed tiles. Each of the three prepared stacks stores its method settings, year and scientific configuration digest. Discrete variables keep nearest values. Point the worker at the resulting cache for interactive maps and fits.
 
 To also publish searchable Catalog layers, run the [cache publisher](scripts/publish_habitat_cache.py) on the current scientific cache, with a separate destination on the instance’s catalog data mount. Keep the raw cache outside scanned directories.

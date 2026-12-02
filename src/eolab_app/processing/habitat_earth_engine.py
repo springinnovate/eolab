@@ -23,7 +23,7 @@ from affine import Affine
 from pydantic import BaseModel, ConfigDict, Field
 import ee
 from google.auth.exceptions import GoogleAuthError
-from google.oauth2.service_account import Credentials
+from google.auth.credentials import CredentialsWithQuotaProject
 from google_auth_httplib2 import AuthorizedHttp
 from googleapiclient.errors import HttpError
 from httplib2 import Http, HttpLib2Error, Response
@@ -80,11 +80,11 @@ _PROVIDER_SECRETS = re.compile(
 class _HabitatEarthEngineTransport:
     """Give each Earth Engine request thread its own connection and auth state."""
 
-    def __init__(self, credentials: Credentials | None) -> None:
-        """Keep the service account as a template for independent thread credentials.
+    def __init__(self, credentials: CredentialsWithQuotaProject | None) -> None:
+        """Keep the authorized account as a template for independent thread credentials.
 
         Args:
-            credentials: Scoped Earth Engine service account, or None for offline tests.
+            credentials: Scoped Earth Engine credentials, or None for offline tests.
         """
         self._credentials = credentials
         self._thread = local()
@@ -164,12 +164,13 @@ class HabitatEarthEngineSettings:
 
     Attributes:
         project: Google Cloud project registered for Earth Engine.
-        credentials_file: Mounted service-account JSON key, outside source mounts.
+        credentials_file: Mounted service-account JSON key for a server worker, or
+            None for an operator command using an existing Earth Engine login.
             Never include its contents in requests, provenance or logs.
     """
 
     project: str
-    credentials_file: Path
+    credentials_file: Path | None
 
 
 class HabitatEarthEngineConnectionError(RuntimeError):
@@ -967,7 +968,7 @@ def _name_downloaded_bands(
 
 
 def _describe_provider_failure(
-    error: Exception, credentials_file: Path
+    error: Exception, credentials_file: Path | None
 ) -> tuple[str, str, int | None]:
     """Extract a bounded safe reason and HTTP status from an Earth Engine failure.
 
@@ -1040,8 +1041,9 @@ def _describe_provider_failure(
             "earth_engine_request_failed",
             "Earth Engine could not download the tile.",
         )
-    for spelling in (str(credentials_file), credentials_file.as_posix()):
-        message = message.replace(spelling, "[redacted]")
+    if credentials_file is not None:
+        for spelling in (str(credentials_file), credentials_file.as_posix()):
+            message = message.replace(spelling, "[redacted]")
     message = _PROVIDER_SECRETS.sub("[redacted]", message[:8192])
     message = " ".join(
         "".join(char if char.isprintable() else " " for char in message).split()
@@ -1069,10 +1071,16 @@ def _build_habitat_image(
             expression construction fail. Only sanitized reasons are reported.
     """
     try:
-        credentials = ee.ServiceAccountCredentials(
-            key_file=str(settings.credentials_file)
+        credentials = (
+            ee.ServiceAccountCredentials(key_file=str(settings.credentials_file))
+            if settings.credentials_file is not None
+            else ee.data.get_persistent_credentials()
         )
     except (ValueError, OSError, GoogleAuthError, ee.EEException):
+        if settings.credentials_file is None:
+            raise HabitatEarthEngineConnectionError(
+                "An existing Earth Engine login is required for this operator command."
+            ) from None
         raise HabitatEarthEngineConnectionError(
             "Ecosystem Condition could not load the mounted service-account credentials. "
             "Ask the administrator to check the configured project and credentials."

@@ -1,5 +1,6 @@
 """Exercise pre-caching, mixed-method fit inputs and single-band maps on the same local tiles."""
 
+import json
 from pathlib import Path
 import shutil
 from typing import Any
@@ -89,7 +90,19 @@ def test_prepared_variants_supply_the_same_scientific_pixels_to_maps_and_fits(
     monkeypatch.setattr(
         ee, "Initialize", Mock(side_effect=AssertionError("unexpected network access"))
     )
-    prepare_variants(footprint, cache, year, settings)
+    published = (
+        tmp_path
+        / f"ecosystem-condition-{year}-{stack.raster_configuration_sha256[:12]}"
+    )
+    published.mkdir()
+    shutil.copyfile(tile, published / f"y{year}_example.tif")
+    inventory = published / "tiles.json"
+    inventory.write_text(
+        json.dumps(
+            {"configuration": stack.raster_configuration_sha256, "tiles": ["0_0"]}
+        )
+    )
+    prepare_variants(inventory, cache, year, HabitatEarthEngineSettings("test", None))
     mixed = load_habitat_stack(
         year, {"era5_daily": "bilinear", "landsat_ndvi": "bicubic"}
     )
