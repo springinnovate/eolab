@@ -462,7 +462,7 @@ class ProcessingService:
         except ValueError as error:
             raise ProcessingError(
                 "invalid_habitat_year",
-                "Choose an assessment year supported by the installed Ecosystem Condition inputs.",
+                "Choose a supported assessment year and interpolation for the Ecosystem Condition inputs.",
                 422,
             ) from error
         except OSError as error:
@@ -581,6 +581,11 @@ class ProcessingService:
                         mode="json", by_alias=True
                     ),
                     "year": inputs.year,
+                    **(
+                        {"interpolation": inputs.interpolation}
+                        if inputs.interpolation
+                        else {}
+                    ),
                 }
                 key = encode_canonical_json(identity)
                 if key not in areas:
@@ -594,6 +599,7 @@ class ProcessingService:
                         name=inputs.name,
                         selection=inputs.selection,
                         year=inputs.year,
+                        interpolation=inputs.interpolation,
                     )
             if len(rows) < 100:
                 break
@@ -755,6 +761,7 @@ class ProcessingService:
                 name=inputs.name,
                 selection=inputs.selection,
                 year=inputs.year,
+                interpolation=inputs.interpolation,
             ),
             request_hash,
             inputs.configurationSha256,

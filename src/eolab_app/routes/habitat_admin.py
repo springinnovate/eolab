@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import JSONResponse
 
 from eolab_app.catalog_selection import CatalogSelection, CatalogSelectionReader
@@ -16,6 +16,7 @@ from eolab_app.processing.habitat_cache import (
     get_habitat_cache_coverage,
     get_habitat_cache_inventory,
 )
+from eolab_app.processing.habitat_earth_engine import HabitatInterpolation
 from eolab_app.processing.models import ProcessingError
 from eolab_jobs.scheduling import RequestSlots
 from eolab_app.routes.admin_auth import create_administrator_dependency
@@ -31,11 +32,15 @@ class HabitatCacheCoverageRequest(BaseModel):
     Attributes:
         selection: Catalog identity and exact attribute predicate for the AOI.
         year: Assessment year supported by the installed scientific configuration.
+        interpolation: Requested source methods for the cached tiles.
     """
 
     model_config = ConfigDict(extra="forbid")
     selection: CatalogSelection
     year: int
+    interpolation: HabitatInterpolation = Field(
+        default_factory=dict, exclude_if=lambda methods: not methods
+    )
 
 
 class HabitatCacheCoverageResponse(BaseModel):
@@ -166,6 +171,7 @@ def create_habitat_admin_router(
                     selections,
                     cache_directory,
                     request_slots=request_slots,
+                    interpolation=payload.interpolation,
                 ),
             )
         except HttpClientDisconnectedError as error:

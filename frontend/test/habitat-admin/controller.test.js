@@ -5,7 +5,8 @@ import { HabitatAdminController } from "../../src/habitat-admin/controller.js";
 const selection = { collectionId: "eolab-mounted-vectors", itemId: "areas", assetKey: "data", layerName: "polygons",
     filter: { enabled: true, match: "all", rules: [] } };
 const source = { key: "areas", label: "Project areas", selection, fields: [{ name: "project", type: "int64" }] };
-const options = { minimumYear: 2015, maximumYear: 2019, defaultYear: 2018 };
+const options = { minimumYear: 2015, maximumYear: 2019, defaultYear: 2018, datasets: [{id: "era5_daily", label: "ERA5 daily"}],
+    interpolation: {era5_daily: "bilinear"} };
 
 /** Supply a controlled external response without starting timers or native work.
  * @returns {{promise:Promise<unknown>,resolve:Function,reject:Function}} Response controls.
@@ -87,6 +88,22 @@ async function chooseArea(context) {
  * @returns {Promise<void>} Resolves on the next Node event-loop turn.
  */
 function flush() { return new Promise(resolve => setImmediate(resolve)); }
+
+test("preparation uses the source methods checked for the selected area", async t => {
+    const checked = [];
+    const h = fixture({coverage: async (area, year, signal, methods) => {
+        checked.push(methods); return {year, cachedTiles: 0, missingTiles: 1, requiredTiles: 1};
+    }});
+    t.after(() => h.controller.destroy());
+    await chooseArea(h);
+    h.handlers.setInterpolation("era5_daily", "bicubic");
+    await h.handlers.check(); await h.handlers.prepare();
+    assert.deepEqual(checked, [{era5_daily: "bicubic"}]);
+    assert.deepEqual(h.submitted[0].interpolation, checked[0]);
+    h.handlers.setInterpolation("era5_daily", "bilinear");
+    await h.handlers.check();
+    assert.deepEqual(checked, [{era5_daily: "bicubic"}, undefined]);
+});
 
 test("initial metadata/history reads do not check coverage or start preparations", async t => {
     const h = fixture(); t.after(() => h.controller.destroy());

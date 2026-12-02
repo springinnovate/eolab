@@ -23,6 +23,7 @@ from eolab_app.execution.bounded_process import (
 from eolab_app.processing.habitat_calculation import read_habitat_polygons
 from eolab_app.processing.habitat_earth_engine import (
     HabitatCacheCoverage,
+    HabitatInterpolation,
     HabitatCacheInventoryEntry,
     inspect_habitat_cache_inventory,
     inspect_habitat_cache,
@@ -64,6 +65,7 @@ def habitat_cache_coverage_process(
     selection: ResolvedCatalogSelection,
     year: int,
     cache_directory: Path,
+    interpolation: HabitatInterpolation | None = None,
 ) -> None:
     """Read selected polygons and count cached inputs in a supervised child.
 
@@ -71,10 +73,11 @@ def habitat_cache_coverage_process(
         writer: Parent-owned result pipe receiving coverage or a safe failure.
         selection: Authorized original Catalog source and exact feature filter.
         year: Requested assessment year, checked by the scientific stack loader.
+        interpolation: Per-source interpolation choices identifying the requested tiles.
         cache_directory: Server-controlled persistent Habitat cache root.
     """
     try:
-        configuration = load_habitat_stack(year)
+        configuration = load_habitat_stack(year, interpolation)
         polygons = read_habitat_polygons(
             selection, CRS.from_string(configuration.grid.crs)
         )
@@ -121,6 +124,7 @@ async def get_habitat_cache_coverage(
     cache_directory: Path,
     *,
     request_slots: RequestSlots,
+    interpolation: HabitatInterpolation | None = None,
 ) -> HabitatCacheCoverage:
     """Return current cached input counts for a Catalog polygon selection.
 
@@ -131,6 +135,7 @@ async def get_habitat_cache_coverage(
     Args:
         selection: Path-free Catalog source and immutable feature filter.
         year: Requested scientific assessment year.
+        interpolation: Per-source interpolation choices identifying the requested tiles.
         selections: Existing Catalog source authorization boundary.
         cache_directory: Server-controlled persistent Habitat cache root.
         request_slots: Shared worker capacity for the requested native inspection.
@@ -147,18 +152,22 @@ async def get_habitat_cache_coverage(
     resolved = await selections.resolve_for_sampling(selection)
     async with _acquire_cache_read_slot(request_slots, "habitat.cache-coverage.v1"):
         return await read_resolved_habitat_cache_coverage(
-            resolved, year, cache_directory
+            resolved, year, cache_directory, interpolation
         )
 
 
 async def read_resolved_habitat_cache_coverage(
-    resolved: ResolvedCatalogSelection, year: int, cache_directory: Path
+    resolved: ResolvedCatalogSelection,
+    year: int,
+    cache_directory: Path,
+    interpolation: HabitatInterpolation | None = None,
 ) -> HabitatCacheCoverage:
     """Count cached tiles in an authorized polygon selection using the caller's worker.
 
     Args:
         resolved: Original source and fully evaluated selection predicate.
         year: Assessment year for the scientific stack.
+        interpolation: Per-source interpolation choices identifying the requested tiles.
         cache_directory: Server-controlled Habitat input cache.
 
     Returns:
@@ -170,7 +179,9 @@ async def read_resolved_habitat_cache_coverage(
     """
     try:
         status, result = await run_bounded_process(
-            habitat_cache_coverage_process, (resolved, year, cache_directory), None
+            habitat_cache_coverage_process,
+            (resolved, year, cache_directory, interpolation),
+            None,
         )
     except ProcessDeadlineError as error:
         raise ProcessingError(

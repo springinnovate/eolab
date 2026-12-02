@@ -18,6 +18,11 @@ from nhi_terrestrial_integrity_modeling.analysis_config import (
 from osgeo import gdal
 
 
+STACK_RESOURCE = files("nhi_terrestrial_integrity_modeling.config").joinpath(
+    "south_africa_reference_condition_analysis.toml"
+)
+
+
 def installed_stacks() -> dict[str, RasterStackConfiguration]:
     """Load the scientific settings used to label published maps.
 
@@ -28,10 +33,7 @@ def installed_stacks() -> dict[str, RasterStackConfiguration]:
         OSError: The installed scientific configuration cannot be read.
         ValueError: The scientific configuration is invalid.
     """
-    resource = files("nhi_terrestrial_integrity_modeling.config").joinpath(
-        "south_africa_reference_condition_analysis.toml"
-    )
-    with as_file(resource) as path:
+    with as_file(STACK_RESOURCE) as path:
         default = load_raster_stack_configuration(path)
         stacks = (
             load_raster_stack_configuration(path, year=year)
@@ -214,22 +216,36 @@ def publish_cache(cache: Path, destination: Path) -> None:
         )
         if not tiles:
             continue
-        if namespace.name not in known:
-            raise ValueError(
-                f"Unknown cache configuration {namespace.name}. Use the scientific package that produced this export."
-            )
-        stack = known[namespace.name]
         metadata = namespace / "configuration.json"
+        stack = known.get(namespace.name)
         if metadata.exists():
             record = json.loads(metadata.read_text(encoding="utf-8"))
             if (
                 not isinstance(record, dict)
                 or record.get("configuration_sha256") != namespace.name
-                or record.get("year") != stack.year
             ):
                 raise ValueError(
                     f"Cache metadata disagrees with the scientific configuration in {namespace.name}."
                 )
+            if "interpolation" in record:
+                with as_file(STACK_RESOURCE) as path:
+                    stack = load_raster_stack_configuration(
+                        path,
+                        year=record.get("year"),
+                        interpolation=record["interpolation"],
+                    )
+            if (
+                stack is None
+                or record.get("year") != stack.year
+                or stack.raster_configuration_sha256 != namespace.name
+            ):
+                raise ValueError(
+                    f"Cache metadata disagrees with the scientific configuration in {namespace.name}."
+                )
+        if stack is None:
+            raise ValueError(
+                f"Unknown cache configuration {namespace.name}. Use the scientific package that produced this export."
+            )
         pending.append((stack.year, tiles, stack))
     if not pending:
         raise ValueError(

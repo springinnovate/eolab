@@ -215,10 +215,9 @@ def prepare_habitat_inputs(
     )
     acquisition = None
     if isinstance(request.stack, HabitatEarthEngineStack):
-        acquisition = load_habitat_stack(request.stack.year)
-        # A plain mapping makes the producer's read-only dataset definitions
-        # serializable in the saved plan and native-process arguments.
-        acquisition = replace(acquisition, datasets=dict(acquisition.datasets))
+        acquisition = load_habitat_stack(
+            request.stack.year, request.stack.interpolation
+        )
     return HabitatCalculationInputs(
         inputs=request,
         area=area,

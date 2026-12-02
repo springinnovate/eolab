@@ -1,4 +1,5 @@
 /** Present data tools, their editable setup and one run's results in Analysis. */
+import { interpolationLabels } from "../habitat-interpolation.js";
 import { savedVectorLayerName } from "./vector-input.js";
 import { ToolTabStrip } from "../tool-tab-strip.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
@@ -689,6 +690,10 @@ export class ModelsView {
                         for (const [field, label] of [["predictorDatasets", "Predictor datasets"], ["responseDatasets", "Observed response datasets"]])
                             list.append(this.element("dt", label), this.element("dd", value[field] == null ? "All configured datasets"
                                 : value[field].map(id => state.habitatDatasetLabels?.get(id) ?? id).join(", ")));
+                        for (const [alias, method] of Object.entries(value.interpolation ?? {})) {
+                            list.append(this.element("dt", `Interpolation for ${state.habitatDatasetLabels?.get(alias) ?? alias}`),
+                                this.element("dd", interpolationLabels[method]));
+                        }
                         continue;
                     }
                     for (const [role, label] of [["predictors", "Predictor"], ["responses", "Observed response"]]) {

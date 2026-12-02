@@ -1,5 +1,6 @@
 /** Prepare named Catalog areas and observe administrator-owned Habitat jobs. */
 import { ACTIVE_PREPARATION_STATES, RETRY_ALL_OPERATION, canRetryPreparation, preparationStatus } from "./api.js";
+import { changeInterpolation, interpolationInput } from "../habitat-interpolation.js";
 import { validateVectorSelection } from "../selected-area.js";
 import { EMPTY_VECTOR_FILTER, normalizeVectorFilter, vectorFilterSummary } from "../vector/filter.js";
 
@@ -22,9 +23,12 @@ const PENDING_KEY = "eolab.habitatAdmin.pending.v1";
 /** Identify one exact Catalog predicate and assessment year, independently of its label.
  * @param {Object} selection Validated immutable Catalog selection.
  * @param {number} year Assessment year.
+ * @param {Record<string,string>} [interpolation] Source overrides for this stack.
  * @returns {string} Stable local queue identity, never a server source locator.
  */
-function preparationKey(selection, year) { return JSON.stringify([selection, year]); }
+function preparationKey(selection, year, interpolation = {}) {
+    return JSON.stringify([selection, year, ...Object.entries(interpolation).sort(([a], [b]) => a.localeCompare(b))]);
+}
 
 /** Own explicit cache inventory/coverage reads, recoverable submissions and preparation history. */
 export class HabitatAdminController {
@@ -46,7 +50,7 @@ export class HabitatAdminController {
             try { this.storage = windowContext?.localStorage ?? null; } catch { this.storage = null; }
         }
         this.state = { options: null, sources: [], searching: false, searchError: "", nextSearch: null,
-            areas: [], years: [], coverageRows: [], checking: false, submissions: [], jobs: [], areaRows: [], bulkJobs: [], expiredJobs: [],
+            areas: [], years: [], interpolation: {}, coverageRows: [], checking: false, submissions: [], jobs: [], areaRows: [], bulkJobs: [], expiredJobs: [],
             inventory: null, inventoryLoading: false, inventoryError: "", inventoryCheckedAt: null,
             historyLoading: false, historyComplete: false, historyReadCount: 0, historyCheckedAt: null,
             historyError: "", error: "", submitting: false, canPrepare: false };
@@ -61,6 +65,10 @@ export class HabitatAdminController {
         this.onPageShow = () => { this.pageHidden = false; this.resume(); };
         view.bind({ search: query => this.search(query), searchMore: () => this.searchMore(),
             addArea: (name, key, filter) => this.addArea(name, key, filter), removeArea: id => this.removeArea(id),
+            setInterpolation: (alias, method) => {
+                this.state.interpolation = changeInterpolation(this.state.interpolation, alias, method, this.state.options.interpolation[alias]);
+                this.invalidateCoverage();
+            },
             setYears: years => this.setYears(years), check: () => this.check(), prepare: () => this.prepare(),
             recover: key => this.recover(key), refreshHistory: () => this.refreshHistory(), checkSavedArea: key => this.checkSavedArea(key),
             cancel: id => this.cancel(id), retry: id => this.retry(id), retryAll: () => this.retryAll(), refreshInventory: () => this.refreshInventory(),
@@ -273,7 +281,8 @@ export class HabitatAdminController {
      * @returns {void}
      */
     rebuildRows() {
-        this.state.coverageRows = this.state.areas.flatMap(area => this.state.years.map(year => ({ key: preparationKey(area.selection, year),
+        this.state.coverageRows = this.state.areas.flatMap(area => this.state.years.map(year => ({ key: preparationKey(area.selection, year, this.state.interpolation),
+            ...interpolationInput(this.state.interpolation),
             name: area.name, selection: area.selection, year, coverage: null, checkedAt: null, error: "" })));
     }
 
@@ -288,7 +297,7 @@ export class HabitatAdminController {
         try {
             for (const row of this.state.coverageRows) {
                 try {
-                    const coverage = await this.api.coverage(row.selection, row.year, controller.signal);
+                    const coverage = await this.api.coverage(row.selection, row.year, controller.signal, row.interpolation);
                     if (this.destroyed || revision !== this.coverageRevision || controller.signal.aborted) return;
                     row.coverage = coverage; row.checkedAt = new Date().toISOString(); row.error = "";
                     this.savedCoverage.set(row.key, {coverage, checkedAt: row.checkedAt, error: "", checking: false, controller: null});
@@ -317,7 +326,7 @@ export class HabitatAdminController {
         const snapshot = {...this.savedCoverage.get(key), checking: true, error: "", controller};
         this.savedCoverage.set(key, snapshot); this.readControllers.add(controller); this.render();
         try {
-            const coverage = await this.api.coverage(row.selection, row.year, controller.signal);
+            const coverage = await this.api.coverage(row.selection, row.year, controller.signal, row.interpolation);
             if (!controller.signal.aborted && !this.destroyed) Object.assign(snapshot, {coverage, checkedAt: new Date().toISOString()});
         } catch (error) {
             if (!controller.signal.aborted && !this.destroyed) snapshot.error = error.message;
@@ -334,7 +343,7 @@ export class HabitatAdminController {
         if (this.destroyed || this.state.submitting) return;
         const rows = this.state.coverageRows.filter(row => !this.state.submissions.some(item => item.key === row.key && item.status !== "failed"));
         const submissions = rows.map(row => ({ key: row.key, name: row.name, year: row.year, kind: "prepare",
-            status: "submitting", request: { requestId: this.newId(), name: row.name, selection: row.selection, year: row.year }, jobId: null, error: "" }));
+            status: "submitting", request: { requestId: this.newId(), name: row.name, selection: row.selection, year: row.year, ...interpolationInput(row.interpolation) }, jobId: null, error: "" }));
         this.state.submissions = [...this.state.submissions.filter(item => !submissions.some(row => row.key === item.key)), ...submissions];
         await this.sendSubmissions(submissions);
     }
@@ -586,10 +595,10 @@ export class HabitatAdminController {
             if (job.operation === RETRY_ALL_OPERATION) { this.state.bulkJobs.push(job); continue; }
             const inputs = job.metadataExpiresAt != null && Date.parse(job.metadataExpiresAt) <= Date.now() ? null : job.inputs;
             if (!inputs) { this.state.expiredJobs.push(job); continue; }
-            const key = preparationKey(inputs.selection, inputs.year);
+            const key = preparationKey(inputs.selection, inputs.year, inputs.interpolation);
             if (!areas.has(key)) {
                 const snapshot = this.savedCoverage.get(key);
-                areas.set(key, {key, name: inputs.name, year: inputs.year, selection: inputs.selection, latest: job, previous: [],
+                areas.set(key, {key, name: inputs.name, year: inputs.year, selection: inputs.selection, ...interpolationInput(inputs.interpolation), latest: job, previous: [],
                     coverage: snapshot?.coverage ?? null, checkedAt: snapshot?.checkedAt ?? null,
                     coverageError: snapshot?.error ?? "", checking: snapshot?.checking ?? false});
             } else areas.get(key).previous.push(job);

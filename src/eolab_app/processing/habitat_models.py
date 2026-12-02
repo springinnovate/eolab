@@ -1,14 +1,25 @@
 """Describe selected Habitat condition layers and fixed model settings."""
 
+from dataclasses import replace
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 from nhi_terrestrial_integrity_modeling.analysis_config import RasterStackConfiguration
 
 from eolab_app.catalog_selection import ModelVectorSelection
 from eolab_app.processing.aggregate_models import AggregateArea
 from eolab_app.processing.clip_models import ClipGrid
-from eolab_app.processing.habitat_earth_engine import load_habitat_stack
+from eolab_app.processing.habitat_earth_engine import (
+    HabitatInterpolation,
+    load_habitat_stack,
+)
 from eolab_app.polygon_areas import PolygonAreaReference
 from eolab_app.sampling_box import Wgs84SamplingBox
 from eolab_app.raster.models import Wgs84Bounds
@@ -120,15 +131,19 @@ class HabitatEarthEngineStack(HabitatSchema):
     Attributes:
         kind: Selects the literal string "earthEngine".
         year: Supported source year.
+        interpolation: Overrides for continuous source values used to prepare this stack.
         predictorDatasets: Configured source aliases used as predictors. Omission
             selects all predictor datasets; explicit empty selections are invalid.
         responseDatasets: Configured source aliases used as observed responses.
             Omission selects all response datasets; at least one is required.
-            Choices for a source used in both roles are independent. A band with
+            Role membership is independent. Both roles share source interpolation. A band with
             several sources is included only when all are selected for its role.
     """
 
     kind: Literal["earthEngine"]
+    interpolation: HabitatInterpolation = Field(
+        default_factory=dict, exclude_if=lambda methods: not methods
+    )
     year: Annotated[int, Field(strict=True)]
     predictorDatasets: Annotated[tuple[str, ...], Field(min_length=1)] = Field(
         default_factory=tuple
@@ -164,7 +179,7 @@ class HabitatEarthEngineStack(HabitatSchema):
             ValueError: If the year or dataset choices are invalid or provide no usable band for a role.
             OSError: If the installed scientific configuration cannot be read.
         """
-        configuration = load_habitat_stack(self.year)
+        configuration = load_habitat_stack(self.year, self.interpolation)
         roles = get_habitat_dataset_roles(configuration)
         self._tile_pixels = configuration.grid.tile_size_pixels**2
         for field_name, role in (
@@ -442,3 +457,26 @@ class HabitatCalculationInputs(HabitatSchema):
     grid: ClipGrid
     earthEngine: RasterStackConfiguration | None = None
     referencePolygons: AggregateArea | None = None
+
+    @field_validator("earthEngine")
+    @classmethod
+    def prepare_stack_for_native_worker(
+        cls, stack: RasterStackConfiguration | None
+    ) -> RasterStackConfiguration | None:
+        """Make new and restored scientific plans transferable to the native worker.
+
+        Args:
+            stack: Validated scientific stack, or None for manual raster inputs.
+                Restoring older plans supplies the library's default source methods.
+
+        Returns:
+            The same scientific settings with serializable dataset and interpolation
+            mappings, or None for manual inputs.
+        """
+        if stack is None:
+            return None
+        return replace(
+            stack,
+            datasets=dict(stack.datasets),
+            interpolation=dict(stack.interpolation),
+        )

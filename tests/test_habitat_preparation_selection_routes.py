@@ -150,6 +150,7 @@ def test_coverage_checks_the_recorded_selection_and_requested_year(
         json={
             "selection": selection.model_dump(mode="json", by_alias=True),
             "year": 2017,
+            "interpolation": {"era5_daily": "nearest"},
         },
     )
     assert response.status_code == 200
@@ -162,7 +163,9 @@ def test_coverage_checks_the_recorded_selection_and_requested_year(
     assert response.headers["cache-control"] == "private, no-store"
     store.contains.assert_called_once_with(selection)
     selections.resolve_for_sampling.assert_awaited_once_with(selection)
-    inspect.assert_awaited_once_with(resolved, 2017, tmp_path)
+    inspect.assert_awaited_once_with(
+        resolved, 2017, tmp_path, {"era5_daily": "nearest"}
+    )
     assert str(tmp_path) not in response.text
 
 
