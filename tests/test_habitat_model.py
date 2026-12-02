@@ -560,6 +560,27 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         previous["definition"] = registry.get(
             "habitat-condition", "1.0.0"
         ).to_document()
+        # Reconstruct the stored recipe before the output labels and family selector changed.
+        for output, label in {
+            "reference_similarity": "Reference similarity score (0–1)",
+            "environmental_distance": "Distance to the nearest reference environment",
+            "environmental_applicability": "Environmental support",
+        }.items():
+            previous["definition"]["outputs"][output]["label"] = label
+        assert (
+            ModelDefinition.model_validate(previous["definition"]).digest
+            == installed["equivalentDefinitionSha256"]
+        )
+        previous_request = request.model_copy(
+            update={
+                "model": request.model.model_copy(
+                    update={"definitionSha256": installed["equivalentDefinitionSha256"]}
+                ),
+                "parameters": {"family": "lasso"},
+            }
+        )
+        restored, _ = build_model_calculation_request(previous_request, registry)
+        assert restored.settings.family == "lasso"
         previous["definition"]["parameters"] = {}
         previous["definition"]["steps"][0]["parameters"] = {}
         previous["definitionSha256"] = installed["previousDefinitionSha256"]
@@ -655,7 +676,16 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
     }
     response = ModelJobResponse.model_validate(serialize_processing_job(ready))
     assert response.result.name == "reference_similarity"
-    assert response.result.label == "Reference similarity score (0–1)"
+    assert response.result.label == "Reference similarity score"
+    labels = {file.name: file.label for file in response.artifacts.files}
+    assert (
+        labels["environmental_distance"]
+        == "Predictor distance to nearest reference (in standard deviations)"
+    )
+    assert (
+        labels["environmental_applicability"]
+        == "Predictor distance within 95th-percentile cutoff?"
+    )
     assert response.result.presentation == "map"
     assert response.result.preparedInputCoverage is None
     assert "preparedInputCoverage" not in response.model_dump(mode="json")["result"]

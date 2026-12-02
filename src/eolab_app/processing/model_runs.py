@@ -21,6 +21,7 @@ import shapely
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from eolab_app.processing.model_definitions import (
+    EQUIVALENT_RECIPE_DIGEST,
     PREVIOUS_RECIPE_DIGEST,
     FixedInputBinding,
     ModelSchema,
@@ -226,7 +227,11 @@ def build_model_calculation_request(
     """
     definition = registry.get(request.model.id, request.model.version)
     digest = definition.digest
-    if digest != request.model.definitionSha256 and (
+    same_inputs_and_parameters = request.model.definitionSha256 in (
+        digest,
+        EQUIVALENT_RECIPE_DIGEST.get(digest),
+    )
+    if not same_inputs_and_parameters and (
         PREVIOUS_RECIPE_DIGEST.get(digest) != request.model.definitionSha256
         or request.parameters
     ):

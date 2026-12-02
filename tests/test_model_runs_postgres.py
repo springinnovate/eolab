@@ -593,6 +593,7 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
     for document in ModelRegistry.load_installed().list_models():
         document.pop("definitionSha256")
         document.pop("previousDefinitionSha256", None)
+        document.pop("equivalentDefinitionSha256", None)
         if document["id"] == "downstream-beneficiaries":
             document["steps"][0]["inputs"]["hydrology"] = {
                 "value": request.hydrology.model_dump(mode="json", by_alias=True)

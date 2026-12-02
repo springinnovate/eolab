@@ -556,22 +556,22 @@ OPERATIONS = MappingProxyType(
                     "raster",
                     "map",
                     "image/tiff",
-                    "Reference similarity",
+                    "Reference similarity score",
                 ),
                 additional_outputs=(
-                    OperationOutput(
-                        "environmental_applicability",
-                        "raster",
-                        "map",
-                        "image/tiff",
-                        "Environmental support",
-                    ),
                     OperationOutput(
                         "environmental_distance",
                         "raster",
                         "map",
                         "image/tiff",
-                        "Distance to the nearest reference environment",
+                        "Predictor distance to nearest reference (in standard deviations)",
+                    ),
+                    OperationOutput(
+                        "environmental_applicability",
+                        "raster",
+                        "map",
+                        "image/tiff",
+                        "Predictor distance within 95th-percentile cutoff?",
                     ),
                     OperationOutput(
                         "observed_minus_expected",

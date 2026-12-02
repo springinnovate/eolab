@@ -517,9 +517,13 @@ class AvailableModel(ModelDefinition):
     Attributes:
         definitionSha256: Exact checksum to submit for a new run.
         previousDefinitionSha256: Earlier setup that can be copied with recipe defaults.
+        equivalentDefinitionSha256: Earlier setup with the same inputs and parameters.
     """
 
     definitionSha256: Digest
+    equivalentDefinitionSha256: Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     previousDefinitionSha256: Digest | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

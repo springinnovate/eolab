@@ -420,7 +420,7 @@ test("Habitat support opens as an exact-value overlay and restores the user's ed
     const style = normalizeRasterAppearanceState(appearances[0]);
     assert.equal(style.mode, "categorical");
     assert.deepEqual(style.categorical.categories.map(({value, label, opacity}) => [value, label, opacity]), [
-        [0, "Outside reference support", 0.72], [1, "Within reference support", 0], [2, "Unknown support", 0.6],
+        [0, "No", 0.72], [1, "Yes", 0], [2, "Unknown", 0.6],
     ]);
     const edited = {...style, mode: "continuous"};
     await h.owner.show(h.run, h.file, {key: "second-view", local: {appearance: edited}});

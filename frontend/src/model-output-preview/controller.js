@@ -38,9 +38,9 @@ function environmentalSupportAppearance(job, file) {
         kind: "raster", appearanceVersion: 1, mode: "categorical",
         continuous: {definition: DEFAULT_RASTER_STYLE, paletteName: DEFAULT_RASTER_PALETTE_NAME, styleWasEdited: false},
         categorical: {mode: "categorical", categories: [
-            {value: 0, label: "Outside reference support", color: "#d97706", opacity: 0.72},
-            {value: 1, label: "Within reference support", color: "#22845b", opacity: 0},
-            {value: 2, label: "Unknown support", color: "#6b7280", opacity: 0.60},
+            {value: 0, label: "No", color: "#d97706", opacity: 0.72},
+            {value: 1, label: "Yes", color: "#22845b", opacity: 0},
+            {value: 2, label: "Unknown", color: "#6b7280", opacity: 0.60},
         ], unmapped: {color: "#808080", opacity: 0}},
     };
 }
