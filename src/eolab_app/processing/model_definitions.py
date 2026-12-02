@@ -637,10 +637,20 @@ def validate_operation(definition: ModelDefinition) -> None:
         )
 
 
-# The Habitat recipe gained only a defaulted Ridge family choice between these
-# two definitions. Any other change still requires a fresh setup.
+# Saved Ridge-only setups use the current recipe's default family. A setup
+# from before the mask was retired can reuse its selected family as well.
+HABITAT_DISTANCE_ONLY_REVISION = (
+    "bde0d057ac1189231c816695405e3a407291e2f53bbb45ca189765beb6fd836b"
+)
+HABITAT_BEFORE_OUTPUT_LABELS = (
+    "c1c5eb43fbbdba9c855501820078029ce105610df0e40aa354b01e776ceae4df"
+)
+EQUIVALENT_RECIPE_DIGEST = {
+    HABITAT_DISTANCE_ONLY_REVISION: HABITAT_BEFORE_OUTPUT_LABELS
+}
 PREVIOUS_RECIPE_DIGEST = {
-    "c1c5eb43fbbdba9c855501820078029ce105610df0e40aa354b01e776ceae4df": "bc59d02467536672845d4fa7c0202842a902dcfb974e4fab4df4f89d3b1a7fff",
+    HABITAT_DISTANCE_ONLY_REVISION: "bc59d02467536672845d4fa7c0202842a902dcfb974e4fab4df4f89d3b1a7fff",
+    HABITAT_BEFORE_OUTPUT_LABELS: "bc59d02467536672845d4fa7c0202842a902dcfb974e4fab4df4f89d3b1a7fff",
 }
 
 
@@ -731,5 +741,7 @@ class ModelRegistry:
             model = {**item.to_document(), "definitionSha256": digest}
             if digest in PREVIOUS_RECIPE_DIGEST:
                 model["previousDefinitionSha256"] = PREVIOUS_RECIPE_DIGEST[digest]
+            if digest in EQUIVALENT_RECIPE_DIGEST:
+                model["equivalentDefinitionSha256"] = EQUIVALENT_RECIPE_DIGEST[digest]
             models.append(model)
         return models

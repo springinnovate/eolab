@@ -192,38 +192,32 @@ def test_habitat_map_cogs_have_overviews_and_distinct_response_names(
     )
     score_path = tmp_path / "score.tif"
     difference_path = tmp_path / "differences.tif"
-    applicability_path = tmp_path / "applicability.tif"
+    distance_path = tmp_path / "distance.tif"
     pixels = np.linspace(-2, 2, 64 * 1025, dtype="float32").reshape(64, 1025)
     with (
         rasterio.open(score_path, "w", count=1, **profile) as score,
         rasterio.open(difference_path, "w", count=3, **profile) as differences,
-        rasterio.open(applicability_path, "w", count=2, **profile) as support,
+        rasterio.open(distance_path, "w", count=1, **profile) as source,
     ):
         score.write(np.abs(pixels) / 2, 1)
-        classes = np.where(pixels > 0, 1, 0).astype("float32")
         distances = np.abs(pixels)
-        classes[0, :4] = [0, 1, 2, -9999]
         distances[0, :4] = [-9999, 0.25, -9999, -9999]
-        support.write(classes, 1)
-        support.write(distances, 2)
-        support.update_tags(distance_cutoff_95="0.5")
+        source.write(distances, 1)
         differences.descriptions = responses
         for band in differences.indexes:
             differences.write(pixels * band, band)
-    support_class, distance, *members = write_habitat_map_cogs(
-        score_path, difference_path, applicability_path, tmp_path
+    distance, *members = write_habitat_map_cogs(
+        score_path, difference_path, distance_path, tmp_path
     )
-    for index, item in enumerate((support_class, distance), start=1):
-        with (
-            rasterio.open(tmp_path / item.storage_name) as layer,
-            rasterio.open(applicability_path) as original,
-        ):
-            assert layer.tags()["distance_cutoff_95"] == "0.5"
-            assert layer.overviews(1)
-            np.testing.assert_array_equal(layer.read(1), original.read(index))
-            np.testing.assert_array_equal(
-                layer.read_masks(1), original.read_masks(index)
-            )
+    assert distance.name == "environmental_distance"
+    with (
+        rasterio.open(tmp_path / distance.storage_name) as layer,
+        rasterio.open(distance_path) as original,
+    ):
+        assert layer.count == 1
+        assert layer.overviews(1)
+        np.testing.assert_array_equal(layer.read(1), original.read(1))
+        np.testing.assert_array_equal(layer.read_masks(1), original.read_masks(1))
     assert len({member.name for member in members}) == len(responses)
     assert [member.member_label for member in members[:2]] == list(responses[:2])
     paths = [
@@ -560,6 +554,34 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         previous["definition"] = registry.get(
             "habitat-condition", "1.0.0"
         ).to_document()
+        # Reconstruct the stored recipe before the output labels and family selector changed.
+        retired_output = {
+            **previous["definition"]["outputs"]["environmental_distance"],
+            "source": "calculate.environmental_applicability",
+            "label": "Environmental support",
+        }
+        previous["definition"]["outputs"][
+            "environmental_applicability"
+        ] = retired_output
+        for output, label in {
+            "reference_similarity": "Reference similarity score (0–1)",
+            "environmental_distance": "Distance to the nearest reference environment",
+        }.items():
+            previous["definition"]["outputs"][output]["label"] = label
+        assert (
+            ModelDefinition.model_validate(previous["definition"]).digest
+            == installed["equivalentDefinitionSha256"]
+        )
+        previous_request = request.model_copy(
+            update={
+                "model": request.model.model_copy(
+                    update={"definitionSha256": installed["equivalentDefinitionSha256"]}
+                ),
+                "parameters": {"family": "lasso"},
+            }
+        )
+        restored, _ = build_model_calculation_request(previous_request, registry)
+        assert restored.settings.family == "lasso"
         previous["definition"]["parameters"] = {}
         previous["definition"]["steps"][0]["parameters"] = {}
         previous["definitionSha256"] = installed["previousDefinitionSha256"]
@@ -580,6 +602,12 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         # Exercise the exact queued shapes written before family selection.
         queued_invocation = row["retained_metadata"]["invocation"]
         old_recipe = queued_invocation["model"]["definition"]
+        old_recipe["outputs"]["environmental_applicability"] = retired_output
+        row["summary"]["outputs"]["environmental_applicability"] = {
+            **row["summary"]["outputs"]["environmental_distance"],
+            "name": "environmental_applicability",
+            "label": "Environmental support",
+        }
         old_recipe["parameters"] = {}
         old_recipe["steps"][0]["parameters"] = {}
         old_digest = ModelDefinition.model_validate(old_recipe).digest
@@ -655,7 +683,13 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
     }
     response = ModelJobResponse.model_validate(serialize_processing_job(ready))
     assert response.result.name == "reference_similarity"
-    assert response.result.label == "Reference similarity score (0–1)"
+    assert response.result.label == "Reference similarity score"
+    labels = {file.name: file.label for file in response.artifacts.files}
+    assert (
+        labels["environmental_distance"]
+        == "Predictor distance to nearest reference (in standard deviations)"
+    )
+    assert "environmental_applicability" not in labels
     assert response.result.presentation == "map"
     assert response.result.preparedInputCoverage is None
     assert "preparedInputCoverage" not in response.model_dump(mode="json")["result"]
@@ -673,7 +707,6 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
     )
     assert {file.name for file in response.artifacts.files} == {
         "reference_similarity",
-        "environmental_applicability",
         "environmental_distance",
         "diagnostics",
         "provenance",
@@ -728,7 +761,6 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         ),
     )
     diagnostic_names = (
-        "environmental_applicability",
         "expected_reference",
         "observed_minus_expected",
         "standardized_deviation",
@@ -785,29 +817,26 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
                 np.testing.assert_array_equal(
                     layer.read_masks(1), multiband.read_masks(band)
                 )
-    with rasterio.open(expected.environmental_applicability) as support:
-        for band, name in enumerate(
-            ("environmental_applicability", "environmental_distance"), start=1
-        ):
-            public = next(
-                file for file in response.artifacts.files if file.name == name
-            )
-            assert (
-                public.role == "result"
-                and habitat_definition.outputs[name].saveEligible
-            )
-            stored = published[public.artifactId]
-            with rasterio.open(actual_path.parent / stored.storage_name) as layer:
-                assert layer.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
-                assert (
-                    layer.tags()["distance_cutoff_95"]
-                    == support.tags()["distance_cutoff_95"]
-                )
-                assert layer.descriptions == (support.descriptions[band - 1],)
-                np.testing.assert_array_equal(layer.read(1), support.read(band))
-                np.testing.assert_array_equal(
-                    layer.read_masks(1), support.read_masks(band)
-                )
+    distance = next(
+        file
+        for file in response.artifacts.files
+        if file.name == "environmental_distance"
+    )
+    assert (
+        distance.role == "result"
+        and habitat_definition.outputs[distance.name].saveEligible
+    )
+    with (
+        rasterio.open(expected.environmental_distance) as original,
+        rasterio.open(
+            actual_path.parent / published[distance.artifactId].storage_name
+        ) as layer,
+    ):
+        assert layer.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
+        assert layer.count == 1
+        assert layer.descriptions == original.descriptions
+        np.testing.assert_array_equal(layer.read(1), original.read(1))
+        np.testing.assert_array_equal(layer.read_masks(1), original.read_masks(1))
     assert all(path.is_file() for path in actual_path.parent.iterdir())
 
 

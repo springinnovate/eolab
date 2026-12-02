@@ -751,6 +751,7 @@ def calculate_raster(
         ),
         use_floating_point_predictor=not is_known_mask_formula(calculation.formula),
         encoder_threads=4,
+        zstd_level=1,
         output_name="raster",
         description="The raster calculator result",
     )

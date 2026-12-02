@@ -132,6 +132,8 @@ For a threshold mask, enter `a < 25`. Cells below 25 become 1, cells at or above
 
 Choose a resampling method for each input, an analysis area, and an output grid. Area functions such as `area_mean` use valid cells after resampling to that grid. A missing formula input or division by zero gives that cell NoData. Choose **Run tool**, then **Show on map** or **Download** in **Runs**.
 
+To open a downloaded calculator GeoTIFF in another application, use a reader that supports ZSTD compression.
+
 ### Run environmental models
 
 **Upstream and downstream area** traces flow around selected polygons. Choose
@@ -152,9 +154,9 @@ remains NoData.
 
 *Sabah, Malaysia. In this example, EOLab mapped the area downstream of a selected corridor and estimated that about 30,800 people were within it using LandScan 2023 population data.*
 
-**Map ecosystem similarity to reference conditions** uses the **Ecosystem Condition** model to learn expected responses from environmental predictors at reference sites. The **Reference similarity score (0–1)** is higher where observations more closely match expectations. Use **Add to map** beside the score or any **Observed minus expected** response. Positive differences mean the observation was higher than expected, and negative differences mean it was lower.
+**Map ecosystem similarity to reference conditions** uses the **Ecosystem Condition** model to learn expected responses from environmental predictors at reference sites. The **Reference similarity score** ranges from 0 to 1 and is higher where observations more closely match expectations. Use **Add to map** beside the score or any **Observed minus expected** response. Positive differences mean the observation was higher than expected, and negative differences mean it was lower.
 
-Add **Environmental support** above the similarity score to see where the environmental comparison is well supported. Amber (0) marks conditions outside reference support, clear (1) marks conditions within support, and gray (2) marks unknown support. **Distance to the nearest reference environment** measures differences in the environmental predictors. Zero means an exact match. The scientific model uses the 95th percentile of measurable held-out distances as its cutoff. Each map is available as a 500 m Cloud Optimized GeoTIFF. The diagnostics ZIP includes the original two-band applicability file. [See the model inputs.](docs/images/eolab-model-habitat-condition.jpg)
+**Predictor distance to nearest reference (in standard deviations)** shows how closely a pixel’s predictors match those of a single reference pixel. Zero means an exact match. Use the continuous distance map to apply your own cutoff if needed. Each map is available as a 500 m Cloud Optimized GeoTIFF. [See the model inputs.](docs/images/eolab-model-habitat-condition.jpg)
 
 <details>
 <summary>Choose reference sites and prepare Ecosystem Condition inputs</summary>

@@ -1181,7 +1181,8 @@ export class ModelsController {
         if (!saved || this.state.loading || this.state.libraryError || !this.#allowsModel(saved.model.id)) return;
         const model = this.#findSetupVersion(saved.model) ?? this.state.library.find(candidate =>
             candidate.id === saved.model.id && candidate.version === saved.model.version &&
-            candidate.previousDefinitionSha256 === saved.model.definitionSha256);
+            (candidate.previousDefinitionSha256 === saved.model.definitionSha256 ||
+             candidate.equivalentDefinitionSha256 === saved.model.definitionSha256));
         if (!model) { this.state.error = "This tool version is not available in setup. Its YAML remains available until metadata expires."; this.render(); return; }
         this.revision += 1;
         this.#discardSetup();

@@ -820,7 +820,6 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         file for file in other_files if file.name.endswith("_observed_minus_expected")
     ]
     assert {file.name for file in other_files if file.role == "result"} == {
-        "environmental_applicability",
         "environmental_distance",
         *(file.name for file in response_maps),
     }
@@ -1022,7 +1021,6 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     ) as archive:
         for name in (
             "reference_similarity",
-            "environmental_applicability",
             "expected_reference",
             "observed_minus_expected",
             "standardized_deviation",

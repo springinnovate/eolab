@@ -237,7 +237,6 @@ def test_new_habitat_submissions_reuse_values_after_edits_and_retain_private_own
                 name: downloads[name].content
                 for name in (
                     "reference_similarity",
-                    "environmental_applicability",
                     "environmental_distance",
                 )
             }
@@ -247,7 +246,6 @@ def test_new_habitat_submissions_reuse_values_after_edits_and_retain_private_own
                     "observed_minus_expected.tif",
                     "standardized_deviation.tif",
                     "inference_status.tif",
-                    "environmental_applicability.tif",
                 }
                 contents.update((n, archive.read(n)) for n in archive.namelist())
             outputs = {}

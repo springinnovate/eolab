@@ -1,4 +1,4 @@
-/** Show the same selected-input map action before and after ecosystem fitting. */
+/** Map a prepared raster from a dataset row or a completed ecosystem fit. */
 export class HabitatInputMapPicker {
     /** Build a stable variable selector and accessible action status.
      * @param {Object} ui Element, field, options and button builders.
