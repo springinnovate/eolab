@@ -150,7 +150,7 @@ def test_coverage_checks_the_recorded_selection_and_requested_year(
         )
     )
     monkeypatch.setattr(
-        "eolab_app.processing.habitat_preparation_selections.read_planned_habitat_coverage",
+        "eolab_app.processing.habitat_cache.read_planned_habitat_coverage",
         inspect,
     )
     response = create_client(store, selections, tmp_path, slots).post(
@@ -251,7 +251,7 @@ def test_unrecorded_selection_is_rejected_before_reading_its_source(
         side_effect=AssertionError("Unrecorded selections must not be read")
     )
     monkeypatch.setattr(
-        "eolab_app.processing.habitat_preparation_selections.read_planned_habitat_coverage",
+        "eolab_app.processing.habitat_cache.read_planned_habitat_coverage",
         inspect,
     )
     response = create_client(store, Mock(spec=CatalogSelectionReader), tmp_path).post(

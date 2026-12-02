@@ -26,21 +26,15 @@ from eolab_app.catalog_selection import (
     ResolvedCatalogSelection,
     SelectionUnavailableError,
 )
-from eolab_app.processing.habitat_cache import (
-    HabitatTilePlans,
-    read_planned_habitat_coverage,
-)
-from eolab_app.processing.habitat_earth_engine import (
-    HabitatTilePlan,
-    load_habitat_stack,
-)
 from eolab_app.processing.models import ProcessingError
 from eolab_jobs.scheduling import RequestSlots
 
 if TYPE_CHECKING:
+    from eolab_app.processing.habitat_cache import HabitatTilePlans
     from eolab_app.processing.habitat_earth_engine import (
         HabitatCacheCoverage,
         HabitatInterpolation,
+        HabitatTilePlan,
     )
     from eolab_app.processing.habitat_models import HabitatRequest
     from eolab_app.processing.ports import JobStore
@@ -86,6 +80,17 @@ class HabitatPreparationSelections(Protocol):
         ...
 
 
+def _create_tile_plans() -> HabitatTilePlans:
+    """Create the tile-plan cache when configuring Habitat model submission.
+
+    Returns:
+        An empty plan cache shared with setup for this application instance.
+    """
+    from eolab_app.processing.habitat_cache import HabitatTilePlans
+
+    return HabitatTilePlans()
+
+
 @dataclass(frozen=True)
 class HabitatSubmissionDependencies:
     """Supply Habitat's submission checks with their own source and cache access.
@@ -105,7 +110,7 @@ class HabitatSubmissionDependencies:
     selections: CatalogSelectionReader
     cache_directory: Path
     request_slots: RequestSlots
-    tile_plans: HabitatTilePlans = field(default_factory=HabitatTilePlans)
+    tile_plans: HabitatTilePlans = field(default_factory=_create_tile_plans)
 
 
 class PostgresHabitatPreparationSelections:
@@ -322,6 +327,8 @@ async def get_habitat_preparation_coverage(
             503,
         )
     resolved = await _authorize_preparation_selection(selection, store, selections)
+    from eolab_app.processing.habitat_cache import read_planned_habitat_coverage
+
     return await read_planned_habitat_coverage(
         tile_plans,
         resolved,
@@ -384,6 +391,7 @@ async def validate_habitat_preparation_selection(
         asyncio.CancelledError: After the existing reader stops its native child.
     """
 
+    from eolab_app.processing.habitat_earth_engine import load_habitat_stack
     from eolab_app.processing.habitat_models import HabitatEarthEngineStack
 
     if not isinstance(request.stack, HabitatEarthEngineStack):

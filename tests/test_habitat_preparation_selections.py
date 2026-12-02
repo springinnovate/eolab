@@ -2,13 +2,14 @@
 
 import asyncio
 from pathlib import Path
-from unittest.mock import create_autospec
+import subprocess
+import sys
+from unittest.mock import Mock, create_autospec
 
 import pytest
 from raster_source_support import LocalReadSlots
 
 from eolab_app.catalog_selection import CatalogSelection, CatalogSelectionReader
-from eolab_app.processing.habitat_cache import HabitatTilePlans
 from eolab_app.processing.habitat_preparation_selections import (
     HabitatPreparationSelections,
     PostgresHabitatPreparationSelections,
@@ -41,6 +42,21 @@ def make_selection(
     )
 
 
+def test_registry_import_keeps_the_scientific_worker_unloaded() -> None:
+    """Open the preparation-reference registry independently of the prediction runtime."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; "
+            "from eolab_app.processing.habitat_preparation_selections "
+            "import PostgresHabitatPreparationSelections; "
+            "assert 'nhi_terrestrial_integrity_modeling.prepared_runner' not in sys.modules",
+        ],
+        check=True,
+    )
+
+
 def test_closed_store_reports_a_safe_service_failure() -> None:
     """Translate actual pool lifecycle failure without publishing connection details."""
     store = PostgresHabitatPreparationSelections()
@@ -63,7 +79,7 @@ def test_coverage_with_missing_services_fails_before_scientific_runtime_load() -
                 None,
                 None,
                 None,
-                tile_plans=HabitatTilePlans(),
+                tile_plans=Mock(),
             )
         )
     assert caught.value.code == "habitat_preparation_selections_unavailable"
@@ -85,7 +101,7 @@ def test_unknown_selection_cannot_start_source_or_coverage_inspection() -> None:
                 reader,
                 Path("private-cache"),
                 LocalReadSlots(1),
-                tile_plans=HabitatTilePlans(),
+                tile_plans=Mock(),
             )
         )
     assert caught.value.code == "habitat_preparation_selection_unavailable"
