@@ -8,6 +8,7 @@ import time
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx2
@@ -16,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from job_service.app import create_app
+from job_service.manager import JobManager
 from eolab_app.main import create_app as create_eolab
 from eolab_app.routes.jobs_proxy import create_jobs_proxy_router
 
@@ -123,12 +125,14 @@ def test_success_lifecycle_through_real_boundary(
 
 
 def test_discovery_docs_and_schemas(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Expose discovery and docs when execution has no scheduler credentials.
+    """Serve discovery and docs without starting a dispatcher when no scheduler is configured.
 
     Args:
-        monkeypatch: Remove the scheduler token from the deployment environment.
+        monkeypatch: Remove the scheduler credential and observe dispatcher startup.
     """
     monkeypatch.delenv("JOBS_SCHEDULER_TOKEN", raising=False)
+    dispatch = AsyncMock()
+    monkeypatch.setattr(JobManager, "_dispatch", dispatch)
     with TestClient(create_app()) as client:
         health = client.get(f"{BASE}/health").json()
         assert health == {
@@ -155,6 +159,7 @@ def test_discovery_docs_and_schemas(monkeypatch: pytest.MonkeyPatch) -> None:
         assert models["SubmitJob"]["additionalProperties"] is False
         assert set(models["UpdateJob"]["properties"]) == {"priority"}
         assert "timed_out" in models["JobSnapshot"]["properties"]["status"]["enum"]
+    dispatch.assert_not_called()
 
 
 @pytest.mark.parametrize(
