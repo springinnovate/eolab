@@ -342,7 +342,8 @@ async def validate_habitat_preparation_selection(
         Admitted current tile counts for prepared inputs, or None for manual rasters.
 
     Raises:
-        ProcessingError: If Earth Engine inputs lack an eligible Catalog selection\n            or cannot be authorized or inspected.
+        ProcessingError: If Earth Engine inputs lack an eligible Catalog selection
+            or cannot be authorized or inspected.
         asyncio.CancelledError: After the existing reader stops its native child.
     """
 

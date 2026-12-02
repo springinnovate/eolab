@@ -388,7 +388,8 @@ def describe_habitat_result(
 
     Returns:
         Raster result fields with localValidation for adapted spatial holdouts and
-        preparedInputCoverage for cached-input runs. inputMaps identifies the\n        scientific configuration and individual bands used by an on-demand fit.
+        preparedInputCoverage for cached-input runs. inputMaps identifies the
+        scientific configuration and individual bands used by an on-demand fit.
         Counts describe available files, not the coverage of valid source pixels.
     """
     result = {"grid": summary["grid"], "validPixels": artifact["valid_pixels"]}

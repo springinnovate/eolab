@@ -59,21 +59,24 @@ def _local_map_target(
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(habitat_input_map, "load_habitat_stack", _fixture_configuration)
         if action == "map":
-            _use_offline_earth_engine(
-                patch,
-                [
-                    ({"status": "200"}, _tile_response(col, row))
-                    for row in range(2)
-                    for col in range(3)
-                ],
-            )
+            replies = [
+                ({"status": "200"}, _tile_response(col, row))
+                for row in range(2)
+                for col in range(3)
+            ]
+            if (arguments[0].cache_directory.parent / "fail-one-download").exists():
+                replies[0] = (
+                    {"status": "403"},
+                    '{"error":{"code":403,"message":"Test tile unavailable"}}',
+                )
+            _use_offline_earth_engine(patch, replies)
         input_map_target(writer, action, arguments)
 
 
 def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Publish a predictor from setup and a response from a saved fit identity.
+    """Retry an interrupted acquisition, then publish a predictor and a saved-fit response.
 
     Args:
         tmp_path: Isolated polygons, cache and run artifacts.
@@ -111,7 +114,9 @@ def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
     async def run_maps() -> None:
         """Run the installed recipe through publication and compare every pixel."""
         try:
-            for index, band in enumerate(("d20", "d03")):
+            marker = tmp_path / "fail-one-download"
+            marker.touch()
+            for index, band in enumerate(("d20", "d20", "d03")):
                 variable = {
                     "selection": area.selection.model_dump(mode="json", by_alias=True),
                     "year": 2018,
@@ -123,7 +128,7 @@ def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
                         "origin": [0, 0],
                     },
                 }
-                if index:
+                if index == 2:
                     variable["configurationSha256"] = digest
                     worker.operation_settings[op.id] = (
                         cache  # Cached response requires no connection.
@@ -140,7 +145,7 @@ def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
                     inputs={"variable": variable},
                 )
                 bound, invocation = build_model_calculation_request(request, registry)
-                if index:
+                if index == 2:
                     with pytest.raises(ProcessingError, match="no longer installed"):
                         op.queue(
                             bound.model_copy(update={"configurationSha256": "0" * 64}),
@@ -152,6 +157,16 @@ def test_input_map_publishes_selected_pixels_from_cold_and_warm_cache(
                 store.claim_next_job.return_value = row
                 assert await worker.run_once()
                 artifact = store.finish.call_args.args[2]
+                if index == 0:
+                    error = store.finish.call_args.args[3]
+                    assert (
+                        artifact is None
+                        and error["code"] == "habitat_tile_download_failed"
+                    )
+                    assert "Test tile unavailable" in error["detail"]
+                    assert len(list((cache / digest).rglob("tile.tif"))) == 5
+                    marker.unlink()
+                    continue
                 assert artifact is not None, store.finish.call_args
                 prepared = store.save_prepared_job.call_args.args[2]
                 row.update(
