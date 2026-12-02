@@ -259,6 +259,9 @@ test("Habitat starts with all datasets selected in collapsed role groups", async
     assert.equal(stack.source.children[0].textContent, "Prepared Earth Engine rasters");
     assert.equal(stack.manual.hidden, true); assert.equal(stack.manual.disabled, true);
     assert.equal(stack.year.value, "2018");
+    assert.deepEqual(stack.automatic.querySelectorAll("select").filter(control =>
+        control !== stack.year && !stack.datasetSources.contains(control)).map(control => control.id), [],
+        "Raster choices in setup belong to the individual dataset rows");
     const links = stack.root.querySelectorAll("a");
     assert.equal(links[0].textContent, "NHI Terrestrial Integrity Modeling");
     assert.equal(links[0].href, "https://github.com/springinnovate/nhi-terrestrial-integrity-modeling");
@@ -1394,29 +1397,11 @@ for (const cachedTiles of [0, 2, 4]) test("preparation selection with " + cached
     assert.deepEqual(h.requests[0].inputs.area, {kind: "catalogSelection", selection: preparationSelections[0]});
 });
 
-test("map a selected response from setup before references and a predictor from a completed fit", async t => {
+test("map a predictor using the input settings and area recorded by a completed fit", async t => {
     const h = await fixture(); t.after(() => h.controller.destroy());
     const preview = {...model, id: "habitat-input-map", inputs: {variable: {type: "habitat_input_map", label: "Input"}}};
     h.api.discoverModels = async () => [habitat, preview];
-    const stack = h.view.setup.inputs.stack;
-    h.api.getHabitatPreparationCoverage = async (_area, year) => ({year, requiredTiles: 4, cachedTiles: 0, missingTiles: 4});
-    edit(stack.datasetGroups.response.controls.get("landsat_ndvi").interpolation, "bicubic");
-    await choosePreparationSelection(h);
-    assert.equal(h.view.setup.run.disabled, true, "a fit still needs reference sites");
-    assert.equal(stack.inputMap.add.disabled, false);
-    edit(stack.inputMap.variable, "d03");
     h.api.submitModelRun = async request => { h.requests.push(request); return job({model: preview, jobId: "2".repeat(32)}); };
-    stack.inputMap.add.dispatchEvent(new Event("click")); await settle();
-    const variable = h.requests[0].inputs.variable;
-    assert.deepEqual(variable, {selection: preparationSelections[0], year: 2018, interpolation: {landsat_ndvi: "bicubic"},
-        grid: habitat.steps[0].inputs.settings.value.output_grid, band: "d03"});
-    assert.equal(h.controller.state.page, "setup");
-    assert.equal(stack.inputMap.add.disabled, true);
-    const maps = fileManifest();
-    maps.files[0].name = "input_map";
-    h.controller.rememberRun(job({model: preview, jobId: "2".repeat(32), status: "ready", artifacts: maps}));
-    await settle();
-    assert.deepEqual(h.shownFiles, [maps.files[0].artifactId]);
     const digest = "c".repeat(64), artifacts = fileManifest();
     h.api.getJob = async () => job({model: habitat, status: "ready", expiresAt: artifacts.expiresAt, artifacts,
         result: {...clipResult, inputMaps: {configurationSha256: digest, bands: {d20: "Annual precipitation"}}}});
@@ -1428,8 +1413,14 @@ test("map a selected response from setup before references and a predictor from 
     assert.equal(saved.root.hidden, false);
     assert.deepEqual(saved.variable.children.map(option => option.textContent), ["Annual precipitation"]);
     saved.add.dispatchEvent(new Event("click")); await settle();
-    assert.deepEqual(h.requests[1].inputs.variable, {...variable, selection: preparationSelections[1], year: 2017,
-        interpolation: {era5_daily: "nearest"}, configurationSha256: digest, band: "d20"});
+    assert.deepEqual(h.requests[0].inputs.variable, {selection: preparationSelections[1], year: 2017,
+        grid: habitat.steps[0].inputs.settings.value.output_grid, interpolation: {era5_daily: "nearest"},
+        configurationSha256: digest, band: "d20"});
+    const maps = fileManifest();
+    maps.files[0].name = "input_map";
+    h.controller.rememberRun(job({model: preview, jobId: "2".repeat(32), status: "ready", artifacts: maps}));
+    await settle();
+    assert.deepEqual(h.shownFiles, [maps.files[0].artifactId]);
 });
 
 test("coverage is checked automatically for the chosen year and area, including after reselection", async t => {
