@@ -67,7 +67,7 @@ def bind_habitat(
 
     Args:
         inputs: Validated layers, area, preparation choices and fixed settings.
-        parameters: Empty mapping; scientific settings come from the recipe.
+        parameters: Selected response model family, including the recipe default.
         request_id: Submission identifier retained by the model-run service.
         label: Run name retained by the model-run service.
 
@@ -82,7 +82,7 @@ def bind_habitat(
         references=inputs["references"],
         habitat_mask=inputs["habitat_mask"],
         preparation=inputs["preparation"],
-        settings=inputs["settings"],
+        settings=HabitatSettings(**inputs["settings"].model_dump(), **parameters),
         **bind_area_arguments(inputs["area"]),
     )
 
@@ -343,7 +343,7 @@ def describe_habitat_policy(spec: HabitatCalculationInputs) -> HabitatSettings:
         spec: Saved Habitat calculation inputs.
 
     Returns:
-        The fixed settings used for sampling, fitting and prediction.
+        The selected estimator and settings used for sampling, fitting and prediction.
     """
     return spec.inputs.settings
 

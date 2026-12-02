@@ -10,8 +10,13 @@ import { ProcessingRequestError } from "../../src/processing/api.js";
 import { SummaryControlDocument } from "../../test-support/processing/summary-document.js";
 import { model, selection, job, fileManifest, clipResult } from "../../test-support/models/fixtures.js";
 
-const habitat = {...model, id: "habitat-condition", title: "Ecosystem Condition",
-    description: "Fit expected habitat responses from reference sites and map their similarity.", parameters: {}, inputs: {
+const habitat = {...model, id: "habitat-condition", title: "Ecosystem Condition", previousDefinitionSha256: "b".repeat(64),
+    description: "Fit expected habitat responses from reference sites and map their similarity.", parameters: {
+        family: {type: "choice", label: "Response model family", default: "ridge", choices: [
+            {value: "ridge", label: "Ridge"}, {value: "lasso", label: "Lasso"},
+            {value: "random_forest", label: "Random forest"}, {value: "xgboost", label: "XGBoost"},
+        ]},
+    }, inputs: {
     stack: {type: "habitat_stack", label: "Predictors and observed responses"},
     area: {type: "summary_area", label: "Analysis area"},
     references: {type: "habitat_references", label: "Reference sites"},
@@ -24,7 +29,7 @@ const habitat = {...model, id: "habitat-condition", title: "Ecosystem Condition"
     minimum_predictor_coverage: 0.8, maximum_row_missing_fraction: 0.2, spline_knot_count: 6,
     minimum_response_coverage: 0.5, ridge_alpha: 1, samples_per_class_per_block: 100,
     random_seed: 42, tile_size_pixels: 128, tile_origin: [0, 0], window_size_pixels: 256, covariance_shrinkage: 0.1,
-}}}, parameters: {}}], outputs: {
+}}}, parameters: {family: {parameter: "family"}}}], outputs: {
     reference_similarity: {type: "raster", label: "Reference similarity", source: "calculate.reference_similarity", role: "result", presentation: "map", saveEligible: true},
     diagnostics: {type: "raster", label: "Response diagnostics", source: "calculate.diagnostics", role: "intermediate", presentation: "download", saveEligible: false},
 }};
@@ -394,10 +399,10 @@ test("Default GEE setup requires a preparation selection even when the map canno
     h.controller.destroy();
 });
 
-for (const [label, areaIndex, referenceIndex, withMask] of [
-    ["Catalog area and uploaded reference sites", 0, 1, false],
-    ["uploaded area and Catalog reference sites", 1, 0, false],
-    ["raster reference sites and an assessment mask", 0, null, true],
+for (const [label, areaIndex, referenceIndex, withMask, family] of [
+    ["Catalog area and uploaded reference sites", 0, 1, false, "ridge"],
+    ["uploaded area and Catalog reference sites", 1, 0, false, "lasso"],
+    ["raster reference sites and an assessment mask", 0, null, true, "xgboost"],
 ]) test(`Habitat submits ${label} through the ordinary Models workflow`, async () => {
     const h = await fixture(); chooseStack(h);
     await chooseVector(h, "area", h.context.vectors[areaIndex], "North");
@@ -418,7 +423,8 @@ for (const [label, areaIndex, referenceIndex, withMask] of [
     assert.equal(h.view.setup.inputs.habitat_mask.source.required, false);
     if (withMask) edit(h.view.setup.inputs.habitat_mask.source, modelSourceKey(h.context.rasters[4]));
     assert.equal(h.requests.length, 0); assert.equal(h.view.setup.run.disabled, false);
-    assert.deepEqual(h.view.setup.parameters, {});
+    assert.equal(h.view.setup.parameters.family.value, "ridge");
+    edit(h.view.setup.parameters.family, family);
     await h.controller.submit();
     assert.equal(h.requests.length, 1); assert.equal(h.controller.state.error, "");
     const request = h.requests[0], sources = h.context.rasters.map(({collectionId, itemId}) => ({collectionId, itemId}));
@@ -433,7 +439,7 @@ for (const [label, areaIndex, referenceIndex, withMask] of [
         assert.equal(request.inputs.references.selection.uploadId, h.context.vectors[referenceIndex].uploadId);
     }
     assert.deepEqual(request.inputs.habitat_mask, withMask ? sources[4] : null);
-    assert.deepEqual(request.parameters, {});
+    assert.deepEqual(request.parameters, {family});
     h.controller.destroy();
 });
 
@@ -740,6 +746,11 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     await chooseVector(h, "references", h.context.vectors[1], "South");
     setCheckbox(stack.datasetGroups.predictor.controls.get("era5_daily").checkbox, false);
     setCheckbox(stack.datasetGroups.response.controls.get("modis_phenology").checkbox, false);
+    const family = h.view.setup.parameters.family;
+    assert.equal(family.parentElement.textContent, "Response model family");
+    assert.equal(family.value, "ridge");
+    assert.deepEqual(family.children.map(option => option.textContent), ["Ridge", "Lasso", "Random forest", "XGBoost"]);
+    edit(family, "random_forest");
     edit(stack.year, "2017");
     assert.equal(h.view.setup.run.disabled, true);
     await settle();
@@ -751,10 +762,13 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     assert.deepEqual(expected.area, {kind: "catalogSelection", selection: preparationSelections[0]});
     assert.deepEqual(expected.preparation, {resampling: {}});
     const summary = h.view.run.inputsBody.children[0].children.map(child => child.textContent);
+    assert.equal(h.requests[0].parameters.family, "random_forest");
+    assert.ok(summary.includes("Random forest"));
     assert.ok(summary.includes("Prepared Earth Engine rasters · Assessment year 2017"));
     assert.ok(summary.includes("Predictor datasets")); assert.ok(summary.includes("MODIS phenology, SRTM landforms"));
     assert.ok(summary.includes("Observed response datasets")); assert.ok(summary.includes("Landsat NDVI"));
     await h.controller.duplicateRun();
+    assert.equal(h.view.setup.parameters.family.value, "random_forest");
     h.context.viewportBounds.west = -110; h.controller.refreshMapArea();
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "duplicate-auto").inputs, expected);
     assert.equal(h.view.setup.inputs.stack.source.value, "earthEngine");
@@ -844,20 +858,25 @@ test("optional dataset label failures and obsolete reads leave saved inputs and 
     assert.equal(h.controller.state.habitatDatasetLabels, null);
 });
 
-test("saved API runs with omitted dataset choices display and duplicate the configured defaults", async t => {
+test("saved Ridge-only runs display and duplicate the model and dataset defaults", async t => {
     const h = await fixture(); t.after(() => h.controller.destroy());
     await choosePreparationSelection(h);
     await chooseVector(h, "references", h.context.vectors[0], "North");
     h.api.readModelInvocation = async () => {
         const saved = structuredClone(h.requests[0]);
         delete saved.inputs.stack.predictorDatasets; delete saved.inputs.stack.responseDatasets;
-        return {...saved, model: {...habitat, definition: habitat}};
+        const previous = structuredClone(habitat);
+        previous.parameters = {}; previous.steps[0].parameters = {};
+        return {...saved, parameters: {}, model: {...saved.model, definitionSha256: habitat.previousDefinitionSha256, definition: previous}};
     };
     await h.controller.submit();
     assert.equal(h.controller.state.error, "");
     const summary = h.view.run.inputsBody.children[0].children.map(child => child.textContent);
     assert.equal(summary.filter(text => text === "All configured datasets").length, 2);
+    assert.ok(summary.includes("Ridge"));
     await h.controller.duplicateRun();
+    assert.equal(h.view.setup.parameters.family.value, "ridge");
+    assert.equal(captureModelSubmission(h.controller.state.draft, "old-default").model.definitionSha256, habitat.definitionSha256);
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "default-api-datasets").inputs.stack,
         {kind: "earthEngine", year: 2018, predictorDatasets: ["era5_daily", "modis_phenology", "srtm_landforms"],
             responseDatasets: ["modis_phenology", "landsat_ndvi"]});

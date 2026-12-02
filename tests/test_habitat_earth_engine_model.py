@@ -919,10 +919,10 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         aoi,
         tmp_path / "expected",
         IntegrityConfiguration(
-            **{
-                name: getattr(settings, name)
-                for name in IntegrityConfiguration.__dataclass_fields__
-            }
+            family="ridge",
+            **settings.model_dump(
+                include=set(IntegrityConfiguration.__dataclass_fields__) - {"family"}
+            ),
         ),
         categorical_predictor_name=next(
             (

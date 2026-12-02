@@ -1169,7 +1169,7 @@ export class ModelsController {
     }
 
     /** Copy a permitted run's inputs into editable setup, including dataset and polygon choices.
-     * The map must offer the recipe ID and its exact version and checksum must be installed.
+     * The library must offer the exact recipe or identify its checksum as a compatible previous setup.
      * Choosing a vector view explicitly
      * switches a captured area to that view's current filter. Registered setup
      * integrations restore their own values before asynchronous choices reload.
@@ -1178,13 +1178,16 @@ export class ModelsController {
     async duplicateRun() {
         const saved = this.state.invocation;
         if (!saved || this.state.loading || this.state.libraryError || !this.#allowsModel(saved.model.id)) return;
-        const model = this.#findSetupVersion(saved.model);
+        const model = this.#findSetupVersion(saved.model) ?? this.state.library.find(candidate =>
+            candidate.id === saved.model.id && candidate.version === saved.model.version &&
+            candidate.previousDefinitionSha256 === saved.model.definitionSha256);
         if (!model) { this.state.error = "This tool version is not available in setup. Its YAML remains available until metadata expires."; this.render(); return; }
         this.revision += 1;
         this.#discardSetup();
         const draft = createModelDraft(model, this.inputContext(model), this.newId(), this.getSetupIntegration(model));
         this.state.draft = draft; this.state.page = "setup"; this.state.error = ""; this.state.yaml = null;
-        draft.label = this.runSnapshots.get(this.state.selectedRun)?.name ?? saved.label; draft.parameters = structuredClone(saved.parameters);
+        draft.label = this.runSnapshots.get(this.state.selectedRun)?.name ?? saved.label;
+        Object.assign(draft.parameters, structuredClone(saved.parameters));
         for (const [name, definition] of Object.entries(model.inputs)) {
             const input = draft.inputs[name];
             const handler = getModelInputHandler(definition.type);

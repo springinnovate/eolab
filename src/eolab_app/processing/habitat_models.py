@@ -269,7 +269,7 @@ class HabitatOutputGrid(HabitatSchema):
     origin: tuple[FiniteNumber, FiniteNumber]
 
 
-class HabitatSettings(HabitatSchema):
+class HabitatRecipeSettings(HabitatSchema):
     """Projection, scientific and sampling settings fixed by the model recipe.
 
     Attributes:
@@ -305,6 +305,16 @@ class HabitatSettings(HabitatSchema):
     window_size_pixels: PositiveInteger
     covariance_shrinkage: Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)]
     tile_origin: tuple[FiniteNumber, FiniteNumber]
+
+
+class HabitatSettings(HabitatRecipeSettings):
+    """Settings saved for a run, including how expected responses are fitted.
+
+    Attributes:
+        family: Estimator for each observed response. Earlier runs use Ridge.
+    """
+
+    family: Literal["ridge", "lasso", "random_forest", "xgboost"] = "ridge"
 
 
 class HabitatRequest(HabitatSchema):

@@ -21,7 +21,16 @@ inputs:
   preparation:
     type: raster_preparation
     label: Output grid
-parameters: {}
+parameters:
+  family:
+    type: choice
+    label: Response model family
+    choices:
+      - {value: ridge, label: Ridge}
+      - {value: lasso, label: Lasso}
+      - {value: random_forest, label: Random forest}
+      - {value: xgboost, label: XGBoost}
+    default: ridge
 steps:
   - id: calculate
     operation: habitat.condition.v1
@@ -51,7 +60,8 @@ steps:
           tile_origin: [0, 0]
           window_size_pixels: 256
           covariance_shrinkage: 0.1
-    parameters: {}
+    parameters:
+      family: {parameter: family}
 outputs:
   reference_similarity:
     type: raster

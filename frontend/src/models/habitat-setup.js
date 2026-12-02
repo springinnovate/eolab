@@ -492,6 +492,7 @@ function describeInput(invocation, name) {
     const step = definition.steps.find(item => item.inputs.preparation?.input === name);
     const grid = step.inputs.settings.value.output_grid, value = invocation.inputs[name];
     const rows = [{label: input.label, value: `${grid.crs} · pixel size ${grid.pixel_size.join(" × ")} · origin ${grid.origin.join(", ")}`}];
+    if (!definition.parameters.family) rows.push({label: "Response model family", value: "Ridge"});
     const stack = invocation.inputs[step.inputs.stack.input];
     if (stack.kind !== "earthEngine") for (const [role, label, prefix] of [["predictors", "Predictor", "predictor"], ["responses", "Observed response", "response"]]) {
         stack[role].forEach((row, index) => rows.push({label: `${label}: ${row.name} resampling`, value: RESAMPLING_LABELS[value.resampling[`${prefix}_${index}`]]}));

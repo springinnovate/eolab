@@ -106,6 +106,7 @@ from eolab_app.processing.habitat_models import (
     HabitatCalculationInputs,
     HabitatStack,
     HabitatReferences,
+    HabitatRecipeSettings,
     HabitatSettings,
     HabitatPreparation,
 )
@@ -162,6 +163,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
         id: Versioned operation identity selected by YAML.
         inputs: Operation argument names and supported model input types.
         parameters: Parameter names and supported setting types.
+        optional_parameters: Arguments an older recipe can omit to use the operation default.
         output: Primary result contract, required by every recipe using this operation.
         additional_outputs: Other complete files recipes may explicitly retain.
         execution_profile: Server resource policy required by compatible recipes.
@@ -261,6 +263,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
     reusable: (
         Callable[[Prepared, Artifact], dict[str, dict[str, object]] | None] | None
     ) = None
+    optional_parameters: tuple[str, ...] = ()
     additional_outputs: tuple[OperationOutput, ...] = ()
     primary_input: str | None = "raster"
     requires_raster_grid: bool = True
@@ -500,7 +503,8 @@ OPERATIONS = MappingProxyType(
                     ("preparation", "raster_preparation"),
                     ("settings", "habitat_settings"),
                 ),
-                parameters=(),
+                parameters=(("family", "choice"),),
+                optional_parameters=("family",),
                 output=OperationOutput(
                     "reference_similarity",
                     "raster",
@@ -559,7 +563,7 @@ OPERATIONS = MappingProxyType(
                 primary_input=None,
                 extra_sources=habitat.get_habitat_raster_sources,
                 execution_inputs=habitat.prepare_habitat_execution,
-                fixed_input_models=(("settings", HabitatSettings),),
+                fixed_input_models=(("settings", HabitatRecipeSettings),),
                 input_adapters=(
                     ("habitat_stack", TypeAdapter(HabitatStack)),
                     ("habitat_references", TypeAdapter(HabitatReferences)),

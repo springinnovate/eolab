@@ -642,10 +642,15 @@ def calculate_habitat(
             )
             reference_path = Path(reference.name)
         configuration = IntegrityConfiguration(
-            **{
-                name: getattr(settings, name)
-                for name in IntegrityConfiguration.__dataclass_fields__
-            }
+            family=settings.family,
+            fold_count=settings.fold_count,
+            sampling_block_size_meters=settings.sampling_block_size_meters,
+            validation_block_size_meters=settings.validation_block_size_meters,
+            minimum_predictor_coverage=settings.minimum_predictor_coverage,
+            maximum_row_missing_fraction=settings.maximum_row_missing_fraction,
+            spline_knot_count=settings.spline_knot_count,
+            minimum_response_coverage=settings.minimum_response_coverage,
+            ridge_alpha=settings.ridge_alpha,
         )
         bands = [
             RasterBand(name, band_paths[f"{role}_{index}"])
