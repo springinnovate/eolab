@@ -132,6 +132,8 @@ For a threshold mask, enter `a < 25`. Cells below 25 become 1, cells at or above
 
 Choose a resampling method for each input, an analysis area, and an output grid. Area functions such as `area_mean` use valid cells after resampling to that grid. A missing formula input or division by zero gives that cell NoData. Choose **Run tool**, then **Show on map** or **Download** in **Runs**.
 
+To open a downloaded calculator GeoTIFF in another application, use a reader that supports ZSTD compression.
+
 ### Run environmental models
 
 **Upstream and downstream area** traces flow around selected polygons. Choose

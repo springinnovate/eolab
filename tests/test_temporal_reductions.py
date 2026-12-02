@@ -819,6 +819,7 @@ def test_reducers_match_native_values_and_preserve_count_nodata(
         )
         assert result.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
         assert result.tags(ns="IMAGE_STRUCTURE")["PREDICTOR"] == "3"
+        assert result.compression == rasterio.enums.Compression.deflate
         assert result.transform == interval.observations[0].transform
         assert result.units == (unit,)
         assert result.dtypes == ("float64",)
@@ -826,6 +827,7 @@ def test_reducers_match_native_values_and_preserve_count_nodata(
         np.testing.assert_array_equal(count.read(1), [[3, 2, 0, 2], [0, 2, 3, 2]])
         assert (count.read_masks(1) == 255).all()
         assert count.tags(ns="IMAGE_STRUCTURE")["PREDICTOR"] == "3"
+        assert count.compression == rasterio.enums.Compression.deflate
         assert count.units == ("observations",)
         assert count.transform == interval.observations[0].transform
     assert artifact.valid_pixels == 6
