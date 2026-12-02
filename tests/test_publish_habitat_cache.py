@@ -89,6 +89,11 @@ def test_publish_years_bands_masks_and_resume(tmp_path: Path) -> None:
     for path in rasters:
         year, i, label, role = expected[path.stem]
         with rasterio.open(path) as dataset:
+            assert dataset.tags()["EOLAB_INTERPOLATION"] in {
+                "nearest",
+                "bilinear",
+                "bicubic",
+            }
             assert dataset.count == 1
             assert dataset.descriptions == (label,)
             assert dataset.overviews(1)
@@ -100,7 +105,9 @@ def test_publish_years_bands_masks_and_resume(tmp_path: Path) -> None:
             assert pixels[1, 4] == 0 and pixels.mask[1, 5]
             assert pixels.mask[0, 8] and pixels[0, 600] == year + i + 150
         item = build_stac_item(output, path)
-        assert item["properties"]["title"] == f"{label} (assessment year {year})"
+        assert item["properties"]["title"].startswith(
+            f"{label} (assessment year {year}, "
+        )
         assert item["properties"]["description"].startswith(
             f"Prepared Ecosystem Condition {role} for assessment year {year}."
         )

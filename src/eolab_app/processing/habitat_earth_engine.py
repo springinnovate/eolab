@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import errno
 from functools import partial
@@ -208,12 +208,30 @@ class HabitatTiles:
             Contains predictors and responses, never computed reference sites.
         required_tiles: Number of acquisition grid tiles intersecting the AOI.
         failures: Sanitized remote errors from attempted downloads, in tile order.
+        band_files: For mixed-method tiles, the full-stack file supplying each requested band.
     """
 
     tiles: tuple[Path, ...]
     bands: dict[str, RasterBandDefinition]
     required_tiles: int
     failures: tuple[HabitatTileFailure, ...] = ()
+    band_files: dict[Path, dict[str, Path]] = field(default_factory=dict)
+
+    def producing_configurations(self, band_name: str) -> list[str]:
+        """List scientific cache digests supplying a band's pixels for run provenance.
+
+        Args:
+            band_name: Selected scientific export name.
+
+        Returns:
+            Distinct producer configuration hashes in stable order.
+        """
+        return sorted(
+            {
+                self.band_files.get(tile, {}).get(band_name, tile).parent.parent.name
+                for tile in self.tiles
+            }
+        )
 
     @property
     def missing_tiles(self) -> int:
@@ -409,9 +427,18 @@ def prepare_habitat_band_views(
         root = Path(temporary)
         sources = []
         for number, tile in enumerate(tiles.tiles):
-            sources.append(
-                _get_tile_band_sources(tile, indexes, root / f"tile-{number}")
-            )
+            files = tiles.band_files.get(tile, {})
+            groups_by_file: dict[Path, list[int]] = {}
+            for name, index in zip(band_names, indexes, strict=True):
+                groups_by_file.setdefault(files.get(name, tile), []).append(index)
+            selected = {}
+            for part, (source, channels) in enumerate(groups_by_file.items()):
+                selected.update(
+                    _get_tile_band_sources(
+                        source, tuple(channels), root / f"tile-{number}-{part}"
+                    )
+                )
+            sources.append(selected)
             if on_tile is not None:
                 on_tile(len(sources))
         if on_band is not None:
@@ -625,6 +652,142 @@ def get_cached_habitat_tiles(
         tuple(entry / "tile.tif" for entry in entries if entry.exists()),
         _get_habitat_model_bands(configuration),
         len(grids),
+    )
+
+
+def habitat_interpolation_source(
+    configuration: RasterStackConfiguration, band: RasterBandDefinition
+) -> str | None:
+    """Identify the source whose interpolation controls this scientific band.
+
+    Args:
+        configuration: Installed scientific configuration including effective methods.
+        band: Predictor or response defined by the scientific stack.
+
+    Returns:
+        A configurable source alias, or None when the band always uses nearest.
+        Mixed growing-season outputs interpolate daily ERA5 climate using fixed phenology masks.
+    """
+    if band.data_type != "continuous" or band.computation in (
+        "growing_season_count",
+        "burned_month_count",
+    ):
+        return None
+    source = (
+        band.source_dataset_keys[0]
+        if len(band.source_dataset_keys) == 1
+        else "era5_daily"
+    )
+    return source if source in configuration.interpolation else None
+
+
+def habitat_band_method(
+    configuration: RasterStackConfiguration, band: RasterBandDefinition
+) -> str:
+    """Return the effective native-source interpolation for one prepared band.
+
+    Args:
+        configuration: Scientific stack producing or requesting this variable.
+        band: Predictor or response in that stack.
+
+    Returns:
+        The source method, or nearest for discrete and fixed-method products.
+    """
+    source = habitat_interpolation_source(configuration, band)
+    return configuration.interpolation[source] if source else "nearest"
+
+
+def get_prepared_habitat_tiles(
+    area: BaseGeometry,
+    configuration: RasterStackConfiguration,
+    cache_directory: Path,
+    band_names: tuple[str, ...],
+) -> HabitatTiles:
+    """Locate local tiles containing every requested variable with its effective method.
+
+    Args:
+        area: Authorized polygon in the cache grid CRS.
+        configuration: Scientific identity requested by a map or fit.
+        cache_directory: Persistent EOLab preparation cache.
+        band_names: Export names needed together on each geographic tile.
+
+    Returns:
+        Complete geographic tile positions and the physical file for each selected band.
+        Never opens a network connection or creates pixels.
+    """
+    exact = get_cached_habitat_tiles(area, configuration, cache_directory)
+    if not exact.missing_tiles or not band_names or not cache_directory.is_dir():
+        return exact
+    default = load_habitat_stack(configuration.year)
+    candidates = {default.raster_configuration_sha256: default}
+    for metadata in sorted(cache_directory.glob("*/configuration.json")):
+        if not re.fullmatch(r"[a-f0-9]{64}", metadata.parent.name):
+            continue
+        if metadata.parent.is_symlink() or metadata.is_symlink():
+            raise ValueError(
+                "Cache configuration metadata must be local to its namespace."
+            )
+        with metadata.open("rb") as stream:
+            payload = stream.read(4097)
+        if len(payload) > 4096:
+            raise ValueError("Cache configuration metadata is too large.")
+        record = HabitatCacheConfiguration.model_validate_json(payload)
+        if (
+            record.year != configuration.year
+            or record.configuration_sha256 != metadata.parent.name
+        ):
+            continue
+        if record.configuration_sha256 in (
+            configuration.raster_configuration_sha256,
+            default.raster_configuration_sha256,
+        ):
+            continue
+        try:
+            producer = load_habitat_stack(record.year, record.interpolation)
+        except ValueError:
+            continue  # An older stack may use retired source aliases.
+        if producer.raster_configuration_sha256 == record.configuration_sha256:
+            candidates[record.configuration_sha256] = producer
+    bands = exact.bands
+    sources = [
+        (
+            cache_directory / digest,
+            tuple(
+                name
+                for name in band_names
+                if habitat_band_method(producer, bands[name])
+                == habitat_band_method(configuration, bands[name])
+            ),
+        )
+        for digest, producer in candidates.items()
+        if digest != configuration.raster_configuration_sha256
+    ]
+    present = set(exact.tiles)
+    paths = []
+    band_files = {}
+    for grid in _select_tile_grids(area, configuration.grid):
+        entry = _get_tile_cache_directory(
+            grid,
+            configuration.grid,
+            cache_directory / configuration.raster_configuration_sha256,
+        )
+        path = entry / "tile.tif"
+        if path in present:
+            paths.append(path)
+            continue
+        selected: dict[str, Path] = {}
+        for namespace, matching in sources:
+            tile = namespace / entry.name
+            if matching and tile.is_dir():
+                for name in matching:
+                    selected.setdefault(name, tile / "tile.tif")
+                if len(selected) == len(band_names):
+                    first = selected[band_names[0]]
+                    paths.append(first)
+                    band_files[first] = selected
+                    break
+    return HabitatTiles(
+        tuple(paths), bands, exact.required_tiles, band_files=band_files
     )
 
 

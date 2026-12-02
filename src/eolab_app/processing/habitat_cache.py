@@ -26,6 +26,7 @@ from eolab_app.processing.habitat_earth_engine import (
     HabitatInterpolation,
     HabitatCacheInventoryEntry,
     inspect_habitat_cache_inventory,
+    get_prepared_habitat_tiles,
     inspect_habitat_cache,
     load_habitat_stack,
 )
@@ -66,6 +67,7 @@ def habitat_cache_coverage_process(
     year: int,
     cache_directory: Path,
     interpolation: HabitatInterpolation | None = None,
+    band_ids: tuple[str, ...] | None = None,
 ) -> None:
     """Read selected polygons and count cached inputs in a supervised child.
 
@@ -73,6 +75,7 @@ def habitat_cache_coverage_process(
         writer: Parent-owned result pipe receiving coverage or a safe failure.
         selection: Authorized original Catalog source and exact feature filter.
         year: Requested assessment year, checked by the scientific stack loader.
+        band_ids: Selected scientific IDs, empty for all model bands, or None for exact admin stack coverage.
         interpolation: Per-source interpolation choices identifying the requested tiles.
         cache_directory: Server-controlled persistent Habitat cache root.
     """
@@ -82,7 +85,34 @@ def habitat_cache_coverage_process(
             selection, CRS.from_string(configuration.grid.crs)
         )
         area = unary_union([shape(polygon) for polygon in polygons])
-        writer.put(("ok", inspect_habitat_cache(area, configuration, cache_directory)))
+        if band_ids is None:
+            coverage = inspect_habitat_cache(area, configuration, cache_directory)
+        else:
+            names = {
+                band.identifier: name
+                for name, band in zip(configuration.band_names(), configuration.bands)
+                if band.role in ("predictor", "response")
+            }
+            if any(identifier not in names for identifier in band_ids):
+                raise ValueError(
+                    "Choose configured Habitat predictor or response bands."
+                )
+            selected = (
+                tuple(dict.fromkeys(names[key] for key in band_ids))
+                if band_ids
+                else tuple(names.values())
+            )
+            tiles = get_prepared_habitat_tiles(
+                area, configuration, cache_directory, selected
+            )
+            coverage = HabitatCacheCoverage(
+                configuration.raster_configuration_sha256,
+                year,
+                tiles.required_tiles,
+                len(tiles.tiles),
+                tiles.missing_tiles,
+            )
+        writer.put(("ok", coverage))
     except SelectionUnavailableError as error:
         writer.put(("error", ("selection_unavailable", error.detail, 409)))
     except ValueError as error:
@@ -125,6 +155,7 @@ async def get_habitat_cache_coverage(
     *,
     request_slots: RequestSlots,
     interpolation: HabitatInterpolation | None = None,
+    band_ids: tuple[str, ...] | None = None,
 ) -> HabitatCacheCoverage:
     """Return current cached input counts for a Catalog polygon selection.
 
@@ -135,6 +166,7 @@ async def get_habitat_cache_coverage(
     Args:
         selection: Path-free Catalog source and immutable feature filter.
         year: Requested scientific assessment year.
+        band_ids: Selected scientific IDs, empty for all model bands, or None for exact admin stack coverage.
         interpolation: Per-source interpolation choices identifying the requested tiles.
         selections: Existing Catalog source authorization boundary.
         cache_directory: Server-controlled persistent Habitat cache root.
@@ -152,7 +184,7 @@ async def get_habitat_cache_coverage(
     resolved = await selections.resolve_for_sampling(selection)
     async with _acquire_cache_read_slot(request_slots, "habitat.cache-coverage.v1"):
         return await read_resolved_habitat_cache_coverage(
-            resolved, year, cache_directory, interpolation
+            resolved, year, cache_directory, interpolation, band_ids
         )
 
 
@@ -161,12 +193,14 @@ async def read_resolved_habitat_cache_coverage(
     year: int,
     cache_directory: Path,
     interpolation: HabitatInterpolation | None = None,
+    band_ids: tuple[str, ...] | None = None,
 ) -> HabitatCacheCoverage:
     """Count cached tiles in an authorized polygon selection using the caller's worker.
 
     Args:
         resolved: Original source and fully evaluated selection predicate.
         year: Assessment year for the scientific stack.
+        band_ids: Selected scientific IDs, empty for all model bands, or None for exact admin stack coverage.
         interpolation: Per-source interpolation choices identifying the requested tiles.
         cache_directory: Server-controlled Habitat input cache.
 
@@ -180,7 +214,7 @@ async def read_resolved_habitat_cache_coverage(
     try:
         status, result = await run_bounded_process(
             habitat_cache_coverage_process,
-            (resolved, year, cache_directory, interpolation),
+            (resolved, year, cache_directory, interpolation, band_ids),
             None,
         )
     except ProcessDeadlineError as error:

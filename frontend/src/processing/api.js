@@ -14,7 +14,7 @@ import { PendingModelInputs } from "./model-inputs.js";
  * @property {string} label Human-readable dataset name.
  * @property {string} url Catalog entry for the configured source.
  * @property {Array<"predictor"|"response">} roles Roles served by the dataset.
- * @property {Record<string,Array<{id:string,variable:string,bands:string[],requiredDatasets:string[],periods:Record<string,string>}>>} inputsByRole Prepared variable names, source bands, dependencies and time periods for the calculations in each role.
+ * @property {Record<string,Array<{id:string,variable:string,interpolationSource:string|null,bands:string[],requiredDatasets:string[],periods:Record<string,string>}>>} inputsByRole Prepared variable names, source bands, dependencies and time periods for the calculations in each role.
  */
 
 /** Serialize one raster identity without carrying display state or file paths.
@@ -533,13 +533,14 @@ export class ProcessingApiClient {
      * @param {number} year Assessment year selected in Habitat setup.
      * @param {AbortSignal} [signal] Cancel an obsolete selection/year request.
      * @param {Record<string,string>} [interpolation] Per-source overrides selecting the prepared stack.
+     * @param {string[]} [bandIds] Selected scientific variables required together for this fit.
      * @return {Promise<{year:number,requiredTiles:number,cachedTiles:number,missingTiles:number}>} Current file coverage; zero and partial coverage are valid responses.
      * @throws {Error|TypeError} If the request fails or its selection/year/counts are invalid.
      */
-    async getHabitatPreparationCoverage(selection, year, signal, interpolation) {
+    async getHabitatPreparationCoverage(selection, year, signal, interpolation, bandIds) {
         if (selection?.uploadId !== undefined || !Number.isInteger(year)) throw new TypeError("Invalid Catalog selection or year.");
         const descriptor = validateVectorSelection(selection);
-        const response = await this.request("/models/habitat-condition/preparation-coverage", "POST", {selection: descriptor, year, ...interpolationInput(interpolation)}, signal);
+        const response = await this.request("/models/habitat-condition/preparation-coverage", "POST", {selection: descriptor, year, ...interpolationInput(interpolation), ...(bandIds && {bandIds})}, signal);
         if (response.year !== year ||
             !["requiredTiles", "cachedTiles", "missingTiles"].every(key => Number.isSafeInteger(response[key]) && response[key] >= 0) ||
             response.cachedTiles + response.missingTiles !== response.requiredTiles)

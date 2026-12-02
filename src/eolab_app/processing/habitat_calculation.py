@@ -43,11 +43,8 @@ from eolab_app.processing.habitat_models import (
 )
 from eolab_app.processing.habitat_earth_engine import (
     HabitatCacheCoverage,
-    HabitatTiles,
-    HabitatEarthEngineSettings,
-    HabitatEarthEngineConnectionError,
-    get_habitat_tiles,
-    get_cached_habitat_tiles,
+    get_prepared_habitat_tiles,
+    habitat_band_method,
     load_habitat_stack,
     prepare_habitat_band_views,
 )
@@ -74,7 +71,6 @@ class HabitatSources:
         cache_directory: Private prepared-input cache for the original model
             stack, supplied only for cached-input execution. No connection or
             credentials are needed to read completed tiles.
-        connection: Worker-only credentials for acquiring missing authorized inputs.
         band_cache_directories: Private cache namespaces for selected, authorized manual
             data bands. Reference and assessment masks are specific to each run.
     """
@@ -83,7 +79,6 @@ class HabitatSources:
     vectors: dict[str, ResolvedCatalogSelection]
     cache_directory: Path | None = None
     band_cache_directories: dict[str, Path] = field(default_factory=dict)
-    connection: HabitatEarthEngineSettings | None = None
 
 
 @dataclass(frozen=True)
@@ -442,62 +437,6 @@ def mask_habitat_bands(
         ]
 
 
-def acquire_habitat_inputs(
-    aoi: BaseGeometry,
-    configuration: RasterStackConfiguration,
-    sources: HabitatSources,
-    directory: Path,
-    progress: NativeStageProgress,
-) -> HabitatTiles:
-    """Prepare every missing tile for an admitted study area before consuming it.
-
-    Args:
-        aoi: Authorized polygons in the scientific stack CRS.
-        configuration: Exact selected year, source methods and grid.
-        sources: Worker cache directory and optional Earth Engine connection.
-        directory: Supervised attempt directory for atomic tile publication.
-        progress: Run progress writer receiving completed tile counts.
-
-    Returns:
-        All intersecting tiles, including any already published by other runs.
-
-    Raises:
-        ProcessingError: If missing tiles cannot be acquired. Completed tiles
-            remain available to subsequent runs.
-    """
-    cache = cast(Path, sources.cache_directory)
-    if sources.connection is None:
-        cached = get_cached_habitat_tiles(aoi, configuration, cache)
-        if cached.missing_tiles:
-            raise ProcessingError(
-                "habitat_earth_engine_unavailable",
-                "Some input tiles still need preparation. Ask an administrator to configure Earth Engine on the worker, then try again.",
-                503,
-            )
-        return cached
-    try:
-        tiles = get_habitat_tiles(
-            aoi,
-            configuration,
-            sources.connection,
-            cache_directory=cache,
-            working_directory=directory,
-            progress=lambda update: progress.report(
-                "fetching_habitat_tiles", update.completed, update.total, "tiles"
-            ),
-            check_cancelled=lambda: None,
-        )
-    except HabitatEarthEngineConnectionError as error:
-        raise ProcessingError("habitat_earth_engine_failed", str(error), 502) from error
-    if tiles.failures:
-        raise ProcessingError(
-            "habitat_tile_download_failed",
-            f"{len(tiles.failures)} input tiles could not be prepared. {tiles.failures[0].detail} Retry to reuse completed tiles.",
-            502,
-        )
-    return tiles
-
-
 def calculate_habitat(
     sources: HabitatSources,
     prepared: HabitatCalculationInputs,
@@ -529,8 +468,7 @@ def calculate_habitat(
         OSError: If result creation or cleanup fails.
     """
     progress = NativeStageProgress(directory)
-    if prepared.earthEngine is None or not prepared.prepareMissingInputs:
-        progress.report("opening_habitat_inputs")
+    progress.report("opening_habitat_inputs")
 
     def report_model_work(phase: str, completed: int, total: int) -> None:
         """Record the runner's actual work callback and the subsequent TIFF close.
@@ -552,6 +490,7 @@ def calculate_habitat(
 
     request = prepared.inputs
     settings = request.settings
+    input_variants = {}
     input_map_bands = None
     input_coverage = None
     with ExitStack() as resources:
@@ -570,19 +509,34 @@ def calculate_habitat(
         }
         if prepared.earthEngine is not None:
             acquisition = prepared.earthEngine
-            tiles = (
-                acquire_habitat_inputs(aoi, acquisition, sources, directory, progress)
-                if prepared.prepareMissingInputs
-                else get_cached_habitat_tiles(
-                    aoi, acquisition, cast(Path, sources.cache_directory)
+            stack = cast(HabitatEarthEngineStack, request.stack)
+            bands = dict(zip(acquisition.band_names(), acquisition.bands, strict=True))
+            predictor_names = tuple(
+                name
+                for name, band in bands.items()
+                if band.role == "predictor"
+                and all(
+                    key in stack.predictorDatasets for key in band.source_dataset_keys
                 )
             )
-            if not tiles.tiles:
+            response_names = tuple(
+                name
+                for name, band in bands.items()
+                if band.role == "response"
+                and all(
+                    key in stack.responseDatasets for key in band.source_dataset_keys
+                )
+            )
+            selected_bands = predictor_names + response_names
+            tiles = get_prepared_habitat_tiles(
+                aoi, acquisition, cast(Path, sources.cache_directory), selected_bands
+            )
+            if not tiles.tiles or (
+                prepared.prepareMissingInputs and tiles.missing_tiles
+            ):
                 raise ProcessingError(
                     "habitat_inputs_not_prepared",
-                    "No Ecosystem Condition inputs are prepared for this area and year. "
-                    "Ask an administrator to prepare the saved area and year, "
-                    "then try running the model again.",
+                    f"The selected interpolation is missing for {tiles.missing_tiles} of {tiles.required_tiles} input tiles. Ask an administrator to prepare these variants.",
                     409,
                 )
             input_coverage = HabitatCacheCoverage(
@@ -592,27 +546,18 @@ def calculate_habitat(
                 cached_tiles=len(tiles.tiles),
                 missing_tiles=tiles.missing_tiles,
             )
-            stack = cast(HabitatEarthEngineStack, request.stack)
-            predictor_names = tuple(
-                name
-                for name, band in tiles.bands.items()
-                if band.role == "predictor"
-                and all(
-                    key in stack.predictorDatasets for key in band.source_dataset_keys
-                )
-            )
-            response_names = tuple(
-                name
-                for name, band in tiles.bands.items()
-                if band.role == "response"
-                and all(
-                    key in stack.responseDatasets for key in band.source_dataset_keys
-                )
-            )
-            selected_bands = predictor_names + response_names
+            input_variants = {
+                bands[name].identifier: {
+                    "method": habitat_band_method(acquisition, bands[name]),
+                    "producerConfigurations": tiles.producing_configurations(name),
+                }
+                for name in selected_bands
+            }
             if not tiles.missing_tiles and prepared.prepareMissingInputs:
                 input_map_bands = {
-                    tiles.bands[name].identifier: tiles.bands[name].display_name
+                    bands[
+                        name
+                    ].identifier: f"{bands[name].display_name} ({input_variants[bands[name].identifier]['method']})"
                     for name in selected_bands
                 }
             progress.report("opening_habitat_inputs", 0, len(tiles.tiles), "tiles")
@@ -819,6 +764,7 @@ def calculate_habitat(
         additional_outputs=(*additional_maps, diagnostics),
     )
     provenance = {
+        **({"preparedInputVariants": input_variants} if input_variants else {}),
         **prepared.model_dump(mode="json", by_alias=True),
         "variables": {
             "predictors": predictor_names,
@@ -880,10 +826,6 @@ def habitat_process_target(
         locations = {path: name for name, path in arguments[0].rasters.items()}
         if operation == "calculate":
             locations[arguments[2]] = "run files"
-            if arguments[0].connection is not None:
-                locations[arguments[0].connection.credentials_file] = (
-                    "Earth Engine credentials"
-                )
             if arguments[0].cache_directory is not None:
                 locations[arguments[0].cache_directory] = (
                     "Ecosystem Condition input cache"

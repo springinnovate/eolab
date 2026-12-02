@@ -384,6 +384,7 @@ def test_current_coverage_controls_admission_without_changing_captured_inputs(
         2018,
         boundary.cache_directory,
         {},
+        queued.request.stack.selected_band_ids,
     )
 
 
@@ -636,6 +637,7 @@ def test_concurrent_admission_waits_for_native_cleanup_without_blocking_manual_r
             year: int,
             cache_directory: Path,
             interpolation: dict[str, str],
+            band_ids: tuple[str, ...],
         ) -> HabitatCacheCoverage:
             """Keep the first native read alive until cancellation cleanup completes.
 
@@ -644,6 +646,7 @@ def test_concurrent_admission_waits_for_native_cleanup_without_blocking_manual_r
                 year: Requested assessment year.
                 cache_directory: Configured cache location.
                 interpolation: Methods identifying the requested tiles.
+                band_ids: Variables selected for the model fit.
 
             Returns:
                 Partial coverage for a later request after the first child exits.

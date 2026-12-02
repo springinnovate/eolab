@@ -1,4 +1,5 @@
 /** Request and display session-owned Habitat input rasters through ordinary model jobs. */
+import { describeModelProgress } from "../processing/presentation.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 
 /** Track input-map requests independently of the editable fit and its reference sites. */
@@ -20,7 +21,7 @@ export class HabitatInputMaps {
 
     /** Return progress or failure for the exact area, year, methods and band.
      * @param {Object} input Captured map inputs.
-     * @return {{busy:boolean,onMap?:boolean,message:string}|undefined} Current status when previously requested.
+     * @return {{busy:boolean,onMap?:boolean,message:string,progress?:Object|null}|undefined} Current status when previously requested.
      */
     status(input) {
         const entry = this.requests.get(JSON.stringify(input));
@@ -42,7 +43,7 @@ export class HabitatInputMaps {
             entry = {requestId: this.newId(), utcOffsetMinutes: -new Date().getTimezoneOffset()};
             this.requests.set(key, entry);
         }
-        entry.busy = true; entry.message = "Preparing input map…"; this.render();
+        entry.busy = true; entry.progress = null; entry.message = "Requesting input map…"; this.render();
         try {
             if (entry.file) {
                 await this.display(entry);
@@ -73,7 +74,12 @@ export class HabitatInputMaps {
             }
             return;
         }
-        if (ACTIVE_JOB_STATES.has(job.status)) return;
+        if (ACTIVE_JOB_STATES.has(job.status)) {
+            entry.progress = job.progress;
+            entry.message = describeModelProgress(job);
+            return;
+        }
+        entry.progress = null;
         this.pendingJobs.delete(job.jobId);
         const file = job.artifacts?.files.find(value => value.name === "input_map");
         if (file && job.artifacts.availability === "available") {
@@ -91,6 +97,7 @@ export class HabitatInputMaps {
      */
     async display(entry) {
         try {
+            entry.message = "Adding raster to map…"; this.render();
             await this.showOutput(entry.job, entry.file);
             entry.message = "Input map ready in Runs.";
         } catch (error) {

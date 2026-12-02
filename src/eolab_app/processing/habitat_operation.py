@@ -324,11 +324,6 @@ async def prepare_habitat_execution(
             sources.rasters,
             sources.vectors,
             cache_directory,
-            connection=(
-                runtime.connection
-                if isinstance(runtime, HabitatEarthEngineRuntime)
-                else None
-            ),
         )
     elif cache_directory is not None:
         root = cache_directory.parent / "habitat-aligned"

@@ -398,10 +398,6 @@ OPERATIONS = MappingProxyType(
                     ("habitat_input_map", TypeAdapter(input_map.InputMapRequest)),
                 ),
                 progress_descriptions=(
-                    (
-                        "fetching_habitat_tiles",
-                        "Preparing missing ecosystem input tiles",
-                    ),
                     ("creating_input_map", "Writing the selected input map"),
                 ),
             ),
@@ -622,10 +618,6 @@ OPERATIONS = MappingProxyType(
                     (
                         "preparing_habitat_grid",
                         "Reading the analysis area and building the model grid",
-                    ),
-                    (
-                        "fetching_habitat_tiles",
-                        "Preparing missing ecosystem input tiles",
                     ),
                     ("opening_habitat_inputs", "Opening the selected input rasters"),
                     (

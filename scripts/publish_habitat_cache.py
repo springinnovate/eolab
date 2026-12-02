@@ -16,7 +16,7 @@ from nhi_terrestrial_integrity_modeling.analysis_config import (
     load_raster_stack_configuration,
 )
 from osgeo import gdal
-
+from eolab_app.processing.habitat_earth_engine import habitat_band_method
 
 STACK_RESOURCE = files("nhi_terrestrial_integrity_modeling.config").joinpath(
     "south_africa_reference_condition_analysis.toml"
@@ -82,7 +82,7 @@ def prepare_stack_folder(
     """
     folder = (
         destination
-        / f"ecosystem-condition-{stack.year}-{stack.raster_configuration_sha256[:12]}"
+        / f"ecosystem-condition-{stack.year}-{stack.raster_configuration_sha256[:12]}-methods"
     )
     inventory = {
         "configuration": stack.raster_configuration_sha256,
@@ -155,7 +155,8 @@ def publish_stack(
                         options=gdal.BuildVRTOptions(strict=True, VRTNodata="nan"),
                     )
                 )
-            title = f"{band.display_name} (assessment year {stack.year})"
+            method = habitat_band_method(stack, band)
+            title = f"{band.display_name} (assessment year {stack.year}, {method})"
             mosaic.GetRasterBand(index).SetDescription(band.display_name)
             with publication_staging(folder) as temp:
                 # Catalog discovery only sees the final .tif after GDAL closes it.
@@ -167,6 +168,11 @@ def publish_stack(
                     bandList=[index],
                     metadataOptions=[
                         f"EOLAB_TITLE={title}",
+                        f"EOLAB_INTERPOLATION={method}",
+                        f"EOLAB_BAND_ID={band.identifier}",
+                        f"EOLAB_ASSESSMENT_YEAR={stack.year}",
+                        f"EOLAB_STACK_VERSION={stack.stack_version}",
+                        f"EOLAB_CONFIGURATION_SHA256={stack.raster_configuration_sha256}",
                         f"TIFFTAG_IMAGEDESCRIPTION=Prepared Ecosystem Condition {band.role} for assessment year {stack.year}.",
                     ],
                     creationOptions=[

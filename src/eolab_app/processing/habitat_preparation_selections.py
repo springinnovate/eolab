@@ -273,12 +273,14 @@ async def get_habitat_preparation_coverage(
     cache_directory: Path | None,
     request_slots: RequestSlots | None,
     interpolation: HabitatInterpolation | None = None,
+    band_ids: tuple[str, ...] = (),
 ) -> HabitatCacheCoverage:
     """Inspect current coverage for a Catalog selection referenced by preparation.
 
     Args:
         selection: Validated original Catalog source, layer and exact filter.
         year: Assessment year checked by the existing scientific loader.
+        band_ids: Selected scientific variable identifiers, or empty for every variable.
         interpolation: Choices for the continuous sources in the requested tile stack.
         store: Preparation-reference store, or None when unconfigured.
         selections: Original-source authorization reader, or None when unconfigured.
@@ -320,6 +322,7 @@ async def get_habitat_preparation_coverage(
         cache_directory,
         request_slots=request_slots,
         interpolation=interpolation,
+        band_ids=band_ids,
     )
 
 
@@ -330,8 +333,8 @@ async def validate_habitat_preparation_selection(
     """Check prepared input eligibility and return the coverage already inspected.
 
     Manual raster runs bypass preparation references and cache inspection.
-    Cache misses are prepared by the worker. Reference sites remain
-    independent. The coverage reader holds shared capacity through native exit.
+    Coverage counts include scientifically equivalent local band variants.
+    Reference sites remain independent. The coverage reader holds shared capacity through native exit.
 
     Args:
         request: Validated model calculation inputs.
@@ -372,6 +375,7 @@ async def validate_habitat_preparation_selection(
             dependencies.cache_directory,
             dependencies.request_slots,
             request.stack.interpolation,
+            request.stack.selected_band_ids,
         )
     except SelectionUnavailableError as error:
         raise ProcessingError("selection_unavailable", error.detail, 409) from error

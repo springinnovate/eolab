@@ -161,15 +161,15 @@ Add **Environmental support** above the similarity score to see where the enviro
 
 Choose **Ridge** (the default), **Lasso**, **Random forest**, or **XGBoost** under **Response model family** to fit the expected responses at reference sites.
 
-Choose **Prepared Earth Engine rasters** for a study area listed by your administrator, or supply your own predictor and observed response rasters. Run tool reuses cached tiles and prepares missing tiles before fitting. The worker needs its Earth Engine connection for missing tiles. Use **Prepare and add to map** in setup to view a selected input before choosing reference sites. A completed fit also offers its input rasters with the area, year and interpolation used by that run. In the predictor and observed response lists, choose **Nearest neighbor**, **Bilinear**, or **Bicubic** for continuous source values. A dataset used in both lists shares one setting. MODIS phenology interpolation applies to continuous responses. Season-date masks, counts and landform classes use nearest neighbor. Check coverage for the chosen area, year and interpolation settings. After choosing a prepared area, select **Show analysis area on map** to zoom to its polygon and see the boundary while choosing reference sites. With the prepared inputs you can select datasets separately for each role. Select at least one predictor and one observed response. SRTM landforms are optional. For custom rasters, leave the categorical predictor set to **None** to treat all predictors as continuous. [Original model and data sources](https://github.com/springinnovate/nhi-terrestrial-integrity-modeling)
+Choose **Prepared Earth Engine rasters** for a study area listed by your administrator, or supply your own predictor and observed response rasters. Maps and fits read locally prepared inputs. If a method is missing for the analysis area, choose an available method or ask an administrator to prepare it. A completed fit also offers its input rasters with the area, year and interpolation used by that run. In the predictor and observed response lists, choose **Nearest neighbor**, **Bilinear**, or **Bicubic** for continuous source values. A dataset used in both lists shares one setting. MODIS phenology interpolation applies to continuous responses. Season-date masks, counts and landform classes use nearest neighbor. Check coverage for the chosen area, year and interpolation settings. After choosing a prepared area, select **Show analysis area on map** to zoom to its polygon and see the boundary while choosing reference sites. With the prepared inputs you can select datasets separately for each role. Select at least one predictor and one observed response. SRTM landforms are optional. For custom rasters, leave the categorical predictor set to **None** to treat all predictors as continuous. [Original model and data sources](https://github.com/springinnovate/nhi-terrestrial-integrity-modeling)
 
-To inspect a published input, choose an **Assessment year** and expand the predictor or response group. Under the dataset, choose the variable if it has several, then select **Add to map**. The map displays tiles from the published Catalog layer. Its interpolation can differ from the one chosen for the run. You can inspect a layer even when its dataset is unchecked for the model.
+To view an input before fitting, choose the analysis area and assessment year, then expand the predictor or observed response list. In the dataset row, choose the interpolation and variable, then select **Add to map**. You can explore a variable even if its dataset is excluded from the fit. The row shows progress while opening and clipping the local raster.
 
 For reference sites, select saved polygons or a raster mask. With a Catalog raster mask, valid finite nonzero values inside the area designate reference sites. For an uploaded mask, use a single-band Byte GeoTIFF with its own coordinate system, `1` for reference sites and `0` elsewhere. NoData is excluded. The output uses the equal-area EPSG:6933 grid.
 
 Reference sites can lie in one small area or several separated polygons. If the sites cannot support the usual five validation groups, the model can hold out fewer groups of whole 50 km blocks or use smaller patches within the reference area. The result card shows the block width and number of groups used in these cases. Accuracy farther from those sites is untested. The sites still need enough measured pixels with varying responses to fit the model.
 
-Administrators can open **Manage cached inputs** in model setup or visit `/admin-eolab`. Choose a Catalog polygon area, year, and source interpolation settings, check coverage, and prepare missing tiles. The default methods reuse version 4 tiles. Different methods require their own prepared tiles. Downloads continue after the page closes. Return to check progress, retry missing inputs, or download a preparation report. Locations without prepared data have no result, and the model needs enough usable reference sites to fit.
+Administrators can open **Manage cached inputs** in model setup or visit `/admin-eolab`. Choose a Catalog polygon area, year, and source interpolation settings, check coverage, and prepare missing tiles. The default methods reuse version 4 tiles. Each variable uses a prepared tile with its selected method. One fit can use different methods for different sources. Downloads continue after the page closes. Return to check progress, retry missing inputs, or download a preparation report. Locations without prepared data have no result, and the model needs enough usable reference sites to fit.
 
 </details>
 
@@ -257,18 +257,22 @@ Back up the Docker volumes and keep their names and the database password. Let a
 
 #### Publish prepared Ecosystem Condition inputs
 
-From an environment with GDAL's Python bindings and the scientific package in
-[`deployment/application-habitat-requirements.txt`](deployment/application-habitat-requirements.txt),
-run the [cache publisher](scripts/publish_habitat_cache.py) on the extracted
-`habitat-cache` folder. Give it a separate output folder on the instance's
-catalog data mount. Keep the raw tiles outside the configured scan directories.
+Use the installed EOLab application environment with GDAL and the pinned Habitat modeling package. To prepare all interpolation choices over an existing year’s coverage, pass the exported year’s namespace directory (the one containing geographic tile folders), the worker’s persistent cache root, and the matching assessment year. For example:
 
 ```sh
-python scripts/publish_habitat_cache.py habitat-cache catalog/condition-inputs
+python -m scripts.prepare_habitat_variants exported-cache/YEAR_DIGEST habitat-cache --year 2018 --project PROJECT --credentials-file service-account.json
+```
+
+Run once per assessment year. Only this operator preparation step needs an Earth Engine connection. It uses the existing tile footprints and resumes completed tiles. Each of the three prepared stacks stores its method settings, year and scientific configuration digest. Discrete variables keep nearest values. Point the worker at the resulting cache for interactive maps and fits.
+
+To also publish searchable Catalog layers, run the [cache publisher](scripts/publish_habitat_cache.py) on the current scientific cache, with a separate destination on the instance’s catalog data mount. Keep the raw cache outside scanned directories.
+
+```sh
+python -m scripts.publish_habitat_cache habitat-cache catalog/condition-inputs
 ```
 
 The command discovers the assessment years and writes one named Cloud Optimized
-GeoTIFF per available variable per year. The assessment year identifies the
+GeoTIFF per available variable and producing configuration. Titles include the year and effective method. The assessment year identifies the
 model inputs; some variables use observations from other periods. Each map
 covers the cached tiles, with uncached areas marked as missing. Rerun the same
 command on the same extracted snapshot to resume. Use a new output folder if

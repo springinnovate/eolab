@@ -6,6 +6,7 @@ from typing import Literal
 from nhi_terrestrial_integrity_modeling.analysis_config import RasterStackConfiguration
 from pydantic import BaseModel
 
+from eolab_app.processing.habitat_earth_engine import habitat_interpolation_source
 from eolab_app.processing.habitat_models import get_habitat_dataset_roles
 
 
@@ -190,12 +191,14 @@ class HabitatBandUse(BaseModel):
         id: Scientific band identifier shared across assessment years.
         variable: Display name of the prepared raster produced by this computation.
         bands: Earth Engine band names read from this dataset.
+        interpolationSource: Source whose interpolation controls this band, or None for fixed nearest.
         requiredDatasets: Dataset choices that must all be selected in this role.
         periods: Time period used from this source for each allowed assessment year.
     """
 
     id: str
     variable: str
+    interpolationSource: str | None
     bands: tuple[str, ...]
     requiredDatasets: tuple[str, ...]
     periods: dict[int, str]
@@ -278,6 +281,9 @@ def describe_habitat_datasets(
                 HabitatBandUse(
                     id=band.identifier,
                     variable=band.display_name,
+                    interpolationSource=habitat_interpolation_source(
+                        configuration, band
+                    ),
                     bands=source.computation_bands[band.computation],
                     requiredDatasets=band.source_dataset_keys,
                     periods={

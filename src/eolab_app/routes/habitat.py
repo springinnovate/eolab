@@ -72,11 +72,13 @@ class HabitatPreparationCoverageRequest(BaseModel):
         selection: Existing Catalog descriptor, including its complete feature filter.
         year: Assessment year checked by the installed scientific configuration.
         interpolation: Overrides for the requested prepared sources.
+        bandIds: Scientific variables needed for the fit, or empty for all variables.
     """
 
     model_config = ConfigDict(extra="forbid")
     selection: CatalogSelection
     year: int = Field(strict=True)
+    bandIds: tuple[str, ...] = ()
     interpolation: HabitatInterpolation = Field(
         default_factory=dict, exclude_if=lambda methods: not methods
     )
@@ -190,6 +192,7 @@ def create_habitat_router(
                 cache_directory,
                 request_slots,
                 body.interpolation,
+                body.bandIds,
             )
             return HabitatPreparationCoverageResponse(
                 year=coverage.year,

@@ -86,9 +86,7 @@ export class HabitatPreparationSelectionView {
         let error = "";
         try { this.captureSelection(draft); } catch (problem) { error = problem.message; }
         const coverage = value.coverage;
-        this.status.textContent = error || (coverage.missingTiles
-            ? `Run tool will prepare ${coverage.missingTiles} missing input tiles before fitting. ${coverage.cachedTiles} of ${coverage.requiredTiles} tiles are already available.`
-            : "Prepared inputs cover all " + coverage.requiredTiles + " required tiles.");
+        this.status.textContent = error || "Prepared inputs cover all " + coverage.requiredTiles + " required tiles.";
         return !error;
     }
 }

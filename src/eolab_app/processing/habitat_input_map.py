@@ -20,13 +20,14 @@ from eolab_app.processing.artifacts import NativeStageProgress
 from eolab_app.processing.clip_models import ClipArtifact
 from eolab_app.processing.habitat_calculation import (
     HabitatSources,
-    acquire_habitat_inputs,
     mask_habitat_bands,
     read_habitat_polygons,
 )
 from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineRuntime,
     HabitatInterpolation,
+    get_prepared_habitat_tiles,
+    habitat_band_method,
     load_habitat_stack,
     prepare_habitat_band_views,
 )
@@ -111,6 +112,7 @@ async def validate_input_map(
             deps.cache_directory,
             deps.request_slots,
             request.interpolation,
+            (request.band,),
         )
     except SelectionUnavailableError as error:
         raise ProcessingError("selection_unavailable", error.detail, 409) from error
@@ -175,7 +177,7 @@ async def resolve_map_sources(
         request: Accepted descriptor for the selected Catalog polygons.
 
     Returns:
-        Ephemeral native sources, including credentials only when configured.
+        Authorized area and the local worker cache directory.
 
     Raises:
         ProcessingError: If the source reader or input cache is unavailable.
@@ -194,9 +196,7 @@ async def resolve_map_sources(
         )
     area = await context.areas.resolve_for_sampling(request.selection)
     if isinstance(runtime, HabitatEarthEngineRuntime):
-        return HabitatSources(
-            {}, {"area": area}, runtime.cache_directory, connection=runtime.connection
-        )
+        return HabitatSources({}, {"area": area}, runtime.cache_directory)
     return HabitatSources({}, {"area": area}, cast(Path, runtime))
 
 
@@ -295,23 +295,49 @@ def input_map_target(
             return
         directory, limits = arguments[2:]
         progress = NativeStageProgress(directory)
-        tiles = acquire_habitat_inputs(aoi, config, sources, directory, progress)
+        band = spec.policy.bandName
+        tiles = get_prepared_habitat_tiles(
+            aoi, config, sources.cache_directory, (band,)
+        )
+        if tiles.missing_tiles:
+            raise ProcessingError(
+                "habitat_inputs_not_prepared",
+                f"The selected raster is missing for {tiles.missing_tiles} of {tiles.required_tiles} tiles. Ask an administrator to prepare this interpolation.",
+                409,
+            )
         grid = RasterGrid(
             crs, Affine(*spec.grid.transform), spec.grid.width, spec.grid.height
         )
-        band = spec.policy.bandName
         progress.report("creating_input_map")
         with (
-            prepare_habitat_band_views(tiles, directory, (band,), grid=grid) as views,
+            prepare_habitat_band_views(
+                tiles,
+                directory,
+                (band,),
+                grid=grid,
+                on_tile=lambda count: progress.report(
+                    "creating_input_map", count, len(tiles.tiles), "tiles"
+                ),
+            ) as views,
             rasterio.open(views[band]) as dataset,
         ):
+            method = habitat_band_method(config, tiles.bands[band])
             with mask_habitat_bands(
-                [RasterBand(band, views[band])], dataset, aoi, directory, limits
+                [RasterBand(f"{band}_{method}", views[band])],
+                dataset,
+                aoi,
+                directory,
+                limits,
             ) as masked:
                 artifact = write_input_map(masked[0], spec.grid, directory)
         (directory / "provenance.json").write_text(
             json.dumps(
-                {**spec.model_dump(mode="json", by_alias=True), **asdict(artifact)}
+                {
+                    **spec.model_dump(mode="json", by_alias=True),
+                    "effectiveInterpolation": method,
+                    "producerConfigurations": tiles.producing_configurations(band),
+                    **asdict(artifact),
+                }
             ),
             encoding="utf-8",
         )

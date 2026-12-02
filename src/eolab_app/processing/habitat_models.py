@@ -152,8 +152,14 @@ class HabitatEarthEngineStack(HabitatSchema):
         default_factory=tuple
     )
 
+    _band_ids: tuple[str, ...] = PrivateAttr()
     _selected_band_counts: dict[str, int] = PrivateAttr(default_factory=dict)
     _tile_pixels: int = PrivateAttr()
+
+    @property
+    def selected_band_ids(self) -> tuple[str, ...]:
+        """Return selected scientific band IDs for local cache availability checks."""
+        return self._band_ids
 
     def selected_grid_work(self) -> tuple[int, int, int]:
         """Return the accepted predictor and response counts and pixels per prepared tile.
@@ -208,6 +214,16 @@ class HabitatEarthEngineStack(HabitatSchema):
             object.__setattr__(
                 self, field_name, tuple(key for key in available if key in selected)
             )
+        self._band_ids = tuple(
+            band.identifier
+            for band in configuration.bands
+            if band.role in ("predictor", "response")
+            and set(band.source_dataset_keys).issubset(
+                self.predictorDatasets
+                if band.role == "predictor"
+                else self.responseDatasets
+            )
+        )
         return self
 
 
@@ -429,8 +445,8 @@ class QueuedHabitat(HabitatSchema):
     """Keep accepted inputs and both owned polygon roles until worker preparation.
 
     polygonArea holds drawn assessment geometry. referencePolygons holds
-    drawn reference sites. prepareMissingInputs authorizes acquisition for newly
-    admitted Catalog selections. Older jobs remain cache-only. Each is absent when its role uses another source.
+    drawn reference sites. The persisted prepareMissingInputs flag requires complete
+    local coverage for newer submissions. All runs read cached pixels only. Each is absent when its role uses another source.
     """
 
     operation: Literal["habitat.condition.v1"] = OPERATION
@@ -450,8 +466,7 @@ class HabitatCalculationInputs(HabitatSchema):
     earthEngine captures the packaged scientific source definitions for automatic
     inputs; it contains no credentials, local paths or generated reference sites.
     referencePolygons retains the admitted drawing for the worker to rasterize
-    as reference sites on this grid. prepareMissingInputs carries the queued
-    permission to acquire tiles through worker retries.
+    as reference sites on this grid. prepareMissingInputs retains the queued requirement for complete local coverage.
     """
 
     operation: Literal["habitat.condition.v1"] = OPERATION

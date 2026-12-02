@@ -408,17 +408,6 @@ def _fixture_native_target(
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(habitat_calculation, "load_habitat_stack", _fixture_configuration)
-        if operation == "calculate" and arguments[0].connection is not None:
-            _use_offline_earth_engine(
-                patch,
-                [
-                    ({"status": "200"}, _tile_response(column, row))
-                    for row in range(2)
-                    for column in range(3)
-                ],
-            )
-            habitat_calculation.habitat_process_target(queue, operation, arguments)
-            return
         for owner, name in (
             (ee, "Initialize"),
             (ee, "ServiceAccountCredentials"),
@@ -579,48 +568,58 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     if prepared_tiles:
         staging = tmp_path / "preparation"
         staging.mkdir()
-        with monkeypatch.context() as acquisition:
-            _use_offline_earth_engine(
-                acquisition,
-                [
-                    (
-                        {"status": "200"},
-                        _tile_response(
-                            column,
-                            row,
-                            (
-                                "band"
-                                if mixed_interleave and (column + row) % 2
-                                else "pixel"
+        profiles = [None]
+        if coverage == "continuous_only":
+            # Fit bilinear ERA5 alongside nearest phenology with no exact mixed stack.
+            profiles = [
+                dict.fromkeys(_fixture_configuration(2018).interpolation, method)
+                for method in ("nearest", "bilinear")
+            ]
+        for methods in profiles:
+            with monkeypatch.context() as acquisition:
+                _use_offline_earth_engine(
+                    acquisition,
+                    [
+                        (
+                            {"status": "200"},
+                            _tile_response(
+                                column,
+                                row,
+                                (
+                                    "band"
+                                    if mixed_interleave and (column + row) % 2
+                                    else "pixel"
+                                ),
+                                red_band=row + 1 if mixed_interleave else None,
                             ),
-                            red_band=row + 1 if mixed_interleave else None,
-                        ),
-                    )
-                    for column, row in prepared_tiles
-                ],
-            )
-            prepared_area = unary_union(
-                [
-                    box(
-                        column * 8000,
-                        8000 - row * 8000,
-                        (column + 1) * 8000,
-                        16000 - row * 8000,
-                    )
-                    for column, row in prepared_tiles
-                ]
-            )
-            get_habitat_tiles(
-                prepared_area,
-                _fixture_configuration(2015 if coverage == "wrong_year" else 2018),
-                HabitatEarthEngineSettings(
-                    "private-project", tmp_path / "private-key.json"
-                ),
-                cache_directory=cache,
-                working_directory=staging,
-                progress=lambda update: None,
-                check_cancelled=lambda: None,
-            )
+                        )
+                        for column, row in prepared_tiles
+                    ],
+                )
+                prepared_area = unary_union(
+                    [
+                        box(
+                            column * 8000,
+                            8000 - row * 8000,
+                            (column + 1) * 8000,
+                            16000 - row * 8000,
+                        )
+                        for column, row in prepared_tiles
+                    ]
+                )
+                get_habitat_tiles(
+                    prepared_area,
+                    _fixture_configuration(
+                        2015 if coverage == "wrong_year" else 2018, methods
+                    ),
+                    HabitatEarthEngineSettings(
+                        "private-project", tmp_path / "private-key.json"
+                    ),
+                    cache_directory=cache,
+                    working_directory=staging,
+                    progress=lambda update: None,
+                    check_cancelled=lambda: None,
+                )
     authorizer = SimpleNamespace(
         authorize=AsyncMock(side_effect=AssertionError("No Catalog raster is needed"))
     )
@@ -717,6 +716,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                 artifact = store.finish.call_args.args[2]
                 if coverage in {
                     "empty",
+                    "on_demand",
                     "wrong_year",
                     "no_references",
                     "too_few_reference_pixels",
@@ -732,11 +732,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                         assert "no_reference_values" in error["detail"]
                     else:
                         assert error["code"] == "habitat_inputs_not_prepared"
-                        assert error["detail"] == (
-                            "No Ecosystem Condition inputs are prepared for this area and year. "
-                            "Ask an administrator to prepare the saved area and year, "
-                            "then try running the model again."
-                        )
+                        assert "Ask an administrator to prepare" in error["detail"]
                     store.cleanup_candidates.return_value = [row]
                     store.active_attempts.return_value = set()
                     await worker.cleanup()
@@ -758,18 +754,22 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                             "artifact": asdict(artifact),
                         },
                     )
-                if coverage == "on_demand":
-                    prepared_tiles.extend(
-                        (col, row_index) for row_index in range(2) for col in range(3)
-                    )
-                assert len(list(cache.rglob("tile.tif"))) == len(prepared_tiles)
+                assert len(list(cache.rglob("tile.tif"))) == len(prepared_tiles) * (
+                    2 if coverage == "continuous_only" else 1
+                )
             return row
         finally:
             await native.close()
 
     ready = asyncio.run(run())
     authorizer.authorize.assert_not_awaited()
-    if coverage in {"empty", "wrong_year", "no_references", "too_few_reference_pixels"}:
+    if coverage in {
+        "empty",
+        "on_demand",
+        "wrong_year",
+        "no_references",
+        "too_few_reference_pixels",
+    }:
         return
     persisted: dict[str, Any] = {}
     for call in store.heartbeat.call_args_list:
@@ -778,12 +778,6 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     response = ModelJobResponse.model_validate(
         serialize_processing_job({**ready, "progress": persisted})
     )
-    if coverage == "on_demand":
-        assert response.result.inputMaps.bands["d02"] == "NDVI 95th percentile"
-        assert (
-            response.result.inputMaps.configurationSha256
-            == _fixture_configuration(2018).raster_configuration_sha256
-        )
     stages = response.progress.stages
     assembly_index = next(
         i for i, stage in enumerate(stages) if stage.phase == "assembling_habitat_bands"
