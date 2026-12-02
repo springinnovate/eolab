@@ -307,7 +307,8 @@ def input_map_target(
         ):
             with mask_habitat_bands(
                 [RasterBand(band, views[band])], dataset, aoi, directory, limits
-            ) as (masked_bands, _):
+            ) as masked:
+                masked_bands, _ = masked
                 artifact = write_input_map(masked_bands[0], spec.grid, directory)
         (directory / "provenance.json").write_text(
             json.dumps(
