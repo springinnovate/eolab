@@ -605,6 +605,7 @@ def write_calculator_tiles(
         blockxsize=tile_side,
         blockysize=tile_side,
         compress="DEFLATE",
+        zlevel=1,  # The COG writer recompresses this temporary TIFF.
         BIGTIFF="IF_SAFER",
     ) as destination:
         if statistics:

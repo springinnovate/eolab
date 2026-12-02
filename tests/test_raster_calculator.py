@@ -208,7 +208,7 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
     queued = QueuedRasterCalculator(request=request, polygonArea=None)
     sources = RasterCalculatorSources({"a": a, "b": b, "c": unused}, area)
     plan = plan_calculator_grid(sources, queued)
-    raster_writes: list[str] = []
+    raster_writes: list[tuple[str, dict[str, object]]] = []
     open_raster = rasterio.open
 
     def record_raster_writes(
@@ -216,7 +216,7 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
     ) -> rasterio.io.DatasetReader | rasterio.io.DatasetWriter:
         """Observe data TIFFs created by the normal calculator entry point."""
         if mode == "w" and Path(path).suffix == ".tif":
-            raster_writes.append(Path(path).name)
+            raster_writes.append((Path(path).name, kwargs))
         return open_raster(path, mode, **kwargs)
 
     monkeypatch.setattr(rasterio, "open", record_raster_writes)
@@ -250,7 +250,13 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
     assert "c" not in provenance["sourceBands"]
     assert provenance["inputs"]["calculation"]["expression"] == "max(0, b - a)"
     assert str(a) not in json.dumps(provenance)
-    assert sorted(raster_writes) == ["calculated.tif", "polygon-mask.tif"]
+    assert sorted(name for name, _ in raster_writes) == [
+        "calculated.tif",
+        "polygon-mask.tif",
+    ]
+    stage_options = dict(raster_writes)["calculated.tif"]
+    assert stage_options["compress"] == "DEFLATE"
+    assert stage_options.get("zlevel") == 1
     assert not list(tmp_path.rglob("*.vrt"))
     assert not list(tmp_path.rglob("polygon-mask.tif"))
 
