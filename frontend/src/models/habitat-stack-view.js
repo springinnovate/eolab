@@ -1,6 +1,5 @@
 /** Choose Earth Engine inputs or a named raster stack for Habitat condition. */
 
-import { HabitatInputMapPicker } from "./habitat-input-map-picker.js";
 import { changeInterpolation, interpolationLabels } from "../habitat-interpolation.js";
 
 /** List the source bands included by this role's choices, grouped by analysis period.
@@ -78,8 +77,7 @@ export class HabitatStackView {
             root.append(summary, list); this.datasetSources.append(root);
             this.datasetGroups[role] = {root, summary, list, title, fieldName, controls: new Map()};
         }
-        this.inputMap = new HabitatInputMapPicker({element, field, button, options}, `models-${name}-input-map`);
-        this.automatic.append(this.datasetSources, this.inputMap.root);
+        this.automatic.append(this.datasetSources);
         this.mapRetry = button("Retry catalog lookup", () => handlers.onRefreshMaps(), "models-action");
         this.automatic.append(this.mapRetry);
         this.acquisitionStatus = element("p", "", "models-help"); this.acquisitionStatus.setAttribute("role", "status");
@@ -306,22 +304,7 @@ export class HabitatStackView {
         this.catalogRasters = state.catalogRasters;
         this.mapLayers = draft.setupState.mapLayers;
         this.mapRetry.hidden = !this.mapLayers?.error;
-        if (automatic && configuration) {
-            this.renderDatasetChoices(configuration);
-            const bands = {};
-            for (const [role, group] of Object.entries(this.datasetGroups)) {
-                const selected = this.value[group.fieldName];
-                for (const dataset of configuration.datasets.filter(item => selected.includes(item.id)))
-                    for (const band of dataset.inputsByRole[role] ?? [])
-                        if (band.id && band.requiredDatasets.every(id => selected.includes(id))) bands[band.id] = band.variable;
-            }
-            const setup = draft.setupState;
-            const settings = setup.selectedSelection && setup.coverage && !setup.coverageLoading && !setup.coverageError
-                ? {selection: setup.selectedSelection, year: this.value.year, interpolation: {...this.value.interpolation},
-                    grid: draft.model.steps.find(step => step.inputs.stack?.input === this.inputName).inputs.settings.value.output_grid} : null;
-            this.inputMap.render(settings, bands, state.habitatInputMaps);
-        }
-        this.inputMap.root.hidden = !configuration;
+        if (automatic && configuration) this.renderDatasetChoices(configuration);
         this.year.required = automatic;
         this.options(this.year, configuration ? Array.from({length: configuration.maximumYear - configuration.minimumYear + 1},
             (_, index) => ({value: String(configuration.minimumYear + index), label: String(configuration.minimumYear + index)})) :

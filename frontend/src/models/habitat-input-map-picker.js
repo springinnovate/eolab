@@ -1,4 +1,4 @@
-/** Show the same selected-input map action before and after ecosystem fitting. */
+/** Map a raster recorded by a completed ecosystem fit. */
 export class HabitatInputMapPicker {
     /** Build a stable variable selector and accessible action status.
      * @param {Object} ui Element, field, options and button builders.
@@ -13,7 +13,7 @@ export class HabitatInputMapPicker {
         }, "models-action");
         this.status = ui.element("p", "", "models-help");
         this.status.setAttribute("role", "status");
-        this.root.append(ui.field(id, "Input raster to add to the map", this.variable), this.add, this.status);
+        this.root.append(ui.field(id, "Raster used in this run", this.variable), this.add, this.status);
         this.variable.addEventListener("change", () => this.updateAction());
     }
 
