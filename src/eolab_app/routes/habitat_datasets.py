@@ -192,6 +192,7 @@ class HabitatBandUse(BaseModel):
         variable: Display name of the prepared raster produced by this computation.
         bands: Earth Engine band names read from this dataset.
         interpolationSource: Source whose interpolation controls this band, or None for fixed nearest.
+        categorical: Whether the model requires an exact class match for this band.
         periods: Time period used from this source for each allowed assessment year.
     """
 
@@ -199,6 +200,7 @@ class HabitatBandUse(BaseModel):
     variable: str
     interpolationSource: str | None
     bands: tuple[str, ...]
+    categorical: bool
     periods: dict[int, str]
 
 
@@ -206,11 +208,11 @@ class HabitatDatasetSource(BaseModel):
     """Describe a linked dataset used by the configured Habitat input bands.
 
     Attributes:
-        id: Configured alias identifying this band's source dataset.
+        id: Configured alias identifying the source dataset.
         label: Human-readable dataset name shown in model setup.
         url: Catalog page describing the configured Earth Engine source.
         roles: Predictor and/or response roles derived from the configured bands.
-        inputsByRole: Source bands, periods and selection requirements for each calculation.
+        inputsByRole: Prepared variables, contributing source bands and observation periods by model role.
     """
 
     id: str
@@ -260,7 +262,7 @@ def _analysis_period(
 def describe_habitat_datasets(
     configuration: RasterStackConfiguration,
 ) -> list[HabitatDatasetSource]:
-    """List the source bands and years used by each selectable Habitat dataset.
+    """List the source bands and years behind each selectable Habitat band.
 
     Args:
         configuration: Installed scientific stack with its allowed assessment years.
@@ -283,6 +285,7 @@ def describe_habitat_datasets(
                         configuration, band
                     ),
                     bands=source.computation_bands[band.computation],
+                    categorical=band.data_type == "categorical",
                     periods={
                         year: _analysis_period(
                             configuration, key, band.computation, year

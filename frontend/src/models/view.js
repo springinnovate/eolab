@@ -703,6 +703,10 @@ export class ModelsView {
                     continue;
                 }
                 if (input.type === "habitat_stack") {
+                    for (const [key, weight] of Object.entries(value.predictorWeights ?? {})) {
+                        const label = value.kind === "earthEngine" ? state.habitatDatasetLabels?.get(key) ?? key : key;
+                        list.append(this.element("dt", `Predictor distance weight for ${label}`), this.element("dd", String(weight)));
+                    }
                     if (value.kind === "earthEngine") {
                         list.append(this.element("dt", input.label), this.element("dd", `Prepared Earth Engine rasters · Assessment year ${value.year}`));
                         const groups = value.predictorDatasets || value.responseDatasets

@@ -49,17 +49,17 @@ const earthEngineOptions = {interpolation: {era5_daily: "bilinear", modis_phenol
     grid: {crs: "EPSG:6933", pixelSize: [500, 500], origin: [0, 0], unit: "metre", approximate: false}, datasets: [
         {id: "era5_daily", label: "ERA5 daily aggregates", url: "https://developers.google.com/earth-engine/datasets/catalog/ECMWF_ERA5_DAILY", roles: ["predictor"],
             inputsByRole: {predictor: [
-                {id: "d20", interpolationSource: "era5_daily", variable: "Annual precipitation", bands: ["total_precipitation"], periods: annual},
-                {id: "d25", variable: "Growing season climate", bands: ["mean_2m_air_temperature", "total_precipitation"], periods: growingSeason},
-                {id: "d26", variable: "Rainfall variability", bands: ["total_precipitation"], periods: rainfallWindow},
+                {id: "d20", interpolationSource: "era5_daily", variable: "Annual precipitation", bands: ["total_precipitation"], categorical: false, periods: annual},
+                {id: "d25", variable: "Growing season climate", bands: ["mean_2m_air_temperature", "total_precipitation"], categorical: false, periods: growingSeason},
+                {id: "d26", variable: "Rainfall variability", bands: ["total_precipitation"], categorical: false, periods: rainfallWindow},
             ]}},
         {id: "modis_phenology", label: "MODIS phenology", url: "https://developers.google.com/earth-engine/datasets/catalog/MODIS_061_MCD12Q2", roles: ["predictor", "response"],
-            inputsByRole: {predictor: [{id: "d25", variable: "Growing season climate", bands: ["Greenup_1", "Senescence_1"], periods: annual}],
-                response: [{id: "d04", variable: "Growing cycles", bands: ["NumCycles"], periods: annual}]}},
+            inputsByRole: {predictor: [{id: "d25", variable: "Growing season climate", bands: ["Greenup_1", "Senescence_1"], categorical: false, periods: annual}],
+                response: [{id: "d04", variable: "Growing cycles", bands: ["NumCycles"], categorical: false, periods: annual}]}},
         {id: "landsat_ndvi", label: "Landsat NDVI", url: "https://developers.google.com/earth-engine/datasets/catalog/LANDSAT_COMPOSITES_C02_T1_L2_8DAY_NDVI", roles: ["response"],
-            inputsByRole: {response: ["NDVI 95th percentile", "NDVI median"].map((variable, index) => ({id: ["d02", "d03"][index], variable, interpolationSource: "landsat_ndvi", bands: ["NDVI"], periods: annual}))}},
+            inputsByRole: {response: ["NDVI 95th percentile", "NDVI median"].map((variable, index) => ({id: ["d02", "d03"][index], variable, interpolationSource: "landsat_ndvi", bands: ["NDVI"], categorical: false, periods: annual}))}},
         {id: "srtm_landforms", label: "SRTM landforms", url: "https://developers.google.com/earth-engine/datasets/catalog/CSP_ERGo_1_0_Global_SRTM_landforms", roles: ["predictor"],
-            inputsByRole: {predictor: [{id: "d35", variable: "Landform class", bands: ["constant"],
+            inputsByRole: {predictor: [{id: "d35", variable: "Landform class", bands: ["constant"], categorical: true,
                 periods: Object.fromEntries(years.map(year => [year, "Fixed map for every assessment year"]))}]}},
     ]};
 
@@ -233,6 +233,9 @@ test("Habitat starts with all datasets selected in collapsed role groups", async
         for (const row of group.controls.values()) assert.equal(row.checkbox.checked, true);
     }
     const climate = predictor.controls.get("d25"), landform = predictor.controls.get("d35");
+    assert.equal(landform.weight, null);
+    assert.equal(response.controls.get("d03").weight, null);
+    assert.equal(climate.weight.value, "1");
     assert.equal(climate.checkbox.getAttribute("aria-describedby"), climate.details.id);
     assert.deepEqual(climate.details.querySelectorAll("a").map(a => a.href), earthEngineOptions.datasets.slice(0, 2).map(source => source.url));
     assert.match(climate.periods[0].textContent, /2018 growing season · mean_2m_air_temperature/);
@@ -241,6 +244,7 @@ test("Habitat starts with all datasets selected in collapsed role groups", async
     assert.match(climate.periods[0].textContent, /2015 growing season/);
     assert.match(landform.periods[0].textContent, /Fixed map for every assessment year · constant/);
     setCheckbox(climate.checkbox, false);
+    assert.equal(climate.weight.disabled, true);
     assert.equal(predictor.controls.get("d20").checkbox.checked, true);
     assert.equal(response.controls.get("d04").checkbox.checked, true);
     assert.deepEqual(h.controller.state.draft.inputs.area.area.selectedBounds, h.context.area.selectedBounds);
@@ -644,6 +648,8 @@ test("Habitat manual runs retain independent resampling without grid controls", 
     await settle();
     assert.equal(h.view.setup.fields.querySelectorAll("legend").some(node => node.textContent === "Raster preparation"), false);
     assert.equal(h.view.setup.fields.querySelectorAll("select").some(node => node.id === "models-preparation-projection"), false);
+    edit(stack.predictors[0].weight, "0.25", "input");
+    assert.equal(stack.predictors[1].weight.disabled, true);
     edit(stack.predictors[0].resampling, "bilinear"); edit(stack.predictors[1].resampling, "mode");
     edit(stack.responses[0].resampling, "average"); edit(mask.resampling, "cubic");
     edit(stack.predictors[1].name, "renamed_class", "input");
@@ -655,13 +661,16 @@ test("Habitat manual runs retain independent resampling without grid controls", 
     await h.controller.submit();
     const expected = {resampling: {predictor_0: "bilinear", predictor_1: "mode", response_0: "average", reference_mask: "nearest", habitat_mask: "cubic"}};
     assert.deepEqual(h.requests[0].inputs.preparation, expected);
+    assert.deepEqual(h.requests[0].inputs.stack.predictorWeights, {environment: 0.25});
     const saved = h.view.run.inputsBody.children[0].children.map(child => child.textContent);
     assert.ok(saved.includes("EPSG:6933 · pixel size 500 × 500 · origin 0, 0"));
     h.controller.state.invocation.inputs.preparation.resampling.reference_mask = "bilinear";
     await h.controller.duplicateRun(); await settle();
     assert.equal(h.controller.state.draft.inputs.references.resampling, "nearest");
     h.context.rasters.reverse(); h.controller.refreshMapLayers();
-    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "copied-grid").inputs.preparation, expected);
+    const copied = captureModelSubmission(h.controller.state.draft, "copied-grid");
+    assert.deepEqual(copied.inputs.preparation, expected);
+    assert.deepEqual(copied.inputs.stack.predictorWeights, {environment: 0.25});
     assert.equal(h.view.setup.inputs.stack.responses[0].resampling.value, "average");
     assert.equal(h.view.setup.inputs.habitat_mask.resampling.value, "cubic");
     edit(h.view.setup.inputs.references.source, "");
@@ -688,6 +697,10 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     await chooseVector(h, "references", h.context.vectors[1], "South");
     setCheckbox(stack.bandGroups.predictor.controls.get("d20").checkbox, false);
     setCheckbox(stack.bandGroups.response.controls.get("d04").checkbox, false);
+    const weight = stack.bandGroups.predictor.controls.get("d25").weight;
+    edit(weight, "0", "input");
+    assert.match(stack.status.textContent, /positive, finite distance weight/);
+    edit(weight, "2.5", "input");
     const family = h.view.setup.parameters.family;
     assert.equal(family.parentElement.textContent, "Response model family");
     assert.equal(family.value, "ridge");
@@ -700,12 +713,14 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     await h.controller.submit();
     const expected = h.requests[0].inputs;
     assert.deepEqual(expected.stack, {kind: "earthEngine", year: 2017,
-        predictorBands: ["d25", "d26", "d35"], responseBands: ["d02", "d03"]});
+        predictorBands: ["d25", "d26", "d35"], responseBands: ["d02", "d03"], predictorWeights: {d25: 2.5}});
     assert.deepEqual(expected.area, {kind: "catalogSelection", selection: preparationSelections[0]});
     assert.deepEqual(expected.preparation, {resampling: {}});
     const summary = h.view.run.inputsBody.children[0].children.map(child => child.textContent);
     assert.equal(h.requests[0].parameters.family, "random_forest");
     assert.ok(summary.includes("Random forest"));
+    assert.ok(summary.includes("Predictor distance weight for Growing season climate"));
+    assert.ok(summary.includes("2.5"));
     assert.ok(summary.includes("Prepared Earth Engine rasters · Assessment year 2017"));
     assert.ok(summary.includes("Predictor bands")); assert.ok(summary.includes("Growing season climate, Rainfall variability, Landform class"));
     assert.ok(summary.includes("Observed response bands")); assert.ok(summary.includes("NDVI 95th percentile, NDVI median"));
@@ -1340,13 +1355,18 @@ test("map a response from its dataset row and show local preparation progress", 
     const preview = {...model, id: "habitat-input-map", inputs: {variable: {type: "habitat_input_map", label: "Input"}}};
     h.api.discoverModels = async () => [habitat, preview];
     const stack = h.view.setup.inputs.stack;
-    h.api.getHabitatPreparationCoverage = async (_area, year) => ({year, requiredTiles: 4, cachedTiles: 0, missingTiles: 4});
+    let coveredBands;
+    h.api.getHabitatPreparationCoverage = async (_area, year, _signal, _interpolation, bands) => {
+        coveredBands = bands;
+        return {year, requiredTiles: 4, cachedTiles: 0, missingTiles: 4};
+    };
     await choosePreparationSelection(h);
     assert.equal(h.view.setup.run.disabled, true, "a fit still needs reference sites");
     const row = stack.bandGroups.response.controls.get("d03").map;
     assert.equal(row.add.disabled, false);
     setCheckbox(stack.bandGroups.response.controls.get("d03").checkbox, false);
     assert.equal(stack.bandGroups.response.controls.get("d02").checkbox.checked, true);
+    assert.deepEqual(coveredBands, ["d20", "d25", "d26", "d35", "d04", "d02"]);
     h.api.submitModelRun = async request => { h.requests.push(request); return job({model: preview, jobId: "2".repeat(32)}); };
     row.add.dispatchEvent(new Event("click")); await settle();
     assert.match(h.requests[0].label, /NDVI median/);

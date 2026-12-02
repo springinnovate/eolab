@@ -68,6 +68,21 @@ export function captureHabitatPreparationSelection(draft) {
     return {kind: "catalogSelection", selection: structuredClone(selection)};
 }
 
+/** Capture non-default weights for the selected continuous predictors.
+ * @param {Array<[string,string|number|undefined]>} entries Predictor IDs (or manual names) and edited weights.
+ * @return {{predictorWeights?:Record<string,number>}} Validated distance multipliers, omitting unit weights.
+ * @throws {Error} If a selected predictor has an invalid weight.
+ */
+function captureDistanceWeights(entries) {
+    const weights = [];
+    for (const [name, value] of entries) {
+        const weight = Number(value ?? 1);
+        if (!Number.isFinite(weight) || weight <= 0) throw new Error("Enter a positive, finite distance weight for each selected continuous predictor.");
+        if (weight !== 1) weights.push([name, weight]);
+    }
+    return weights.length ? {predictorWeights: Object.fromEntries(weights)} : {};
+}
+
 /** Capture selected Earth Engine bands for a year or named Habitat rasters.
  * @param {Object} state Editable mode, year, band selections, server options and manual rows.
  * @param {Object[]} sources Current source choices in this model setup.
@@ -88,7 +103,8 @@ export function captureHabitatStack(state, sources, captureRaster) {
             if (ids.some(id => !choices.some(band => band.id === id))) throw new Error(`A selected ${label} band is unavailable. Review the band choices.`);
             selected[field] = choices.filter(band => ids.includes(band.id)).map(band => band.id);
         }
-        return {kind: "earthEngine", year: state.year, ...selected};
+        return {kind: "earthEngine", year: state.year, ...selected,
+            ...captureDistanceWeights(selected.predictorBands.map(id => [id, state.predictorWeights[id]]))};
     }
     if (!state.predictors.length || !state.responses.length) throw new Error("Choose at least one predictor and one observed response.");
     const names = [...state.predictors, ...state.responses].map(row => row.name.trim());
@@ -96,7 +112,8 @@ export function captureHabitatStack(state, sources, captureRaster) {
     if (new Set(names).size !== names.length) throw new Error("Give each predictor and observed response a different name.");
     const categoricalPredictor = state.categoricalPredictor.trim() || null;
     if (categoricalPredictor && !state.predictors.some(row => row.name.trim() === categoricalPredictor)) throw new Error("Choose the categorical predictor.");
-    return {predictors: state.predictors.map(row => ({name: row.name.trim(), source: captureRaster(row.raster, sources)})),
+    return {...captureDistanceWeights(state.predictors.filter(row => row.name.trim() !== categoricalPredictor)
+        .map(row => [row.name.trim(), row.weight])), predictors: state.predictors.map(row => ({name: row.name.trim(), source: captureRaster(row.raster, sources)})),
         responses: state.responses.map(row => ({name: row.name.trim(), source: captureRaster(row.raster, sources)})), categoricalPredictor};
 }
 
@@ -360,7 +377,7 @@ function createState(model, inputs, context, {viewportArea}) {
 function createInput(definition) {
     if (definition.type === "raster_preparation") return {};
     if (definition.type !== "habitat_stack") return undefined;
-    return {kind: "earthEngine", year: null, configuration: null, loading: false, error: "", predictorBands: null, responseBands: null,
+    return {kind: "earthEngine", year: null, configuration: null, loading: false, error: "", predictorBands: null, responseBands: null, predictorWeights: {},
         predictors: [{name: "predictor_1", raster: null, resampling: "nearest"}], responses: [{name: "response_1", raster: null, resampling: "nearest"}], categoricalPredictor: ""};
 }
 
@@ -393,10 +410,12 @@ function restoreInput(draft, name, value) {
     if (draft.model.inputs[name].type !== "habitat_stack") return false;
     const input = draft.inputs[name];
     if (value.kind === "earthEngine") Object.assign(input, {kind: value.kind, year: value.year,
+        predictorWeights: {...value.predictorWeights},
         predictorBands: value.predictorBands ?? (value.predictorDatasets ? [] : null),
         responseBands: value.responseBands ?? (value.responseDatasets ? [] : null)});
     else Object.assign(input, {kind: "manual",
-        predictors: value.predictors.map(row => ({name: row.name, raster: structuredClone(row.source)})),
+        predictors: value.predictors.map(row => ({name: row.name, raster: structuredClone(row.source),
+            weight: Object.hasOwn(value.predictorWeights ?? {}, row.name) ? value.predictorWeights[row.name] : 1})),
         responses: value.responses.map(row => ({name: row.name, raster: structuredClone(row.source)})),
         categoricalPredictor: value.categoricalPredictor ?? ""});
     return true;

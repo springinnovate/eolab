@@ -85,6 +85,7 @@ def test_automatic_dataset_defaults_and_selections_survive_saved_roundtrip() -> 
         year=2018,
         predictorBands=("d35", "d20"),
         responseBands=("d03",),
+        predictorWeights={"d20": 0.25},
     )
     assert selected.predictorBands == ("d20", "d35")
     assert selected.responseBands == ("d03",)
@@ -103,6 +104,11 @@ def test_automatic_dataset_defaults_and_selections_survive_saved_roundtrip() -> 
         {"responseBands": ["d02", "d02"]},
         {"responseBands": ["d20"]},
         {"predictorBands": ["d35", "unknown"]},
+        {"predictorWeights": {"d35": 2}},
+        {"predictorWeights": {"d03": 1}},
+        {"predictorWeights": {"d20": 0}},
+        {"predictorWeights": {"d20": float("inf")}},
+        {"predictorBands": ["d35"], "predictorWeights": {"d20": 2}},
     ],
 )
 def test_automatic_dataset_selection_rejects_invalid_role_choices(

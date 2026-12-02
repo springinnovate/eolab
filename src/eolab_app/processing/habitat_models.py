@@ -87,12 +87,16 @@ class HabitatRasterStack(HabitatSchema):
     """The final predictor and response choices, with an optional categorical predictor.
 
     Names are unique across both roles. Inputs are prepared on the model's fixed
-    grid before sampling and fitting.
+    grid before sampling and fitting. predictorWeights maps continuous variable
+    names to positive distance multipliers. Omitted weights are one.
     """
 
     predictors: Annotated[tuple[NamedHabitatRaster, ...], Field(min_length=1)]
     responses: Annotated[tuple[NamedHabitatRaster, ...], Field(min_length=1)]
     categoricalPredictor: str | None = None
+    predictorWeights: dict[str, PositiveNumber] = Field(
+        default_factory=dict, exclude_if=lambda weights: not weights
+    )
 
     @model_validator(mode="after")
     def check_variable_names(self) -> Self:
@@ -118,6 +122,11 @@ class HabitatRasterStack(HabitatSchema):
             band.name for band in self.predictors
         }:
             raise ValueError("Choose a categorical predictor from the predictor stack.")
+        continuous = {band.name for band in self.predictors} - {
+            self.categoricalPredictor
+        }
+        if self.predictorWeights.keys() - continuous:
+            raise ValueError("Distance weights require selected continuous predictors.")
         return self
 
 
@@ -135,6 +144,8 @@ class HabitatEarthEngineStack(HabitatSchema):
         interpolation: Overrides for continuous source values used to prepare this stack.
         predictorBands: Selected scientific predictor IDs. Omission selects all.
         responseBands: Selected scientific response IDs. Omission selects all.
+        predictorWeights: Positive distance multipliers keyed by selected continuous
+            predictor ID. Each omitted weight defaults to one.
     """
 
     kind: Literal["earthEngine"]
@@ -149,6 +160,9 @@ class HabitatEarthEngineStack(HabitatSchema):
         default_factory=tuple
     )
 
+    predictorWeights: dict[str, PositiveNumber] = Field(
+        default_factory=dict, exclude_if=lambda weights: not weights
+    )
     _tile_pixels: int = PrivateAttr()
 
     def selected_grid_work(self) -> tuple[int, int, int]:
@@ -169,10 +183,10 @@ class HabitatEarthEngineStack(HabitatSchema):
         """Expand omitted roles and admit role-specific bands in scientific stack order.
 
         Returns:
-            The selected bands for this assessment year.
+            The selected bands and distance weights for this assessment year.
 
         Raises:
-            ValueError: If a band is unknown, repeated, or ineligible for its role.
+            ValueError: If a band is unknown, repeated, or ineligible for its role or weight.
             OSError: If the installed scientific configuration cannot be read.
         """
         configuration = load_habitat_stack(self.year, self.interpolation)
@@ -200,6 +214,13 @@ class HabitatEarthEngineStack(HabitatSchema):
             object.__setattr__(
                 self, field_name, tuple(key for key in available if key in selected)
             )
+        continuous = {
+            band.identifier
+            for band in configuration.bands
+            if band.data_type != "categorical"
+        }
+        if self.predictorWeights.keys() - (continuous & set(self.predictorBands)):
+            raise ValueError("Distance weights require selected continuous predictors.")
         return self
 
 

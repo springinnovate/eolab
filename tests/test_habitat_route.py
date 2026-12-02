@@ -99,6 +99,7 @@ def test_habitat_options_use_the_packaged_configuration_without_credentials(
         and all(
             set(entry["periods"]) == {str(year) for year in range(2015, 2020)}
             and entry["bands"]
+            and isinstance(entry["categorical"], bool)
             for entry in source["inputsByRole"][role]
         )
         for source in datasets

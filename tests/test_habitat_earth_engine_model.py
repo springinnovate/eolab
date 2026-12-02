@@ -537,6 +537,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                 "categorical_only": ["d35"],
             }[coverage],
             responseBands=["d04"],
+            predictorWeights={"d20": 2.5} if coverage == "selected" else {},
         )
     calculation, invocation = build_model_calculation_request(
         request, ModelRegistry((habitat_definition,))
@@ -981,6 +982,11 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                 include=set(IntegrityConfiguration.__dataclass_fields__) - {"family"}
             ),
         ),
+        predictor_distance_weights={
+            name: 2.5
+            for name, band in named
+            if coverage == "selected" and band.identifier == "d20"
+        },
         categorical_predictor_name=next(
             (
                 name

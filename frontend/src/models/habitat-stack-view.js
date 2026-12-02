@@ -12,7 +12,8 @@ export function habitatBandChoices(datasets) {
         for (const role of dataset.roles) {
             for (const input of dataset.inputsByRole[role]) {
                 const choices = roles[role];
-                if (!choices.has(input.id)) choices.set(input.id, {id: input.id, label: input.variable, sources: []});
+                if (!choices.has(input.id)) choices.set(input.id, {id: input.id, label: input.variable,
+                    categorical: input.categorical, sources: []});
                 choices.get(input.id).sources.push({label: dataset.label, url: dataset.url, bands: input.bands, periods: input.periods});
             }
         }
@@ -66,11 +67,14 @@ export class HabitatStackView {
         this.automatic.append(element("p", "Choose an analysis area and year. Maps and fits use locally prepared nearest-neighbor rasters.", "models-help"), administration);
         this.bandChoices = element("div", "", "models-habitat-datasets");
         this.bandGroups = {};
+        const weightHelp = "A weight of 1 gives a continuous predictor its usual importance in predictor distance. A weight of 2 doubles its difference after scaling to reference standard deviations. Categories match exactly.";
         for (const [role, title, fieldName] of [["predictor", "Select predictor bands", "predictorBands"],
             ["response", "Select observed response bands", "responseBands"]]) {
             const root = element("details", "", "models-details"), summary = element("summary", title), list = element("ul");
             root.open = false;
-            root.append(summary, list); this.bandChoices.append(root);
+            root.append(summary);
+            if (role === "predictor") root.append(element("p", weightHelp, "models-help"));
+            root.append(list); this.bandChoices.append(root);
             this.bandGroups[role] = {root, summary, list, title, fieldName, controls: new Map()};
         }
         this.automatic.append(this.bandChoices);
@@ -92,7 +96,9 @@ export class HabitatStackView {
             const group = element("fieldset", "", "models-vector");
             const rows = element("div", "", "models-vector");
             const add = button(addLabel, () => this.addRow(role), "models-action");
-            group.append(element("legend", title), rows, add);
+            group.append(element("legend", title));
+            if (role === "predictors") group.append(element("p", weightHelp, "models-help"));
+            group.append(rows, add);
             this.groups[role] = {root: group, rows, add};
             this.manual.append(group);
         }
@@ -108,6 +114,20 @@ export class HabitatStackView {
         this.status = element("p", "", "models-error"); this.status.setAttribute("role", "status");
         this.manual.append(field(`models-${name}-categorical`, "Categorical predictor (optional)", this.categorical), categoryHelp);
         this.configurationGroup.append(this.status);
+    }
+
+    /** Build a positive numeric weight editor that preserves in-progress decimal input.
+     * @param {HTMLElement} root Row receiving the editor.
+     * @param {string} id Unique control ID.
+     * @param {(value:string)=>void} edit Save the edited text in the draft.
+     * @return {HTMLInputElement} The labeled input.
+     */
+    buildWeight(root, id, edit) {
+        const weight = this.element("input");
+        weight.type = "number"; weight.step = "any"; weight.min = "0"; weight.required = true;
+        weight.addEventListener("input", () => edit(weight.value));
+        root.append(this.field(id, "Predictor distance weight", weight));
+        return weight;
     }
 
     /** Build one calculation checkbox and independent map action for a prepared band.
@@ -131,6 +151,9 @@ export class HabitatStackView {
             line.append(link, period); details.append(line);
             return period;
         });
+        const weight = role === "predictor" && !band.categorical ? this.buildWeight(root, id + "-weight",
+            value => this.handlers.onInput(this.inputName, {predictorWeights: {...this.value.predictorWeights, [band.id]: value}})) : null;
+        if (weight) weight.setAttribute("aria-label", `Predictor distance weight for ${band.label}`);
         const map = new HabitatBandMapAction(this);
         root.append(map.root);
         checkbox.addEventListener("change", () => {
@@ -138,10 +161,10 @@ export class HabitatStackView {
             const selected = this.value[fieldName];
             this.handlers.onInput(this.inputName, {[fieldName]: checkbox.checked ? [...selected, band.id] : selected.filter(id => id !== band.id)});
         });
-        return {root, checkbox, details, periods, map};
+        return {root, checkbox, details, periods, weight, map};
     }
 
-    /** Update the selected bands, source periods and map actions for this year.
+    /** Update the selected bands, source periods, weights and map actions for this year.
      * @param {{predictor:Object[],response:Object[]}} choices Available bands by scientific role.
      * @return {void}
      */
@@ -161,6 +184,10 @@ export class HabitatStackView {
                     controls.periods[index].textContent = ` · ${source.periods[this.value.year]} · ${source.bands.join(", ")}`;
                 });
                 controls.checkbox.checked = selected.includes(band.id);
+                if (controls.weight) {
+                    controls.weight.disabled = !controls.checkbox.checked;
+                    if (this.document.activeElement !== controls.weight) controls.weight.value = String(this.value.predictorWeights[band.id] ?? 1);
+                }
                 controls.map.showBand(this.mapSettings && {...this.mapSettings, band: band.id}, band.label, this.mapActions);
             }
             group.summary.textContent = `${group.title} · ${selected.length} of ${bands.length} selected`;
@@ -183,7 +210,7 @@ export class HabitatStackView {
     /** Replace one row and follow a renamed categorical predictor.
      * @param {"predictors"|"responses"} role Scientific role being edited.
      * @param {Object} controls Stable controls identifying the edited row.
-     * @param {{name?:string,raster?:Object|null,resampling?:string}} change New variable name, raster or preparation method.
+     * @param {{name?:string,raster?:Object|null,resampling?:string,weight?:string}} change New variable name, raster or preparation method.
      * @return {void}
      */
     editRow(role, controls, change) {
@@ -220,6 +247,8 @@ export class HabitatStackView {
         root.append(this.field(`models-${id}-name`, "Variable name", name));
         const definition = {type: "raster", label: role === "predictors" ? "Predictor raster" : "Observed response raster"};
         const controls = {root, legend, name, definition, index: this[role].length};
+        if (role === "predictors") controls.weight = this.buildWeight(root, id + "-weight",
+            weight => this.editRow(role, controls, {weight}));
         const raster = this.buildRasterInput(root, id, definition, value => this.editRow(role, controls, {raster: value}),
             resampling => this.editRow(role, controls, {resampling}));
         controls.raster = raster; controls.source = raster.source; controls.resampling = raster.resampling;
@@ -266,6 +295,10 @@ export class HabitatStackView {
                 controls.legend.textContent = label;
                 controls.remove.setAttribute("aria-label", `Remove ${label.toLowerCase()}`);
                 if (this.document.activeElement !== controls.name) controls.name.value = row.name;
+                if (controls.weight) {
+                    controls.weight.parentElement.hidden = controls.weight.disabled = Boolean(row.name.trim()) && row.name === this.value.categoricalPredictor;
+                    if (this.document.activeElement !== controls.weight) controls.weight.value = String(row.weight ?? 1);
+                }
                 this.renderRasterInput(controls.raster, controls.definition, {raster: row.raster, resampling: row.resampling,
                     copiedFromRun: false}, state);
             });
