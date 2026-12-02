@@ -510,6 +510,20 @@ OPERATIONS = MappingProxyType(
                 ),
                 additional_outputs=(
                     OperationOutput(
+                        "environmental_applicability",
+                        "raster",
+                        "map",
+                        "image/tiff",
+                        "Environmental support",
+                    ),
+                    OperationOutput(
+                        "environmental_distance",
+                        "raster",
+                        "map",
+                        "image/tiff",
+                        "Distance to the nearest reference environment",
+                    ),
+                    OperationOutput(
                         "observed_minus_expected",
                         "raster",
                         "map",

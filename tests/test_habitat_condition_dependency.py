@@ -18,7 +18,7 @@ from nhi_terrestrial_integrity_modeling.prepared_runner import run_habitat_condi
 def test_installed_runner_fits_and_writes_condition_maps(
     tmp_path: Path, reference_layout: Literal["complete", "missing", "compact"]
 ) -> None:
-    """Fit reference sites and read the runner's five completed GeoTIFF outputs.
+    """Fit reference sites and read the runner's six completed GeoTIFF outputs.
 
     Args:
         tmp_path: Directory for the aligned input stack and calculated maps.
@@ -40,6 +40,7 @@ def test_installed_runner_fits_and_writes_condition_maps(
     )
     if reference_layout == "missing":
         observed_condition[reference_sites & ((columns // 4) % 3 == 0)] = np.nan
+    observed_condition[-1, -1] = np.nan
     grid = from_origin(0, 16000, 1000, 1000)
     path = tmp_path / "inputs.tif"
     with rasterio.open(
@@ -88,6 +89,7 @@ def test_installed_runner_fits_and_writes_condition_maps(
 
     for output, band_count, nodata in (
         (result.reference_similarity, 1, -9999),
+        (result.environmental_applicability, 2, -9999),
         (result.expected_reference, 1, -9999),
         (result.observed_minus_expected, 1, -9999),
         (result.standardized_deviation, 1, -9999),
@@ -108,3 +110,9 @@ def test_installed_runner_fits_and_writes_condition_maps(
         assert similarity.min() >= 0
         assert similarity.max() <= 1
         assert similarity.mask[reference_sites].all()
+        assert similarity.mask[-1, -1]
+    with rasterio.open(result.environmental_applicability) as source:
+        support = source.read(1, masked=True)
+        assert support.mask[reference_sites].all()
+        assert support[-1, -1] in (0, 1)
+        assert float(source.tags()["distance_cutoff_95"]) >= 0

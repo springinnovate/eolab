@@ -231,6 +231,7 @@ def test_rotated_whole_raster_matches_full_grid_training_and_outputs(
                     "observed_minus_expected",
                     "standardized_deviation",
                     "inference_status",
+                    "environmental_applicability",
                 ):
                     with (
                         MemoryFile(diagnostics.read(f"{name}.tif")) as got_file,

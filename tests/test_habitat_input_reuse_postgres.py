@@ -203,15 +203,15 @@ def test_new_habitat_submissions_reuse_values_after_edits_and_retain_private_own
         def execute(
             body: dict[str, Any], cache: Path | None
         ) -> tuple[dict[str, tuple[Any, ...]], int]:
-            """Execute a new HTTP submission and fingerprint its score and diagnostics.
+            """Execute a new HTTP submission and fingerprint its maps and diagnostics.
 
             Args:
                 body: Public request carrying this run's polygon and variable choices.
                 cache: Shared or fresh alignment cache, or None to read the full GDAL warp directly.
 
             Returns:
-                Metadata, value and mask fingerprints for all five rasters and
-                the score count returned to the browser.
+                Metadata, value and mask fingerprints for the score, both
+                environmental maps and every diagnostic, plus the browser's score count.
             """
             worker.operation_settings = (
                 {"habitat.condition.v1": cache / "habitat-cache"}
@@ -233,10 +233,23 @@ def test_new_habitat_submissions_reuse_values_after_edits_and_retain_private_own
             assert response_names == [
                 r["name"] for r in body["inputs"]["stack"]["responses"]
             ]
-            contents = {"score": downloads["reference_similarity"].content}
+            contents = {
+                name: downloads[name].content
+                for name in (
+                    "reference_similarity",
+                    "environmental_applicability",
+                    "environmental_distance",
+                )
+            }
             with ZipFile(BytesIO(downloads["diagnostics"].content)) as archive:
+                assert set(archive.namelist()) == {
+                    "expected_reference.tif",
+                    "observed_minus_expected.tif",
+                    "standardized_deviation.tif",
+                    "inference_status.tif",
+                    "environmental_applicability.tif",
+                }
                 contents.update((n, archive.read(n)) for n in archive.namelist())
-            assert len(contents) == 5
             outputs = {}
             for name, data in contents.items():
                 with MemoryFile(data) as memory, memory.open() as raster:
@@ -245,7 +258,7 @@ def test_new_habitat_submissions_reuse_values_after_edits_and_retain_private_own
                         # Only the secondary response has data here. The pixel is
                         # inside the AOI but outside the default predictor target.
                         assert raster.read(1)[row, column] == 0
-                    if name == "score":
+                    if name == "reference_similarity":
                         assert raster.read_masks(1)[row, column] == 0
                     outputs[name] = (
                         raster.crs,
