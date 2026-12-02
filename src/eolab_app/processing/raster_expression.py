@@ -400,6 +400,25 @@ def compile_pixel_expression(text: str, aliases: frozenset[str]) -> Node:
     return root
 
 
+def is_known_mask_formula(node: Node) -> bool:
+    """Return whether a calculator formula is known to produce only 0, 1 or NoData.
+
+    Args:
+        node: Validated pixel formula or one of its operands.
+    Returns:
+        True for comparisons, 0/1 literals, and combinations of those masks
+        using unary plus, multiplication, division, powers, min or max.
+        Source values and area statistics have unknown ranges.
+    """
+    if node.op in THRESHOLD_PRECEDENCE:
+        return True
+    if node.op == "number":
+        return node.value in (0, 1)
+    return node.op in {"unary+", "*", "/", "^", "min", "max"} and all(
+        is_known_mask_formula(child) for child in node.args
+    )
+
+
 def apply_operator(node: Node, values: list[Any]) -> Any:
     """Evaluate an allowlisted arithmetic/logical operator on values.
 

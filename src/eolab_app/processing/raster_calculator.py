@@ -45,6 +45,7 @@ from eolab_app.processing.raster_calculator_models import (
 from eolab_app.processing.raster_expression import (
     AREA_FUNCTIONS,
     evaluate_pixel_expression,
+    is_known_mask_formula,
     walk,
 )
 from eolab_app.processing.raster_input import validate_supported_raster
@@ -605,6 +606,7 @@ def write_calculator_tiles(
         blockxsize=tile_side,
         blockysize=tile_side,
         compress="DEFLATE",
+        zlevel=1,  # The COG writer recompresses this temporary TIFF.
         BIGTIFF="IF_SAFER",
     ) as destination:
         if statistics:
@@ -746,6 +748,7 @@ def calculate_raster(
             if isinstance(spec.inputs.calculation.grid, MatchRasterGrid)
             else None
         ),
+        use_floating_point_predictor=not is_known_mask_formula(calculation.formula),
         output_name="raster",
         description="The raster calculator result",
     )
