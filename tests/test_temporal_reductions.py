@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import pstdev
 from types import SimpleNamespace, TracebackType
 from typing import Literal
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 from numpy.typing import NDArray
@@ -24,6 +24,7 @@ from shapely.geometry import box, mapping
 
 from eolab_app.processing.aggregate_models import AggregateArea, RasterAggregateLimits
 from eolab_app.execution.reusable_process import run_process
+from eolab_app.processing import raster_output
 from eolab_app.processing import temporal_operation as period_map
 from eolab_app.processing import temporal_series_operation as area_series
 from eolab_app.processing import temporal_stack_operation as raster_stack
@@ -791,9 +792,13 @@ def test_reducers_match_native_values_and_preserve_count_nodata(
         for path in (tmp_path / "archive").rglob("*")
         if path.is_file()
     }
-    spec, artifact = _calculate(
-        interval, reduction, AggregateArea(kind="wholeRaster"), directory
-    )
+    with patch.object(
+        raster_output, "copy_raster", wraps=raster_output.copy_raster
+    ) as encode:
+        spec, artifact = _calculate(
+            interval, reduction, AggregateArea(kind="wholeRaster"), directory
+        )
+    assert [call.kwargs["NUM_THREADS"] for call in encode.call_args_list] == ["2", "2"]
     series = [[1, 3, 5], [2, 6], [], [4, 8], [], [2, 4], [3, 7, 11], [5, 9]]
     expected = []
     for values in series:

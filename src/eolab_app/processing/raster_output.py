@@ -165,6 +165,7 @@ def write_float64_cog(
     *,
     reference: Path | None = None,
     use_floating_point_predictor: bool = True,
+    encoder_threads: int = 2,
     output_name: str,
     description: str,
 ) -> ProducedFile:
@@ -183,6 +184,7 @@ def write_float64_cog(
         reference: Authorized GeoTIFF when matching an existing raster grid.
         use_floating_point_predictor: Apply floating-point differencing before
             DEFLATE compression. Disable it for known 0/1 masks.
+        encoder_threads: Number of GDAL compression threads for the output COG.
         output_name: Recipe output name associated with the destination.
         description: File description for output-integrity errors, such as
             "The temporal result".
@@ -216,7 +218,7 @@ def write_float64_cog(
         PREDICTOR="YES" if use_floating_point_predictor else "NO",
         OVERVIEW_RESAMPLING="NEAREST",
         COMPRESS="DEFLATE",
-        NUM_THREADS="2",
+        NUM_THREADS=str(encoder_threads),
         BIGTIFF="IF_SAFER",
         GEOTIFF_VERSION="1.0" if copy_keys else "AUTO",
     )
