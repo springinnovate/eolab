@@ -113,11 +113,11 @@ class JobManager:
         self.accepting = False
 
     async def start(self) -> None:
-        """Start the single dispatcher once for this application lifespan."""
+        """Start recovery and dispatch when the Jobs service has a scheduler client."""
         self.accepting = True
         if self.scheduler is not None:
             self.activation = asyncio.create_task(self._activate_scheduler())
-        self.dispatcher = asyncio.create_task(self._dispatch())
+            self.dispatcher = asyncio.create_task(self._dispatch())
 
     async def _activate_scheduler(self) -> None:
         """Recover this stopped container's tickets even when no new requests arrive."""
@@ -610,7 +610,7 @@ class JobManager:
         Raises:
             httpx2.HTTPError: If the original attempt is still uncertain.
         """
-        if self.scheduler is not None and self.scheduler.unanswered is not None:
+        if self.scheduler.unanswered is not None:
             claim = await self.scheduler.claim([])
             if claim is not None:
                 self._accept_claim(*claim)
@@ -621,8 +621,6 @@ class JobManager:
         Raises:
             httpx2.HTTPError: If the grant is unknown and the lane must wait.
         """
-        if self.scheduler is None:
-            return
         if self.scheduler.unanswered is not None:
             await self._recover_claim()
             return
