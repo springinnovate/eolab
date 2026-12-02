@@ -23,7 +23,10 @@ from eolab_app.catalog_selection import (
 from eolab_app.polygon_areas import PolygonAreaReference, PolygonSummaryInput
 from eolab_app.processing import habitat_cache
 from eolab_app.processing.aggregate_models import AggregateArea
-from eolab_app.processing.habitat_earth_engine import HabitatCacheCoverage
+from eolab_app.processing.habitat_earth_engine import (
+    HabitatCacheCoverage,
+    nearest_habitat_interpolation,
+)
 from eolab_app.processing.habitat_models import (
     OPERATION,
     HabitatEarthEngineStack,
@@ -343,6 +346,28 @@ def test_input_map_checks_catalog_membership_and_band(
         assert admission_boundary.jobs.submit.call_args.args[0] == OWNER
 
 
+def test_new_fit_rejects_explicit_interpolated_inputs(
+    admission_boundary: AdmissionBoundary,
+) -> None:
+    """Reject a stale interpolated fit submission before a worker can be queued.
+
+    Args:
+        admission_boundary: Ordinary recipe admission with a saved assessment area.
+    """
+    registry = admission_boundary.service.model_registry
+    request = _request(
+        registry,
+        stack={
+            "kind": "earthEngine",
+            "year": 2018,
+            "interpolation": {"smap": "bicubic"},
+        },
+    )
+    with pytest.raises(ProcessingError, match="nearest-neighbor"):
+        asyncio.run(admission_boundary.service.submit_model_run(OWNER, request))
+    admission_boundary.jobs.submit.assert_not_called()
+
+
 @pytest.mark.parametrize("cached_tiles", [0, 2, 4])
 def test_current_coverage_controls_admission_without_changing_captured_inputs(
     admission_boundary: AdmissionBoundary, cached_tiles: int
@@ -375,15 +400,16 @@ def test_current_coverage_controls_admission_without_changing_captured_inputs(
     assert queued.request.references.selection == _selection("reference-sites")
     assert plan.retained_metadata["invocation"]["inputs"] == request.inputs
     assert queued.request.stack == HabitatEarthEngineStack(
-        kind="earthEngine", year=2018
+        kind="earthEngine", year=2018, interpolation=nearest_habitat_interpolation()
     )
+    assert set(queued.request.stack.interpolation.values()) == {"nearest"}
     boundary.preparation_selections.contains.assert_called_once_with(_selection())
     boundary.selections.resolve_for_sampling.assert_awaited_once_with(_selection())
     boundary.coverage.assert_awaited_once_with(
         boundary.selections.resolve_for_sampling.return_value,
         2018,
         boundary.cache_directory,
-        {},
+        nearest_habitat_interpolation(),
         queued.request.stack.selected_band_ids,
     )
 

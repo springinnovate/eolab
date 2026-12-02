@@ -1,5 +1,4 @@
 /** Own Habitat setup choices, coverage policy and request lifetime. */
-import { interpolationInput } from "../habitat-interpolation.js";
 import { vectorSelectionsEqual } from "../selected-area.js";
 import { HabitatInputMapPicker } from "./habitat-input-map-picker.js";
 import { HabitatStackView } from "./habitat-stack-view.js";
@@ -65,7 +64,7 @@ export function captureHabitatPreparationSelection(draft) {
         : "Choose a Catalog selection with prepared inputs.");
     if (state.coverageError) throw new Error(state.coverageError);
     if (state.coverageLoading || !state.coverage) throw new Error("Wait for prepared-input coverage to be checked.");
-    if (state.coverage.missingTiles) throw new Error(`The selected inputs are missing for ${state.coverage.missingTiles} of ${state.coverage.requiredTiles} tiles. Choose prepared methods or ask an administrator to prepare them.`);
+    if (state.coverage.missingTiles) throw new Error(`The selected inputs are missing for ${state.coverage.missingTiles} of ${state.coverage.requiredTiles} tiles. Ask an administrator to prepare the missing inputs.`);
     return {kind: "catalogSelection", selection: structuredClone(selection)};
 }
 
@@ -92,7 +91,7 @@ export function captureHabitatStack(state, sources, captureRaster) {
             ))) throw new Error(`Select datasets that supply at least one ${label} band.`);
             selected[field] = choices.filter(dataset => ids.includes(dataset.id)).map(dataset => dataset.id);
         }
-        return {kind: "earthEngine", year: state.year, ...selected, ...interpolationInput(state.interpolation)};
+        return {kind: "earthEngine", year: state.year, ...selected};
     }
     if (!state.predictors.length || !state.responses.length) throw new Error("Choose at least one predictor and one observed response.");
     const names = [...state.predictors, ...state.responses].map(row => row.name.trim());
@@ -312,7 +311,6 @@ class HabitatSetupSession {
         if (!stack || !state) return;
         const ready = stack.configuration && state.loaded && !state.loading && !state.error &&
             state.selections.some(selection => vectorSelectionsEqual(selection, state.selectedSelection)) && Number.isInteger(stack.year);
-        const interpolation = stack.interpolation;
         const bandIds = new Set();
         if (ready) for (const dataset of stack.configuration.datasets) {
             for (const [role, selected] of [["predictor", stack.predictorDatasets], ["response", stack.responseDatasets]]) {
@@ -321,7 +319,7 @@ class HabitatSetupSession {
             }
         }
         const selectedBands = [...bandIds];
-        const key = ready ? JSON.stringify([draft.id, state.selectedSelection, stack.year, interpolation, selectedBands]) : null;
+        const key = ready ? JSON.stringify([draft.id, state.selectedSelection, stack.year, selectedBands]) : null;
         if (key && key === this.coverageKey) return;
         this.coverageAbort?.abort(); this.coverageKey = key;
         state.coverage = null; state.coverageError = ""; state.coverageLoading = Boolean(key);
@@ -332,7 +330,7 @@ class HabitatSetupSession {
             getHabitatEarthEngineInput(draft) === stack && state.selectedSelection === selection && stack.year === year;
         this.render();
         try {
-            const coverage = await this.api.getHabitatPreparationCoverage(selection, year, abort.signal, interpolation, selectedBands);
+            const coverage = await this.api.getHabitatPreparationCoverage(selection, year, abort.signal, undefined, selectedBands);
             if (isCurrent()) state.coverage = coverage;
         } catch (error) {
             if (isCurrent()) state.coverageError = "Prepared-input coverage could not be checked. Clear and reselect the analysis area to try again. " + error.message;
@@ -372,7 +370,7 @@ function createState(model, inputs, context, {viewportArea}) {
 function createInput(definition) {
     if (definition.type === "raster_preparation") return {};
     if (definition.type !== "habitat_stack") return undefined;
-    return {kind: "earthEngine", year: null, interpolation: {}, configuration: null, loading: false, error: "", predictorDatasets: null, responseDatasets: null,
+    return {kind: "earthEngine", year: null, configuration: null, loading: false, error: "", predictorDatasets: null, responseDatasets: null,
         predictors: [{name: "predictor_1", raster: null, resampling: "nearest"}], responses: [{name: "response_1", raster: null, resampling: "nearest"}], categoricalPredictor: ""};
 }
 
@@ -404,7 +402,7 @@ function restoreInput(draft, name, value) {
     if (draft.model.inputs[name].type === "raster_preparation") return true;
     if (draft.model.inputs[name].type !== "habitat_stack") return false;
     const input = draft.inputs[name];
-    if (value.kind === "earthEngine") Object.assign(input, {kind: value.kind, year: value.year, interpolation: {...value.interpolation},
+    if (value.kind === "earthEngine") Object.assign(input, {kind: value.kind, year: value.year,
         predictorDatasets: value.predictorDatasets == null ? null : [...value.predictorDatasets],
         responseDatasets: value.responseDatasets == null ? null : [...value.responseDatasets]});
     else Object.assign(input, {kind: "manual",

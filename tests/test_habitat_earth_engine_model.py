@@ -540,6 +540,13 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     calculation, invocation = build_model_calculation_request(
         request, ModelRegistry((habitat_definition,))
     )
+    assert set(calculation.stack.interpolation.values()) == {"nearest"}
+    if coverage == "complete":
+        # Exercise a queued mixed-default fit from before nearest-only admission.
+        calculation = calculation.model_copy(
+            update={"stack": calculation.stack.model_copy(update={"interpolation": {}})}
+        )
+    run_methods = calculation.stack.interpolation
     assert calculation.settings.output_grid.model_dump(mode="json") == {
         "crs": "EPSG:6933",
         "pixel_size": [500, 500],
@@ -568,12 +575,12 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     if prepared_tiles:
         staging = tmp_path / "preparation"
         staging.mkdir()
-        profiles = [None]
+        profiles = [run_methods]
         if coverage == "continuous_only":
-            # Fit bilinear ERA5 alongside nearest phenology with no exact mixed stack.
+            # Select nearest ERA5 and nearest phenology from different cached profiles.
             profiles = [
-                dict.fromkeys(_fixture_configuration(2018).interpolation, method)
-                for method in ("nearest", "bilinear")
+                {"era5_daily": "nearest", "modis_phenology": "bilinear"},
+                {"modis_phenology": "nearest"},
             ]
         for methods in profiles:
             with monkeypatch.context() as acquisition:
@@ -675,7 +682,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                         )
                         get_habitat_tiles(
                             box(8000, 0, 16000, 8000),
-                            _fixture_configuration(2018),
+                            _fixture_configuration(2018, run_methods),
                             HabitatEarthEngineSettings(
                                 "private-project", tmp_path / "private-key.json"
                             ),
@@ -852,7 +859,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     assert response.result.localValidation is None
     assert provenance["prepared_input_coverage"] == {
         "configuration_sha256": _fixture_configuration(
-            2018
+            2018, run_methods
         ).raster_configuration_sha256,
         "year": 2018,
         "required_tiles": 6,

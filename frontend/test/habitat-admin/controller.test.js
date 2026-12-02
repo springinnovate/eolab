@@ -6,7 +6,7 @@ const selection = { collectionId: "eolab-mounted-vectors", itemId: "areas", asse
     filter: { enabled: true, match: "all", rules: [] } };
 const source = { key: "areas", label: "Project areas", selection, fields: [{ name: "project", type: "int64" }] };
 const options = { minimumYear: 2015, maximumYear: 2019, defaultYear: 2018, datasets: [{id: "era5_daily", label: "ERA5 daily"}],
-    interpolation: {era5_daily: "bilinear"} };
+    interpolation: {era5_daily: "nearest"} };
 
 /** Supply a controlled external response without starting timers or native work.
  * @returns {{promise:Promise<unknown>,resolve:Function,reject:Function}} Response controls.
@@ -96,13 +96,10 @@ test("preparation uses the source methods checked for the selected area", async 
     }});
     t.after(() => h.controller.destroy());
     await chooseArea(h);
-    h.handlers.setInterpolation("era5_daily", "bicubic");
+    assert.equal(h.handlers.setInterpolation, undefined);
     await h.handlers.check(); await h.handlers.prepare();
-    assert.deepEqual(checked, [{era5_daily: "bicubic"}]);
+    assert.deepEqual(checked, [{era5_daily: "nearest"}]);
     assert.deepEqual(h.submitted[0].interpolation, checked[0]);
-    h.handlers.setInterpolation("era5_daily", "bilinear");
-    await h.handlers.check();
-    assert.deepEqual(checked, [{era5_daily: "bicubic"}, undefined]);
 });
 
 test("initial metadata/history reads do not check coverage or start preparations", async t => {
@@ -611,7 +608,9 @@ test("hiding cancels a saved-area check and its late reply cannot replace a newe
 });
 
 test("checking the chosen area shares its explicit snapshot with the matching saved row", async t => {
-    const h = fixture({list: async () => ({jobs: [job()], nextCursor: null})});
+    const saved = job();
+    saved.inputs.interpolation = options.interpolation;
+    const h = fixture({list: async () => ({jobs: [saved], nextCursor: null})});
     t.after(() => h.controller.destroy()); await chooseArea(h); await h.handlers.check();
     assert.deepEqual(h.controller.state.areaRows[0].coverage, h.controller.state.coverageRows[0].coverage);
     assert.equal(h.controller.state.areaRows[0].checkedAt, h.controller.state.coverageRows[0].checkedAt);

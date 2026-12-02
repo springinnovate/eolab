@@ -1,6 +1,6 @@
 /** Prepare named Catalog areas and observe administrator-owned Habitat jobs. */
 import { ACTIVE_PREPARATION_STATES, RETRY_ALL_OPERATION, canRetryPreparation, preparationStatus } from "./api.js";
-import { changeInterpolation, interpolationInput } from "../habitat-interpolation.js";
+import { interpolationInput } from "../habitat-interpolation.js";
 import { validateVectorSelection } from "../selected-area.js";
 import { EMPTY_VECTOR_FILTER, normalizeVectorFilter, vectorFilterSummary } from "../vector/filter.js";
 
@@ -50,7 +50,7 @@ export class HabitatAdminController {
             try { this.storage = windowContext?.localStorage ?? null; } catch { this.storage = null; }
         }
         this.state = { options: null, sources: [], searching: false, searchError: "", nextSearch: null,
-            areas: [], years: [], interpolation: {}, coverageRows: [], checking: false, submissions: [], jobs: [], areaRows: [], bulkJobs: [], expiredJobs: [],
+            areas: [], years: [], coverageRows: [], checking: false, submissions: [], jobs: [], areaRows: [], bulkJobs: [], expiredJobs: [],
             inventory: null, inventoryLoading: false, inventoryError: "", inventoryCheckedAt: null,
             historyLoading: false, historyComplete: false, historyReadCount: 0, historyCheckedAt: null,
             historyError: "", error: "", submitting: false, canPrepare: false };
@@ -65,10 +65,6 @@ export class HabitatAdminController {
         this.onPageShow = () => { this.pageHidden = false; this.resume(); };
         view.bind({ search: query => this.search(query), searchMore: () => this.searchMore(),
             addArea: (name, key, filter) => this.addArea(name, key, filter), removeArea: id => this.removeArea(id),
-            setInterpolation: (alias, method) => {
-                this.state.interpolation = changeInterpolation(this.state.interpolation, alias, method, this.state.options.interpolation[alias]);
-                this.invalidateCoverage();
-            },
             setYears: years => this.setYears(years), check: () => this.check(), prepare: () => this.prepare(),
             recover: key => this.recover(key), refreshHistory: () => this.refreshHistory(), checkSavedArea: key => this.checkSavedArea(key),
             cancel: id => this.cancel(id), retry: id => this.retry(id), retryAll: () => this.retryAll(), refreshInventory: () => this.refreshInventory(),
@@ -281,8 +277,8 @@ export class HabitatAdminController {
      * @returns {void}
      */
     rebuildRows() {
-        this.state.coverageRows = this.state.areas.flatMap(area => this.state.years.map(year => ({ key: preparationKey(area.selection, year, this.state.interpolation),
-            ...interpolationInput(this.state.interpolation),
+        this.state.coverageRows = this.state.areas.flatMap(area => this.state.years.map(year => ({ key: preparationKey(area.selection, year, this.state.options.interpolation),
+            ...interpolationInput(this.state.options.interpolation),
             name: area.name, selection: area.selection, year, coverage: null, checkedAt: null, error: "" })));
     }
 
@@ -416,10 +412,15 @@ export class HabitatAdminController {
                     !/^[A-Za-z0-9_-]{16,80}$/.test(row.request?.requestId)) throw new Error("Invalid saved preparation command.");
                 let request, key;
                 if (row.kind === "prepare") {
-                    if (Object.keys(row.request).sort().join() !== "name,requestId,selection,year" || typeof row.request.name !== "string" ||
+                    const keys = Object.keys(row.request).sort().join();
+                    if (!["name,requestId,selection,year", "interpolation,name,requestId,selection,year"].includes(keys) ||
+                        (row.request.interpolation !== undefined && (row.request.interpolation === null ||
+                            typeof row.request.interpolation !== "object" || Array.isArray(row.request.interpolation) ||
+                            !Object.values(row.request.interpolation).every(method => ["nearest", "bilinear", "bicubic"].includes(method)))) ||
+                        typeof row.request.name !== "string" ||
                         !row.request.name.trim() || [...row.request.name].length > 80 || !Number.isInteger(row.request.year) || row.request.selection?.uploadId !== undefined) throw new Error("Invalid saved preparation inputs.");
                     const selection = validateVectorSelection(row.request.selection);
-                    request = { ...row.request, selection }; key = preparationKey(selection, request.year);
+                    request = { ...row.request, selection }; key = preparationKey(selection, request.year, request.interpolation);
                 } else if (row.kind === "retry") {
                     if (!/^[a-f0-9]{32}$/.test(row.sourceJobId) || Object.keys(row.request).join() !== "requestId") throw new Error("Invalid saved preparation retry.");
                     request = { requestId: row.request.requestId }; key = `retry:${row.sourceJobId}`;

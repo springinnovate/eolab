@@ -169,7 +169,13 @@ def test_input_map_requires_prepared_pixels_and_reads_the_selected_band(
                             bound.model_copy(update={"configurationSha256": "0" * 64}),
                             {},
                         )
-                plan = build_model_job_submission(op.queue(bound, {}), invocation, None)
+                queued = op.queue(bound, {})
+                effective = queued.specification["request"]["interpolation"]
+                if index == 2:
+                    assert effective == methods  # Exact inputs from the historical fit.
+                else:
+                    assert set(effective.values()) == {"nearest"}
+                plan = build_model_job_submission(queued, invocation, None)
                 row = _claimed_job(plan, index + 1)
                 configure_prepared_job_store(store, row)
                 store.claim_next_job.return_value = row

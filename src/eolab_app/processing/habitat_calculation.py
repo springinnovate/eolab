@@ -536,7 +536,7 @@ def calculate_habitat(
             ):
                 raise ProcessingError(
                     "habitat_inputs_not_prepared",
-                    f"The selected interpolation is missing for {tiles.missing_tiles} of {tiles.required_tiles} input tiles. Ask an administrator to prepare these variants.",
+                    f"Prepared inputs are missing for {tiles.missing_tiles} of {tiles.required_tiles} tiles. Ask an administrator to prepare the missing inputs.",
                     409,
                 )
             input_coverage = HabitatCacheCoverage(

@@ -12,7 +12,10 @@ from eolab_app.processing.habitat_calculation import (
     HabitatSources,
     habitat_process_target,
 )
-from eolab_app.processing.habitat_earth_engine import HabitatEarthEngineRuntime
+from eolab_app.processing.habitat_earth_engine import (
+    HabitatEarthEngineRuntime,
+    nearest_habitat_interpolation,
+)
 from eolab_app.processing.habitat_runtime import describe_habitat_workload
 from eolab_app.processing.habitat_models import (
     OPERATION,
@@ -77,8 +80,9 @@ def bind_habitat(
 
     Raises:
         ValidationError: If the selected layers or settings are invalid.
+        ProcessingError: If a new fit explicitly asks for interpolated inputs.
     """
-    return HabitatRequest(
+    request = HabitatRequest(
         stack=inputs["stack"],
         references=inputs["references"],
         habitat_mask=inputs["habitat_mask"],
@@ -86,6 +90,18 @@ def bind_habitat(
         settings=HabitatSettings(**inputs["settings"].model_dump(), **parameters),
         **bind_area_arguments(inputs["area"]),
     )
+    if isinstance(request.stack, HabitatEarthEngineStack):
+        if any(method != "nearest" for method in request.stack.interpolation.values()):
+            raise ProcessingError(
+                "invalid_interpolation",
+                "New Habitat runs use nearest-neighbor inputs.",
+                422,
+            )
+        stack = request.stack.model_copy(
+            update={"interpolation": nearest_habitat_interpolation()}
+        )
+        return request.model_copy(update={"stack": stack})
+    return request
 
 
 def get_habitat_request(
