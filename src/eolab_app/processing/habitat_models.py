@@ -1,8 +1,16 @@
 """Describe selected Habitat condition layers and fixed model settings."""
 
+from dataclasses import replace
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 from nhi_terrestrial_integrity_modeling.analysis_config import RasterStackConfiguration
 
 from eolab_app.catalog_selection import ModelVectorSelection
@@ -449,3 +457,26 @@ class HabitatCalculationInputs(HabitatSchema):
     grid: ClipGrid
     earthEngine: RasterStackConfiguration | None = None
     referencePolygons: AggregateArea | None = None
+
+    @field_validator("earthEngine")
+    @classmethod
+    def prepare_stack_for_native_worker(
+        cls, stack: RasterStackConfiguration | None
+    ) -> RasterStackConfiguration | None:
+        """Make new and restored scientific plans transferable to the native worker.
+
+        Args:
+            stack: Validated scientific stack, or None for manual raster inputs.
+                Restoring older plans supplies the library's default source methods.
+
+        Returns:
+            The same scientific settings with serializable dataset and interpolation
+            mappings, or None for manual inputs.
+        """
+        if stack is None:
+            return None
+        return replace(
+            stack,
+            datasets=dict(stack.datasets),
+            interpolation=dict(stack.interpolation),
+        )

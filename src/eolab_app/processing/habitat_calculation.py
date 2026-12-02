@@ -218,13 +218,6 @@ def prepare_habitat_inputs(
         acquisition = load_habitat_stack(
             request.stack.year, request.stack.interpolation
         )
-        # The scientific loader exposes read-only mappings. The saved plan and
-        # native calculation process need serializable copies of both.
-        acquisition = replace(
-            acquisition,
-            datasets=dict(acquisition.datasets),
-            interpolation=dict(acquisition.interpolation),
-        )
     return HabitatCalculationInputs(
         inputs=request,
         area=area,

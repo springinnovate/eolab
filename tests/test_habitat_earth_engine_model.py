@@ -678,6 +678,13 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                     "progress": {},
                     "error": None,
                 }
+                if coverage == "complete" and index == 1:
+                    # Resume the persisted plan shape from before selectable interpolation.
+                    previous = store.save_prepared_job.call_args.args[2]
+                    row["spec"] = json.loads(json.dumps(previous.specification))
+                    row["spec"]["calculation"]["earthEngine"].pop("interpolation")
+                    row["retained_metadata"] = previous.retained_metadata
+                    row["summary"] = previous.summary
                 configure_prepared_job_store(store, row)
                 store.claim_next_job.return_value = row
                 assert await worker.run_once()
