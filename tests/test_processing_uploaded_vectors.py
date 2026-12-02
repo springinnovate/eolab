@@ -1027,6 +1027,7 @@ def test_downstream_reads_retained_uploaded_starting_mask(
     definitions = []
     for document in documents:
         document.pop("definitionSha256")
+        document.pop("previousDefinitionSha256", None)
         definitions.append(ModelDefinition.model_validate(document))
     service = ProcessingService(
         store,
