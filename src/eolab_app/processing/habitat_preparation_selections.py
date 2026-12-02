@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator, Protocol, TYPE_CHECKING
 
@@ -23,7 +23,16 @@ from psycopg_pool import ConnectionPool
 from eolab_app.catalog_selection import (
     CatalogSelection,
     CatalogSelectionReader,
+    ResolvedCatalogSelection,
     SelectionUnavailableError,
+)
+from eolab_app.processing.habitat_cache import (
+    HabitatTilePlans,
+    read_planned_habitat_coverage,
+)
+from eolab_app.processing.habitat_earth_engine import (
+    HabitatTilePlan,
+    load_habitat_stack,
 )
 from eolab_app.processing.models import ProcessingError
 from eolab_jobs.scheduling import RequestSlots
@@ -89,12 +98,14 @@ class HabitatSubmissionDependencies:
         selections: Existing original-source authorization and polygon reader.
         cache_directory: Server-controlled Earth Engine input cache.
         request_slots: Shared interactive capacity for a native request-time cache read.
+        tile_plans: Ordered coordinates shared by setup and admission within this application.
     """
 
     preparation_selections: HabitatPreparationSelections
     selections: CatalogSelectionReader
     cache_directory: Path
     request_slots: RequestSlots
+    tile_plans: HabitatTilePlans = field(default_factory=HabitatTilePlans)
 
 
 class PostgresHabitatPreparationSelections:
@@ -274,6 +285,8 @@ async def get_habitat_preparation_coverage(
     request_slots: RequestSlots | None,
     interpolation: HabitatInterpolation | None = None,
     band_ids: tuple[str, ...] = (),
+    *,
+    tile_plans: HabitatTilePlans,
 ) -> HabitatCacheCoverage:
     """Inspect current coverage for a Catalog selection referenced by preparation.
 
@@ -281,6 +294,7 @@ async def get_habitat_preparation_coverage(
         selection: Validated original Catalog source, layer and exact filter.
         year: Assessment year checked by the existing scientific loader.
         band_ids: Selected scientific variable identifiers, or empty for every variable.
+        tile_plans: Instance-owned coordinates reused across compatible selections.
         interpolation: Choices for the continuous sources in the requested tile stack.
         store: Preparation-reference store, or None when unconfigured.
         selections: Original-source authorization reader, or None when unconfigured.
@@ -307,34 +321,54 @@ async def get_habitat_preparation_coverage(
             "Catalog selections for prepared Ecosystem Condition inputs are not available on this server. Ask an administrator to check the service configuration.",
             503,
         )
+    resolved = await _authorize_preparation_selection(selection, store, selections)
+    return await read_planned_habitat_coverage(
+        tile_plans,
+        resolved,
+        year,
+        cache_directory,
+        interpolation,
+        band_ids,
+        request_slots,
+    )
+
+
+async def _authorize_preparation_selection(
+    selection: CatalogSelection,
+    store: HabitatPreparationSelections,
+    selections: CatalogSelectionReader,
+) -> ResolvedCatalogSelection:
+    """Authorize an original Catalog selection that an administrator chose for preparation.
+
+    Args:
+        selection: Complete Catalog identity, layer and typed filter.
+        store: Registry of eligible preparation selections.
+        selections: Original-source authorization and spatial-filter reader.
+
+    Returns:
+        Authorized original and evaluated filter for planning or file inspection.
+
+    Raises:
+        ProcessingError: If this selection has no preparation reference.
+        SelectionUnavailableError: If access or source resolution fails.
+    """
     if not await asyncio.to_thread(store.contains, selection):
         raise ProcessingError(
             "habitat_preparation_selection_unavailable",
             "Choose one of the Catalog selections listed for prepared inputs. Ask an administrator to request preparation for another selection.",
             409,
         )
-    from eolab_app.processing.habitat_cache import get_habitat_cache_coverage
-
-    return await get_habitat_cache_coverage(
-        selection,
-        year,
-        selections,
-        cache_directory,
-        request_slots=request_slots,
-        interpolation=interpolation,
-        band_ids=band_ids,
-    )
+    return await selections.resolve_for_sampling(selection)
 
 
 async def validate_habitat_preparation_selection(
     request: HabitatRequest,
     dependencies: HabitatSubmissionDependencies | None,
-) -> "HabitatCacheCoverage | None":
-    """Check prepared input eligibility and return the coverage already inspected.
+) -> HabitatTilePlan | None:
+    """Authorize a prepared area and obtain its tile coordinates for a new run.
 
-    Manual raster runs bypass preparation references and cache inspection.
-    Coverage counts include scientifically equivalent local band variants.
-    Reference sites remain independent. The coverage reader holds shared capacity through native exit.
+    Manual raster runs bypass preparation. The setup route and worker inspect
+    available files. Submission uses the ordered coordinates to estimate the workload.
 
     Args:
         request: Validated model calculation inputs.
@@ -342,7 +376,7 @@ async def validate_habitat_preparation_selection(
             worker capacity, or None when composition has not configured the operation.
 
     Returns:
-        Admitted current tile counts for prepared inputs, or None for manual rasters.
+        Authorized tile plan for prepared inputs, or None for manual rasters.
 
     Raises:
         ProcessingError: If Earth Engine inputs lack an eligible Catalog selection
@@ -367,16 +401,14 @@ async def validate_habitat_preparation_selection(
             503,
         )
     try:
-        coverage = await get_habitat_preparation_coverage(
+        resolved = await _authorize_preparation_selection(
             request.catalogSelection,
-            request.stack.year,
             dependencies.preparation_selections,
             dependencies.selections,
-            dependencies.cache_directory,
-            dependencies.request_slots,
-            request.stack.interpolation,
-            request.stack.selected_band_ids,
+        )
+        grid = load_habitat_stack(request.stack.year, request.stack.interpolation).grid
+        return await dependencies.tile_plans.get_tile_plan(
+            resolved, grid, dependencies.request_slots
         )
     except SelectionUnavailableError as error:
         raise ProcessingError("selection_unavailable", error.detail, 409) from error
-    return coverage

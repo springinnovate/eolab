@@ -5,7 +5,6 @@ import hashlib
 from math import ceil, floor, log2
 from typing import Any
 
-from eolab_app.processing.habitat_earth_engine import HabitatCacheCoverage
 from eolab_app.processing.habitat_models import HabitatEarthEngineStack, HabitatRequest
 from eolab_app.processing.model_yaml import encode_canonical_json
 
@@ -14,13 +13,13 @@ PREDICT = "Predicting raster windows"
 
 
 def describe_habitat_workload(
-    request: HabitatRequest, coverage: HabitatCacheCoverage | None
+    request: HabitatRequest, required_tiles: int | None
 ) -> dict[str, Any]:
     """Count selected inputs and previously inspected tiles for a comparable-run forecast.
 
     Args:
         request: Admitted model selection and scientific settings.
-        coverage: The existing admission check's current tile counts for prepared inputs.
+        required_tiles: Number of geographic tiles in the authorized plan, or None for manual inputs.
             Manual inputs acquire their grid size during ordinary worker preparation.
 
     Returns:
@@ -54,13 +53,13 @@ def describe_habitat_workload(
         )
     ).hexdigest()
     return {
-        "mode": "earthEngine" if coverage is not None else "manual",
+        "mode": "earthEngine" if required_tiles is not None else "manual",
         "predictors": predictors,
         "responses": responses,
         "folds": request.settings.fold_count,
         "masks": int(request.references.kind == "raster")
         + int(request.habitat_mask is not None),
-        "tiles": None if coverage is None else coverage.required_tiles,
+        "tiles": required_tiles,
         "tileCells": tile_cells,
         "sourceArea": source_area,
     }

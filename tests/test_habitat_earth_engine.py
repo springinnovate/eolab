@@ -13,7 +13,7 @@ from threading import Event as ThreadEvent
 from threading import Lock
 from threading import get_ident
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import ee
 from google.auth.exceptions import GoogleAuthError
@@ -337,7 +337,13 @@ def test_tile_selection_preserves_positive_area_and_grid_order(
         area: Valid projected geometry with known positive-area tile overlaps.
         expected: Tile upper-left coordinates in north-to-south row order.
     """
-    tiles = habitat_earth_engine._select_tile_grids(area, stack.grid)
+    # Planning needs only a positive-area predicate, even on boundary tiles.
+    with patch.object(
+        BaseGeometry,
+        "intersection",
+        side_effect=AssertionError("constructed tile overlay"),
+    ):
+        tiles = habitat_earth_engine._select_tile_grids(area, stack.grid)
     assert [(tile.transform.c, tile.transform.f) for tile in tiles] == expected
     assert all(
         tile.width == tile.height == stack.grid.tile_size_pixels for tile in tiles

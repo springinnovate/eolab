@@ -8,6 +8,7 @@ import pytest
 from raster_source_support import LocalReadSlots
 
 from eolab_app.catalog_selection import CatalogSelection, CatalogSelectionReader
+from eolab_app.processing.habitat_cache import HabitatTilePlans
 from eolab_app.processing.habitat_preparation_selections import (
     HabitatPreparationSelections,
     PostgresHabitatPreparationSelections,
@@ -56,7 +57,13 @@ def test_coverage_with_missing_services_fails_before_scientific_runtime_load() -
     with pytest.raises(ProcessingError) as caught:
         asyncio.run(
             get_habitat_preparation_coverage(
-                make_selection(), 2018, None, None, None, None
+                make_selection(),
+                2018,
+                None,
+                None,
+                None,
+                None,
+                tile_plans=HabitatTilePlans(),
             )
         )
     assert caught.value.code == "habitat_preparation_selections_unavailable"
@@ -72,7 +79,13 @@ def test_unknown_selection_cannot_start_source_or_coverage_inspection() -> None:
     with pytest.raises(ProcessingError) as caught:
         asyncio.run(
             get_habitat_preparation_coverage(
-                selection, 2018, store, reader, Path("private-cache"), LocalReadSlots(1)
+                selection,
+                2018,
+                store,
+                reader,
+                Path("private-cache"),
+                LocalReadSlots(1),
+                tile_plans=HabitatTilePlans(),
             )
         )
     assert caught.value.code == "habitat_preparation_selection_unavailable"

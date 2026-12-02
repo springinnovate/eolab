@@ -181,9 +181,14 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
                         "JOIN processing.job_subscribers s ON s.job_id=j.id "
                         "WHERE j.status='queued' ORDER BY j.operation"
                     ).fetchall() != [
-                        ("habitat.cache-coverage.v1", 0),
-                        ("habitat.cache-coverage.v1", 0),
-                        ("habitat.cache-coverage.v1", 0),
+                        (
+                            "habitat.cache-coverage.v1",
+                            0,
+                        ),  # Admin exact-stack inspection.
+                        (
+                            "habitat.cache-coverage.v1",
+                            0,
+                        ),  # Area planner shared by setup and submission.
                         ("habitat.cache-inventory.v1", 0),
                     ]:
                         for request in pending:

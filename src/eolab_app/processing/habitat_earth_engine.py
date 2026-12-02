@@ -543,8 +543,8 @@ def _select_tile_grids(
 ) -> tuple[RasterGrid, ...]:
     """Select full acquisition tiles with positive-area overlap with the AOI.
 
-    Prepared predicates skip disjoint tiles and accept strictly contained tiles;
-    boundary candidates retain an exact overlay to exclude edge/point contacts.
+    Prepared predicates select intersecting polygon interiors and exclude contacts
+    along only an edge or point without constructing intersection geometries.
 
     Args:
         area: Nonempty AOI already projected into the acquisition CRS.
@@ -553,6 +553,7 @@ def _select_tile_grids(
     Returns:
         Intersecting tile grids ordered north to south, then west to east.
     """
+
     span = grid.pixel_size_meters * grid.tile_size_pixels
     tiles = calculate_raster_grid(
         area.bounds,
@@ -568,10 +569,7 @@ def _select_tile_grids(
             tile = box(left, top - span, left + span, top)
             if not prepared_area.intersects(tile):
                 continue
-            if (
-                prepared_area.contains_properly(tile)
-                or area.intersection(tile).area > 0
-            ):
+            if prepared_area.contains_properly(tile) or not prepared_area.touches(tile):
                 selected.append(
                     RasterGrid(
                         tiles.crs,
@@ -590,6 +588,53 @@ def _select_tile_grids(
     return tuple(selected)
 
 
+@dataclass(frozen=True)
+class HabitatTilePlan:
+    """Ordered acquisition tile coordinates for one area on a specific scientific grid.
+
+    Attributes:
+        grid: Globally anchored acquisition grid used to assign column and row.
+        coordinates: (column, row) pairs in north-to-south, west-to-east order.
+        selection_key: Identity of the authorized selection for a queued run, when captured.
+    """
+
+    grid: RasterCacheGrid
+    coordinates: tuple[tuple[int, int], ...]
+    selection_key: str | None = None
+
+
+def _tile_coordinate(tile: RasterGrid, grid: RasterCacheGrid) -> tuple[int, int]:
+    """Return the global (column, row) address of an acquisition tile.
+
+    Args:
+        tile: Full tile aligned to the acquisition grid.
+        grid: Scientific grid supplying the origin and tile span.
+
+    Returns:
+        Integer column and row used in persistent cache directory names.
+    """
+    span = grid.pixel_size_meters * grid.tile_size_pixels
+    return round((tile.transform.c - grid.origin_x) / span), round(
+        (grid.origin_y - tile.transform.f) / span
+    )
+
+
+def plan_habitat_tiles(area: BaseGeometry, grid: RasterCacheGrid) -> HabitatTilePlan:
+    """Find every acquisition tile with a positive-area overlap in traversal order.
+
+    Args:
+        area: Area polygon already projected into the acquisition grid's CRS.
+        grid: Installed scientific grid defining the pixel and geographic tile sizes.
+
+    Returns:
+        Grid and ordered global tile coordinates, independent of year and available files.
+    """
+    return HabitatTilePlan(
+        grid,
+        tuple(_tile_coordinate(tile, grid) for tile in _select_tile_grids(area, grid)),
+    )
+
+
 def _get_tile_cache_directory(
     tile: RasterGrid, cache_grid: RasterCacheGrid, stack_directory: Path
 ) -> Path:
@@ -603,9 +648,7 @@ def _get_tile_cache_directory(
     Returns:
         Tile directory named by its grid column and row, without creating it.
     """
-    span = cache_grid.pixel_size_meters * cache_grid.tile_size_pixels
-    column = round((tile.transform.c - cache_grid.origin_x) / span)
-    row = round((cache_grid.origin_y - tile.transform.f) / span)
+    column, row = _tile_coordinate(tile, cache_grid)
     return stack_directory / f"{column}_{row}"
 
 
@@ -684,18 +727,39 @@ def get_cached_habitat_tiles(
     Raises:
         OSError: If the cache entries cannot be inspected.
     """
-    grids = _select_tile_grids(area, configuration.grid)
+    plan = plan_habitat_tiles(area, configuration.grid)
+    return _cached_tiles_for_plan(plan, configuration, cache_directory)
+
+
+def _cached_tiles_for_plan(
+    plan: HabitatTilePlan,
+    configuration: RasterStackConfiguration,
+    cache_directory: Path,
+    check_cancelled: Callable[[], None] | None = None,
+) -> HabitatTiles:
+    """Find complete local files at the plan's coordinates in the requested stack.
+
+    Args:
+        plan: Ordered geographic positions on this scientific grid.
+        configuration: Requested stack identity and variable definitions.
+        cache_directory: Private root of the published cache.
+        check_cancelled: Optional cancellation check between filesystem operations.
+
+    Returns:
+        Complete current or reviewed equivalent original tiles in plan order.
+    """
     stack_directory = cache_directory / configuration.raster_configuration_sha256
-    entries = (
-        _get_tile_cache_directory(grid, configuration.grid, stack_directory)
-        for grid in grids
-    )
+    paths = []
+    for col, row in plan.coordinates:
+        if check_cancelled is not None:
+            check_cancelled()
+        path = _cached_tile_file(stack_directory / f"{col}_{row}")
+        if path is not None:
+            paths.append(path)
     return HabitatTiles(
-        tuple(
-            path for entry in entries if (path := _cached_tile_file(entry)) is not None
-        ),
+        tuple(paths),
         _get_habitat_model_bands(configuration),
-        len(grids),
+        len(plan.coordinates),
     )
 
 
@@ -759,12 +823,44 @@ def get_prepared_habitat_tiles(
         Complete geographic tile positions and the physical file for each selected band.
         Never opens a network connection or creates pixels.
     """
-    exact = get_cached_habitat_tiles(area, configuration, cache_directory)
+    return locate_prepared_habitat_tiles(
+        plan_habitat_tiles(area, configuration.grid),
+        configuration,
+        cache_directory,
+        band_names,
+    )
+
+
+def locate_prepared_habitat_tiles(
+    plan: HabitatTilePlan,
+    configuration: RasterStackConfiguration,
+    cache_directory: Path,
+    band_names: tuple[str, ...],
+    *,
+    check_cancelled: Callable[[], None] | None = None,
+) -> HabitatTiles:
+    """Look up current local files for each requested band at the plan's coordinates.
+
+    Args:
+        plan: Ordered positions computed for this configuration's acquisition grid.
+        configuration: Installed scientific source settings and year.
+        cache_directory: Private root containing complete published tiles.
+        band_names: Scientific export names required together at each position.
+        check_cancelled: Optional cancellation check between filesystem operations.
+
+    Returns:
+        Available tiles in plan order, including the producing files for mixed stacks.
+    """
+    exact = _cached_tiles_for_plan(
+        plan, configuration, cache_directory, check_cancelled
+    )
     if not exact.missing_tiles or not band_names or not cache_directory.is_dir():
         return exact
     default = load_habitat_stack(configuration.year)
     candidates = {default.raster_configuration_sha256: default}
     for metadata in sorted(cache_directory.glob("*/configuration.json")):
+        if check_cancelled is not None:
+            check_cancelled()
         if not re.fullmatch(r"[a-f0-9]{64}", metadata.parent.name):
             continue
         if metadata.parent.is_symlink() or metadata.is_symlink():
@@ -809,18 +905,16 @@ def get_prepared_habitat_tiles(
     present = {tile.parent.name: tile for tile in exact.tiles}
     paths = []
     band_files = {}
-    for grid in _select_tile_grids(area, configuration.grid):
-        entry = _get_tile_cache_directory(
-            grid,
-            configuration.grid,
-            cache_directory / configuration.raster_configuration_sha256,
-        )
-        if entry.name in present:
-            paths.append(present[entry.name])
+    for col, row in plan.coordinates:
+        if check_cancelled is not None:
+            check_cancelled()
+        address = f"{col}_{row}"
+        if address in present:
+            paths.append(present[address])
             continue
         selected: dict[str, Path] = {}
         for namespace, matching in sources:
-            tile = namespace / entry.name
+            tile = namespace / address
             if matching and tile.is_dir():
                 for name in matching:
                     selected.setdefault(name, tile / "tile.tif")
