@@ -142,19 +142,15 @@ export function renderModelResult(root, result, manifest, element, showOutput, l
     const controls = [appendFileActions(result.kind === "statistics" ? root : cards[0], primary, result.label, manifest.jobId, element, showOutput)];
     const details = element("details", "", "models-details");
     details.append(element("summary", "Additional outputs"));
-    const summaryOrder = ["environmental_distance", "environmental_applicability"];
-    const files = listResultMaps ? [
-        ...summaryOrder.flatMap(name => manifest.files.filter(file => file.name === name)),
-        ...manifest.files.filter(file => !summaryOrder.includes(file.name)),
-    ] : manifest.files;
+    const distance = listResultMaps && manifest.files.find(file => file.name === "environmental_distance");
+    const files = distance ? [distance, ...manifest.files.filter(file => file !== distance)] : manifest.files;
     for (const file of files) {
-        if (file === primary) continue;
+        // Earlier Habitat manifests may also contain the retired cutoff mask.
+        if (file === primary || (listResultMaps && file.name === "environmental_applicability")) continue;
         const card = element("article", "", "models-result");
         if (listResultMaps && file.role === "result" && file.mediaType === "image/tiff") {
             card.append(element("strong", file.label, "models-name"));
-            if (file.name === "environmental_applicability") {
-                card.append(element("p", "Does the pixel have a reference match within the cutoff derived from held-out reference distances? Amber means No (0), clear means Yes (1), and gray means Unknown (2).", "models-help"));
-            } else if (file.name === "environmental_distance") {
+            if (file.name === "environmental_distance") {
                 card.append(element("p", "Distance to the reference pixel with the closest predictor values. Each varying predictor is scaled by its reference standard deviation. Zero means an exact match.", "models-help"));
             }
             controls.push(appendFileActions(card, file, file.label, manifest.jobId, element, showOutput));

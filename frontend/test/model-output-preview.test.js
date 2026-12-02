@@ -4,7 +4,6 @@ import { ModelOutputLayers, artifactLayerKey } from "../src/model-output-preview
 import { readArtifactPreview, validateArtifactPreview } from "../src/model-output-preview/api.js";
 import { fileManifest, job } from "../test-support/models/fixtures.js";
 import { describeRasterSource } from "../src/raster-source-api.js";
-import { normalizeRasterAppearanceState } from "../src/raster/appearance-state.js";
 
 /** Compose display ownership against explicit map and HTTP boundary fakes.
  * @param {Object} [overrides={}] Optional transport replacements.
@@ -405,28 +404,6 @@ test("raster display delegates to the common raster owner using original identit
     attachment.lifecycle.removed(); assert.equal(h.owner.layers.size, 0);
 });
 
-
-test("Habitat support opens as an exact-value overlay and restores the user's edited style", async () => {
-    const appearances = [];
-    const h = fixture({
-        describe: async source => ({source, version: "a".repeat(64), bounds: [0, 0, 1, 1],
-            capabilities: {pixels: {supported: true}, statistics: {supported: true}}}),
-        addRaster: async (_source, _lifecycle, presentation) => { appearances.push(presentation.appearance); return {}; },
-        removeLayer: () => {},
-    });
-    h.run.model = {...h.run.model, id: "habitat-condition"};
-    Object.assign(h.file, {mediaType: "image/tiff", sha256: "a".repeat(64), name: "environmental_applicability"});
-    await h.owner.show(h.run, h.file);
-    const style = normalizeRasterAppearanceState(appearances[0]);
-    assert.equal(style.mode, "categorical");
-    assert.deepEqual(style.categorical.categories.map(({value, label, opacity}) => [value, label, opacity]), [
-        [0, "No", 0.72], [1, "Yes", 0], [2, "Unknown", 0.6],
-    ]);
-    const edited = {...style, mode: "continuous"};
-    await h.owner.show(h.run, h.file, {key: "second-view", local: {appearance: edited}});
-    assert.equal(appearances[1], edited);
-    h.owner.destroy();
-});
 
 test("a valid source metadata response cannot substitute a different run artifact checksum", async () => {
     const h = fixture({

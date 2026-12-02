@@ -156,7 +156,7 @@ remains NoData.
 
 **Map ecosystem similarity to reference conditions** uses the **Ecosystem Condition** model to learn expected responses from environmental predictors at reference sites. The **Reference similarity score** ranges from 0 to 1 and is higher where observations more closely match expectations. Use **Add to map** beside the score or any **Observed minus expected** response. Positive differences mean the observation was higher than expected, and negative differences mean it was lower.
 
-**Predictor distance to nearest reference (in standard deviations)** shows how closely a pixel’s predictors match those of a single reference pixel. Zero means an exact match. **Predictor distance within 95th-percentile cutoff?** flags whether that match is within the area-weighted 95th percentile of held-out reference distances. Add the flag above the score to see No (0) in amber, Yes (1) as transparent, and Unknown (2) in gray. Each map is available as a 500 m Cloud Optimized GeoTIFF. The diagnostics ZIP includes the original two-band applicability file. [See the model inputs.](docs/images/eolab-model-habitat-condition.jpg)
+**Predictor distance to nearest reference (in standard deviations)** shows how closely a pixel’s predictors match those of a single reference pixel. Zero means an exact match. Use the continuous distance map to apply your own cutoff if needed. Each map is available as a 500 m Cloud Optimized GeoTIFF. [See the model inputs.](docs/images/eolab-model-habitat-condition.jpg)
 
 <details>
 <summary>Choose reference sites and prepare Ecosystem Condition inputs</summary>

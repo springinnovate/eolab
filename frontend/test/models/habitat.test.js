@@ -644,7 +644,7 @@ test("Habitat keeps raster reference and assessment choices separate through dup
     h.controller.destroy();
 });
 
-test("Habitat shows score, predictor distance and cutoff flag before response maps in any file order", async () => {
+test("Habitat shows score and predictor distance before response maps and omits a legacy mask", async () => {
     const h = await fixture(); chooseStack(h);
     edit(h.view.setup.inputs.references.source, `raster:${modelSourceKey(h.context.rasters[3])}`);
     const artifacts = fileManifest(), [primary, diagnostics, provenance] = artifacts.files;
@@ -670,20 +670,16 @@ test("Habitat shows score, predictor distance and cutoff flag before response ma
     await settle();
     await h.controller.submit();
     assert.equal(h.controller.state.error, "");
-    const [result, distance, support, canopy, productivity, details] = h.view.run.result.children;
+    const [result, distance, canopy, productivity, details] = h.view.run.result.children;
     assert.equal(result.children[0].textContent, primary.label);
     assert.equal(distance.children[0].textContent, environmental[1].label);
     assert.ok(result.children.some(node => node.textContent.includes("0 to 1")));
-    assert.equal(support.children[0].textContent, environmental[0].label);
     assert.equal(details.className, "models-details"); assert.equal(Boolean(details.open), false);
     assert.equal(result.children.at(-2).children[0].hidden, false);
     assert.deepEqual([canopy, productivity].map(card => card.children[0].textContent), differences.map(file => file.label));
-    assert.match(support.children[1].textContent, /No \(0\).*Yes \(1\).*Unknown \(2\)/);
     assert.match(distance.children[1].textContent, /Zero means an exact match/);
     distance.children.at(-2).children[0].dispatchEvent(new Event("click"));
     assert.deepEqual(h.shownFiles.splice(0), [environmental[1].artifactId]);
-    support.children.at(-2).children[0].dispatchEvent(new Event("click"));
-    assert.deepEqual(h.shownFiles.splice(0), [environmental[0].artifactId]);
     const buttons = [result, canopy, productivity].map(card => card.children.at(-2).children[0]);
     assert.deepEqual(buttons.map(button => button.textContent), ["Add to map", "Add to map", "Add to map"]);
     assert.deepEqual(h.shownFiles, []);

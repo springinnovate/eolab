@@ -167,6 +167,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
         optional_parameters: Arguments an older recipe can omit to use the operation default.
         output: Primary result contract, required by every recipe using this operation.
         additional_outputs: Other complete files recipes may explicitly retain.
+        retired_outputs: Files that older queued recipes requested and the worker no longer produces.
         execution_profile: Server resource policy required by compatible recipes.
         queued_type: Persisted input schema before preparation.
         prepared_type: Persisted execution schema after preparation.
@@ -266,6 +267,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
     ) = None
     optional_parameters: tuple[str, ...] = ()
     additional_outputs: tuple[OperationOutput, ...] = ()
+    retired_outputs: tuple[str, ...] = ()
     primary_input: str | None = "raster"
     requires_raster_grid: bool = True
     extra_sources: (
@@ -567,13 +569,6 @@ OPERATIONS = MappingProxyType(
                         "Predictor distance to nearest reference (in standard deviations)",
                     ),
                     OperationOutput(
-                        "environmental_applicability",
-                        "raster",
-                        "map",
-                        "image/tiff",
-                        "Predictor distance within 95th-percentile cutoff?",
-                    ),
-                    OperationOutput(
                         "observed_minus_expected",
                         "raster",
                         "map",
@@ -590,6 +585,7 @@ OPERATIONS = MappingProxyType(
                         "intermediate",
                     ),
                 ),
+                retired_outputs=("environmental_applicability",),
                 execution_profile="habitat-condition",
                 queued_type=QueuedHabitat,
                 prepared_type=HabitatCalculationInputs,

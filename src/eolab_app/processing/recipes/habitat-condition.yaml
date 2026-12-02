@@ -77,13 +77,6 @@ outputs:
     role: result
     presentation: map
     saveEligible: true
-  environmental_applicability:
-    type: raster
-    label: Predictor distance within 95th-percentile cutoff?
-    source: calculate.environmental_applicability
-    role: result
-    presentation: map
-    saveEligible: true
   observed_minus_expected:
     type: raster
     label: Observed minus expected
