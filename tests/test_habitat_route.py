@@ -46,7 +46,7 @@ def test_habitat_options_use_the_packaged_configuration_without_credentials(
     options = response.json()
     datasets = options.pop("datasets")
     interpolation = options.pop("interpolation")
-    assert interpolation["era5_daily"] == "bilinear"
+    assert set(interpolation.values()) == {"nearest"}
     assert (
         interpolation["landsat_ndvi"] == interpolation["modis_phenology"] == "nearest"
     )

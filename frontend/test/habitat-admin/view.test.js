@@ -31,7 +31,7 @@ function fixture() {
         return root;
     };
     const view = new HabitatAdminView(document);
-    view.bind(Object.fromEntries(["search", "searchMore", "addArea", "removeArea", "setYears", "setInterpolation", "check", "prepare", "recover", "refreshHistory", "checkSavedArea", "cancel", "retry", "retryAll", "refreshInventory", "openFailureLog", "closeFailureLog"]
+    view.bind(Object.fromEntries(["search", "searchMore", "addArea", "removeArea", "setYears", "check", "prepare", "recover", "refreshHistory", "checkSavedArea", "cancel", "retry", "retryAll", "refreshInventory", "openFailureLog", "closeFailureLog"]
         .map(name => [name, (...args) => actions.push([name, ...args])])));
     const renderView = view.render.bind(view);
     const presenter = new HabitatAdminController({api: {}, view: {bind() {}, render() {}, renderHistoryProgress() {}},
@@ -43,7 +43,7 @@ function fixture() {
         presenter.render();
     };
     const state = {options: {minimumYear: 2017, maximumYear: 2019, datasets: [{id: "era5_daily", label: "ERA5 daily"}],
-        interpolation: {era5_daily: "bilinear"}}, interpolation: {}, sources: [{key: "areas", label: "Country polygons", selection,
+        interpolation: {era5_daily: "nearest"}}, sources: [{key: "areas", label: "Country polygons", selection,
         fields: [{name: "code", type: "int"}]}], searching: false, searchError: "", nextSearch: null,
         areas: [], years: [2018], coverageRows: [], checking: false, submissions: [], jobs: [],
         inventory: null, inventoryLoading: false, inventoryError: "", inventoryCheckedAt: null,

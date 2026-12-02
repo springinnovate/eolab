@@ -741,35 +741,19 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     h.controller.destroy();
 });
 
-test("prepared interpolation is shared across roles, checks the matching cache and survives duplication", async t => {
+test("new and duplicated prepared fits omit interpolation choices for both dataset roles", async t => {
     const h = await fixture(); t.after(() => h.controller.destroy());
-    const checks = [];
-    h.api.getHabitatPreparationCoverage = async (_area, year, signal, interpolation) => {
-        checks.push({signal, interpolation}); return {year, requiredTiles: 1, cachedTiles: 1, missingTiles: 0};
-    };
     await choosePreparationSelection(h);
     await chooseVector(h, "references", h.context.vectors[0], "North");
     const groups = h.view.setup.inputs.stack.datasetGroups;
-    const predictor = groups.predictor.controls.get("modis_phenology").interpolation;
-    const response = groups.response.controls.get("modis_phenology").interpolation;
-    assert.equal(groups.predictor.controls.get("era5_daily").interpolation.value, "bilinear");
-    assert.equal(groups.predictor.controls.get("srtm_landforms").interpolation, null);
-    assert.equal(response.value, "nearest");
-    assert.deepEqual(response.children.map(option => option.value), ["nearest", "bilinear", "bicubic"]);
-    edit(response, "bicubic"); await settle();
-    assert.equal(predictor.value, "bicubic");
-    assert.deepEqual(checks.at(-1).interpolation, {modis_phenology: "bicubic"});
-    edit(groups.response.controls.get("landsat_ndvi").interpolation, "bilinear"); await settle();
-    const methods = {modis_phenology: "bicubic", landsat_ndvi: "bilinear"};
-    assert.deepEqual(checks.at(-1).interpolation, methods);
-    assert.ok(checks.at(-2).signal.aborted);
-    // Excluding a response still uses the same complete set of prepared tiles.
-    setCheckbox(groups.response.controls.get("landsat_ndvi").checkbox, false); await settle();
+    for (const role of ["predictor", "response"]) {
+        for (const row of groups[role].controls.values()) assert.equal("interpolation" in row, false);
+    }
     await h.controller.submit();
-    assert.deepEqual(h.requests[0].inputs.stack.interpolation, methods);
+    assert.equal(h.requests[0].inputs.stack.interpolation, undefined);
+    h.requests[0].inputs.stack.interpolation = {era5_daily: "bilinear", landsat_ndvi: "bicubic"};
     await h.controller.duplicateRun(); await settle();
-    assert.equal(h.view.setup.inputs.stack.datasetGroups.response.controls.get("landsat_ndvi").interpolation.value, "bilinear");
-    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "copied-methods").inputs.stack.interpolation, methods);
+    assert.equal(captureModelSubmission(h.controller.state.draft, "copied-methods").inputs.stack.interpolation, undefined);
 });
 
 test("dataset roles remain independent and keep focus and disclosure state through refreshes", async t => {
@@ -1358,7 +1342,6 @@ test("map a selected response from setup before references and a predictor from 
     h.api.discoverModels = async () => [habitat, preview];
     const stack = h.view.setup.inputs.stack;
     h.api.getHabitatPreparationCoverage = async (_area, year) => ({year, requiredTiles: 4, cachedTiles: 0, missingTiles: 4});
-    edit(stack.datasetGroups.response.controls.get("landsat_ndvi").interpolation, "bicubic");
     await choosePreparationSelection(h);
     assert.equal(h.view.setup.run.disabled, true, "a fit still needs reference sites");
     const row = stack.datasetGroups.response.controls.get("landsat_ndvi").map;
@@ -1366,9 +1349,9 @@ test("map a selected response from setup before references and a predictor from 
     edit(row.variable, "d03");
     h.api.submitModelRun = async request => { h.requests.push(request); return job({model: preview, jobId: "2".repeat(32)}); };
     row.add.dispatchEvent(new Event("click")); await settle();
-    assert.match(h.requests[0].label, /Bicubic/);
+    assert.match(h.requests[0].label, /NDVI median/);
     const variable = h.requests[0].inputs.variable;
-    assert.deepEqual(variable, {selection: preparationSelections[0], year: 2018, interpolation: {landsat_ndvi: "bicubic"},
+    assert.deepEqual(variable, {selection: preparationSelections[0], year: 2018, interpolation: {},
         grid: habitat.steps[0].inputs.settings.value.output_grid, band: "d03"});
     assert.equal(h.controller.state.page, "setup");
     assert.equal(row.add.disabled, true);

@@ -27,6 +27,7 @@ from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineSettings,
     HabitatInterpolation,
     inspect_habitat_cache,
+    nearest_habitat_interpolation,
 )
 from eolab_app.processing.habitat_preparation import (
     HabitatPreparationSources,
@@ -141,7 +142,6 @@ def _consumer_run_plan(
     definition: ModelDefinition,
     area: ResolvedCatalogSelection,
     references: ResolvedCatalogSelection,
-    interpolation: HabitatInterpolation,
 ) -> PreparedJobPlan:
     """Capture an ordinary Habitat model run consuming the prepared scientific tiles.
 
@@ -149,7 +149,6 @@ def _consumer_run_plan(
         definition: Existing small-fixture Habitat recipe.
         area: Original Catalog area also used by acquisition.
         references: Independent reference polygons needed only by model fitting.
-        interpolation: Source methods requested by the model user.
 
     Returns:
         Ordinary model job submission without a preparation-specific rendering path.
@@ -167,7 +166,6 @@ def _consumer_run_plan(
             "stack": {
                 "kind": "earthEngine",
                 "year": 2018,
-                "interpolation": interpolation,
             },
             "area": {
                 "kind": "catalogSelection",
@@ -198,6 +196,7 @@ def _consumer_run_plan(
 @pytest.mark.parametrize(
     ("outcome", "interpolation"),
     [
+        ("ready", nearest_habitat_interpolation()),
         ("ready", {}),
         ("ready", {"era5_daily": "nearest", "landsat_ndvi": "bicubic"}),
         ("cancelled", {}),
@@ -400,18 +399,26 @@ def test_preparation_worker_publishes_reports_and_preserves_shared_tiles(
                 (2, plan),
                 (
                     3,
-                    _consumer_run_plan(
-                        habitat_definition, area, references, interpolation
-                    ),
+                    _consumer_run_plan(habitat_definition, area, references),
                 ),
             ):
                 row = _claimed_job(next_plan, number)
                 configure_prepared_job_store(store, row)
                 store.claim_next_job.return_value = row
                 assert await worker.run_once()
-                assert (
-                    store.finish.call_args.args[2] is not None
-                ), store.finish.call_args
+                if number == 3 and set(configuration.interpolation.values()) != {
+                    "nearest"
+                }:
+                    # A fresh fit requires nearest for all selected sources.
+                    assert store.finish.call_args.args[2] is None
+                    assert (
+                        store.finish.call_args.args[3]["code"]
+                        == "habitat_inputs_not_prepared"
+                    )
+                else:
+                    assert (
+                        store.finish.call_args.args[2] is not None
+                    ), store.finish.call_args
                 assert (
                     len((tmp_path / "pixel-requests.txt").read_text().splitlines()) == 6
                 )

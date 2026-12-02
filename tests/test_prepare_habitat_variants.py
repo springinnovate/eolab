@@ -17,6 +17,7 @@ from shapely.geometry import box
 from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineSettings,
     HabitatTiles,
+    get_habitat_tiles,
     get_prepared_habitat_tiles,
     load_habitat_stack,
     prepare_habitat_band_views,
@@ -139,3 +140,33 @@ def test_prepared_variants_supply_the_same_scientific_pixels_to_maps_and_fits(
                     pixels = source.read(1, masked=True)
                     assert pixels.mask[0, 0]
                     np.testing.assert_array_equal(pixels.compressed(), expected)
+
+    # The original 2018 namespace can supply nearest pixels without a new download.
+    original = (
+        only_nearest
+        / "9be91a81026eedb9dcdb9c1705c1fe489c51634f006c3338b9068947dc917597"
+    )
+    (only_nearest / namespace).rename(original)
+    restored = get_prepared_habitat_tiles(area, nearest, only_nearest, selected)
+    assert restored.missing_tiles == 0
+    assert restored.producing_configurations(selected[0]) == [original.name]
+    assert (
+        get_prepared_habitat_tiles(area, mixed, only_nearest, selected).missing_tiles
+        == 1
+    )
+    warm = get_habitat_tiles(
+        area,
+        nearest,
+        settings,
+        cache_directory=only_nearest,
+        working_directory=tmp_path,
+        check_cancelled=lambda: None,
+        progress=lambda _: None,
+    )
+    assert warm.tiles == restored.tiles
+    with prepare_habitat_band_views(restored, tmp_path, (selected[0],)) as views:
+        with rasterio.open(views[selected[0]]) as published:
+            channel = list(restored.bands).index(selected[0]) + 1
+            np.testing.assert_array_equal(
+                published.read(1, masked=True).compressed(), 100 + channel
+            )

@@ -28,6 +28,7 @@ from google_auth_httplib2 import AuthorizedHttp
 from googleapiclient.errors import HttpError
 from httplib2 import Http, HttpLib2Error, Response
 from nhi_terrestrial_integrity_modeling.analysis_config import (
+    DEFAULT_INTERPOLATION,
     RasterBandDefinition,
     RasterCacheGrid,
     RasterStackConfiguration,
@@ -57,6 +58,46 @@ from eolab_app.processing.raster_preparation import RasterGrid, calculate_raster
 
 HabitatInterpolation = dict[str, Literal["nearest", "bilinear", "bicubic"]]
 """Interpolation overrides keyed by the scientific package's configurable dataset aliases."""
+
+
+def nearest_habitat_interpolation() -> HabitatInterpolation:
+    """Return explicit nearest-neighbor methods for every configurable prepared source.
+
+    Returns:
+        A new method map for model setup and new fits. Historical runs and the
+        offline preparation workflow can still load their recorded methods.
+    """
+    return dict.fromkeys(DEFAULT_INTERPOLATION, "nearest")
+
+
+# Only these exact v4 all-nearest graphs reproduce the published v3 annual stacks.
+# A different method, year or future scientific change gets a different digest.
+_ORIGINAL_NEAREST_CACHE = {
+    "57ebc233ac1555c0ec0010c5fadcd4b3c15f4c0ecb9c461005e343dd39db54b3": "eec31c9bd11ce0826c37f372d157ab2901f38930e39b8cabc43cad8c256a1dc6",
+    "6d582e97b9f900c6ea45da7758aadbfb2da6252ca7c18cb78c5e65fc5df55e86": "fd0ff14a71cae882a45b2fdd9505bda8ee84c25359322fa1d2b1c3fe806a869b",
+    "781d24fef89fce6026d0ac9688458dde6077c9e2c70b0f0164841bc18b14b288": "2fab812bafb590df24afa8b101afc7873cd5fd58cd9a98edfd20da5214f9ec35",
+    "e7efb3286d8dce3021aef9d90933ef052ab766d7e26f93170eceb032e9b3a14b": "9be91a81026eedb9dcdb9c1705c1fe489c51634f006c3338b9068947dc917597",
+    "dbbaa377d32627e6cf3ca64e012947ba971021ecf3ac4b12bfd6b932ed7666e3": "a16a2a542da559d54f41f0e4acf994dcaa02ffaf27d307ee125a1d3b32753998",
+}
+
+
+def _cached_tile_file(entry: Path) -> Path | None:
+    """Find the immutable tile for the requested scientific configuration and position.
+
+    Args:
+        entry: Grid coordinate directory under the requested configuration digest.
+
+    Returns:
+        The current tile, its reviewed original nearest equivalent, or None on a miss.
+    """
+    if entry.is_dir():
+        return entry / "tile.tif"
+    original = _ORIGINAL_NEAREST_CACHE.get(entry.parent.name)
+    if original is not None:
+        historical = entry.parent.parent / original / entry.name
+        if historical.is_dir():
+            return historical / "tile.tif"
+    return None
 
 
 # Interactive Earth Engine computations can take five minutes; allow another
@@ -650,7 +691,9 @@ def get_cached_habitat_tiles(
         for grid in grids
     )
     return HabitatTiles(
-        tuple(entry / "tile.tif" for entry in entries if entry.exists()),
+        tuple(
+            path for entry in entries if (path := _cached_tile_file(entry)) is not None
+        ),
         _get_habitat_model_bands(configuration),
         len(grids),
     )
@@ -763,7 +806,7 @@ def get_prepared_habitat_tiles(
         for digest, producer in candidates.items()
         if digest != configuration.raster_configuration_sha256
     ]
-    present = set(exact.tiles)
+    present = {tile.parent.name: tile for tile in exact.tiles}
     paths = []
     band_files = {}
     for grid in _select_tile_grids(area, configuration.grid):
@@ -772,9 +815,8 @@ def get_prepared_habitat_tiles(
             configuration.grid,
             cache_directory / configuration.raster_configuration_sha256,
         )
-        path = entry / "tile.tif"
-        if path in present:
-            paths.append(path)
+        if entry.name in present:
+            paths.append(present[entry.name])
             continue
         selected: dict[str, Path] = {}
         for namespace, matching in sources:
@@ -1254,8 +1296,8 @@ def get_habitat_tiles(
     for index, grid in enumerate(grids):
         check_cancelled()
         entry = _get_tile_cache_directory(grid, configuration.grid, stack_directory)
-        if entry.exists():
-            paths[index] = entry / "tile.tif"
+        if (cached := _cached_tile_file(entry)) is not None:
+            paths[index] = cached
         else:
             pending.append(HabitatTileDownload(index, grid, entry))
     cached_tiles = len(paths)

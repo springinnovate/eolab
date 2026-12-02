@@ -18,7 +18,11 @@ import pytest
 
 from eolab_app.catalog_selection import CatalogSelection, ResolvedCatalogSelection
 from eolab_app.main import create_app
-from eolab_app.processing.habitat_earth_engine import load_habitat_stack
+from eolab_app.processing.habitat_earth_engine import (
+    HabitatCacheConfiguration,
+    load_habitat_stack,
+    nearest_habitat_interpolation,
+)
 from eolab_app.processing.habitat_preparation_selections import (
     PostgresHabitatPreparationSelections,
     import_retained_habitat_preparation_selections,
@@ -95,9 +99,16 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
         VectorSamplingService, "resolve_for_sampling", AsyncMock(return_value=source)
     )
     preparation_selections.record(source.selection)
-    identity = load_habitat_stack(2018).raster_configuration_sha256
+    methods = nearest_habitat_interpolation()
+    identity = load_habitat_stack(2018, methods).raster_configuration_sha256
     tile = tmp_path / "habitat-cache" / identity / "0_0"
     tile.mkdir(parents=True)
+    (tile.parent / "configuration.json").write_text(
+        HabitatCacheConfiguration(
+            configuration_sha256=identity, year=2018, interpolation=methods
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
     (tile / "tile.tif").write_bytes(b"published bytes")
     checkpoint, resume = tmp_path / "clip-started", tmp_path / "resume-clip"
     monkeypatch.setattr(
@@ -151,7 +162,7 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
                     asyncio.create_task(
                         http.post(
                             "/api/admin/habitat/cache-coverage",
-                            json=payload,
+                            json={**payload, "interpolation": methods},
                             auth=auth,
                             headers=ADMIN_HEADERS,
                         )

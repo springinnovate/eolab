@@ -29,6 +29,7 @@ from eolab_app.processing.habitat_earth_engine import (
     get_prepared_habitat_tiles,
     habitat_band_method,
     load_habitat_stack,
+    nearest_habitat_interpolation,
     prepare_habitat_band_views,
 )
 from eolab_app.processing.habitat_models import HabitatOutputGrid, HabitatSchema
@@ -86,6 +87,40 @@ class InputMapPlan(HabitatSchema):
     grid: RasterResultGrid
 
 
+def _input_map_methods(request: InputMapRequest) -> HabitatInterpolation:
+    """Choose nearest for setup maps or recover the methods used by a completed fit.
+
+    Args:
+        request: A setup selection or a completed fit's recorded scientific digest.
+
+    Returns:
+        Methods for the requested raster. A recorded nearest digest also identifies
+        new fits submitted without explicit methods in their public recipe.
+
+    Raises:
+        ProcessingError: If a setup map requests unsupported source settings.
+    """
+    nearest = nearest_habitat_interpolation()
+    uses_nearest = all(
+        nearest.get(alias) == method for alias, method in request.interpolation.items()
+    )
+    if request.configurationSha256 is None:
+        if not uses_nearest:
+            raise ProcessingError(
+                "invalid_interpolation",
+                "New Habitat input maps use nearest-neighbor inputs.",
+                422,
+            )
+        return nearest
+    if (
+        uses_nearest
+        and load_habitat_stack(request.year, nearest).raster_configuration_sha256
+        == request.configurationSha256
+    ):
+        return nearest
+    return request.interpolation
+
+
 async def validate_input_map(
     request: InputMapRequest, dependencies: object | None
 ) -> None:
@@ -111,7 +146,7 @@ async def validate_input_map(
             deps.selections,
             deps.cache_directory,
             deps.request_slots,
-            request.interpolation,
+            _input_map_methods(request),
             (request.band,),
         )
     except SelectionUnavailableError as error:
@@ -130,6 +165,7 @@ def queue_input_map(request: InputMapRequest) -> PreparedJobPlan:
     Raises:
         ProcessingError: If the variable is unavailable or the fit's configuration changed.
     """
+    request = request.model_copy(update={"interpolation": _input_map_methods(request)})
     config = load_habitat_stack(request.year, request.interpolation)
     digest = config.raster_configuration_sha256
     if (
@@ -302,7 +338,7 @@ def input_map_target(
         if tiles.missing_tiles:
             raise ProcessingError(
                 "habitat_inputs_not_prepared",
-                f"The selected raster is missing for {tiles.missing_tiles} of {tiles.required_tiles} tiles. Ask an administrator to prepare this interpolation.",
+                f"The selected raster is missing for {tiles.missing_tiles} of {tiles.required_tiles} tiles. Ask an administrator to prepare the missing inputs.",
                 409,
             )
         grid = RasterGrid(

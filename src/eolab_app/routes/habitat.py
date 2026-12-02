@@ -14,6 +14,7 @@ from eolab_app.catalog_selection import (
 from eolab_app.processing.habitat_earth_engine import (
     HabitatInterpolation,
     load_habitat_stack,
+    nearest_habitat_interpolation,
 )
 from eolab_app.processing.habitat_preparation_selections import (
     HabitatPreparationSelections,
@@ -191,7 +192,7 @@ def create_habitat_router(
                 selections,
                 cache_directory,
                 request_slots,
-                body.interpolation,
+                body.interpolation or nearest_habitat_interpolation(),
                 body.bandIds,
             )
             return HabitatPreparationCoverageResponse(
@@ -236,7 +237,7 @@ def create_habitat_router(
         grid = configuration.grid
         return HabitatEarthEngineOptions(
             defaultYear=configuration.year,
-            interpolation=dict(configuration.interpolation),
+            interpolation=dict.fromkeys(configuration.interpolation, "nearest"),
             minimumYear=configuration.minimum_year,
             maximumYear=configuration.maximum_year,
             grid=ProjectedRasterGrid(
