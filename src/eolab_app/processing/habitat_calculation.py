@@ -268,21 +268,20 @@ def describe_habitat_file(path: Path, name: str, media_type: str) -> ProducedFil
 def write_habitat_map_cogs(
     similarity_path: Path,
     differences_path: Path,
-    applicability_path: Path,
+    distance_path: Path,
     directory: Path,
 ) -> tuple[ProducedFile, ...]:
-    """Publish the similarity, environmental support, distance and response difference maps.
+    """Publish the similarity, predictor distance and response difference maps.
 
     Args:
         similarity_path: Runner's single-band reference similarity GeoTIFF.
         differences_path: Runner's observed-minus-expected GeoTIFF. Each band
             description identifies the response actually fitted for that band.
-        applicability_path: Original two-band GeoTIFF with environmental support class,
-            nearest-reference distance and the model's held-out distance cutoff.
+        distance_path: Runner's single-band nearest-reference predictor distance GeoTIFF.
         directory: Private attempt directory for the score and response COGs.
 
     Returns:
-        Publication entries for the two environmental maps and response collection.
+        Publication entries for the predictor distance map and response collection.
         The primary score is written to the worker's ordinary result.tif.
 
     Raises:
@@ -321,13 +320,12 @@ def write_habitat_map_cogs(
     try:
         with gdal.ExceptionMgr(), gdal.Open(str(similarity_path)) as similarity:
             copy_band(similarity, 1, directory / "result.tif")
-        with gdal.ExceptionMgr(), gdal.Open(str(applicability_path)) as applicability:
-            for band, name in enumerate(
-                ("environmental_applicability", "environmental_distance"), start=1
-            ):
-                path = directory / f"{name}.tif"
-                copy_band(applicability, band, path)
-                maps.append(describe_habitat_file(path, name, "image/tiff"))
+        with gdal.ExceptionMgr(), gdal.Open(str(distance_path)) as distance:
+            output = directory / "environmental_distance.tif"
+            copy_band(distance, 1, output)
+            maps.append(
+                describe_habitat_file(output, "environmental_distance", "image/tiff")
+            )
         with gdal.ExceptionMgr(), gdal.Open(str(differences_path)) as differences:
             for index in range(1, differences.RasterCount + 1):
                 response = differences.GetRasterBand(index).GetDescription()
@@ -770,17 +768,17 @@ def calculate_habitat(
     additional_maps = write_habitat_map_cogs(
         result.reference_similarity,
         result.observed_minus_expected,
-        result.environmental_applicability,
+        result.environmental_distance,
         directory,
     )
     result.reference_similarity.unlink()
+    result.environmental_distance.unlink()
     with ZipFile(directory / "diagnostics.zip", "w", compression=ZIP_STORED) as archive:
         for name in (
             "expected_reference",
             "observed_minus_expected",
             "standardized_deviation",
             "inference_status",
-            "environmental_applicability",
         ):
             path = getattr(result, name)
             archive.write(path, arcname=path.name)
@@ -830,8 +828,7 @@ def calculate_habitat(
         },
         "inputResampling": {name: method.name for name, (_, method) in inputs.items()},
         "fit": {
-            "environmentalApplicability": {
-                "distanceCutoff95": fitted.environmental_applicability.cutoff,
+            "environmentalDistance": {
                 "validation": fitted.environmental_applicability.validation,
             },
             "predictorCoverage": json.loads(

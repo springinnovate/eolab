@@ -65,21 +65,14 @@ steps:
 outputs:
   reference_similarity:
     type: raster
-    label: Reference similarity score (0–1)
+    label: Reference similarity score
     source: calculate.reference_similarity
-    role: result
-    presentation: map
-    saveEligible: true
-  environmental_applicability:
-    type: raster
-    label: Environmental support
-    source: calculate.environmental_applicability
     role: result
     presentation: map
     saveEligible: true
   environmental_distance:
     type: raster
-    label: Distance to the nearest reference environment
+    label: Predictor distance to nearest reference (in standard deviations)
     source: calculate.environmental_distance
     role: result
     presentation: map

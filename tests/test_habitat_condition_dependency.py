@@ -89,7 +89,7 @@ def test_installed_runner_fits_and_writes_condition_maps(
 
     for output, band_count, nodata in (
         (result.reference_similarity, 1, -9999),
-        (result.environmental_applicability, 2, -9999),
+        (result.environmental_distance, 1, -9999),
         (result.expected_reference, 1, -9999),
         (result.observed_minus_expected, 1, -9999),
         (result.standardized_deviation, 1, -9999),
@@ -111,8 +111,10 @@ def test_installed_runner_fits_and_writes_condition_maps(
         assert similarity.max() <= 1
         assert similarity.mask[reference_sites].all()
         assert similarity.mask[-1, -1]
-    with rasterio.open(result.environmental_applicability) as source:
-        support = source.read(1, masked=True)
-        assert support.mask[reference_sites].all()
-        assert support[-1, -1] in (0, 1)
-        assert float(source.tags()["distance_cutoff_95"]) >= 0
+    with rasterio.open(result.environmental_distance) as source:
+        distance = source.read(1, masked=True)
+        assert distance.mask[reference_sites].all()
+        assert distance[-1, -1] >= 0
+        assert source.descriptions == (
+            "Predictor distance to nearest reference (in standard deviations)",
+        )
