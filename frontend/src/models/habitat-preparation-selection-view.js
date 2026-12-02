@@ -62,7 +62,7 @@ export class HabitatPreparationSelectionView {
      * Preserve full titles without repeating an already named trailing layer.
      * Option indexes belong only to this DOM list; the controller receives the descriptor.
      * @param {Object} draft Habitat draft with selections, optional Catalog titles and coverage.
-     * @return {boolean} Whether a selected Catalog descriptor has any prepared input tiles.
+     * @return {boolean} Whether the selected area has a current coverage check and can be submitted.
      */
     render(draft) {
         const value = draft.setupState;
@@ -87,7 +87,7 @@ export class HabitatPreparationSelectionView {
         try { this.captureSelection(draft); } catch (problem) { error = problem.message; }
         const coverage = value.coverage;
         this.status.textContent = error || (coverage.missingTiles
-            ? "Prepared inputs cover " + coverage.cachedTiles + " of " + coverage.requiredTiles + " tiles. You can run, but results will be missing where inputs are unavailable."
+            ? `Run tool will prepare ${coverage.missingTiles} missing input tiles before fitting. ${coverage.cachedTiles} of ${coverage.requiredTiles} tiles are already available.`
             : "Prepared inputs cover all " + coverage.requiredTiles + " required tiles.");
         return !error;
     }

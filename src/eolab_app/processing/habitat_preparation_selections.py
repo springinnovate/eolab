@@ -330,7 +330,7 @@ async def validate_habitat_preparation_selection(
     """Check prepared input eligibility and return the coverage already inspected.
 
     Manual raster runs bypass preparation references and cache inspection.
-    Partial coverage retains the existing NoData behavior. Reference sites remain
+    Cache misses are prepared by the worker. Reference sites remain
     independent. The coverage reader holds shared capacity through native exit.
 
     Args:
@@ -342,10 +342,10 @@ async def validate_habitat_preparation_selection(
         Admitted current tile counts for prepared inputs, or None for manual rasters.
 
     Raises:
-        ProcessingError: If Earth Engine inputs lack an eligible Catalog selection,
-            have zero cached coverage, or cannot be authorized or inspected.
+        ProcessingError: If Earth Engine inputs lack an eligible Catalog selection\n            or cannot be authorized or inspected.
         asyncio.CancelledError: After the existing reader stops its native child.
     """
+
     from eolab_app.processing.habitat_models import HabitatEarthEngineStack
 
     if not isinstance(request.stack, HabitatEarthEngineStack):
@@ -374,10 +374,4 @@ async def validate_habitat_preparation_selection(
         )
     except SelectionUnavailableError as error:
         raise ProcessingError("selection_unavailable", error.detail, 409) from error
-    if coverage.cached_tiles == 0:
-        raise ProcessingError(
-            "habitat_inputs_not_prepared",
-            "No Ecosystem Condition inputs are prepared for this selection, year and interpolation. Ask an administrator to prepare them before running the model.",
-            409,
-        )
     return coverage

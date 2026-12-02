@@ -1,6 +1,7 @@
 /** Own Habitat setup choices, coverage policy and request lifetime. */
 import { interpolationInput } from "../habitat-interpolation.js";
 import { vectorSelectionsEqual } from "../selected-area.js";
+import { HabitatInputMapPicker } from "./habitat-input-map-picker.js";
 import { HabitatStackView } from "./habitat-stack-view.js";
 import { describePreparationAreas, HabitatPreparationSelectionView } from "./habitat-preparation-selection-view.js";
 
@@ -64,7 +65,6 @@ export function captureHabitatPreparationSelection(draft) {
         : "Choose a Catalog selection with prepared inputs.");
     if (state.coverageError) throw new Error(state.coverageError);
     if (state.coverageLoading || !state.coverage) throw new Error("Wait for prepared-input coverage to be checked.");
-    if (!state.coverage.cachedTiles) throw new Error("No prepared inputs are available for this area, year and interpolation. Change these settings or ask an administrator to prepare the inputs.");
     return {kind: "catalogSelection", selection: structuredClone(selection)};
 }
 
@@ -619,7 +619,22 @@ function buildInput(ui, handlers, name, definition, draft) {
  */
 function createSession(draft, dependencies) { return new HabitatSetupSession(draft, dependencies); }
 
+/** Create the map action for exact scientific inputs captured by a completed fit.
+ * @param {Object} ui Host's element, field, button and select builders.
+ * @return {HabitatInputMapPicker} Variable picker using the saved area's grid, year and scientific digest.
+ */
+function buildRunInputMap(ui) {
+    const picker = new HabitatInputMapPicker(ui, "models-run-input-map");
+    picker.renderResult = (invocation, inputMaps, maps) => {
+        const step = invocation.model.definition.steps.find(value => value.operation === "habitat.condition.v1");
+        const area = invocation.inputs[step.inputs.area.input], stack = invocation.inputs[step.inputs.stack.input];
+        picker.render({selection: area.selection, year: stack.year, interpolation: stack.interpolation ?? {},
+            grid: step.inputs.settings.value.output_grid, configurationSha256: inputMaps.configurationSha256}, inputMaps.bands, maps);
+    };
+    return picker;
+}
+
 /** Habitat integration registered once at the model setup boundary.
  * @type {import("./model-setup.js").ModelSetupIntegration}
  */
-export const habitatSetup = Object.freeze({showRunNameHelp: false, createState, createInput, captureInput, restoreInput, restoreState, describeInput, describeSubmissionWait, buildInput, createSession});
+export const habitatSetup = Object.freeze({buildRunInputMap, showRunNameHelp: false, createState, createInput, captureInput, restoreInput, restoreState, describeInput, describeSubmissionWait, buildInput, createSession});

@@ -89,8 +89,7 @@ class HabitatPreparationCoverageResponse(BaseModel):
         year: Assessment year whose current scientific configuration was inspected.
         requiredTiles: Input tiles intersecting the exact selected polygons.
         cachedTiles: Required tiles currently published in the existing cache.
-        missingTiles: Required tiles not yet present. A partial run is allowed
-            when at least one tile is cached.
+        missingTiles: Required tiles that the worker will prepare before fitting.
     """
 
     year: int

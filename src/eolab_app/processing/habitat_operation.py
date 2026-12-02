@@ -12,6 +12,7 @@ from eolab_app.processing.habitat_calculation import (
     HabitatSources,
     habitat_process_target,
 )
+from eolab_app.processing.habitat_earth_engine import HabitatEarthEngineRuntime
 from eolab_app.processing.habitat_runtime import describe_habitat_workload
 from eolab_app.processing.habitat_models import (
     OPERATION,
@@ -51,7 +52,7 @@ async def validate_habitat_submission(
 
     Raises:
         ProcessingError: If Earth Engine inputs lack an authorized prepared Catalog
-            selection, have no cached coverage, or cannot be inspected.
+            selection or cannot be inspected.
         asyncio.CancelledError: After the native coverage reader has stopped.
     """
     coverage = await validate_habitat_preparation_selection(
@@ -172,6 +173,7 @@ def build_habitat_submission(
     """
     queued = QueuedHabitat(
         request=request,
+        prepareMissingInputs=isinstance(request.stack, HabitatEarthEngineStack),
         polygonArea=polygons.get("area"),
         referencePolygons=polygons.get("reference_sites"),
     )
@@ -264,7 +266,16 @@ async def prepare_habitat(
         )
     status, prepared = await context.run_native(
         habitat_process_target,
-        ("prepare", (sources, request, area, queued.referencePolygons)),
+        (
+            "prepare",
+            (
+                sources,
+                request,
+                area,
+                queued.referencePolygons,
+                queued.prepareMissingInputs,
+            ),
+        ),
         None,
         context.native,
     )
@@ -295,7 +306,12 @@ async def prepare_habitat_execution(
         SelectionUnavailableError: If a selected vector cannot be read.
     """
     sources = await resolve_habitat_sources(context, spec.inputs)
-    cache_directory = cast(Path | None, context.operation_settings.get(OPERATION))
+    runtime = context.operation_settings.get(OPERATION)
+    cache_directory = (
+        runtime.cache_directory
+        if isinstance(runtime, HabitatEarthEngineRuntime)
+        else cast(Path | None, runtime)
+    )
     if isinstance(spec.inputs.stack, HabitatEarthEngineStack):
         if cache_directory is None:
             raise ProcessingError(
@@ -304,7 +320,16 @@ async def prepare_habitat_execution(
                 "Ask your administrator to check the server configuration.",
                 503,
             )
-        sources = HabitatSources(sources.rasters, sources.vectors, cache_directory)
+        sources = HabitatSources(
+            sources.rasters,
+            sources.vectors,
+            cache_directory,
+            connection=(
+                runtime.connection
+                if isinstance(runtime, HabitatEarthEngineRuntime)
+                else None
+            ),
+        )
     elif cache_directory is not None:
         root = cache_directory.parent / "habitat-aligned"
         scopes = {}
@@ -363,7 +388,7 @@ def describe_habitat_result(
 
     Returns:
         Raster result fields with localValidation for adapted spatial holdouts and
-        preparedInputCoverage for cached-input runs.
+        preparedInputCoverage for cached-input runs. inputMaps identifies the\n        scientific configuration and individual bands used by an on-demand fit.
         Counts describe available files, not the coverage of valid source pixels.
     """
     result = {"grid": summary["grid"], "validPixels": artifact["valid_pixels"]}
@@ -375,5 +400,10 @@ def describe_habitat_result(
             "requiredTiles": coverage["required_tiles"],
             "cachedTiles": coverage["cached_tiles"],
             "missingTiles": coverage["missing_tiles"],
+        }
+    if artifact.get("input_map_bands"):
+        result["inputMaps"] = {
+            "configurationSha256": coverage["configuration_sha256"],
+            "bands": artifact["input_map_bands"],
         }
     return result

@@ -429,13 +429,15 @@ class QueuedHabitat(HabitatSchema):
     """Keep accepted inputs and both owned polygon roles until worker preparation.
 
     polygonArea holds drawn assessment geometry. referencePolygons holds
-    drawn reference sites. Each is absent when its role uses another source.
+    drawn reference sites. prepareMissingInputs authorizes acquisition for newly
+    admitted Catalog selections. Older jobs remain cache-only. Each is absent when its role uses another source.
     """
 
     operation: Literal["habitat.condition.v1"] = OPERATION
     request: HabitatRequest
     polygonArea: AggregateArea | None = None
     referencePolygons: AggregateArea | None = None
+    prepareMissingInputs: bool = False
 
 
 class HabitatCalculationInputs(HabitatSchema):
@@ -448,7 +450,8 @@ class HabitatCalculationInputs(HabitatSchema):
     earthEngine captures the packaged scientific source definitions for automatic
     inputs; it contains no credentials, local paths or generated reference sites.
     referencePolygons retains the admitted drawing for the worker to rasterize
-    as reference sites on this grid.
+    as reference sites on this grid. prepareMissingInputs carries the queued
+    permission to acquire tiles through worker retries.
     """
 
     operation: Literal["habitat.condition.v1"] = OPERATION
@@ -457,6 +460,7 @@ class HabitatCalculationInputs(HabitatSchema):
     grid: ClipGrid
     earthEngine: RasterStackConfiguration | None = None
     referencePolygons: AggregateArea | None = None
+    prepareMissingInputs: bool = False
 
     @field_validator("earthEngine")
     @classmethod

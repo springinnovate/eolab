@@ -1,5 +1,6 @@
 /** Choose Earth Engine inputs or a named raster stack for Habitat condition. */
 
+import { HabitatInputMapPicker } from "./habitat-input-map-picker.js";
 import { changeInterpolation, interpolationLabels } from "../habitat-interpolation.js";
 
 /** List the source bands included by this role's choices, grouped by analysis period.
@@ -67,7 +68,7 @@ export class HabitatStackView {
         manageInputs.target = "_blank"; manageInputs.rel = "noopener noreferrer";
         const administration = element("p", "", "models-help");
         administration.append(manageInputs, element("span", " (administrator password required)"));
-        this.automatic.append(element("p", "The model uses the tiles your administrator has prepared for the analysis area and assessment year. Areas without prepared inputs are shown as NoData.", "models-help"), administration);
+        this.automatic.append(element("p", "Choose an analysis area, year and interpolation. The model reuses prepared inputs and downloads any missing tiles before fitting.", "models-help"), administration);
         this.datasetSources = element("div", "", "models-habitat-datasets");
         this.datasetGroups = {};
         for (const [role, title, fieldName] of [["predictor", "Select predictor datasets", "predictorDatasets"],
@@ -77,7 +78,8 @@ export class HabitatStackView {
             root.append(summary, list); this.datasetSources.append(root);
             this.datasetGroups[role] = {root, summary, list, title, fieldName, controls: new Map()};
         }
-        this.automatic.append(this.datasetSources);
+        this.inputMap = new HabitatInputMapPicker({element, field, button, options}, `models-${name}-input-map`);
+        this.automatic.append(this.datasetSources, this.inputMap.root);
         this.mapRetry = button("Retry catalog lookup", () => handlers.onRefreshMaps(), "models-action");
         this.automatic.append(this.mapRetry);
         this.acquisitionStatus = element("p", "", "models-help"); this.acquisitionStatus.setAttribute("role", "status");
@@ -190,7 +192,7 @@ export class HabitatStackView {
         else if (!matches.length) status = `Unavailable for ${this.value.year}`;
         else if (matches.length > 1) status = "Multiple layers match. Choose one in the Catalog.";
         else if (!status && Object.keys(this.value.interpolation).length)
-            status = "This Catalog layer uses the interpolation from its published tiles. Changing the run settings only affects the model.";
+            status = "This Catalog layer uses the interpolation from its published tiles. Use Prepare and add to map for this area's selected interpolation.";
         message.textContent = status;
         message.hidden = !status;
     }
@@ -304,7 +306,22 @@ export class HabitatStackView {
         this.catalogRasters = state.catalogRasters;
         this.mapLayers = draft.setupState.mapLayers;
         this.mapRetry.hidden = !this.mapLayers?.error;
-        if (automatic && configuration) this.renderDatasetChoices(configuration);
+        if (automatic && configuration) {
+            this.renderDatasetChoices(configuration);
+            const bands = {};
+            for (const [role, group] of Object.entries(this.datasetGroups)) {
+                const selected = this.value[group.fieldName];
+                for (const dataset of configuration.datasets.filter(item => selected.includes(item.id)))
+                    for (const band of dataset.inputsByRole[role] ?? [])
+                        if (band.id && band.requiredDatasets.every(id => selected.includes(id))) bands[band.id] = band.variable;
+            }
+            const setup = draft.setupState;
+            const settings = setup.selectedSelection && setup.coverage && !setup.coverageLoading && !setup.coverageError
+                ? {selection: setup.selectedSelection, year: this.value.year, interpolation: {...this.value.interpolation},
+                    grid: draft.model.steps.find(step => step.inputs.stack?.input === this.inputName).inputs.settings.value.output_grid} : null;
+            this.inputMap.render(settings, bands, state.habitatInputMaps);
+        }
+        this.inputMap.root.hidden = !configuration;
         this.year.required = automatic;
         this.options(this.year, configuration ? Array.from({length: configuration.maximumYear - configuration.minimumYear + 1},
             (_, index) => ({value: String(configuration.minimumYear + index), label: String(configuration.minimumYear + index)})) :

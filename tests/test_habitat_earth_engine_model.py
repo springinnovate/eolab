@@ -33,6 +33,7 @@ from eolab_app.processing import habitat_calculation, habitat_operation
 from eolab_app.processing.artifacts import LocalJobArtifacts
 from eolab_app.processing.clip_models import RasterClipLimits
 from eolab_app.processing.habitat_earth_engine import (
+    HabitatEarthEngineRuntime,
     HabitatEarthEngineSettings,
     HabitatInterpolation,
     HabitatTiles,
@@ -398,7 +399,7 @@ def _fixture_native_target(
     operation: Literal["prepare", "calculate"],
     arguments: tuple[Any, ...],
 ) -> None:
-    """Run the production target while rejecting all Earth Engine access.
+    """Run the production target with offline transport or enforce cache-only reads.
 
     Args:
         queue: Actual native worker result channel.
@@ -407,6 +408,17 @@ def _fixture_native_target(
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(habitat_calculation, "load_habitat_stack", _fixture_configuration)
+        if operation == "calculate" and arguments[0].connection is not None:
+            _use_offline_earth_engine(
+                patch,
+                [
+                    ({"status": "200"}, _tile_response(column, row))
+                    for row in range(2)
+                    for column in range(3)
+                ],
+            )
+            habitat_calculation.habitat_process_target(queue, operation, arguments)
+            return
         for owner, name in (
             (ee, "Initialize"),
             (ee, "ServiceAccountCredentials"),
@@ -426,6 +438,7 @@ def _fixture_native_target(
     ("coverage", "mixed_interleave"),
     [
         ("complete", False),
+        ("on_demand", False),
         ("partial", False),
         ("new_tile", False),
         ("empty", False),
@@ -447,6 +460,7 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     monkeypatch: pytest.MonkeyPatch,
     coverage: Literal[
         "complete",
+        "on_demand",
         "partial",
         "new_tile",
         "empty",
@@ -548,12 +562,16 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     submission = build_model_job_submission(
         operation.queue(calculation, {}), invocation, None, {}
     )
+    if coverage != "on_demand":
+        # Historical queued calculations may have been admitted for arbitrary
+        # areas. They retain cache-only execution, including partial coverage.
+        submission.specification["calculation"].pop("prepareMissingInputs")
     cache = tmp_path / "habitat-cache"
     prepared_tiles = [
         (column, row)
         for row in range(2)
         for column in range(3)
-        if coverage != "empty"
+        if coverage not in {"on_demand", "empty"}
         and not (coverage in {"partial", "new_tile"} and (column, row) == (1, 1))
         and not (coverage == "selected" and (column, row) == (2, 1))
         and not (coverage == "no_references" and row == 0)
@@ -629,7 +647,15 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         RasterClipLimits(),
         native=native,
         areas=areas,
-        operation_settings={operation.id: cache},
+        operation_settings={
+            operation.id: (
+                HabitatEarthEngineRuntime(
+                    HabitatEarthEngineSettings("project", tmp_path / "key.json"), cache
+                )
+                if coverage == "on_demand"
+                else cache
+            )
+        },
     )
 
     async def run() -> dict[str, Any]:
@@ -732,6 +758,10 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                             "artifact": asdict(artifact),
                         },
                     )
+                if coverage == "on_demand":
+                    prepared_tiles.extend(
+                        (col, row_index) for row_index in range(2) for col in range(3)
+                    )
                 assert len(list(cache.rglob("tile.tif"))) == len(prepared_tiles)
             return row
         finally:
@@ -748,6 +778,12 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     response = ModelJobResponse.model_validate(
         serialize_processing_job({**ready, "progress": persisted})
     )
+    if coverage == "on_demand":
+        assert response.result.inputMaps.bands["d02"] == "NDVI 95th percentile"
+        assert (
+            response.result.inputMaps.configurationSha256
+            == _fixture_configuration(2018).raster_configuration_sha256
+        )
     stages = response.progress.stages
     assembly_index = next(
         i for i, stage in enumerate(stages) if stage.phase == "assembling_habitat_bands"

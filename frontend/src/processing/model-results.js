@@ -41,6 +41,13 @@ function validateRasterResult(result) {
             throw new Error("Processing returned invalid prepared input coverage.");
         }
     }
+    if (result.inputMaps !== undefined) {
+        const maps = result.inputMaps;
+        if (!/^[a-f0-9]{64}$/.test(maps?.configurationSha256) || !maps.bands || Array.isArray(maps.bands) ||
+            typeof maps.bands !== "object" || !Object.entries(maps.bands).length ||
+            !Object.entries(maps.bands).every(([id, label]) => id && typeof label === "string" && label))
+            throw new Error("Processing returned invalid ecosystem input map choices.");
+    }
     if (result.localValidation !== undefined) {
         const validation = result.localValidation;
         if (!validation || !Number.isFinite(validation.blockWidthMeters) || validation.blockWidthMeters <= 0 ||

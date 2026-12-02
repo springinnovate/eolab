@@ -24,6 +24,7 @@ from shapely.geometry import mapping, shape, box
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
+from nhi_terrestrial_integrity_modeling.analysis_config import RasterStackConfiguration
 from nhi_terrestrial_integrity_modeling.habitat_training import IntegrityConfiguration
 from nhi_terrestrial_integrity_modeling.prepared_rasters import RasterBand
 from nhi_terrestrial_integrity_modeling.prepared_runner import run_habitat_condition
@@ -42,6 +43,10 @@ from eolab_app.processing.habitat_models import (
 )
 from eolab_app.processing.habitat_earth_engine import (
     HabitatCacheCoverage,
+    HabitatTiles,
+    HabitatEarthEngineSettings,
+    HabitatEarthEngineConnectionError,
+    get_habitat_tiles,
     get_cached_habitat_tiles,
     load_habitat_stack,
     prepare_habitat_band_views,
@@ -69,6 +74,7 @@ class HabitatSources:
         cache_directory: Private prepared-input cache for the original model
             stack, supplied only for cached-input execution. No connection or
             credentials are needed to read completed tiles.
+        connection: Worker-only credentials for acquiring missing authorized inputs.
         band_cache_directories: Private cache namespaces for selected, authorized manual
             data bands. Reference and assessment masks are specific to each run.
     """
@@ -77,6 +83,7 @@ class HabitatSources:
     vectors: dict[str, ResolvedCatalogSelection]
     cache_directory: Path | None = None
     band_cache_directories: dict[str, Path] = field(default_factory=dict)
+    connection: HabitatEarthEngineSettings | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +91,7 @@ class HabitatArtifact(Artifact):
     """The published similarity score, response maps, diagnostics and input coverage.
 
     Attributes:
+        input_map_bands: Scientific identifiers and display names available for exact input maps.
         valid_pixels: Cells with a defined Reference similarity result.
         local_validation: Actual holdout width in meters and number of groups
             when the fit used fewer regional groups or smaller raster patches.
@@ -95,6 +103,7 @@ class HabitatArtifact(Artifact):
 
     valid_pixels: int
     prepared_input_coverage: HabitatCacheCoverage | None
+    input_map_bands: dict[str, str] | None = field(default=None, kw_only=True)
     local_validation: dict[str, float | int] | None = field(default=None, kw_only=True)
     media_type: str = field(default="image/tiff", kw_only=True)
 
@@ -175,6 +184,7 @@ def prepare_habitat_inputs(
     request: HabitatRequest,
     area: AggregateArea,
     reference_polygons: AggregateArea | None,
+    prepare_missing_inputs: bool = False,
 ) -> HabitatCalculationInputs:
     """Calculate the AOI grid and collect the inputs for a Habitat calculation.
 
@@ -182,6 +192,7 @@ def prepare_habitat_inputs(
         sources: Authorized input paths and AOI vector reader.
         request: Captured layer, preparation and model-owned scientific settings.
         area: Assessment descriptor, with exact geometry for a drawn area.
+        prepare_missing_inputs: Whether admission authorized on-demand preparation.
         reference_polygons: Drawn reference sites captured at admission, if selected.
 
     Returns:
@@ -224,6 +235,7 @@ def prepare_habitat_inputs(
         grid=grid,
         earthEngine=acquisition,
         referencePolygons=reference_polygons,
+        prepareMissingInputs=prepare_missing_inputs,
     )
 
 
@@ -345,7 +357,7 @@ def write_habitat_map_cogs(
 
 
 @contextmanager
-def _mask_habitat_bands(
+def mask_habitat_bands(
     bands: list[RasterBand],
     dataset: rasterio.io.DatasetReader,
     aoi: BaseGeometry,
@@ -430,6 +442,62 @@ def _mask_habitat_bands(
         ]
 
 
+def acquire_habitat_inputs(
+    aoi: BaseGeometry,
+    configuration: RasterStackConfiguration,
+    sources: HabitatSources,
+    directory: Path,
+    progress: NativeStageProgress,
+) -> HabitatTiles:
+    """Prepare every missing tile for an admitted study area before consuming it.
+
+    Args:
+        aoi: Authorized polygons in the scientific stack CRS.
+        configuration: Exact selected year, source methods and grid.
+        sources: Worker cache directory and optional Earth Engine connection.
+        directory: Supervised attempt directory for atomic tile publication.
+        progress: Run progress writer receiving completed tile counts.
+
+    Returns:
+        All intersecting tiles, including any already published by other runs.
+
+    Raises:
+        ProcessingError: If missing tiles cannot be acquired. Completed tiles
+            remain available to subsequent runs.
+    """
+    cache = cast(Path, sources.cache_directory)
+    if sources.connection is None:
+        cached = get_cached_habitat_tiles(aoi, configuration, cache)
+        if cached.missing_tiles:
+            raise ProcessingError(
+                "habitat_earth_engine_unavailable",
+                "Some input tiles still need preparation. Ask an administrator to configure Earth Engine on the worker, then try again.",
+                503,
+            )
+        return cached
+    try:
+        tiles = get_habitat_tiles(
+            aoi,
+            configuration,
+            sources.connection,
+            cache_directory=cache,
+            working_directory=directory,
+            progress=lambda update: progress.report(
+                "fetching_habitat_tiles", update.completed, update.total, "tiles"
+            ),
+            check_cancelled=lambda: None,
+        )
+    except HabitatEarthEngineConnectionError as error:
+        raise ProcessingError("habitat_earth_engine_failed", str(error), 502) from error
+    if tiles.failures:
+        raise ProcessingError(
+            "habitat_tile_download_failed",
+            f"{len(tiles.failures)} input tiles could not be prepared. {tiles.failures[0].detail} Retry to reuse completed tiles.",
+            502,
+        )
+    return tiles
+
+
 def calculate_habitat(
     sources: HabitatSources,
     prepared: HabitatCalculationInputs,
@@ -461,7 +529,8 @@ def calculate_habitat(
         OSError: If result creation or cleanup fails.
     """
     progress = NativeStageProgress(directory)
-    progress.report("opening_habitat_inputs")
+    if prepared.earthEngine is None or not prepared.prepareMissingInputs:
+        progress.report("opening_habitat_inputs")
 
     def report_model_work(phase: str, completed: int, total: int) -> None:
         """Record the runner's actual work callback and the subsequent TIFF close.
@@ -483,6 +552,7 @@ def calculate_habitat(
 
     request = prepared.inputs
     settings = request.settings
+    input_map_bands = None
     input_coverage = None
     with ExitStack() as resources:
         grid = RasterGrid(
@@ -500,8 +570,12 @@ def calculate_habitat(
         }
         if prepared.earthEngine is not None:
             acquisition = prepared.earthEngine
-            tiles = get_cached_habitat_tiles(
-                aoi, acquisition, cast(Path, sources.cache_directory)
+            tiles = (
+                acquire_habitat_inputs(aoi, acquisition, sources, directory, progress)
+                if prepared.prepareMissingInputs
+                else get_cached_habitat_tiles(
+                    aoi, acquisition, cast(Path, sources.cache_directory)
+                )
             )
             if not tiles.tiles:
                 raise ProcessingError(
@@ -536,6 +610,11 @@ def calculate_habitat(
                 )
             )
             selected_bands = predictor_names + response_names
+            if not tiles.missing_tiles and prepared.prepareMissingInputs:
+                input_map_bands = {
+                    tiles.bands[name].identifier: tiles.bands[name].display_name
+                    for name in selected_bands
+                }
             progress.report("opening_habitat_inputs", 0, len(tiles.tiles), "tiles")
             views = resources.enter_context(
                 prepare_habitat_band_views(
@@ -660,7 +739,7 @@ def calculate_habitat(
             for index, name in enumerate(names)
         ]
         bands_in_area = resources.enter_context(
-            _mask_habitat_bands(bands, dataset, aoi, directory, limits)
+            mask_habitat_bands(bands, dataset, aoi, directory, limits)
         )
         result = run_habitat_condition(
             bands_in_area[: len(predictor_names)],
@@ -735,6 +814,7 @@ def calculate_habitat(
         filename=primary.filename,
         valid_pixels=valid_pixels,
         prepared_input_coverage=input_coverage,
+        input_map_bands=input_map_bands,
         local_validation=local_validation,
         additional_outputs=(*additional_maps, diagnostics),
     )
@@ -800,6 +880,10 @@ def habitat_process_target(
         locations = {path: name for name, path in arguments[0].rasters.items()}
         if operation == "calculate":
             locations[arguments[2]] = "run files"
+            if arguments[0].connection is not None:
+                locations[arguments[0].connection.credentials_file] = (
+                    "Earth Engine credentials"
+                )
             if arguments[0].cache_directory is not None:
                 locations[arguments[0].cache_directory] = (
                     "Ecosystem Condition input cache"

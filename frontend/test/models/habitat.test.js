@@ -48,7 +48,7 @@ const earthEngineOptions = {interpolation: {era5_daily: "bilinear", modis_phenol
     grid: {crs: "EPSG:6933", pixelSize: [500, 500], origin: [0, 0], unit: "metre", approximate: false}, datasets: [
         {id: "era5_daily", label: "ERA5 daily aggregates", url: "https://developers.google.com/earth-engine/datasets/catalog/ECMWF_ERA5_DAILY", roles: ["predictor"],
             inputsByRole: {predictor: [
-                {variable: "Annual precipitation", bands: ["total_precipitation"], requiredDatasets: ["era5_daily"], periods: annual},
+                {id: "d20", variable: "Annual precipitation", bands: ["total_precipitation"], requiredDatasets: ["era5_daily"], periods: annual},
                 {variable: "Growing season climate", bands: ["mean_2m_air_temperature", "total_precipitation"], requiredDatasets: ["era5_daily", "modis_phenology"], periods: growingSeason},
                 {variable: "Rainfall variability", bands: ["total_precipitation"], requiredDatasets: ["era5_daily"], periods: rainfallWindow},
             ]}},
@@ -56,7 +56,7 @@ const earthEngineOptions = {interpolation: {era5_daily: "bilinear", modis_phenol
             inputsByRole: {predictor: [{variable: "Growing season climate", bands: ["Greenup_1", "Senescence_1"], requiredDatasets: ["era5_daily", "modis_phenology"], periods: annual}],
                 response: [{variable: "Growing cycles", bands: ["NumCycles"], requiredDatasets: ["modis_phenology"], periods: annual}]}},
         {id: "landsat_ndvi", label: "Landsat NDVI", url: "https://developers.google.com/earth-engine/datasets/catalog/LANDSAT_COMPOSITES_C02_T1_L2_8DAY_NDVI", roles: ["response"],
-            inputsByRole: {response: ["NDVI 95th percentile", "NDVI median"].map(variable => ({variable, bands: ["NDVI"], requiredDatasets: ["landsat_ndvi"], periods: annual}))}},
+            inputsByRole: {response: ["NDVI 95th percentile", "NDVI median"].map((variable, index) => ({id: ["d02", "d03"][index], variable, bands: ["NDVI"], requiredDatasets: ["landsat_ndvi"], periods: annual}))}},
         {id: "srtm_landforms", label: "SRTM landforms", url: "https://developers.google.com/earth-engine/datasets/catalog/CSP_ERGo_1_0_Global_SRTM_landforms", roles: ["predictor"],
             inputsByRole: {predictor: [{variable: "Landform class", bands: ["constant"], requiredDatasets: ["srtm_landforms"],
                 periods: Object.fromEntries(years.map(year => [year, "Fixed map for every assessment year"]))}]}},
@@ -1388,15 +1388,48 @@ for (const cachedTiles of [0, 2, 4]) test("preparation selection with " + cached
     assert.equal(controls.status.getAttribute("role"), "status");
     assert.equal(controls.status.hidden, false);
     assert.equal(controls.source.getAttribute("aria-describedby"), controls.status.id);
-    assert.equal(h.view.setup.run.disabled, cachedTiles === 0);
-    if (cachedTiles === 0) {
-        assert.match(controls.status.textContent, /No prepared inputs.*area, year and interpolation/);
-        await h.controller.submit(); assert.equal(h.requests.length, 0);
-    } else {
-        assert.match(controls.status.textContent, cachedTiles === 4 ? /all 4 required tiles/ : /2 of 4 tiles.*results will be missing/);
-        await h.controller.submit(); assert.equal(h.requests.length, 1);
-        assert.deepEqual(h.requests[0].inputs.area, {kind: "catalogSelection", selection: preparationSelections[0]});
-    }
+    assert.equal(h.view.setup.run.disabled, false);
+    assert.match(controls.status.textContent, cachedTiles === 4 ? /all 4 required tiles/ : new RegExp(`prepare ${4-cachedTiles} missing input tiles before fitting`));
+    await h.controller.submit(); assert.equal(h.requests.length, 1);
+    assert.deepEqual(h.requests[0].inputs.area, {kind: "catalogSelection", selection: preparationSelections[0]});
+});
+
+test("map a selected response from setup before references and a predictor from a completed fit", async t => {
+    const h = await fixture(); t.after(() => h.controller.destroy());
+    const preview = {...model, id: "habitat-input-map", inputs: {variable: {type: "habitat_input_map", label: "Input"}}};
+    h.api.discoverModels = async () => [habitat, preview];
+    const stack = h.view.setup.inputs.stack;
+    h.api.getHabitatPreparationCoverage = async (_area, year) => ({year, requiredTiles: 4, cachedTiles: 0, missingTiles: 4});
+    edit(stack.datasetGroups.response.controls.get("landsat_ndvi").interpolation, "bicubic");
+    await choosePreparationSelection(h);
+    assert.equal(h.view.setup.run.disabled, true, "a fit still needs reference sites");
+    assert.equal(stack.inputMap.add.disabled, false);
+    edit(stack.inputMap.variable, "d03");
+    h.api.submitModelRun = async request => { h.requests.push(request); return job({model: preview, jobId: "2".repeat(32)}); };
+    stack.inputMap.add.dispatchEvent(new Event("click")); await settle();
+    const variable = h.requests[0].inputs.variable;
+    assert.deepEqual(variable, {selection: preparationSelections[0], year: 2018, interpolation: {landsat_ndvi: "bicubic"},
+        grid: habitat.steps[0].inputs.settings.value.output_grid, band: "d03"});
+    assert.equal(h.controller.state.page, "setup");
+    assert.equal(stack.inputMap.add.disabled, true);
+    const maps = fileManifest();
+    maps.files[0].name = "input_map";
+    h.controller.rememberRun(job({model: preview, jobId: "2".repeat(32), status: "ready", artifacts: maps}));
+    await settle();
+    assert.deepEqual(h.shownFiles, [maps.files[0].artifactId]);
+    const digest = "c".repeat(64), artifacts = fileManifest();
+    h.api.getJob = async () => job({model: habitat, status: "ready", expiresAt: artifacts.expiresAt, artifacts,
+        result: {...clipResult, inputMaps: {configurationSha256: digest, bands: {d20: "Annual precipitation"}}}});
+    h.api.readModelInvocation = async () => ({model: {...habitat, definition: habitat}, parameters: {family: "ridge"},
+        inputs: {area: {kind: "catalogSelection", selection: preparationSelections[1]}, stack: {kind: "earthEngine", year: 2017, interpolation: {era5_daily: "nearest"}},
+            references: {kind: "raster", source: h.context.rasters[3]}, habitat_mask: null, preparation: {resampling: {reference_mask: "nearest"}}}});
+    await h.controller.showRun(artifacts.jobId);
+    const saved = h.view.run.inputMap;
+    assert.equal(saved.root.hidden, false);
+    assert.deepEqual(saved.variable.children.map(option => option.textContent), ["Annual precipitation"]);
+    saved.add.dispatchEvent(new Event("click")); await settle();
+    assert.deepEqual(h.requests[1].inputs.variable, {...variable, selection: preparationSelections[1], year: 2017,
+        interpolation: {era5_daily: "nearest"}, configurationSha256: digest, band: "d20"});
 });
 
 test("coverage is checked automatically for the chosen year and area, including after reselection", async t => {
@@ -1411,7 +1444,7 @@ test("coverage is checked automatically for the chosen year and area, including 
     pending[1].resolve({year: 2017, requiredTiles: 4, cachedTiles: 0, missingTiles: 4}); await settle();
     pending[0].resolve({year: 2018, requiredTiles: 4, cachedTiles: 4, missingTiles: 0}); await settle();
     assert.equal(h.controller.state.draft.setupState.coverage.year, 2017);
-    assert.equal(h.view.setup.run.disabled, true);
+    assert.equal(h.view.setup.run.disabled, false);
     await choosePreparationSelection(h, 1);
     pending[2].reject(new Error("Connection interrupted")); await settle();
     assert.match(h.view.setup.inputs.area.preparationSelection.status.textContent, /reselect the analysis area.*Connection interrupted/);
