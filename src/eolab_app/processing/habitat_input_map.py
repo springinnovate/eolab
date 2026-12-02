@@ -96,12 +96,25 @@ def _input_map_methods(request: InputMapRequest) -> HabitatInterpolation:
     Returns:
         Methods for the requested raster. A recorded nearest digest also identifies
         new fits submitted without explicit methods in their public recipe.
+
+    Raises:
+        ProcessingError: If a setup map requests unsupported source settings.
     """
     nearest = nearest_habitat_interpolation()
+    uses_nearest = all(
+        nearest.get(alias) == method for alias, method in request.interpolation.items()
+    )
     if request.configurationSha256 is None:
+        if not uses_nearest:
+            raise ProcessingError(
+                "invalid_interpolation",
+                "New Habitat input maps use nearest-neighbor inputs.",
+                422,
+            )
         return nearest
     if (
-        load_habitat_stack(request.year, nearest).raster_configuration_sha256
+        uses_nearest
+        and load_habitat_stack(request.year, nearest).raster_configuration_sha256
         == request.configurationSha256
     ):
         return nearest

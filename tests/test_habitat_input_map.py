@@ -120,7 +120,6 @@ def test_input_map_requires_prepared_pixels_and_reads_the_selected_band(
                 variable = {
                     "selection": area.selection.model_dump(mode="json", by_alias=True),
                     "year": 2018,
-                    "interpolation": methods,
                     "band": band,
                     "grid": {
                         "crs": "EPSG:6933",
@@ -150,6 +149,7 @@ def test_input_map_requires_prepared_pixels_and_reads_the_selected_band(
                         )
                 if index == 2:
                     variable["configurationSha256"] = digest
+                    variable["interpolation"] = methods
                     worker.operation_settings[op.id] = cache
                 request = ModelRunRequest(
                     requestId="input-map-test-0001",
@@ -163,6 +163,15 @@ def test_input_map_requires_prepared_pixels_and_reads_the_selected_band(
                     inputs={"variable": variable},
                 )
                 bound, invocation = build_model_calculation_request(request, registry)
+                if index == 0:
+                    for stale_methods in (methods, {"unknown_dataset": "nearest"}):
+                        with pytest.raises(ProcessingError, match="nearest-neighbor"):
+                            op.queue(
+                                bound.model_copy(
+                                    update={"interpolation": stale_methods}
+                                ),
+                                {},
+                            )
                 if index == 2:
                     with pytest.raises(ProcessingError, match="no longer installed"):
                         op.queue(
