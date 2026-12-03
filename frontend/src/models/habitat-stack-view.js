@@ -1,27 +1,24 @@
 /** Choose Earth Engine inputs or a named raster stack for Habitat condition. */
 
-import { HabitatInputMapPicker } from "./habitat-input-map-picker.js";
+import { HabitatBandMapAction } from "./habitat-input-map-picker.js";
 
-/** List the source bands included by this role's choices, grouped by analysis period.
- * @param {import("../processing/api.js").HabitatDatasetSource} dataset Prepared source shown in this row.
- * @param {string} role Predictor or response group containing the row.
- * @param {string[]} selected Dataset IDs selected for this role.
- * @param {number} year Requested assessment year.
- * @return {string} Lines pairing each period with its bands, or an explanation when none apply.
+/** Group source descriptions by scientific band so multi-source calculations appear once.
+ * @param {import("../processing/api.js").HabitatDatasetSource[]} datasets Linked Earth Engine sources.
+ * @return {{predictor:Object[],response:Object[]}} Selectable bands with all contributing source periods and links.
  */
-function describeSelectedBands(dataset, role, selected, year) {
-    if (!selected.includes(dataset.id)) return "Excluded from this analysis.";
-    const bandsByPeriod = new Map();
-    for (const input of dataset.inputsByRole[role]) {
-        if (!input.requiredDatasets.every(id => selected.includes(id))) continue;
-        const period = input.periods[year];
-        if (!period) return "Choose a supported assessment year.";
-        if (!bandsByPeriod.has(period)) bandsByPeriod.set(period, new Set());
-        for (const band of input.bands) bandsByPeriod.get(period).add(band);
+export function habitatBandChoices(datasets) {
+    const roles = {predictor: new Map(), response: new Map()};
+    for (const dataset of datasets) {
+        for (const role of dataset.roles) {
+            for (const input of dataset.inputsByRole[role]) {
+                const choices = roles[role];
+                if (!choices.has(input.id)) choices.set(input.id, {id: input.id, label: input.variable,
+                    categorical: input.categorical, sources: []});
+                choices.get(input.id).sources.push({label: dataset.label, url: dataset.url, bands: input.bands, periods: input.periods});
+            }
+        }
     }
-    if (!bandsByPeriod.size) return "No bands used with these dataset choices.";
-    return ["Bands used", ...Array.from(bandsByPeriod, ([period, bands]) =>
-        `${period} · ${[...bands].join(", ")}`)].join("\n");
+    return {predictor: [...roles.predictor.values()], response: [...roles.response.values()]};
 }
 
 /** Choose Habitat datasets or manual rasters while retaining focused controls. */
@@ -68,16 +65,19 @@ export class HabitatStackView {
         const administration = element("p", "", "models-help");
         administration.append(manageInputs, element("span", " (administrator password required)"));
         this.automatic.append(element("p", "Choose an analysis area and year. Maps and fits use locally prepared nearest-neighbor rasters.", "models-help"), administration);
-        this.datasetSources = element("div", "", "models-habitat-datasets");
-        this.datasetGroups = {};
-        for (const [role, title, fieldName] of [["predictor", "Select predictor datasets", "predictorDatasets"],
-            ["response", "Select observed response datasets", "responseDatasets"]]) {
+        this.bandChoices = element("div", "", "models-habitat-datasets");
+        this.bandGroups = {};
+        const weightHelp = "A weight of 1 gives a continuous predictor its usual importance in predictor distance. A weight of 2 doubles its difference after scaling to reference standard deviations. Categories match exactly.";
+        for (const [role, title, fieldName] of [["predictor", "Select predictor bands", "predictorBands"],
+            ["response", "Select observed response bands", "responseBands"]]) {
             const root = element("details", "", "models-details"), summary = element("summary", title), list = element("ul");
             root.open = false;
-            root.append(summary, list); this.datasetSources.append(root);
-            this.datasetGroups[role] = {root, summary, list, title, fieldName, controls: new Map()};
+            root.append(summary);
+            if (role === "predictor") root.append(element("p", weightHelp, "models-help"));
+            root.append(list); this.bandChoices.append(root);
+            this.bandGroups[role] = {root, summary, list, title, fieldName, controls: new Map()};
         }
-        this.automatic.append(this.datasetSources);
+        this.automatic.append(this.bandChoices);
         this.acquisitionStatus = element("p", "", "models-help"); this.acquisitionStatus.setAttribute("role", "status");
         this.retry = button("Retry Earth Engine year choices", () => handlers.onRefreshHabitat(name), "models-action");
         this.automatic.append(this.acquisitionStatus, this.retry);
@@ -96,7 +96,9 @@ export class HabitatStackView {
             const group = element("fieldset", "", "models-vector");
             const rows = element("div", "", "models-vector");
             const add = button(addLabel, () => this.addRow(role), "models-action");
-            group.append(element("legend", title), rows, add);
+            group.append(element("legend", title));
+            if (role === "predictors") group.append(element("p", weightHelp, "models-help"));
+            group.append(rows, add);
             this.groups[role] = {root: group, rows, add};
             this.manual.append(group);
         }
@@ -114,59 +116,81 @@ export class HabitatStackView {
         this.configurationGroup.append(this.status);
     }
 
-    /** Create one stable checkbox for a dataset's use as predictor or response.
-     * @param {"predictor"|"response"} role Scientific role controlled by this checkbox.
-     * @param {import("../processing/api.js").HabitatDatasetSource} dataset Configured source and role requirements.
-     * @return {{root:HTMLElement,checkbox:HTMLInputElement,label:HTMLElement,link:HTMLAnchorElement,details:HTMLElement,map:HabitatInputMapPicker}} Stable analysis and map controls.
+    /** Build a positive numeric weight editor that preserves in-progress decimal input.
+     * @param {HTMLElement} root Row receiving the editor.
+     * @param {string} id Unique control ID.
+     * @param {(value:string)=>void} edit Save the edited text in the draft.
+     * @return {HTMLInputElement} The labeled input.
      */
-    buildDatasetChoice(role, dataset) {
-        const root = this.element("li"), label = this.element("label", "", "models-habitat-dataset-choice");
-        const checkbox = this.element("input"); checkbox.type = "checkbox";
-        const name = this.element("span", dataset.label);
-        label.append(checkbox, name);
-        const link = this.element("a", "Source");
-        link.target = "_blank"; link.rel = "noopener noreferrer";
-        const details = this.element("div", "", "models-habitat-dataset-details");
-        details.id = `models-${this.inputName}-${role}-${dataset.id}-details`;
-        checkbox.setAttribute("aria-describedby", details.id);
-        root.append(label, link, details);
-        const map = new HabitatInputMapPicker(this, `models-${this.inputName}-${role}-${dataset.id}-variable`,
-            `Raster from ${dataset.label} (${role})`);
-        root.append(map.root);
-        checkbox.addEventListener("change", () => {
-            const {fieldName} = this.datasetGroups[role];
-            const selected = this.value[fieldName];
-            this.handlers.onInput(this.inputName, {[fieldName]: checkbox.checked ? [...selected, dataset.id] : selected.filter(id => id !== dataset.id)});
-        });
-        return {root, checkbox, label: name, link, details, map};
+    buildWeight(root, id, edit) {
+        const weight = this.element("input");
+        weight.type = "number"; weight.step = "any"; weight.min = "0"; weight.required = true;
+        weight.addEventListener("input", () => edit(weight.value));
+        root.append(this.field(id, "Predictor distance weight", weight));
+        return weight;
     }
 
-    /** Refresh dataset choices in place so selection, focus and disclosures survive updates.
-     * @param {{datasets:import("../processing/api.js").HabitatDatasetSource[]}} configuration Model-owned dataset choices.
+    /** Build one calculation checkbox and independent map action for a prepared band.
+     * @param {"predictor"|"response"} role Band role.
+     * @param {Object} band Scientific band with contributing sources.
+     * @return {Object} Stable controls for this band.
+     */
+    buildBandChoice(role, band) {
+        const root = this.element("li"), label = this.element("label", "", "models-habitat-dataset-choice");
+        const checkbox = this.element("input"); checkbox.type = "checkbox";
+        label.append(checkbox, this.element("span", band.label));
+        const id = `models-${this.inputName}-${role}-${band.id}`;
+        const details = this.element("div", "", "models-habitat-dataset-details");
+        details.id = id + "-details";
+        checkbox.setAttribute("aria-describedby", details.id);
+        root.append(label, details);
+        const periods = band.sources.map(source => {
+            const link = this.element("a", source.label);
+            link.href = source.url; link.target = "_blank"; link.rel = "noopener noreferrer";
+            const line = this.element("div"), period = this.element("span");
+            line.append(link, period); details.append(line);
+            return period;
+        });
+        const weight = role === "predictor" && !band.categorical ? this.buildWeight(root, id + "-weight",
+            value => this.handlers.onInput(this.inputName, {predictorWeights: {...this.value.predictorWeights, [band.id]: value}})) : null;
+        if (weight) weight.setAttribute("aria-label", `Predictor distance weight for ${band.label}`);
+        const map = new HabitatBandMapAction(this);
+        root.append(map.root);
+        checkbox.addEventListener("change", () => {
+            const {fieldName} = this.bandGroups[role];
+            const selected = this.value[fieldName];
+            this.handlers.onInput(this.inputName, {[fieldName]: checkbox.checked ? [...selected, band.id] : selected.filter(id => id !== band.id)});
+        });
+        return {root, checkbox, details, periods, weight, map};
+    }
+
+    /** Update the selected bands, source periods, weights and map actions for this year.
+     * @param {{predictor:Object[],response:Object[]}} choices Available bands by scientific role.
      * @return {void}
      */
-    renderDatasetChoices(configuration) {
-        for (const [role, group] of Object.entries(this.datasetGroups)) {
-            const datasets = configuration.datasets.filter(dataset => dataset.roles.includes(role));
-            const selected = this.value[group.fieldName];
+    renderBandChoices(choices) {
+        for (const [role, group] of Object.entries(this.bandGroups)) {
+            const bands = choices[role], selected = this.value[group.fieldName];
             for (const [id, controls] of group.controls) {
-                if (!datasets.some(dataset => dataset.id === id)) { controls.root.remove(); group.controls.delete(id); }
+                if (!bands.some(band => band.id === id)) { controls.root.remove(); group.controls.delete(id); }
             }
-            for (const dataset of datasets) {
-                let controls = group.controls.get(dataset.id);
+            for (const band of bands) {
+                let controls = group.controls.get(band.id);
                 if (!controls) {
-                    controls = this.buildDatasetChoice(role, dataset);
-                    group.controls.set(dataset.id, controls); group.list.append(controls.root);
+                    controls = this.buildBandChoice(role, band);
+                    group.controls.set(band.id, controls); group.list.append(controls.root);
                 }
-                controls.label.textContent = dataset.label;
-                controls.details.textContent = describeSelectedBands(dataset, role, selected, this.value.year);
-                const bands = Object.fromEntries(dataset.inputsByRole[role].map(band => [band.id, band.variable]));
-                controls.map.render(this.mapSettings, bands, this.mapActions);
-                controls.checkbox.checked = selected.includes(dataset.id);
-                controls.link.href = dataset.url;
-                controls.link.setAttribute("aria-label", `Source information for ${dataset.label}`);
+                band.sources.forEach((source, index) => {
+                    controls.periods[index].textContent = ` · ${source.periods[this.value.year]} · ${source.bands.join(", ")}`;
+                });
+                controls.checkbox.checked = selected.includes(band.id);
+                if (controls.weight) {
+                    controls.weight.disabled = !controls.checkbox.checked;
+                    if (this.document.activeElement !== controls.weight) controls.weight.value = String(this.value.predictorWeights[band.id] ?? 1);
+                }
+                controls.map.showBand(this.mapSettings && {...this.mapSettings, band: band.id}, band.label, this.mapActions);
             }
-            group.summary.textContent = `${group.title} · ${selected.length} of ${datasets.length} selected`;
+            group.summary.textContent = `${group.title} · ${selected.length} of ${bands.length} selected`;
         }
     }
 
@@ -186,7 +210,7 @@ export class HabitatStackView {
     /** Replace one row and follow a renamed categorical predictor.
      * @param {"predictors"|"responses"} role Scientific role being edited.
      * @param {Object} controls Stable controls identifying the edited row.
-     * @param {{name?:string,raster?:Object|null,resampling?:string}} change New variable name, raster or preparation method.
+     * @param {{name?:string,raster?:Object|null,resampling?:string,weight?:string}} change New variable name, raster or preparation method.
      * @return {void}
      */
     editRow(role, controls, change) {
@@ -223,6 +247,8 @@ export class HabitatStackView {
         root.append(this.field(`models-${id}-name`, "Variable name", name));
         const definition = {type: "raster", label: role === "predictors" ? "Predictor raster" : "Observed response raster"};
         const controls = {root, legend, name, definition, index: this[role].length};
+        if (role === "predictors") controls.weight = this.buildWeight(root, id + "-weight",
+            weight => this.editRow(role, controls, {weight}));
         const raster = this.buildRasterInput(root, id, definition, value => this.editRow(role, controls, {raster: value}),
             resampling => this.editRow(role, controls, {resampling}));
         controls.raster = raster; controls.source = raster.source; controls.resampling = raster.resampling;
@@ -243,14 +269,14 @@ export class HabitatStackView {
         this.source.value = this.value.kind;
         this.manual.hidden = this.manual.disabled = automatic;
         this.automatic.hidden = this.automatic.disabled = !automatic;
-        this.datasetSources.hidden = !configuration;
+        this.bandChoices.hidden = !configuration;
         if (automatic && configuration) {
             const setup = draft.setupState;
             this.mapSettings = setup.selectedSelection ? {selection: setup.selectedSelection, year: this.value.year,
                 interpolation: {},
                 grid: draft.model.steps.find(step => step.inputs.stack?.input === this.inputName).inputs.settings.value.output_grid} : null;
             this.mapActions = state.habitatInputMaps;
-            this.renderDatasetChoices(configuration);
+            this.renderBandChoices(configuration.bands);
         }
         this.year.required = automatic;
         this.options(this.year, configuration ? Array.from({length: configuration.maximumYear - configuration.minimumYear + 1},
@@ -269,6 +295,10 @@ export class HabitatStackView {
                 controls.legend.textContent = label;
                 controls.remove.setAttribute("aria-label", `Remove ${label.toLowerCase()}`);
                 if (this.document.activeElement !== controls.name) controls.name.value = row.name;
+                if (controls.weight) {
+                    controls.weight.parentElement.hidden = controls.weight.disabled = Boolean(row.name.trim()) && row.name === this.value.categoricalPredictor;
+                    if (this.document.activeElement !== controls.weight) controls.weight.value = String(row.weight ?? 1);
+                }
                 this.renderRasterInput(controls.raster, controls.definition, {raster: row.raster, resampling: row.resampling,
                     copiedFromRun: false}, state);
             });

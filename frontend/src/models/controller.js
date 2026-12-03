@@ -1008,7 +1008,9 @@ export class ModelsController {
         try {
             const options = await this.api.getHabitatEarthEngineOptions();
             if (revision !== this.revision || this.destroyed) return;
-            this.state.habitatDatasetLabels = new Map(options.datasets.map(dataset => [dataset.id, dataset.label]));
+            this.state.habitatDatasetLabels = new Map(options.datasets.flatMap(dataset => [
+                [dataset.id, dataset.label], ...Object.values(dataset.inputsByRole).flat().map(band => [band.id, band.variable]),
+            ]));
             this.render();
         } catch {
             // Display names are optional; the saved dataset IDs already identify the inputs.

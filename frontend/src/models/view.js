@@ -703,10 +703,17 @@ export class ModelsView {
                     continue;
                 }
                 if (input.type === "habitat_stack") {
+                    for (const [key, weight] of Object.entries(value.predictorWeights ?? {})) {
+                        const label = value.kind === "earthEngine" ? state.habitatDatasetLabels?.get(key) ?? key : key;
+                        list.append(this.element("dt", `Predictor distance weight for ${label}`), this.element("dd", String(weight)));
+                    }
                     if (value.kind === "earthEngine") {
                         list.append(this.element("dt", input.label), this.element("dd", `Prepared Earth Engine rasters · Assessment year ${value.year}`));
-                        for (const [field, label] of [["predictorDatasets", "Predictor datasets"], ["responseDatasets", "Observed response datasets"]])
-                            list.append(this.element("dt", label), this.element("dd", value[field] == null ? "All configured datasets"
+                        const groups = value.predictorDatasets || value.responseDatasets
+                            ? [["predictorDatasets", "Predictor datasets"], ["responseDatasets", "Observed response datasets"]]
+                            : [["predictorBands", "Predictor bands"], ["responseBands", "Observed response bands"]];
+                        for (const [field, label] of groups)
+                            list.append(this.element("dt", label), this.element("dd", value[field] == null ? "All configured bands"
                                 : value[field].map(id => state.habitatDatasetLabels?.get(id) ?? id).join(", ")));
                         for (const [alias, method] of Object.entries(value.interpolation ?? {})) {
                             list.append(this.element("dt", `Interpolation for ${state.habitatDatasetLabels?.get(alias) ?? alias}`),

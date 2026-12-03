@@ -1,2 +1,2 @@
 # Packaged Habitat condition runner at the reviewed upstream commit.
-nhi-terrestrial-integrity-modeling @ https://codeload.github.com/springinnovate/nhi-terrestrial-integrity-modeling/tar.gz/76e0d9da52c8f11b639af7aad57c881adc320659 --hash=sha256:672342a9c1eb19ab226e6b097c1613ce41f117b06825b0d05252b1ceebd6f823
+nhi-terrestrial-integrity-modeling @ https://codeload.github.com/springinnovate/nhi-terrestrial-integrity-modeling/tar.gz/a4c6a108a8c91ee5d6717dc0270e736027de957e --hash=sha256:2e7be7bcb46949d8c1b7c78bc19f080eeb79074ae1a438c77dcaf410fdcccf18

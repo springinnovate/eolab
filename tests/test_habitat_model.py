@@ -70,10 +70,10 @@ from test_vector_uploads import HEADERS as UPLOAD_HEADERS
 def test_automatic_dataset_defaults_and_selections_survive_saved_roundtrip() -> None:
     """Expand default roles and retain independent canonical choices when persisted."""
     defaults = HabitatEarthEngineStack(kind="earthEngine", year=2018)
-    assert len(defaults.predictorDatasets) == 13
-    assert len(defaults.responseDatasets) == 6
-    assert "modis_phenology" in defaults.predictorDatasets
-    assert "modis_phenology" in defaults.responseDatasets
+    assert len(defaults.predictorBands) == 20
+    assert len(defaults.responseBands) == 18
+    assert "d25" in defaults.predictorBands
+    assert "d04" in defaults.responseBands
     assert HabitatEarthEngineStack.model_validate(defaults) == defaults
     assert (
         HabitatEarthEngineStack.model_validate_json(defaults.model_dump_json())
@@ -83,11 +83,12 @@ def test_automatic_dataset_defaults_and_selections_survive_saved_roundtrip() -> 
     selected = HabitatEarthEngineStack(
         kind="earthEngine",
         year=2018,
-        predictorDatasets=("srtm_landforms", "era5_daily"),
-        responseDatasets=("modis_phenology",),
+        predictorBands=("d35", "d20"),
+        responseBands=("d03",),
+        predictorWeights={"d20": 0.25},
     )
-    assert selected.predictorDatasets == ("era5_daily", "srtm_landforms")
-    assert selected.responseDatasets == ("modis_phenology",)
+    assert selected.predictorBands == ("d20", "d35")
+    assert selected.responseBands == ("d03",)
     assert (
         HabitatEarthEngineStack.model_validate_json(selected.model_dump_json())
         == selected
@@ -97,16 +98,21 @@ def test_automatic_dataset_defaults_and_selections_survive_saved_roundtrip() -> 
 @pytest.mark.parametrize(
     "selection",
     [
-        {"predictorDatasets": []},
-        {"responseDatasets": []},
-        {"predictorDatasets": ["modis_phenology"]},
-        {"responseDatasets": ["landsat_ndvi", "landsat_ndvi"]},
-        {"responseDatasets": ["era5_daily"]},
-        {"predictorDatasets": ["srtm_landforms", "unknown"]},
+        {"predictorBands": []},
+        {"responseBands": []},
+        {"predictorBands": ["modis_phenology"]},
+        {"responseBands": ["d02", "d02"]},
+        {"responseBands": ["d20"]},
+        {"predictorBands": ["d35", "unknown"]},
+        {"predictorWeights": {"d35": 2}},
+        {"predictorWeights": {"d03": 1}},
+        {"predictorWeights": {"d20": 0}},
+        {"predictorWeights": {"d20": float("inf")}},
+        {"predictorBands": ["d35"], "predictorWeights": {"d20": 2}},
     ],
 )
 def test_automatic_dataset_selection_rejects_invalid_role_choices(
-    selection: dict[str, list[str]],
+    selection: dict[str, object],
 ) -> None:
     """Reject empty, duplicate, unknown, wrong-role or incomplete band selections.
 

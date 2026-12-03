@@ -99,7 +99,7 @@ def test_habitat_options_use_the_packaged_configuration_without_credentials(
         and all(
             set(entry["periods"]) == {str(year) for year in range(2015, 2020)}
             and entry["bands"]
-            and source["id"] in entry["requiredDatasets"]
+            and isinstance(entry["categorical"], bool)
             for entry in source["inputsByRole"][role]
         )
         for source in datasets
@@ -110,24 +110,21 @@ def test_habitat_options_use_the_packaged_configuration_without_credentials(
         (
             entry["periods"]["2018"],
             tuple(entry["bands"]),
-            tuple(entry["requiredDatasets"]),
         )
         for entry in daily
     } == {
-        ("2018", ("maximum_2m_air_temperature",), ("era5_daily",)),
-        ("2018", ("minimum_2m_air_temperature",), ("era5_daily",)),
-        ("2018", ("total_precipitation",), ("era5_daily",)),
+        ("2018", ("maximum_2m_air_temperature",)),
+        ("2018", ("minimum_2m_air_temperature",)),
+        ("2018", ("total_precipitation",)),
         (
             "2018 growing season",
             ("mean_2m_air_temperature",),
-            ("era5_daily", "modis_phenology"),
         ),
         (
             "2018 growing season",
             ("total_precipitation",),
-            ("era5_daily", "modis_phenology"),
         ),
-        ("2009–2018 rainfall variability", ("total_precipitation",), ("era5_daily",)),
+        ("2009–2018 rainfall variability", ("total_precipitation",)),
     }
     (soil,) = sources_by_label["SoilGrids organic carbon"]["inputsByRole"]["predictor"]
     assert soil["bands"] == ["soc_5-15cm_mean"]

@@ -531,12 +531,13 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     )
     if coverage in {"selected", "categorical_only", "continuous_only"}:
         request.inputs["stack"].update(
-            predictorDatasets={
-                "selected": ["srtm_landforms", "era5_daily"],
-                "continuous_only": ["era5_daily"],
-                "categorical_only": ["srtm_landforms"],
+            predictorBands={
+                "selected": ["d35", "d20"],
+                "continuous_only": ["d20"],
+                "categorical_only": ["d35"],
             }[coverage],
-            responseDatasets=["modis_phenology"],
+            responseBands=["d04"],
+            predictorWeights={"d20": 2.5} if coverage == "selected" else {},
         )
     calculation, invocation = build_model_calculation_request(
         request, ModelRegistry((habitat_definition,))
@@ -892,12 +893,11 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         role: tuple(
             name
             for name, band in named
-            if band.role == role
-            and all(key in selected for key in band.source_dataset_keys)
+            if band.role == role and band.identifier in selected
         )
         for role, selected in (
-            ("predictor", calculation.stack.predictorDatasets),
-            ("response", calculation.stack.responseDatasets),
+            ("predictor", calculation.stack.predictorBands),
+            ("response", calculation.stack.responseBands),
         )
     }
     assert provenance["variables"]["predictors"] == list(selected_names["predictor"])
@@ -982,6 +982,11 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                 include=set(IntegrityConfiguration.__dataclass_fields__) - {"family"}
             ),
         ),
+        predictor_distance_weights={
+            name: 2.5
+            for name, band in named
+            if coverage == "selected" and band.identifier == "d20"
+        },
         categorical_predictor_name=next(
             (
                 name
@@ -1006,6 +1011,18 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
             file["id"]: file["storage_name"]
             for file in ready["artifact"]["manifest"]["files"]
         }
+        distance_file = next(
+            file for file in other_files if file.name == "environmental_distance"
+        )
+        with (
+            rasterio.open(
+                artifacts.artifact_path(
+                    ready["attempt_id"], published[distance_file.artifactId]
+                )
+            ) as actual,
+            rasterio.open(expected.environmental_distance) as direct,
+        ):
+            np.testing.assert_array_equal(actual.read(), direct.read())
         for band, file in enumerate(response_maps, start=1):
             path = artifacts.artifact_path(
                 ready["attempt_id"], published[file.artifactId]

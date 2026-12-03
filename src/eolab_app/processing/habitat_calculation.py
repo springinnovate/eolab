@@ -472,7 +472,7 @@ def calculate_habitat(
 
     Args:
         sources: Authorized raster/vector inputs and the private prepared-input cache.
-        prepared: Captured stack, selected dataset roles, AOI, output grid,
+        prepared: Captured stack, selected band IDs and weights, AOI, output grid,
             resampling and scientific settings. Cached inputs retain their full
             acquisition identity; only selected bands are prepared and fitted.
         directory: Private attempt directory owned and cleaned by Processing.
@@ -536,19 +536,18 @@ def calculate_habitat(
             predictor_names = tuple(
                 name
                 for name, band in bands.items()
-                if band.role == "predictor"
-                and all(
-                    key in stack.predictorDatasets for key in band.source_dataset_keys
-                )
+                if band.identifier in stack.predictorBands
             )
             response_names = tuple(
                 name
                 for name, band in bands.items()
-                if band.role == "response"
-                and all(
-                    key in stack.responseDatasets for key in band.source_dataset_keys
-                )
+                if band.identifier in stack.responseBands
             )
+            distance_weights = {
+                name: stack.predictorWeights[band.identifier]
+                for name, band in bands.items()
+                if band.identifier in stack.predictorWeights
+            }
             selected_bands = predictor_names + response_names
             plan = prepared.tilePlan
             if (
@@ -627,6 +626,7 @@ def calculate_habitat(
             stack = cast(HabitatRasterStack, request.stack)
             predictor_names = tuple(layer.name for layer in stack.predictors)
             response_names = tuple(layer.name for layer in stack.responses)
+            distance_weights = stack.predictorWeights
             categorical_predictor = stack.categoricalPredictor
             band_paths = resources.enter_context(
                 prepare_manual_habitat_bands(
@@ -725,6 +725,7 @@ def calculate_habitat(
             directory / "habitat-output",
             configuration,
             categorical_predictor_name=categorical_predictor,
+            predictor_distance_weights=distance_weights,
             samples_per_class_per_block=settings.samples_per_class_per_block,
             random_seed=settings.random_seed,
             tile_size_pixels=settings.tile_size_pixels,
