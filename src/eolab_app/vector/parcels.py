@@ -2,6 +2,8 @@
 
 from collections.abc import Callable, Mapping
 from concurrent.futures import CancelledError
+from contextlib import closing
+from dataclasses import replace
 from threading import Event
 from time import monotonic
 from typing import Any
@@ -14,11 +16,13 @@ from eolab_app.catalog_selection import (
     SelectionUnavailableError,
 )
 from eolab_app.vector.parcel_models import (
+    ParcelFocus,
     ParcelId,
     ParcelIdType,
     ParcelIdValidation,
     ParcelRow,
     ParcelRowsPage,
+    ParcelTarget,
 )
 from eolab_app.vector_fields import visit_vector_fields
 
@@ -309,15 +313,9 @@ def lookup_parcel(
     if cancellation_requested is not None and cancellation_requested():
         raise CancelledError("Parcel reading was canceled")
     id_type = _validate_parcel_schema(resolved, id_field, ())
-    if parcel_id.type != id_type:
+    predicate = _parcel_id_predicate(id_field, id_type, parcel_id)
+    if predicate is None:
         return False
-    if id_type == "integer":
-        if not -(2**63) <= int(parcel_id.value) < 2**63:
-            return False
-        literal = parcel_id.value
-    else:
-        literal = "'" + parcel_id.value.replace("'", "''") + "'"
-    identifier = '"' + id_field.replace('"', '""') + '"'
     found = False
     stop = Event()
 
@@ -344,7 +342,7 @@ def lookup_parcel(
         cancellation_requested,
         filtered=False,
         deadline=deadline,
-        original_where=f"{identifier} = {literal}",
+        original_where=predicate,
     )
     return found
 
@@ -442,3 +440,122 @@ def read_parcel_rows(
         offset=offset,
         nextOffset=offset + len(rows) if stop.is_set() else None,
     )
+
+
+def _parcel_id_predicate(id_field: str, id_type: ParcelIdType, parcel_id: ParcelId) -> str | None:
+    """Build an indexed native equality predicate from one typed original ID.
+
+    Args:
+        id_field: Original field validated by the source owner.
+        id_type: Authoritative scalar type.
+        parcel_id: Unmodified text or lossless integer identity.
+
+    Returns:
+        A quoted OGR predicate, or None for an incompatible type or range.
+    """
+    if parcel_id.type != id_type:
+        return None
+    if id_type == "integer":
+        if not -(2**63) <= int(parcel_id.value) < 2**63:
+            return None
+        literal = parcel_id.value
+    else:
+        literal = "'" + parcel_id.value.replace("'", "''") + "'"
+    identifier = '"' + id_field.replace('"', '""') + '"'
+    return f"{identifier} = {literal}"
+
+
+def locate_parcel(
+    resolved: ResolvedCatalogSelection,
+    id_field: str,
+    fields: tuple[str, ...],
+    target: ParcelTarget,
+) -> ParcelRowsPage:
+    """Locate one filtered parcel by original ID or a point on its map polygon.
+
+    Args:
+        resolved: Authorized original source and ordinary attribute/spatial filter.
+        id_field: Original text or integer unique parcel identity.
+        fields: Original scalar attributes requested for the resulting row.
+        target: Typed ID or WGS84 longitude and latitude. Overlap picks the
+            first exact covering parcel in native order.
+
+    Returns:
+        At most one original row with its geographic extent and a point on its
+        surface. The offset is its index in the filtered roster. An empty result means the target is outside the active layer.
+
+    Raises:
+        GeometryValidationError: The field, geometry or bounded source read fails.
+        SelectionUnavailableError: The source is unavailable.
+    """
+    from math import inf, nextafter
+
+    from pyproj import Transformer
+    from shapely.geometry import Point
+
+    from eolab_app.feature_intersection import iter_original_features
+    from eolab_app.native_vector import open_native_vector_layer
+
+    limits = VectorReadLimits()
+    deadline = monotonic() + limits.seconds
+    id_type = _validate_parcel_schema(resolved, id_field, fields)
+    roster = resolved
+    empty = ParcelRowsPage(rows=(), offset=0, nextOffset=None)
+    bbox = None
+    point = None
+    if isinstance(target, ParcelId):
+        predicate = _parcel_id_predicate(id_field, id_type, target)
+        if predicate is None:
+            return empty
+        where = f"({resolved.where}) AND ({predicate})" if resolved.where else predicate
+        resolved = replace(resolved, where=where)
+    else:
+        point = Point(*target)
+        with open_native_vector_layer(resolved) as layer:
+            crs = layer.GetSpatialRef()
+            if crs is None:
+                raise GeometryValidationError("The parcel layer has no coordinate system.")
+            x, y = Transformer.from_crs(4326, crs.ExportToWkt(), always_xy=True).transform(*target, errcheck=True)
+            bbox = (nextafter(x, -inf), nextafter(y, -inf), nextafter(x, inf), nextafter(y, inf))
+    with closing(iter_original_features(resolved, limits, deadline, native_bbox=bbox)) as originals:
+        for _, properties, geometry in originals:
+            parcel_id = _encode_parcel_id(properties[id_field], id_type)
+            if point is None and parcel_id != target:
+                continue
+            if point is not None and (geometry is None or not geometry.covers(point)):
+                continue
+            focus = None
+            if geometry is not None:
+                anchor = geometry.representative_point()
+                focus = ParcelFocus(bounds=geometry.bounds, position=(anchor.x, anchor.y))
+            row = ParcelRow(id=parcel_id, properties={
+                field: None if properties[field] is None else str(properties[field]) for field in fields
+            }, focus=focus)
+            break
+        else:
+            return empty
+
+    # The selected row can be on a different page. Count exact matches in the
+    # same native order as read_parcel_rows without decoding their geometries.
+    offset = 0
+    stop = Event()
+
+    def count_before_selected(properties: Mapping[str, Any]) -> None:
+        """Count rows in the applied filter before the selected parcel.
+
+        Args:
+            properties: Original ID and attributes needed by the current filter.
+        """
+        nonlocal offset
+        if roster.matches is None and not matches_filter(roster.selection.filter, properties):
+            return
+        if _encode_parcel_id(properties[id_field], id_type) == row.id:
+            stop.set()
+        else:
+            offset += 1
+
+    _visit_parcel_attributes(
+        roster, tuple(dict.fromkeys((id_field, *roster.selection.filter.fields))),
+        count_before_selected, stop, limits, None, filtered=True, deadline=deadline,
+    )
+    return ParcelRowsPage(rows=(row,), offset=offset, nextOffset=None)

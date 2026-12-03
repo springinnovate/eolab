@@ -664,3 +664,27 @@ export async function countVectorFilter(source, filter, signal, fetchImplementat
     if (!valid) throw new VectorRenderingRequestError("Vector filter count returned an invalid response.");
     return result;
 }
+
+
+/** Read an exact filtered parcel page or locate one original parcel on the map.
+ * @param {{collectionId:string,itemId:string,calculatedFields?:Object[]}} source Catalog source and view fields.
+ * @param {Object} filter Live applied map-layer filter.
+ * @param {string} idField Original unique parcel field.
+ * @param {{offset?:number,limit?:number,locate?:{type:string,value:string}|number[]}} query Page or selected ID/click.
+ * @param {AbortSignal} signal Cancellation when the source, selection or workspace changes.
+ * @return {Promise<{rows:Object[],offset:number,nextOffset:number|null}>} Filtered original rows and optional map focus.
+ * @throws {Error} If the authoritative parcel source cannot be read.
+ */
+export async function readCatalogParcels(source, filter, idField, query, signal) {
+    const response = await fetch("/api/vector-sampling/parcels/rows", {
+        method: "POST", credentials: "same-origin", cache: "no-store", signal,
+        headers: {"Content-Type": "application/json", "X-EOLab-Uploads": "1", "X-EOLab-Processing": "1"},
+        body: JSON.stringify({collectionId: source.collectionId, itemId: source.itemId,
+            calculatedFields: source.calculatedFields ?? [], filter, idField, ...query}),
+    });
+    if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(typeof result.detail === "string" ? result.detail : "Could not read parcels. Refresh the scenario to try again.");
+    }
+    return response.json();
+}

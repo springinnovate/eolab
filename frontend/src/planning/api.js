@@ -1,6 +1,8 @@
 /** Same-site persistence and parcel identity checks for private planning tools. */
 
 /**
+ * @typedef {{type:"string"|"integer",value:string}} ParcelId
+ * @typedef {{id:string,name:string,revision:number,toolId:string,toolRevision:number}} Scenario
  * @typedef {{id:string,definition:Object}} PlanningLayer
  * @typedef {{id:string,label:string}} PlanningIntervention
  * @typedef {{title:string,layers:PlanningLayer[],aoiLayerId:string,parcelLayerId:string,parcelIdField:string,interventions:PlanningIntervention[]}} PlanningDocument
@@ -125,6 +127,66 @@ export class PlanningApiClient {
             throw new PlanningRequestError("The parcel ID check returned an invalid result.", 0);
         }
         return value;
+    }
+
+    /** Open a participant's tool definition using the shared link.
+     * @param {string} toolId Opaque planning tool identity. @param {AbortSignal} signal Cancellation.
+     * @return {Promise<PlanningRecord>} Current tool, irrespective of authorship.
+     * @throws {PlanningRequestError|Error} For unavailable tools and invalid responses.
+     */
+    async definition(toolId, signal) {
+        const tool = parseRecord(await this.request(`/api/planning/tools/${planningId(toolId)}/definition`, "GET", undefined, signal));
+        if (tool.id !== toolId) throw new PlanningRequestError("The service returned a different planning tool.", 0);
+        return tool;
+    }
+
+    /** List this participant's scenarios for the opened tool.
+     * @param {string} toolId Tool identity. @param {AbortSignal} signal Cancellation.
+     * @return {Promise<Scenario[]>} Private saved scenario choices.
+     * @throws {PlanningRequestError|Error} If the request fails.
+     */
+    scenarios(toolId, signal) {
+        return this.request(`/api/planning/tools/${planningId(toolId)}/scenarios`, "GET", undefined, signal);
+    }
+
+    /** Create one private scenario against the opened tool revision.
+     * @param {PlanningRecord} tool Opened definition. @param {string} name Participant's name for this scenario.
+     * @return {Promise<Scenario>} Saved empty scenario. @throws {PlanningRequestError|Error} If creation fails.
+     */
+    createScenario(tool, name) {
+        return this.request(`/api/planning/tools/${planningId(tool.id)}/scenarios`, "POST", {name, expectedToolRevision: tool.revision});
+    }
+
+    /** Read all saved decisions at a single scenario revision, including excluded parcels.
+     * @param {Scenario} scenario Acknowledged metadata. @param {AbortSignal} signal Cancellation.
+     * @return {Promise<Map<string,{parcelId:ParcelId,interventionId:string}>>} Assignments keyed by original ID value.
+     * @throws {PlanningRequestError|Error} If the saved revision changed or the read fails.
+     */
+    async assignments(scenario, signal) {
+        const saved = new Map();
+        let offset = 0;
+        do {
+            const query = new URLSearchParams({expectedRevision: String(scenario.revision), offset: String(offset), limit: "100"});
+            const page = await this.request(`/api/planning/scenarios/${planningId(scenario.id)}/assignments?${query}`, "GET", undefined, signal);
+            if (page.revision !== scenario.revision || page.offset !== offset ||
+                !(page.nextOffset === null || Number.isSafeInteger(page.nextOffset) && page.nextOffset > offset)) {
+                throw new PlanningRequestError("Saved assignments changed. Reopen the scenario to refresh them.", 0);
+            }
+            for (const assignment of page.assignments) saved.set(assignment.parcelId.value, assignment);
+            offset = page.nextOffset;
+        } while (offset !== null);
+        return saved;
+    }
+
+    /** Change or clear a single owned assignment with both revision checks.
+     * @param {Scenario} scenario Last acknowledged scenario. @param {number} toolRevision Opened tool revision.
+     * @param {ParcelId} parcelId Original typed parcel. @param {string|null} interventionId Choice or clear.
+     * @return {Promise<Scenario>} Saved revision. @throws {PlanningRequestError|Error} If validation or saving fails.
+     */
+    assign(scenario, toolRevision, parcelId, interventionId) {
+        return this.request(`/api/planning/scenarios/${planningId(scenario.id)}/assignment`, "PUT", {
+            parcelId, interventionId, expectedRevision: scenario.revision, expectedToolRevision: toolRevision,
+        });
     }
 
     /** Send same-site JSON without converting cancellation into a domain error.

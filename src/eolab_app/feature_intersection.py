@@ -474,6 +474,7 @@ def iter_original_features(
     feature_ids: Iterable[int] | None = None,
     read_geometry: bool = True,
     native_coordinates: bool = False,
+    native_bbox: tuple[float, float, float, float] | None = None,
 ) -> Generator[tuple[int, Mapping[str, Any], BaseGeometry | None], None, None]:
     """Open the target's original point, line or polygon features with their IDs.
 
@@ -485,6 +486,7 @@ def iter_original_features(
             layer's exact field and bound spatial filters still apply.
         read_geometry: Whether to decode and project original geometry. False
             reads attributes only, without requiring a CRS or coordinate budget.
+        native_bbox: Optional native candidate envelope for a sequential spatial read.
         native_coordinates: Keep decoded coordinates in the file's CRS for
             a lasso already projected into that layer. The default returns WGS84.
 
@@ -510,6 +512,7 @@ def iter_original_features(
         layer,
         ignore_geometry=not read_geometry,
         where=layer.where if feature_ids is None else None,
+        bbox=native_bbox,
     ) as original:
         crs = original.GetSpatialRef() if read_geometry else None
         if read_geometry and crs is None:

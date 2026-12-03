@@ -181,7 +181,7 @@ Use **Planning tools** to define an area, a parcel layer, and the interventions 
 
 Finish or cancel any polygon in progress before saving the tool. EOLab saves the selected drawings on the site. When you reopen a tool, remembered map, or published map linked to a drawing, it loads the latest saved polygons. Each view keeps its own layer name, filters, and style. Removing a layer from the map leaves its saved drawing available.
 
-The **Planning API** lets participants save private scenarios with one intervention per parcel. Its reference is at `/docs`. After the first scenario, the parcel dataset, ID field, and existing intervention names stay fixed. You can still add interventions or change the area and filters. Deleting a drawn parcel keeps its assignment. You can clear the assignment or undo the deletion to restore the parcel with its assignment.
+Use **Open scenarios** beside a saved tool, or copy that link for another participant. Create a named scenario, select a parcel on the map or from the list, choose an intervention, and select **Save intervention**. Reopen the same link in the same browser to return to a private scenario. The **Saved parcel assignments** list retains decisions for parcels outside the current filter. The Planning API reference is at `/docs`. After the first scenario, the parcel dataset, ID field, and existing intervention names stay fixed. You can still add interventions or change the area and filters. Deleting a drawn parcel keeps its assignment. You can clear the assignment or undo the deletion to restore the parcel with its assignment.
 
 ### Draw, upload, and share
 

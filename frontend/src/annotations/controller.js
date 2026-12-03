@@ -929,6 +929,40 @@ export class AnnotationController {
         }));
     }
 
+    /** Return page and location reads over the live, filtered polygons of one saved drawing.
+     * @param {string} key Retained map layer identity.
+     * @return {{version:string,read:(query:Object,signal:AbortSignal)=>Promise<Object>}|null} Page reader or null for other sources.
+     */
+    parcelSource(key) {
+        const layer = this.model.layers.find(item => `local:annotation:${item.id}` === key);
+        if (!layer?.drawingSource || !this.layers.has(layer.id)) return null;
+        const version = JSON.stringify([layer.drawingSource.revision, layer.drawingSource.pending, layer.filter, layer.polygons.map(polygon => polygon.id)]);
+        return {version, read: async ({offset = 0, limit = 25, locate}, signal) => {
+            signal.throwIfAborted();
+            const polygons = matchingAnnotationPolygons(this.displayLayer(layer));
+            let matches;
+            if (Array.isArray(locate)) {
+                const hit = this.layers.get(layer.id).polygonsAt({lng: locate[0], lat: locate[1]})[0];
+                matches = hit ? [hit] : [];
+            } else if (locate) {
+                matches = polygons.filter(polygon => polygon.id === locate.value && locate.type === "string");
+            } else {
+                matches = polygons.slice(offset, offset + limit);
+            }
+            const rows = matches.map(polygon => {
+                const row = {id: {type: "string", value: polygon.id}, properties: {name: polygon.name}};
+                if (locate) {
+                    const bounds = this.leaflet.latLngBounds(polygon.vertices.map(([lng, lat]) => [lat, lng]));
+                    row.focus = {position: Array.isArray(locate) ? locate : polygon.vertices[0],
+                        bounds: [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()]};
+                }
+                return row;
+            });
+            return {rows, offset: locate && matches.length ? polygons.findIndex(polygon => polygon.id === matches[0].id) : offset,
+                nextOffset: !locate && offset + limit < polygons.length ? offset + limit : null};
+        }};
+    }
+
     /** Save the chosen drawing's committed polygons before another capability retains its source reference.
      * @param {string} key Attached local drawing key.
      * @return {Promise<string>} Reusable drawing-source UUID after pending changes are saved.

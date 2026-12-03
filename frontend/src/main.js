@@ -106,6 +106,8 @@ import { createSavedMapLeafletViewport } from "./saved-map-view/leaflet-viewport
 import { SavedMapViewLocalStorage } from "./saved-map-view/local-storage.js";
 import { PlanningController } from "./planning/controller.js";
 import { PlanningView } from "./planning/view.js";
+import { showFeatureLocation } from "./vector/leaflet.js";
+import { readCatalogParcels } from "./vector/api.js";
 import { PlanningApiClient } from "./planning/api.js";
 import "./planning/style.css";
 import { VectorFeatureInspectorController } from "./vector/feature-inspector.js";
@@ -2112,8 +2114,7 @@ async function initializeCatalog(
     });
     if (!isSharedViewer) {
         planning = new PlanningController({
-            api: new PlanningApiClient(),
-            view: new PlanningView(document),
+            api: new PlanningApiClient(), view: new PlanningView(document),
             /** List custom Catalog polygons and local drawings through their source owners.
              * @return {Object[]} Detached choices from the current ordinary map views.
              */
@@ -2158,6 +2159,21 @@ async function initializeCatalog(
             editLayerFilter: key => vectorFilterControls.open(key),
             onOpen: () => mapInspection.showPlanning(),
             onClose: () => { mapInspection.hidePlanning(); leafletMap.getContainer().focus(); },
+            /** Read original rows and map locations using the live retained view's filter.
+             * @param {string} key Parcel view identity. @param {string} idField Tool's original ID field.
+             * @return {{version:string,read:Function}|null} Applied source or null when the layer is unavailable.
+             */
+            getParcelSource: (key, idField) => {
+                const drawing = annotations?.parcelSource(key);
+                if (drawing) return drawing;
+                const record = mapLayerController.getRecord(key);
+                if (record?.adapter !== vectorMapLayerAdapter) return null;
+                const source = record.adapter.describeSource(record).source;
+                const filter = record.adapter.exportFilterState(record) ?? EMPTY_VECTOR_FILTER;
+                return {version: JSON.stringify([key, source, filter]),
+                    read: (query, signal) => readCatalogParcels(source, filter, idField, query, signal)};
+            },
+            showLocation: (focus, label, zoom) => showFeatureLocation(L, leafletMap, focus, label, zoom),
         });
         mapInspection.subscribeActiveTool(tool => planning.setActive(tool === "planning"));
     } else document.querySelector("#open-planning").hidden = true;
@@ -2355,6 +2371,7 @@ async function initializeCatalog(
      * @return {void}
      */
     function exploreMap(event) {
+        if (!mapLayerEditing && !drawingEditing && planning?.selectAt([event.latlng.lng, event.latlng.lat])) return;
         const { rasterValues, featurePicking, histogramBox } = mapPointerActions;
         if (!rasterValues && !featurePicking && !histogramBox) return;
         mapInspection.beginMapClick(event.latlng);
@@ -2415,7 +2432,7 @@ async function initializeCatalog(
                 }
                 return annotationSessions.requestDrawing(id);
             },
-            onCommittedChange: () => { annotationSessions?.committedLayersChanged(); refreshSpatialFilters?.(); vectorSampling.refresh(); summarySampling.refresh(); vectorFilterControls.refresh(); savedMapViewController?.scheduleRemember(); },
+            onCommittedChange: () => { planning?.refreshMapLayers(); annotationSessions?.committedLayersChanged(); refreshSpatialFilters?.(); vectorSampling.refresh(); summarySampling.refresh(); vectorFilterControls.refresh(); savedMapViewController?.scheduleRemember(); },
             onFilter: key => vectorFilterControls.open(key),
             onHoverInvalidated: () => mapFeatureHover?.hide(),
             onEditingChange: editing => {
@@ -2449,6 +2466,8 @@ async function initializeCatalog(
                 mapOrderedLayerIds: [...annotationSessions.bookmarkedLayerIds(),
                     ...annotations.drawingLayers().filter(layer => layer.drawingLayerId).map(layer => layer.localLayerId)] });
             void annotationSessions.refresh();
+            const toolId = new URL(globalThis.location.href).searchParams.get("planningTool");
+            if (toolId && planning) void planning.openParticipant(toolId);
         });
         if (isSharedViewer) await restoringMap;
     }

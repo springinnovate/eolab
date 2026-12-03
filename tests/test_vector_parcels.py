@@ -5,7 +5,7 @@ from concurrent.futures import CancelledError
 from typing import Any
 
 import pytest
-from osgeo import ogr
+from osgeo import ogr, osr
 from pydantic import ValidationError
 
 from eolab_app.attribute_filter import VectorFilter, ogr_predicate
@@ -21,6 +21,7 @@ from eolab_app.vector.parcel_models import (
     ParcelRowsRequest,
 )
 from eolab_app.vector.parcels import (
+    locate_parcel,
     lookup_parcel,
     read_parcel_rows,
     validate_parcel_ids,
@@ -37,6 +38,7 @@ def write_parcels(
     driver_name: str = "GPKG",
     predicate: VectorFilter | None = None,
     id_field: str = "parcel_id",
+    polygons: list[str] | None = None,
 ) -> ResolvedCatalogSelection:
     """Write a real layer with null geometries and known original scalar fields.
 
@@ -45,7 +47,8 @@ def write_parcels(
         rows: Original properties for every feature, including invalid IDs.
         id_type: Native OGR ID field type.
         id_subtype: Optional Boolean subtype for ID rejection tests.
-        geometry_type: Declared geometry schema; geometry itself stays null.
+        geometry_type: Declared geometry schema.
+        polygons: Optional WGS84 test polygons, one WKT per row. Omission keeps geometries null.
         driver_name: Native writer, GeoPackage or Shapefile.
         predicate: Optional selected-row predicate, excluded from ID validation.
         id_field: Original identifier column name, including quoted names.
@@ -55,7 +58,11 @@ def write_parcels(
     """
     path = tmp_path / ("parcels.gpkg" if driver_name == "GPKG" else "parcels.shp")
     with ogr.GetDriverByName(driver_name).CreateDataSource(str(path)) as dataset:
-        layer = dataset.CreateLayer("parcels", geom_type=geometry_type)
+        crs = None
+        if polygons is not None:
+            crs = osr.SpatialReference()
+            crs.ImportFromEPSG(4326)
+        layer = dataset.CreateLayer("parcels", srs=crs, geom_type=geometry_type)
         identifier = ogr.FieldDefn(id_field, id_type)
         identifier.SetSubType(id_subtype)
         layer.CreateField(identifier)
@@ -65,8 +72,10 @@ def write_parcels(
             ("large", ogr.OFTInteger64),
         ):
             layer.CreateField(ogr.FieldDefn(name, kind))
-        for properties in rows:
+        for index, properties in enumerate(rows):
             feature = ogr.Feature(layer.GetLayerDefn())
+            if polygons is not None:
+                feature.SetGeometry(ogr.CreateGeometryFromWkt(polygons[index]))
             for name, value in properties.items():
                 if value is not None:
                     feature.SetField(name, value)
@@ -617,3 +626,34 @@ def test_lookup_request_accepts_only_original_catalog_identity(
                 **extra,
             }
         )
+
+
+
+@pytest.mark.parametrize("driver_name", ["GPKG", "ESRI Shapefile"])
+def test_list_and_map_locate_the_same_filtered_original(
+    tmp_path: Path, driver_name: str
+) -> None:
+    """Recover the parcel's exact ID, filtered position and location in both directions.
+
+    Args:
+        tmp_path: Real native fixture directory.
+        driver_name: Supported original polygon source driver.
+    """
+    selected_id = 2**53 + 3
+    resolved = write_parcels(
+        tmp_path, [{"parcel_id": value, "score": score} for value, score in
+                   [(1, 0), (2, 1), (selected_id, 1)]],
+        driver_name=driver_name,
+        predicate=VectorFilter(rules=[{"field": "score", "operator": "eq", "value": 1}]),
+        polygons=[f"POLYGON (({i} 0,{i+1} 0,{i+1} 1,{i} 1,{i} 0))" for i in range(3)],
+    )
+    row = read_parcel_rows(resolved, "parcel_id", (), 1, 1).rows[0]
+    assert row.id == ParcelId(type="integer", value=str(selected_id))
+    from_list = locate_parcel(resolved, "parcel_id", (), row.id)
+    from_map = locate_parcel(resolved, "parcel_id", (), (2.5, 0.5))
+    assert from_map == from_list
+    assert from_map.offset == 1
+    assert from_map.rows[0].focus.bounds == (2, 0, 3, 1)
+    assert from_map.rows[0].focus.position == (2.5, 0.5)
+    assert locate_parcel(resolved, "parcel_id", (), (0.5, 0.5)).rows == ()
+    assert locate_parcel(resolved, "parcel_id", (), ParcelId(type="integer", value="1")).rows == ()

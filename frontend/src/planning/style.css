@@ -23,3 +23,7 @@
 .planning-tool-list, .planning-interventions { display: grid; gap: 8px; }
 .planning-tool { width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .planning-intervention-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+
+.planning-form fieldset[hidden], .planning-form section[hidden] { display: none; }
+.planning-form select[size] { min-height: 7rem; }
+.planning-form > section { min-width: 0; display: grid; gap: 8px; }
