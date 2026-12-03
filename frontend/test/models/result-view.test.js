@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { validateModelResult } from "../../src/processing/model-results.js";
 import { renderModelResult } from "../../src/models/result-view.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
 import { clipResult, fileManifest, timeSeriesResult } from "../../test-support/models/fixtures.js";
@@ -97,4 +98,13 @@ test("time-series results name each saved calculation and omit unspecified share
     assert.equal(text.some(value => value.startsWith("Units:")), false);
     assert.ok(text.includes("Observations in this run: 3"));
     assert.ok(text.includes("The CSV contains each calculation's value and valid pixel count for every available observation."));
+});
+
+test("per-polygon downloads show the number of captured features, including an empty selection", () => {
+    for (const [featureCount, label] of [[0, "0 features"], [1, "1 feature"], [2, "2 features"]]) {
+        const result = {...timeSeriesResult, kind: "featureTable", featureCount,
+            name: "summary", label: "Statistics for each polygon (CSV)"};
+        validateModelResult(result);
+        assert.ok(getResultCardText(result).includes(label));
+    }
 });

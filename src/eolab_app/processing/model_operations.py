@@ -28,6 +28,7 @@ from eolab_app.raster.source_models import (
     TemporalIntervalSelection,
 )
 from eolab_app.raster.temporal import ResolvedTemporalInterval, TemporalObservation
+from eolab_app.processing import polygon_statistics as zones
 from eolab_app.processing import temporal_operation as temporal
 from eolab_app.processing import temporal_series_operation as series
 from eolab_app.processing import temporal_stack_operation as stack
@@ -148,7 +149,7 @@ class OperationOutput:
     """
 
     name: str
-    kind: Literal["statistics", "raster", "vector", "timeSeries", "report"]
+    kind: Literal["statistics", "raster", "vector", "timeSeries", "featureTable", "report"]
     presentation: Literal["table", "map", "download"]
     media_type: str
     label: str
@@ -444,6 +445,57 @@ OPERATIONS = MappingProxyType(
                 outcome=habitat_bulk.describe_habitat_bulk_preparation_outcome,
                 primary_input=None,
                 execution_inputs=habitat_bulk.prepare_habitat_bulk_preparation_execution,
+            ),
+            ModelOperation[
+                zones.PolygonStatisticsInputs,
+                zones.QueuedPolygonStatistics,
+                zones.PolygonStatisticsPlan,
+            ](
+                id=zones.OPERATION,
+                inputs=(("raster", "raster"), ("polygons", "vector")),
+                parameters=(),
+                output=OperationOutput(
+                    "summary",
+                    "featureTable",
+                    "download",
+                    "text/csv",
+                    "Polygon statistics",
+                ),
+                execution_profile="raster-summary",
+                queued_type=zones.QueuedPolygonStatistics,
+                prepared_type=zones.PolygonStatisticsPlan,
+                policy_type=zones.PolygonStatisticsPolicy,
+                bind=lambda inputs, parameters, request_id, label: zones.PolygonStatisticsInputs(
+                    raster=inputs["raster"], polygons=inputs["polygons"]["selection"]
+                ),
+                source=lambda value: (
+                    value.request
+                    if isinstance(value, zones.QueuedPolygonStatistics)
+                    else value
+                ).raster,
+                primary_input="raster",
+                polygon_inputs=lambda request: {},
+                vector_selections=lambda request: {"polygons": request.polygons},
+                queue=lambda request, polygons: PreparedJobPlan(
+                    operation=zones.OPERATION,
+                    specification=zones.QueuedPolygonStatistics(
+                        request=request
+                    ).model_dump(mode="json", by_alias=True),
+                    summary={},
+                ),
+                prepare=zones.prepare_polygon_statistics,
+                execution=lambda spec, context: (
+                    zones.polygon_statistics_target,
+                    "calculate",
+                    context.aggregate_limits,
+                ),
+                execution_inputs=zones.resolve_polygon_statistics_inputs,
+                requires_raster_grid=False,
+                policy=lambda spec: zones.PolygonStatisticsPolicy(),
+                result=lambda summary, artifact, policy: {
+                    "featureCount": artifact["feature_count"]
+                },
+                outcome=lambda artifact: {"statistics": None},
             ),
             ModelOperation[
                 VectorSummaryRequest, QueuedVectorSummary, VectorSummarySpec

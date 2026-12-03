@@ -456,7 +456,9 @@ class ModelOutput(ModelSchema):
     role: Literal["result", "intermediate"]
     presentation: Literal["map", "table", "download"]
     saveEligible: bool = Field(strict=True)
-    type: Literal["statistics", "raster", "vector", "timeSeries"] | None = None
+    type: (
+        Literal["statistics", "raster", "vector", "timeSeries", "featureTable"] | None
+    ) = None
     label: Label | None = None
 
 
@@ -604,7 +606,8 @@ def validate_operation(definition: ModelDefinition) -> None:
                 for name, kind in contract.parameters
                 if name in step.parameters or name not in contract.optional_parameters
             }
-            and contract.output.kind in ("raster", "statistics", "timeSeries", "vector")
+            and contract.output.kind
+            in ("raster", "statistics", "timeSeries", "vector", "featureTable")
             and (
                 contract.output.kind != "vector"
                 or contract.output.media_type == "application/geopackage+sqlite3"

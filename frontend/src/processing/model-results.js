@@ -110,7 +110,18 @@ function validateVectorResult(result) {
     }
 }
 
+/** Require the count of original features written to the downloadable CSV.
+ * @param {Object} result Published per-feature table metadata.
+ * @return {void}
+ * @throws {Error} If the published row count is invalid.
+ */
+function validateFeatureTable(result) {
+    if (!Number.isSafeInteger(result.featureCount) || result.featureCount < 0)
+        throw new Error("Processing returned an invalid polygon count.");
+}
+
 const RESULT_TYPES = new Map([
+    ["featureTable", {mediaType: "text/csv", presentation: "download", validate: validateFeatureTable}],
     ["raster", {mediaType: "image/tiff", presentation: "map", validate: validateRasterResult}],
     ["statistics", {mediaType: "text/csv", presentation: "table", validate: validateStatisticsResult}],
     ["timeSeries", {mediaType: "text/csv", presentation: "download", validate: validateTimeSeriesResult}],

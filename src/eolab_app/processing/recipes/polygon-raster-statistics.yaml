@@ -1,0 +1,30 @@
+schema: eolab.model/v1
+id: polygon-raster-statistics
+version: "1.0.0"
+title: Calculate raster statistics for each polygon
+description: Download one row per selected polygon with its feature ID, valid pixel count, mean, minimum, maximum, and sum.
+inputs:
+  raster:
+    type: raster
+    label: Raster to measure
+  polygons:
+    type: vector
+    geometry: polygon
+    label: Polygon layer
+parameters: {}
+steps:
+  - id: calculate
+    operation: raster.polygon_statistics.v1
+    inputs:
+      raster: {input: raster}
+      polygons: {input: polygons}
+    parameters: {}
+outputs:
+  summary:
+    type: featureTable
+    label: Statistics for each polygon (CSV)
+    source: calculate.summary
+    role: result
+    presentation: download
+    saveEligible: false
+executionProfile: raster-summary
