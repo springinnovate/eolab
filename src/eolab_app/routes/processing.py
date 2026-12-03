@@ -228,12 +228,20 @@ class JobDownloadResponse(FileResponse):
     and byte-range requests.
     """
 
-    def __init__(self, artifact: ArtifactDownload, service: ProcessingService) -> None:
+    def __init__(
+        self,
+        artifact: ArtifactDownload,
+        service: ProcessingService,
+        *,
+        session_cookie: str | None = None,
+    ) -> None:
         """Prepare a download after the service has authorized access to the result.
 
         Args:
             artifact: The file or generated content, filename, media type and transfer lease.
             service: The Processing service that renews and releases the lease.
+            session_cookie: Set-Cookie header renewing the owner's Processing
+                session for a private download. Administrator reports omit it.
         """
         super().__init__(
             artifact.path,
@@ -245,6 +253,8 @@ class JobDownloadResponse(FileResponse):
                 "X-Content-Type-Options": "nosniff",
             },
         )
+        if session_cookie is not None:
+            self.headers["Set-Cookie"] = session_cookie
         self.lease = artifact.lease_id
         self.service = service
         self.content = artifact.content
@@ -1319,7 +1329,9 @@ def create_processing_router(
                 artifact_id,
             )
         )
-        return JobDownloadResponse(artifact, service)
+        return JobDownloadResponse(
+            artifact, service, session_cookie=response.headers["set-cookie"]
+        )
 
     @router.api_route("/jobs/{job_id}/result", methods=["GET", "HEAD"])
     async def download_job_result(
@@ -1349,7 +1361,9 @@ def create_processing_router(
                 job_id,
             )
         )
-        return JobDownloadResponse(artifact, service)
+        return JobDownloadResponse(
+            artifact, service, session_cookie=response.headers["set-cookie"]
+        )
 
     @router.get("/jobs/{job_id}/provenance")
     async def download_job_provenance(
@@ -1377,6 +1391,8 @@ def create_processing_router(
                 provenance=True,
             )
         )
-        return JobDownloadResponse(artifact, service)
+        return JobDownloadResponse(
+            artifact, service, session_cookie=response.headers["set-cookie"]
+        )
 
     return router
