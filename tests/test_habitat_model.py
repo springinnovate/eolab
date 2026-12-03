@@ -852,6 +852,8 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         "duplicate-name",
         "missing-category",
         "reserved-name",
+        "sample-row-predictor",
+        "sample-weight-response",
         "unknown-family",
         "missing-resampling",
         "grid-crs",
@@ -878,7 +880,10 @@ def test_habitat_rejects_ambiguous_stack_or_preparation(
         invalid: Invalid variable choices or preparation submitted by the caller.
     """
     layer = {
-        "name": "spatial_fold" if invalid == "reserved-name" else "environment",
+        "name": {
+            "reserved-name": "spatial_fold",
+            "sample-row-predictor": "row",
+        }.get(invalid, "environment"),
         "source": {
             "collectionId": "eolab-mounted-geotiffs",
             "itemId": "geotiff-aaaaaaaaaaaaaaaaaaaaaaaa",
@@ -916,11 +921,10 @@ def test_habitat_rejects_ambiguous_stack_or_preparation(
                 "responses": [
                     {
                         **layer,
-                        "name": (
-                            "environment"
-                            if invalid == "duplicate-name"
-                            else "condition"
-                        ),
+                        "name": {
+                            "duplicate-name": layer["name"],
+                            "sample-weight-response": "area_weight_m2",
+                        }.get(invalid, "condition"),
                     }
                 ],
                 "categoricalPredictor": (
