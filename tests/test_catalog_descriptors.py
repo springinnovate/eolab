@@ -3,6 +3,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import json
 from pathlib import Path
 from typing import Any, IO
 
@@ -13,9 +14,14 @@ from rasterio.transform import from_origin
 import yaml
 
 from raster_source_support import LocalReadSlots
+from eolab_app.catalog.field_display import read_field_display_csv
+from eolab_app.catalog.public_metadata import copy_public_catalog_metadata
 from eolab_app.catalog.asset_access import ASSET_SOURCE_KEY
 from eolab_app.catalog.descriptor_contract import NONSPATIAL_COLLECTION_ID
-from eolab_app.catalog.descriptors import DESCRIPTOR_SOURCE_KEY
+from eolab_app.catalog.descriptors import (
+    DESCRIPTOR_SOURCE_KEY,
+    preserve_admitted_descriptor_metadata,
+)
 from eolab_app.catalog.handlers import (
     DatasetHandler,
     DatasetHandlerRegistry,
@@ -396,6 +402,98 @@ def test_duplicate_descriptor_ids_preserve_previous_admission(tmp_path: Path) ->
     assert writer.write_session.items == previous
 
 
+def test_catalog_and_inspector_field_csv_contract(tmp_path: Path) -> None:
+    """Read the browser-exported template and reject the same invalid rows.
+
+    Args:
+        tmp_path: Directory for the exact UTF-8 spreadsheet bytes.
+    """
+    fixture = json.loads(
+        Path("tests/fixtures/catalog-field-display.json").read_text(encoding="utf-8")
+    )
+    csv_path = tmp_path / "fields.csv"
+    csv_path.write_bytes(fixture["csv"].encode("utf-8"))
+    formats = read_field_display_csv(csv_path, fixture["fields"])
+    assert {
+        name: value.model_dump(exclude_none=True) for name, value in formats.items()
+    } == fixture["formats"]
+    header = fixture["csv"].splitlines()[0]
+    for row in fixture["invalidRows"]:
+        csv_path.write_bytes(f"{header}\n{row}".encode("utf-8"))
+        with pytest.raises(ValueError):
+            read_field_display_csv(csv_path, fixture["fields"])
+    csv_path.write_bytes(b" " * (512 * 1024 + 1))
+    with pytest.raises(ValueError, match="512 KiB"):
+        read_field_display_csv(csv_path, fixture["fields"])
+
+
+def test_geojson_numeric_display_defaults_preserve_original_data(
+    tmp_path: Path,
+) -> None:
+    """Admit nullable GeoJSON numeric formats and keep text/number mixtures unformatted.
+
+    Args:
+        tmp_path: Data mount holding a real GeoJSON source, CSV and descriptor.
+    """
+    source = tmp_path / "parcels.geojson"
+    source.write_text(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "geometry": {"type": "Point", "coordinates": [index, index]},
+                        "properties": {"cost": cost, "parcel": parcel},
+                    }
+                    for index, (cost, parcel) in enumerate([(12.5, 1), (None, "North")])
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    original = source.read_bytes()
+    document = descriptor_document(source.name, kind="vector")
+    document["source"]["format"] = "geojson"
+    document["assets"]["fields"] = {
+        "location": "local",
+        "path": "parcels.csv",
+        "media_type": "text/csv",
+        "roles": ["metadata"],
+    }
+    document["field_display_asset"] = "fields"
+    write_descriptor(tmp_path / "parcels.eolab.yaml", document)
+    csv_path = tmp_path / "parcels.csv"
+    header = "field,display_name,format,decimals,unit,currency\n"
+    csv_path.write_text(
+        header + "cost,Price,currency,2,,USD\nparcel,Parcel,,,,\n", encoding="utf-8"
+    )
+    writer = RecordingCatalogWriter()
+    admitted = scan(tmp_path, writer)
+    assert admitted["failed"] == 0, admitted["errors"]
+    item = next(iter(writer.write_session.items.values()))
+    assert item["properties"]["eolab:field_formats"] == {
+        "cost": {
+            "displayName": "Price",
+            "format": "currency",
+            "decimals": 2,
+            "currency": "USD",
+        },
+        "parcel": {"displayName": "Parcel"},
+    }
+    types = {
+        column["name"]: column["type"] for column in item["properties"]["table:columns"]
+    }
+    assert types["cost"] == "number | null"
+    assert types["parcel"] == "integer | string"
+    assert source.read_bytes() == original
+    csv_path.write_text(header + "parcel,,number,0,,\n", encoding="utf-8")
+    failed = scan(tmp_path, writer)
+    assert failed["failed"] == 1
+    assert "not a numeric field" in failed["errors"][0]["error"]
+    assert next(iter(writer.write_session.items.values())) == item
+
+
 def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) -> None:
     """Fan out reader identities, common metadata and exact per-layer overrides.
 
@@ -403,7 +501,9 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
         tmp_path: Isolated mounted source tree.
     """
     (tmp_path / "study.gpkg").touch()
-    (tmp_path / "shared.csv").touch()
+    field_csv = tmp_path / "shared.csv"
+    header = "field,display_name,format,decimals,unit,currency\n"
+    field_csv.write_text(header + "site_code,Site code,,,,\n", encoding="utf-8")
     calls: list[Path] = []
 
     def read_layers(
@@ -429,6 +529,14 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
                 "geometry": {"type": "Point", "coordinates": [0, 0]},
                 "properties": {
                     "title": layer,
+                    "table:columns": [
+                        {"name": "geometry", "type": "Point"},
+                        {
+                            "name": "site_code" if layer == "sites" else "region_name",
+                            "type": "str",
+                        },
+                    ],
+                    "table:primary_geometry": "geometry",
                     "datetime": "2020-01-01T00:00:00Z",
                     "eolab:vector_source": {
                         "format": "geopackage",
@@ -464,6 +572,7 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
     document["item_overrides"] = {
         "sites": {
             "metadata": {"title": "Site measurements", "annotations": {"count": 0}},
+            "field_display_asset": "support",
             "assets": {
                 "support": {
                     "location": "local",
@@ -485,6 +594,31 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
     assert items["geopackage-regions"]["properties"]["title"] == "Study data"
     assert "support" in items["geopackage-sites"]["assets"]
     assert "support" not in items["geopackage-regions"]["assets"]
+    expected = {"site_code": {"displayName": "Site code"}}
+    assert items["geopackage-sites"]["properties"]["eolab:field_formats"] == expected
+    assert "eolab:field_formats" not in items["geopackage-regions"]["properties"]
+    clean_item = deepcopy(items["geopackage-sites"])
+    del clean_item["properties"]["eolab:field_formats"]
+    restored = preserve_admitted_descriptor_metadata(
+        clean_item, items["geopackage-sites"]
+    )
+    assert (
+        copy_public_catalog_metadata(restored)["properties"]["eolab:field_formats"]
+        == expected
+    )
+
+    previous = deepcopy(writer.write_session.items)
+    field_csv.write_text(header + "region_name,Wrong layer,,,,\n", encoding="utf-8")
+    assert scan(tmp_path, writer, registry=registry)["failed"] == 1
+    assert writer.write_session.items == previous
+    field_csv.unlink()
+    assert scan(tmp_path, writer, registry=registry)["failed"] == 1
+    assert writer.write_session.items == previous
+    field_csv.write_text(header + "site_code,Updated site,,,,\n", encoding="utf-8")
+    assert scan(tmp_path, writer, registry=registry)["failed"] == 0
+    assert writer.write_session.items[("eolab-mounted-vectors", "geopackage-sites")][
+        "properties"
+    ]["eolab:field_formats"] == {"site_code": {"displayName": "Updated site"}}
     previous = deepcopy(writer.write_session.items)
     document["item_overrides"]["absent"] = {"metadata": {"title": "Unknown layer"}}
     write_descriptor(sidecar, document)
@@ -498,6 +632,12 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
         ("eolab-mounted-vectors", "geopackage-regions")
     ]
     assert "eolab:metadata" not in regions["properties"]
+    assert (
+        "eolab:field_formats"
+        not in writer.write_session.items[
+            ("eolab-mounted-vectors", "geopackage-sites")
+        ]["properties"]
+    )
     other = descriptor_document("study.gpkg", kind="vector", identifier="other-study")
     other["source"]["layer"] = "regions"
     other["metadata"]["title"] = "Regional study"

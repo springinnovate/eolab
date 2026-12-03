@@ -1,5 +1,6 @@
 /** Publish, style and filter vector datasets displayed in the map's layer list. */
 
+import { validateFeatureFieldFormats } from "../feature-field-formats.js";
 import {
     classifyVectorNumbers,
     filterVector,
@@ -311,6 +312,15 @@ export function createVectorMapLayerAdapter({
     }
 
     return Object.freeze({
+        /**
+         * Copy admitted inspector defaults for a new catalog view.
+         * @param {Object} item Admitted vector catalog Item.
+         * @return {import("../feature-field-formats.js").FeatureFieldFormats} Independent settings for this view.
+         * @throws {TypeError} If the catalog supplies invalid display settings.
+         */
+        initialFieldFormats(item) {
+            return validateFeatureFieldFormats(item.properties?.["eolab:field_formats"] ?? {});
+        },
         /**
          * Prepare initial colors with labels off before a new WMS layer is attached.
          *

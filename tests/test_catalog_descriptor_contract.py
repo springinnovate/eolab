@@ -323,6 +323,43 @@ def test_container_override_cannot_clear_title_or_replace_primary(
         CatalogDescriptor.model_validate(document)
 
 
+def test_vector_field_display_uses_the_selected_layers_local_asset() -> None:
+    """Resolve common and overridden CSV declarations without fetching remote assets."""
+    document = descriptor_document("container")
+    common = {"location": "local", "path": "common.csv", "media_type": "text/csv"}
+    document["assets"]["fields"] = common
+    document["field_display_asset"] = "fields"
+    sites = document["item_overrides"]["sites"]
+    sites["assets"]["fields"] = {**common, "path": "sites.csv"}
+    descriptor = CatalogDescriptor.model_validate(document)
+    assert descriptor.field_display_csv("sites").path == "sites.csv"
+    assert descriptor.field_display_csv("regions").path == "common.csv"
+    document["item_overrides"]["regions"]["field_display_asset"] = None
+    assert (
+        CatalogDescriptor.model_validate(document).field_display_csv("regions") is None
+    )
+    for asset in [
+        {
+            "location": "external",
+            "href": "https://example.org/fields.csv",
+            "media_type": "text/csv",
+        },
+        {**common, "media_type": "text/plain"},
+    ]:
+        sites["assets"]["fields"] = asset
+        with pytest.raises(ValidationError, match="local text/csv"):
+            CatalogDescriptor.model_validate(document)
+    for fixture_name, reference in [
+        ("raster", "data"),
+        ("nonspatial", "unknown"),
+        ("vector-sites", "unknown"),
+    ]:
+        invalid = descriptor_document(fixture_name)
+        invalid["field_display_asset"] = reference
+        with pytest.raises(ValidationError, match="field_display_asset"):
+            CatalogDescriptor.model_validate(invalid)
+
+
 def test_exact_selection_rejects_other_layer_overrides() -> None:
     """Reject an override for a layer the descriptor explicitly excludes."""
     document = descriptor_document("container")

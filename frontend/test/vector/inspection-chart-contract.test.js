@@ -4,6 +4,7 @@ import test from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
+import { numericInspectorFields } from "../../src/feature-field-formats.js";
 import { vectorInspectionObservation, VectorFeatureInspectorController } from "../../src/vector/feature-inspector.js";
 import { VectorFeatureProfileController } from "../../src/vector/feature-profile.js";
 import { VectorTimeSeriesController } from "../../src/vector/time-series.js";
@@ -47,6 +48,7 @@ function composition(fetchImplementation = null) {
     itemId, entry: { key: "catalog|" + itemId, label: itemId, visible: false }, adapter: vectorMapLayerAdapter,
   }));
   const dependencies = {
+    numericInspectorFields,
     savedMapViewController: {scheduleRemember() {status.remembered = true;}},
     vectorMapLayerAdapter,
     mapLayerController: { retainedRecords: records, getRecord: key => records.find(record => record.entry.key === key) },
