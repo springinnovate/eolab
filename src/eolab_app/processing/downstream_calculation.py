@@ -7,11 +7,12 @@ paths and geometries exist only in that process and its private attempt director
 from contextlib import chdir
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
-import numpy as np
 import rasterio
 from rasterio.features import shapes
+from rasterio.warp import transform_geom
 from rasterio.windows import Window
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
@@ -52,45 +53,74 @@ class DownstreamSources:
     starting: ResolvedCatalogSelection | None
 
 
-def read_starting_area_geometry(sources: DownstreamSources) -> BaseGeometry:
-    """Read the selected vector polygons or positive raster mask cells as a starting area.
+def prepare_raster_starting_area(source: Path, destination: Path) -> BaseGeometry:
+    """Write the native-grid routing mask and return its exact WGS84 watershed search area.
+
+    Read each original raster block once. Polygonize the resulting band as one
+    grid so connected cells spanning block edges and holes retain their boundaries.
 
     Args:
-        sources: Authorized native inputs.
+        source: Authorized original starting raster.
+        destination: Run-owned binary GeoTIFF for the downstream routing calculation.
 
     Returns:
-        Process-local geometry used to find intersecting watershed partitions.
+        Union of valid positive cell footprints transformed to WGS84.
 
     Raises:
-        ProcessingError: If the mask is empty or its source structure is unsupported.
+        ProcessingError: If the raster is unsupported or has no valid positive cells.
+        rasterio.errors.RasterioError: If reading or writing either raster fails.
     """
-    if sources.starting is None:
-        with rasterio.open(sources.rasters["starting_mask"]) as dataset:
-            validate_supported_raster(dataset, sources.rasters["starting_mask"])
-            window = Window(0, 0, dataset.width, dataset.height)
-            values = read_native_raster_window(dataset, window)
-            positive = (~np.ma.getmaskarray(values)) & (values.data > 0)
-            if not positive.any():
-                raise ProcessingError(
-                    "empty_starting_mask",
-                    "The starting raster has no positive valid cells.",
-                    422,
-                )
-            from rasterio.warp import transform_geom
+    with rasterio.open(source) as dataset:
+        validate_supported_raster(dataset, source)
+        with rasterio.open(
+            destination,
+            "w",
+            driver="GTiff",
+            width=dataset.width,
+            height=dataset.height,
+            crs=dataset.crs,
+            transform=dataset.transform,
+            count=1,
+            dtype="uint8",
+            nodata=0,
+            tiled=True,
+            compress="LZW",
+            BIGTIFF="YES",
+        ) as mask:
+            for _, window in dataset.block_windows(1):
+                values = read_native_raster_window(dataset, window)
+                mask.write((values > 0).filled(False).astype("uint8"), 1, window=window)
+    with rasterio.open(destination) as mask:
+        band = rasterio.band(mask, 1)
+        polygons = [
+            shape(transform_geom(mask.crs, "EPSG:4326", geometry))
+            for geometry, _ in shapes(band, mask=band, transform=mask.transform)
+        ]
+    if not polygons:
+        raise ProcessingError(
+            "empty_starting_mask",
+            "The starting raster has no positive valid cells.",
+            422,
+        )
+    return unary_union(polygons)
 
-            polygons = []
 
-            for geometry, _ in shapes(
-                positive.astype(np.uint8), mask=positive, transform=dataset.transform
-            ):
-                polygon = shape(transform_geom(dataset.crs, "EPSG:4326", geometry))
+def read_vector_starting_area(selection: ResolvedCatalogSelection) -> BaseGeometry:
+    """Return the WGS84 union of the selected starting polygons for watershed routing.
 
-                polygons.append(polygon)
-            return unary_union(polygons)
+    Args:
+        selection: Authorized vector dataset with the submitted feature filter.
+
+    Returns:
+        Combined WGS84 geometry of all matching polygons.
+
+    Raises:
+        ProcessingError: If the selected source has no matching polygons.
+    """
     polygons = []
 
     with polygon_records(
-        sources.starting,
+        selection,
         (),
         timeout_seconds=None,
         max_features=None,
@@ -200,12 +230,22 @@ def calculate_downstream(
 
     workspace = directory.resolve()
     with chdir(workspace):
+        if sources.starting is None:
+            with TemporaryDirectory(dir=workspace) as scratch:
+                mask = Path(scratch) / "valid-starts.tif"
+                starting = prepare_raster_starting_area(
+                    sources.rasters["starting_mask"], mask
+                )
+                return run_original_downstream(
+                    sources, spec, workspace, limits, starting, mask
+                )
         return run_original_downstream(
             sources,
             spec,
             workspace,
             limits,
-            read_starting_area_geometry(sources),
+            read_vector_starting_area(sources.starting),
+            None,
         )
 
 

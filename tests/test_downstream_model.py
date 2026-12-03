@@ -1059,6 +1059,117 @@ def test_native_seed_mask_excludes_zero_negative_and_nodata(tmp_path: Path) -> N
         assert np.count_nonzero(dataset.read(1) == 1) == 4
 
 
+@pytest.mark.parametrize("crs", ["EPSG:4326", "EPSG:3857"])
+def test_tiled_starting_mask_preserves_holes_and_reads_each_source_block_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crs: str
+) -> None:
+    """Route a tiled polygon with a hole and compare a clean mask on the routing grid.
+
+    Args:
+        tmp_path: Source, reference and model result directories.
+        monkeypatch: Record reads of the original tiled raster.
+        crs: Geographic or projected CRS of the finer starting mask.
+    """
+    from collections import Counter
+    from rasterio.io import DatasetReader
+    from rasterio.transform import from_bounds
+    from rasterio.warp import transform_bounds, transform_geom
+    from shapely.geometry import box, mapping, shape
+    from eolab_app.processing import downstream_runner
+
+    records = [
+        {
+            "id": sink,
+            "next": 0,
+            "sink": sink,
+            "geometry": mapping(box(west, 0, east, 4)),
+        }
+        for sink, west, east in [(1, 0, 4), (2, 5, 6)]
+    ]
+    sources, request, limits = downstream_fixture(tmp_path / "sources", records=records)
+    reference = sources.rasters["starting_mask"]
+    expected_starts = np.zeros((4, 6), dtype="uint8")
+    expected_starts[:3, :4] = 1
+    expected_starts[1, 1] = 0
+    with rasterio.open(reference, "r+") as dataset:
+        dataset.write(expected_starts, 1)
+    tiled = tmp_path / "tiled.tif"
+    bounds = transform_bounds("EPSG:4326", crs, 0, 0, 6, 4)
+    grid = from_bounds(*bounds, 96, 64)
+    with (
+        rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True),
+        rasterio.open(
+            tiled,
+            "w",
+            driver="GTiff",
+            width=96,
+            height=64,
+            count=1,
+            dtype="float32",
+            crs=crs,
+            transform=grid,
+            nodata=-9999,
+            tiled=True,
+            blockxsize=16,
+            blockysize=16,
+        ) as dataset,
+    ):
+        values = np.zeros((64, 96), dtype="float32")
+        values[4:52, 4:60] = 0.25
+        values[16:32, 16:32] = -9999
+        values[40, 80] = np.inf
+        values[40, 88] = 42
+        validity = np.full(values.shape, 255, dtype="uint8")
+        validity[40, 88] = 0
+        dataset.write(values, 1)
+        dataset.write_mask(validity)
+        blocks = [window for _, window in dataset.block_windows(1)]
+
+    original_read = DatasetReader.read
+    windows = []
+
+    def track_source_read(
+        dataset: DatasetReader, *args: Any, **kwargs: Any
+    ) -> np.ndarray:
+        """Read pixels while recording the model's requested windows on the original mask.
+
+        Args:
+            dataset: Open raster being read.
+            *args: Rasterio positional read arguments.
+            **kwargs: Rasterio named arguments, including the requested pixel window.
+
+        Returns:
+            The original Rasterio pixel array.
+        """
+        if dataset.name == str(tiled):
+            windows.append(kwargs.get("window"))
+        return original_read(dataset, *args, **kwargs)
+
+    monkeypatch.setattr(DatasetReader, "read", track_source_read)
+    write_area = Mock(wraps=downstream_runner.write_starting_area)
+    monkeypatch.setattr(downstream_runner, "write_starting_area", write_area)
+    for source in (reference, tiled):
+        inputs = replace(sources, rasters={**sources.rasters, "starting_mask": source})
+        output = tmp_path / source.stem
+        output.mkdir()
+        calculate_downstream(inputs, plan_downstream(inputs, request), output, limits)
+        with rasterio.open(output / "starting_mask.tif") as seeds:
+            np.testing.assert_array_equal(seeds.read(1), expected_starts[:, :4])
+        assert json.loads((output / "provenance.json").read_text())["partitionIds"] == [
+            "drain_1"
+        ]
+        with (output / "result.csv").open(newline="") as stream:
+            # Only the southwest cell lies outside the eastward flow from these starts.
+            assert float(next(csv.DictReader(stream))["value"]) == 15
+    outer = box(*(grid @ (4, 52)), *(grid @ (60, 4)))
+    hole = box(*(grid @ (16, 32)), *(grid @ (32, 16)))
+    expected_area = shape(
+        transform_geom(crs, "EPSG:4326", mapping(outer.difference(hole)))
+    )
+    assert write_area.call_args.args[0].equals(expected_area)
+    assert Counter(windows) == Counter(blocks)
+
+
 @pytest.mark.parametrize("outside", ["north", "east"])
 def test_regional_dem_runs_with_network_extending_beyond_it(
     tmp_path: Path, outside: str
@@ -1390,7 +1501,12 @@ def test_native_source_failure_identifies_configured_input(
     )
     with pytest.raises(ProcessingError) as failure:
         downstream_runner.run_original_downstream(
-            sources, spec, directory, limits, box(0, 0, 1, 4)
+            sources,
+            spec,
+            directory,
+            limits,
+            box(0, 0, 1, 4),
+            sources.rasters["starting_mask"],
         )
     assert failure.value.code == expected_code
     assert "configured" in failure.value.detail

@@ -34,7 +34,6 @@ from eolab_app.processing.downstream_models import (
 from eolab_app.processing.ground_area import PixelAreaCalculator
 from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.raster_expression import Calculation, compile_expression, walk
-from eolab_app.raster.source_contract import read_native_raster_window
 
 if TYPE_CHECKING:
     from eolab_app.processing.downstream_calculation import DownstreamSources
@@ -135,43 +134,6 @@ def write_starting_area(starting: BaseGeometry, directory: Path) -> Path:
         encoding="utf-8",
     )
     return starting_area_path
-
-
-def write_valid_starting_mask(source: Path, destination: Path) -> None:
-    """Write a binary mask of valid positive cells on the starting raster's grid.
-
-    Convert the source's embedded validity mask, NoData and nonfinite cells to
-    zero before the downstream model resamples its starting cells.
-
-    Args:
-        source: Authorized, validated single-band starting raster.
-        destination: Private attempt path for the binary GeoTIFF.
-
-    Raises:
-        rasterio.errors.RasterioError: If the source cannot be read or the
-            starting mask cannot be written.
-    """
-    with (
-        rasterio.open(source) as dataset,
-        rasterio.open(
-            destination,
-            "w",
-            driver="GTiff",
-            width=dataset.width,
-            height=dataset.height,
-            crs=dataset.crs,
-            transform=dataset.transform,
-            count=1,
-            dtype="uint8",
-            nodata=0,
-            tiled=True,
-            compress="LZW",
-            BIGTIFF="YES",
-        ) as mask,
-    ):
-        for _, window in dataset.block_windows(1):
-            values = read_native_raster_window(dataset, window)
-            mask.write((values > 0).filled(False).astype("uint8"), 1, window=window)
 
 
 def rasterize_starting_area(
@@ -308,6 +270,7 @@ def run_original_downstream(
     directory: Path,
     limits: RasterClipLimits,
     starting: BaseGeometry,
+    raster_starting_mask: Path | None,
 ) -> AggregateArtifact:
     """Call the pinned model's existing functions in its original calculation order.
 
@@ -322,7 +285,9 @@ def run_original_downstream(
         spec: Captured calculation inputs and source identities.
         directory: Empty private workspace owned by this job attempt.
         limits: Shared job lifecycle settings.
-        starting: Combined starting geometry already checked by admission.
+        starting: Selected WGS84 geometry used to locate intersecting watersheds.
+        raster_starting_mask: Native-grid mask of valid positive starts, or None
+            to rasterize the selected vector geometry on each routing grid.
 
     Returns:
         Statistics and unchanged upstream coverage, masked values, seed rasters
@@ -340,12 +305,6 @@ def run_original_downstream(
     model_working_directory = directory / "upstream"
     model_working_directory.mkdir()
     write_progress(directory, "preparing_starting_mask", 0, 0)
-    raster_starting_mask = None
-    if sources.starting is None:
-        raster_starting_mask = model_working_directory / "valid-starts.tif"
-        write_valid_starting_mask(
-            sources.rasters["starting_mask"], raster_starting_mask
-        )
     starting_area_path = write_starting_area(starting, model_working_directory)
     watershed_view_path = write_watershed_view(sources, spec, model_working_directory)
     try:
