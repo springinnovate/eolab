@@ -62,9 +62,27 @@ def assert_same_raster(actual: Path, expected: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("polygon_edges", "drain_extents", "seed_columns", "total"),
+    ("polygon_edges", "drain_extents", "seed_columns", "total", "raster_case"),
     [
-        pytest.param((3.31, 3.69), [(0, 9)], (3,), 20, id="one-cell-corridor"),
+        pytest.param((3.31, 3.69), [(0, 9)], (3,), 20, "clean", id="one-cell-corridor"),
+        pytest.param((3.31, 3.69), [(0, 9)], (3,), 20, "masked", id="masked-start"),
+        pytest.param(
+            (3.31, 3.69),
+            [(0, 9)],
+            (3,),
+            20,
+            "masked-nodata",
+            id="masked-start-with-nodata",
+        ),
+        pytest.param((3.31, 3.69), [(0, 9)], (3,), 20, "infinite", id="infinite-start"),
+        pytest.param(
+            (3.31, 3.69),
+            [(0, 9)],
+            (3,),
+            20,
+            "positive-nodata",
+            id="positive-nodata-start",
+        ),
         # The second drainage's centers are a quarter cell farther east.
         # Its center at 5.75 lies outside the polygon even though 5.5 is inside.
         pytest.param(
@@ -72,6 +90,7 @@ def assert_same_raster(actual: Path, expected: Path) -> None:
             [(0, 4), (4.25, 8.25)],
             (2, 3, 4),
             24,
+            "clean",
             id="offset-drainages",
         ),
     ],
@@ -82,6 +101,7 @@ def test_selected_polygon_matches_raster_starts_on_routing_grids(
     drain_extents: list[tuple[float, float]],
     seed_columns: tuple[int, ...],
     total: int,
+    raster_case: str,
 ) -> None:
     """Compare exact starts, downstream coverage and CSV totals on an eastward corridor.
 
@@ -91,6 +111,7 @@ def test_selected_polygon_matches_raster_starts_on_routing_grids(
         drain_extents: West and east edges of each independent terminal drainage.
         seed_columns: Hand-located centers on the routing grids, in output columns.
         total: Sum of the positive values downstream of those centers.
+        raster_case: Source validity condition to exercise on the same routing grid.
     """
     pixel_size = 1 / 128
     grid = from_origin(-61, 13, pixel_size, pixel_size)
@@ -115,20 +136,42 @@ def test_selected_polygon_matches_raster_starts_on_routing_grids(
     starts[1, seed_columns] = 1
     coverage = np.zeros_like(starts)
     coverage[1, seed_columns[0] : 8] = 1
-    for name, data in (("dem", dem), ("values", values), ("starting_mask", starts)):
-        with rasterio.open(
-            sources.rasters[name],
-            "w",
-            driver="GTiff",
-            width=9,
-            height=3,
-            count=1,
-            dtype=data.dtype,
-            crs="EPSG:4326",
-            transform=grid,
-            nodata=-9999,
-        ) as dataset:
+    seed_values = starts if raster_case == "clean" else starts.astype("float32") * 0.25
+    seed_nodata = 42 if raster_case == "positive-nodata" else -9999
+    masked_seed = raster_case in {"masked", "masked-nodata"}
+    if masked_seed:
+        seed_values[1, 1] = 42
+        if raster_case == "masked-nodata":
+            seed_values[0, 0] = seed_nodata
+    elif raster_case == "infinite":
+        seed_values[1, 1] = np.inf
+    elif raster_case == "positive-nodata":
+        seed_values[1, 1] = seed_nodata
+    for name, data in (
+        ("dem", dem),
+        ("values", values),
+        ("starting_mask", seed_values),
+    ):
+        with (
+            rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True),
+            rasterio.open(
+                sources.rasters[name],
+                "w",
+                driver="GTiff",
+                width=9,
+                height=3,
+                count=1,
+                dtype=data.dtype,
+                crs="EPSG:4326",
+                transform=grid,
+                nodata=seed_nodata if name == "starting_mask" else -9999,
+            ) as dataset,
+        ):
             dataset.write(data, 1)
+            if name == "starting_mask" and masked_seed:
+                validity = np.full(starts.shape, 255, dtype="uint8")
+                validity[1, 1] = 0
+                dataset.write_mask(validity)
 
     west, east = polygon_edges
     selected = box(*(grid @ (west, 1.88)), *(grid @ (east, 1.10)))
