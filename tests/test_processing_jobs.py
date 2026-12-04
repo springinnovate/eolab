@@ -727,14 +727,16 @@ def test_clip_retry_rejects_changed_inputs(boundary: Any) -> None:
 
 @pytest.mark.parametrize("incompatible", [False, True])
 def test_worker_composition_requires_only_catalog_and_processing_configuration(
+    request: pytest.FixtureRequest,
     incompatible: bool,
     tmp_path: Path,
     store: PostgresJobStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Import prepared Catalog selections before reset and cleanup without web/rendering initialization.
+    """Recover and execute a raster clip despite an unreadable retained Habitat receipt.
 
     Args:
+        request: Close the independent preparation selection store after the test.
         incompatible: Give the worker a partial schema and check that startup stops.
         tmp_path: Independent source and artifact roots.
         store: Real migrated processing database.
@@ -767,10 +769,12 @@ def test_worker_composition_requires_only_catalog_and_processing_configuration(
     monkeypatch.delenv("HABITAT_EARTH_ENGINE_CREDENTIALS_FILE", raising=False)
     monkeypatch.setattr(composition, "PostgresJobStore", lambda limits: store)
     preparation_selections = PostgresHabitatPreparationSelections(store.conninfo)
+    preparation_selections.open()
+    request.addfinalizer(preparation_selections.close)
     monkeypatch.setattr(
         composition,
         "PostgresHabitatPreparationSelections",
-        lambda: preparation_selections,
+        lambda: pytest.fail("Worker startup opened the Habitat selection store"),
     )
 
     preparation = HabitatInputPreparationRequest(
@@ -789,13 +793,36 @@ def test_worker_composition_requires_only_catalog_and_processing_configuration(
             },
         },
     )
-    store.submit(
+    preparation_selections.record(preparation.selection)
+    receipt = store.submit(
         HABITAT_PREPARATION_OWNER,
         preparation.requestId,
         build_habitat_input_preparation_submission(preparation),
         "b" * 64,
     )
 
+    with psycopg.connect(store.conninfo) as db:
+        db.execute(
+            "UPDATE processing.jobs SET retained_metadata=retained_metadata #- '{inputs,configurationSha256}' WHERE id=%s",
+            (receipt["job_id"],),
+        )
+    path = write_source(mount / "source.tif", numpy.ones((100, 100), dtype="uint8"))
+    clip = prepare_clip_job(
+        make_spec(path, ClipArea(kind="bounds", bounds=(0.1, 9.1, 0.9, 9.9)))
+    )
+    item = mounted_geotiff_item(path.as_uri())
+    async_client = httpx2.AsyncClient
+    monkeypatch.setattr(
+        composition.httpx2,
+        "AsyncClient",
+        lambda **kwargs: async_client(
+            **kwargs,
+            transport=httpx2.MockTransport(
+                lambda request: httpx2.Response(200, json=item)
+            ),
+        ),
+    )
+    completed_clips = []
     pending = store.submit(
         "owner",
         "before-restart",
@@ -820,7 +847,7 @@ def test_worker_composition_requires_only_catalog_and_processing_configuration(
     resets = 0
 
     def reset_once() -> int:
-        """Require historical selection import before the single reset and worker startup."""
+        """Require one reset while the independently admitted selection remains available."""
         nonlocal resets
         resets += 1
         assert resets == 1
@@ -854,9 +881,13 @@ def test_worker_composition_requires_only_catalog_and_processing_configuration(
         assert store.get(pending["id"], "owner")["status"] == "interrupted"
         async with cleanup_lock:
             await worker.cleanup()
-        assert preparation_selections.contains(preparation.selection)
-        assert store.get(pending["id"], "owner")["reserved_bytes"] == 0
-        assert not await worker.run_once()
+            assert preparation_selections.contains(preparation.selection)
+            assert store.get(pending["id"], "owner")["reserved_bytes"] == 0
+            if not completed_clips:
+                later = store.submit("owner", "clip-after-restart", clip, "c" * 64)
+                assert await worker.run_once()
+                completed_clips.append(store.get(later["id"], "owner")["status"])
+            assert not await worker.run_once()
 
     monkeypatch.setattr(composition, "create_app", unexpected)
     monkeypatch.setattr(composition, "GeoServerRasterPublisher", unexpected)
@@ -897,7 +928,7 @@ def test_worker_composition_requires_only_catalog_and_processing_configuration(
     assert composed_workers[0].native is not composed_workers[1].native
     assert cleanup_locks[0] is cleanup_locks[1]
     assert store._pool.closed
-    assert preparation_selections._pool.closed
+    assert completed_clips == ["ready"]
 
 
 def test_queue_notification_is_committed_with_admission(store, tmp_path, monkeypatch):
