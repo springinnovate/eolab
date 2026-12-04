@@ -44,6 +44,7 @@ from eolab_app.polygon_areas import (
     PolygonSummaryInput,
     PolygonAreaUploadResponse,
 )
+from eolab_app.processing.model_definitions import Version
 from eolab_app.processing.service import ProcessingService
 from eolab_app.processing.model_run_contracts import (
     ModelJobResponse,
@@ -439,7 +440,7 @@ def create_processing_router(
     @router.get("/models/{model_id}/versions/{model_version}/yaml")
     async def download_model_yaml(
         model_id: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_-]{0,63}$")],
-        model_version: Annotated[str, Path(pattern=r"^\d+\.\d+\.\d+$", max_length=32)],
+        model_version: Version,
         request: Request,
         response: Response,
     ) -> Response:

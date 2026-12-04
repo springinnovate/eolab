@@ -29,7 +29,7 @@ from eolab_app.processing.raster_expression import compile_expression, walk
 Name = Annotated[str, Field(strict=True, pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 Version = Annotated[
     str,
-    Field(strict=True, pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"),
+    Field(strict=True, max_length=32, pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"),
 ]
 Label = Annotated[str, Field(strict=True, min_length=1, max_length=80)]
 ChoiceValue = Annotated[str, Field(strict=True, min_length=1, max_length=128)]
