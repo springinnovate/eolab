@@ -344,7 +344,7 @@ test("a different row configuration supports scalar fields, multiple roles and s
     ]});
 });
 
-test("repeated row capture rejects incomplete fields and choices without imposing a row limit", () => {
+test("repeated row capture rejects incomplete fields and choices without imposing a row limit", async t => {
     const handler = getModelInputHandler("vector"), state = handler.createDraft(repeatedDefinition, {vectors: [source]});
     Object.assign(state, {vectorKey: source.key, fields: {identifier: "region_name"}});
     assert.throws(() => handler.capture(state, repeatedDefinition), /Measurement 1: Measured field/);
@@ -363,6 +363,11 @@ test("repeated row capture rejects incomplete fields and choices without imposin
     assert.deepEqual(captured.rows.at(-1), {fields: {attribute: "year"}, parameters: {method: "combined"}});
     state.rows[0].parameters.method = "typical";
     assert.equal(captured.rows[0].parameters.method, "combined");
+    const h = setup(recipeFor(repeatedDefinition)); t.after(() => h.controller.destroy());
+    Object.assign(h.controller.state.draft.inputs.features, state);
+    await h.controller.submit();
+    assert.equal(h.submitted.length, 1, h.controller.state.error);
+    assert.equal(h.submitted[0].inputs.features.rows.length, 1024);
 });
 
 test("changing or losing the source clears every field while preserving row count and settings", t => {

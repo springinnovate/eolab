@@ -11,6 +11,7 @@ from typing import Any
 from uuid import uuid4
 
 import fiona
+import yaml
 from fastapi.testclient import TestClient
 import numpy
 import rasterio
@@ -232,6 +233,98 @@ def test_summary_uses_original_source_and_ordinary_result_lifetime(
     assert client.delete(base, headers=HEADERS).status_code == 200
     assert client.get(result["url"]).status_code == 409
     client.portal.call(worker.cleanup)
+
+
+def test_wide_summary_preserves_every_selected_field(
+    upload_boundary: UploadBoundary,
+    tmp_path: Path,
+) -> None:
+    """Submit, reopen and execute a wide original polygon table through the HTTP API.
+
+    Args:
+        upload_boundary: Owned upload, Processing routes and native worker.
+        tmp_path: Directory for the source and downloaded GeoPackages.
+    """
+    client, worker, _, _, _ = upload_boundary
+    fields = {f"measure{i}": i for i in range(1100)}
+    source = tmp_path / "wide.gpkg"
+    with fiona.open(
+        source,
+        "w",
+        driver="GPKG",
+        layer="areas",
+        crs="EPSG:3857",
+        schema={
+            "geometry": "Polygon",
+            "properties": {"zone": "str", **dict.fromkeys(fields, "int")},
+        },
+    ) as dataset:
+        dataset.write(
+            {
+                "geometry": rectangle(0, 0, 100, 100),
+                "properties": {"zone": "A", **fields},
+            }
+        )
+    uploaded = client.post(
+        "/api/vector-uploads",
+        params={"name": "Wide"},
+        headers=UPLOAD_HEADERS,
+        content=source.read_bytes(),
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    rows = [
+        {"fields": {"value": name}, "parameters": {"statistic": "sum"}}
+        for name in fields
+    ]
+    vector = {
+        "selection": {
+            "uploadId": uploaded.json()["id"],
+            "layerName": "areas",
+            "filter": {"enabled": False, "match": "all", "rules": []},
+        },
+        "fields": {"group": "zone"},
+        "rows": rows,
+    }
+    request = model_request(
+        client,
+        "vector-summary",
+        inputs={"vector": vector},
+        parameters={"boundary_tolerance_m": 0},
+    )
+    run = submit(client, request)
+    base = f"/api/processing/jobs/{run['jobId']}"
+    assert client.get(base + "/invocation").json()["inputs"]["vector"]["rows"] == rows
+    retry = client.post(
+        "/api/processing/model-runs/with-inputs",
+        content=json.dumps(request).encode() + b"\n[]\n",
+        headers={**HEADERS, "Content-Type": "application/x-ndjson"},
+    )
+    assert retry.status_code == 202, retry.text
+    assert retry.json()["jobId"] == run["jobId"]
+    for suffix, media in [
+        ("", "application/json"),
+        ("/with-inputs", "application/x-ndjson"),
+    ]:
+        too_large = client.post(
+            "/api/processing/model-runs" + suffix,
+            content=b" " * (256 * 1024 + 1),
+            headers={**HEADERS, "Content-Type": media},
+        )
+        assert too_large.status_code == 413, too_large.text
+    assert client.portal.call(worker.run_once)
+    ready = client.get(base).json()
+    assert ready["status"] == "ready", ready
+    exported = client.get(base + "/run-yaml")
+    assert exported.status_code == 200, exported.text
+    assert (
+        yaml.safe_load(exported.content)["invocation"]["inputs"]["vector"]["rows"]
+        == rows
+    )
+    output = tmp_path / "download.gpkg"
+    output.write_bytes(client.get(ready["result"]["url"]).content)
+    with fiona.open(output, layer="summary") as dataset:
+        (feature,) = dataset
+        assert {name: feature.properties[f"sum_{name}"] for name in fields} == fields
 
 
 def test_model_admits_a_group_without_consuming_shared_staging(

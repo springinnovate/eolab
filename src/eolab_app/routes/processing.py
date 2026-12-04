@@ -47,6 +47,7 @@ from eolab_app.polygon_areas import (
 from eolab_app.processing.service import ProcessingService
 from eolab_app.processing.model_run_contracts import (
     ModelJobResponse,
+    MAX_MODEL_INVOCATION_BYTES,
     SavedModelInvocation,
     ModelLibrary,
     ModelRunList,
@@ -116,6 +117,7 @@ class RequestSizeLimitedRoute(APIRoute):
             ):
                 return await handler(request)
             limit = {
+                "/api/processing/model-runs": MAX_MODEL_INVOCATION_BYTES,
                 "/api/processing/polygon-areas": MAX_POLYGON_AREA_BYTES,
                 "/api/processing/raster-calculations/batch": MAX_CALCULATION_BATCH_BYTES,
             }.get(request.url.path, 16 * 1024)

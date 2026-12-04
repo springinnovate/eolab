@@ -760,7 +760,7 @@ export class ModelsController {
                 }
             }
             const serialized = JSON.stringify(submission);
-            if (new TextEncoder().encode(serialized).length > 16384) throw new Error("Tool inputs exceed the 16 KiB submission limit.");
+            if (new TextEncoder().encode(serialized).length > 256 * 1024) throw new Error("Tool inputs exceed the 256 KiB submission limit.");
             if (!retry) {
                 this.storage.setItem(recoveryKey, capturedInputIds.length
                     ? JSON.stringify({...submission, attachmentIds: capturedInputIds}) : serialized);
