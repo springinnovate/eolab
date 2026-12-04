@@ -326,7 +326,7 @@ async def get_habitat_preparation_coverage(
             "Catalog selections for prepared Ecosystem Condition inputs are not available on this server. Ask an administrator to check the service configuration.",
             503,
         )
-    resolved = await _authorize_preparation_selection(selection, store, selections)
+    resolved = await authorize_preparation_selection(selection, store, selections)
     from eolab_app.processing.habitat_cache import read_planned_habitat_coverage
 
     return await read_planned_habitat_coverage(
@@ -340,7 +340,7 @@ async def get_habitat_preparation_coverage(
     )
 
 
-async def _authorize_preparation_selection(
+async def authorize_preparation_selection(
     selection: CatalogSelection,
     store: HabitatPreparationSelections,
     selections: CatalogSelectionReader,
@@ -409,7 +409,7 @@ async def validate_habitat_preparation_selection(
             503,
         )
     try:
-        resolved = await _authorize_preparation_selection(
+        resolved = await authorize_preparation_selection(
             request.catalogSelection,
             dependencies.preparation_selections,
             dependencies.selections,
