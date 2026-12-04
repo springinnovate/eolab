@@ -825,6 +825,7 @@ def selection_summary(
     cancellation_requested: RasterReadCancellationCheck | None = None,
     *,
     limits: VectorReadLimits | None = VectorReadLimits(),
+    allow_empty: bool = False,
 ) -> dict[str, Any]:
     """Measure exact bounds/counts without collecting coordinates.
 
@@ -832,12 +833,14 @@ def selection_summary(
         resolved: Authorized immutable selection.
         cancellation_requested: Optional cancellation predicate.
         limits: Source-read budgets, or None for caller-supervised unlimited work.
+        allow_empty: Return zero matches and no bounds for a readable empty selection.
 
     Returns:
         Bounds, counts, and measured coordinate/ring work.
 
     Raises:
-        GeometryValidationError: If no polygon matches or reading is invalid.
+        GeometryValidationError: If no polygon matches and empty results are disabled,
+            or reading is invalid.
     """
     bounds = [math.inf, math.inf, -math.inf, -math.inf]
     matched = coordinates = rings = 0
@@ -855,12 +858,12 @@ def selection_summary(
                     bounds[1] = min(bounds[1], y)
                     bounds[2] = max(bounds[2], x)
                     bounds[3] = max(bounds[3], y)
-    if not matched:
+    if not matched and not allow_empty:
         raise GeometryValidationError("No matching polygon features; change the filter")
     with _source_collection(resolved) as dataset:
         total = len(dataset)
     return {
-        "bbox": tuple(bounds),
+        "bbox": tuple(bounds) if matched else None,
         "matched": matched,
         "total": total,
         "coordinates": coordinates,
@@ -1139,6 +1142,8 @@ class PolygonRasterizer:
                             )
                         self._retained.append(entry)
                         self.retained_bytes += retained_feature_bytes
+            if left == math.inf:
+                raise NoRasterBoundsOverlapError
             self.pixel_bounds = (left, top, right, bottom)
             pad = BOUNDED_SOURCE_WINDOW_PADDING_PIXELS
             left, top = max(0, math.floor(left) - pad), max(0, math.floor(top) - pad)
@@ -1366,6 +1371,7 @@ def summary_process(
     writer: ProcessResultWriter,
     resolved: ResolvedCatalogSelection,
     limits: VectorReadLimits | None = VectorReadLimits(),
+    allow_empty: bool = False,
 ) -> None:
     """Measure direct-source metadata in a supervised native process.
 
@@ -1373,10 +1379,11 @@ def summary_process(
         writer: Supervisor-owned result channel.
         resolved: Authorized original source and predicate.
         limits: Read and memory budgets, or None for caller-supervised unlimited work.
+        allow_empty: Return metadata with no bounds when no polygon matches.
     """
     try:
         with _limit_memory(limits.memory_bytes if limits else None):
-            result = selection_summary(resolved, limits=limits)
+            result = selection_summary(resolved, limits=limits, allow_empty=allow_empty)
         writer.put((True, result))
     except (GeometryValidationError, SelectionUnavailableError) as error:
         writer.put((False, str(error)))
