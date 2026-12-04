@@ -1,6 +1,7 @@
 """Scientific result types shared by models, independent of their algorithms."""
 
-from typing import Annotated, Literal
+from itertools import product
+from typing import Annotated, Literal, get_args
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -205,11 +206,19 @@ class ModelVectorResult(ModelResultFile):
     )
 
 
-ModelResult = Annotated[
-    ModelRasterResult
-    | ModelStatisticsResult
-    | ModelTimeSeriesResult
-    | ModelFeatureTableResult
-    | ModelVectorResult,
-    Field(discriminator="kind"),
-]
+ModelResultVariant = (
+    ModelRasterResult | ModelStatisticsResult | ModelTimeSeriesResult
+    | ModelFeatureTableResult | ModelVectorResult
+)
+ModelResult = Annotated[ModelResultVariant, Field(discriminator="kind")]
+
+# Each response variant declares these fields as Literals. Use those same
+# alternatives at recipe admission so every accepted format is serializable.
+PRIMARY_RESULT_FORMATS = frozenset(
+    combination
+    for variant in get_args(ModelResultVariant)
+    for combination in product(*(
+        get_args(variant.model_fields[field].annotation)
+        for field in ("kind", "mediaType", "presentation")
+    ))
+)
