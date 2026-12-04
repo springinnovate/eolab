@@ -1,5 +1,5 @@
 /** Presentation shared by the two plots of inspected vector features. */
-import { formatSeriesNumber, renderOrdinalSeriesChart } from "../charts/series-chart.js";
+import { formatSeriesNumber, numericChartCoordinate, renderOrdinalSeriesChart } from "../charts/series-chart.js";
 
 const FIELD_ORDER = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
 
@@ -310,19 +310,6 @@ export function vectorFeatureLabel(observation, index) {
     return observation.layerLabel + " · " + (observation.featureId ?? "Feature " + (index + 1));
 }
 
-/**
- * Measure a field value from an integer origin before converting to chart coordinates.
- * The fractional part of an ordinary reading is retained on mixed numeric axes.
- * @param {number|bigint} value Original numeric reading.
- * @param {bigint|undefined} origin Exact origin, or undefined for an ordinary absolute scale.
- * @return {number} Distance in source units.
- */
-function fieldCoordinate(value, origin) {
-    if (origin === undefined) return Number(value);
-    if (typeof value === "bigint") return Number(value - origin);
-    return Number(BigInt(Math.trunc(value)) - origin) + value % 1;
-}
-
 /** Shorten a long numeric label while keeping its leading and trailing digits.
  * Signed 64-bit integers fit unchanged. Callers retain the full reading in
  * accessible descriptions and tooltips; this changes display text only.
@@ -355,8 +342,8 @@ export function renderVectorFieldChart(options) {
     const coordinates = points.map(point => ({
         original: point,
         xLabel: point.xLabel,
-        xValue: xScale === "numeric" ? fieldCoordinate(point.xValue, xOrigin) : point.xValue,
-        yValue: point.yValue === null ? null : fieldCoordinate(point.yValue, yOrigin),
+        xValue: xScale === "numeric" ? numericChartCoordinate(point.xValue, xOrigin) : point.xValue,
+        yValue: point.yValue === null ? null : numericChartCoordinate(point.yValue, yOrigin),
     }));
     if (coordinates.some(point =>
         (point.yValue !== null && !Number.isFinite(point.yValue)) ||

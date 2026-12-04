@@ -745,7 +745,17 @@ test("a previously hidden plot draws at its visible width as soon as it has a va
     assert.equal(chart.getAttribute("viewBox").split(" ")[2], "640");
     assert.equal(chart.querySelectorAll(".series-chart-point").length, 1);
 
-    rows.forEach((row, index) => Object.assign(row, {state: "value", value: index ? 1e308 : -1e308,
+    rows.forEach((row, index) => Object.assign(row, {state: "value", valueType: "integer",
+        rawValue: String(18014398509481984n + BigInt(index)), value: Number(18014398509481984n + BigInt(index))}));
+    view.renderPlots(state);
+    const [lower, higher] = chart.querySelectorAll(".series-chart-point");
+    assert.ok(Number(lower.getAttribute("cy")) > Number(higher.getAttribute("cy")), "adjacent exact integers have distinct heights");
+    assert.match(lower.getAttribute("aria-label"), /18014398509481984/);
+    assert.match(higher.getAttribute("aria-label"), /18014398509481985/);
+    const [minimum, maximum] = view.cards.get(2).domains.yDomain;
+    assert.ok(minimum < maximum, "automatic bounds seed distinct absolute numbers in the editor");
+
+    rows.forEach((row, index) => Object.assign(row, {state: "value", valueType: "float", value: index ? 1e308 : -1e308,
         rawValue: index ? "1e308" : "-1e308"}));
     view.renderPlots(state);
     const unavailable = view.cards.get(2);
