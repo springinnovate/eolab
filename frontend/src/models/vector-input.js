@@ -32,6 +32,7 @@
 /** Composed vector metadata available without opening the original file.
  * @typedef {Object} VectorInputSource
  * @property {string} key Map-layer identity, independent of its visibility.
+ * @property {string} [viewId] Persistent identity used to find polygon group members after a reload.
  * @property {string} label User-facing layer name.
  * @property {{group:string,label:string}} [originLabels] Source owner’s display text for grouped pickers.
  * @property {"point"|"line"|"polygon"} geometryKind Native geometry family.
