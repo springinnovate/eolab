@@ -214,7 +214,7 @@ Start with Docker Compose and a folder on the Docker host containing a georefere
 
 To adjust the upload allowance per browser, set `EOLAB_UPLOAD_OWNER_MAX_FILES` for the file count and `EOLAB_UPLOAD_OWNER_MAX_BYTES` for the total storage in bytes.
 
-Set `EOLAB_PROCESSING_WORKER_COUNT` to control the total native workers shared by Processing, Jobs, Catalog scans, and interactive reads. With two or more workers, one is reserved for interactive work such as reassessing a selected Catalog item.
+Set `EOLAB_WORKER_COUNT` to choose how many native jobs can run at once across Processing, Jobs, Catalog scans, and interactive reads. Set `EOLAB_CPUS_PER_WORKER` to the maximum number of logical CPUs each job may use. For example, `EOLAB_WORKER_COUNT=4` and `EOLAB_CPUS_PER_WORKER=2` allow four simultaneous jobs with up to two CPUs each. With this configuration, three background jobs can run while one slot stays available for interactive work, such as reading a pixel. Choose a CPU count supported by the Docker host. Workers can share CPUs with other services. GeoServer rendering and Catalog writes have separate advanced settings.
 
 ### On your computer
 
@@ -253,7 +253,7 @@ A site administrator can issue, replace, or revoke a **Private edit link** in **
 
 If **Map contents** reports a missing drawing position after an upgrade, keep the affected browser’s site data. Reopen the same site on the previous version. In that browser, download each drawing layer as GeoJSON and save a change to the layer order before upgrading again.
 
-Back up the Docker volumes and keep their names and the database password. Let active runs finish. Stop the old `app`, `jobs`, and `processing-worker` containers before starting replacements. Run one worker per site and use separate volumes for each deployment.
+Back up the Docker volumes and keep their names and the database password. Let active runs finish. Stop the old `app`, `jobs`, and `processing-worker` containers before starting replacements. Run one `processing-worker` supervisor container per site and use separate volumes for each deployment. Compose uses the old `EOLAB_PROCESSING_WORKER_COUNT` value until you set `EOLAB_WORKER_COUNT`. Previously, all Processing workers shared a two-CPU limit. Each can now use up to `EOLAB_CPUS_PER_WORKER`, so sites with several workers may use more CPU.
 
 </details>
 

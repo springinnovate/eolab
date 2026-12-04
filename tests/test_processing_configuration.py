@@ -139,9 +139,16 @@ def test_compose_shares_each_budget_with_app_and_worker() -> None:
     defaults = RasterClipLimits()
     for name, (attribute, _) in OVERRIDES.items():
         value = getattr(defaults, attribute)
-        entry = f"${{EOLAB_{name}-{value}}}"
+        external = f"EOLAB_{name}"
+        fallback = value
+        if attribute == "worker_count":
+            external = "EOLAB_WORKER_COUNT"
+            fallback = f"${{EOLAB_PROCESSING_WORKER_COUNT-{value}}}"
+        entry = f"${{{external}-{fallback}}}"
         assert worker[name] == app[name] == entry
-        assert f"EOLAB_{name}={value}" in example
+        assert f"{external}={value}" in example
+    assert worker["CPUS_PER_WORKER"] == app["CPUS_PER_WORKER"] == "${EOLAB_CPUS_PER_WORKER-2}"
+    assert "EOLAB_CPUS_PER_WORKER=2" in example
 
 
 @pytest.mark.parametrize("value", ["1", "", "obsolete"])
