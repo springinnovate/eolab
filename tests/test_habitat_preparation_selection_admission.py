@@ -344,8 +344,15 @@ def test_input_map_checks_catalog_membership_and_band(
         assert failure.value.code == error
         admission_boundary.jobs.submit.assert_not_called()
     else:
-        assert (
-            asyncio.run(service.submit_model_run(OWNER, request))["status"] == "queued"
+        async def queue_while_busy() -> dict[str, Any]:
+            """Return the job receipt while another reader holds the only slot."""
+            deps = service.operation_submission_dependencies["habitat.input-map.v1"]
+            async with deps.request_slots.acquire("occupied", None):
+                return await asyncio.wait_for(service.submit_model_run(OWNER, request), 2)
+
+        assert asyncio.run(queue_while_busy())["status"] == "queued"
+        admission_boundary.selections.resolve_for_sampling.assert_awaited_once_with(
+            _selection(area)
         )
         assert admission_boundary.jobs.submit.call_args.args[0] == OWNER
 
