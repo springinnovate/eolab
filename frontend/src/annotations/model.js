@@ -189,6 +189,24 @@ export class AnnotationModel {
         return layer;
     }
 
+    /** Check whether a validated layer fits alongside the current device views.
+     * @param {AnnotationLayer} layer New view with its final name, geometry and appearance.
+     * @param {boolean} [refreshLinkedViews=false] Whether clean views of the same source will receive these polygons on commit.
+     * @return {void}
+     * @throws {Error} If the view ID already exists or the final document exceeds device limits.
+     */
+    checkLayerAddition(layer, refreshLinkedViews = false) {
+        if (this.layers.some(existing => existing.id === layer.id)) throw new Error("This polygon layer is already on the map.");
+        if (this.layers.length >= MAX_ANNOTATION_LAYERS) throw new Error(`This device already has ${MAX_ANNOTATION_LAYERS} polygon layers.`);
+        const remaining = refreshLinkedViews ? this.layers.map(existing =>
+            existing.drawingSource?.id === layer.drawingSource.id
+                ? {...existing, polygons: layer.polygons, drawingSource: layer.drawingSource} : existing) : this.layers;
+        const document = {version: 1, layers: [layer, ...remaining]};
+        if (new TextEncoder().encode(JSON.stringify(document)).byteLength > MAX_ANNOTATION_DOCUMENT_BYTES) {
+            throw new Error("Adding this layer would exceed the 8 MiB polygon storage limit. Export and remove another layer first.");
+        }
+    }
+
     /**
      * Restore committed data from this tab's layer-removal snapshot without changing IDs.
      * @param {AnnotationLayer} snapshot Previously owned layer data.
@@ -196,13 +214,8 @@ export class AnnotationModel {
      * @throws {Error} If its ID is already present or the current collection would exceed storage limits.
      */
     restoreRemovedLayer(snapshot) {
-        if (this.layers.some(layer => layer.id === snapshot.id)) throw new Error("This polygon layer is already on the map.");
-        if (this.layers.length >= MAX_ANNOTATION_LAYERS) throw new Error(`This device already has ${MAX_ANNOTATION_LAYERS} polygon layers.`);
+        this.checkLayerAddition(snapshot);
         const layer = structuredClone(snapshot);
-        const document = { version: 1, layers: [layer, ...this.layers] };
-        if (new TextEncoder().encode(JSON.stringify(document)).byteLength > MAX_ANNOTATION_DOCUMENT_BYTES) {
-            throw new Error("Restoring this layer would exceed the 8 MiB polygon storage limit. Export and remove another layer first.");
-        }
         this.layers.unshift(layer);
         return layer;
     }

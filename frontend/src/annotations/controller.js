@@ -1,7 +1,7 @@
 /** Connect polygon drawing, editing and local storage to the map's layer list. */
 import { ANNOTATION_FIELDS, annotationFilterRules, annotationSummaryTarget, describeDrawingVectorLayer } from "./summary-area.js";
 import { exportAnnotationGeoJSON, parseAnnotationGeoJSON } from "./geojson.js";
-import { AnnotationModel, matchingAnnotationPolygons, readAnnotationLayers, validateAnnotationStyle } from "./model.js";
+import { AnnotationModel, matchingAnnotationPolygons, validateAnnotationStyle } from "./model.js";
 import { AnnotationStorage } from "./storage.js";
 import { AnnotationMapEditor } from "./map-editor.js";
 import { AnnotationLayerControls } from "./layer-controls.js";
@@ -1058,20 +1058,18 @@ export class AnnotationController {
         const record = await this.sourceApi.get(definition.drawingLayerId);
         if (!isCurrent()) return null;
         if (this.model.layers.some(layer => layer.drawingSource?.id === record.id && this.drawingHasLocalChanges(layer))) throw new Error("This drawing has local changes. Save or cancel its unfinished polygon; if saving conflicts, download your polygons before removing this view and reopening the saved drawing.");
-        const layer = readDrawingView(record, this.model.newId());
-        layer.name = definition.customName ?? layer.name;
-        layer.visible = definition.visible;
-        layer.opacity = definition.opacity;
-        layer.style = validateAnnotationStyle(definition.appearance);
+        const layer = readDrawingView(record, this.model.newId(), {
+            name: definition.customName, visible: definition.visible, opacity: definition.opacity, style: definition.appearance,
+        });
         layer.filter = annotationFilterRules(definition.filter ?? layer.filter);
-        readAnnotationLayers({version: 1, layers: [...this.model.layers, layer]});
+        this.model.checkLayerAddition(layer, true);
         const {source, adapter} = this.createLayerAttachment(layer);
         const register = adapter.added, discard = adapter.discardStaged;
         adapter.added = () => {
             if (this.model.layers.some(peer => peer.drawingSource?.id === record.id && this.drawingHasLocalChanges(peer))) {
                 throw new Error("This drawing has local changes. Save or cancel its unfinished polygon before reopening it.");
             }
-            readAnnotationLayers({version: 1, layers: [...this.model.layers, layer]});
+            this.model.checkLayerAddition(layer, true);
             this.acceptDrawingSource(record);
             this.model.layers.unshift(layer);
             this.savedDrawingContents.set(layer.id, serializeDrawingContent(record.collection));
