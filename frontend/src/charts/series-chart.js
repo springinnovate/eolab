@@ -38,6 +38,19 @@ export function formatSeriesNumber(value) {
 }
 
 /**
+ * Measure a numeric value from an integer origin before converting to chart coordinates.
+ * The fractional part of an ordinary reading is retained on mixed numeric axes.
+ * @param {number|bigint} value Original numeric reading.
+ * @param {bigint|undefined} origin Exact origin, or undefined for an ordinary absolute scale.
+ * @return {number} Distance in source units.
+ */
+export function numericChartCoordinate(value, origin) {
+    if (origin === undefined) return Number(value);
+    if (typeof value === "bigint") return Number(value - origin);
+    return Number(BigInt(Math.trunc(value)) - origin) + value % 1;
+}
+
+/**
  * Keep dense ordinal tick labels readable while full values remain available.
  *
  * @param {string} label Full X label.
