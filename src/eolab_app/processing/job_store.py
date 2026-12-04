@@ -1497,10 +1497,10 @@ class PostgresJobStore:
                 progress=progress,
             )
 
-    def retain_private_attachment(
+    def retain_private_attachments(
         self, identifier: str, attempt: str, request_key: str
-    ) -> tuple[str, PrivateAttachment] | None:
-        """Retain the newest matching completed attachment for the current worker attempt.
+    ) -> list[tuple[str, PrivateAttachment]]:
+        """Retain one owned fit per resolved training identity for the current request.
 
         Args:
             identifier: Independent requesting computation with an active subscriber.
@@ -1508,9 +1508,9 @@ class PostgresJobStore:
             request_key: Scoped training request digest supplied by the worker.
 
         Returns:
-            Provider attempt ID and its private file descriptor, or None when no
-            owned, unexpired candidate is available. The grant lasts until native
-            execution stops even if the provider expires or is deleted meanwhile.
+            Provider attempt IDs and private descriptors. For each resolved training
+            identity the newest available provider is retained. Grants last until
+            native exit, including after the provider expires or is deleted.
 
         Raises:
             ProcessingError: Durable storage is unavailable.
@@ -1519,7 +1519,9 @@ class PostgresJobStore:
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute(
                 """
-                SELECT p.id, p.attempt_id, p.private_attachment, provider.id AS run_id
+                WITH candidates AS (
+                SELECT DISTINCT ON (p.private_attachment->>'training_key')
+                       p.id, p.attempt_id, p.private_attachment, provider.id AS run_id
                 FROM processing.jobs consumer
                 JOIN processing.job_subscribers requester ON requester.job_id=consumer.id AND requester.status IS NULL
                 JOIN processing.job_subscribers provider ON provider.owner=requester.owner AND provider.status IS NULL
@@ -1527,28 +1529,22 @@ class PostgresJobStore:
                 WHERE consumer.id=%s AND consumer.attempt_id=%s AND consumer.status='running'
                   AND consumer.lease_until>clock_timestamp() AND consumer.work_key IS NULL
                   AND p.status='ready' AND p.expires_at>clock_timestamp() AND p.work_key IS NULL
-                  AND p.private_attachment->>'request_key'=%s
-                ORDER BY p.updated_at DESC, p.id LIMIT 1
+                  AND p.private_attachment IS NOT NULL AND p.private_attachment->>'request_key'=%s
+                ORDER BY p.private_attachment->>'training_key', p.updated_at DESC, p.id
+                ), grants AS (
+                    INSERT INTO processing.input_files(job_id,parent_id,run_id,artifact_id,sha256,bytes)
+                    SELECT %s, id, run_id, 'private-attachment', private_attachment->>'sha256',
+                           (private_attachment->>'size')::bigint FROM candidates
+                    ON CONFLICT DO NOTHING
+                )
+                SELECT attempt_id, private_attachment FROM candidates
                 """,
-                (identifier, attempt, request_key),
+                (identifier, attempt, request_key, identifier),
             )
-            row = cursor.fetchone()
-            if row is None:
-                return None
-            attachment = PrivateAttachment(**row["private_attachment"])
-            # This name cannot collide with a 32-hex public artifact ID.
-            cursor.execute(
-                "INSERT INTO processing.input_files(job_id,parent_id,run_id,artifact_id,sha256,bytes) "
-                "VALUES (%s,%s,%s,'private-attachment',%s,%s) ON CONFLICT DO NOTHING",
-                (
-                    identifier,
-                    row["id"],
-                    row["run_id"],
-                    attachment.sha256,
-                    attachment.size,
-                ),
-            )
-            return row["attempt_id"], attachment
+            return [
+                (row["attempt_id"], PrivateAttachment(**row["private_attachment"]))
+                for row in cursor.fetchall()
+            ]
 
     def finish(
         self,

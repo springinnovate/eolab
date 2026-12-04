@@ -204,31 +204,32 @@ class ProcessingWorker:
                 row.get("captured_vector_files"),
             )
 
-        async def find_private_attachment(request_key: str) -> tuple[Path, str] | None:
-            """Open a previous fit retained until the current native attempt stops.
+        async def find_private_attachments(request_key: str) -> dict[str, Path]:
+            """Locate the owned fit for each training identity available to this attempt.
 
             Args:
                 request_key: Training request checksum supplied by the installed operation.
 
             Returns:
-                Confined attachment path and resolved training identity, or None on a miss.
+                Confined candidate paths by exact training identity, retained until native exit.
 
             Raises:
                 ProcessingError: The durable grant or retained file could not be read.
             """
-            candidate = await asyncio.to_thread(
-                self.jobs.retain_private_attachment,
+            candidates = await asyncio.to_thread(
+                self.jobs.retain_private_attachments,
                 row["id"],
                 row["attempt_id"],
                 _attachment_request_key(row["spec"], request_key),
             )
-            if candidate is None:
-                return None
-            parent_attempt, attachment = candidate
-            path = await asyncio.to_thread(
-                self.artifacts.artifact_path, parent_attempt, attachment.storage_name
-            )
-            return path, attachment.training_key
+            paths = {}
+            for parent_attempt, attachment in candidates:
+                paths[attachment.training_key] = await asyncio.to_thread(
+                    self.artifacts.artifact_path,
+                    parent_attempt,
+                    attachment.storage_name,
+                )
+            return paths
 
         async def report_progress(progress: dict[str, Any]) -> None:
             """Persist preparation progress while this attempt may continue working.
@@ -261,7 +262,7 @@ class ProcessingWorker:
             reuse_results,
             source_checksum,
             report_progress=report_progress,
-            find_private_attachment=find_private_attachment,
+            find_private_attachments=find_private_attachments,
             operation_settings=self.operation_settings,
         )
 

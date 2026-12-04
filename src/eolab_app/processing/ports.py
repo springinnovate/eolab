@@ -478,10 +478,10 @@ class JobStore(Protocol):
         """
         ...
 
-    def retain_private_attachment(
+    def retain_private_attachments(
         self, identifier: str, attempt: str, request_key: str
-    ) -> tuple[str, PrivateAttachment] | None:
-        """Retain the newest matching completed attachment for the current worker attempt.
+    ) -> list[tuple[str, PrivateAttachment]]:
+        """Retain one owned fit per resolved training identity for the current request.
 
         Args:
             identifier: Independent requesting computation with an active subscriber.
@@ -489,9 +489,9 @@ class JobStore(Protocol):
             request_key: Scoped training request digest supplied by the worker.
 
         Returns:
-            Provider attempt ID and its private file descriptor, or None when no
-            owned, unexpired candidate is available. The grant lasts until native
-            execution stops even if the provider expires or is deleted meanwhile.
+            Provider attempt IDs and private descriptors. For each resolved training
+            identity the newest available provider is retained. Grants last until
+            native exit, including after the provider expires or is deleted.
 
         Raises:
             ProcessingError: Durable storage is unavailable.

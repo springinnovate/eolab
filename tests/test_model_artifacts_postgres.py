@@ -105,22 +105,38 @@ def test_private_attachment_lives_only_with_an_owned_ready_result_or_active_read
         [ready["artifact"], ready["retained_outcome"]]
     )
     assert "state.bin" not in json.dumps([ready["artifact"], ready["retained_outcome"]])
+    # Two slow jobs using the previous tile revision finish after the newer fit.
+    previous = replace(private, training_key="d" * 64)
+    late_attempts = []
+    for _ in range(2):
+        late, late_attempt = start("alice")
+        late_attempts.append(late_attempt)
+        late_directory = storage.prepare(late_attempt)
+        (late_directory / "state.bin").write_bytes(data)
+        (late_directory / "public.csv").write_bytes(b"data")
+        late_manifest = storage.publish(
+            late_attempt, (public,), Event(), private_attachment=previous
+        )
+        assert store.finish(
+            late,
+            late_attempt,
+            replace(output, manifest=late_manifest, private_attachment=previous),
+        )
     outsider, outside_attempt = start("bob")
     assert (
-        store.retain_private_attachment(outsider, outside_attempt, private.request_key)
-        is None
+        store.retain_private_attachments(outsider, outside_attempt, private.request_key)
+        == []
     )
     stopped = {"code": "fixture_stop", "detail": "Stopped"}
     assert store.finish(outsider, outside_attempt, None, stopped)
 
     reader, reader_attempt = start("alice")
-    assert (
-        store.retain_private_attachment(reader, "0" * 32, private.request_key) is None
+    assert store.retain_private_attachments(reader, "0" * 32, private.request_key) == []
+    assert store.retain_private_attachments(reader, reader_attempt, "c" * 64) == []
+    candidates = dict(
+        store.retain_private_attachments(reader, reader_attempt, private.request_key)
     )
-    assert store.retain_private_attachment(reader, reader_attempt, "c" * 64) is None
-    assert store.retain_private_attachment(
-        reader, reader_attempt, private.request_key
-    ) == (attempt, private)
+    assert candidates == {attempt: private, late_attempts[-1]: previous}
     if removal == "delete":
         store.cancel(producer, "alice", delete=True)
     else:
@@ -128,10 +144,9 @@ def test_private_attachment_lives_only_with_an_owned_ready_result_or_active_read
             connection.execute(
                 "UPDATE processing.jobs SET expires_at=now() WHERE id=%s", (producer,)
             )
-    assert (
-        store.retain_private_attachment(reader, reader_attempt, private.request_key)
-        is None
-    )
+    assert store.retain_private_attachments(
+        reader, reader_attempt, private.request_key
+    ) == [(late_attempts[-1], previous)]
     assert producer not in [row["id"] for row in store.cleanup_candidates()]
     assert storage.artifact_path(attempt, private.storage_name).read_bytes() == data
     store.cancel(reader, "alice")
