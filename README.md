@@ -305,6 +305,8 @@ Check the edited manifest, then build it. All observations must share a north-up
 
 Place a `*.eolab.yaml` file beside its data to add titles, citations, categories, or supporting files to the STAC (SpatioTemporal Asset Catalog). A description can also make a nonspatial table or document searchable. Use paths relative to the description and within the data mount. Rescan after edits. Temporal datasets use a separate `dataset.yaml` to describe their observations. [Metadata examples](tests/fixtures/catalog_descriptors) · [Metadata schema](catalog/schemas/eolab-item-v1.schema.json) · [Temporal dataset example](docs/dataset-examples/dataset.yaml)
 
+To give a vector layer default field labels, units or number formats, download its CSV template from the Feature inspector, edit it, and preview the import. Save the CSV beside the dataset, declare it as a local `text/csv` asset, and set `field_display_asset` to that asset's key. For a multi-layer source, an `item_overrides` entry can select a different asset or clear the common choice with `null`. Rescan and add the layer to see the defaults. Existing views keep their own settings.
+
 </details>
 
 <details>

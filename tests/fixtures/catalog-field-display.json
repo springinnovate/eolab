@@ -1,0 +1,52 @@
+{
+  "fields": {
+    "Name": "str",
+    "Listed": "bool",
+    "Carbon, \"net\"": "number | null",
+    "=balance": "integer",
+    "'field": "int32",
+    "eolab:asset-source": "str",
+    "Unused": "number | string"
+  },
+  "formats": {
+    "Name": {
+      "displayName": "Site, \"name\""
+    },
+    "Listed": {
+      "displayName": "Répertorié"
+    },
+    "Carbon, \"net\"": {
+      "displayName": "Carbon CO₂",
+      "format": "number",
+      "decimals": 1,
+      "unit": "+net"
+    },
+    "=balance": {
+      "displayName": "=Balance",
+      "format": "currency",
+      "currency": "USD"
+    },
+    "'field": {
+      "format": "number",
+      "decimals": 0
+    },
+    "eolab:asset-source": {
+      "displayName": "Public field"
+    }
+  },
+  "invalidRows": [
+    "unknown,,,,,",
+    "Name,One,,,,\nName,,,,,",
+    "Listed,,number,1,,",
+    "Name,Bad\"label,,,,",
+    "Name,\"bad\"X,,,,",
+    "Name,bad\rlabel,,,,",
+    "=balance,,currency,2,,$",
+    "'=balance,,number,21,,",
+    "'=balance,,number,1,,EUR",
+    "Name,x,,,",
+    "\"unterminated",
+    "Unused,,number,,,"
+  ],
+  "csv": "﻿field,display_name,format,decimals,unit,currency\r\nName,\"Site, \"\"name\"\"\",,,,\r\nListed,Répertorié,,,,\r\n\"Carbon, \"\"net\"\"\",Carbon CO₂,number,1,'+net,\r\n'=balance,'=Balance,currency,,,USD\r\n''field,,number,0,,\r\neolab:asset-source,Public field,,,,\r\nUnused,,,,,\r\n"
+}

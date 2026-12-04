@@ -36,6 +36,7 @@ COPY tests/fixtures/saved-map-categorical.json /build/tests/fixtures/saved-map-c
 COPY tests/fixtures/saved-map-v5.json /build/tests/fixtures/saved-map-v5.json
 COPY tests/fixtures/drawing-admission.json /build/tests/fixtures/drawing-admission.json
 COPY tests/fixtures/sampling-box-geodesics.json /build/tests/fixtures/sampling-box-geodesics.json
+COPY tests/fixtures/catalog-field-display.json /build/tests/fixtures/catalog-field-display.json
 COPY tests/fixtures/catalog_descriptors/public-items.json /build/tests/fixtures/catalog_descriptors/public-items.json
 COPY src/eolab_app/annotation_sessions/admin.habitat.html /build/src/eolab_app/annotation_sessions/admin.habitat.html
 RUN npm run build \

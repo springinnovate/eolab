@@ -30,6 +30,7 @@ DESCRIPTOR_SCHEMA = "eolab/item/v1"
 DESCRIPTOR_SUFFIX = ".eolab.yaml"
 CURATED_METADATA_KEY = "eolab:metadata"
 ASSET_ACCESS_KEY = "eolab:access"
+FIELD_FORMATS_KEY = "eolab:field_formats"
 DESCRIPTOR_ID_KEY = "eolab:descriptor_id"
 TIME_BASIS_KEY = "eolab:time_basis"
 NONSPATIAL_COLLECTION_ID = "eolab-described-nonspatial"
@@ -345,10 +346,13 @@ class ItemOverride(ContractModel):
     values. An empty list/map clears that field. Item title cannot be cleared.
     Assets merge by key as complete replacements; the primary Asset cannot be
     replaced. Common supporting Assets remain unless their key is replaced.
+    field_display_asset selects the CSV for this layer; explicit null clears a
+    common declaration.
     """
 
     metadata: CuratedMetadata = Field(default_factory=CuratedMetadata)
     assets: dict[Identifier, Asset] = Field(default_factory=dict)
+    field_display_asset: Identifier | None = None
 
 
 class CatalogDescriptor(ContractModel):
@@ -365,13 +369,15 @@ class CatalogDescriptor(ContractModel):
     a separate contract and is not interpreted by this model. Spatial primary
     Asset keys retain the reader contract: ``shp`` for Shapefiles, ``archive``
     for zipped Shapefiles, and ``data`` for other supported spatial formats.
-    Nonspatial Asset keys are author-defined.
+    Nonspatial Asset keys are author-defined. Vector field_display_asset names
+    a local text/csv asset with Feature inspector defaults for new map views.
     """
 
     schema_version: Literal["eolab/item/v1"] = Field(alias="schema")
     id: Identifier
     kind: Literal["raster", "vector", "nonspatial"]
     primary_asset: Identifier
+    field_display_asset: Identifier | None = None
     assets: Annotated[dict[Identifier, Asset], Field(min_length=1)]
     metadata: CuratedMetadata
     source: SpatialSource | None = None
@@ -387,8 +393,11 @@ class CatalogDescriptor(ContractModel):
 
         Raises:
             ValueError: If the primary Asset is absent, Item title is missing,
-                source and kind disagree, or required temporal metadata is absent.
+                source and kind disagree, field-display assets are invalid, or
+                required temporal metadata is absent.
         """
+        if self.field_display_asset is not None:
+            self.field_display_csv()
         if self.primary_asset not in self.assets:
             raise ValueError("primary_asset must identify a declared Asset")
         if self.metadata.title is None:
@@ -435,7 +444,8 @@ class CatalogDescriptor(ContractModel):
                 raise ValueError(
                     "Overrides must identify the explicitly selected layer/member"
                 )
-            for override in self.item_overrides.values():
+            for selector, override in self.item_overrides.items():
+                self.field_display_csv(selector)
                 if self.primary_asset in override.assets:
                     raise ValueError(
                         "An Item override cannot replace the primary Asset"
@@ -446,6 +456,37 @@ class CatalogDescriptor(ContractModel):
                 ):
                     raise ValueError("An Item override cannot clear its title")
         return self
+
+    def field_display_csv(self, selector: str | None = None) -> LocalAsset | None:
+        """Return the effective CSV declaration for one logical vector layer.
+
+        Args:
+            selector: Exact native layer or archive member. An explicit override
+                replaces the common asset reference; null clears it for that layer.
+
+        Returns:
+            The local CSV asset, or None when the layer has no defaults.
+
+        Raises:
+            ValueError: If the reference is unknown, external, not a CSV, or
+                belongs to a non-vector descriptor.
+        """
+        reference = self.field_display_asset
+        override = self.item_overrides.get(selector) if selector is not None else None
+        if override is not None and "field_display_asset" in override.model_fields_set:
+            reference = override.field_display_asset
+        if reference is None:
+            return None
+        asset = assets_for_item(self, selector).get(reference)
+        if (
+            self.kind != "vector"
+            or not isinstance(asset, LocalAsset)
+            or asset.media_type != "text/csv"
+        ):
+            raise ValueError(
+                f"field_display_asset {reference!r} must reference a local text/csv asset on a vector descriptor"
+            )
+        return asset
 
 
 def metadata_for_item(

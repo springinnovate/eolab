@@ -19,6 +19,7 @@ def copy_public_catalog_metadata(value: JsonValue) -> JsonValue:
     field projection excludes the owning Item identity. The validated
     ``eolab:metadata`` envelope is deliberately public: arbitrary annotation
     keys inside it retain their supplied meaning, including reserved spellings.
+    Likewise field names in admitted inspector defaults identify public attributes.
 
     Args:
         value: Catalog JSON from the internal STAC service or database.
@@ -32,7 +33,7 @@ def copy_public_catalog_metadata(value: JsonValue) -> JsonValue:
         return {
             key: (
                 deepcopy(child)
-                if key == "eolab:metadata"
+                if key in {"eolab:metadata", "eolab:field_formats"}
                 else copy_public_catalog_metadata(child)
             )
             for key, child in value.items()

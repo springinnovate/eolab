@@ -1,3 +1,4 @@
+import { numericInspectorFields } from "./feature-field-formats.js";
 import {
     createCuratedMetadataView, catalogAssetReference, createCatalogReferenceLink,
     catalogReferenceIdentity, createCatalogDisclosure,
@@ -2292,7 +2293,7 @@ async function initializeCatalog(
         if (record?.adapter !== vectorMapLayerAdapter) return null;
         const source = record.adapter.describeSource(record);
         const fields = source.fields.map(({name}) => name);
-        const numericFields = source.numericFields.map(({name}) => name);
+        const numericFields = numericInspectorFields(source);
         const fieldNames = new Set(fields);
         const formats = Object.fromEntries(Object.entries(record.fieldFormats ?? {})
             .filter(([field]) => fieldNames.has(field)));

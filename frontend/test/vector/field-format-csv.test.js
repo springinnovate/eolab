@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 
+import { numericInspectorFields } from "../../src/feature-field-formats.js";
 import { makeFieldFormatTemplate, MAX_FIELD_FORMAT_CSV_BYTES, parseFieldFormatCsv } from "../../src/vector/field-format-csv.js";
 
 const HEADER = "field,display_name,format,decimals,unit,currency";
@@ -51,4 +53,16 @@ test("CSV import checks the exact fields and numeric display options before acce
         [`${HEADER}\narea_ha,,number,1`, /expected 6 fields/],
         ["🪶".repeat(MAX_FIELD_FORMAT_CSV_BYTES / 2), /UTF-8 bytes/],
     ]) assert.throws(() => parseFieldFormatCsv(input, FIELDS, NUMERIC_FIELDS), message);
+});
+
+test("catalog admission and the inspector share spreadsheet CSV settings and errors", async () => {
+    const fixture = JSON.parse(await readFile(new URL("../../../tests/fixtures/catalog-field-display.json", import.meta.url), "utf8"));
+    const fields = Object.keys(fixture.fields);
+    const numeric = numericInspectorFields({
+        fields: Object.entries(fixture.fields).map(([name, type]) => ({name, type})),
+        numericFields: fields.filter(field => /^(int32|float)/.test(fixture.fields[field])).map(name => ({name})),
+    });
+    assert.equal(makeFieldFormatTemplate(fields, fixture.formats), fixture.csv);
+    assert.deepEqual(parseFieldFormatCsv(fixture.csv, fields, numeric), fixture.formats);
+    for (const row of fixture.invalidRows) assert.throws(() => parseFieldFormatCsv(HEADER + "\n" + row, fields, numeric));
 });

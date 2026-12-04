@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { LeafletLayerSet } from "../../src/map-layers/leaflet-layer-set.js";
 
 import { getCatalogItemKey } from "../../src/catalog-item-identity.js";
+import { createVectorMapLayerAdapter } from "../../src/vector/map-layer-adapter.js";
+import { makeFieldFormatTemplate, parseFieldFormatCsv } from "../../src/vector/field-format-csv.js";
 import { MapLayerController } from "../../src/map-layers/controller.js";
 import { MapLayerStackView } from "../../src/map-layers/layer-stack-view.js";
 import { SummaryControlDocument } from "../../test-support/processing/summary-document.js";
@@ -27,6 +29,34 @@ test("tile recovery updates and clears warnings without republishing layers or r
     assert.equal(changes, before);
     controller.leafletLayers.render = () => {};
     controller.destroy();
+});
+
+test("only new catalog views copy inspector defaults and prefill the import template", async () => {
+    const controller = new MapLayerController({leafletMap: createMap(), view: createView()});
+    const item = {...catalogItem("parcels"), properties: {
+        "eolab:field_formats": {price: {displayName: "Parcel price", format: "currency", currency: "USD"}},
+    }};
+    const adapter = createAdapter("Vector");
+    adapter.initialFieldFormats = createVectorMapLayerAdapter({onTileError() {}}).initialFieldFormats;
+    try {
+        await controller.show(item, adapter);
+        const record = controller.getRecord(getCatalogItemKey(item));
+        const csv = makeFieldFormatTemplate(["price"], record.fieldFormats);
+        assert.deepEqual(parseFieldFormatCsv(csv, ["price"], ["price"]), item.properties["eolab:field_formats"]);
+        item.properties["eolab:field_formats"].price.displayName = "Revised price";
+        assert.equal(record.fieldFormats.price.displayName, "Parcel price");
+
+        record.fieldFormats = {};
+        await controller.show(item, adapter);
+        assert.deepEqual(record.fieldFormats, {});
+        const restored = await controller.stage(item, adapter, {key: "saved-empty"});
+        assert.equal(restored.record.fieldFormats, undefined);
+        controller.remove(item);
+        await controller.show(item, adapter);
+        assert.equal(controller.getRecord(getCatalogItemKey(item)).fieldFormats.price.displayName, "Revised price");
+    } finally {
+        controller.destroy();
+    }
 });
 
 test("custom names change presentation and sorting without changing source or renderer identity", async () => {

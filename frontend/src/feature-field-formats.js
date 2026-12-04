@@ -12,6 +12,18 @@
 
 /** @typedef {Readonly<Record<string, Readonly<FeatureFieldFormat>>>} FeatureFieldFormats */
 
+/**
+ * Return the attributes that can display numbers in the Feature inspector.
+ * @param {{fields:readonly {name:string,type:string}[],numericFields:readonly {name:string}[]}} source
+ * Admitted fields, including Fiona numeric fields and GeoJSON's observed table types.
+ * @return {string[]} Numeric fields in source order, including nullable GeoJSON numbers.
+ */
+export function numericInspectorFields(source) {
+    const numeric = new Set(source.numericFields.map(({name}) => name));
+    return source.fields.filter(({name, type}) =>
+        numeric.has(name) || ["integer", "number", "integer | null", "number | null"].includes(type)).map(({name}) => name);
+}
+
 /** Shared empty settings for a view that uses default field display. */
 export const DEFAULT_FIELD_FORMATS = Object.freeze({});
 

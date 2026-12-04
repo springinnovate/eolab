@@ -14,9 +14,11 @@ import stat
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from eolab_app.catalog.field_display import read_field_display_csv
 from eolab_app.catalog.descriptor_contract import (
     ASSET_ACCESS_KEY,
     DESCRIPTOR_ID_KEY,
+    FIELD_FORMATS_KEY,
     NONSPATIAL_COLLECTION_ID,
     CatalogDescriptor,
     LocalAsset,
@@ -291,6 +293,10 @@ def annotate_item(
     Returns:
         The same Item enriched for finalization, with private provenance. Local
         hrefs remain native until finalization; publication converts them later.
+
+    Raises:
+        ValueError: If a CSV cannot be read or its display settings do not match
+            the selected layer, or a supporting key conflicts with a native asset.
     """
     declaration = descriptor.declaration
     selector = item_source_selector(item)
@@ -300,6 +306,29 @@ def annotate_item(
             item["properties"].pop(key, None)
     item["properties"].update(public_metadata_fields(metadata))
     item["properties"][DESCRIPTOR_ID_KEY] = declaration.id
+    field_csv = declaration.field_display_csv(selector)
+    if field_csv is not None:
+        properties = item["properties"]
+        fields = {
+            column["name"]: column["type"]
+            for column in properties["table:columns"]
+            if column["name"] != properties["table:primary_geometry"]
+        }
+        try:
+            formats = read_field_display_csv(
+                descriptor.locations[field_csv.path], fields
+            )
+        except OSError as error:
+            raise ValueError(
+                f"Could not read the field-display CSV for {selector or item['id']!r}."
+            ) from error
+        except ValueError as error:
+            raise ValueError(
+                f"Field-display CSV for {selector or item['id']!r}: {error}"
+            ) from error
+        properties[FIELD_FORMATS_KEY] = {
+            name: value.model_dump(exclude_none=True) for name, value in formats.items()
+        }
     if declaration.temporal is not None:
         modified = None
         if descriptor.primary_path is not None:
@@ -404,7 +433,7 @@ def preserve_admitted_descriptor_metadata(
     admitted_properties = admitted_item["properties"]
     properties = rebuilt_item["properties"]
     curated_fields = ("eolab:metadata", "title", "description", "keywords", "license")
-    for name in (*curated_fields, DESCRIPTOR_ID_KEY):
+    for name in (*curated_fields, DESCRIPTOR_ID_KEY, FIELD_FORMATS_KEY):
         properties.pop(name, None)
         if name in admitted_properties:
             properties[name] = deepcopy(admitted_properties[name])

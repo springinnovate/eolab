@@ -65,6 +65,8 @@ function normalizeCustomLayerName(value) {
  * @property {(record:Object,saved:Object)=>Promise<void>} [restoreSavedState] Restore same-source appearance without recalculating classification ranges; adapters without this hook use applySavedState.
  * @property {(record:Object)=>void} [discardStaged] Cancel work for a layer that was never attached.
  * @property {(record:Object)=>Object} [copyLayerForUndo] Copy owner data needed to undo a local removal; may reject an unfinished draft.
+ * @property {(item:Object)=>import("../feature-field-formats.js").FeatureFieldFormats} [initialFieldFormats]
+ * Return a detached snapshot of the inspector defaults for a newly added catalog layer.
  * @property {string} tileErrorMessage Browser-safe tile failure message.
  */
 
@@ -1420,6 +1422,7 @@ export class MapLayerController {
             publication,
             { visible: true, opacity: 1, key }
         );
+        if (adapter.initialFieldFormats) staged.record.fieldFormats = adapter.initialFieldFormats(item);
         const label = staged.record.entry.label;
         const previousActiveKey = this.stack.activeKey;
         const { entry } = this.stack.add(item, label, showRequestSequence);
