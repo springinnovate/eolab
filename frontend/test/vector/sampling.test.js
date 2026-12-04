@@ -168,7 +168,9 @@ test("run-result polygon pickers and Models retain the native layer, formulas an
             labelFields: [{name: "score", type: "float"}, {name: "Doubled", type: "float"}]}};
     const line = {...record, entry: {key: "river", label: "River"},
         state: {...record.state, style: {geometryKind: "line"}}};
-    const layers = {retainedRecords: [record, line], snapshots: () => []};
+    const drawingRecord = {};
+    const layers = {retainedRecords: [record, line], snapshots: () => [],
+        getRecord: key => key === record.entry.key ? record : drawingRecord};
     const drawing = {key: "local:annotation:sites", label: "Drawn sites", filter: EMPTY_VECTOR_FILTER,
         featureCounts: {matched: 1, total: 1}};
     const annotations = {describeVectorLayers: () => [drawing],
@@ -189,7 +191,8 @@ test("run-result polygon pickers and Models retain the native layer, formulas an
         ${groupUpdates.join("\n")}
         return {modelOptions: {${modelOptionsSource}}, getPolygonTargets, createPolygonSamplingArea};
     `)(adapter, modelVectorSources, eligibleVectorSources, layers, createVectorSamplingArea, EMPTY_VECTOR_FILTER, annotations, groups);
-    const expectedMembers = [record.entry, drawing].map(({key, label}) => ({key, label}));
+    assert.match(record.filterViewId, /^[a-f0-9-]{36}$/);
+    const expectedMembers = [{key: record.filterViewId, label: record.entry.label}, {key: "sites", label: drawing.label}];
     assert.deepEqual(choices, [expectedMembers, expectedMembers], "group creation and map changes offer all eligible polygon layers");
     const requests = [];
     t.mock.method(globalThis, "fetch", async (url, options) => {

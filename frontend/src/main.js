@@ -1520,15 +1520,6 @@ async function initializeCatalog(
         });
         void uploadsDialog.refreshUsage();
     }
-    /** Return the saved identity of one polygon view, shared by spatial filters and polygon groups.
-     * @param {string} key Current Map contents row key.
-     * @return {string} View UUID retained when the map reopens.
-     */
-    function polygonViewId(key) {
-        const record = mapLayerController.getRecord(key);
-        return record.filterViewId ??= (key.startsWith("local:annotation:")
-            ? key.slice("local:annotation:".length) : crypto.randomUUID());
-    }
     /** List every retained polygon view with an identity independent of its name and visibility.
      * @param {boolean} [withCounts=false] Include the human-readable counts shown by the polygon picker.
      * @return {Object[]} Current source, filter, committed polygons and known whole-layer count.
@@ -1674,6 +1665,15 @@ async function initializeCatalog(
                 selection: source.selection, filter: record.adapter.exportFilterState(record),
             };
         });
+    /** Return the saved identity of one polygon view, shared by spatial filters and polygon groups.
+     * @param {string} key Current Map contents row key.
+     * @return {string} View UUID retained when the map reopens.
+     */
+    function polygonViewId(key) {
+        const record = mapLayerController.getRecord(key);
+        return record.filterViewId ??= (key.startsWith("local:annotation:")
+            ? key.slice("local:annotation:".length) : crypto.randomUUID());
+    }
     /** Return only polygons for area-based map analysis. @return {Object[]} Compatible map sources. */
     const getPolygonTargets = () => getVectorTargets().filter(source => source.geometryKind === "polygon");
     /** List current vector inputs with their fields, filters and committed feature counts.
