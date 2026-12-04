@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from datetime import datetime, timedelta, timezone
 import asyncio
+import csv
 import hashlib
 import json
 
@@ -2307,3 +2308,47 @@ def test_stage_timing_history_only_reads_recent_eligible_owned_jobs(
     assert store.recent_model_stage_timings("owner", operation, recipe, build) == [
         {"work": {"number": 0}, "grid": grid, "stages": stages}
     ]
+
+
+def test_per_polygon_csv_is_downloadable_for_the_submitting_owner(
+    model_boundary: Any, boundary: Any
+) -> None:
+    """Run a published recipe and read the exact source pixel in its downloaded CSV.
+
+    Args:
+        model_boundary: Real model HTTP routes, native worker and private publication.
+        boundary: Mounted test raster and original-vector Catalog fixture.
+    """
+    vector_client, _, raster_path, _, _ = boundary
+    client, worker, _ = model_boundary
+    with rasterio.open(raster_path) as raster:
+        x, y = raster.xy(50, 40)
+        radius = abs(raster.transform.a) / 4
+        expected = raster.read(1)[50, 40]
+        crs = raster.crs.to_string()
+    path = raster_path.with_name("zones.gpkg")
+    write_geopackage_layer(
+        path,
+        "zones",
+        crs=crs,
+        geometry=rectangle(x - radius, y - radius, x + radius, y + radius),
+    )
+    selection = register_selection(vector_client, path)
+    body = model_request(
+        client,
+        "polygon-raster-statistics",
+        inputs={"raster": SOURCE, "polygons": {"selection": selection, "fields": {}}},
+    )
+    run = submit(client, body)
+    assert client.portal.call(worker.run_once)
+    ready = client.get(f"/api/processing/jobs/{run['jobId']}").json()
+    assert ready["status"] == "ready", ready
+    result = ready["result"]
+    assert result["kind"] == "featureTable" and result["featureCount"] == 1
+    download = client.get(result["url"])
+    assert download.status_code == 200
+    (row,) = csv.DictReader(download.text.splitlines())
+    assert row["feature_id"] == "1" and row["valid_pixels"] == "1"
+    assert float(row["mean"]) == float(expected)
+    with TestClient(client.app, base_url="https://testserver") as stranger:
+        assert stranger.get(result["url"]).status_code == 404

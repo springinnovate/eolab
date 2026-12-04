@@ -1,5 +1,6 @@
 """Exact annotation polygon inputs at the Processing and raster boundaries."""
 
+import csv
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,10 @@ import pytest
 from pydantic import ValidationError
 from rasterio.transform import from_origin
 
+from catalog_selection_support import write_selection
+from raster_source_support import SOURCE
+from eolab_app.vector.filters import VectorFilter
+from eolab_app.processing.polygon_statistics import PolygonStatisticsPlan, calculate_polygon_statistics
 from eolab_app.processing.aggregate_models import AggregateArea
 from eolab_app.polygon_areas import PolygonSummaryInput
 from eolab_app.processing.raster_aggregate import calculate_raster_statistics_for_area
@@ -139,3 +144,50 @@ def test_annotation_and_catalog_polygon_statistics_match(tmp_path: Path) -> None
         result = calculate_raster_statistics_for_area(raster, plan, directory, LIMITS)
         results.append([float(row["value"]) for row in result.rows])
     assert results[0] == pytest.approx(results[1], rel=1e-12)
+
+def test_per_polygon_statistics_keep_source_ids_overlaps_and_missing_values(tmp_path: Path) -> None:
+    """Read each filtered polygon independently and distinguish real zero from missing cells.
+
+    Args:
+        tmp_path: Isolated GeoPackage, native raster, and private result directory.
+    """
+    data = np.ones((10, 10), dtype="int16")
+    data[0, 0] = 0
+    data[0, 1] = -99
+    raster = write_source(tmp_path / "raster.tif", data, nodata=-99, transform=from_origin(0, 10, 1, 1))
+    source = write_selection(
+        tmp_path / "polygons.gpkg",
+        [
+            rectangle(1, 1, 4, 4),
+            rectangle(3, 3, 6, 6),
+            rectangle(0, 9, 1, 10),
+            rectangle(1, 9, 2, 10),
+            rectangle(20, 20, 25, 25),
+            rectangle(0, 0, 10, 10),
+        ],
+        values=[1, 1, 1, 1, 1, 0],
+        candidate=VectorFilter.model_validate(
+            {"rules": [{"field": "selected", "operator": "eq", "value": 1}]}
+        ),
+    )
+    spec = PolygonStatisticsPlan(raster=SOURCE, polygons=source.selection)
+    artifact = calculate_polygon_statistics((raster, source), spec, tmp_path, LIMITS)
+    assert artifact.feature_count == 5
+    with (tmp_path / "result.csv").open(newline="", encoding="utf-8") as result:
+        rows = {row["feature_id"]: row for row in csv.DictReader(result)}
+    assert set(rows) == {"1", "2", "3", "4", "5"}
+    for fid in ("1", "2"):
+        assert [float(rows[fid][key]) for key in ("mean", "min", "max", "sum")] == [
+            1,
+            1,
+            1,
+            9,
+        ]
+        assert rows[fid]["valid_pixels"] == "9"
+    assert rows["3"]["state"] == "ok" and float(rows["3"]["mean"]) == 0
+    assert [rows[fid]["state"] for fid in ("4", "5")] == [
+        "no_valid_data",
+        "no_coverage",
+    ]
+    for fid in ("4", "5"):
+        assert rows[fid]["valid_pixels"] == "0" and rows[fid]["sum"] == ""

@@ -272,7 +272,38 @@ def native_polygon_features(
         max_features=limits.features if limits else None,
         max_feature_coordinates=limits.coordinates_per_feature if limits else None,
     ) as (source_crs, records):
-        yield source_crs, (geometry for geometry, _ in records)
+        yield source_crs, (geometry for _, geometry, _ in records)
+
+
+@contextmanager
+def identified_native_polygons(
+    resolved: ResolvedCatalogSelection,
+    *,
+    limits: VectorReadLimits | None = VectorReadLimits(),
+) -> Iterator[tuple[CRS, Iterator[tuple[str, dict[str, Any]]]]]:
+    """Stream original feature IDs and filtered polygon geometry together.
+
+    Args:
+        resolved: Authorized original source with its captured predicate.
+        limits: Interactive work limits, or None for supervised Processing.
+
+    Yields:
+        The original CRS and (decimal feature ID, geometry) pairs.
+
+    Raises:
+        GeometryValidationError: If a polygon or interactive work limit is invalid.
+        SelectionUnavailableError: If the original source cannot be read.
+    """
+    with _native_polygon_records(
+        resolved,
+        (),
+        None,
+        None,
+        timeout_seconds=limits.seconds if limits else None,
+        max_features=limits.features if limits else None,
+        max_feature_coordinates=limits.coordinates_per_feature if limits else None,
+    ) as (crs, records):
+        yield crs, ((feature_id, geometry) for feature_id, geometry, _ in records)
 
 
 @contextmanager
@@ -327,14 +358,14 @@ def polygon_records(
         max_feature_coordinates=max_feature_coordinates,
     ) as (source_crs, records):
         if source_crs == CRS.from_epsg(4326):
-            yield records
+            yield ((geometry, attributes) for _, geometry, attributes in records)
         else:
             yield (
                 (
                     _wgs84_polygon(source_crs, geometry, max_feature_coordinates),
                     attributes,
                 )
-                for geometry, attributes in records
+                for _, geometry, attributes in records
             )
 
 
@@ -480,7 +511,7 @@ def _native_polygon_records(
     timeout_seconds: float | None,
     max_features: int | None,
     max_feature_coordinates: int | None,
-) -> Iterator[tuple[CRS, Iterator[tuple[dict[str, Any], dict[str, Any]]]]]:
+) -> Iterator[tuple[CRS, Iterator[tuple[str, dict[str, Any], dict[str, Any]]]]]:
     """Read selected attributes and polygon edges in the original coordinate system.
 
     Args:
@@ -493,7 +524,7 @@ def _native_polygon_records(
         max_feature_coordinates: Coordinate allowance per feature, or None.
 
     Yields:
-        The source CRS and an iterator of valid native geometry/attribute pairs.
+        The source CRS and an iterator of valid native feature IDs, geometries and attributes.
 
     Raises:
         ValueError: If the elapsed-time allowance is invalid.
@@ -562,11 +593,11 @@ def _native_polygon_records(
                         )
                     )
 
-            def iterate() -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+            def iterate() -> Iterator[tuple[str, dict[str, Any], dict[str, Any]]]:
                 """Yield polygons and requested attributes within the source-read budget.
 
                 Yields:
-                    Validated native geometry and its selected attribute values.
+                    Original feature ID, validated geometry and selected attribute values.
 
                 Raises:
                     GeometryValidationError: If geometry or actual read work exceeds limits.
@@ -636,7 +667,9 @@ def _native_polygon_records(
                         raise GeometryValidationError(
                             "Sampling requires valid polygons; repair the source first"
                         )
-                    yield raw, {name: properties[name] for name in property_names}
+                    yield str(feature.GetFID() if native else feature.id), raw, {
+                        name: properties[name] for name in property_names
+                    }
 
             yield source_crs, iterate()
 

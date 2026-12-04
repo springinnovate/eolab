@@ -170,6 +170,15 @@ class ModelTimeSeriesResult(ModelResultFile):
     temporalCoverage: TemporalResultCoverage
 
 
+class ModelFeatureTableResult(ModelResultFile):
+    """Downloadable CSV recording one row per selected feature of the captured layer."""
+
+    kind: Literal["featureTable"]
+    mediaType: Literal["text/csv"]
+    presentation: Literal["download"]
+    featureCount: Annotated[int, Field(ge=0)]
+
+
 class ModelVectorResult(ModelResultFile):
     """A downloadable GeoPackage displayed through ordinary private vector source access.
 
@@ -200,6 +209,7 @@ ModelResult = Annotated[
     ModelRasterResult
     | ModelStatisticsResult
     | ModelTimeSeriesResult
+    | ModelFeatureTableResult
     | ModelVectorResult,
     Field(discriminator="kind"),
 ]

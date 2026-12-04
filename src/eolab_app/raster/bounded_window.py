@@ -330,7 +330,7 @@ def selected_raster_area_for_wgs84_bounds(
         maximum_output_coordinates,
     )
     return SelectedRasterArea(
-        source_window=_source_window_for_projected_geometries(dataset, geometries),
+        source_window=source_window_for_projected_geometries(dataset, geometries),
         projected_geometries=geometries,
     )
 
@@ -399,7 +399,7 @@ def selected_raster_area_for_sampling_box(
         maximum_coordinates,
     )
     return SelectedRasterArea(
-        source_window=_source_window_for_projected_geometries(dataset, geometries),
+        source_window=source_window_for_projected_geometries(dataset, geometries),
         projected_geometries=geometries,
     )
 
@@ -709,7 +709,7 @@ def _refine_raster_rings(
     return tuple(refined)
 
 
-def _source_window_for_projected_geometries(
+def source_window_for_projected_geometries(
     dataset: RasterDataset,
     projected_geometries: tuple[dict[str, object], ...],
 ) -> Window:
@@ -1432,7 +1432,7 @@ def selected_raster_area_for_wgs84_polygons(
         maximum_output_coordinates=maximum_coordinates,
     )
     return SelectedRasterArea(
-        source_window=_source_window_for_projected_geometries(
+        source_window=source_window_for_projected_geometries(
             dataset,
             projected_tuple,
         ),

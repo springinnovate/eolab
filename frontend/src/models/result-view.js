@@ -99,15 +99,15 @@ function timeSeriesCards(result, element) {
     return [card];
 }
 
-/** Describe a vector file before its ordinary map and download actions.
- * @param {Object} result Validated vector output metadata.
+/** Show the number of source features represented in a vector result or table.
+ * @param {Object} result Validated vector or per-feature table metadata.
  * @param {(tag:string,text?:string,className?:string)=>HTMLElement} element Owning view's DOM element factory.
  * @return {HTMLElement[]} One primary result card.
  */
-function vectorCards(result, element) {
+function featureFileCards(result, element) {
     const card = element("article", "", "models-result");
     card.append(element("h5", result.displayName ?? result.label, "models-name"),
-        element("span", `${result.featureCount.toLocaleString()} features`));
+        element("span", `${result.featureCount.toLocaleString()} ${result.featureCount === 1 ? "feature" : "features"}`));
     if (!result.featureCount) card.append(element("p", "This result contains no features.", "models-help"));
     return [card];
 }
@@ -116,7 +116,8 @@ const RESULT_VIEWS = new Map([
     ["raster", {cards: rasterCards}],
     ["statistics", {cards: statisticsCards}],
     ["timeSeries", {cards: timeSeriesCards}],
-    ["vector", {cards: vectorCards}],
+    ["vector", {cards: featureFileCards}],
+    ["featureTable", {cards: featureFileCards}],
 ]);
 
 /** Show the primary output first, with optional individual result maps and supporting downloads.
