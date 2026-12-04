@@ -1252,8 +1252,11 @@ export class ModelsController {
             library: "Choose a tool", setup: this.state.draft?.model.title ?? "Setup",
             runs: "Runs", run: job?.label ?? "Data tool run",
         }[this.state.page]);
-        this.view.render({...this.state, habitatInputMaps: this.#allowsModel("habitat-condition") ? this.habitatInputMaps : null, noModelsSelected: this.allowedModelIds?.size === 0,
-            duplicateRestricted: !this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id),
+        const runAllowed = this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id);
+        this.view.render({...this.state,
+            setupInputMaps: this.#allowsModel(this.state.draft?.model.id) ? this.habitatInputMaps : null,
+            runInputMaps: runAllowed ? this.habitatInputMaps : null,
+            noModelsSelected: this.allowedModelIds?.size === 0, duplicateRestricted: !runAllowed,
             deletions: [...this.deletions.values()], outputPreviews: Object.fromEntries((job?.artifacts?.files ?? [])
             .map(file => [file.artifactId, this.outputState(job.jobId, file.artifactId, file)]))});
     }

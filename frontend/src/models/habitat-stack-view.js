@@ -275,7 +275,7 @@ export class HabitatStackView {
             this.mapSettings = setup.selectedSelection ? {selection: setup.selectedSelection, year: this.value.year,
                 interpolation: {},
                 grid: draft.model.steps.find(step => step.inputs.stack?.input === this.inputName).inputs.settings.value.output_grid} : null;
-            this.mapActions = state.habitatInputMaps;
+            this.mapActions = state.setupInputMaps;
             this.renderBandChoices(configuration.bands);
         }
         this.year.required = automatic;
