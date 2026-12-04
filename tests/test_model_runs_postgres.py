@@ -997,7 +997,7 @@ def drawing_attachment(collection: dict[str, Any]) -> tuple[dict[str, Any], dict
 def test_polygon_flow_area_publishes_the_selected_direction_as_a_geotiff(
     model_boundary: Any, boundary: Any, source_origin: str
 ) -> None:
-    """Run, publish and download a known mask through ordinary Processing endpoints.
+    """Run the production native worker and download its expected flow mask.
 
     Args:
         model_boundary: Real model HTTP routes, worker and publication service.
@@ -1005,6 +1005,8 @@ def test_polygon_flow_area_publishes_the_selected_direction_as_a_geotiff(
             the vector selection API.
         source_origin: Supply the seed from the catalog, a drawing, or a filtered layer with several contributors.
     """
+    from eolab_app.processing.native_processes import create_native_process
+
     vector_client, _, dem_path, _, _ = boundary
     client, worker, service = model_boundary
     with rasterio.open(dem_path) as dem:
@@ -1053,7 +1055,11 @@ def test_polygon_flow_area_publishes_the_selected_direction_as_a_geotiff(
     assert invalid.status_code == 422
     assert invalid.json()["detail"]["code"] == "invalid_model_inputs"
     run = submit(client, body, documents)
-    assert client.portal.call(worker.run_once)
+    worker.native = create_native_process(worker.limits)
+    try:
+        assert client.portal.call(worker.run_once)
+    finally:
+        client.portal.call(worker.native.close)
     identifier = run["jobId"]
     base = f"/api/processing/jobs/{identifier}"
     ready = client.get(base).json()
