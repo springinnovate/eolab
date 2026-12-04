@@ -113,6 +113,7 @@ class AggregatePlanRequest(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+    _uses_area: bool = PrivateAttr(default=True)
     sources: Annotated[
         dict[Alias, RasterAnalysisSourceReference], Field(min_length=1, max_length=1)
     ]
@@ -171,9 +172,31 @@ class AggregatePlanRequest(BaseModel):
         language = AggregateValidationRequest(
             alias=next(iter(request.sources)), calculations=request.calculations
         )
+        request._uses_area = language._uses_area
         if request.pixelPoint is None and language._uses_pixel_point:
             raise ValueError("Choose a map location for pixelValue(a)")
         return request
+
+
+    def for_execution(self) -> Self:
+        """Return the raster and sampling inputs actually used by these formulas.
+
+        Returns:
+            This request when its area is used or already represents the whole
+            grid. Point-only formulas keep the authorized raster and exact point
+            without admitting an unrelated geographic area or polygon upload.
+        """
+        if self._uses_area or self.wholeRaster:
+            return self
+        return self.model_copy(
+            update={
+                "selectedBounds": None,
+                "samplingBox": None,
+                "catalogSelection": None,
+                "polygonArea": None,
+                "wholeRaster": True,
+            }
+        )
 
 
 class AggregateJobRequest(AggregatePlanRequest):

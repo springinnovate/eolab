@@ -278,6 +278,54 @@ def test_pixel_formula_uses_same_batch_worker_cache_and_owned_provenance(
     assert client.get(cached["result"]["provenanceUrl"]).json()["pixelPoint"] == point
 
 
+@pytest.mark.parametrize(
+    "mixed, matches", [(False, False), (True, False), (True, True)]
+)
+def test_point_formula_reads_only_the_area_its_functions_use(
+    boundary: Any, tmp_path: Path, mixed: bool, matches: bool
+) -> None:
+    """Sample the point independently and sample selected cells for mixed requests.
+
+    Args:
+        boundary: Real HTTP, catalog, PostgreSQL and native raster worker.
+        tmp_path: Directory for the catalog polygon fixture.
+        mixed: Include a mean over the selected polygon.
+        matches: Whether the attribute filter matches the fixture.
+    """
+    client, worker, *_ = boundary
+    path = tmp_path / "point-area.gpkg"
+    polygon = {
+        "type": "Polygon",
+        "coordinates": [[[0, 10], [0.1, 10], [0.1, 9.9], [0, 9.9], [0, 10]]],
+    }
+    write_geopackage_layer(path, "area", crs="EPSG:4326", geometry=polygon)
+    selection = register_selection(client, path)
+    if not matches:
+        selection["filter"]["rules"] = [
+            {"field": "secret", "operator": "eq", "value": "absent"}
+        ]
+    formulas = ["pixelValue(a)", "mean(a)"] if mixed else ["pixelValue(a)"]
+    response = client.post(
+        ENDPOINT,
+        json={
+            **request_body(catalogSelection=selection),
+            "requestId": uuid4().hex,
+            "pixelPoint": {"longitude": 0.055, "latitude": 9.945},
+            "calculations": [{"label": f, "expression": f} for f in formulas],
+        },
+        headers=HEADERS,
+    )
+    assert response.status_code == 202, response.text
+    assert client.portal.call(worker.run_once)
+    job = client.get(f"/api/processing/jobs/{response.json()['jobId']}").json()
+    if mixed and not matches:
+        assert job["status"] == "failed" and job["error"]["code"] == "selection_unavailable"
+    else:
+        assert job["status"] == "ready", job
+        values = [float(row["value"]) for row in job["result"]["rows"]]
+        assert values == ([505, 454.5] if mixed else [505])
+
+
 @pytest.mark.parametrize("operation", ["summary", "clip"])
 def test_queued_job_cancels_without_starting_preparation(
     boundary: Any, store: Any, operation: str
