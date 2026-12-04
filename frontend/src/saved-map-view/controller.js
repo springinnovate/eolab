@@ -351,7 +351,7 @@ export class SavedMapViewController {
         this.#setBusy(true);
         try {
             const report = await this.#restore(savedMapView, restoreGeneration, {
-                restoreAppearanceEarly: true,
+                privateStartup: true,
             });
             if (report !== null) {
                 if (report.loaded !== report.total || report.details.length > 0) this.view.showResults(report);
@@ -663,17 +663,16 @@ export class SavedMapViewController {
      * @param {Object} savedMapView Validated saved-map document.
      * @param {number} restoreGeneration Current restoration generation.
      * @param {Object} [options] Restoration timing.
-     * @param {boolean} [options.restoreAppearanceEarly=false] Apply private startup
-     * appearance before preparing layers; explicit map actions apply it at commit.
+     * @param {boolean} [options.privateStartup=false] Apply remembered appearance before preparing layers and retain unavailable Catalog views for the next startup.
      * @return {Promise<{loaded:number,total:number,details:string[]}|null>}
      * Per-layer restoration report, or null after supersession.
      */
-    async #restore(savedMapView, restoreGeneration, { restoreAppearanceEarly = false } = {}) {
+    async #restore(savedMapView, restoreGeneration, { privateStartup = false } = {}) {
         const restoreReady = this.beforeRestore(() => !this.destroyed && restoreGeneration === this.restoreGeneration);
         this.catalogVisualization.clear();
-        const initialAppearance = restoreAppearanceEarly
+        const initialAppearance = privateStartup
             ? this.#restoreViewportAndBasemap(savedMapView) : null;
-        if (restoreAppearanceEarly) {
+        if (privateStartup) {
             this.mapLegend?.restore(savedMapView.mapLegend ?? { visible: true, collapsed: false });
         }
         const preparingLayers = Promise.resolve(restoreReady).then(() => {
@@ -696,7 +695,7 @@ export class SavedMapViewController {
             this.#discardLayers(stagedLayers);
             return null;
         }
-        const basemapWarning = restoreAppearanceEarly ? initialBasemapWarning
+        const basemapWarning = privateStartup ? initialBasemapWarning
             : await this.#restoreViewportAndBasemap(savedMapView);
         if (this.destroyed || restoreGeneration !== this.restoreGeneration) {
             this.#discardLayers(stagedLayers);
@@ -729,12 +728,12 @@ export class SavedMapViewController {
                 this.mapLayers.setCustomLayer(result.key, savedMapView.layers[index].isCustom);
             }
         }
-        if (!restoreAppearanceEarly) {
+        if (!privateStartup) {
             this.mapLegend?.restore(savedMapView.mapLegend ?? { visible: true, collapsed: false });
         }
         this.unavailableLayers = preparations.flatMap((result, index) => {
             const layer = savedMapView.layers[index];
-            return !result.key && !result.staged && !result.removed && (layer.calculatedFields?.length || layer.runArtifact || layer.drawingLayerId)
+            return !result.key && !result.staged && !result.removed && ((privateStartup && layer.catalogItem) || layer.calculatedFields?.length || layer.runArtifact || layer.drawingLayerId)
                 ? [{index, layer: structuredClone(layer), origin: savedMapView.viewer.origin}] : [];
         });
         this.view.setUnavailableLayerCount(this.unavailableLayers.length);
