@@ -80,7 +80,7 @@ function temporalIntervalReference(source) {
  */
 export function validateModelIdentity(model) {
     if (!model || !/^[a-z][a-z0-9_-]{0,63}$/.test(model.id) ||
-        !/^\d+\.\d+\.\d+$/.test(model.version) || model.version.length > 32 ||
+        !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(model.version) || model.version.length > 32 ||
         !/^[a-f0-9]{64}$/.test(model.definitionSha256)) throw new Error("Invalid model identity.");
     return {id: model.id, version: model.version, definitionSha256: model.definitionSha256};
 }

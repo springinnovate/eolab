@@ -226,10 +226,8 @@ def test_discovery_and_recipe_export_need_no_catalog_or_renderer(
 
     definition = ModelRegistry.load_installed().get("raster-summary", "1.1.0")
     definitions = tuple(
-        ModelDefinition.model_validate(
-            {**definition.to_document(), "version": f"1.0.{index}"}
-        )
-        for index in range(model_count)
+        ModelDefinition.model_validate({**definition.to_document(), "version": version})
+        for version in [*(f"1.0.{index}" for index in range(model_count)), "20261204.202612041230.1234567890"]
     )
     registry = ModelRegistry(definitions)
     app = FastAPI()
@@ -242,11 +240,11 @@ def test_discovery_and_recipe_export_need_no_catalog_or_renderer(
         response = client.get("/api/processing/models")
         assert response.status_code == 200, response.text
         models = response.json()["models"]
-        assert len(models) == model_count
+        assert len(models) == model_count + 1
         assert {model["version"]: model["definitionSha256"] for model in models} == {
             item.version: item.digest for item in definitions
         }
-        model = models[0]
+        model = next(item for item in models if len(item["version"]) == 32)
         recipe = client.get(
             f"/api/processing/models/raster-summary/versions/{model['version']}/yaml"
         )
@@ -410,6 +408,7 @@ def test_yaml_rejects_unsupported_or_unbounded_documents(document: bytes) -> Non
         {"steps": []},
         {"executionProfile": "/tmp/profile"},
         {"id": "../model"},
+        {"version": "20261204.202612041230.12345678901"},
     ],
 )
 def test_definition_rejects_invalid_contract_fields(change: dict[str, Any]) -> None:
