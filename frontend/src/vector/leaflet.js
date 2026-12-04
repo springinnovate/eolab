@@ -146,3 +146,20 @@ export function createVectorWmsLayer(
     layer.once("tileerror", onTileError);
     return layer;
 }
+
+
+/** Mark one keyed feature on its actual map layer and optionally fit its bounds.
+ * @param {Object} leaflet Leaflet namespace. @param {Object} map Existing map.
+ * @param {{position:number[],bounds:number[]}} focus Geographic location returned by the source.
+ * @param {string} label Parcel identity and current assignment. @param {boolean} zoom Move the map to this parcel.
+ * @return {()=>void} Remove this transient marker and its label.
+ */
+export function showFeatureLocation(leaflet, map, focus, label, zoom) {
+    const [lng, lat] = focus.position;
+    const element = map.getContainer().ownerDocument.createElement("span");
+    element.textContent = label;
+    const marker = leaflet.circleMarker([lat, lng], {radius: 7, color: "#fff", fillColor: "#172a39",
+        fillOpacity: 1, weight: 3, interactive: false}).bindTooltip(element, {permanent: true, direction: "top", offset: [0, -7]}).addTo(map);
+    if (zoom) map.fitBounds(vectorMapBounds(focus.bounds), {padding: [36, 36], maxZoom: 17});
+    return () => marker.remove();
+}

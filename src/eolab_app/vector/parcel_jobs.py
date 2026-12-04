@@ -15,6 +15,7 @@ from eolab_app.vector.parcel_models import (
     ParcelLookupInput,
     ParcelRowsInput,
     ParcelRowsPage,
+    ParcelTarget,
 )
 from eolab_app.vector.parcel_operation import (
     ParcelIdResult,
@@ -99,6 +100,7 @@ class ParcelJobs:
         offset: int,
         limit: int,
         spatial_read: str | None = None,
+        locate: ParcelTarget | None = None,
     ) -> ParcelRowsPage:
         """Read one page in original-source order after exact filtering.
 
@@ -108,6 +110,7 @@ class ParcelJobs:
             fields: Original attributes requested as display text.
             offset: Matching rows skipped before this page.
             limit: Maximum rows in the page.
+            locate: Optional original ID or WGS84 click for a single map focus.
             spatial_read: Temporary access to the authorized spatial conditions, when present.
 
         Returns:
@@ -126,6 +129,7 @@ class ParcelJobs:
                 offset=offset,
                 limit=limit,
                 spatialRead=spatial_read,
+                locate=locate,
             ),
             ParcelRowsResult,
         )

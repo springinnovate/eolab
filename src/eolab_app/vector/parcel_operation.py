@@ -215,13 +215,16 @@ async def _read_catalog_parcel_rows(inputs: ParcelRowsInput) -> ParcelRowsResult
         OSError: The process memory allowance could not be applied.
     """
     from eolab_app.bounded_vector import _limit_memory
-    from eolab_app.vector.parcels import read_parcel_rows
+    from eolab_app.vector.parcels import locate_parcel, read_parcel_rows
 
     resolved = await _resolve_parcel_source(inputs.selection, inputs.spatialRead)
     with _limit_memory():
-        page = read_parcel_rows(
-            resolved, inputs.idField, inputs.fields, inputs.offset, inputs.limit
-        )
+        if inputs.locate is None:
+            page = read_parcel_rows(
+                resolved, inputs.idField, inputs.fields, inputs.offset, inputs.limit
+            )
+        else:
+            page = locate_parcel(resolved, inputs.idField, inputs.fields, inputs.locate)
     return ParcelRowsResult(page=page)
 
 

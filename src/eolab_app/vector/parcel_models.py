@@ -1,4 +1,4 @@
-"""Describe original parcel identities and bounded, geometry-free row pages."""
+"""Describe original parcel identities, filtered row pages and geographic focus."""
 
 from typing import Annotated, Literal
 
@@ -18,36 +18,6 @@ class ParcelIdRequest(CatalogVectorRequest):
     """Choose one original field to validate across an entire Catalog layer."""
 
     idField: ParcelField
-
-
-class ParcelRowsRequest(CatalogVectorFilterRequest):
-    """Read selected parcel rows, skipping offset exact matches in native order.
-
-    Fields name original scalar attributes to show as text. They do not change
-    the filter, and no geometry is returned. Limit bounds returned rows to 500.
-    """
-
-    idField: ParcelField
-    fields: tuple[ParcelField, ...] = ()
-    offset: ParcelOffset = 0
-    limit: ParcelPageSize = 100
-
-
-class ParcelIdInput(BaseModel):
-    """Supply the authorized original layer and ID field to a native job."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    selection: CatalogSelection
-    idField: ParcelField
-
-
-class ParcelRowsInput(ParcelIdInput):
-    """Supply an authorized selection and bounded attribute page to a native job."""
-
-    fields: tuple[ParcelField, ...] = ()
-    spatialRead: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$", exclude_if=lambda value: value is None)
-    offset: ParcelOffset = 0
-    limit: ParcelPageSize = 100
 
 
 class ParcelId(BaseModel):
@@ -83,6 +53,54 @@ class ParcelId(BaseModel):
             if canonical != self.value:
                 raise ValueError("Integer parcel IDs require canonical decimal text")
         return self
+
+
+Longitude = Annotated[float, Field(strict=True, ge=-180, le=180, allow_inf_nan=False)]
+Latitude = Annotated[float, Field(strict=True, ge=-90, le=90, allow_inf_nan=False)]
+ParcelPosition = tuple[Longitude, Latitude]
+ParcelTarget = ParcelId | ParcelPosition
+
+
+class ParcelFocus(BaseModel):
+    """Locate an original parcel using its WGS84 bounds and a point on its surface."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    bounds: tuple[float, float, float, float]
+    position: ParcelPosition
+
+
+class ParcelRowsRequest(CatalogVectorFilterRequest):
+    """Read selected parcel rows, skipping offset exact matches in native order.
+
+    Fields name original scalar attributes to show as text. They do not change
+    the filter. Limit bounds pages to 500 rows. With locate, return at most one
+    filtered parcel matching its typed ID or covering the geographic click, with
+    a point and extent for map focus. No polygon coordinates are transferred.
+    """
+
+    idField: ParcelField
+    fields: tuple[ParcelField, ...] = ()
+    offset: ParcelOffset = 0
+    limit: ParcelPageSize = 100
+    locate: ParcelTarget | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class ParcelIdInput(BaseModel):
+    """Supply the authorized original layer and ID field to a native job."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    selection: CatalogSelection
+    idField: ParcelField
+
+
+class ParcelRowsInput(ParcelIdInput):
+    """Supply an authorized selection and bounded attribute page to a native job."""
+
+    fields: tuple[ParcelField, ...] = ()
+    spatialRead: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$", exclude_if=lambda value: value is None)
+    offset: ParcelOffset = 0
+    limit: ParcelPageSize = 100
+    locate: ParcelTarget | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ParcelIdValidation(BaseModel):
@@ -124,13 +142,14 @@ class ParcelRow(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     id: ParcelId
     properties: dict[str, StrictStr | None]
+    focus: ParcelFocus | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ParcelRowsPage(BaseModel):
     """Return a bounded exact-match page and its next matching-row offset.
 
     A null nextOffset means the selection was exhausted. Native feature order
-    is stable for the admitted immutable source; no geometry is included.
+    is stable for the admitted immutable source. Location queries return at\n    most one row and its offset among filtered originals, with no next page.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

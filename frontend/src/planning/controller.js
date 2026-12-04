@@ -1,10 +1,12 @@
 /** Own planning-tool drafts, saved-tool navigation and their live custom-layer bindings. */
 
+import { ScenarioWorkspace } from "./scenario-workspace.js";
+
 /**
  * @typedef {{collectionId:string,itemId:string}|{localLayerId:string,drawingLayerId?:string}} PlanningLayerSource
  * @typedef {{key:string,label:string,source:PlanningLayerSource,idFields:Array<{name:string,type:string}>,filterSummary:string,builtInId?:"id",featureCount?:number}} PlanningLayerChoice
  * @typedef {{id:string|null,revision:number|null,title:string,aoiKey:string,parcelKey:string,parcelIdField:string,interventions:import("./api.js").PlanningIntervention[]}} PlanningDraft
- * @typedef {{page:"library"|"editor",active:boolean,library:import("./api.js").PlanningSummary[],choices:PlanningLayerChoice[],draft:PlanningDraft|null,loading:boolean,saving:boolean,error:string,message:string,idCheck:{phase:"idle"|"checking"|"valid"|"error",message:string},dirty:boolean}} PlanningState
+ * @typedef {{page:"library"|"editor"|"participant",active:boolean,library:import("./api.js").PlanningSummary[],choices:PlanningLayerChoice[],draft:PlanningDraft|null,loading:boolean,saving:boolean,error:string,message:string,idCheck:{phase:"idle"|"checking"|"valid"|"error",message:string},dirty:boolean}} PlanningState
  */
 
 /** Compare saved Planning JSON independently of object-key order from database serialization.
@@ -30,10 +32,12 @@ export class PlanningController {
      * @param {(key:string)=>void} dependencies.editLayerFilter Open that view's ordinary filter editor.
      * @param {()=>void} dependencies.onOpen Show the Planning panel.
      * @param {()=>void} dependencies.onClose Hide the panel without discarding its draft.
+     * @param {(key:string,idField:string)=>import("./scenario-workspace.js").ParcelSource|null} [dependencies.getParcelSource] Read pages and locations through the live parcel source.
+     * @param {(focus:Object,label:string,zoom:boolean)=>()=>void} [dependencies.showLocation] Mark the chosen original parcel.
      * @param {()=>string} [dependencies.newId] Generate durable layer/intervention UUIDs.
      */
     constructor({api, view, getLayerChoices, exportLayer, restoreLayers, editLayerFilter, onOpen, onClose,
-        prepareLayers = async () => {}, newId = () => globalThis.crypto.randomUUID()}) {
+        getParcelSource, showLocation, prepareLayers = async () => {}, newId = () => globalThis.crypto.randomUUID()}) {
         Object.assign(this, {api, view, getLayerChoices, exportLayer, prepareLayers, restoreLayers, editLayerFilter, onOpen, onClose, newId});
         /** @type {PlanningState} Author state; map filters remain owned by the selected live views. */
         this.state = {page: "library", active: false, library: [], choices: [], draft: null,
@@ -41,6 +45,9 @@ export class PlanningController {
         this.bindings = new Map(); this.savedLayers = new Map(); this.savedFingerprint = null;
         this.generation = 0; this.libraryGeneration = 0; this.checkGeneration = 0; this.destroyed = false;
         this.checkIdentity = null; this.validationAbort = null; this.loadAbort = null; this.libraryAbort = null;
+        this.participant = getParcelSource ? new ScenarioWorkspace({
+            api, getSource: getParcelSource, showLocation, restoreLayers, view: view.addScenarioView(() => this.showLibrary()),
+        }) : null;
         view.bind({onOpen: () => this.open(), onClose, onNew: () => this.newTool(), onLibrary: () => this.showLibrary(),
             onRefresh: () => this.loadLibrary(), onLoad: id => this.loadTool(id), onSave: () => this.save(),
             onTitle: title => this.editTitle(title), onLayer: (role, key) => this.chooseLayer(role, key),
@@ -51,13 +58,39 @@ export class PlanningController {
         this.refreshMapLayers();
     }
 
+    /** Open the participant view for a shared tool definition.
+     * @param {string} toolId Opaque tool identity. @return {Promise<void>} Restored scenario workspace.
+     */
+    async openParticipant(toolId) {
+        if (this.state.saving || !this.participant?.canNavigate()) return;
+        this.showLibrary();
+        this.state.page = "participant";
+        this.onOpen();
+        this.render();
+        this.participant.setActive(true);
+        await this.participant.open(toolId);
+    }
+
+    /** Offer focused participant map clicks while a scenario is open.
+     * @param {number[]} position WGS84 longitude and latitude. @return {boolean} Whether the workspace handled the click.
+     */
+    selectAt(position) {
+        if (!this.state.active || this.state.page !== "participant" || !this.participant?.state.scenario) return false;
+        void this.participant.select(position);
+        return true;
+    }
+
     /** Show the retained page and refresh this browser's saved-tool list. @return {void} */
     open() { this.onOpen(); this.refreshMapLayers(); void this.loadLibrary(); }
 
     /** Refresh live choices when the panel becomes active, retaining pending saves.
      * @param {boolean} active Whether Planning is foreground. @return {void}
      */
-    setActive(active) { this.state.active = active; if (active) this.refreshMapLayers(); }
+    setActive(active) {
+        this.state.active = active;
+        this.participant?.setActive(active && this.state.page === "participant");
+        if (active) this.refreshMapLayers();
+    }
 
     /** Refresh layer descriptors without copying filters into a second editable store.
      * Removed selections stay selected as unavailable; another layer is never substituted.
@@ -65,6 +98,7 @@ export class PlanningController {
      */
     refreshMapLayers() {
         if (this.destroyed) return;
+        this.participant?.sourcesChanged();
         this.state.choices = this.getLayerChoices();
         const parcels = this.state.choices.find(choice => choice.key === this.state.draft?.parcelKey);
         if (parcels?.builtInId) this.state.draft.parcelIdField = parcels.builtInId;
@@ -91,6 +125,7 @@ export class PlanningController {
     showLibrary() {
         if (this.state.saving) return;
         ++this.generation; this.loadAbort?.abort(); this.cancelIdCheck();
+        this.participant?.setActive(false);
         this.state.loading = false; this.state.page = "library"; this.render(); void this.loadLibrary();
     }
 
@@ -300,6 +335,6 @@ export class PlanningController {
     /** Stop obsolete read requests; an already submitted save keeps server ownership. @return {void} */
     destroy() {
         this.destroyed = true; ++this.generation; ++this.libraryGeneration; this.cancelIdCheck();
-        this.loadAbort?.abort(); this.libraryAbort?.abort(); this.view.destroy();
+        this.loadAbort?.abort(); this.libraryAbort?.abort(); this.participant?.destroy(); this.view.destroy();
     }
 }

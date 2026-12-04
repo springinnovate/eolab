@@ -51,6 +51,7 @@ from eolab_app.vector.parcel_models import (
     ParcelRowsRequest,
     ParcelRowsPage,
     ParcelRowsResponse,
+    ParcelTarget,
 )
 from eolab_app.vector.selection_source import resolve_selection
 from eolab_app.vector.sources import MountedVectorResolver
@@ -82,6 +83,7 @@ class VectorSelectionExecutor(Protocol):
         upload_owner: str | None = None,
         read_lease: str | None = None,
         spatial_read: str | None = None,
+        locate: ParcelTarget | None = None,
     ) -> dict[str, Any]:
         """Read original features through Jobs and wait for native exit on cancellation.
 
@@ -152,6 +154,7 @@ class VectorParcelExecutor(Protocol):
             fields: Requested original display attributes.
             offset: Matching rows to skip.
             limit: Maximum rows to return.
+            locate: Optional original ID or WGS84 click for a single map focus.
             spatial_read: Temporary original-feature membership for a spatially filtered page.
 
         Returns:
@@ -345,11 +348,12 @@ class VectorSamplingService:
         if self._parcel_executor is None:
             raise VectorConflictError("The parcel reader is unavailable")
         resolved = await resolve_selection(self.catalog, self.resolver, request)
+        focus_options = {} if request.locate is None else {"locate": request.locate}
         if request.filter.intersections:
             async with self.open_selection(resolved.selection, source_owner) as target:
                 with self.spatial_reads.hold(target.matches.model_dump(mode="json")) as (token, _):
                     page = await self._parcel_executor.read_rows(resolved.selection, request.idField, request.fields,
-                                                                request.offset, request.limit, token)
+                                                                request.offset, request.limit, token, **focus_options)
             return ParcelRowsResponse(**page.model_dump(), selection=resolved.selection)
         page = await self._parcel_executor.read_rows(
             resolved.selection,
@@ -357,6 +361,7 @@ class VectorSamplingService:
             request.fields,
             request.offset,
             request.limit,
+            **focus_options,
         )
         return ParcelRowsResponse(**page.model_dump(), selection=resolved.selection)
 

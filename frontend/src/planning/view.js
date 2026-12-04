@@ -1,5 +1,7 @@
 /** Render planning-tool authoring controls without reading map or transport state. */
 
+import { ScenarioView } from "./scenario-view.js";
+
 /** Author actions supplied by the Planning controller.
  * @typedef {Object} PlanningActions
  * @property {()=>void} onOpen Show the panel.
@@ -79,6 +81,15 @@ export class PlanningView {
         this.openListener = () => this.callbacks.onOpen();
     }
 
+    /** Add participant controls to the existing Planning panel.
+     * @param {()=>void} leave Return to the saved tool library.
+     * @return {ScenarioView} The view for participant actions and state.
+     */
+    addScenarioView(leave) {
+        this.participantView = new ScenarioView(this, leave);
+        return this.participantView;
+    }
+
     /** Connect author action callbacks after the view is constructed.
      * @param {PlanningActions} callbacks Planning-owned actions. @return {void}
      */
@@ -131,6 +142,11 @@ export class PlanningView {
         const busy = state.saving || state.loading, draft = state.draft;
         this.panel.setAttribute("aria-busy", String(busy));
         this.library.hidden = state.page !== "library"; this.form.hidden = state.page !== "editor" || !draft;
+        if (this.participantView) this.participantView.root.hidden = state.page !== "participant";
+        if (state.page === "participant") {
+            this.error.hidden = this.message.hidden = true;
+            return;
+        }
         this.heading.textContent = state.page === "editor" ? "Configure planning tool" : "Planning tools";
         this.error.textContent = state.error; this.error.hidden = !state.error;
         this.message.textContent = state.loading ? "Opening planning tool and its map layers…" : state.message;
@@ -138,7 +154,14 @@ export class PlanningView {
         this.create.disabled = this.refresh.disabled = state.saving; this.resume.hidden = !draft; this.resume.disabled = busy;
         this.tools.replaceChildren(...(state.library.length ? state.library.map(tool => {
             const button = this.button(tool.title, () => this.callbacks.onLoad(tool.id)); button.disabled = state.saving;
-            button.setAttribute("class", "planning-tool"); return button;
+            button.setAttribute("class", "planning-tool");
+            if (!this.participantView) return button;
+            const row = this.element("div", "", "planning-actions");
+            const link = this.element("a", "Open scenarios");
+            link.href = `/?planningTool=${encodeURIComponent(tool.id)}`;
+            link.setAttribute("aria-label", `Open scenarios for ${tool.title}`);
+            row.append(button, link);
+            return row;
         }) : [this.element("p", "No planning tools saved yet.", "planning-help")]));
         if (!draft) return;
         if (this.title.value !== draft.title) this.title.value = draft.title;
