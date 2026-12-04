@@ -1515,6 +1515,44 @@ def test_model_owner_idempotency_pagination_and_cancel(
     )
 
 
+def test_model_history_retains_files_after_an_operation_is_retired(
+    model_boundary: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep an owner's mixed Runs page and current cancellation available after retirement.
+
+    Args:
+        model_boundary: Real model HTTP, PostgreSQL and native raster worker.
+        monkeypatch: Remove the clip implementation after publication.
+    """
+    from eolab_app.processing import model_operations
+
+    client, worker, _ = model_boundary
+    clip = submit(client, model_request(client, "raster-clip"))
+    assert client.portal.call(worker.run_once)
+    clip_url = f"/api/processing/jobs/{clip['jobId']}"
+    published = client.get(clip_url).json()
+    assert published["result"] is not None
+    files = published["artifacts"]["files"]
+    current = submit(client, model_request(client, "raster-summary"))
+    installed = dict(model_operations.OPERATIONS)
+    del installed["raster.clip.v1"]
+    monkeypatch.setattr(model_operations, "OPERATIONS", installed)
+
+    response = client.get("/api/processing/model-runs")
+    assert response.status_code == 200, response.text
+    newest, retired = response.json()["jobs"]
+    assert newest["jobId"] == current["jobId"] and newest["status"] == "queued"
+    assert retired["jobId"] == clip["jobId"] and retired["status"] == "ready"
+    assert retired["result"] is None
+    assert retired["artifacts"]["files"] == files
+    assert client.get(files[0]["url"]).status_code == 200
+    assert client.get(clip_url).json()["artifacts"] == published["artifacts"]
+    cancelled = client.post(
+        f"/api/processing/jobs/{current['jobId']}/cancel", headers=HEADERS
+    )
+    assert cancelled.status_code == 202 and cancelled.json()["status"] == "cancelled"
+
+
 def test_model_history_pages_through_more_than_fifty_runs(model_boundary: Any) -> None:
     """Retrieve every retained model run when the session has more than 50.
 
