@@ -11,10 +11,18 @@ export function modelSourceKey(source) {
         : source.uploadId ? ["upload", source.uploadId] : [source.collectionId, source.itemId]);
 }
 
+/** Check whether a map raster identifies a Catalog item usable as a downstream starting mask.
+ * @param {Object} source Raster choice supplied by model setup.
+ * @return {boolean} Whether the raster uses an original Catalog item identity.
+ */
+export function isStartingMaskRaster(source) {
+    return Boolean(source.collectionId && source.itemId && source.variable === undefined);
+}
+
 /** Capture an available raster choice using the ordinary path-free source contract.
  * @param {Object|null} raster Selected map raster, uploaded raster or owned run result.
  * @param {Object[]} sources Current source choices in this model setup.
- * @param {string} [type="raster"] Input type; catalog_raster and mask_source exclude run results.
+ * @param {string} [type="raster"] Input role. A starting mask requires an original Catalog item.
  * @return {Object} Path-free original raster identity.
  * @throws {Error} If the source is absent, expired or ineligible for this input.
  */
@@ -22,8 +30,8 @@ export function captureModelRaster(raster, sources, type = "raster") {
     const startingMask = type === "mask_source";
     if (!raster || !sources.some(source => modelSourceKey(source) === modelSourceKey(raster)))
         throw new Error(startingMask ? "Choose a starting raster from Map contents." : "Choose a raster from Map contents or a completed run.");
-    if ((type === "catalog_raster" || startingMask) && raster.kind === "runArtifact")
-        throw new Error(startingMask ? "Choose a starting raster from Map contents." : "This recipe requires a raster from Map contents.");
+    if (startingMask && !isStartingMaskRaster(raster)) throw new Error("Choose a starting raster from the Catalog.");
+    if (type === "catalog_raster" && raster.kind === "runArtifact") throw new Error("This recipe requires a raster from Map contents.");
     if (raster.available === false || raster.kind === "runArtifact" && Date.parse(raster.expiresAt) <= Date.now())
         throw new Error("This raster is no longer available. Choose another input.");
     return rasterSourceReference(raster);

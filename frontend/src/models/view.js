@@ -1,5 +1,6 @@
 /** Present data tools, their editable setup and one run's results in Analysis. */
 import { interpolationLabels } from "../habitat-interpolation.js";
+import { isStartingMaskRaster } from "./raster-input.js";
 import { savedVectorLayerName } from "./vector-input.js";
 import { ToolTabStrip } from "../tool-tab-strip.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
@@ -424,9 +425,10 @@ export class ModelsView {
             areaChoices.push(...value.polygonGroups.map(group => ({value: `polygonGroup:${group.id}`,
                 label: group.name, group: "Polygon groups"})));
         }
+        const maskRaster = value.maskRaster && (references || isStartingMaskRaster(value.maskRaster)) ? value.maskRaster : null;
         if (usesRasterOrVector) {
-            const rasters = draft.sources.filter(source => references || source.kind !== "runArtifact");
-            if (value.maskRaster && !rasters.some(source => modelSourceKey(source) === modelSourceKey(value.maskRaster))) rasters.push({...value.maskRaster, available: false});
+            const rasters = draft.sources.filter(source => references || isStartingMaskRaster(source));
+            if (maskRaster && !rasters.some(source => modelSourceKey(source) === modelSourceKey(maskRaster))) rasters.push({...maskRaster, available: false});
             areaChoices.push(...rasters.map(source => ({value: `raster:${modelSourceKey(source)}`,
                 label: `${source.label ?? "Previously selected raster"} · ${source.kind === "uploadedRaster" ? "Raster mask" : "Raster"}` + (source.available === false ? " (unavailable)" : source.visible === false ? " (hidden on map)" : ""),
                 group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Catalog layers", disabled: source.available === false})));
@@ -434,20 +436,20 @@ export class ModelsView {
         let selected = value.areaMode;
         if (value.areaMode === "polygonGroup") selected = `polygonGroup:${value.polygonGroupId}`;
         else if (value.areaMode === "vector") selected = value.vectorKey ? `vector:${value.vectorKey}` : "";
-        else if (value.areaMode === "raster") selected = value.maskRaster ? `raster:${modelSourceKey(value.maskRaster)}` : "";
+        else if (value.areaMode === "raster") selected = maskRaster ? `raster:${modelSourceKey(maskRaster)}` : "";
         this.options(controls.source, areaChoices, selected);
         const rasterActive = usesRasterOrVector && value.areaMode === "raster";
         controls.maskGroup.hidden = !rasterActive;
         const selectedVector = value.areaMode === "vector" ? value.vectors.find(source => source.key === value.vectorKey) : null;
         controls.sourceOrigin.textContent = selectedVector ? [selectedVector.originLabels?.label, "Polygons"].filter(Boolean).join(" · ")
-            : rasterActive && value.maskRaster ? value.maskRaster.kind === "uploadedRaster" ? "Uploaded by you · Raster mask"
-                : value.maskRaster.kind === "runArtifact" ? "Completed run · Raster" : "Catalog · Raster"
+            : rasterActive && maskRaster ? maskRaster.kind === "uploadedRaster" ? "Uploaded by you · Raster mask"
+                : maskRaster.kind === "runArtifact" ? "Completed run · Raster" : "Catalog · Raster"
             : "";
         controls.sourceOrigin.hidden = !controls.sourceOrigin.textContent;
         controls.source.setAttribute("aria-describedby", [controls.choiceHint?.id ?? "", controls.sourceOrigin.hidden ? "" : controls.sourceOrigin.id,
             rasterActive ? `${controls.rasterReason.id} ${controls.maskHint.id}` : ""].filter(Boolean).join(" "));
-        controls.rasterReason.textContent = value.maskRaster?.available === false ? "This raster is no longer available. Choose another input." : "";
-        const rasterReady = Boolean(value.maskRaster) && value.maskRaster.available !== false;
+        controls.rasterReason.textContent = maskRaster?.available === false ? "This raster is no longer available. Choose another input." : "";
+        const rasterReady = Boolean(maskRaster) && maskRaster.available !== false;
         controls.vectorGroup.hidden = value.areaMode !== "vector";
         controls.mapHelp.hidden = !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
         let capturedHelp = "Uses the exact area from the original run. Choose another area above to change it.";
