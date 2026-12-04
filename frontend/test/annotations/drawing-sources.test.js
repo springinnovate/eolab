@@ -427,6 +427,46 @@ test("drawing preparation and discard leave existing views, source acknowledgeme
     assert.equal(h.layer.drawingSource.revision, 1);
 });
 
+test("opening a saved drawing skips geometry checks for unrelated admitted polygons", async t => {
+    const h = fixture();
+    await h.controller.ensureDrawingSource(h.key);
+    const other = h.controller.model.createLayer();
+    other.polygons = [{id: "unrelated", name: "Unrelated", note: "",
+        vertices: [[42.125, 10], [43, 10], [42, 11]]}];
+    const stringify = JSON.stringify;
+    let untouchedVertexChecks = 0;
+    t.mock.method(JSON, "stringify", (value, ...options) => {
+        // Duplicate-vertex validation serializes individual coordinate pairs.
+        if (Array.isArray(value) && value.length === 2 && value[0] === 42.125) untouchedVertexChecks++;
+        return stringify(value, ...options);
+    });
+    await restoreDrawing(h.controller, definition(h), () => true);
+    assert.equal(untouchedVertexChecks, 0);
+});
+
+test("drawing commit rechecks the current collection layer limit", async () => {
+    const h = fixture();
+    await h.controller.ensureDrawingSource(h.key);
+    const staged = await h.controller.stageDrawingLayer(definition(h), () => true);
+    while (h.controller.model.layers.length < 32) h.controller.model.createLayer();
+    assert.throws(() => staged.record.adapter.added(), /limit|already has 32/);
+    assert.equal(h.controller.model.layers.length, 32);
+});
+
+test("opening a revision checks storage for every clean view that will receive it", async () => {
+    const h = fixture();
+    await h.controller.ensureDrawingSource(h.key);
+    const feature = h.server.record.collection.features[0];
+    h.server.record.revision++;
+    h.server.record.collection.features = Array.from({length: 450}, (_, index) => ({
+        ...feature, id: `parcel-${index}`, properties: {...feature.properties, note: "x".repeat(10000)},
+    }));
+    await assert.rejects(h.controller.stageDrawingLayer(definition(h), () => true), /8 MiB/);
+    assert.equal(h.controller.model.layers.length, 1);
+    assert.equal(h.layer.polygons.length, 2);
+    assert.equal(h.layer.drawingSource.revision, 1);
+});
+
 test("drawing commit rejects edits or newer acknowledgements made after preparation", async () => {
     for (const change of ["draft", "pending", "saved"]) {
         const h = fixture(); await h.controller.ensureDrawingSource(h.key);
