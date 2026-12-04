@@ -158,6 +158,23 @@ class OperationOutput:
 
 
 @dataclass(frozen=True)
+class VectorPickerRoles:
+    """Name the required picker roles an operation reads from one vector argument.
+
+    Attributes:
+        argument: Operation input name, before the recipe binds its own input.
+        fields: Required single-field picker names.
+        row_fields: Required field names in every repeated row.
+        row_parameters: Required choice parameter names in every repeated row.
+    """
+
+    argument: str
+    fields: tuple[str, ...] = ()
+    row_fields: tuple[str, ...] = ()
+    row_parameters: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class ModelOperation(Generic[Request, Queued, Prepared]):
     """One installed calculation's contracts and application-level adapters.
 
@@ -212,6 +229,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
             the default callback requires an authorized raster.
         fixed_input_models: Argument names and schemas for values fixed in Model YAML.
         input_adapters: Additional operation-owned types accepted by selected inputs.
+        vector_picker_roles: Required picker names read by the operation binder.
         requires_raster_grid: Whether preparation must record a raster calculation
             grid. Vector-only operations set False and retain their own policy.
         timed_stages: Retain the operation's measured stage history through publication.
@@ -282,6 +300,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
         ],
         Awaitable[tuple[Any, Prepared]],
     ] = raster.prepare_raster_execution
+    vector_picker_roles: tuple[VectorPickerRoles, ...] = ()
     fixed_input_models: tuple[tuple[str, type[BaseModel]], ...] = ()
     input_adapters: tuple[tuple[str, TypeAdapter[Any]], ...] = ()
     progress_descriptions: tuple[tuple[str, str], ...] = ()
@@ -515,6 +534,14 @@ OPERATIONS = MappingProxyType(
                 prepared_type=VectorSummarySpec,
                 policy_type=VectorSummaryPolicy,
                 bind=vector_summary.bind_vector_summary,
+                vector_picker_roles=(
+                    VectorPickerRoles(
+                        "vector",
+                        fields=("group",),
+                        row_fields=("value",),
+                        row_parameters=("statistic",),
+                    ),
+                ),
                 source=None,
                 polygon_inputs=lambda request: {},
                 vector_selections=lambda request: {"vector": request.vector.selection},

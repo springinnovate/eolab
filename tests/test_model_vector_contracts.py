@@ -186,6 +186,47 @@ def vector_request(
     )
 
 
+@pytest.mark.parametrize("missing", [None, "group", "value", "statistic"])
+def test_vector_summary_requires_its_binder_roles(missing: str | None) -> None:
+    """Register a custom recipe only when its pickers supply what Vector summary binds.
+
+    Args:
+        missing: Picker to rename away from the operation's required role.
+    """
+    document = (
+        ModelRegistry.load_installed().get("vector-summary", "2.0.0").to_document()
+    )
+    document["id"] = "custom-grouped-polygons"
+    vector = document["inputs"]["polygons"] = document["inputs"].pop("vector")
+    document["steps"][0]["inputs"]["vector"]["input"] = "polygons"
+    vector["fields"]["group"]["label"] = "Choose region"
+    if missing:
+        pickers = {
+            "group": vector["fields"],
+            "value": vector["rows"]["fields"],
+            "statistic": vector["rows"]["parameters"],
+        }[missing]
+        pickers["renamed"] = pickers.pop(missing)
+    definition = ModelDefinition.model_validate(document)
+    if missing:
+        with pytest.raises(ProcessingError, match=missing):
+            ModelRegistry((definition,))
+        return
+    request = vector_request(definition, {"group": "region"}).model_dump(
+        mode="json", by_alias=True
+    )
+    request["inputs"]["polygons"]["rows"] = [
+        {"fields": {"value": "area"}, "parameters": {"statistic": "sum"}}
+    ]
+    calculation, _ = build_model_calculation_request(
+        ModelRunRequest.model_validate(request), ModelRegistry((definition,))
+    )
+    assert calculation.vector.groupField == "region"
+    assert [(row.field, row.statistic) for row in calculation.summaries] == [
+        ("area", "sum")
+    ]
+
+
 @pytest.fixture
 def vector_rows_definition(vector_definition: ModelDefinition) -> ModelDefinition:
     """Configure repeatable pickers on the neutral fixture's original vector input.
