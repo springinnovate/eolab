@@ -30,6 +30,7 @@ from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.raster_calculator import (
     RasterCalculatorSources,
     calculate_raster,
+    calculator_raster_sources,
     plan_calculator_grid,
     project_calculator_area,
 )
@@ -207,6 +208,7 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
         catalogSelection=area.selection,
     )
     queued = QueuedRasterCalculator(request=request, polygonArea=None)
+    assert set(calculator_raster_sources(queued)) == {"a", "b"}
     sources = RasterCalculatorSources({"a": a, "b": b, "c": unused}, area)
     plan = plan_calculator_grid(sources, queued)
     raster_writes: list[tuple[str, dict[str, object]]] = []

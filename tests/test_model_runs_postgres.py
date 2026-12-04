@@ -857,10 +857,31 @@ def test_raster_calculator_publishes_an_owned_geotiff(model_boundary: Any) -> No
         "layers": [
             {"alias": "a", "source": SOURCE, "resampling": "nearest"},
             {"alias": "b", "source": SOURCE, "resampling": "mean"},
+            {
+                "alias": "unused",
+                "source": {**SOURCE, "itemId": "geotiff-" + "f" * 24},
+                "resampling": "nearest",
+            },
         ],
         "expression": "max(0, b - a) + 2",
         "grid": {"kind": "match", "alias": "a"},
     }
+    for expression, grid_alias in [
+        ("unused", "a"),
+        ("area_max(unused)", "a"),
+        ("a", "unused"),
+    ]:
+        calculation = {
+            **body["inputs"]["calculation"],
+            "expression": expression,
+            "grid": {"kind": "match", "alias": grid_alias},
+        }
+        rejected = post_model_run(
+            client, {**body, "inputs": {**body["inputs"], "calculation": calculation}}
+        )
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["code"] == "source_unavailable"
+
     job = submit(client, body)
     assert client.portal.call(worker.run_once)
     base = f"/api/processing/jobs/{job['jobId']}"
