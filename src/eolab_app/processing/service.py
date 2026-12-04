@@ -1795,9 +1795,10 @@ class ProcessingService:
                 ).encode()
             ).hexdigest()
         )
+        inputs = request.for_execution()
         polygons = None
-        if request.polygonArea:
-            reference = request.polygonArea
+        if inputs.polygonArea:
+            reference = inputs.polygonArea
             if reference not in polygon_inputs:
                 try:
                     polygon_inputs[reference] = await self.read_polygon_area(
@@ -1811,7 +1812,7 @@ class ProcessingService:
                     request.requestId, request_hash, "raster.aggregate.v1", polygons
                 )
         operation = get_model_operation("raster.aggregate.v1")
-        prepared = operation.queue(request, {"area": polygons} if polygons else {})
+        prepared = operation.queue(inputs, {"area": polygons} if polygons else {})
         try:
             prepared = await self.capture_input_file(
                 owner, operation.source(request), prepared

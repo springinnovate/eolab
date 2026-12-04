@@ -973,7 +973,7 @@ OPERATIONS = MappingProxyType(
                 ),
                 vector_selections=lambda request: (
                     {"area": request.catalogSelection}
-                    if request.catalogSelection is not None
+                    if request._uses_area and request.catalogSelection is not None
                     else {}
                 ),
                 queue=lambda request, polygons: raster.build_summary_submission(
