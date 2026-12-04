@@ -6,7 +6,7 @@ import hashlib
 from pathlib import Path
 import time
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -17,6 +17,7 @@ import pytest
 from eolab_app.processing.raster_aggregate import calculate_raster_statistics_for_area
 import eolab_app.processing.worker as worker_module
 from eolab_app.processing.models import Artifact, PreparedJobPlan
+from eolab_app.polygon_areas import PolygonSummaryInput
 from test_processing_jobs import (
     boundary,
     store,
@@ -278,7 +279,7 @@ def test_batch_retry_recovers_after_polygon_upload_expires(
         boundary: Real HTTP and owned polygon-input storage.
         store: Disposable database shared by the request lifecycle.
     """
-    client, _, _, _, _ = boundary
+    client, worker, _, _, _ = boundary
     area = client.post(
         "/api/processing/polygon-areas",
         json={
@@ -289,8 +290,19 @@ def test_batch_retry_recovers_after_polygon_upload_expires(
         headers=HEADERS,
     ).json()["polygonArea"]
     item = {**request_body(polygonArea=area), "requestId": uuid4().hex}
-    response = client.post(ENDPOINT + "/batch", json={"items": [item]}, headers=HEADERS)
-    first = response.json()["items"][0]["job"]
+    with patch.object(
+        PolygonSummaryInput, "geometry_hash",
+        autospec=True, side_effect=PolygonSummaryInput.geometry_hash,
+    ) as hash_geometry:
+        response = client.post(
+            ENDPOINT + "/batch",
+            json={"items": [item, {**item, "requestId": uuid4().hex}]},
+            headers=HEADERS,
+        )
+        assert response.is_success, response.text
+        assert hash_geometry.call_count == 1
+    first, second = (entry["job"] for entry in response.json()["items"])
+    assert first["area"] == second["area"]
     client.delete("/api/processing/polygon-areas/" + area["id"], headers=HEADERS)
     results = client.post(
         ENDPOINT + "/batch",
@@ -299,6 +311,14 @@ def test_batch_retry_recovers_after_polygon_upload_expires(
     ).json()["items"]
     assert results[0]["job"]["jobId"] == first["jobId"]
     assert results[1]["error"]["status"] == 409
+    assert client.portal.call(worker.run_once)
+    assert not client.portal.call(worker.run_once)
+    completed = [
+        client.get(f"/api/processing/jobs/{job['jobId']}").json()
+        for job in (first, second)
+    ]
+    assert all(job["status"] == "ready" for job in completed)
+    assert completed[0]["result"]["rows"] == completed[1]["result"]["rows"]
 
 
 def request_body(**selection: Any) -> dict:
