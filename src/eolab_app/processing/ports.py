@@ -9,6 +9,7 @@ from eolab_app.processing.artifact_manifest import (
     ArtifactManifest,
     FileDeclaration,
     PublishedFile,
+    PrivateAttachment,
 )
 from eolab_app.processing.models import (
     Artifact,
@@ -477,6 +478,27 @@ class JobStore(Protocol):
         """
         ...
 
+    def retain_private_attachments(
+        self, identifier: str, attempt: str, request_key: str
+    ) -> list[tuple[str, PrivateAttachment]]:
+        """Retain one owned fit per resolved training identity for the current request.
+
+        Args:
+            identifier: Independent requesting computation with an active subscriber.
+            attempt: Current worker lease token, checked before granting access.
+            request_key: Scoped training request digest supplied by the worker.
+
+        Returns:
+            Provider attempt IDs and private descriptors. For each resolved training
+            identity the newest available provider is retained. Grants last until
+            native exit, including after the provider expires or is deleted.
+
+        Raises:
+            ProcessingError: Durable storage is unavailable.
+            ValidationError: Persisted file metadata violates its private contract.
+        """
+        ...
+
     def finish(
         self,
         identifier: str,
@@ -625,6 +647,7 @@ class JobArtifactStore(Protocol):
         cancelled: Event,
         *,
         on_verified: Callable[[int], None] | None = None,
+        private_attachment: PrivateAttachment | None = None,
     ) -> ArtifactManifest:
         """Validate declared files and atomically publish their immutable inventory.
 
@@ -633,6 +656,7 @@ class JobArtifactStore(Protocol):
             declarations: Files explicitly approved for retention by the application.
             cancelled: Signal checked during hashing and before publication. The
                 caller must wait for publication to exit before cleaning up.
+            private_attachment: File verified with the public outputs and excluded from the downloadable inventory.
             on_verified: Optional count of files that have passed full verification.
 
         Returns:

@@ -14,7 +14,6 @@ from typing import Any, Literal, cast
 from zipfile import ZipFile, ZIP_STORED
 
 import numpy as np
-import pandas as pd
 import rasterio
 from affine import Affine
 from rasterio.crs import CRS
@@ -27,12 +26,15 @@ from shapely.ops import unary_union
 from nhi_terrestrial_integrity_modeling.analysis_config import RasterStackConfiguration
 from nhi_terrestrial_integrity_modeling.habitat_training import IntegrityConfiguration
 from nhi_terrestrial_integrity_modeling.prepared_rasters import RasterBand
-from nhi_terrestrial_integrity_modeling.prepared_runner import run_habitat_condition
+from nhi_terrestrial_integrity_modeling.prepared_runner import (
+    apply_habitat_condition,
+    run_habitat_condition,
+)
 
 from eolab_app.catalog_selection import ResolvedCatalogSelection
 from eolab_app.execution.bounded_process import ProcessResultWriter
 from eolab_app.processing.aggregate_models import AggregateArea, RasterAggregateLimits
-from eolab_app.processing.artifact_manifest import ProducedFile
+from eolab_app.processing.artifact_manifest import PrivateAttachment, ProducedFile
 from eolab_app.processing.artifacts import NativeStageProgress
 from eolab_app.processing.clip_models import ClipGrid
 from eolab_app.processing.habitat_models import (
@@ -51,6 +53,7 @@ from eolab_app.processing.habitat_earth_engine import (
     prepare_habitat_band_views,
 )
 from eolab_app.processing.habitat_raster_cache import prepare_manual_habitat_bands
+from eolab_app.processing.habitat_fit import SavedHabitatFit, habitat_training_key
 from eolab_app.processing.model_yaml import compute_document_checksum
 from eolab_app.processing.models import Artifact, ProcessingError
 from eolab_app.processing.raster_mask import temporary_polygon_mask
@@ -76,12 +79,16 @@ class HabitatSources:
             credentials are needed to read completed tiles.
         band_cache_directories: Private cache namespaces for selected, authorized manual
             data bands. Reference and assessment masks are specific to each run.
+        fit_request_key: Authorized lookup key when private fit retention is available.
+        prior_fits: Worker-leased files keyed by the full training identity, including actual coverage.
     """
 
     rasters: dict[str, Path]
     vectors: dict[str, ResolvedCatalogSelection]
     cache_directory: Path | None = None
     band_cache_directories: dict[str, Path] = field(default_factory=dict)
+    fit_request_key: str | None = None
+    prior_fits: dict[str, Path] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -91,6 +98,7 @@ class HabitatArtifact(Artifact):
     Attributes:
         input_map_bands: Scientific identifiers and display names available for exact input maps.
         valid_pixels: Cells with a defined Reference similarity result.
+        private_attachment: Worker-only calibration retained with a successful fresh fit.
         local_validation: Actual holdout width in meters and number of groups
             when the fit used fewer regional groups or smaller raster patches.
         prepared_input_coverage: Required, used and missing geographic cache
@@ -100,6 +108,7 @@ class HabitatArtifact(Artifact):
     """
 
     valid_pixels: int
+    private_attachment: PrivateAttachment | None = field(default=None, kw_only=True)
     prepared_input_coverage: HabitatCacheCoverage | None
     input_map_bands: dict[str, str] | None = field(default=None, kw_only=True)
     local_validation: dict[str, float | int] | None = field(default=None, kw_only=True)
@@ -465,7 +474,7 @@ def calculate_habitat(
     directory: Path,
     limits: RasterAggregateLimits,
 ) -> HabitatArtifact:
-    """Read prepared or selected rasters, fit references and write model outputs.
+    """Write Habitat condition predictions using a matching private fit or a fresh fit.
 
     Convert aligned finite non-zero reference cells to the runner's binary mask.
     Preparation retains NoData and clips reference membership to the AOI.
@@ -480,7 +489,8 @@ def calculate_habitat(
 
     Returns:
         Publication metadata for the similarity, environmental and response difference COGs
-        and the ZIP of original diagnostic TIFFs.
+        and the ZIP of original diagnostic TIFFs, plus the private fit declaration
+        when this attempt completed a new calibration for its owner.
 
     Raises:
         ValueError: If the upstream reader or numerical calculation rejects inputs.
@@ -515,6 +525,9 @@ def calculate_habitat(
     input_variants = {}
     input_map_bands = None
     input_coverage = None
+    tiles = None
+    reference_geometries = ()
+    private_attachment = None
     with ExitStack() as resources:
         grid = RasterGrid(
             crs=CRS.from_user_input(prepared.grid.crs),
@@ -685,6 +698,7 @@ def calculate_habitat(
                 polygons = project_polygons_to_crs(
                     "EPSG:4326", grid.crs, prepared.referencePolygons.geometries, None
                 )
+            reference_geometries = polygons
             reference = resources.enter_context(
                 temporary_polygon_mask(
                     dataset,
@@ -717,30 +731,65 @@ def calculate_habitat(
         bands_in_area, prediction_aoi_mask = resources.enter_context(
             mask_habitat_bands(bands, dataset, aoi, directory, limits)
         )
-        result = run_habitat_condition(
-            bands_in_area[: len(predictor_names)],
-            bands_in_area[len(predictor_names) :],
-            RasterBand("reference_sites", reference_path),
-            aoi,
-            directory / "habitat-output",
-            configuration,
-            categorical_predictor_name=categorical_predictor,
-            predictor_distance_weights=distance_weights,
-            samples_per_class_per_block=settings.samples_per_class_per_block,
-            random_seed=settings.random_seed,
-            tile_size_pixels=settings.tile_size_pixels,
-            tile_origin=settings.tile_origin,
-            window_size_pixels=settings.window_size_pixels,
-            covariance_shrinkage=settings.covariance_shrinkage,
-            assessment_mask=(
+        training_key = (
+            habitat_training_key(
+                sources.fit_request_key,
+                aoi,
+                reference_geometries,
+                tiles,
+                predictor_names + response_names,
+            )
+            if sources.fit_request_key is not None
+            else None
+        )
+        reference_band = RasterBand("reference_sites", reference_path)
+        prediction = {
+            "window_size_pixels": settings.window_size_pixels,
+            "assessment_mask": (
                 RasterBand("habitat_mask", rasters["habitat_mask"])
                 if request.habitat_mask is not None
                 else None
             ),
-            progress=report_model_work,
-            allow_local_validation=True,
-            prediction_aoi_mask=prediction_aoi_mask,
-        )
+            "prediction_aoi_mask": prediction_aoi_mask,
+            "progress": report_model_work,
+        }
+        predictors = bands_in_area[: len(predictor_names)]
+        responses = bands_in_area[len(predictor_names) :]
+        output_directory = directory / "habitat-output"
+        if training_key is not None and training_key in sources.prior_fits:
+            fit = SavedHabitatFit.read_attachment(sources.prior_fits[training_key])
+            result = apply_habitat_condition(
+                fit.calibration,
+                predictors,
+                responses,
+                reference_band,
+                aoi,
+                output_directory,
+                **prediction,
+            )
+        else:
+            result = run_habitat_condition(
+                predictors,
+                responses,
+                reference_band,
+                aoi,
+                output_directory,
+                configuration,
+                categorical_predictor_name=categorical_predictor,
+                predictor_distance_weights=distance_weights,
+                samples_per_class_per_block=settings.samples_per_class_per_block,
+                random_seed=settings.random_seed,
+                tile_size_pixels=settings.tile_size_pixels,
+                tile_origin=settings.tile_origin,
+                covariance_shrinkage=settings.covariance_shrinkage,
+                allow_local_validation=True,
+                **prediction,
+            )
+            fit = SavedHabitatFit.from_fitted(result.fitted, settings)
+            if sources.fit_request_key is not None and training_key is not None:
+                private_attachment = fit.write_attachment(
+                    directory, sources.fit_request_key, training_key
+                )
     progress.report("finalizing_habitat_outputs")
     additional_maps = write_habitat_map_cogs(
         result.reference_similarity,
@@ -772,30 +821,19 @@ def calculate_habitat(
     diagnostics = describe_habitat_file(
         directory / "diagnostics.zip", "diagnostics", "application/zip"
     )
-    fitted = result.fitted
-    prepared_samples = fitted.prepared_data
-    local_validation = None
-    patch_pixels = prepared_samples.local_validation_block_pixels
-    fold_count = int(prepared_samples.block_summary["spatial_fold"].nunique())
-    if patch_pixels is not None or fold_count != settings.fold_count:
-        local_validation = {
-            "blockWidthMeters": (
-                settings.validation_block_size_meters
-                if patch_pixels is None
-                else patch_pixels * settings.output_grid.pixel_size[0]
-            ),
-            "foldCount": fold_count,
-        }
     artifact = HabitatArtifact(
         size=primary.size,
         sha256=primary.sha256,
         filename=primary.filename,
         valid_pixels=valid_pixels,
+        private_attachment=private_attachment,
         prepared_input_coverage=input_coverage,
         input_map_bands=input_map_bands,
-        local_validation=local_validation,
+        local_validation=fit.local_validation,
         additional_outputs=(*additional_maps, diagnostics),
     )
+    public_artifact = asdict(artifact)
+    del public_artifact["private_attachment"]
     provenance = {
         **({"preparedInputVariants": input_variants} if input_variants else {}),
         **prepared.model_dump(mode="json", by_alias=True, exclude={"tilePlan"}),
@@ -805,26 +843,8 @@ def calculate_habitat(
             "categoricalPredictor": categorical_predictor,
         },
         "inputResampling": {name: method.name for name, (_, method) in inputs.items()},
-        "fit": {
-            "environmentalDistance": {
-                "validation": fitted.environmental_applicability.validation,
-            },
-            "predictorCoverage": json.loads(
-                fitted.prepared_data.predictor_coverage.to_json(orient="records")
-            ),
-            "responseCoverage": json.loads(
-                fitted.response_coverage.to_json(orient="records")
-            ),
-            "validationMetrics": json.loads(
-                pd.DataFrame(
-                    {
-                        name: response.overall_metrics
-                        for name, response in fitted.responses.items()
-                    }
-                ).to_json()
-            ),
-        },
-        **asdict(artifact),
+        "fit": fit.diagnostics,
+        **public_artifact,
     }
     (directory / "provenance.json").write_text(
         json.dumps(provenance, allow_nan=False), encoding="utf-8"

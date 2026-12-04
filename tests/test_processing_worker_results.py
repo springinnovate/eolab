@@ -217,6 +217,7 @@ def configure_prepared_job_store(store: Mock, row: dict[str, Any]) -> None:
         }
 
     store.save_prepared_job.side_effect = save
+    store.retain_private_attachments.return_value = []
 
 
 @pytest.mark.parametrize(
