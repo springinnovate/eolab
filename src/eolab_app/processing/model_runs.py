@@ -646,11 +646,12 @@ def serialize_model_job(row: dict[str, Any]) -> dict[str, Any]:
         Running progress includes an installed operation's stage description when
         available. Unknown phases or unavailable operations omit the description;
         the response schema validates the resulting progress before delivery.
-        Completed results use their recorded numerical policy; expired results
-        have no download links.
+        Completed runs retain their file inventory if the operation has retired.
+        Installed operations also describe their result using its recorded numerical
+        policy. Expired results have no download links.
 
     Raises:
-        ProcessingError: If a completed result's operation or format is unsupported.
+        ProcessingError: If a completed file format disagrees with its installed operation.
     """
     summary = row["summary"]
     status = row["status"]
@@ -675,8 +676,10 @@ def serialize_model_job(row: dict[str, Any]) -> dict[str, Any]:
     stages = progress.get("stages", [])
     estimate = None
     forecast = status in {"queued", "running"} and "timingWork" in summary
+    operation = None
     if (
-        stages
+        artifact is not None
+        or stages
         or forecast
         or (status == "running" and isinstance(measured["phase"], str))
     ):
@@ -701,8 +704,7 @@ def serialize_model_job(row: dict[str, Any]) -> dict[str, Any]:
     measured["stages"] = stages
     identifier = row["id"]
     result = None
-    if artifact is not None:
-        operation = get_model_operation(summary["operationId"])
+    if artifact is not None and operation is not None:
         if artifact["media_type"] != operation.output.media_type:
             raise ProcessingError(
                 "invalid_model_result",
