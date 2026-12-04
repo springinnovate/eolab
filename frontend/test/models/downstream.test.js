@@ -83,11 +83,20 @@ test("explicit vector and values choices capture the YAML-named inputs and selec
 
 test("raster masks have positive-cell semantics, do not follow map clicks, and reject removed inputs", async () => {
     const h = fixture(); await chooseInputs(h);
-    h.context.rasters.push({...raster, itemId: "start", label: "Starting mask", visible: false}); h.controller.refreshMapLayers();
+    const upload = {kind: "uploadedRaster", uploadId: "75bdc2b7-dcc1-420a-b9b1-ed9db35e789d", label: "Uploaded mask"};
+    h.context.rasters.push(upload, {...raster, itemId: "start", label: "Starting mask", visible: false});
+    h.controller.refreshMapLayers();
+    const choices = h.view.setup.inputs.start.source.querySelectorAll("option");
+    assert.equal(choices.some(option => option.textContent.includes(upload.label)), false);
     h.controller.chooseArea("start", "raster");
-    h.controller.editInput("start", {maskRaster: h.controller.state.draft.sources[1]});
+    h.controller.editInput("start", {maskRaster: upload});
+    assert.equal(h.view.setup.run.disabled, true);
+    assert.throws(() => captureModelSubmission(h.controller.state.draft, "upload-mask"), /starting raster/);
+    h.controller.editInput("start", {maskRaster: h.context.rasters.at(-1)});
+    h.controller.editInput("people", {raster: upload});
     const body = captureModelSubmission(h.controller.state.draft, "a".repeat(32));
     assert.deepEqual(body.inputs.start, {kind: "catalogRaster", source: {collectionId: raster.collectionId, itemId: "start"}});
+    assert.deepEqual(body.inputs.people, {kind: "uploadedRaster", uploadId: upload.uploadId});
     assert.equal(h.view.setup.inputs.start.maskGroup.hidden, false); assert.equal(h.view.setup.inputs.start.vectorGroup.hidden, true);
     assert.match(h.view.setup.inputs.start.maskHint.textContent, /valid cells greater than zero/);
     h.context.area = {kind: "selectedArea", selectedBounds: {west: 0, east: 1, south: 0, north: 1}}; h.controller.refreshMapArea();
