@@ -1685,7 +1685,7 @@ async function initializeCatalog(
      * @return {import("./map-layers/polygon-groups.js").PolygonGroupLayer[]} Eligible keys and display names.
      */
     const getPolygonGroupLayers = () => eligibleVectorSources({geometry: "polygon"}, getModelVectorSources())
-        .map(({viewId, label}) => ({key: viewId, label}));
+        .map(({viewId, key, label}) => ({key: viewId, mapKey: key, label}));
     /** List retained source layers and committed drawings for the polygon pickers.
      * @return {Object[]} Independent vector descriptors and drawing snapshots.
      */

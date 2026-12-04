@@ -43,12 +43,25 @@ export class MapPolygonGroups {
     }
 
     /** Refresh the available choices independently of their visibility and draw order.
-     * @param {PolygonGroupLayer[]} layers Eligible retained polygon views from composition.
+     * @param {Array<PolygonGroupLayer & {mapKey:string}>} layers Saved identities, current row keys and names of eligible views.
+     * An older membership can be upgraded when its exact row key is still present.
      * @return {void}
      */
     updateLayers(layers) {
         const next = new Map(layers.map(layer => [layer.key, layer.label]));
         if (next.size === this.layers.size && [...next].every(([key, label]) => this.layers.get(key) === label)) return;
+        const savedIds = new Map(layers.map(layer => [layer.mapKey, layer.key]));
+        let upgraded = false;
+        for (const group of this.groups) {
+            for (const member of group.members) {
+                const savedId = savedIds.get(member.key);
+                if (savedId && savedId !== member.key) {
+                    member.key = savedId;
+                    upgraded = true;
+                }
+            }
+        }
+        if (upgraded) this.storage.write(JSON.stringify(this.groups));
         this.layers = next;
         this.renderGroups();
     }
