@@ -1662,12 +1662,7 @@ class ProcessingService:
         Raises:
             ProcessingError: If the retry changes inputs or admission is full.
         """
-        request_hash = hashlib.sha256(
-            json.dumps(
-                request.model_dump(mode="json", by_alias=True, exclude={"requestId"}),
-                sort_keys=True,
-            ).encode()
-        ).hexdigest()
+        request_hash = request.retry_hash()
         operation = get_model_operation("raster.clip.v1")
         prepared = operation.queue(request, {})
         try:
@@ -1690,7 +1685,10 @@ class ProcessingService:
             if existing is None:
                 raise
             require_operation(existing, operation.id)
-            if existing["request_hash"] != request_hash:
+            stored_hash = existing["request_hash"]
+            if stored_hash != request_hash and stored_hash != request.retry_hash(
+                alternate_catalog_form=True
+            ):
                 raise ProcessingError(
                     "request_conflict",
                     "That request ID has different clip inputs.",
