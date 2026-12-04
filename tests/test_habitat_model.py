@@ -551,11 +551,6 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
     }
     if family is None:
         registry = ModelRegistry.load_installed()
-        installed = next(
-            model
-            for model in registry.list_models()
-            if model["id"] == "habitat-condition"
-        )
         previous = invocation.model.model_dump(mode="json", by_alias=True)
         previous["definition"] = registry.get(
             "habitat-condition", "1.0.0"
@@ -574,37 +569,26 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
             "environmental_distance": "Distance to the nearest reference environment",
         }.items():
             previous["definition"]["outputs"][output]["label"] = label
-        assert (
-            ModelDefinition.model_validate(previous["definition"]).digest
-            == installed["equivalentDefinitionSha256"]
-        )
-        previous_request = request.model_copy(
-            update={
-                "model": request.model.model_copy(
-                    update={"definitionSha256": installed["equivalentDefinitionSha256"]}
-                ),
-                "parameters": {"family": "lasso"},
-            }
-        )
-        restored, _ = build_model_calculation_request(previous_request, registry)
-        assert restored.settings.family == "lasso"
-        previous["definition"]["parameters"] = {}
-        previous["definition"]["steps"][0]["parameters"] = {}
-        previous["definitionSha256"] = installed["previousDefinitionSha256"]
-        saved = ModelInvocation.model_validate(
-            {**invocation.model_dump(), "model": previous, "parameters": {}}
-        )
-        saved_request = request.model_copy(
-            update={
-                "model": request.model.model_copy(
-                    update={"definitionSha256": saved.model.definitionSha256}
-                )
-            }
-        )
-        restored, copied = build_model_calculation_request(saved_request, registry)
-        assert restored.settings.family == "ridge"
-        assert copied.model.definitionSha256 == installed["definitionSha256"]
-        assert copied.parameters == {"family": "ridge"}
+        for parameters in ({"family": "lasso"}, {}):
+            if not parameters:
+                previous["definition"]["parameters"] = {}
+                previous["definition"]["steps"][0]["parameters"] = {}
+            stale_digest = ModelDefinition.model_validate(previous["definition"]).digest
+            previous["definitionSha256"] = stale_digest
+            saved = ModelInvocation.model_validate(
+                {**invocation.model_dump(), "model": previous, "parameters": parameters}
+            )
+            stale_request = request.model_copy(
+                update={
+                    "model": request.model.model_copy(
+                        update={"definitionSha256": saved.model.definitionSha256}
+                    ),
+                    "parameters": parameters,
+                }
+            )
+            with pytest.raises(ProcessingError, match="Refresh model setup") as failure:
+                build_model_calculation_request(stale_request, registry)
+            assert failure.value.code == "model_changed"
         # Exercise the exact queued shapes written before family selection.
         queued_invocation = row["retained_metadata"]["invocation"]
         old_recipe = queued_invocation["model"]["definition"]

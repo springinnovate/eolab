@@ -21,8 +21,6 @@ import shapely
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from eolab_app.processing.model_definitions import (
-    EQUIVALENT_RECIPE_DIGEST,
-    PREVIOUS_RECIPE_DIGEST,
     FixedInputBinding,
     ModelSchema,
     ModelRegistry,
@@ -210,9 +208,7 @@ def build_model_calculation_request(
     """Bind a YAML recipe to its registered operation request.
 
     Checks the selected recipe version and checksum, applies parameter defaults,
-    and saves the effective inputs alongside the calculation request. A saved
-    setup from the explicitly supported Ridge-only recipe uses the current
-    definition and its defaults when submitted as a new run.
+    and saves the effective inputs alongside the calculation request.
 
     Args:
         request: The model, datasets, analysis area, parameters and label submitted by a user.
@@ -227,14 +223,7 @@ def build_model_calculation_request(
     """
     definition = registry.get(request.model.id, request.model.version)
     digest = definition.digest
-    same_inputs_and_parameters = request.model.definitionSha256 in (
-        digest,
-        EQUIVALENT_RECIPE_DIGEST.get(digest),
-    )
-    if not same_inputs_and_parameters and (
-        PREVIOUS_RECIPE_DIGEST.get(digest) != request.model.definitionSha256
-        or request.parameters
-    ):
+    if request.model.definitionSha256 != digest:
         raise ProcessingError(
             "model_changed",
             "The model definition changed. Refresh model setup before running.",
@@ -258,7 +247,6 @@ def build_model_calculation_request(
             {
                 "model": {
                     **request.model.model_dump(),
-                    "definitionSha256": digest,
                     "definition": definition,
                 },
                 "inputs": request.inputs,
