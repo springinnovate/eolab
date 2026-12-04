@@ -291,7 +291,7 @@ test("clip submission and recovery preserve source identities and exact areas wi
     await Promise.all([api.submitClip({source: { ...source, path: "private" }, area: box, requestId: "request-1234567890"}), api.listJobs()]);
     assert.equal(requests[0][0], "/api/processing/jobs");
     const sent = requests.find(([url]) => url.endsWith("/raster-clips"))[1];
-    assert.deepEqual(JSON.parse(sent.body), { collectionId: source.collectionId, itemId: source.itemId, selectedBounds: box.selectedBounds, requestId: "request-1234567890" });
+    assert.deepEqual(JSON.parse(sent.body), { source: {collectionId: source.collectionId, itemId: source.itemId}, selectedBounds: box.selectedBounds, requestId: "request-1234567890" });
     assert.equal(sent.headers["X-EOLab-Processing"], "1"); assert.equal(sent.credentials, "same-origin");
     const uploaded = {uploadId: "75bdc2b7-dcc1-420a-b9b1-ed9db35e789d", layerName: "basins", filter: CATALOG_SELECTION.filter};
     const h = fixture();
@@ -301,15 +301,15 @@ test("clip submission and recovery preserve source identities and exact areas wi
     assert.deepEqual(recovered, submission);
     await api.submitClip(recovered);
     const uploadRequest = requests.at(-1)[1];
-    assert.deepEqual(JSON.parse(uploadRequest.body), {collectionId: source.collectionId, itemId: source.itemId,
+    assert.deepEqual(JSON.parse(uploadRequest.body), {source: {collectionId: source.collectionId, itemId: source.itemId},
         catalogSelection: uploaded, requestId: submission.requestId});
     assert.equal(uploadRequest.headers["X-EOLab-Processing"], "1");
     const whole = {...submission, area: {kind: "wholeRaster"}};
     h.storage.write(whole);
     assert.deepEqual(h.storage.read(), whole);
     await api.submitClip(whole);
-    assert.deepEqual(JSON.parse(requests.at(-1)[1].body), {collectionId: source.collectionId,
-        itemId: source.itemId, wholeRaster: true, requestId: submission.requestId});
+    assert.deepEqual(JSON.parse(requests.at(-1)[1].body), {source: {collectionId: source.collectionId,
+        itemId: source.itemId}, wholeRaster: true, requestId: submission.requestId});
 });
 
 test("API preserves actionable no-overlap and capacity errors", async () => {

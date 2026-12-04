@@ -357,11 +357,9 @@ export class ProcessingApiClient {
         const selected = normalizeRasterSamplingArea(submission.area);
         if (!submission.area || selected.kind === "polygonArea") throw new Error("Choose a download area first.");
         const reference = processingRasterReference(source);
-        const raster = reference.kind !== undefined || reference.variable !== undefined
-            ? {source: reference} : reference;
         await this.ensureSession();
         return validateJob(await this.request("/raster-clips", "POST", {
-            ...raster, requestId,
+            source: reference, requestId,
             ...(selected.kind === "selectedArea" ? {selectedBounds: selected.selectedBounds}
                 : selected.kind === "samplingBox" ? {samplingBox: selected.samplingBox}
                 : selected.kind === "wholeRaster" ? {wholeRaster: true} : {catalogSelection: selected.catalogSelection}),
