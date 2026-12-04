@@ -1,5 +1,6 @@
 """Run Habitat condition through existing Processing source and worker contracts."""
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, cast
 
@@ -36,6 +37,7 @@ from eolab_app.processing.habitat_preparation_selections import (
     validate_habitat_preparation_selection,
 )
 from eolab_app.processing.habitat_raster_cache import manual_band_cache_directory
+from eolab_app.processing.habitat_fit import habitat_fit_request_key
 from eolab_app.processing.models import PreparedJobPlan, ProcessingError
 from eolab_app.processing.operation_context import OperationContext
 from eolab_app.polygon_areas import PolygonAreaReference
@@ -331,7 +333,7 @@ async def prepare_habitat(
 async def prepare_habitat_execution(
     context: OperationContext, spec: HabitatCalculationInputs, primary: None
 ) -> tuple[HabitatSources, HabitatCalculationInputs]:
-    """Resolve original sources for the saved Habitat calculation inputs.
+    """Resolve current input access and look up the owner's compatible private fit.
 
     Args:
         context: Worker capabilities and authorized additional rasters.
@@ -339,7 +341,9 @@ async def prepare_habitat_execution(
         primary: None; Habitat declares its individual raster roles explicitly.
 
     Returns:
-        Authorized file paths and vector readers, plus the saved calculation inputs.
+        Authorized paths and vector readers, privately leased candidate fits,
+        and the saved calculation inputs. The native runner checks the actual
+        polygons and available tile publications before applying a candidate.
 
     Raises:
         ProcessingError: If vector reading or the prepared-input cache is unavailable.
@@ -378,6 +382,11 @@ async def prepare_habitat_execution(
         sources = HabitatSources(
             sources.rasters, sources.vectors, band_cache_directories=scopes
         )
+    if context.find_private_attachments is not None:
+        key = habitat_fit_request_key(spec, context.rasters)
+        if key is not None:
+            candidates = await context.find_private_attachments(key)
+            sources = replace(sources, fit_request_key=key, prior_fits=candidates)
     return sources, spec
 
 
