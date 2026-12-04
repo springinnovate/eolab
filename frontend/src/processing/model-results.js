@@ -139,7 +139,7 @@ export function validateModelResult(result) {
     if (!resultType) throw new Error("Processing returned an unsupported model result type.");
     if (result.mediaType !== resultType.mediaType || result.presentation !== resultType.presentation || result.role !== "result" ||
         typeof result.name !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(result.name) ||
-        typeof result.label !== "string" || !result.label || result.label.length > 80 ||
+        typeof result.label !== "string" || !result.label || [...result.label].length > 80 ||
         typeof result.filename !== "string" || !result.filename ||
         !Number.isSafeInteger(result.bytes) || result.bytes <= 0 || !/^[a-f0-9]{64}$/.test(result.sha256))
         throw new Error("Processing returned invalid model result details.");

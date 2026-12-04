@@ -242,6 +242,7 @@ test("unknown recipe identities and output names use shared result validation", 
 
 test("multiple run files require scoped URLs, unique IDs and valid availability", async () => {
     let artifacts = fileManifest();
+    artifacts.files[0].label = "x".repeat(199) + "🌳";
     const h = fixture(() => job({status: "ready", expiresAt: artifacts.expiresAt, result: clipResult, artifacts}));
     assert.deepEqual((await h.api.getJob(job().jobId)).artifacts, artifacts);
     for (const damage of [
@@ -313,6 +314,9 @@ test("time-series recipes and completed CSV runs coexist with the existing model
     assert.deepEqual(await h.api.discoverModels(), [model, seriesModel]);
     assert.deepEqual((await h.api.listModelRuns()).jobs, [ordinaryRun, run]);
     assert.deepEqual((await h.api.getJob(run.jobId)).result, result);
+    result.label = "x".repeat(79) + "🌳";
+    assert.equal((await h.api.getJob(run.jobId)).result.label, result.label);
+    assert.deepEqual((await h.api.listModelRuns()).jobs, [ordinaryRun, run]);
     result.calculations = [{label: "Scaled mean", expression: "mean(a) * 2"}, {label: "Positive area", expression: "areaha(a > 0)"}];
     result.temporalCoverage.unit = "";
     assert.deepEqual((await h.api.getJob(run.jobId)).result, result);
