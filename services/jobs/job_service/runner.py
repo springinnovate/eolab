@@ -4,12 +4,10 @@ import json
 import sys
 import traceback
 
+from eolab_jobs_protocol import MAX_RESULT_BYTES, encode_result_json
 from job_service.operations_registry import OPERATIONS
 
 MAX_MESSAGE_BYTES = 65536
-# Bounded inline results include display outlines (256 KiB compact GeoJSON)
-# plus JSON spacing/envelope. Requests keep the separate 64 KiB ceiling.
-MAX_RESULT_BYTES = 512 * 1024
 
 
 def main() -> None:
@@ -30,7 +28,7 @@ def main() -> None:
         inputs = operation.input_model.model_validate(request["inputs"])
         result = operation.execute(inputs)
         reply = {"ok": True, "value": result.model_dump(mode="json")}
-        encoded = json.dumps(reply, allow_nan=False).encode()
+        encoded = encode_result_json(reply)
         if len(encoded) > MAX_RESULT_BYTES:
             raise ValueError("Oversized process output")
     except Exception:

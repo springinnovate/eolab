@@ -1,5 +1,7 @@
 """Exercise parcel identity and row pages against real original vector layers."""
 
+import json
+from contextlib import nullcontext
 from pathlib import Path
 from concurrent.futures import CancelledError
 from typing import Any
@@ -18,6 +20,7 @@ from eolab_app.vector.parcel_models import (
     ParcelIdInput,
     ParcelIdRequest,
     ParcelLookupRequest,
+    ParcelRowsInput,
     ParcelRowsRequest,
 )
 from eolab_app.vector.parcels import (
@@ -90,6 +93,79 @@ def write_parcels(
     return ResolvedCatalogSelection(
         selection, path, driver_name, ogr_predicate(selection.filter)
     )
+
+
+def test_jobs_parcel_pages_fit_the_wire_and_continue_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read each original ID once, even when escaped attributes require shorter pages.
+
+    Args:
+        tmp_path: Destination for the original GeoPackage.
+        monkeypatch: Supply the authorized source and isolate OS resource controls.
+    """
+    from eolab_app import bounded_vector
+    from eolab_app.vector import parcel_operation
+    from job_service.runner import MAX_RESULT_BYTES
+
+    resolved = write_parcels(
+        tmp_path,
+        [{"parcel_id": index, "label": "水\\" * 260} for index in range(501)]
+        + [{"parcel_id": 501, "label": "水" * 100000}],
+    )
+
+    async def resolve(
+        selection: CatalogSelection, spatial_read: str | None
+    ) -> ResolvedCatalogSelection:
+        """Return the fixture's authorized original layer.
+
+        Args:
+            selection: Catalog descriptor submitted by this test.
+            spatial_read: Optional staged spatial selection.
+
+        Returns:
+            The GeoPackage and its filter, as admitted for the operation.
+        """
+        return resolved
+
+    monkeypatch.setattr(parcel_operation, "_resolve_parcel_source", resolve)
+    monkeypatch.setattr(bounded_vector, "_limit_memory", nullcontext)
+    offset = 0
+    ids: list[int] = []
+    while offset < 501:
+        inputs = ParcelRowsInput(
+            selection=resolved.selection,
+            idField="parcel_id",
+            fields=("label",),
+            offset=offset,
+            limit=500,
+        )
+        result = parcel_operation.read_catalog_parcel_rows(inputs)
+        assert result.page is not None, result.error
+        reply = {"ok": True, "value": result.model_dump(mode="json")}
+        assert len(json.dumps(reply, allow_nan=False).encode()) <= MAX_RESULT_BYTES
+        http_value = {"jobId": "0" * 36, "artifacts": [], "value": reply["value"]}
+        assert (
+            len(
+                json.dumps(
+                    http_value, ensure_ascii=False, separators=(",", ":")
+                ).encode()
+            )
+            <= MAX_RESULT_BYTES
+        )
+        ids.extend(int(row.id.value) for row in result.page.rows)
+        assert result.page.nextOffset == len(ids) > offset
+        offset = result.page.nextOffset
+    assert ids == list(range(501))
+    result = parcel_operation.read_catalog_parcel_rows(
+        inputs.model_copy(update={"offset": offset})
+    )
+    assert result.page is None and "display fields" in result.error
+    final = parcel_operation.read_catalog_parcel_rows(
+        inputs.model_copy(update={"offset": offset, "fields": ()})
+    )
+    assert final.page.nextOffset is None
+    assert [row.id.value for row in final.page.rows] == ["501"]
 
 
 @pytest.mark.parametrize("geometry_type", [ogr.wkbPolygon, ogr.wkbMultiPolygon])
@@ -626,7 +702,6 @@ def test_lookup_request_accepts_only_original_catalog_identity(
                 **extra,
             }
         )
-
 
 
 @pytest.mark.parametrize("driver_name", ["GPKG", "ESRI Shapefile"])
