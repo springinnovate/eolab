@@ -162,7 +162,9 @@ def test_shared_jobs_package_dependencies() -> None:
         "pydantic",
         "eolab_jobs",
     }
+    assert imported_modules(Path("src/eolab_jobs_protocol/__init__.py")) == {"json"}
     module_dependencies = {
+        "client.py": client_dependencies | {"eolab_jobs_protocol"},
         "job_notifications.py": sys.stdlib_module_names | {"psycopg"},
         "request_slots.py": sys.stdlib_module_names
         | {"psycopg", "psycopg_pool", "eolab_jobs"},
