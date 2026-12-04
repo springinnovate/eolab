@@ -24,6 +24,7 @@ from job_service.models import (
     SubmitJob,
 )
 from job_service.operations_registry import OPERATIONS
+from job_service.runner import MAX_MESSAGE_BYTES
 from job_service.scheduler import SchedulerClient, WorkerGrant
 
 if TYPE_CHECKING:
@@ -224,6 +225,29 @@ class JobManager:
             raise JobError(
                 "invalid_request", "Invalid operation inputs; see the operation schema"
             ) from None
+        # The child validates the same operation inputs and supplies omitted defaults.
+        # Bound the exact private message before reserving a scheduler ticket.
+        try:
+            payload = json.dumps(
+                {
+                    "operation": request.operation,
+                    "inputs": inputs.model_dump(
+                        mode="json", by_alias=True, exclude_unset=True
+                    ),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode("utf-8")
+        except UnicodeEncodeError:
+            raise JobError(
+                "invalid_request", "Operation inputs must contain valid Unicode."
+            ) from None
+        if len(payload) > MAX_MESSAGE_BYTES:
+            raise JobError(
+                "request_too_large",
+                "The encoded operation inputs exceed the worker message limit.",
+            )
         execution = request.executionTimeoutSeconds or self.settings.execution_seconds
         queue = request.queueTimeoutSeconds or self.settings.queue_seconds
         if max(execution, queue) > self.settings.max_timeout_seconds:
@@ -297,13 +321,7 @@ class JobManager:
             key,
             fingerprint,
             snapshot,
-            json.dumps(
-                {
-                    "operation": request.operation,
-                    "inputs": inputs.model_dump(mode="json", by_alias=True),
-                },
-                allow_nan=False,
-            ).encode(),
+            payload,
             self.sequence,
             queue_deadline,
             execution,
