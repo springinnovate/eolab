@@ -1759,6 +1759,9 @@ def test_model_origin_size_and_metadata_limits(model_boundary: Any, store: Any) 
         ("raster-clip", None),
         ("raster-clip", "catalog"),
         ("raster-clip", "drawing"),
+        ("raster-clip", "filtered"),
+        ("raster-clip", "all-empty"),
+        ("raster-clip", "missing"),
     ],
 )
 def test_model_vector_filter_preserves_catalog_selection(
@@ -1809,6 +1812,14 @@ def test_model_vector_filter_preserves_catalog_selection(
             path = tmp_path / "east.gpkg"
             write_geopackage_layer(path, "mask", crs="EPSG:4326", geometry=east)
             east_selection = register_selection(source_client, path)
+            if second_source in {"filtered", "all-empty"}:
+                east_selection["filter"]["rules"] = [
+                    {"field": "secret", "operator": "eq", "value": "absent"}
+                ]
+            if second_source == "all-empty":
+                selection["filter"] = east_selection["filter"]
+            if second_source == "missing":
+                east_selection["itemId"] = "missing-member"
         area = {
             "kind": "polygonGroup",
             "name": "Selected basins",
@@ -1828,6 +1839,14 @@ def test_model_vector_filter_preserves_catalog_selection(
     job = submit(client, body, documents)
     assert client.portal.call(worker.run_once)
     status = client.get(f"/api/processing/jobs/{job['jobId']}").json()
+    if second_source in {"all-empty", "missing"}:
+        assert status["status"] == "failed", status
+        assert status["error"]["code"] == (
+            "no_overlap" if second_source == "all-empty" else "selection_unavailable"
+        )
+        if second_source == "missing":
+            assert "East basin" in status["error"]["detail"]
+        return
     assert status["status"] == "ready", status
     capture = parse_yaml(
         client.get(f"/api/processing/jobs/{job['jobId']}/run-yaml").content, run=True
@@ -1836,13 +1855,19 @@ def test_model_vector_filter_preserves_catalog_selection(
     if second_source:
         with rasterio.open(boundary[2]) as source:
             expected = geometry_mask(
-                [west, east],
+                [west] if second_source == "filtered" else [west, east],
                 out_shape=source.shape,
                 transform=source.transform,
                 invert=True,
                 all_touched=True,
             )
+            expected_values = source.read(1)[expected]
         assert status["result"]["validPixels"] == numpy.count_nonzero(expected)
+        with rasterio.MemoryFile(client.get(status["result"]["url"]).content) as file:
+            with file.open() as clip:
+                numpy.testing.assert_array_equal(
+                    clip.read(1, masked=True).compressed(), expected_values
+                )
 
 
 @pytest.mark.parametrize("model_id", ["raster-summary", "raster-clip"])
