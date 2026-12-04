@@ -1,6 +1,7 @@
 """Supply registered operations with existing Processing execution capabilities."""
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from collections.abc import Mapping
 from typing import Any, Awaitable, Callable, Protocol
 
@@ -65,6 +66,8 @@ class OperationContext:
             current attempt lease. Await this before continuing preparation;
             cancellation or lease loss stops the operation. Native execution
             continues to report through its ordinary attempt progress file.
+        find_private_attachment: Look up the current owner's previous prediction state by a training request checksum.
+            Returns the retained private file and complete training identity, or None for a cache miss.
         source_checksum: Published checksum for a private raster input.
         rasters: Additional raster inputs authorized for this operation attempt.
         operation_settings: Server-only dependencies keyed by operation ID.
@@ -80,6 +83,9 @@ class OperationContext:
     run_native: Callable[..., Awaitable[Any]]
     reuse_results: bool
     report_progress: Callable[[dict[str, Any]], Awaitable[None]] = field(kw_only=True)
+    find_private_attachment: (
+        Callable[[str], Awaitable[tuple[Path, str] | None]] | None
+    ) = field(default=None, kw_only=True)
     source_checksum: str | None = None
     rasters: dict[str, AuthorizedRaster] = field(default_factory=dict)
     operation_settings: Mapping[str, object] = field(default_factory=dict)

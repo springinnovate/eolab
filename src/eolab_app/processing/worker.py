@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePath
 from threading import Event
 import logging
+import hashlib
+import json
 from typing import Any
 from uuid import uuid4
 from pydantic import BaseModel
@@ -61,6 +63,25 @@ from eolab_app.processing.model_runs import (
 )
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _attachment_request_key(spec: dict[str, Any], request_key: str) -> str:
+    """Scope a model's training request to the exact worker build and implementation revision.
+
+    Args:
+        spec: Current authorized job specification established by Processing.
+        request_key: Training request digest produced by the installed operation.
+
+    Returns:
+        A private lookup digest for the same model implementation, or the
+        operation's digest directly for ordinary jobs.
+    """
+    if spec["operation"] != MODEL_OPERATION:
+        return request_key
+    identity = [spec["implementationRevision"], spec["applicationBuild"], request_key]
+    return hashlib.sha256(
+        json.dumps(identity, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 class ProcessingWorker:
@@ -183,6 +204,32 @@ class ProcessingWorker:
                 row.get("captured_vector_files"),
             )
 
+        async def find_private_attachment(request_key: str) -> tuple[Path, str] | None:
+            """Open a previous fit retained until the current native attempt stops.
+
+            Args:
+                request_key: Training request checksum supplied by the installed operation.
+
+            Returns:
+                Confined attachment path and resolved training identity, or None on a miss.
+
+            Raises:
+                ProcessingError: The durable grant or retained file could not be read.
+            """
+            candidate = await asyncio.to_thread(
+                self.jobs.retain_private_attachment,
+                row["id"],
+                row["attempt_id"],
+                _attachment_request_key(row["spec"], request_key),
+            )
+            if candidate is None:
+                return None
+            parent_attempt, attachment = candidate
+            path = await asyncio.to_thread(
+                self.artifacts.artifact_path, parent_attempt, attachment.storage_name
+            )
+            return path, attachment.training_key
+
         async def report_progress(progress: dict[str, Any]) -> None:
             """Persist preparation progress while this attempt may continue working.
 
@@ -214,6 +261,7 @@ class ProcessingWorker:
             reuse_results,
             source_checksum,
             report_progress=report_progress,
+            find_private_attachment=find_private_attachment,
             operation_settings=self.operation_settings,
         )
 
@@ -532,6 +580,15 @@ class ProcessingWorker:
         )
         cancelled = Event()
         file_updates = {}
+        if artifact.private_attachment is not None:
+            attachment = replace(
+                artifact.private_attachment,
+                request_key=_attachment_request_key(
+                    row["spec"], artifact.private_attachment.request_key
+                ),
+            )
+            artifact = replace(artifact, private_attachment=attachment)
+            file_updates["private_attachment"] = attachment
         if timed:
             attempt = row["attempt_id"]
             native_progress = await asyncio.to_thread(self.artifacts.progress, attempt)

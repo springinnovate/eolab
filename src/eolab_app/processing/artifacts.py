@@ -19,6 +19,7 @@ from eolab_app.processing.artifact_manifest import (
     ArtifactManifest,
     FileDeclaration,
     PublishedFile,
+    PrivateAttachment,
     encode_manifest_files,
     FileName,
 )
@@ -234,6 +235,7 @@ class LocalJobArtifacts:
         cancelled: Event,
         *,
         on_verified: Callable[[int], None] | None = None,
+        private_attachment: PrivateAttachment | None = None,
     ) -> ArtifactManifest:
         """Verify declared files, remove scratch, and atomically publish an inventory.
 
@@ -246,6 +248,7 @@ class LocalJobArtifacts:
             attempt: Fenced attempt whose native operation completed successfully.
             declarations: Complete files approved by the owning application.
             cancelled: Signal set when the worker loses its attempt or is cancelled.
+            private_attachment: File verified with the public outputs and excluded from the downloadable inventory.
             on_verified: Optional notification after each declared file passes verification.
 
         Returns:
@@ -259,7 +262,10 @@ class LocalJobArtifacts:
         path = self._directory(attempt, False)
         if not declarations:
             raise ProcessingError("invalid_artifact", "Invalid result file count.", 500)
-        names = [item.storage_name.casefold() for item in declarations]
+        retained = (
+            (*declarations, private_attachment) if private_attachment else declarations
+        )
+        names = [item.storage_name.casefold() for item in retained]
         if len(set(names)) != len(names) or any(
             name
             in {
@@ -285,7 +291,7 @@ class LocalJobArtifacts:
                 )
             children[child.name] = info
         files = []
-        for declaration in declarations:
+        for declaration in retained:
             self._check_cancelled(cancelled)
             if declaration.storage_name not in children:
                 raise ProcessingError(
@@ -311,6 +317,8 @@ class LocalJobArtifacts:
                 raise ProcessingError(
                     "invalid_artifact", "A completed result file changed.", 500
                 )
+            if isinstance(declaration, PrivateAttachment):
+                continue
             files.append(
                 PublishedFile(
                     id=uuid4().hex,

@@ -50,6 +50,25 @@ FileRole = Literal["result", "intermediate", "provenance"]
 
 
 @dataclass(frozen=True, config=ConfigDict(extra="forbid"))
+class PrivateAttachment:
+    """Describe an operation's private prediction state retained with its result files.
+
+    Attributes:
+        request_key: SHA-256 of the training request used to find candidate runs.
+        training_key: SHA-256 of the actual resolved training inputs and settings.
+        storage_name: Confined basename inside the result's attempt directory.
+        size: Nonzero byte count written by the native operation.
+        sha256: Expected file checksum verified at publication.
+    """
+
+    request_key: Digest
+    training_key: Digest
+    storage_name: FileName
+    size: Annotated[int, Field(strict=True, gt=0)]
+    sha256: Digest
+
+
+@dataclass(frozen=True, config=ConfigDict(extra="forbid"))
 class ProducedFile:
     """A completed operation output awaiting a recipe's retention declaration.
 

@@ -1,6 +1,6 @@
 """Multiple real model files across HTTP, PostgreSQL, native execution and cleanup."""
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 import hashlib
 import json
@@ -14,7 +14,13 @@ import rasterio
 from fastapi.testclient import TestClient
 
 from eolab_app.execution.bounded_process import ProcessResultWriter
-from eolab_app.processing.artifact_manifest import ProducedFile
+from eolab_app.processing.artifact_manifest import (
+    FileDeclaration,
+    PrivateAttachment,
+    ProducedFile,
+)
+from eolab_app.processing.artifacts import LocalJobArtifacts
+from threading import Event
 from eolab_app.processing.artifact_manifest import read_artifact_manifest
 from eolab_app.processing.models import Artifact, PreparedJobPlan, ProcessingError
 from eolab_app.processing.job_store import PostgresJobStore
@@ -27,6 +33,123 @@ from test_model_runs_postgres import model_boundary, model_request, submit
 from test_processing_jobs import boundary, store, HEADERS, AREA
 from raster_source_support import SOURCE
 from uuid import uuid4
+
+
+@pytest.mark.parametrize("removal", ["delete", "expire"])
+def test_private_attachment_lives_only_with_an_owned_ready_result_or_active_reader(
+    store: PostgresJobStore, tmp_path: Path, removal: str
+) -> None:
+    """Fence writers and protect a genuine attachment through its reader's native exit.
+
+    Args:
+        store: Migrated disposable PostgreSQL storage.
+        tmp_path: Isolated worker result volume.
+        removal: Delete an owned run or advance its ready result's expiry.
+    """
+
+    @dataclass(frozen=True)
+    class FittedResult(Artifact):
+        """An operation reporting one private training attachment with its public result."""
+
+        private_attachment: PrivateAttachment | None = field(default=None, kw_only=True)
+
+    plan = PreparedJobPlan(
+        {"operation": "fixture.fit"},
+        {},
+        operation="fixture.fit",
+        retained_metadata={"model": "fixture"},
+    )
+    storage = LocalJobArtifacts(tmp_path)
+    storage.initialize()
+
+    def start(owner: str) -> tuple[str, str]:
+        """Submit independent work for the owner and return its computation and attempt IDs.
+
+        Args:
+            owner: A test session's owner hash.
+
+        Returns:
+            The claimed durable job ID and its fencing token.
+        """
+        identifier = store.submit(owner, uuid4().hex, plan, uuid4().hex)["id"]
+        claimed = store.claim_next_job()
+        assert claimed["id"] == identifier
+        return identifier, claimed["attempt_id"]
+
+    producer, attempt = start("alice")
+    directory = storage.prepare(attempt)
+    data = b"verified fit"
+    (directory / "state.bin").write_bytes(data)
+    (directory / "public.csv").write_bytes(b"data")
+    private = PrivateAttachment(
+        "a" * 64, "b" * 64, "state.bin", len(data), hashlib.sha256(data).hexdigest()
+    )
+    public = FileDeclaration(
+        "primary", "Output", "result", "public.csv", "public.csv", "text/csv"
+    )
+    manifest = storage.publish(attempt, (public,), Event(), private_attachment=private)
+    output = FittedResult(
+        4,
+        manifest.files[0].sha256,
+        "public.csv",
+        manifest=manifest,
+        private_attachment=private,
+    )
+    assert not store.finish(producer, "0" * 32, output)
+    assert store.finish(producer, attempt, output)
+    ready = store.get(producer, "alice")
+    assert ready["reserved_bytes"] == sum(
+        f.stat().st_size for f in (tmp_path / "results" / attempt).iterdir()
+    )
+    assert "private_attachment" not in json.dumps(
+        [ready["artifact"], ready["retained_outcome"]]
+    )
+    assert "state.bin" not in json.dumps([ready["artifact"], ready["retained_outcome"]])
+    outsider, outside_attempt = start("bob")
+    assert (
+        store.retain_private_attachment(outsider, outside_attempt, private.request_key)
+        is None
+    )
+    stopped = {"code": "fixture_stop", "detail": "Stopped"}
+    assert store.finish(outsider, outside_attempt, None, stopped)
+
+    reader, reader_attempt = start("alice")
+    assert (
+        store.retain_private_attachment(reader, "0" * 32, private.request_key) is None
+    )
+    assert store.retain_private_attachment(reader, reader_attempt, "c" * 64) is None
+    assert store.retain_private_attachment(
+        reader, reader_attempt, private.request_key
+    ) == (attempt, private)
+    if removal == "delete":
+        store.cancel(producer, "alice", delete=True)
+    else:
+        with psycopg.connect(store.conninfo) as connection:
+            connection.execute(
+                "UPDATE processing.jobs SET expires_at=now() WHERE id=%s", (producer,)
+            )
+    assert (
+        store.retain_private_attachment(reader, reader_attempt, private.request_key)
+        is None
+    )
+    assert producer not in [row["id"] for row in store.cleanup_candidates()]
+    assert storage.artifact_path(attempt, private.storage_name).read_bytes() == data
+    store.cancel(reader, "alice")
+    assert not store.finish(reader, reader_attempt, output)
+    assert producer not in [row["id"] for row in store.cleanup_candidates()]
+    assert store.finish(reader, reader_attempt, None, stopped)
+    assert producer in [row["id"] for row in store.cleanup_candidates()]
+    storage.remove(attempt)
+    store.cleaned(producer)
+    with psycopg.connect(store.conninfo) as connection:
+        assert connection.execute(
+            "SELECT private_attachment, reserved_bytes FROM processing.jobs WHERE id=%s",
+            (producer,),
+        ).fetchone() == (None, 0)
+        assert connection.execute(
+            "SELECT private_attachment FROM processing.jobs WHERE id=%s", (reader,)
+        ).fetchone() == (None,)
+    assert not (tmp_path / "results" / attempt).exists()
 
 
 @pytest.mark.parametrize("resolution", ["undo", "dismiss", "timeout"])

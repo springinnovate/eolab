@@ -13,7 +13,11 @@ from pathlib import Path
 import json
 from typing import Any, Iterator
 from uuid import uuid4
-from eolab_app.processing.artifact_manifest import read_artifact_manifest, PublishedFile
+from eolab_app.processing.artifact_manifest import (
+    read_artifact_manifest,
+    PrivateAttachment,
+    PublishedFile,
+)
 from eolab_app.processing.stage_progress import (
     close_stage_progress,
     merge_stage_progress,
@@ -184,6 +188,7 @@ class PostgresJobStore:
         Version 26 stores scheduling groups, class history and the next shared opportunity.
         Version 27 records whether each attempt started as interactive.
         Version 28 allows live executor requests to wait for capacity without a deadline.
+        Version 29 keeps private reusable attachments outside the public result metadata.
         An up-to-date database is checked without changing its contents.
 
         Raises:
@@ -192,7 +197,7 @@ class PostgresJobStore:
         """
 
         resources = files("eolab_jobs")
-        latest_version = 28
+        latest_version = 29
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("SELECT to_regnamespace('processing') AS namespace")
             if cursor.fetchone()["namespace"] is None:
@@ -1492,6 +1497,59 @@ class PostgresJobStore:
                 progress=progress,
             )
 
+    def retain_private_attachment(
+        self, identifier: str, attempt: str, request_key: str
+    ) -> tuple[str, PrivateAttachment] | None:
+        """Retain the newest matching completed attachment for the current worker attempt.
+
+        Args:
+            identifier: Independent requesting computation with an active subscriber.
+            attempt: Current worker lease token, checked before granting access.
+            request_key: Scoped training request digest supplied by the worker.
+
+        Returns:
+            Provider attempt ID and its private file descriptor, or None when no
+            owned, unexpired candidate is available. The grant lasts until native
+            execution stops even if the provider expires or is deleted meanwhile.
+
+        Raises:
+            ProcessingError: Durable storage is unavailable.
+            ValidationError: Persisted file metadata violates its private contract.
+        """
+        with self._transaction(acquire_lock=True) as cursor:
+            cursor.execute(
+                """
+                SELECT p.id, p.attempt_id, p.private_attachment, provider.id AS run_id
+                FROM processing.jobs consumer
+                JOIN processing.job_subscribers requester ON requester.job_id=consumer.id AND requester.status IS NULL
+                JOIN processing.job_subscribers provider ON provider.owner=requester.owner AND provider.status IS NULL
+                JOIN processing.jobs p ON p.id=provider.job_id AND p.operation=consumer.operation
+                WHERE consumer.id=%s AND consumer.attempt_id=%s AND consumer.status='running'
+                  AND consumer.lease_until>clock_timestamp() AND consumer.work_key IS NULL
+                  AND p.status='ready' AND p.expires_at>clock_timestamp() AND p.work_key IS NULL
+                  AND p.private_attachment->>'request_key'=%s
+                ORDER BY p.updated_at DESC, p.id LIMIT 1
+                """,
+                (identifier, attempt, request_key),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            attachment = PrivateAttachment(**row["private_attachment"])
+            # This name cannot collide with a 32-hex public artifact ID.
+            cursor.execute(
+                "INSERT INTO processing.input_files(job_id,parent_id,run_id,artifact_id,sha256,bytes) "
+                "VALUES (%s,%s,%s,'private-attachment',%s,%s) ON CONFLICT DO NOTHING",
+                (
+                    identifier,
+                    row["id"],
+                    row["run_id"],
+                    attachment.sha256,
+                    attachment.size,
+                ),
+            )
+            return row["attempt_id"], attachment
+
     def finish(
         self,
         identifier: str,
@@ -1539,10 +1597,15 @@ class PostgresJobStore:
                     retained_bytes = read_artifact_manifest(
                         artifact.manifest
                     ).total_bytes
+                metadata = asdict(artifact)
+                attachment = metadata.pop("private_attachment", None)
+                if artifact.private_attachment is not None:
+                    retained_bytes += artifact.private_attachment.size
                 cursor.execute(
-                    "UPDATE processing.jobs SET status='ready',artifact=%s,reserved_bytes=%s,expires_at=now()+%s*interval '1 second',updated_at=now(),progress=%s WHERE id=%s AND status='running' AND lease_until>now() RETURNING id",
+                    "UPDATE processing.jobs SET status='ready',artifact=%s,private_attachment=%s,reserved_bytes=%s,expires_at=now()+%s*interval '1 second',updated_at=now(),progress=%s WHERE id=%s AND status='running' AND lease_until>now() RETURNING id",
                     (
-                        Jsonb(asdict(artifact)),
+                        Jsonb(metadata),
+                        Jsonb(attachment) if attachment is not None else None,
                         retained_bytes,
                         row["result_ttl_seconds"] or self.limits.result_ttl_seconds,
                         Jsonb(
@@ -1838,7 +1901,7 @@ class PostgresJobStore:
         """
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute(
-                "UPDATE processing.jobs SET reserved_bytes=0,spec=NULL,artifact=NULL WHERE id=%s AND status NOT IN ('queued','running','cancelling','ready') AND NOT EXISTS (SELECT 1 FROM processing.transfers WHERE job_id=%s) AND NOT EXISTS (SELECT 1 FROM processing.input_files WHERE parent_id=jobs.id)",
+                "UPDATE processing.jobs SET reserved_bytes=0,spec=NULL,artifact=NULL,private_attachment=NULL WHERE id=%s AND status NOT IN ('queued','running','cancelling','ready') AND NOT EXISTS (SELECT 1 FROM processing.transfers WHERE job_id=%s) AND NOT EXISTS (SELECT 1 FROM processing.input_files WHERE parent_id=jobs.id)",
                 (identifier, identifier),
             )
 
