@@ -10,7 +10,7 @@ from pathlib import Path
 from pydantic import JsonValue
 
 from job_service.models import JobStatus
-from eolab_jobs.inline_result import MAX_RESULT_BYTES
+from eolab_jobs_protocol import MAX_RESULT_BYTES
 
 
 def child_environment() -> dict[str, str]:

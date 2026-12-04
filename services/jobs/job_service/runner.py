@@ -4,7 +4,7 @@ import json
 import sys
 import traceback
 
-from eolab_jobs.inline_result import MAX_RESULT_BYTES, encode_result_json
+from eolab_jobs_protocol import MAX_RESULT_BYTES, encode_result_json
 from job_service.operations_registry import OPERATIONS
 
 MAX_MESSAGE_BYTES = 65536

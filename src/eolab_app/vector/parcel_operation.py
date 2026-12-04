@@ -18,7 +18,7 @@ from eolab_app.vector.parcel_models import (
     ParcelRowsInput,
     ParcelRowsPage,
 )
-from eolab_jobs.inline_result import ITEM_SEPARATOR, MAX_INLINE_VALUE_BYTES, encode_result_json
+from eolab_jobs_protocol import ITEM_SEPARATOR, MAX_INLINE_VALUE_BYTES, encode_result_json
 
 CATALOG_URL = "http://stac-api:8080"
 SCAN_MOUNT = Path("/scan-source")
