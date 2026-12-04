@@ -211,7 +211,7 @@ function validateModelArtifacts(manifest, job) {
     for (const file of manifest.files) {
         if (!file || !/^[a-f0-9]{32}$/.test(file.artifactId) || ids.has(file.artifactId) ||
             typeof file.name !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(file.name) || names.has(file.name) ||
-            typeof file.label !== "string" || !file.label || file.label.length > 200 ||
+            typeof file.label !== "string" || !file.label || [...file.label].length > 200 ||
             typeof file.displayName !== "string" || !file.displayName.trim() || [...file.displayName].length > 305 ||
             !["result", "intermediate", "provenance"].includes(file.role) ||
             typeof file.filename !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(file.filename) ||
