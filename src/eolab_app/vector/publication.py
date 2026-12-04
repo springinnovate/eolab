@@ -5,7 +5,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 import math
 from collections import OrderedDict
-from threading import Event
+
+from eolab_app.execution.request_workers import NativeReadStop, run_worker_read
 from eolab_app.vector.filters import (
     AppliedVectorFilter,
     CatalogVectorFilterRequest,
@@ -453,9 +454,9 @@ class VectorPublicationService:
                 self._filter_count_queue_wait_seconds,
                 max_waiting=self._filter_count_queue_capacity,
             ):
-                cancel_event = Event()
+                cancel_event = NativeReadStop()
                 task = asyncio.create_task(
-                    asyncio.to_thread(
+                    run_worker_read(
                         self._field_reader.count_filter,
                         source,
                         validated_filter,

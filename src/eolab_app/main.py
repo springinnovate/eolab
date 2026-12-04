@@ -84,6 +84,12 @@ from eolab_app.processing.habitat_preparation_selections import (
 )
 from eolab_app.processing.habitat_models import OPERATION as HABITAT_CONDITION_OPERATION
 from eolab_jobs.job_notifications import PostgresJobWakeup
+from eolab_app.execution.request_workers import CpuLimitedRequestSlots
+from eolab_infrastructure.worker_cpus import (
+    WorkerThreadPool,
+    configured_worker_cpu_masks,
+    worker_cpu_scope,
+)
 from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.native_processes import create_native_process
 from eolab_app.processing.job_events import PostgresJobEvents
@@ -340,7 +346,10 @@ def create_app(
 
     processing_limits = load_processing_limits()
     processing_store = PostgresJobStore(processing_limits)
-    request_slots = processing_store.request_slots()
+    request_scheduler = processing_store.request_slots()
+    worker_masks = configured_worker_cpu_masks(processing_limits.worker_count)
+    read_workers = CpuLimitedRequestSlots(request_scheduler, worker_masks) if worker_masks else None
+    request_slots = read_workers or request_scheduler
     vector_selection_reader = VectorSamplingService(
         vector_catalog,
         vector_source_resolver,
@@ -714,8 +723,11 @@ def create_app(
         async with AsyncExitStack() as client_stack:
             client_stack.push_async_callback(asyncio.to_thread, processing_store.close)
             processing_store.open()
-            request_slots.start()
-            client_stack.push_async_callback(request_slots.close)
+            request_scheduler.start()
+            client_stack.push_async_callback(request_scheduler.close)
+            if read_workers is not None:
+                asyncio.get_running_loop().set_default_executor(WorkerThreadPool())
+                client_stack.push_async_callback(read_workers.close)
             client_stack.push_async_callback(
                 asyncio.to_thread, habitat_preparation_selections.close
             )
@@ -1151,6 +1163,9 @@ async def run_processing_worker() -> None:
 
     settings = load_processing_worker_settings()
     limits = load_processing_limits()
+    worker_masks = configured_worker_cpu_masks(limits.worker_count)
+    if worker_masks:
+        asyncio.get_running_loop().set_default_executor(WorkerThreadPool())
     artifacts = LocalJobArtifacts(
         settings.processing_data_path, (Path.cwd(), settings.scan_mount_path)
     )
@@ -1202,10 +1217,9 @@ async def run_processing_worker() -> None:
             or settings.processing_data_path / "habitat-cache"
         )
         async with asyncio.TaskGroup() as workers:
-            for _ in range(limits.worker_count):
+            for index in range(limits.worker_count):
                 execution_native = create_native_process(limits)
                 lifecycle.push_async_callback(execution_native.close)
-                execution_native.warm()
                 worker = ProcessingWorker(
                     authorizer,
                     jobs,
@@ -1223,6 +1237,8 @@ async def run_processing_worker() -> None:
                         HABITAT_BULK_PREPARATION_OPERATION: settings.habitat_earth_engine,
                     },
                 )
-                workers.create_task(
-                    serve_processing(worker, PostgresJobWakeup(), cleanup_lock)
-                )
+                with worker_cpu_scope(worker_masks[index] if worker_masks else frozenset()):
+                    execution_native.warm()
+                    workers.create_task(
+                        serve_processing(worker, PostgresJobWakeup(), cleanup_lock)
+                    )

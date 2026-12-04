@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 import rasterio
 
+from eolab_app.execution.request_workers import run_worker_read
 from eolab_app.raster.errors import RasterConflictError, RasterUpstreamError
 from eolab_app.raster.models import CatalogPixelRequest, RasterPixel
 from eolab_app.raster.pixel import read_raster_pixel
@@ -101,7 +102,7 @@ class RasterPixelService:
         try:
             async with self._slots.acquire("raster.pixel.v1", None):
                 native = asyncio.create_task(
-                    asyncio.to_thread(
+                    run_worker_read(
                         self._pixel_reader,
                         source.data,
                         request.longitude,
