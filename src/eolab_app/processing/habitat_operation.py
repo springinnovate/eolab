@@ -3,6 +3,10 @@
 from pathlib import Path
 from typing import Any, Callable, cast
 
+from nhi_terrestrial_integrity_modeling.spatial_sampling import (
+    build_sample_weight_columns,
+)
+
 from eolab_app.bounded_vector import summary_process
 from eolab_app.catalog_selection import ModelVectorSelection
 from eolab_app.processing.stage_progress import stage_snapshot, stage_start
@@ -37,6 +41,11 @@ from eolab_app.processing.operation_context import OperationContext
 from eolab_app.polygon_areas import PolygonAreaReference
 from eolab_app.processing.raster_operations import bind_area_arguments
 from eolab_app.raster.source_models import RasterSourceReference
+
+_SAMPLE_COLUMN_NAMES = frozenset(
+    {"row", "column", *build_sample_weight_columns([], {}, pixel_area_m2=1.0)}
+)
+"""Raster coordinates and the scientific sampler's metadata columns for each pixel."""
 
 
 async def validate_habitat_submission(
@@ -83,7 +92,8 @@ def bind_habitat(
 
     Raises:
         ValidationError: If the selected layers or settings are invalid.
-        ProcessingError: If a new fit explicitly asks for interpolated inputs.
+        ProcessingError: If a manual variable uses a sample metadata name or a
+            prepared fit explicitly asks for interpolated inputs.
     """
     request = HabitatRequest(
         stack=inputs["stack"],
@@ -104,6 +114,15 @@ def bind_habitat(
             update={"interpolation": nearest_habitat_interpolation()}
         )
         return request.model_copy(update={"stack": stack})
+    conflicts = _SAMPLE_COLUMN_NAMES.intersection(
+        band.name for band in (*request.stack.predictors, *request.stack.responses)
+    )
+    if conflicts:
+        names = ", ".join(sorted(conflicts))
+        raise ProcessingError(
+            "invalid_model_inputs",
+            f"The model uses {names} for sample data. Rename the conflicting variables.",
+        )
     return request
 
 

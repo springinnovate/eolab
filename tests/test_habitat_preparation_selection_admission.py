@@ -611,6 +611,37 @@ def test_earth_engine_submission_fails_closed_without_operation_dependencies(
     boundary.jobs.submit.assert_not_called()
 
 
+def test_manual_sample_column_names_are_rejected_before_job_preparation(
+    admission_boundary: AdmissionBoundary,
+) -> None:
+    """Name conflicting variables before authorizing rasters or queueing a model.
+
+    Args:
+        admission_boundary: Real Processing admission with recording source and job stores.
+    """
+    boundary = admission_boundary
+    request = _manual_request(boundary.service.model_registry)
+    stack = request.inputs["stack"]
+    stack["predictors"][0]["name"] = "column"
+    stack["categoricalPredictor"] = "column"
+    stack["responses"][0]["name"] = "reference_site"
+    with pytest.raises(ProcessingError) as error:
+        asyncio.run(boundary.service.submit_model_run(OWNER, request))
+    assert error.value.status == 422
+    assert error.value.code == "invalid_model_inputs"
+    assert "column" in error.value.detail and "reference_site" in error.value.detail
+    assert "rename" in error.value.detail.lower()
+    boundary.raster_authorizer.authorize.assert_not_awaited()
+    boundary.planning.assert_not_awaited()
+    boundary.jobs.submit.assert_not_called()
+
+    stack["predictors"][0]["name"] = "column_count"
+    stack["categoricalPredictor"] = "column_count"
+    stack["responses"][0]["name"] = "reference_site_count"
+    response = asyncio.run(boundary.service.submit_model_run(OWNER, request))
+    assert response["status"] == "queued"
+
+
 def test_manual_rasters_keep_arbitrary_areas_without_preparation_dependencies(
     admission_boundary: AdmissionBoundary,
 ) -> None:
