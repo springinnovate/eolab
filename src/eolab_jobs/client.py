@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 import httpx2
 from pydantic import BaseModel, JsonValue
+from eolab_jobs.inline_result import MAX_RESULT_BYTES
 from eolab_jobs.scheduling import (
     Urgency,
     request_scheduling_group,
@@ -18,7 +19,7 @@ from eolab_jobs.scheduling import (
 
 JOBS_URL = "http://jobs:8080/api/jobs"
 MAX_REQUEST_BYTES = 65536
-MAX_RESPONSE_BYTES = 512 * 1024
+MAX_RESPONSE_BYTES = MAX_RESULT_BYTES
 CLEANUP_SECONDS = 5
 CLEANUP_RETRY_MAX_SECONDS = 2
 # Poll every 100 ms so short outline jobs can appear promptly in the viewer.

@@ -14,9 +14,11 @@ from eolab_app.vector.parcel_models import (
     ParcelIdInput,
     ParcelIdValidation,
     ParcelLookupInput,
+    ParcelRow,
     ParcelRowsInput,
     ParcelRowsPage,
 )
+from eolab_jobs.inline_result import ITEM_SEPARATOR, MAX_INLINE_VALUE_BYTES, encode_result_json
 
 CATALOG_URL = "http://stac-api:8080"
 SCAN_MOUNT = Path("/scan-source")
@@ -206,7 +208,7 @@ async def _read_catalog_parcel_rows(inputs: ParcelRowsInput) -> ParcelRowsResult
         inputs: Catalog selection, original ID/display fields and page bounds.
 
     Returns:
-        The requested complete page.
+        As many matching rows as fit the requested limit and the inline Jobs reply.
 
     Raises:
         SelectionUnavailableError: Source identity changed or reading failed.
@@ -220,8 +222,44 @@ async def _read_catalog_parcel_rows(inputs: ParcelRowsInput) -> ParcelRowsResult
     resolved = await _resolve_parcel_source(inputs.selection, inputs.spatialRead)
     with _limit_memory():
         if inputs.locate is None:
+            empty = ParcelRowsPage(rows=(), offset=inputs.offset, nextOffset=None)
+            envelope_bytes = len(
+                encode_result_json(ParcelRowsResult(page=empty).model_dump(mode="json"))
+            )
+            # Reserve the larger of null and the longest possible continuation offset.
+            remaining = (
+                MAX_INLINE_VALUE_BYTES
+                - envelope_bytes
+                - max(0, len(str(inputs.offset + inputs.limit)) - len("null"))
+            )
+            separator = 0
+
+            def admit_row(row: ParcelRow) -> bool:
+                """Charge this row's encoded attributes and separator to the remaining page size.
+
+                Args:
+                    row: Original parcel ID and requested display attributes.
+
+                Returns:
+                    Whether this row fits in the current page.
+                """
+                nonlocal remaining, separator
+                required = separator + len(
+                    encode_result_json(row.model_dump(mode="json"))
+                )
+                if required > remaining:
+                    return False
+                remaining -= required
+                separator = len(ITEM_SEPARATOR)
+                return True
+
             page = read_parcel_rows(
-                resolved, inputs.idField, inputs.fields, inputs.offset, inputs.limit
+                resolved,
+                inputs.idField,
+                inputs.fields,
+                inputs.offset,
+                inputs.limit,
+                admit_row=admit_row,
             )
         else:
             page = locate_parcel(resolved, inputs.idField, inputs.fields, inputs.locate)
