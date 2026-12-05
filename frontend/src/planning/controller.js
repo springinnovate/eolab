@@ -6,7 +6,8 @@ import { ScenarioWorkspace } from "./scenario-workspace.js";
  * @typedef {{collectionId:string,itemId:string}|{localLayerId:string,drawingLayerId?:string}} PlanningLayerSource
  * @typedef {{key:string,label:string,source:PlanningLayerSource,idFields:Array<{name:string,type:string}>,filterSummary:string,builtInId?:"id",featureCount?:number}} PlanningLayerChoice
  * @typedef {{id:string|null,revision:number|null,title:string,aoiKey:string,parcelKey:string,parcelIdField:string,interventions:import("./api.js").PlanningIntervention[]}} PlanningDraft
- * @typedef {{page:"library"|"editor"|"participant",active:boolean,library:import("./api.js").PlanningSummary[],choices:PlanningLayerChoice[],draft:PlanningDraft|null,loading:boolean,saving:boolean,error:string,message:string,idCheck:{phase:"idle"|"checking"|"valid"|"error",message:string},dirty:boolean}} PlanningState
+ * @typedef {{phase:"idle"|"loading"|"ready"}|{phase:"error",message:string}} PlanningLibraryStatus State of the latest saved-tool list request.
+ * @typedef {{page:"library"|"editor"|"participant",active:boolean,library:import("./api.js").PlanningSummary[],libraryStatus:PlanningLibraryStatus,choices:PlanningLayerChoice[],draft:PlanningDraft|null,loading:boolean,saving:boolean,error:string,message:string,idCheck:{phase:"idle"|"checking"|"valid"|"error",message:string},dirty:boolean}} PlanningState
  */
 
 /** Compare saved Planning JSON independently of object-key order from database serialization.
@@ -40,7 +41,7 @@ export class PlanningController {
         getParcelSource, showLocation, prepareLayers = async () => {}, newId = () => globalThis.crypto.randomUUID()}) {
         Object.assign(this, {api, view, getLayerChoices, exportLayer, prepareLayers, restoreLayers, editLayerFilter, onOpen, onClose, newId});
         /** @type {PlanningState} Author state; map filters remain owned by the selected live views. */
-        this.state = {page: "library", active: false, library: [], choices: [], draft: null,
+        this.state = {page: "library", active: false, library: [], libraryStatus: {phase: "idle"}, choices: [], draft: null,
             loading: false, saving: false, error: "", message: "", idCheck: {phase: "idle", message: ""}, dirty: false};
         this.bindings = new Map(); this.savedLayers = new Map(); this.savedFingerprint = null;
         this.generation = 0; this.libraryGeneration = 0; this.checkGeneration = 0; this.destroyed = false;
@@ -107,17 +108,24 @@ export class PlanningController {
         this.render();
     }
 
-    /** Load the private library without replacing the current editor.
-     * @return {Promise<void>} Completion after accepting or ignoring the response.
+    /** Refresh this browser's saved tools, retaining the previous list while the request is pending.
+     * @return {Promise<void>} Resolves after the latest list or its error is displayed, or the request is superseded.
      */
     async loadLibrary() {
         const generation = ++this.libraryGeneration;
         this.libraryAbort?.abort(); this.libraryAbort = new AbortController();
+        this.state.libraryStatus = {phase: "loading"};
+        this.render();
         try {
             const library = await this.api.list(this.libraryAbort.signal);
-            if (!this.destroyed && generation === this.libraryGeneration) this.state.library = library;
+            if (!this.destroyed && generation === this.libraryGeneration) {
+                this.state.library = library;
+                this.state.libraryStatus = {phase: "ready"};
+            }
         } catch (error) {
-            if (!this.destroyed && generation === this.libraryGeneration && error.name !== "AbortError") this.state.error = error.message;
+            if (!this.destroyed && generation === this.libraryGeneration) {
+                this.state.libraryStatus = {phase: "error", message: error.message};
+            }
         } finally { if (!this.destroyed && generation === this.libraryGeneration) this.render(); }
     }
 
