@@ -733,6 +733,9 @@
       check(response.ok, "Application markup could not be loaded");
       const markup = new DOMParser().parseFromString(await response.text(), "text/html");
       markup.querySelectorAll("script").forEach(script => script.remove());
+      // The fixture exercises the workspace after settings have loaded.
+      markup.getElementById("map-startup").hidden = true;
+      markup.getElementById("app").hidden = false;
       document.body.replaceChildren(...markup.body.childNodes);
       const stylesheet = document.createElement("link");
       stylesheet.rel = "stylesheet";
