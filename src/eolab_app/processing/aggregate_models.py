@@ -8,6 +8,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidatorFunctionWrapHandler,
+    field_validator,
     ModelWrapValidatorHandler,
     PrivateAttr,
     SerializerFunctionWrapHandler,
@@ -224,6 +226,32 @@ class AggregateArea(BaseModel):
     catalogSelection: ModelVectorSelection | None = None
     resolved: ResolvedCatalogSelection | None = Field(default=None, exclude=True)
 
+    @classmethod
+    def from_uploaded_polygons(
+        cls, polygons: PolygonSummaryInput, reference: PolygonAreaReference
+    ) -> Self:
+        """Capture validated uploaded polygons under their requested content identity.
+
+        Args:
+            polygons: Ring-validated coordinates returned by the owned upload reader.
+            reference: The caller's authorized upload identity and expected checksum.
+
+        Returns:
+            A private calculation area with bounds derived from those coordinates.
+
+        Raises:
+            ValueError: If the uploaded coordinates disagree with the expected checksum.
+        """
+        checksum = polygons.geometry_hash()
+        if checksum != reference.sha256:
+            raise ValueError("Polygon geometry does not match its calculation area identity")
+        return cls.model_construct(
+            kind="polygons",
+            bounds=polygons.bounds(),
+            geometryHash=checksum,
+            geometries=tuple(p.model_dump(mode="json") for p in polygons.polygons),
+        )
+
     @model_validator(mode="after")
     def require_area_contract(self) -> "AggregateArea":
         """Validate durable selection shape at the operation's storage boundary.
@@ -330,6 +358,25 @@ class UnpreparedCalculation(BaseModel):
     operation: Literal["raster.aggregate.v1"] = OPERATION_VERSION
     request: AggregatePlanRequest
     polygonArea: AggregateArea | None = None
+
+    @field_validator("polygonArea", mode="wrap")
+    @classmethod
+    def reuse_uploaded_area(
+        cls, value: Any, handler: ValidatorFunctionWrapHandler
+    ) -> AggregateArea | None:
+        """Keep an admitted area for this batch member or validate a stored area.
+
+        Args:
+            value: An owned area captured by admission, raw saved inputs or None.
+            handler: Pydantic validation for the persisted polygon-area field.
+
+        Returns:
+            The admitted area, the validated saved area or None.
+
+        Raises:
+            ValueError: If the stored area violates its geometry or identity contract.
+        """
+        return value if isinstance(value, AggregateArea) else handler(value)
 
     @model_validator(mode="after")
     def check_uploaded_polygon_copy(self) -> "UnpreparedCalculation":

@@ -1625,11 +1625,8 @@ class ProcessingService:
             ValueError: If persisted geometry violates its input contract.
         """
         polygons = await read_polygon_area_input(self.jobs.get_input, owner, reference)
-        return AggregateArea(
-            kind="polygons",
-            bounds=polygons.bounds(),
-            geometryHash=reference.sha256,
-            geometries=tuple(p.model_dump(mode="json") for p in polygons.polygons),
+        return await asyncio.to_thread(
+            AggregateArea.from_uploaded_polygons, polygons, reference
         )
 
     async def discard_polygon_area(self, owner: str, identifier: str) -> None:
