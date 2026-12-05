@@ -322,6 +322,37 @@ test("Catalog selection delegates progressive presentation without feature coupl
   assert.match(appendPage, /onZoom: item => catalogMapActions\.zoom\(item\)/);
 });
 
+test("appending a catalog page initializes the new actions without rewriting previous rows", () => {
+  const first = {collection: "rasters", id: "canopy"};
+  const next = {collection: "rasters", id: "rain"};
+  const rendered = [];
+  const firstView = {item: first, update: state => rendered.push(state)};
+  const resultViews = new Map([[first.id, firstView]]);
+  const announcement = {textContent: ""};
+  const actions = new Map([[first, "Add to map"], [next, "Remove from map"]]);
+  const dependencies = {
+    catalogState: {resultViews, selectedItem: first, searchSequence: 1},
+    catalogMapActions: {applyAssessment() {}, state: item => actions.get(item)},
+    MOUNTED_DATASET_TYPES: new Map(), buildCatalogResultPresentation: () => ({}),
+    createCatalogResultView: ({item}) => ({item, element: {}, update: state => rendered.push(state)}),
+    selectCatalogItem() {}, getCatalogItemKey: item => item.id,
+    catalogResultsElement: {childElementCount: 1, append() {}},
+    streamAnnouncementElement: announcement, updateCatalogMapAction() {},
+  };
+  const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const append = new Function(...Object.keys(dependencies),
+    source.slice(source.indexOf("    function refreshCatalogMapAction("), source.indexOf("\n    let annotations =")) +
+    source.slice(source.indexOf("    function appendCatalogPage("), source.indexOf("    /** Prepare one page ahead")) +
+    "\nreturn appendCatalogPage;",
+  )(...Object.values(dependencies));
+
+  append({features: [next]}, false);
+  assert.deepEqual(rendered, ["Remove from map"]);
+  assert.equal(resultViews.get(first.id), firstView);
+  assert.equal(resultViews.get(next.id).item, next);
+  assert.match(announcement.textContent, /1 additional/);
+});
+
 for (const catalogAvailable of [true, false]) {
   test(`retained-layer details and actions share the displayed item (Catalog=${catalogAvailable})`, () => {
     const fixture = createCatalogPaneFixture();
