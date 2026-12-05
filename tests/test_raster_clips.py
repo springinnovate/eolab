@@ -251,6 +251,7 @@ def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
                 ),
             ),
             write_selection(tmp_path / "outside.gpkg", [outside]),
+            write_selection(tmp_path / "empty.gpkg", []),
         )
         area = ClipArea(
             kind="polygonGroup",

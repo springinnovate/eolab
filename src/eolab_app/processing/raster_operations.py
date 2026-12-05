@@ -354,7 +354,7 @@ async def prepare_clip(
         member_bounds = []
         for member, resolved in zip(group.members, resolved_group, strict=True):
             success, summary = await context.run_native(
-                summary_process, (resolved, None), None, context.native
+                summary_process, (resolved, None, True), None, context.native
             )
             if not success:
                 raise ProcessingError(
@@ -362,7 +362,12 @@ async def prepare_clip(
                     f"Could not use {member.label}. {summary}",
                     409,
                 )
-            member_bounds.append(summary["bbox"])
+            if summary["bbox"] is not None:
+                member_bounds.append(summary["bbox"])
+        if not member_bounds:
+            raise ProcessingError(
+                "no_overlap", "The polygon group does not overlap this raster."
+            )
         area = ClipArea(
             kind="polygonGroup",
             bounds=(
