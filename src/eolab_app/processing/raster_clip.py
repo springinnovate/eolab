@@ -37,7 +37,7 @@ from eolab_app.raster.reader import RasterData, RasterDataset, open_raster_data
 from eolab_app.raster.source_contract import (
     RASTER_VALIDITY_POLICY,
     read_native_raster_block,
-    source_block_indexes_for_window,
+    iter_source_block_indexes,
 )
 
 
@@ -222,7 +222,8 @@ def create_clip(
         with open_raster_data(raster_data) as source:
             _validate_supported_raster(source, raster_data)
             window, selections = _select_clip_area(source, spec.area)
-            blocks = source_block_indexes_for_window(window, source.block_shapes[0])
+            blocks = iter_source_block_indexes(window, source.block_shapes[0])
+            block_count = spec.grid.nativeBlocks
             profile = dict(
                 driver="GTiff",
                 width=spec.grid.width,
@@ -319,14 +320,14 @@ def create_clip(
                     )
                     destination.write_mask(valid.astype("uint8") * 255, window=output)
                     if time.monotonic() - last_progress > 0.5:
-                        _progress(directory, "clipping", index + 1, len(blocks))
+                        _progress(directory, "clipping", index + 1, block_count)
                         last_progress = time.monotonic()
             if not valid_count:
                 raise ProcessingError(
                     "no_valid_data",
                     "There are no valid raster pixels in the selected area.",
                 )
-        _progress(directory, "creating_cog", len(blocks), len(blocks))
+        _progress(directory, "creating_cog", block_count, block_count)
         copy_raster(
             stage,
             result,
@@ -338,7 +339,7 @@ def create_clip(
             NUM_THREADS="2",
             BIGTIFF="IF_SAFER",
         )
-        _progress(directory, "validating", len(blocks), len(blocks))
+        _progress(directory, "validating", block_count, block_count)
         with rasterio.open(result) as check:
             if (
                 check.tags(ns="IMAGE_STRUCTURE").get("LAYOUT") != "COG"
@@ -367,7 +368,7 @@ def create_clip(
                     "The generated clip failed validity-mask validation.",
                     500,
                 )
-    _progress(directory, "checksumming", len(blocks), len(blocks))
+    _progress(directory, "checksumming", block_count, block_count)
     with result.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     artifact = ClipArtifact(
