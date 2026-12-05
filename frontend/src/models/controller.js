@@ -965,9 +965,11 @@ export class ModelsController {
         this.render();
     }
 
-    /** Open one run and read its saved setup, discarding late navigation replies.
-     * @param {string} id Model run identity.
-     * @return {Promise<void>}
+    /** Show a run's current status and actions as soon as its status arrives.
+     * Load its saved setup concurrently and apply both replies only to the open run.
+     * @param {string} id Session-owned model run to open.
+     * @return {Promise<void>} Completion after the saved inputs or a read error are shown,
+     * or after the run is superseded.
      */
     async showRun(id) {
         if (this.runSnapshots.get(id)?.status === "deleted") { this.navigate("runs"); return; }
@@ -982,11 +984,15 @@ export class ModelsController {
         this.state.error = ""; this.state.yaml = null; this.jobs.tracked.add(id); this.tracked.add(id); this.jobs.schedule();
         this.render(); this.view.focusPage();
         try {
-            const [job, invocation] = await Promise.all([this.api.getJob(id), this.api.readModelInvocation(id).catch(error => ({readError: error.message}))]);
+            const jobRequest = this.api.getJob(id);
+            const savedInputsRequest = this.api.readModelInvocation(id).catch(error => ({readError: error.message}));
+            const job = await jobRequest;
             if (revision !== this.revision || this.destroyed) return;
             this.rememberRun(job);
-            if (this.runSnapshots.get(id)?.status === "deleted") this.state.invocation = null;
-            else if (invocation.readError) this.state.invocationError = invocation.readError;
+            this.render();
+            const invocation = await savedInputsRequest;
+            if (revision !== this.revision || this.destroyed) return;
+            if (invocation.readError) this.state.invocationError = invocation.readError;
             else this.state.invocation = invocation;
         } catch (error) { if (revision === this.revision) this.state.invocationError = `This run is unavailable: ${error.message}`; }
         this.render();
