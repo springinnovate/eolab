@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { FakeRasterControlElement } from "../test-support/raster/fake-controls-document.js";
 
 import {
   buildCatalogItemDetails,
@@ -401,6 +402,56 @@ test("Surprise selection preserves the result-loading path", () => {
   assert.doesNotMatch(surpriseHandler, /loadCatalog\(/);
   assert.doesNotMatch(surpriseHandler, /replaceChildren\(/);
 });
+
+for (const lateReply of ["success", "failure"]) {
+  test(`editing Catalog search supersedes a late ${lateReply} before the next request`, async () => {
+    const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+    const load = main.slice(main.indexOf("    function observeNextCatalogPage("), main.indexOf("    /** Append the provider's next page"));
+    const events = main.slice(main.indexOf("    const scheduleCatalogSearch"), main.indexOf("    refreshCatalogButton.addEventListener"));
+    const elements = Object.fromEntries(
+      ["catalogSearchInput", "catalogSearchError", "retryPageButton", "catalogResultsElement", "catalogMessageElement",
+       "catalogSummaryElement", "streamStatusElement", "refreshCatalogButton", "surpriseCatalogButton", "catalogSurpriseStatus"]
+        .map(name => [name, new FakeRasterControlElement()]),
+    );
+    const oldSearch = Promise.withResolvers();
+    const randomFilters = [], searches = [], displayed = [];
+    let resumeTyping;
+    const dependencies = {
+      ...elements, createDebouncedAction, CATALOG_SEARCH_DEBOUNCE_MILLISECONDS: 300, CatalogSearchSyntaxError,
+      window: {setTimeout: callback => { resumeTyping = callback; return 1; }, clearTimeout() {}},
+      catalogState: {searchSequence: 0, surpriseRequestGeneration: 0, resultViews: new Map(), collectionsDocument: {}, selectedItem: null},
+      catalogMapActions: {clearTransientState() {}}, pageObserver: {unobserve() {}, takeRecords() { return []; }},
+      loadSentinelElement: {}, clearCatalogSelection() {}, catalogSystemStateElements: {}, applyCatalogSystemState() {},
+      appendCatalogPage: page => displayed.push(page), selectCatalogItem() {},
+      resultStream: {restart(query) { searches.push(query); return query === "pelican" ? oldSearch.promise : Promise.resolve(query); }},
+      surpriseClient: new CatalogSurpriseClient("/surprise", (_url, request) => {
+        randomFilters.push(JSON.parse(request.body).search);
+        return Promise.resolve(Response.json({item: {id: "match", collection: "test", type: "Feature"}}));
+      }),
+    };
+    const loadCatalog = new Function(...Object.keys(dependencies), load + events + "\nreturn loadCatalog;")(...Object.values(dependencies));
+    elements.catalogSearchInput.value = "pelican";
+    const pending = loadCatalog();
+    elements.catalogSearchInput.value = "mangrove";
+    elements.catalogSearchInput.dispatchEvent(new Event("input"));
+    if (lateReply === "success") oldSearch.resolve("pelican");
+    else oldSearch.reject(new Error("Previous search unavailable"));
+    await pending;
+    assert.deepEqual(searches, ["pelican"], "typing still debounces the server request");
+    assert.equal(elements.surpriseCatalogButton.disabled, true);
+    assert.deepEqual(displayed, []);
+    assert.equal(elements.catalogSummaryElement.textContent, "Updating results…");
+    assert.equal(elements.catalogResultsElement.getAttribute("aria-busy"), "true");
+    if (lateReply === "failure") await loadCatalog(); // A scan can refresh Catalog while typing.
+    resumeTyping();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(searches, ["pelican", "mangrove"]);
+    assert.deepEqual(displayed, ["mangrove"]);
+    assert.equal(elements.surpriseCatalogButton.disabled, false);
+    elements.surpriseCatalogButton.dispatchEvent(new Event("click"));
+    assert.deepEqual(randomFilters, [buildCatalogSearchRequest("mangrove")]);
+  });
+}
 
 test("CatalogSearchClient sends a standard STAC CQL2 substring search", async () => {
   let capturedRequest;
