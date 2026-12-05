@@ -4,18 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f7f7f7" />
-    <title>TITLE TO BE SET BY CONFIGURATION</title>
+    <title>EOLab</title>
   </head>
   <body>
+    <section id="map-startup" aria-label="Map startup">
+      <p id="map-startup-message" role="status">Loading map settings…</p>
+      <button id="retry-map-startup" class="secondary-button" type="button" hidden>Try again</button>
+    </section>
     <main
       id="app"
       class="is-expanded-catalog-workspace"
+      hidden
     >
       <div
         id="map"
         role="region"
         data-eomap-region="map-layers"
-        aria-label="MAP LABEL TO BE SET BY CONFIGURATION"
+        aria-label="Interactive map"
       >
         <p id="raster-first-sample-hint" role="status" hidden>
           <span class="sample-click-verb">Click</span><span class="sample-tap-verb">Tap</span> a spot on the raster to see a histogram for that area.
@@ -73,7 +78,7 @@
         class="control-panel"
         id="control-panel"
         data-map-panel data-pixel-picker-obstacle="left"
-        aria-label="CONTROL LABEL TO BE SET BY CONFIGURATION"
+        aria-label="Map controls"
       >
         <div class="panel-heading">
         <form id="published-map-editor" hidden aria-label="Edit published map">
@@ -91,10 +96,8 @@
         </form>
         <header class="map-panel-header panel-header" id="app-header">
           <div class="panel-identity">
-            <h1 id="app-title">TITLE TO BE SET BY CONFIGURATION</h1>
-            <p class="subtitle" id="app-subtitle">
-              SUBTITLE TO BE SET BY CONFIGURATION
-            </p>
+            <h1 id="app-title">EOLab</h1>
+            <p class="subtitle" id="app-subtitle" hidden></p>
           </div>
           <div class="panel-header-actions">
             <button
@@ -592,7 +595,7 @@
 
         <footer class="panel-footer">
           <span>Runtime configured</span>
-          <span id="app-version">VERSION TO BE SET BY CONFIGURATION</span>
+          <span id="app-version"></span>
         </footer>
       </section>
 

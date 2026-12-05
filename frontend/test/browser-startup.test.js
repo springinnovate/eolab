@@ -8,8 +8,9 @@ import { editableMapSlugFromPath, privateMapEditFromLocation } from "../src/save
  * @param {boolean} sharedViewer Whether this is a published-map viewer.
  * @param {number} status Configuration response status.
  * @param {string} [url="https://viewer.example/"] Browser URL before startup.
- * @return {{start:()=>Promise<void>,release:()=>void,calls:Object[],browser:EventTarget,location:URL}}
- * Startup, browser navigation boundary and observations.
+ * @return {{start:()=>Promise<void>,release:()=>void,calls:Object[],browser:EventTarget,location:URL,
+ * element:(selector:string)=>EventTarget & {selector:string,hidden:boolean,textContent:string}}}
+ * Startup, browser navigation boundary, visible controls and observations.
  */
 function startup(sharedViewer, status = 200, url = "https://viewer.example/") {
     const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
@@ -18,6 +19,17 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/") {
     const applicationStart = source.indexOf("async function startApplication()");
     const applicationEnd = source.indexOf("\nstartApplication();", applicationStart);
     const calls = [];
+    const elements = new Map();
+    /** Return the same control each time startup addresses it.
+     * @param {string} selector Element selector from the page.
+     * @return {EventTarget & {selector:string,hidden:boolean,textContent:string}} Test control.
+     */
+    function element(selector) {
+        if (!elements.has(selector)) elements.set(selector, Object.assign(new EventTarget(), {
+            selector, hidden: ["#app", "#retry-map-startup"].includes(selector), textContent: "",
+        }));
+        return elements.get(selector);
+    }
     const location = new URL(url);
     const privateMapEdit = privateMapEditFromLocation(location);
     const browser = Object.assign(new EventTarget(), {
@@ -28,7 +40,7 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/") {
     let release;
     const pending = new Promise(resolve => { release = resolve; });
     const dependencies = {
-        document: {querySelector: selector => ({selector})},
+        document: {querySelector: element},
         isSharedViewer: sharedViewer,
         editableMapSlug: privateMapEdit?.slug ?? editableMapSlugFromPath(location.pathname),
         privateMapEdit,
@@ -71,12 +83,12 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/") {
         `${source.slice(configurationStart, configurationEnd)}\n` +
         `${source.slice(applicationStart, applicationEnd)}\nreturn startApplication;`
     )(...Object.values(dependencies));
-    return {start, release, calls, browser, location};
+    return {start, release, calls, browser, location, element};
 }
 
 for (const sharedViewer of [false, true]) {
     test(`startup awaits uncached same-origin identity before features (shared=${sharedViewer})`, async () => {
-        const {start, release, calls} = startup(sharedViewer);
+        const {start, release, calls, element} = startup(sharedViewer);
         const running = start();
         assert.equal(calls.length, 1);
         assert.deepEqual(calls[0], {url: "/api/config", options: {
@@ -86,17 +98,25 @@ for (const sharedViewer of [false, true]) {
         assert.equal(calls.length, 1);
         release();
         await running;
+        assert.equal(element("#map-startup").hidden, true);
+        assert.equal(element("#app").hidden, false);
         assert.deepEqual(calls.slice(1), [
             {panelSettings: true}, {panel: "#map-inspection", active: false}, {features: {appTitle: "Test"}},
         ]);
     });
 
     test(`failed identity bootstrap keeps feature controls uninitialized (shared=${sharedViewer})`, async () => {
-        const {start, release, calls} = startup(sharedViewer, 503);
+        const {start, release, calls, element, location} = startup(sharedViewer, 503);
         const running = start();
         release();
-        await assert.rejects(running, /Runtime configuration returned 503/);
+        await running;
         assert.equal(calls.length, 1);
+        assert.equal(element("#app").hidden, true);
+        assert.equal(element("#map-startup").hidden, false);
+        assert.match(element("#map-startup-message").textContent, /couldn.t load the map settings/i);
+        assert.equal(element("#retry-map-startup").hidden, false);
+        element("#retry-map-startup").dispatchEvent(new Event("click"));
+        assert.deepEqual(calls.slice(1), [{reload: location.href}]);
     });
 }
 
