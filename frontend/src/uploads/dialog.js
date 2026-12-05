@@ -193,7 +193,7 @@ export class UploadsDialog {
     }
 
     /**
-     * Refresh the toolbar count without opening the manager or blocking map actions.
+     * Refresh the toolbar count and the open form's upload allowance without blocking map actions.
      * A newer manager request or mutation makes an older response irrelevant.
      * @return {Promise<boolean>} Whether the current server allowance was loaded.
      */
@@ -212,7 +212,10 @@ export class UploadsDialog {
             this.usage.textContent = "Storage usage is unavailable. Reopen Your uploads to refresh it.";
             return false;
         } finally {
-            if (this.usageRequest === request) this.usageRequest = null;
+            if (this.usageRequest === request) {
+                this.usageRequest = null;
+                if (this.dialog.open) this.setBusy(this.pending);
+            }
         }
     }
 
@@ -320,25 +323,29 @@ export class UploadsDialog {
     }
 
     /**
-     * Upload the chosen file, then add it to the map; retry map failures with the same upload.
-     * @return {Promise<void>} Completion, with failures displayed without discarding the entered file or admitted upload.
+     * Add the chosen file to the map as soon as it is admitted. Refresh storage counts independently.
+     * @return {Promise<void>} Resolves after map attachment or a visible error. A map retry reuses the admitted file.
      */
     async uploadAndAdd() {
-        this.usageRequest = null;
         this.setBusy(true);
         try {
             if (this.uploaded === null) {
+                this.usageRequest = null;
                 this.message("Uploading file…");
                 this.uploaded = await this.upload(this.file.files[0], this.name.value.trim());
-                await this.refreshUsage();
+                void this.refreshUsage();
             }
             this.message("Adding layer to map…");
             await this.addToMap(this.uploaded);
             this.dialog.close();
         } catch (error) {
-            if (this.uploaded === null) await this.refreshUsage();
             this.message(this.uploaded === null ? error.message
                 : `Your file was uploaded, but could not be added to the map. ${error.message} Retry adding it, or close this dialog.`, true);
+            if (this.uploaded === null) {
+                this.summary = null;
+                this.usage.textContent = "Checking upload storage…";
+                void this.refreshUsage();
+            }
         } finally {
             this.setBusy(false);
         }

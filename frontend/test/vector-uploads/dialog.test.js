@@ -121,6 +121,8 @@ for (const extension of ["gpkg", "geojson", "JSON"]) test(`upload form sends ${e
     assert.match(dialog.fileHelp.textContent, /GeoJSON/);
     assert.equal(document.activeElement, dialog.cancel);
     dialog.name.value = " Floodplain & wetlands ";
+    const usage = Promise.withResolvers();
+    dialog.list = () => usage.promise;
     const pending = dialog.uploadAndAdd();
     assert.equal(request.url, "/api/vector-uploads?name=Floodplain+%26+wetlands");
     assert.equal(request.options.body, file);
@@ -141,6 +143,9 @@ for (const extension of ["gpkg", "geojson", "JSON"]) test(`upload form sends ${e
     assert.equal(dialog.dialog.open, false);
     assert.equal(document.activeElement, dialog.trigger);
     assert.equal(dialog.progress.hidden, true);
+    usage.resolve(storageSummary([admitted]));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(dialog.trigger.textContent, "Your uploads · 1 of 5");
 });
 
 test("an admission failure keeps the file and name editable and displays the server explanation", async () => {
@@ -148,7 +153,16 @@ test("an admission failure keeps the file and name editable and displays the ser
     const { dialog, file } = await setup(async () => new Response(JSON.stringify({ detail: "Upload a GeoPackage with exactly one layer." }), { status: 422 }),
         async () => { mapCalls++; });
     dialog.name.value = "My polygons";
-    await dialog.uploadAndAdd();
+    const usage = Promise.withResolvers();
+    dialog.list = () => usage.promise;
+    const uploading = dialog.uploadAndAdd();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(dialog.status.textContent, "Upload a GeoPackage with exactly one layer.");
+    assert.equal(dialog.cancel.disabled, false);
+    assert.equal(dialog.submit.disabled, true);
+    usage.resolve(storageSummary([]));
+    await uploading;
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(mapCalls, 0);
     assert.equal(dialog.file.files[0], file);
     assert.equal(dialog.name.value, "My polygons");
