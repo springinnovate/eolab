@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from statistics import pstdev
 from types import SimpleNamespace, TracebackType
-from typing import Literal
+from typing import Any, Literal
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -497,6 +497,60 @@ def _trace_temporal_execution(
     return trace
 
 
+@pytest.mark.parametrize("sparse", [False, True])
+def test_uneven_percentiles_batch_rows_with_different_observation_counts(
+    sparse: bool,
+) -> None:
+    """Batch uneven coverage and only order populated series in a sparse tile.
+
+    Args:
+        sparse: Use two populated rows or every possible observation count.
+    """
+    ordered_rows: list[int] = []
+
+    class TracedSeries(np.ndarray):
+        """Count native partition or sort calls on the pixel rows and their slices."""
+
+        def partition(self, *args: Any, **kwargs: Any) -> None:
+            """Partition the rows using the requested NumPy ranks, axis and options.
+
+            Args:
+                *args: Positional arguments to the NumPy partition method.
+                **kwargs: Named partition options.
+            """
+            ordered_rows.append(self.shape[0] if self.ndim == 2 else 1)
+            super().partition(*args, **kwargs)
+
+        def sort(self, *args: Any, **kwargs: Any) -> None:
+            """Sort the rows using the requested NumPy axis and options.
+
+            Args:
+                *args: Positional arguments to the NumPy sort method.
+                **kwargs: Named sorting options.
+            """
+            ordered_rows.append(self.shape[0] if self.ndim == 2 else 1)
+            super().sort(*args, **kwargs)
+
+    counts = np.arange(65, dtype="uint64")
+    if sparse:
+        counts.fill(0)
+        counts[[2, 48]] = 20
+    columns = np.arange(64)
+    series = np.where(columns < counts[:, None], 100.0 - columns, np.nan)
+    expected = [
+        np.percentile(row[np.isfinite(row)], 86.25) if count else np.nan
+        for row, count in zip(series, counts, strict=True)
+    ]
+    result = np.full(counts.size, np.nan)
+    temporal_reduce._write_pixel_percentiles(
+        series.view(TracedSeries), counts, 86.25, result
+    )
+    np.testing.assert_allclose(result, expected, equal_nan=True)
+    assert len(ordered_rows) <= 2
+    if sparse:
+        assert sum(ordered_rows) == 2
+
+
 def _expected_tiled_reduction(
     values: NDArray[np.float32] | NDArray[np.float64],
     reducer: str,
@@ -644,6 +698,9 @@ def test_tiled_period_maps_reuse_observation_handles_and_report_actual_work(
     assert first_read_update.reads < len(interval.observations)
     ordering = [update for update in trace.progress if update.phase == "ordering"]
     if reducer in {"median", "percentile"}:
+        # The advancing test clock exposes every progress check. Each 16-by-16
+        # native tile fits in one ordering batch, including its missing cells.
+        assert len(ordering) <= 2 * spec.grid.tileCount
         assert ordering[0].completed == 0
         assert ordering[-1].completed == spec.grid.width * spec.grid.height
         assert all(
