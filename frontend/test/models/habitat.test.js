@@ -190,12 +190,18 @@ function chooseStack(harness) {
 
 test("dataset rows map their own variables for the selected year without starting work while editing", async t => {
     const h = await fixture(); t.after(() => h.controller.destroy());
+    const local = {...habitat, id: "local-habitat-fit"};
+    h.api.discoverModels = async () => [habitat, local];
+    await h.controller.loadLibrary();
+    h.controller.setAllowedModelIds([local.id]);
+    h.controller.chooseModel(local); await settle();
     const stack = h.view.setup.inputs.stack;
     const row = stack.bandGroups.predictor.controls.get("d20").map;
     assert.equal(row.add.disabled, true);
     await choosePreparationSelection(h);
     edit(stack.year, "2019"); await settle();
     assert.equal(h.requests.length, 0);
+    assert.equal(row.add.disabled, false);
     const preview = {...model, id: "habitat-input-map"};
     h.api.discoverModels = async () => [habitat, preview];
     h.api.submitModelRun = async request => { h.requests.push(request); return job({model: preview}); };
@@ -1377,13 +1383,22 @@ test("map a predictor using the input settings and area recorded by a completed 
     const preview = {...model, id: "habitat-input-map", inputs: {variable: {type: "habitat_input_map", label: "Input"}}};
     h.api.discoverModels = async () => [habitat, preview];
     h.api.submitModelRun = async request => { h.requests.push(request); return job({model: preview, jobId: "2".repeat(32)}); };
+    const local = {...habitat, id: "local-habitat-fit"};
+    h.api.discoverModels = async () => [habitat, local, preview];
+    await h.controller.loadLibrary();
+    h.controller.setAllowedModelIds([local.id]);
     const digest = "c".repeat(64), artifacts = fileManifest();
-    h.api.getJob = async () => job({model: habitat, status: "ready", expiresAt: artifacts.expiresAt, artifacts,
+    h.api.getJob = async () => job({model: local, status: "ready", expiresAt: artifacts.expiresAt, artifacts,
         result: {...clipResult, inputMaps: {configurationSha256: digest, bands: {d20: "Annual precipitation"}}}});
-    h.api.readModelInvocation = async () => ({model: {...habitat, definition: habitat}, parameters: {family: "ridge"},
+    h.api.readModelInvocation = async () => ({model: {...local, definition: local}, parameters: {family: "ridge"},
         inputs: {area: {kind: "catalogSelection", selection: preparationSelections[1]}, stack: {kind: "earthEngine", year: 2017, interpolation: {era5_daily: "nearest"}},
             references: {kind: "raster", source: h.context.rasters[3]}, habitat_mask: null, preparation: {resampling: {reference_mask: "nearest"}}}});
     await h.controller.showRun(artifacts.jobId);
+    assert.equal(h.view.run.inputMapHost.hidden, false);
+    h.controller.setAllowedModelIds([habitat.id]);
+    assert.equal(h.view.run.inputMapHost.hidden, true);
+    assert.equal(h.requests.length, 0);
+    h.controller.setAllowedModelIds([local.id]);
     const saved = h.view.run.inputMap;
     assert.equal(saved.root.hidden, false);
     assert.deepEqual(saved.variable.children.map(option => option.textContent), ["Annual precipitation"]);
