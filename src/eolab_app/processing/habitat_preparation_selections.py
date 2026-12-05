@@ -37,7 +37,6 @@ if TYPE_CHECKING:
         HabitatTilePlan,
     )
     from eolab_app.processing.habitat_models import HabitatRequest
-    from eolab_app.processing.ports import JobStore
 
 
 class HabitatPreparationSelections(Protocol):
@@ -237,48 +236,6 @@ class PostgresHabitatPreparationSelections:
                 CatalogSelection.model_validate(row["selection"])
                 for row in cursor.fetchall()
             )
-
-
-async def import_retained_habitat_preparation_selections(
-    jobs: JobStore, store: HabitatPreparationSelections
-) -> None:
-    """Retain existing preparation selections before their job history expires.
-
-    Import reads validated, unexpired preparation inputs through their owning
-    history contract. Repeated worker startup does not duplicate references.
-
-    Args:
-        jobs: Existing paginated administrator job-history reader.
-        store: Durable preparation references to original Catalog selections.
-
-    Raises:
-        ProcessingError: If history or preparation references cannot be read or saved.
-        ValueError: If retained preparation metadata violates its persisted schema.
-    """
-    from eolab_app.processing.habitat_preparation import (
-        get_retained_habitat_preparation_inputs,
-    )
-    from eolab_app.processing.habitat_preparation_models import (
-        HABITAT_PREPARATION_OWNER,
-        OPERATION,
-    )
-
-    before = None
-    while True:
-        rows = await asyncio.to_thread(
-            jobs.list_session_jobs_page,
-            HABITAT_PREPARATION_OWNER,
-            (OPERATION,),
-            100,
-            before,
-        )
-        for row in rows:
-            inputs = get_retained_habitat_preparation_inputs(row)
-            if inputs is not None:
-                await asyncio.to_thread(store.record, inputs.selection)
-        if len(rows) < 100:
-            return
-        before = rows[-1]["created_at"], rows[-1]["id"]
 
 
 async def get_habitat_preparation_coverage(

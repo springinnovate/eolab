@@ -80,7 +80,6 @@ from eolab_app.processing.habitat_input_map import (
 from eolab_app.processing.habitat_preparation_selections import (
     HabitatSubmissionDependencies,
     PostgresHabitatPreparationSelections,
-    import_retained_habitat_preparation_selections,
 )
 from eolab_app.processing.habitat_models import OPERATION as HABITAT_CONDITION_OPERATION
 from eolab_jobs.job_notifications import PostgresJobWakeup
@@ -1138,8 +1137,8 @@ async def run_processing_worker() -> None:
     """Start configured worker loops, each with its own native calculation process.
 
     No web application or GeoServer client is constructed.
-    Install or verify the Processing schema, import retained Habitat selections, and interrupt
-    unfinished jobs once before starting any loops. The container must replace
+    Install or verify the Processing schema and interrupt unfinished jobs once
+    before starting any loops. The container must replace
     the previous worker container, not overlap it.
     Completed results remain available. Child recycling never repeats the reset.
 
@@ -1156,14 +1155,9 @@ async def run_processing_worker() -> None:
     )
     artifacts.initialize()
     jobs = PostgresJobStore(limits)
-    habitat_preparation_selections = PostgresHabitatPreparationSelections()
     async with httpx2.AsyncClient(timeout=10) as client, AsyncExitStack() as lifecycle:
         lifecycle.push_async_callback(asyncio.to_thread, jobs.close)
         jobs.open()
-        lifecycle.push_async_callback(
-            asyncio.to_thread, habitat_preparation_selections.close
-        )
-        habitat_preparation_selections.open()
         authorizer = CatalogRasterSourceAuthorizer(
             StacRasterCatalog(client, settings.catalog_internal_url),
             MountedRasterResolver(settings.scan_mount_path),
@@ -1180,9 +1174,6 @@ async def run_processing_worker() -> None:
         while True:
             try:
                 await asyncio.to_thread(jobs.migrate)
-                await import_retained_habitat_preparation_selections(
-                    jobs, habitat_preparation_selections
-                )
                 await asyncio.to_thread(jobs.interrupt_unfinished_jobs_on_restart)
                 break
             except ProcessingError:
