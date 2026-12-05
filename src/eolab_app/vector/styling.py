@@ -4,9 +4,9 @@ import asyncio
 from bisect import bisect_right
 from collections.abc import Callable
 from math import ceil
-from threading import Event
 from typing import Any, TypeVar
 
+from eolab_app.execution.request_workers import NativeReadStop, run_worker_read
 from eolab_app.rendering.errors import (
     PublishedLayerChangedError,
     PublishedLayerNotAuthorizedError,
@@ -289,7 +289,7 @@ class VectorStyleService:
         layer: VectorLayer,
         field: str,
         read: Callable[
-            [ResolvedVectorSource, str, int, Event],
+            [ResolvedVectorSource, str, int, NativeReadStop],
             _FieldRead,
         ],
         description: str,
@@ -316,11 +316,11 @@ class VectorStyleService:
             VectorUpstreamError: If the scheduler cannot confirm a start or native exit.
             asyncio.CancelledError: After the cancelled native reader has stopped.
         """
-        cancel_event = Event()
+        cancel_event = NativeReadStop()
         try:
             async with self._field_slots.acquire(scheduler_operation, None):
                 task = asyncio.create_task(
-                    asyncio.to_thread(
+                    run_worker_read(
                         read, layer.source, field, VECTOR_FIELD_FEATURE_LIMIT, cancel_event
                     )
                 )

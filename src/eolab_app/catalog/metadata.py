@@ -16,6 +16,7 @@ from eolab_app.catalog.handlers import (
 from eolab_app.catalog.models import DatasetCandidate, DatasetMetadataResult
 from eolab_app.catalog.descriptor_contract import NONSPATIAL_COLLECTION_ID
 from eolab_app.execution.bounded_process import stop_if_parent_dies
+from eolab_app.execution.request_workers import run_worker_read
 from eolab_app.source_files import finish_source_task
 from eolab_jobs.scheduling import RequestSlots, Urgency
 
@@ -38,7 +39,7 @@ async def run_catalog_read(
         operation: Trusted operation name recorded by the scheduler.
         read: Synchronous discovery or metadata builder.
         *args: Original authorized inputs for the reader.
-        executor: Isolated metadata pool, or None for a read on an application thread.
+        executor: Scan-owned metadata pool. Other reads use the admitted request's worker.
         background: Attribute a scan to the Catalog system group at background priority.
             A selected-item rebuild uses the caller's interactive browser group.
 
@@ -56,7 +57,7 @@ async def run_catalog_read(
         urgency=Urgency.BACKGROUND if background else Urgency.INTERACTIVE,
         scheduling_group="system:catalog" if background else None,
     ):
-        work = asyncio.get_running_loop().run_in_executor(executor, read, *args)
+        work = asyncio.create_task(run_worker_read(read, *args, executor=executor))
         try:
             return await asyncio.shield(work)
         finally:

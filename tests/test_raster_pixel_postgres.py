@@ -3,6 +3,7 @@
 import asyncio
 from functools import partial
 from pathlib import Path
+import sys
 from threading import Event
 from typing import Any
 
@@ -35,6 +36,7 @@ _TICKET = (
 
 @pytest.fixture
 def pixel_app(
+    request: pytest.FixtureRequest,
     store: PostgresJobStore,
     configured_environment: None,
     version_file_path: Path,
@@ -44,6 +46,7 @@ def pixel_app(
     """Create the production HTTP app over the clip's queue and a known pixel grid.
 
     Args:
+        request: Optional CPU count to exercise a deployed reader process on Linux.
         store: Real disposable queue used by the Processing worker.
         configured_environment: Isolated deployment settings.
         version_file_path: App build identity.
@@ -59,6 +62,8 @@ def pixel_app(
                 "PG" + ("DATABASE" if key == "dbname" else key.upper()), value
             )
     monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
+    if getattr(request, "param", None) is not None:
+        monkeypatch.setenv("CPUS_PER_WORKER", str(request.param))
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
     path = write_source(
         tmp_path / "pixels.tif",
@@ -77,6 +82,12 @@ def pixel_app(
     )
 
 
+@pytest.mark.parametrize(
+    "pixel_app",
+    [None, pytest.param(2, marks=pytest.mark.skipif(sys.platform != "linux", reason="Linux CPU affinity"))],
+    indirect=True,
+    ids=["ordinary-reader", "two-cpu-worker"],
+)
 def test_clip_holds_only_slot_before_pixel_value_nodata_and_outside(
     pixel_app: FastAPI,
     boundary: Any,

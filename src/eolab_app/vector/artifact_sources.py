@@ -14,6 +14,7 @@ import fiona
 from rasterio.warp import transform_bounds
 from rasterio.errors import RasterioError
 
+from eolab_app.execution.request_workers import run_worker_read
 from eolab_app.execution.bounded_process import (
     ProcessDeadlineError,
     ProcessResultWriter,
@@ -296,10 +297,10 @@ class ArtifactVectorSourceResolver:
 
             Raises:
                 SelectionUnavailableError: If the native layer cannot be read.
-                asyncio.CancelledError: After the native thread exits.
+                asyncio.CancelledError: After the native schema read exits.
             """
             native = asyncio.create_task(
-                asyncio.to_thread(read_vector_file_fields, path, selection.layerName)
+                run_worker_read(read_vector_file_fields, path, selection.layerName)
             )
             try:
                 return await asyncio.shield(native)
