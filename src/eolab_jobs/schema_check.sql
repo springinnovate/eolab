@@ -40,6 +40,11 @@ required_keys(relation, columns, partial) AS (VALUES
 SELECT 'the subscribed_jobs view' AS problem
 WHERE (SELECT relkind FROM pg_class WHERE oid='processing.subscribed_jobs'::regclass)<>'v'
 UNION ALL
+SELECT 'private attachment descriptors' FROM processing.schema_version WHERE version=29 AND NOT EXISTS (
+    SELECT FROM pg_attribute WHERE attrelid='processing.jobs'::regclass AND attname='private_attachment'
+      AND atttypid='jsonb'::regtype AND NOT attisdropped
+)
+UNION ALL
 SELECT 'executor queue deadlines' FROM processing.schema_version WHERE version=28 AND (
     NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='processing.jobs'::regclass AND attname='expires_at'
                 AND atttypid='timestamptz'::regtype AND NOT attnotnull AND NOT attisdropped)
