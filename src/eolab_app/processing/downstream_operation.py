@@ -19,8 +19,8 @@ from eolab_app.processing.downstream_calculation import (
 from eolab_app.catalog_selection import CatalogSelection, SelectionUnavailableError
 from eolab_app.processing.models import PreparedJobPlan, ProcessingError
 from eolab_app.processing.operation_context import OperationContext
-from eolab_app.raster.models import AuthorizedRaster, CatalogRasterRequest
-from eolab_app.raster.source_models import RasterSourceReference
+from eolab_app.raster.models import AuthorizedRaster
+from eolab_app.raster.source_models import RasterSourceReference, UploadedRasterReference
 
 # Stage wording belongs to this operation, not the generic Models interface.
 DOWNSTREAM_PROGRESS_DESCRIPTIONS: tuple[tuple[str, str], ...] = (
@@ -85,19 +85,21 @@ def get_values_source(
 
 def get_additional_sources(
     value: DownstreamRequest | QueuedDownstream | DownstreamPlan,
-) -> dict[str, CatalogRasterRequest]:
+) -> dict[str, RasterSourceReference]:
     """Declare DEM and optional raster-mask inputs for authorization and execution.
 
     Args:
         value: Request or stored downstream specification.
 
     Returns:
-        Additional catalog rasters keyed by stable operation argument names.
+        Catalog DEM and any Catalog or uploaded raster mask, keyed by worker argument.
     """
     request = downstream_inputs(value)
-    result = {"dem": request.hydrology.dem}
+    result: dict[str, RasterSourceReference] = {"dem": request.hydrology.dem}
     if isinstance(request.starting_mask, RasterStartingMask):
         result["starting_mask"] = request.starting_mask.source
+    elif isinstance(request.starting_mask, UploadedRasterReference):
+        result["starting_mask"] = request.starting_mask
     return result
 
 

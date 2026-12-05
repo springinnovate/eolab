@@ -87,11 +87,15 @@ test("raster masks have positive-cell semantics, do not follow map clicks, and r
     h.context.rasters.push(upload, {...raster, itemId: "start", label: "Starting mask", visible: false});
     h.controller.refreshMapLayers();
     const choices = h.view.setup.inputs.start.source.querySelectorAll("option");
-    assert.equal(choices.some(option => option.textContent.includes(upload.label)), false);
+    assert.equal(choices.some(option => option.textContent.includes(upload.label)), true);
     h.controller.chooseArea("start", "raster");
     h.controller.editInput("start", {maskRaster: upload});
-    assert.equal(h.view.setup.run.disabled, true);
-    assert.throws(() => captureModelSubmission(h.controller.state.draft, "upload-mask"), /starting raster/);
+    assert.equal(h.view.setup.run.disabled, false);
+    const uploaded = captureModelSubmission(h.controller.state.draft, "a".repeat(32));
+    assert.deepEqual(uploaded.inputs.start, {kind: "uploadedRaster", uploadId: upload.uploadId});
+    h.controller.state.invocation = {model: downstreamModel, inputs: uploaded.inputs, parameters: uploaded.parameters, label: uploaded.label};
+    await h.controller.duplicateRun();
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "b".repeat(32)).inputs, uploaded.inputs);
     h.controller.editInput("start", {maskRaster: h.context.rasters.at(-1)});
     h.controller.editInput("people", {raster: upload});
     const body = captureModelSubmission(h.controller.state.draft, "a".repeat(32));

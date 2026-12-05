@@ -734,8 +734,8 @@ export class ModelsView {
                     input.type === "optional_raster" ? value ? describeModelRaster(value, state.runs) : "None" :
                     input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · valid finite non-zero cells` :
                         describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value, invocation.vectorInputNames) :
-                    input.type === "mask_source" && value.kind === "catalogRaster" ?
-                    `${value.source.collectionId} / ${value.source.itemId} · valid cells greater than zero` :
+                    input.type === "mask_source" && ["catalogRaster", "uploadedRaster"].includes(value.kind) ?
+                    `${describeModelRaster(value.source ?? value, state.runs)} · valid cells greater than zero` :
                     ["raster", "catalog_raster"].includes(input.type) ? describeModelRaster(value, state.runs) :
                         input.type === "temporal_interval" ? describeTemporalInterval(value) :
                             input.type === "temporal_reduction" ? describeTemporalReduction(value) :

@@ -226,8 +226,9 @@ export function captureModelSubmission(draft, requestId, utcOffsetMinutes = -new
             const startingMask = input.type === "mask_source";
             const references = input.type === "habitat_references";
             if ((startingMask || references) && state.areaMode === "raster") {
-                const raster = state.maskRaster;
-                inputs[name] = {kind: references ? "raster" : "catalogRaster", source: captureModelRaster(raster, draft.sources, input.type)};
+                const source = captureModelRaster(state.maskRaster, draft.sources, input.type);
+                inputs[name] = startingMask && source.kind === "uploadedRaster"
+                    ? source : {kind: references ? "raster" : "catalogRaster", source};
             } else {
                 const area = state.area;
                 if (!area) throw new Error(state.selectionError || (startingMask ? "Choose the vector features where flow should start." : references ? "Choose the reference sites." : "Choose an analysis area before running the tool."));

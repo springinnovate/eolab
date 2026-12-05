@@ -540,6 +540,9 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
     from app_support import mounted_geotiff_item
     from catalog_selection_support import FixtureCatalog
     from test_downstream_model import downstream_fixture
+    from eolab_app.raster_uploads import RasterUploadStore
+    from eolab_app.routes.raster_uploads import create_raster_uploads_router
+    from eolab_app.upload_storage import UploadStorage
     from eolab_app.processing.artifacts import LocalJobArtifacts
     from eolab_app.processing.native_processes import create_native_process
     from eolab_app.raster.catalog import StacRasterCatalog
@@ -586,9 +589,18 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
     reader = VectorSamplingService(vectors, vectors)
     artifacts = LocalJobArtifacts(tmp_path / "artifacts")
     artifacts.initialize()
+    uploads = UploadStorage(tmp_path / "uploads")
+    uploads.initialize()
+    slots = store.request_slots()
     native = create_native_process(store.limits)
     worker = worker_module.ProcessingWorker(
-        authorizer, store, artifacts, store.limits, areas=reader, native=native
+        authorizer,
+        store,
+        artifacts,
+        store.limits,
+        areas=reader,
+        native=native,
+        upload_storage=uploads,
     )
     definitions = []
     for document in ModelRegistry.load_installed().list_models():
@@ -605,13 +617,16 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
         artifacts,
         model_authorizer=authorizer,
         model_registry=ModelRegistry(tuple(definitions)),
+        upload_storage=uploads,
     )
     app = FastAPI()
     app.include_router(create_processing_router(service))
+    app.include_router(create_raster_uploads_router(RasterUploadStore(uploads, slots)))
     with TestClient(app, base_url="https://testserver") as client:
         try:
             yield client, worker, request, items, sources
         finally:
+            client.portal.call(slots.close)
             client.portal.call(native.close)
             client.portal.call(catalog.aclose)
 
@@ -748,6 +763,94 @@ def test_downstream_http_captures_sources_and_publishes_owned_files(
     client.portal.call(worker.cleanup)
     assert not directory.exists()
     assert store.get(identifier, owner)["reserved_bytes"] == 0
+
+
+def test_downstream_uploaded_mask_matches_catalog(
+    downstream_boundary: Any, tmp_path: Path
+) -> None:
+    """Compare native worker outputs from one binary mask admitted by both sources.
+
+    Args:
+        downstream_boundary: Processing and upload APIs with the production native worker.
+        tmp_path: Mounted source directory for the shared GeoTIFF.
+    """
+    from app_support import mounted_geotiff_item
+    from test_vector_uploads import HEADERS as UPLOAD_HEADERS
+
+    client, worker, request, items, sources = downstream_boundary
+    path = tmp_path / "binary-mask.tif"
+    with rasterio.open(sources.rasters["starting_mask"]) as original:
+        cells = original.read(1).astype("uint8")
+        cells[0, -1] = 255
+        with rasterio.open(
+            path, "w", driver="GTiff", width=original.width, height=original.height,
+            count=1, dtype="uint8", crs=original.crs, transform=original.transform,
+            nodata=255,
+        ) as mask:
+            mask.write(cells, 1)
+    item = mounted_geotiff_item(path.as_uri())
+    items[item["id"]] = item
+    catalog = {
+        "kind": "catalogRaster",
+        "source": {"collectionId": item["collection"], "itemId": item["id"]},
+    }
+    uploaded = client.post(
+        "/api/raster-uploads", params={"name": "Starting cells"},
+        headers=UPLOAD_HEADERS, content=path.read_bytes(),
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    upload = {"kind": "uploadedRaster", "uploadId": uploaded.json()["id"]}
+
+    catalog_outputs = {}
+    for source in (catalog, upload):
+        body = model_request(
+            client,
+            "downstream-beneficiaries",
+            inputs={
+                "starting_mask": source,
+                "values": request.values.model_dump(by_alias=True),
+            },
+            parameters={
+                "buffer_m": 0, "wgs84_pixel_size": 1, "travel_time_pixel_size_m": 100000,
+            },
+        )
+        run = submit(client, body)
+        if source == upload:
+            with TestClient(client.app, base_url="https://testserver") as stranger:
+                denied = post_model_run(stranger, body)
+                assert denied.status_code == 404, denied.text
+                assert denied.json()["detail"]["code"] == "source_unavailable"
+            removed = client.delete(
+                f"/api/raster-uploads/{upload['uploadId']}", headers=UPLOAD_HEADERS
+            )
+            assert removed.status_code == 204, removed.text
+        assert client.portal.call(worker.run_once)
+        job = client.get(f"/api/processing/jobs/{run['jobId']}").json()
+        assert job["status"] == "ready", job
+        assert float(job["result"]["rows"][0]["value"]) == 24
+        rasters = {
+            file["name"]: file for file in job["artifacts"]["files"]
+            if file["mediaType"] == "image/tiff"
+        }
+        assert rasters.keys() == {
+            "starting_mask", "coverage", "masked_values", "routing_dem_drain_3",
+        }
+        for name, file in rasters.items():
+            download = client.get(file["url"])
+            assert download.status_code == 200
+            with rasterio.MemoryFile(download.content) as memory, memory.open() as raster:
+                pixels = raster.read(1)
+                if name == "starting_mask":
+                    numpy.testing.assert_array_equal(pixels == 1, cells == 1)
+                if name == "coverage":
+                    numpy.testing.assert_array_equal(pixels, numpy.ones_like(cells))
+                grid = (raster.crs, raster.transform, raster.dtypes, raster.nodata)
+                if source == catalog:
+                    catalog_outputs[name] = (pixels, grid)
+                else:
+                    expected_pixels, expected_grid = catalog_outputs[name]
+                    numpy.testing.assert_array_equal(pixels, expected_pixels)
+                    assert grid == expected_grid
 
 
 @pytest.fixture

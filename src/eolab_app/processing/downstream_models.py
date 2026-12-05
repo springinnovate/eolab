@@ -12,7 +12,7 @@ from eolab_app.processing.prepared_hydrology import (
 )
 from eolab_app.processing.raster_expression import compile_expression, walk
 from eolab_app.raster.models import CatalogRasterRequest
-from eolab_app.raster.source_models import RasterSourceReference
+from eolab_app.raster.source_models import RasterSourceReference, UploadedRasterReference
 
 OPERATION = "hydrology.downstream_beneficiaries.v1"
 ECOSHARD_REVISION = "6bd106862a2cb2517f91f9bd7ca8bb071ccb6013"
@@ -49,7 +49,8 @@ class VectorStartingMask(HydrologySchema):
 
 
 StartingMask = Annotated[
-    RasterStartingMask | VectorStartingMask, Field(discriminator="kind")
+    RasterStartingMask | UploadedRasterReference | VectorStartingMask,
+    Field(discriminator="kind"),
 ]
 
 

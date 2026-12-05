@@ -1208,10 +1208,10 @@ export class ModelsController {
                 draft.reduction = {...draft.reduction, ...saved.inputs[name]};
             } else if (definition.type === "area_statistic") {
                 draft.reduction.reducer = saved.inputs[name];
-            } else if (definition.type === "mask_source" && saved.inputs[name].kind === "catalogRaster" ||
+            } else if (definition.type === "mask_source" && ["catalogRaster", "uploadedRaster"].includes(saved.inputs[name].kind) ||
                 definition.type === "habitat_references" && saved.inputs[name].kind === "raster") {
                 input.area = null; input.areaMode = "raster";
-                input.maskRaster = structuredClone(saved.inputs[name].source);
+                input.maskRaster = structuredClone(saved.inputs[name].source ?? saved.inputs[name]);
             } else if (isModelSpatialInput(definition.type)) {
                 const value = saved.inputs[name];
                 input.area = definition.type === "habitat_references" && value.kind === "vector"
