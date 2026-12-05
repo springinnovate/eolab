@@ -49,6 +49,10 @@ body,
   overflow: hidden;
 }
 
+#map-startup {
+  padding: 1rem 1.5rem;
+}
+
 #app {
   --catalog-results-width: clamp(300px, 27vw, 380px);
   --catalog-inspector-width: clamp(340px, 25vw, 400px);
