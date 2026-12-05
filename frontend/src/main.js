@@ -2704,20 +2704,39 @@ async function initializeCatalog(
         void prefetchNextCatalogPage();
     }
 
-    /** Start a new search and replace every result from the previous stream. */
-    async function loadCatalog(reloadCollections = false) {
-        const searchSequence = ++catalogState.searchSequence;
-        catalogMapActions.clearTransientState();
+    /** Mark the Catalog as updating and stop accepting old search, page and random-selection replies.
+     * Keep displayed rows until the replacement request starts.
+     * @return {number} Search revision allowed to update the displayed results.
+     */
+    function beginCatalogSearch() {
         catalogState.surpriseRequestGeneration += 1;
-        catalogState.searchText = catalogSearchInput.value;
         catalogSearchInput.removeAttribute("aria-invalid");
         catalogSearchError.textContent = "";
         pageObserver.unobserve(loadSentinelElement);
+        pageObserver.takeRecords();
         retryPageButton.hidden = true;
+        catalogSummaryElement.textContent = "Updating results…";
+        streamStatusElement.textContent = "";
+        catalogResultsElement.setAttribute("aria-busy", "true");
+        refreshCatalogButton.disabled = true;
+        surpriseCatalogButton.disabled = true;
+        surpriseCatalogButton.setAttribute("aria-busy", "false");
+        catalogSurpriseStatus.textContent = "";
+        return ++catalogState.searchSequence;
+    }
+
+    /** Request the current Catalog results and replace the previously displayed rows.
+     * @param {boolean} [reloadCollections=false] Also refresh the available collections.
+     * @param {number} [searchSequence] Revision captured when the user typed. An explicit refresh starts a new revision.
+     * @return {Promise<void>} Completion after current results or a search error are shown, or the search is superseded.
+     */
+    async function loadCatalog(reloadCollections = false, searchSequence = beginCatalogSearch()) {
+        if (searchSequence !== catalogState.searchSequence) return;
+        catalogMapActions.clearTransientState();
+        catalogState.searchText = catalogSearchInput.value;
         clearCatalogSelection();
         catalogState.resultViews.clear();
         catalogResultsElement.replaceChildren();
-        catalogResultsElement.setAttribute("aria-busy", "true");
         applyCatalogSystemState(
             catalogSystemStateElements,
             "Catalog: searching"
@@ -2726,10 +2745,6 @@ async function initializeCatalog(
             "Requesting Collections and Items from the STAC API.";
         catalogSummaryElement.textContent = "Loading results...";
         streamStatusElement.textContent = "Loading Catalog Items…";
-        refreshCatalogButton.disabled = true;
-        surpriseCatalogButton.disabled = true;
-        surpriseCatalogButton.setAttribute("aria-busy", "false");
-        catalogSurpriseStatus.textContent = "";
 
         try {
             const collectionsRequest =
@@ -2846,11 +2861,7 @@ async function initializeCatalog(
         window
     );
     catalogSearchInput.addEventListener("input", () => {
-        // Invalidate immediately rather than waiting for the debounced search.
-        catalogState.surpriseRequestGeneration += 1;
-        surpriseCatalogButton.disabled = true;
-        catalogSurpriseStatus.textContent = "";
-        scheduleCatalogSearch();
+        scheduleCatalogSearch(beginCatalogSearch());
     });
     surpriseCatalogButton.addEventListener("click", async () => {
         const requestGeneration = ++catalogState.surpriseRequestGeneration;
