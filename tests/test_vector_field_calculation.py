@@ -324,7 +324,7 @@ def test_catalog_constant_calculation_survives_jobs_worker_serialization(
     """
     from job_service import runner
     from job_service.configuration import Settings
-    from job_service.manager import JobManager
+    from job_service.manager import JobError, JobManager
     from job_service.models import SubmitJob
     from job_service.scheduler import SchedulerClient
 
@@ -337,7 +337,15 @@ def test_catalog_constant_calculation_survives_jobs_worker_serialization(
 
     path, fields = arithmetic_source
     source = {"collectionId": "eolab-mounted-vectors", "itemId": "regions"}
-    definitions = (CalculatedField(name="Constant", expression="2 * 3"),)
+    seed = "量" * 22
+    definitions = (
+        CalculatedField(name="Constant", expression="2 * 3"),
+        CalculatedField(name=seed, expression="2 * 3"),
+        *(
+            CalculatedField(name=f"Sum{i}", expression=" + ".join([f"'{seed}'"] * 12))
+            for i in range(44)
+        ),
+    )
     jobs = CompletedCalculationJobs()
     asyncio.run(
         FieldCalculationJobs(jobs).calculate(
@@ -353,6 +361,31 @@ def test_catalog_constant_calculation_survives_jobs_worker_serialization(
         manager = JobManager(Settings(), scheduler)
         await manager.start()
         try:
+            accepted = jobs.submissions[0]
+            assert (
+                len(
+                    json.dumps(
+                        accepted, ensure_ascii=False, separators=(",", ":")
+                    ).encode()
+                )
+                < runner.MAX_MESSAGE_BYTES
+            )
+            larger = [
+                {
+                    **field,
+                    "expression": field["expression"] + " + " + field["expression"],
+                }
+                for field in accepted["inputs"]["calculatedFields"]
+            ]
+            oversized = {
+                **accepted,
+                "inputs": {**accepted["inputs"], "calculatedFields": larger},
+            }
+            with pytest.raises(JobError, match="worker message limit"):
+                await manager.submit(
+                    "test", "too-large", SubmitJob.model_validate(oversized)
+                )
+            scheduler.admit.assert_not_awaited()
             snapshot = await manager.submit(
                 "test",
                 "catalog-constant",
@@ -412,8 +445,8 @@ def test_catalog_constant_calculation_survives_jobs_worker_serialization(
     assert outcome.result is not None
     assert outcome.result.calculatedFields == definitions
     assert outcome.result.featureCount == 3
-    assert outcome.result.missingCounts == {"Constant": 0}
-    assert outcome.result.fields == {**fields, "Constant": "float"}
+    assert outcome.result.missingCounts == {field.name: 0 for field in definitions}
+    assert outcome.result.fields == {**fields, **{field.name: "float" for field in definitions}}
 
 
 def test_run_result_authorization_and_leases_enclose_calculation(
