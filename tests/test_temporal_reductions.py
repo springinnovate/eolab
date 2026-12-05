@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from statistics import pstdev
 from types import SimpleNamespace, TracebackType
-from typing import Literal
+from typing import Any, Literal
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -495,6 +495,48 @@ def _trace_temporal_execution(
         temporal_reduce, "time", SimpleNamespace(monotonic=advance_progress_clock)
     )
     return trace
+
+
+def test_uneven_percentiles_batch_rows_with_different_observation_counts() -> None:
+    """Order a short interval once across pixels even when every count differs."""
+    ordering_calls: list[str] = []
+
+    class TracedSeries(np.ndarray):
+        """Count native partition or sort calls on the pixel rows and their slices."""
+
+        def partition(self, *args: Any, **kwargs: Any) -> None:
+            """Partition the rows using the requested NumPy ranks, axis and options.
+
+            Args:
+                *args: Positional arguments to the NumPy partition method.
+                **kwargs: Named partition options.
+            """
+            ordering_calls.append("partition")
+            super().partition(*args, **kwargs)
+
+        def sort(self, *args: Any, **kwargs: Any) -> None:
+            """Sort the rows using the requested NumPy axis and options.
+
+            Args:
+                *args: Positional arguments to the NumPy sort method.
+                **kwargs: Named sorting options.
+            """
+            ordering_calls.append("sort")
+            super().sort(*args, **kwargs)
+
+    counts = np.arange(65, dtype="uint64")
+    columns = np.arange(64)
+    series = np.where(columns < counts[:, None], 100.0 - columns, np.nan)
+    expected = [
+        np.percentile(row[np.isfinite(row)], 86.25) if count else np.nan
+        for row, count in zip(series, counts, strict=True)
+    ]
+    result = np.full(counts.size, np.nan)
+    temporal_reduce._write_pixel_percentiles(
+        series.view(TracedSeries), counts, 86.25, result
+    )
+    np.testing.assert_allclose(result, expected, equal_nan=True)
+    assert len(ordering_calls) <= 2
 
 
 def _expected_tiled_reduction(

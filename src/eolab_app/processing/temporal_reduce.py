@@ -5,7 +5,6 @@ from contextlib import ExitStack
 from dataclasses import asdict
 from datetime import datetime, timezone
 import json
-import math
 import mmap
 from pathlib import Path
 import time
@@ -45,8 +44,11 @@ from eolab_app.raster.temporal import (
 
 # Target retained accumulator cells; one native window is always processed.
 STREAMING_BATCH_PIXELS = 1024 * 1024
-# Target working bytes for grouping pixel series with different valid counts.
+# Target observation bytes per batch of independently ordered pixel series.
 ORDERING_BATCH_BYTES = 1024 * 1024
+# Short series can be sorted together cheaply; keep linear-time selection when
+# only a few long series fit into the ordering batch.
+MIN_BATCH_SORT_ROWS = 32
 
 
 def _batch_windows(grid: TemporalReadGrid) -> Iterator[tuple[Window, ...]]:
@@ -112,10 +114,10 @@ def _write_pixel_percentiles(
 ) -> None:
     """Write exact linear percentiles for a batch of disk-backed pixel series.
 
-    Rows with the same number of finite observations share both requested
-    ranks. NumPy partitions them together and orders missing values last.
-    Uniform batches use the mapped rows directly, including a single series
-    larger than the batch target. Mixed coverage copies only the selected rows.
+    Partition the mapped rows together when they share both requested ranks.
+    For differing ranks, sort short series in one native call or partition
+    long series individually. NumPy orders missing values last. All three
+    paths order in place and interpolate only the finite observations.
 
     Args:
         series: One row per pixel with a column per observation and NaN for
@@ -127,19 +129,23 @@ def _write_pixel_percentiles(
     Raises:
         FloatingPointError: If interpolation exceeds the reducer's float64 range.
     """
-    distinct_counts = np.unique(counts)
-    for count in distinct_counts:
-        if count == 0:
-            continue
-        selected = slice(None) if distinct_counts.size == 1 else counts == count
-        samples = series[selected]
-        position = (int(count) - 1) * percentile / 100
-        lower, upper = math.floor(position), math.ceil(position)
-        samples.partition((lower, upper), axis=1)
-        fraction = position - lower
-        result[selected] = (
-            samples[:, lower] * (1 - fraction) + samples[:, upper] * fraction
-        )
+    pixels = np.flatnonzero(counts)
+    if not pixels.size:
+        return
+    positions = (counts[pixels] - 1).astype("float64") * percentile / 100
+    lower = np.floor(positions).astype(np.intp)
+    upper = np.ceil(positions).astype(np.intp)
+    if np.all(lower == lower[0]) and np.all(upper == upper[0]):
+        series.partition((lower[0], upper[0]), axis=1)
+    elif pixels.size >= MIN_BATCH_SORT_ROWS:
+        series.sort(axis=1)
+    else:
+        for pixel, low, high in zip(pixels, lower, upper, strict=True):
+            series[pixel].partition((low, high))
+    fractions = positions - lower
+    result[pixels] = (
+        series[pixels, lower] * (1 - fractions) + series[pixels, upper] * fractions
+    )
 
 
 def _reduce_ordered_values(
