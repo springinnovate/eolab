@@ -24,6 +24,7 @@ from eolab_app.processing.model_yaml import (
 )
 from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.model_operations import OPERATIONS
+from eolab_app.processing.model_result_contracts import PRIMARY_RESULT_FORMATS
 from eolab_app.processing.raster_expression import compile_expression, walk
 
 Name = Annotated[str, Field(strict=True, pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
@@ -606,12 +607,8 @@ def validate_operation(definition: ModelDefinition) -> None:
                 for name, kind in contract.parameters
                 if name in step.parameters or name not in contract.optional_parameters
             }
-            and contract.output.kind
-            in ("raster", "statistics", "timeSeries", "vector", "featureTable")
-            and (
-                contract.output.kind != "vector"
-                or contract.output.media_type == "application/geopackage+sqlite3"
-            )
+            and (contract.output.kind, contract.output.media_type, contract.output.presentation)
+            in PRIMARY_RESULT_FORMATS
             and contract.output.name in requested
             and len(set(requested)) == len(requested)
             and "provenance" not in definition.outputs

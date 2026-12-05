@@ -84,16 +84,20 @@ def test_registry_requires_matching_primary_source_declarations(
 
 
 @pytest.mark.parametrize("explicit_type", [False, True])
-@pytest.mark.parametrize("output_kind", ["vector", "report"])
+@pytest.mark.parametrize(("output_kind", "media_type"), [
+    ("vector", "application/json"), ("report", "application/json"),
+    ("statistics", "text/csv"), ("timeSeries", "application/json"),
+])
 def test_registry_rejects_an_unsupported_primary_result(
-    monkeypatch: pytest.MonkeyPatch, explicit_type: bool, output_kind: str
+    monkeypatch: pytest.MonkeyPatch, explicit_type: bool, output_kind: str, media_type: str
 ) -> None:
-    """Reject unsupported vector formats and administrator reports in Model YAML.
+    """Reject primary formats or presentations that cannot appear in a public result.
 
     Args:
         monkeypatch: Isolated trusted-operation registration.
         explicit_type: Whether YAML declares the type or uses the operation's default.
-        output_kind: Registered primary result without a public model-run contract.
+        output_kind: Registered primary output kind.
+        media_type: Declared file format for the download presentation.
     """
     document = ModelRegistry.load_installed().get("raster-clip", "1.1.0").to_document()
     original = operation_registry.get_model_operation("raster.clip.v1")
@@ -102,7 +106,7 @@ def test_registry_rejects_an_unsupported_primary_result(
         original.id: replace(
             original,
             output=OperationOutput(
-                "features", output_kind, "download", "application/json", "Result"
+                "features", output_kind, "download", media_type, "Result"
             ),
         ),
     }
