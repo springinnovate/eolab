@@ -11,8 +11,8 @@ from eolab_app.processing.prepared_hydrology import (
     HydrologySources,
 )
 from eolab_app.processing.raster_expression import compile_expression, walk
-from eolab_app.raster.models import CatalogRasterRequest
-from eolab_app.raster.source_models import RasterSourceReference, UploadedRasterReference
+from eolab_app.processing.raster_input_models import RasterInput
+from eolab_app.raster.source_models import RasterSourceReference
 
 OPERATION = "hydrology.downstream_beneficiaries.v1"
 ECOSHARD_REVISION = "6bd106862a2cb2517f91f9bd7ca8bb071ccb6013"
@@ -34,13 +34,6 @@ class DownstreamSettings(HydrologySchema):
     pit_fill_search_limit: PitFillSearchLimit
 
 
-class RasterStartingMask(HydrologySchema):
-    """Use positive, valid cells of a catalog raster as downstream starting cells."""
-
-    kind: Literal["catalogRaster"]
-    source: CatalogRasterRequest
-
-
 class VectorStartingMask(HydrologySchema):
     """Combine the selected vector features into one starting mask."""
 
@@ -48,10 +41,8 @@ class VectorStartingMask(HydrologySchema):
     selection: ModelVectorSelection
 
 
-StartingMask = Annotated[
-    RasterStartingMask | UploadedRasterReference | VectorStartingMask,
-    Field(discriminator="kind"),
-]
+StartingMask = Annotated[RasterInput | VectorStartingMask, Field(discriminator="kind")]
+"""Start flow in positive, valid raster cells or within the selected polygons."""
 
 
 class DownstreamRequest(HydrologySchema):

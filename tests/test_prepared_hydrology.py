@@ -213,7 +213,7 @@ def test_missing_configured_dem_names_the_unavailable_model_input(
     """
     _, authorized, _, _ = prepare_sources(tmp_path)
     registry = ModelRegistry.load_installed()
-    model = registry.get("downstream-beneficiaries", "4.0.0")
+    model = registry.get("downstream-beneficiaries", "5.0.0")
     configured_dem = model.steps[0].inputs["hydrology"].value.dem
     user_raster = {
         "collectionId": "eolab-mounted-geotiffs",
@@ -251,7 +251,7 @@ def test_missing_configured_dem_names_the_unavailable_model_input(
                 "definitionSha256": model.digest,
             },
             "inputs": {
-                "starting_mask": {"kind": "catalogRaster", "source": user_raster},
+                "starting_mask": {"kind": "raster", "source": user_raster},
                 "values": user_raster,
             },
             "parameters": {},

@@ -17,7 +17,7 @@ import { rasterFormulaInputHandler } from "./raster-formula-input.js";
 /** Existing input families retain their established controller and view behavior.
  * @type {Set<string>}
  */
-const BUILTIN_INPUT_TYPES = new Set(["raster", "catalog_raster", "optional_raster", "summary_area", "clip_area", "explicit_area",
+const BUILTIN_INPUT_TYPES = new Set(["raster", "optional_raster", "summary_area", "clip_area", "explicit_area",
     "mask_source", "habitat_references", "habitat_stack", "raster_preparation", "temporal_interval", "temporal_reduction", "area_statistic"]);
 
 /** Installed input handlers, independent of individual model recipes.

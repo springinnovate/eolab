@@ -1,6 +1,6 @@
 /** Example model definitions, inputs and run responses for model-library tests. */
 export const model = {schema: "eolab.model/v1", id: "raster-summary", version: "1.0.0", definitionSha256: "a".repeat(64), title: "Raster summary",
-    description: "Calculate a scalar expression over a raster and area.", inputs: {raster: {type: "catalog_raster", label: "Raster"}, area: {type: "summary_area", label: "Analysis area"}},
+    description: "Calculate a scalar expression over a raster and area.", inputs: {raster: {type: "raster", label: "Raster"}, area: {type: "summary_area", label: "Analysis area"}},
     parameters: {summary: {type: "summary_expression", label: "Summary formula", alias: "a", grammar: "eolab.scalar/v1", default: "sum(a)"}},
     outputs: {statistics: {source: "calculate.statistics", role: "result", presentation: "table", saveEligible: true}}};
 export const raster = {collectionId: "eolab-mounted-geotiffs", itemId: "population", label: "Population", visible: true};

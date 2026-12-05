@@ -765,10 +765,10 @@ def test_downstream_http_captures_sources_and_publishes_owned_files(
     assert store.get(identifier, owner)["reserved_bytes"] == 0
 
 
-def test_downstream_uploaded_mask_matches_catalog(
+def test_downstream_raster_mask_matches_across_sources(
     downstream_boundary: Any, tmp_path: Path
 ) -> None:
-    """Compare native worker outputs from one binary mask admitted by both sources.
+    """Compare downloaded Downstream outputs for Catalog, uploaded and run masks.
 
     Args:
         downstream_boundary: Processing and upload APIs with the production native worker.
@@ -783,62 +783,121 @@ def test_downstream_uploaded_mask_matches_catalog(
         cells = original.read(1).astype("uint8")
         cells[0, -1] = 255
         with rasterio.open(
-            path, "w", driver="GTiff", width=original.width, height=original.height,
-            count=1, dtype="uint8", crs=original.crs, transform=original.transform,
+            path,
+            "w",
+            driver="GTiff",
+            width=original.width,
+            height=original.height,
+            count=1,
+            dtype="uint8",
+            crs=original.crs,
+            transform=original.transform,
             nodata=255,
         ) as mask:
             mask.write(cells, 1)
     item = mounted_geotiff_item(path.as_uri())
     items[item["id"]] = item
-    catalog = {
-        "kind": "catalogRaster",
-        "source": {"collectionId": item["collection"], "itemId": item["id"]},
-    }
+    catalog = {"collectionId": item["collection"], "itemId": item["id"]}
     uploaded = client.post(
-        "/api/raster-uploads", params={"name": "Starting cells"},
-        headers=UPLOAD_HEADERS, content=path.read_bytes(),
+        "/api/raster-uploads",
+        params={"name": "Starting cells"},
+        headers=UPLOAD_HEADERS,
+        content=path.read_bytes(),
     )
     assert uploaded.status_code == 201, uploaded.text
     upload = {"kind": "uploadedRaster", "uploadId": uploaded.json()["id"]}
 
+    clip = submit(
+        client,
+        model_request(
+            client,
+            "raster-clip",
+            inputs={
+                "raster": catalog,
+                "area": {
+                    "kind": "selectedArea",
+                    "selectedBounds": {"west": 0, "south": 0, "east": 6, "north": 4},
+                },
+            },
+        ),
+    )
+    assert client.portal.call(worker.run_once)
+    parent_url = f"/api/processing/jobs/{clip['jobId']}"
+    parent = client.get(parent_url).json()
+    assert parent["status"] == "ready", parent
+    artifact = next(
+        file
+        for file in parent["artifacts"]["files"]
+        if file["mediaType"] == "image/tiff"
+    )
+    download = client.get(artifact["url"])
+    assert download.status_code == 200
+    with rasterio.MemoryFile(download.content) as memory, memory.open() as raster:
+        numpy.testing.assert_array_equal(raster.read(1), cells)
+    result = {
+        "kind": "runArtifact",
+        "jobId": clip["jobId"],
+        "artifactId": artifact["artifactId"],
+    }
+
     catalog_outputs = {}
-    for source in (catalog, upload):
+    for source in (catalog, upload, result):
         body = model_request(
             client,
             "downstream-beneficiaries",
             inputs={
-                "starting_mask": source,
+                "starting_mask": {"kind": "raster", "source": source},
                 "values": request.values.model_dump(by_alias=True),
             },
             parameters={
-                "buffer_m": 0, "wgs84_pixel_size": 1, "travel_time_pixel_size_m": 100000,
+                "buffer_m": 0,
+                "wgs84_pixel_size": 1,
+                "travel_time_pixel_size_m": 100000,
             },
         )
         run = submit(client, body)
-        if source == upload:
+        if source != catalog:
             with TestClient(client.app, base_url="https://testserver") as stranger:
                 denied = post_model_run(stranger, body)
                 assert denied.status_code == 404, denied.text
-                assert denied.json()["detail"]["code"] == "source_unavailable"
+                if source == upload:
+                    assert denied.json()["detail"]["code"] == "source_unavailable"
+        if source == upload:
             removed = client.delete(
                 f"/api/raster-uploads/{upload['uploadId']}", headers=UPLOAD_HEADERS
             )
             assert removed.status_code == 204, removed.text
+        elif source == result:
+            removed = client.delete(parent_url, headers=HEADERS)
+            assert removed.status_code == 200, removed.text
         assert client.portal.call(worker.run_once)
         job = client.get(f"/api/processing/jobs/{run['jobId']}").json()
         assert job["status"] == "ready", job
         assert float(job["result"]["rows"][0]["value"]) == 24
+        document = client.get(f"/api/processing/jobs/{run['jobId']}/run-yaml")
+        assert document.status_code == 200, document.text
+        assert (
+            parse_yaml(document.content, run=True)["invocation"]["inputs"]
+            == body["inputs"]
+        )
         rasters = {
-            file["name"]: file for file in job["artifacts"]["files"]
+            file["name"]: file
+            for file in job["artifacts"]["files"]
             if file["mediaType"] == "image/tiff"
         }
         assert rasters.keys() == {
-            "starting_mask", "coverage", "masked_values", "routing_dem_drain_3",
+            "starting_mask",
+            "coverage",
+            "masked_values",
+            "routing_dem_drain_3",
         }
         for name, file in rasters.items():
             download = client.get(file["url"])
             assert download.status_code == 200
-            with rasterio.MemoryFile(download.content) as memory, memory.open() as raster:
+            with (
+                rasterio.MemoryFile(download.content) as memory,
+                memory.open() as raster,
+            ):
                 pixels = raster.read(1)
                 if name == "starting_mask":
                     numpy.testing.assert_array_equal(pixels == 1, cells == 1)

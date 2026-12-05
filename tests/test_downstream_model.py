@@ -168,7 +168,7 @@ def downstream_fixture(
         requestId="a" * 32,
         label="Beneficiaries",
         starting_mask={
-            "kind": "catalogRaster",
+            "kind": "raster",
             "source": {
                 "collectionId": "eolab-mounted-geotiffs",
                 "itemId": "geotiff-" + "3" * 24,
@@ -774,7 +774,7 @@ def test_model_worker_publishes_downstream_outputs_and_run_yaml(tmp_path: Path) 
     registry = ModelRegistry.load_installed()
     from eolab_app.processing.model_definitions import ModelDefinition
 
-    document = registry.get("downstream-beneficiaries", "4.0.0").to_document()
+    document = registry.get("downstream-beneficiaries", "5.0.0").to_document()
     document["steps"][0]["inputs"]["hydrology"]["value"] = request.hydrology.model_dump(
         mode="json", by_alias=True
     )

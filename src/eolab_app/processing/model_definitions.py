@@ -65,9 +65,8 @@ class ModelInput(ModelSchema):
     """A dataset or analysis area that the user must choose before running a model.
 
     The type determines which inputs the model accepts, and the label names the
-    input in model setup. A recipe describes the input here; each run supplies
-    the actual catalog dataset, published raster result or area. Vector inputs may
-    declare named attribute pickers; their role names have meaning only to the
+    input in model setup. Each run supplies the selected data or area.
+    Vector inputs may declare named attribute pickers whose roles belong to the
     selected operation. Omitting fields and rows makes a source-only chooser.
 
     Attributes:
@@ -603,11 +602,7 @@ def validate_operation(definition: ModelDefinition) -> None:
                 name: (
                     dict(contract.inputs).get(name)
                     if isinstance(item, FixedInputBinding)
-                    else (
-                        "raster"
-                        if definition.inputs[item.input].type == "catalog_raster"
-                        else definition.inputs[item.input].type
-                    )
+                    else definition.inputs[item.input].type
                 )
                 for name, item in step.inputs.items()
             }

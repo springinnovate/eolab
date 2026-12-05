@@ -11,7 +11,7 @@ import { habitatSetup } from "./habitat-setup.js";
  * @property {Document} document Owning document for focus-preserving rendering.
  * @property {(filter:Object)=>string} describeFilter Explain the selected predicate.
  * @property {(source:Object)=>string} sourceKey Compare original source identities.
- * @property {(raster:Object,sources:Object[],type?:string)=>Object} captureRaster Capture an available original raster reference.
+ * @property {(raster:Object,sources:Object[])=>Object} captureRaster Capture an available original raster reference.
  * @property {(root:HTMLElement)=>void} append Place an integration-owned control in the form.
  * @property {(host:HTMLElement,name:string,input:Object,onChange?:(value:Object|null)=>void)=>Object} buildRasterInput Build an ordinary raster chooser.
  * @property {(controls:Object,input:Object,value:Object,state:Object)=>boolean} renderRasterInput Render ordinary raster choices and readiness.

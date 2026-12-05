@@ -150,6 +150,8 @@ class TemporalIntervalSelection(TemporalVariableSelection):
 RasterSourceReference = (
     CatalogRasterRequest | RunArtifactReference | UploadedRasterReference
 )
+"""Identify one raster file for a reader, independently of its storage and owner."""
+
 RasterAnalysisSourceReference = RasterSourceReference | TemporalRasterSelection
 
 

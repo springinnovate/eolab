@@ -39,7 +39,7 @@ from eolab_app.processing.models import (
 )
 from eolab_app.polygon_areas import PolygonAreaReference
 from eolab_app.sampling_box import Wgs84SamplingBox
-from eolab_app.raster.models import CatalogRasterRequest, Wgs84Bounds
+from eolab_app.raster.models import Wgs84Bounds
 from eolab_app.raster.source_models import RasterSourceReference
 from eolab_app.processing.model_yaml import encode_canonical_json
 from eolab_app.processing.model_operations import get_model_operation
@@ -242,7 +242,6 @@ class ModelInvocation(ModelSchema):
         operation = get_model_operation(definition.steps[0].operation)
         adapters = {
             "raster": TypeAdapter(RasterSourceReference),
-            "catalog_raster": TypeAdapter(CatalogRasterRequest),
             "clip_area": TypeAdapter(ClipModelArea),
             "summary_area": TypeAdapter(SummaryArea),
             "explicit_area": TypeAdapter(ExplicitModelArea),

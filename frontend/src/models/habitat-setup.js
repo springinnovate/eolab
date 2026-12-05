@@ -29,7 +29,7 @@ function getRasterResamplingStates(draft) {
             }
         } else if (definition.type === "habitat_references" && state.areaMode === "raster" && state.maskRaster) {
             sources.push({key: "reference_mask", state});
-        } else if (["raster", "catalog_raster", "optional_raster"].includes(definition.type) && state.raster) {
+        } else if (["raster", "optional_raster"].includes(definition.type) && state.raster) {
             sources.push({key: argument, state});
         }
     }
@@ -358,7 +358,7 @@ class HabitatSetupSession {
 function createState(model, inputs, context, {viewportArea}) {
     for (const [name, definition] of Object.entries(model.inputs)) {
         const input = inputs[name];
-        if (["raster", "catalog_raster", "optional_raster", "habitat_references"].includes(definition.type)) input.resampling = "nearest";
+        if (["raster", "optional_raster", "habitat_references"].includes(definition.type)) input.resampling = "nearest";
         if (definition.type !== "summary_area" || input.area?.kind !== "wholeRaster") continue;
         input.areaMode = "viewport"; input.area = null;
         try { input.area = viewportArea(context.viewportBounds); }
@@ -542,7 +542,7 @@ function buildInput(ui, handlers, name, definition, draft) {
         controls.renderModelInput = (value, state) => controls.render(value, state);
         return controls;
     }
-    if (["raster", "catalog_raster", "optional_raster"].includes(definition.type)) {
+    if (["raster", "optional_raster"].includes(definition.type)) {
         const isOutputMask = name === "habitat_mask" && definition.type === "optional_raster";
         const fields = ui.element(isOutputMask ? "fieldset" : "div", "", "models-vector");
         const displayDefinition = isOutputMask ? {...definition, label: "Output mask (optional) — calculate scores only where the mask is 1"} : definition;
