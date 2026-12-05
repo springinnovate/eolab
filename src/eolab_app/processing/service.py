@@ -1625,11 +1625,8 @@ class ProcessingService:
             ValueError: If persisted geometry violates its input contract.
         """
         polygons = await read_polygon_area_input(self.jobs.get_input, owner, reference)
-        return AggregateArea(
-            kind="polygons",
-            bounds=polygons.bounds(),
-            geometryHash=reference.sha256,
-            geometries=tuple(p.model_dump(mode="json") for p in polygons.polygons),
+        return await asyncio.to_thread(
+            AggregateArea.from_uploaded_polygons, polygons, reference
         )
 
     async def discard_polygon_area(self, owner: str, identifier: str) -> None:
@@ -1662,12 +1659,7 @@ class ProcessingService:
         Raises:
             ProcessingError: If the retry changes inputs or admission is full.
         """
-        request_hash = hashlib.sha256(
-            json.dumps(
-                request.model_dump(mode="json", by_alias=True, exclude={"requestId"}),
-                sort_keys=True,
-            ).encode()
-        ).hexdigest()
+        request_hash = request.retry_hash()
         operation = get_model_operation("raster.clip.v1")
         prepared = operation.queue(request, {})
         try:
@@ -1690,7 +1682,10 @@ class ProcessingService:
             if existing is None:
                 raise
             require_operation(existing, operation.id)
-            if existing["request_hash"] != request_hash:
+            stored_hash = existing["request_hash"]
+            if stored_hash != request_hash and stored_hash != request.retry_hash(
+                alternate_catalog_form=True
+            ):
                 raise ProcessingError(
                     "request_conflict",
                     "That request ID has different clip inputs.",
@@ -1795,9 +1790,10 @@ class ProcessingService:
                 ).encode()
             ).hexdigest()
         )
+        inputs = request.for_execution()
         polygons = None
-        if request.polygonArea:
-            reference = request.polygonArea
+        if inputs.polygonArea:
+            reference = inputs.polygonArea
             if reference not in polygon_inputs:
                 try:
                     polygon_inputs[reference] = await self.read_polygon_area(
@@ -1811,7 +1807,7 @@ class ProcessingService:
                     request.requestId, request_hash, "raster.aggregate.v1", polygons
                 )
         operation = get_model_operation("raster.aggregate.v1")
-        prepared = operation.queue(request, {"area": polygons} if polygons else {})
+        prepared = operation.queue(inputs, {"area": polygons} if polygons else {})
         try:
             prepared = await self.capture_input_file(
                 owner, operation.source(request), prepared

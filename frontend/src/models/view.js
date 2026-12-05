@@ -663,7 +663,7 @@ export class ModelsView {
             const reduction = inputs.find(([, input]) => input.type === "temporal_reduction");
             if (interval && reduction) result = {...result, label: describeTemporalResult(invocation.inputs[interval[0]], invocation.inputs[reduction[0]])};
         }
-        r.inputMapHost.hidden = !(available && result?.inputMaps && invocation && state.habitatInputMaps);
+        r.inputMapHost.hidden = !(available && result?.inputMaps && invocation && state.runInputMaps);
         if (!r.inputMapHost.hidden) {
             if (!r.inputMap) {
                 const ui = {element: this.element.bind(this), field: this.field.bind(this),
@@ -671,7 +671,7 @@ export class ModelsView {
                 r.inputMap = this.getSetupIntegration(invocation.model.definition)?.buildRunInputMap?.(ui);
                 if (r.inputMap) r.inputMapHost.append(r.inputMap.root);
             }
-            r.inputMap?.renderResult(invocation, result.inputMaps, state.habitatInputMaps);
+            r.inputMap?.renderResult(invocation, result.inputMaps, state.runInputMaps);
         }
         const listResultMaps = job?.model.id === "habitat-condition";
         const signature = JSON.stringify([available, result, job?.artifacts, listResultMaps]);

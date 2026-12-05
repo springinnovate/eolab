@@ -208,7 +208,8 @@ async def prepare_summary(
         ProcessingError: If the selection, native planning or resource limits fail.
     """
 
-    request = queued.request
+    request = queued.request.for_execution()
+    polygons = queued.polygonArea if request.polygonArea is not None else None
     alias = next(iter(request.sources))
     signature = (
         tuple(authorized.source_signature.to_catalog())
@@ -237,13 +238,13 @@ async def prepare_summary(
             request,
             signature,
             cached_results,
-            queued.polygonArea,
+            polygons,
             context.source_checksum,
         )
     # Cache reuse is selected by the caller; fresh runs measure their own grid.
     if spec is None:
-        if queued.polygonArea:
-            area = queued.polygonArea
+        if polygons:
+            area = polygons
         elif request.wholeRaster:
             area = AggregateArea(kind="wholeRaster")
         elif request.samplingBox is not None:
@@ -353,7 +354,7 @@ async def prepare_clip(
         member_bounds = []
         for member, resolved in zip(group.members, resolved_group, strict=True):
             success, summary = await context.run_native(
-                summary_process, (resolved, None), None, context.native
+                summary_process, (resolved, None, True), None, context.native
             )
             if not success:
                 raise ProcessingError(
@@ -361,7 +362,12 @@ async def prepare_clip(
                     f"Could not use {member.label}. {summary}",
                     409,
                 )
-            member_bounds.append(summary["bbox"])
+            if summary["bbox"] is not None:
+                member_bounds.append(summary["bbox"])
+        if not member_bounds:
+            raise ProcessingError(
+                "no_overlap", "The polygon group does not overlap this raster."
+            )
         area = ClipArea(
             kind="polygonGroup",
             bounds=(

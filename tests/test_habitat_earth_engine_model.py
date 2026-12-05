@@ -682,11 +682,12 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
         Returns:
             The completed or failed job, including its artifact when ready.
         """
+
         try:
             first_valid_count = None
-            for index in range(
-                2 if coverage in {"complete", "partial", "new_tile"} else 1
-            ):
+            prior_attachments = []
+            runs = {"complete": 2, "partial": 2, "new_tile": 3}.get(coverage, 1)
+            for index in range(runs):
                 if coverage == "new_tile" and index == 1:
                     with monkeypatch.context() as acquisition:
                         _use_offline_earth_engine(
@@ -730,6 +731,8 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                     row["retained_metadata"] = previous.retained_metadata
                     row["summary"] = previous.summary
                 configure_prepared_job_store(store, row)
+                if coverage in {"partial", "new_tile"}:
+                    store.retain_private_attachments.return_value = prior_attachments
                 store.claim_next_job.return_value = row
                 assert await worker.run_once()
                 artifact = store.finish.call_args.args[2]
@@ -760,6 +763,29 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
                     ).exists()
                 else:
                     assert artifact is not None, store.finish.call_args
+                    if coverage in {"partial", "new_tile"}:
+                        # On the third run both partial and complete fits are available.
+                        # Only the latter matches the actual coverage, regardless of completion order.
+                        fresh_fit = index == 0 or (
+                            coverage == "new_tile" and index == 1
+                        )
+                        phases = {
+                            stage["phase"]
+                            for call in store.heartbeat.call_args_list
+                            if call.args[1] == row["attempt_id"]
+                            for stage in call.args[2].get("stages", ())
+                        }
+                        for phase in (
+                            "Selecting sample pixels",
+                            "Reading sample values",
+                            "Fitting response models",
+                        ):
+                            assert (phase in phases) == fresh_fit
+                        assert (artifact.private_attachment is not None) == fresh_fit
+                        if fresh_fit:
+                            prior_attachments.append(
+                                (row["attempt_id"], artifact.private_attachment)
+                            )
                     if coverage == "new_tile":
                         if first_valid_count is None:
                             first_valid_count = artifact.valid_pixels

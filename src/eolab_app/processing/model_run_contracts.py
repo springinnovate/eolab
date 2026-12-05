@@ -53,6 +53,7 @@ from eolab_app.processing.artifact_manifest import (
     MediaType,
 )
 
+MAX_MODEL_INVOCATION_BYTES = 256 * 1024
 MODEL_OPERATION = "model.run.v1"
 MODEL_RUN_RETENTION_SECONDS = 7 * 86_400
 MODEL_DELETION_UNDO_SECONDS = 30

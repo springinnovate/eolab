@@ -228,7 +228,7 @@ test("calculated fields restore before dependent styles and filters and unavaila
         }};
         return {record};
       }},
-    catalogItems: {get: async identity => {if (identity.id === "missing") throw new Error("Source unavailable"); return identity;}},
+    catalogItems: {get: async identity => {if (identity.id === "missing" && !catalogRecovered) throw new Error("Source unavailable"); return identity;}},
     restoreArtifact: async () => {throw new Error("Result expired");},
   });
   await controller.restoreStartupView();
@@ -1219,12 +1219,13 @@ for (const destroyDuringLoad of [false, true]) {
       mapLegend: { visible: false, collapsed: true },
       layers: ["slow", "missing", "fast"].map(id => ({
         catalogItem: { collection: "vectors", id },
-        visible: true, opacity: 1, style: { kind: "vector", definition: {} },
+        visible: id !== "missing", opacity: id === "missing" ? 0.35 : 1, style: { kind: "vector", definition: {} },
       })),
     };
     const storage = createStorage(serializeSavedMapView(saved));
     const view = createView(), timers = createTimers(), records = [], requested = [];
     const appearanceCalls = [];
+    let catalogRecovered = false;
     let position = emptySavedMap(0, 0, 2).viewport;
     let background = "detailed", legend = { visible: true, collapsed: false };
     let finishReadiness, finishLayer, finishBasemap;
@@ -1260,7 +1261,7 @@ for (const destroyDuringLoad of [false, true]) {
       catalogItems: { async get(identity) {
         requested.push(identity.id);
         if (identity.id === "slow") await pendingLayer;
-        if (identity.id === "missing") throw new Error("Source unavailable");
+        if (identity.id === "missing" && !catalogRecovered) throw new Error("Source unavailable");
         return identity;
       } },
       catalogVisualization: {
@@ -1307,13 +1308,20 @@ for (const destroyDuringLoad of [false, true]) {
       assert.deepEqual(records.map(record => record.entry.item.id), ["slow", "fast"]);
       assert.equal(view.result.loaded, 2);
       assert.equal(view.result.total, 3);
-      assert.match(view.result.details[0], /vectors\/missing: Source unavailable/);
+      assert.ok(view.result.details.some(detail => /vectors\/missing: Source unavailable/.test(detail)));
       timers.runOnly();
       const remembered = JSON.parse(storage.serialized);
       assert.deepEqual(remembered.viewport, position);
       assert.equal(remembered.basemap, background);
       assert.deepEqual(remembered.mapLegend, legend);
-      assert.deepEqual(remembered.layers.map(layer => layer.catalogItem.id), ["slow", "fast"]);
+      assert.deepEqual(remembered.layers.map(layer => layer.catalogItem.id), ["slow", "missing", "fast"]);
+      assert.equal(remembered.layers[1].opacity, saved.layers[1].opacity);
+      assert.deepEqual(remembered.layers[1].style, saved.layers[1].style);
+      records.length = 0;
+      catalogRecovered = true;
+      await controller.restoreStartupView();
+      assert.deepEqual(records.map(record => record.entry.item.id), ["slow", "missing", "fast"]);
+      assert.equal(records[1].entry.opacity, saved.layers[1].opacity);
     }
     assert.equal(storage.clears, 0);
     controller.destroy();

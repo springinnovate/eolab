@@ -24,12 +24,13 @@ from eolab_app.processing.model_yaml import (
 )
 from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.model_operations import OPERATIONS
+from eolab_app.processing.model_result_contracts import PRIMARY_RESULT_FORMATS
 from eolab_app.processing.raster_expression import compile_expression, walk
 
 Name = Annotated[str, Field(strict=True, pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 Version = Annotated[
     str,
-    Field(strict=True, pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"),
+    Field(strict=True, max_length=32, pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"),
 ]
 Label = Annotated[str, Field(strict=True, min_length=1, max_length=80)]
 ChoiceValue = Annotated[str, Field(strict=True, min_length=1, max_length=128)]
@@ -567,6 +568,30 @@ def validate_operation(definition: ModelDefinition) -> None:
     contract = OPERATIONS.get(step.operation)
     valid = contract is not None
     if contract is not None:
+        for roles in contract.vector_picker_roles:
+            binding = step.inputs.get(roles.argument)
+            if not isinstance(binding, InputBinding):
+                raise ProcessingError(
+                    "unsupported_model_operation",
+                    f"The operation requires a vector picker for {roles.argument}.",
+                )
+            source = definition.inputs[binding.input]
+            rows = source.rows
+            for location, required, declared in (
+                ("fields", roles.fields, source.fields),
+                ("rows.fields", roles.row_fields, rows.fields if rows else {}),
+                (
+                    "rows.parameters",
+                    roles.row_parameters,
+                    rows.parameters if rows else {},
+                ),
+            ):
+                for role in required:
+                    if role not in declared:
+                        raise ProcessingError(
+                            "unsupported_model_operation",
+                            f"The operation requires the picker inputs.{binding.input}.{location}.{role}.",
+                        )
         outputs = {
             item.name: item for item in (contract.output, *contract.additional_outputs)
         }
@@ -606,12 +631,8 @@ def validate_operation(definition: ModelDefinition) -> None:
                 for name, kind in contract.parameters
                 if name in step.parameters or name not in contract.optional_parameters
             }
-            and contract.output.kind
-            in ("raster", "statistics", "timeSeries", "vector", "featureTable")
-            and (
-                contract.output.kind != "vector"
-                or contract.output.media_type == "application/geopackage+sqlite3"
-            )
+            and (contract.output.kind, contract.output.media_type, contract.output.presentation)
+            in PRIMARY_RESULT_FORMATS
             and contract.output.name in requested
             and len(set(requested)) == len(requested)
             and "provenance" not in definition.outputs
@@ -638,23 +659,6 @@ def validate_operation(definition: ModelDefinition) -> None:
             "unsupported_model_operation",
             "The definition does not match an installed operation contract.",
         )
-
-
-# Saved Ridge-only setups use the current recipe's default family. A setup
-# from before the mask was retired can reuse its selected family as well.
-HABITAT_DISTANCE_ONLY_REVISION = (
-    "bde0d057ac1189231c816695405e3a407291e2f53bbb45ca189765beb6fd836b"
-)
-HABITAT_BEFORE_OUTPUT_LABELS = (
-    "c1c5eb43fbbdba9c855501820078029ce105610df0e40aa354b01e776ceae4df"
-)
-EQUIVALENT_RECIPE_DIGEST = {
-    HABITAT_DISTANCE_ONLY_REVISION: HABITAT_BEFORE_OUTPUT_LABELS
-}
-PREVIOUS_RECIPE_DIGEST = {
-    HABITAT_DISTANCE_ONLY_REVISION: "bc59d02467536672845d4fa7c0202842a902dcfb974e4fab4df4f89d3b1a7fff",
-    HABITAT_BEFORE_OUTPUT_LABELS: "bc59d02467536672845d4fa7c0202842a902dcfb974e4fab4df4f89d3b1a7fff",
-}
 
 
 class ModelRegistry:
@@ -738,13 +742,7 @@ class ModelRegistry:
         Returns:
             Definitions and their checksums, sorted by model ID and version.
         """
-        models = []
-        for _, item in sorted(self._entries.items()):
-            digest = item.digest
-            model = {**item.to_document(), "definitionSha256": digest}
-            if digest in PREVIOUS_RECIPE_DIGEST:
-                model["previousDefinitionSha256"] = PREVIOUS_RECIPE_DIGEST[digest]
-            if digest in EQUIVALENT_RECIPE_DIGEST:
-                model["equivalentDefinitionSha256"] = EQUIVALENT_RECIPE_DIGEST[digest]
-            models.append(model)
-        return models
+        return [
+            {**item.to_document(), "definitionSha256": item.digest}
+            for _, item in sorted(self._entries.items())
+        ]

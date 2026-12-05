@@ -1,7 +1,7 @@
 """Run Habitat model requests through native calculation and result publication."""
 
 import asyncio
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -22,18 +22,29 @@ from rasterio.transform import from_origin
 from rasterio.warp import transform, transform_geom
 from shapely.geometry import Point, box, mapping
 
+from nhi_terrestrial_integrity_modeling import prepared_runner
 from nhi_terrestrial_integrity_modeling.habitat_training import IntegrityConfiguration
 from nhi_terrestrial_integrity_modeling.prepared_rasters import RasterBand
-from nhi_terrestrial_integrity_modeling.prepared_runner import run_habitat_condition
+from nhi_terrestrial_integrity_modeling.prepared_runner import (
+    apply_habitat_condition,
+    run_habitat_condition,
+)
 
 from eolab_app.catalog_selection import ResolvedCatalogSelection, VectorSelection
-from eolab_app.processing.aggregate_models import AggregateArea
+from eolab_app.processing.aggregate_models import AggregateArea, RasterAggregateLimits
 from eolab_app.processing.artifacts import LocalJobArtifacts
 from eolab_app.processing.clip_models import RasterClipLimits
 from eolab_app.processing.habitat_calculation import (
     HabitatSources,
+    calculate_habitat,
+    prepare_habitat_inputs,
     read_habitat_area,
     write_habitat_map_cogs,
+)
+from eolab_app.processing.habitat_fit import (
+    SavedHabitatFit,
+    habitat_fit_request_key,
+    habitat_training_key,
 )
 from eolab_app.processing.habitat_models import HabitatEarthEngineStack
 from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistry
@@ -551,11 +562,6 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
     }
     if family is None:
         registry = ModelRegistry.load_installed()
-        installed = next(
-            model
-            for model in registry.list_models()
-            if model["id"] == "habitat-condition"
-        )
         previous = invocation.model.model_dump(mode="json", by_alias=True)
         previous["definition"] = registry.get(
             "habitat-condition", "1.0.0"
@@ -574,37 +580,26 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
             "environmental_distance": "Distance to the nearest reference environment",
         }.items():
             previous["definition"]["outputs"][output]["label"] = label
-        assert (
-            ModelDefinition.model_validate(previous["definition"]).digest
-            == installed["equivalentDefinitionSha256"]
-        )
-        previous_request = request.model_copy(
-            update={
-                "model": request.model.model_copy(
-                    update={"definitionSha256": installed["equivalentDefinitionSha256"]}
-                ),
-                "parameters": {"family": "lasso"},
-            }
-        )
-        restored, _ = build_model_calculation_request(previous_request, registry)
-        assert restored.settings.family == "lasso"
-        previous["definition"]["parameters"] = {}
-        previous["definition"]["steps"][0]["parameters"] = {}
-        previous["definitionSha256"] = installed["previousDefinitionSha256"]
-        saved = ModelInvocation.model_validate(
-            {**invocation.model_dump(), "model": previous, "parameters": {}}
-        )
-        saved_request = request.model_copy(
-            update={
-                "model": request.model.model_copy(
-                    update={"definitionSha256": saved.model.definitionSha256}
-                )
-            }
-        )
-        restored, copied = build_model_calculation_request(saved_request, registry)
-        assert restored.settings.family == "ridge"
-        assert copied.model.definitionSha256 == installed["definitionSha256"]
-        assert copied.parameters == {"family": "ridge"}
+        for parameters in ({"family": "lasso"}, {}):
+            if not parameters:
+                previous["definition"]["parameters"] = {}
+                previous["definition"]["steps"][0]["parameters"] = {}
+            stale_digest = ModelDefinition.model_validate(previous["definition"]).digest
+            previous["definitionSha256"] = stale_digest
+            saved = ModelInvocation.model_validate(
+                {**invocation.model_dump(), "model": previous, "parameters": parameters}
+            )
+            stale_request = request.model_copy(
+                update={
+                    "model": request.model.model_copy(
+                        update={"definitionSha256": saved.model.definitionSha256}
+                    ),
+                    "parameters": parameters,
+                }
+            )
+            with pytest.raises(ProcessingError, match="Refresh model setup") as failure:
+                build_model_calculation_request(stale_request, registry)
+            assert failure.value.code == "model_changed"
         # Exercise the exact queued shapes written before family selection.
         queued_invocation = row["retained_metadata"]["invocation"]
         old_recipe = queued_invocation["model"]["definition"]
@@ -766,6 +761,29 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
             else None
         ),
     )
+    private = artifact.private_attachment
+    assert private is not None
+    private_path = artifacts.artifact_path(row["attempt_id"], private.storage_name)
+    fit = SavedHabitatFit.read_attachment(private_path)
+    assert private.storage_name not in json.dumps(provenance)
+    assert private.storage_name not in run_yaml
+    reapplied = apply_habitat_condition(
+        fit.calibration,
+        [
+            RasterBand(name, prepared_paths[name])
+            for name in ("environment", "habitat_type")
+        ],
+        [RasterBand(name, prepared_paths[name]) for name in ("productivity", "canopy")],
+        RasterBand("references", prepared_paths["references"]),
+        aoi,
+        tmp_path / "reapplied",
+        window_size_pixels=settings.window_size_pixels,
+        assessment_mask=(
+            RasterBand("assessment", prepared_paths["assessment"])
+            if uses_assessment_mask
+            else None
+        ),
+    )
     diagnostic_names = (
         "expected_reference",
         "observed_minus_expected",
@@ -801,10 +819,15 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
                 MemoryFile(data) as memory,
                 memory.open() as actual,
                 rasterio.open(getattr(expected, name)) as original,
+                rasterio.open(getattr(reapplied, name)) as reused,
             ):
                 assert actual.transform == original.transform
                 assert actual.descriptions == original.descriptions
                 np.testing.assert_array_equal(actual.read(), original.read())
+                np.testing.assert_array_equal(reused.read(), original.read())
+                np.testing.assert_array_equal(
+                    reused.read_masks(), original.read_masks()
+                )
     with rasterio.open(expected.observed_minus_expected) as multiband:
         published = {file.id: file for file in artifact.manifest.files}
         for band, file in enumerate(differences, start=1):
@@ -834,6 +857,7 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
     )
     with (
         rasterio.open(expected.environmental_distance) as original,
+        rasterio.open(reapplied.environmental_distance) as reused,
         rasterio.open(
             actual_path.parent / published[distance.artifactId].storage_name
         ) as layer,
@@ -843,6 +867,8 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         assert layer.descriptions == original.descriptions
         np.testing.assert_array_equal(layer.read(1), original.read(1))
         np.testing.assert_array_equal(layer.read_masks(1), original.read_masks(1))
+        np.testing.assert_array_equal(reused.read(), original.read())
+        np.testing.assert_array_equal(reused.read_masks(), original.read_masks())
     assert all(path.is_file() for path in actual_path.parent.iterdir())
 
 
@@ -1049,3 +1075,175 @@ def test_habitat_exports_private_predictor_source(
     assert document.execution.sources == {}
     assert document.execution.additionalSources["predictor_0"].sha256 == file.sha256
     assert document.execution.additionalSources["predictor_0"].bytes == file.size
+
+
+def test_response_selection_refits_samples_with_newly_eligible_pixels(
+    tmp_path: Path,
+    habitat_definition: ModelDefinition,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refit when a new response contributes pixels outside the other selected bands.
+
+    Args:
+        tmp_path: Local admitted rasters and outputs for two independent requests.
+        habitat_definition: Installed recipe configured for this small assessment area.
+        monkeypatch: Record the actual sample table passed from the sampler to the fit.
+    """
+    rows, cols = np.indices((16, 24))
+    environment = rows * 0.3 + cols * 0.07
+    values = {
+        "environment": np.where(cols < 22, environment, np.nan),
+        "canopy": np.where(
+            cols < 22, 1 + 0.3 * environment + 0.04 * np.sin(rows + cols), np.nan
+        ),
+        "productivity": 2 + 0.2 * environment + 0.03 * np.cos(rows * 2 + cols),
+        "reference": rows < 6,
+    }
+    paths = {}
+    references = {}
+    for index, (name, data) in enumerate(values.items()):
+        path = tmp_path / f"{name}.tif"
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=24,
+            height=16,
+            count=1,
+            crs="EPSG:6933",
+            transform=from_origin(0, 8000, 500, 500),
+            dtype="float64",
+            nodata=np.nan,
+        ) as dataset:
+            dataset.write(data.astype("float64"), 1)
+        paths[name] = path
+        references[name] = {
+            "collectionId": "eolab-mounted-geotiffs",
+            "itemId": f"geotiff-{index:024x}",
+        }
+
+    actual_sampler = prepared_runner.sample_prepared_rasters
+    sampled_columns = []
+
+    def record_columns(*args: Any, **kwargs: Any) -> Any:
+        """Return the upstream samples and retain their source columns for comparison.
+
+        Args:
+            *args: Actual reader and AOI supplied by the production runner.
+            **kwargs: Sampling configuration and progress arguments.
+
+        Returns:
+            The original sample table passed to model fitting.
+        """
+        table = actual_sampler(*args, **kwargs)
+        sampled_columns.append(set(table["column"]))
+        return table
+
+    monkeypatch.setattr(prepared_runner, "sample_prepared_rasters", record_columns)
+    registry = ModelRegistry((habitat_definition,))
+    prior: dict[str, Path] = {}
+    previous_key = None
+    for response_names in (("canopy",), ("canopy", "productivity")):
+        roles = {
+            "predictor_0": "environment",
+            "reference_mask": "reference",
+            **{f"response_{index}": name for index, name in enumerate(response_names)},
+        }
+        inputs = {
+            "stack": {
+                "predictors": [
+                    {"name": "environment", "source": references["environment"]}
+                ],
+                "responses": [
+                    {"name": name, "source": references[name]}
+                    for name in response_names
+                ],
+            },
+            "area": {"kind": "wholeRaster"},
+            "references": {"kind": "raster", "source": references["reference"]},
+            "habitat_mask": None,
+            "preparation": {"resampling": {role: "nearest" for role in roles}},
+        }
+        request = ModelRunRequest(
+            requestId=f"response-selection-{len(response_names)}",
+            label="Response selection",
+            utcOffsetMinutes=0,
+            model={
+                "id": habitat_definition.id,
+                "version": habitat_definition.version,
+                "definitionSha256": habitat_definition.digest,
+            },
+            inputs=inputs,
+            parameters={},
+        )
+        bound, _ = build_model_calculation_request(request, registry)
+        sources = HabitatSources(
+            {role: paths[name] for role, name in roles.items()}, {}
+        )
+        prepared = prepare_habitat_inputs(
+            sources, bound, AggregateArea(kind="wholeRaster"), None
+        )
+        admitted = {
+            role: AuthorizedRaster(path, RasterSourceIdentity.read(path))
+            for role, path in sources.rasters.items()
+        }
+        key = habitat_fit_request_key(prepared, admitted)
+        assert key is not None and key != previous_key
+        settings = bound.settings.model_copy(
+            update={"random_seed": bound.settings.random_seed + 1}
+        )
+        assert key != habitat_fit_request_key(
+            prepared.model_copy(
+                update={"inputs": bound.model_copy(update={"settings": settings})}
+            ),
+            admitted,
+        )
+        for role, replacement in (
+            ("response_0", "predictor_0"),
+            ("predictor_0", "reference_mask"),
+        ):
+            assert key != habitat_fit_request_key(
+                prepared, {**admitted, role: admitted[replacement]}
+            )
+        masked_inputs = {
+            **inputs,
+            "habitat_mask": references["reference"],
+            "preparation": {
+                "resampling": {
+                    **inputs["preparation"]["resampling"],
+                    "habitat_mask": "nearest",
+                }
+            },
+        }
+        masked, _ = build_model_calculation_request(
+            request.model_copy(update={"inputs": masked_inputs}), registry
+        )
+        assert key == habitat_fit_request_key(
+            prepared.model_copy(update={"inputs": masked}), admitted
+        )
+        full_area = box(0, 0, 12000, 8000)
+        cutout = full_area.difference(box(2000, 1000, 3000, 2000))
+        training_key = habitat_training_key(
+            key, full_area, (mapping(full_area),), None, ()
+        )
+        assert training_key != habitat_training_key(
+            key, cutout, (mapping(full_area),), None, ()
+        )
+        assert training_key != habitat_training_key(
+            key, full_area, (mapping(cutout),), None, ()
+        )
+        directory = tmp_path / f"run-{len(response_names)}"
+        directory.mkdir()
+        artifact = calculate_habitat(
+            replace(sources, fit_request_key=key, prior_fits=prior),
+            prepared,
+            directory,
+            RasterAggregateLimits(),
+        )
+        attachment = artifact.private_attachment
+        assert attachment is not None
+        prior[attachment.training_key] = directory / attachment.storage_name
+        previous_key = key
+    assert len(sampled_columns) == 2
+    assert max(sampled_columns[0]) < 22
+    assert max(sampled_columns[1]) == 23

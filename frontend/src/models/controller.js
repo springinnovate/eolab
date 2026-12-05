@@ -760,7 +760,7 @@ export class ModelsController {
                 }
             }
             const serialized = JSON.stringify(submission);
-            if (new TextEncoder().encode(serialized).length > 16384) throw new Error("Tool inputs exceed the 16 KiB submission limit.");
+            if (new TextEncoder().encode(serialized).length > 256 * 1024) throw new Error("Tool inputs exceed the 256 KiB submission limit.");
             if (!retry) {
                 this.storage.setItem(recoveryKey, capturedInputIds.length
                     ? JSON.stringify({...submission, attachmentIds: capturedInputIds}) : serialized);
@@ -1172,7 +1172,7 @@ export class ModelsController {
     }
 
     /** Copy a permitted run's inputs into editable setup, including dataset and polygon choices.
-     * The library must offer the exact recipe or identify its checksum as a compatible previous setup.
+     * The library must offer the saved recipe with its exact checksum.
      * Choosing a vector view explicitly
      * switches a captured area to that view's current filter. Registered setup
      * integrations restore their own values before asynchronous choices reload.
@@ -1181,10 +1181,7 @@ export class ModelsController {
     async duplicateRun() {
         const saved = this.state.invocation;
         if (!saved || this.state.loading || this.state.libraryError || !this.#allowsModel(saved.model.id)) return;
-        const model = this.#findSetupVersion(saved.model) ?? this.state.library.find(candidate =>
-            candidate.id === saved.model.id && candidate.version === saved.model.version &&
-            (candidate.previousDefinitionSha256 === saved.model.definitionSha256 ||
-             candidate.equivalentDefinitionSha256 === saved.model.definitionSha256));
+        const model = this.#findSetupVersion(saved.model);
         if (!model) { this.state.error = "This tool version is not available in setup. Its YAML remains available until metadata expires."; this.render(); return; }
         this.revision += 1;
         this.#discardSetup();
@@ -1252,8 +1249,11 @@ export class ModelsController {
             library: "Choose a tool", setup: this.state.draft?.model.title ?? "Setup",
             runs: "Runs", run: job?.label ?? "Data tool run",
         }[this.state.page]);
-        this.view.render({...this.state, habitatInputMaps: this.#allowsModel("habitat-condition") ? this.habitatInputMaps : null, noModelsSelected: this.allowedModelIds?.size === 0,
-            duplicateRestricted: !this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id),
+        const runAllowed = this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id);
+        this.view.render({...this.state,
+            setupInputMaps: this.#allowsModel(this.state.draft?.model.id) ? this.habitatInputMaps : null,
+            runInputMaps: runAllowed ? this.habitatInputMaps : null,
+            noModelsSelected: this.allowedModelIds?.size === 0, duplicateRestricted: !runAllowed,
             deletions: [...this.deletions.values()], outputPreviews: Object.fromEntries((job?.artifacts?.files ?? [])
             .map(file => [file.artifactId, this.outputState(job.jobId, file.artifactId, file)]))});
     }

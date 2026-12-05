@@ -3,10 +3,14 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Generic, Literal, TypeVar
+from typing import Annotated, ClassVar, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field
-from eolab_app.processing.artifact_manifest import ArtifactManifest, ProducedFile
+from eolab_app.processing.artifact_manifest import (
+    ArtifactManifest,
+    PrivateAttachment,
+    ProducedFile,
+)
 from eolab_jobs.scheduling import Urgency
 
 OpaqueId = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
@@ -258,6 +262,8 @@ class Artifact:
         sha256: Primary file checksum.
         filename: Suggested primary download name.
         media_type: Primary format.
+        private_attachment: Optional operation-owned state, never a downloadable output. Only
+            operations producing private state declare this as a dataclass instance field.
         additional_outputs: Completed operation outputs available for recipe retention.
         manifest: Verified inventory, supplied only after atomic publication.
     """
@@ -266,6 +272,7 @@ class Artifact:
     sha256: str
     filename: str
     media_type: str = field(default="application/octet-stream", kw_only=True)
+    private_attachment: ClassVar[PrivateAttachment | None] = None
     additional_outputs: tuple[ProducedFile, ...] = field(default=(), kw_only=True)
     manifest: ArtifactManifest | None = field(default=None, kw_only=True)
 

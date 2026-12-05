@@ -10,14 +10,16 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from eolab_app.drawings.models import DrawingFeatureCollection, DrawingName
 from eolab_app.polygon_areas import SummaryPolygon
-from eolab_app.processing.model_run_contracts import ModelRunRequest
+from eolab_app.processing.model_run_contracts import (
+    MAX_MODEL_INVOCATION_BYTES,
+    ModelRunRequest,
+)
 from eolab_app.processing.models import (
     MAX_STAGED_INPUT_BYTES,
     JobInputDocument,
     JobInputReference,
     OpaqueId,
 )
-
 
 class CapturedPolygonBoundary(BaseModel):
     """A model intersection's selected polygons and optional original layer name.
@@ -39,19 +41,24 @@ async def input_lines(chunks: AsyncIterator[bytes]) -> AsyncGenerator[bytes, Non
         chunks: Request body chunks in transport order.
 
     Yields:
-        The first two lines within 16 KiB each, then individually size-checked inputs.
+        An invocation within 256 KiB, its input IDs within 16 KiB and size-checked drawings.
 
     Raises:
         HTTPException: If a line exceeds its limit before JSON parsing.
     """
     line = bytearray()
     number = 0
+    header_limits = (MAX_MODEL_INVOCATION_BYTES, 16 * 1024)
     async for chunk in chunks:
         start = 0
         while start < len(chunk):
             newline = chunk.find(b"\n", start)
             end = len(chunk) if newline < 0 else newline
-            limit = 16 * 1024 if number < 2 else MAX_STAGED_INPUT_BYTES
+            limit = (
+                header_limits[number]
+                if number < len(header_limits)
+                else MAX_STAGED_INPUT_BYTES
+            )
             if len(line) + end - start > limit:
                 raise HTTPException(
                     413, f"This submission part exceeds {limit:,} bytes."

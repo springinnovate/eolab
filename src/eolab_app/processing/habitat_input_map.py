@@ -35,7 +35,7 @@ from eolab_app.processing.habitat_earth_engine import (
 from eolab_app.processing.habitat_models import HabitatOutputGrid, HabitatSchema
 from eolab_app.processing.habitat_preparation_selections import (
     HabitatSubmissionDependencies,
-    get_habitat_preparation_coverage,
+    authorize_preparation_selection,
 )
 from eolab_app.processing.model_result_contracts import RasterResultGrid
 from eolab_app.processing.models import PreparedJobPlan, ProcessingError
@@ -128,10 +128,10 @@ async def validate_input_map(
 
     Args:
         request: Area, year, interpolation and scientific variable.
-        dependencies: Habitat's source reader, saved selections and cache capacity.
+        dependencies: Habitat's source reader and recorded preparation selections.
 
     Raises:
-        ProcessingError: When selection or cache inspection is unavailable.
+        ProcessingError: When the selection is unrecorded or access to its source fails.
     """
     deps = cast(HabitatSubmissionDependencies | None, dependencies)
     if deps is None:
@@ -139,16 +139,8 @@ async def validate_input_map(
             "selection_unavailable", "Prepared areas are unavailable.", 503
         )
     try:
-        await get_habitat_preparation_coverage(
-            request.selection,
-            request.year,
-            deps.preparation_selections,
-            deps.selections,
-            deps.cache_directory,
-            deps.request_slots,
-            _input_map_methods(request),
-            (request.band,),
-            tile_plans=deps.tile_plans,
+        await authorize_preparation_selection(
+            request.selection, deps.preparation_selections, deps.selections
         )
     except SelectionUnavailableError as error:
         raise ProcessingError("selection_unavailable", error.detail, 409) from error

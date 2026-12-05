@@ -21,7 +21,8 @@ def identify_shared_calculation(
     producing any result. Polygon uploads must already be owned and loaded by
     the submitting caller; only their validated content hash affects identity.
     Submission retry identifiers are excluded when a clip or summary request is
-    reused directly, so they cannot split otherwise identical shared work.
+    reused directly. Both Catalog clip request spellings use the nested source
+    descriptor for sharing.
 
     Args:
         inputs: Validated clip or summary inputs, with owned polygons resolved.
@@ -43,6 +44,10 @@ def identify_shared_calculation(
         ]
         if inputs.polygonArea is not None:
             request["polygonArea"] = {"sha256": inputs.polygonArea.geometryHash}
+    elif "source" not in request:
+        request["source"] = {
+            key: request.pop(key) for key in ("collectionId", "itemId")
+        }
     return hashlib.sha256(
         json.dumps(
             {

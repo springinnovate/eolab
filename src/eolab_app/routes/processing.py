@@ -44,9 +44,11 @@ from eolab_app.polygon_areas import (
     PolygonSummaryInput,
     PolygonAreaUploadResponse,
 )
+from eolab_app.processing.model_definitions import Version
 from eolab_app.processing.service import ProcessingService
 from eolab_app.processing.model_run_contracts import (
     ModelJobResponse,
+    MAX_MODEL_INVOCATION_BYTES,
     SavedModelInvocation,
     ModelLibrary,
     ModelRunList,
@@ -116,6 +118,7 @@ class RequestSizeLimitedRoute(APIRoute):
             ):
                 return await handler(request)
             limit = {
+                "/api/processing/model-runs": MAX_MODEL_INVOCATION_BYTES,
                 "/api/processing/polygon-areas": MAX_POLYGON_AREA_BYTES,
                 "/api/processing/raster-calculations/batch": MAX_CALCULATION_BATCH_BYTES,
             }.get(request.url.path, 16 * 1024)
@@ -439,7 +442,7 @@ def create_processing_router(
     @router.get("/models/{model_id}/versions/{model_version}/yaml")
     async def download_model_yaml(
         model_id: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_-]{0,63}$")],
-        model_version: Annotated[str, Path(pattern=r"^\d+\.\d+\.\d+$", max_length=32)],
+        model_version: Version,
         request: Request,
         response: Response,
     ) -> Response:

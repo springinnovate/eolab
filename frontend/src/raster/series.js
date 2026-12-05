@@ -365,9 +365,10 @@ export class RasterSeriesController {
      * changes; hidden rasters remain selectable.
      * @param {Object[]} sources Ordered map snapshots with original-source references.
      * @param {Object[]} [datasets=[]] Distinct temporal Catalog identities retained in Map contents.
+     * @param {string[]} [retainedKeys] Map view keys, including sources temporarily unavailable for calculations.
      * @return {void}
      */
-    updateAvailableRasters(sources, datasets = []) {
+    updateAvailableRasters(sources, datasets = [], retainedKeys = sources.map(source => source.key)) {
         if (this.areaStatistics.hasCapturedInputs && !this.active) {
             sources = [...sources, ...this.sources.filter(source => this.selectedKeys.has(source.key) && !sources.some(item => item.key === source.key))];
             datasets = [...datasets, ...this.temporal.datasets.filter(dataset => dataset.key === this.temporal.datasetKey && !datasets.some(item => item.key === dataset.key))];
@@ -378,8 +379,8 @@ export class RasterSeriesController {
             Object.assign(this.temporal, {datasetKey: "", item: null, variable: "", loading: false, error: ""});
             this.sourceMode = "layers";
         }
-        const newKeys = new Set(sources.map(source => source.key));
-        this.selectionOverrides = new Map([...this.selectionOverrides].filter(([key]) => newKeys.has(key)));
+        const retained = new Set(retainedKeys);
+        this.selectionOverrides = new Map([...this.selectionOverrides].filter(([key]) => retained.has(key)));
         this.selectedKeys = new Set(sources.filter(source => this.selectionOverrides.get(source.key) ?? source.visible)
             .map(source => source.key));
         this.sources = sources.map(source => ({ ...source }));
@@ -782,7 +783,7 @@ export class RasterSeriesController {
             const row = value.row;
             return {key: source.key, label: source.label, statisticId: formula.id, statisticLabel: value.label,
                 method: value.method, state: row?.state === "ok" ? "value" : value.error ? "error" : row?.state ?? "waiting",
-                value: row?.value == null ? null : Number(row.value), rawValue: row?.value ?? null, unit: row?.unit ?? "",
+                value: row?.value == null ? null : Number(row.value), rawValue: row?.value ?? null, valueType: row?.valueType, unit: row?.unit ?? "",
                 errorMessage: area.commonError ? "Not calculated. See the message above." : value.error ||
                     (!row ? area.progress.get(source.key)?.message || "Waiting" : ""),
                 cached: !!value.job?.result?.cacheHit};
@@ -835,7 +836,7 @@ export class RasterSeriesController {
                 const row = rows.find(value => value.label === capturedLabel);
                 return {key, xValue, label,
                     statisticId: formula.id, statisticLabel: formula.label || formula.expression, state: !matches ? "waiting" : row?.state === "ok" ? "value" : row?.state ?? "waiting",
-                    value: !matches || row?.value == null ? null : Number(row.value), rawValue: matches ? row?.value : null, unit: row?.unit ?? ""};
+                    value: !matches || row?.value == null ? null : Number(row.value), rawValue: matches ? row?.value : null, valueType: row?.valueType, unit: row?.unit ?? ""};
             });
             return {...formula, ...this.statisticDisplay.get(formula.id), previousRows: null, rows: seriesRows};
         });

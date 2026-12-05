@@ -287,6 +287,20 @@ def test_reused_request_still_requires_its_uploaded_polygon_copy() -> None:
     with pytest.raises(ValidationError, match="Saved polygons do not match"):
         UnpreparedCalculation(request=request)
 
+    saved = {
+        "request": request.model_dump(mode="json", by_alias=True, exclude={"requestId"}),
+        "polygonArea": {
+            "kind": "polygons",
+            "bounds": [0, 0, 1, 1],
+            "geometryHash": "b" * 64,
+            "geometries": [
+                {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}
+            ],
+        },
+    }
+    with pytest.raises(ValidationError, match="does not match its calculation area identity"):
+        UnpreparedCalculation.model_validate(saved)
+
 
 def test_expression_help_lists_every_function_with_valid_examples() -> None:
     """Check Raster statistics documents every function with valid formula examples."""

@@ -11,6 +11,7 @@ calculation's cells, memory, disk use or execution time.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
@@ -470,13 +471,26 @@ def source_block_indexes_for_window(
     Returns:
         Intersecting native block indexes in row-major order.
     """
+    return tuple(iter_source_block_indexes(window, block_shape))
+
+
+def iter_source_block_indexes(
+    window: Window, block_shape: tuple[int, int]
+) -> Iterator[SourceBlockIndex]:
+    """Yield intersecting block coordinates as the caller reads each native block.
+
+    Args:
+        window: Positive integral source window inside the raster.
+        block_shape: Native block height and width.
+
+    Yields:
+        A native row and column, in row-major order.
+    """
     block_height, block_width = block_shape
     row_start = int(window.row_off) // block_height
     row_stop = (int(window.row_off + window.height) - 1) // block_height
     column_start = int(window.col_off) // block_width
     column_stop = (int(window.col_off + window.width) - 1) // block_width
-    return tuple(
-        (block_row, block_column)
-        for block_row in range(row_start, row_stop + 1)
-        for block_column in range(column_start, column_stop + 1)
-    )
+    for block_row in range(row_start, row_stop + 1):
+        for block_column in range(column_start, column_stop + 1):
+            yield block_row, block_column

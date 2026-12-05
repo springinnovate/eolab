@@ -184,6 +184,7 @@ test("a saved local source replaces the duplicate at its existing key, order and
     const before = controller.getRecord(copyKey);
     const fieldFormats = Object.freeze({area_ha: Object.freeze({displayName: "Habitat area", format: "number", unit: "ha"})});
     before.fieldFormats = fieldFormats;
+    before.filterViewId = "watershed-comparison";
     const original = controller.getRecord(key);
     const staged = controller.stageLocal({
         key: copyKey, label: "Saved watershed", sourceName: "Saved watershed",
@@ -200,6 +201,7 @@ test("a saved local source replaces the duplicate at its existing key, order and
     assert.equal(view.layers[1].legendIncluded, false);
     assert.equal(controller.getRecord(copyKey).isDuplicate, true);
     assert.deepEqual(controller.getRecord(copyKey).fieldFormats, fieldFormats);
+    assert.equal(controller.getRecord(copyKey).filterViewId, "watershed-comparison");
     assert.equal(controller.replaceStagedLayer(before, staged), false);
     controller.destroy();
 });
@@ -1034,7 +1036,10 @@ test("Catalog and custom layers retain their explicit kind in a mixed stack thro
     const originalKey = controller.activeKey;
     await controller.show(catalogItem("other"), adapter);
     const otherKey = controller.activeKey;
+    controller.getRecord(originalKey).filterViewId = "original-polygon-view";
     const customKey = await controller.addAnotherView(originalKey);
+    assert.notEqual(controller.getRecord(customKey).filterViewId, "original-polygon-view");
+    controller.getRecord(customKey).filterViewId = "filtered-polygon-view";
     controller.reorder(customKey, 1);
     controller.renameLayer(customKey, "Comparison");
     controller.setVisible(customKey, false);
@@ -1046,6 +1051,7 @@ test("Catalog and custom layers retain their explicit kind in a mixed stack thro
     assert.deepEqual(controller.snapshots().map(layer => [layer.key, layer.isCustom]), expected);
     assert.equal(controller.getRecord(customKey).entry.visible, false);
     assert.equal(controller.getRecord(customKey).entry.label, "Comparison");
+    assert.equal(controller.getRecord(customKey).filterViewId, "filtered-polygon-view");
     controller.removeWithUndo(originalKey);
     assert.equal(controller.removals[0].snapshot.isCustom, false);
     await controller.undoLayerRemoval();

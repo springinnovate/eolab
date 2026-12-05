@@ -125,7 +125,7 @@ export function updateClipPolygonGroup(input) {
         input.selectionError = "Choose a polygon group from Map contents.";
         return;
     }
-    const vectors = new Map(input.vectors.map(source => [source.key, source]));
+    const vectors = new Map(input.vectors.map(source => [source.viewId ?? source.key, source]));
     const unavailable = group.members.filter(layer => !vectors.has(layer.key));
     if (unavailable.length) {
         input.selectionError = `Add these layers to Map contents or edit the group. ${unavailable.map(layer => layer.label).join(", ")}`;

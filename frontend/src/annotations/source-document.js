@@ -23,13 +23,15 @@ export function serializeDrawingContent(collection) {
 /** Validate server geometry and preserve its original feature IDs when creating a local view.
  * @param {Object} record Source response with collection, revision and edit permission.
  * @param {string} localId Fresh device-view identity.
+ * @param {{name?:string,visible:boolean,opacity:number,style:import("./model.js").AnnotationStyle}} [view] Saved map appearance to validate with the incoming source.
  * @return {import("./model.js").AnnotationLayer} Validated ordinary annotation layer.
  * @throws {Error} If server geometry or original polygon identities violate the drawing contract.
  */
-export function readDrawingView(record, localId) {
+export function readDrawingView(record, localId, view) {
     const imported = parseAnnotationGeoJSON(JSON.stringify(record.collection));
-    const layer = {id: localId, name: imported.name, position: 0, visible: true, opacity: 1,
-        style: {...DEFAULT_ANNOTATION_STYLE}, filter: {enabled: false, match: "all", rules: []},
+    const layer = {id: localId, name: view?.name ?? imported.name, position: 0,
+        visible: view ? view.visible : true, opacity: view ? view.opacity : 1,
+        style: view ? view.style : {...DEFAULT_ANNOTATION_STYLE}, filter: {enabled: false, match: "all", rules: []},
         polygons: imported.polygons.map((polygon, index) => ({...polygon, id: record.collection.features[index].id})),
         drawingSource: {id: record.id, revision: record.revision, canEdit: record.canEdit, pending: false, sourceName: imported.name}};
     return readAnnotationLayers({version: 1, layers: [layer]})[0];

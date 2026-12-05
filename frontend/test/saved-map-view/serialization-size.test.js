@@ -42,7 +42,7 @@ function categoricalMap(layerCount, label) {
   });
 }
 
-test("serialization bounds its final indented UTF-8 output and preserves accepted maps", () => {
+test("serialization bounds its final compact UTF-8 output and preserves accepted maps", () => {
   const accepted = categoricalMap(1, "湿地".repeat(100));
   const serialized = serializeSavedMapView(accepted);
   assert.ok(new TextEncoder().encode(serialized).byteLength <= MAX_SAVED_MAP_VIEW_BYTES);
@@ -51,14 +51,14 @@ test("serialization bounds its final indented UTF-8 output and preserves accepte
   const oversized = categoricalMap(20, "x".repeat(256));
   assert.throws(() => serializeSavedMapView(oversized), /512 KiB.*Remove some layers/);
 
-  // Character counts and compact JSON are both too small to detect this output.
+  // Indentation alone would push this otherwise valid map over the limit.
   const multibyte = categoricalMap(11, "湿地".repeat(100));
   const compact = JSON.stringify(multibyte);
   const indented = `${JSON.stringify(multibyte, null, 2)}\n`;
   assert.ok(indented.length < MAX_SAVED_MAP_VIEW_BYTES);
   assert.ok(new TextEncoder().encode(compact).byteLength < MAX_SAVED_MAP_VIEW_BYTES);
   assert.ok(new TextEncoder().encode(indented).byteLength > MAX_SAVED_MAP_VIEW_BYTES);
-  assert.throws(() => serializeSavedMapView(multibyte), /512 KiB/);
+  assert.deepEqual(parseSavedMapView(serializeSavedMapView(multibyte)), multibyte);
 });
 
 test("oversized remembering preserves the last valid map and later saves recover", async () => {
@@ -115,11 +115,16 @@ test("oversized remembering preserves the last valid map and later saves recover
   assert.match(publicationError, /512 KiB/);
   assert.equal(publication.record.view, null);
 
-  showMap(initial);
+  const edited = categoricalMap(11, "湿地".repeat(100));
+  showMap(edited);
+  mapLayers.retainedRecords[0].entry.opacity = 0.25;
   controller.scheduleRemember();
   scheduled();
   assert.equal(writes, 1);
-  assert.deepEqual(parseSavedMapView(remembered), initial);
+  const restored = parseSavedMapView(remembered);
+  assert.equal(restored.layers.length, 11);
+  assert.equal(restored.layers[0].opacity, 0.25);
+  assert.deepEqual(restored.layers[0].style, edited.layers[0].style);
 });
 
 test("undo restores an oversized live map and completes its controls without replacing valid storage", async () => {

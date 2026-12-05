@@ -118,12 +118,20 @@ def calculator_raster_sources(
     Args:
         value: Submitted, queued or prepared calculator inputs.
     Returns:
-        All path-free raster identities keyed by their stable variables.
+        Raster identities needed by the expression or matching grid, keyed by alias.
     """
+
     request = value.request if isinstance(value, QueuedRasterCalculator) else value
     if isinstance(request, RasterCalculatorSpec):
         request = request.inputs
-    return {layer.alias: layer.source for layer in request.calculation.layers}
+    required = referenced_rasters(request.calculation)
+    if isinstance(request.calculation.grid, MatchRasterGrid):
+        required.add(request.calculation.grid.alias)
+    return {
+        layer.alias: layer.source
+        for layer in request.calculation.layers
+        if layer.alias in required
+    }
 
 
 def calculator_polygon_inputs(
@@ -330,9 +338,8 @@ def plan_calculator_grid(
     request = queued.request
     choice = request.calculation.grid
     origin = (0.0, 0.0)
-    required = referenced_rasters(request.calculation)
+    required = calculator_raster_sources(request)
     if isinstance(choice, MatchRasterGrid):
-        required.add(choice.alias)
         with (
             rasterio.Env(OSR_WKT_FORMAT="WKT2_2019"),
             GeoTiffReader(sources.rasters[choice.alias]) as reference,

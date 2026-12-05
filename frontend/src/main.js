@@ -1003,7 +1003,7 @@ async function initializeCatalog(
             }
             annotations?.observeLayerOrder(layers);
             refreshSpatialFilters?.();
-            rasterSeries?.updateAvailableRasters(calculationLayers, temporalDatasets(layers));
+            rasterSeries?.updateAvailableRasters(calculationLayers, temporalDatasets(layers), layers.map(layer => layer.key));
             rasterVisualization?.syncVisibleLayers();
             layerStyleEditor?.refresh();
             vectorFeatureInspector?.syncVisibleLayers();
@@ -1527,8 +1527,7 @@ async function initializeCatalog(
     function spatialPolygonLayers(withCounts = false) {
         return getSamplingPolygonTargets().map(layer => {
             const record = mapLayerController.getRecord(layer.key);
-            const id = record.filterViewId ??= (layer.key.startsWith("local:annotation:")
-                ? layer.key.slice("local:annotation:".length) : crypto.randomUUID());
+            const id = polygonViewId(layer.key);
             if (!withCounts) return {...layer, id};
             const status = record.adapter.describeFilter?.(record).status;
             const total = layer.polygons?.length;
@@ -1666,17 +1665,27 @@ async function initializeCatalog(
                 selection: source.selection, filter: record.adapter.exportFilterState(record),
             };
         });
+    /** Return the saved identity of one polygon view, shared by spatial filters and polygon groups.
+     * @param {string} key Current Map contents row key.
+     * @return {string} View UUID retained when the map reopens.
+     */
+    function polygonViewId(key) {
+        const record = mapLayerController.getRecord(key);
+        return record.filterViewId ??= (key.startsWith("local:annotation:")
+            ? key.slice("local:annotation:".length) : crypto.randomUUID());
+    }
     /** Return only polygons for area-based map analysis. @return {Object[]} Compatible map sources. */
     const getPolygonTargets = () => getVectorTargets().filter(source => source.geometryKind === "polygon");
     /** List current vector inputs with their fields, filters and committed feature counts.
      * @return {import("./models/vector-input.js").VectorInputSource[]} Available model choices.
      */
-    const getModelVectorSources = () => modelVectorSources(getVectorTargets(), annotations?.describeVectorLayers() ?? []);
+    const getModelVectorSources = () => modelVectorSources(getVectorTargets(), annotations?.describeVectorLayers() ?? [])
+        .map(source => source.geometryKind === "polygon" ? {...source, viewId: polygonViewId(source.key)} : source);
     /** List the layers a model can use as members of a polygon boundary group.
      * @return {import("./map-layers/polygon-groups.js").PolygonGroupLayer[]} Eligible keys and display names.
      */
     const getPolygonGroupLayers = () => eligibleVectorSources({geometry: "polygon"}, getModelVectorSources())
-        .map(({key, label}) => ({key, label}));
+        .map(({viewId, key, label}) => ({key: viewId, mapKey: key, label}));
     /** List retained source layers and committed drawings for the polygon pickers.
      * @return {Object[]} Independent vector descriptors and drawing snapshots.
      */
@@ -2184,8 +2193,9 @@ async function initializeCatalog(
     leafletMap.on("basemapchange", () => savedMapViewController?.scheduleRemember());
     rasterSeries.setArea(rasterSeriesArea, rasterSeriesAreaLabel);
     void rasterSeries.start();
-    rasterSeries.updateAvailableRasters(mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations),
-        temporalDatasets(mapLayerController.snapshots()));
+    const initialLayers = mapLayerController.snapshots();
+    rasterSeries.updateAvailableRasters(initialLayers.filter(layer => layer.capabilities?.calculations),
+        temporalDatasets(initialLayers), initialLayers.map(layer => layer.key));
     mapInspection.subscribeActiveTool(tool => rasterSeries.updateSamplingForPanelVisibility(tool === "raster-series"));
     for (const id of ["open-raster-series", "open-raster-series-dock"]) {
         document.querySelector(`#${id}`).addEventListener("click",

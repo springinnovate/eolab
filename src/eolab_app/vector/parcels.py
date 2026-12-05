@@ -354,6 +354,7 @@ def read_parcel_rows(
     offset: int,
     limit: int,
     *,
+    admit_row: Callable[[ParcelRow], bool] | None = None,
     limits: VectorReadLimits | None = VectorReadLimits(),
     cancellation_requested: Callable[[], bool] | None = None,
 ) -> ParcelRowsPage:
@@ -368,6 +369,8 @@ def read_parcel_rows(
         fields: Original scalar attributes returned as display text or null.
         offset: Validated nonnegative number of exact matches to skip.
         limit: Validated number of returned rows, from 1 through 500.
+        admit_row: Charge a matching row to the caller's page budget. False ends
+            the page immediately before that row.
         limits: Interactive scan limits, or None for externally supervised work.
         cancellation_requested: Optional cooperative cancellation callback.
 
@@ -397,7 +400,7 @@ def read_parcel_rows(
     stop = Event()
 
     def receive(properties: Mapping[str, Any]) -> None:
-        """Keep exact matches and stop only after finding the next page's first row.
+        """Collect exact matches until the row count or encoded page budget is full.
 
         Args:
             properties: Original and calculated values needed by the selection.
@@ -415,15 +418,21 @@ def read_parcel_rows(
         if len(rows) == limit:
             stop.set()
             return
-        rows.append(
-            ParcelRow(
-                id=parcel_id,
-                properties={
-                    field: None if properties[field] is None else str(properties[field])
-                    for field in fields
-                },
-            )
+        row = ParcelRow(
+            id=parcel_id,
+            properties={
+                field: None if properties[field] is None else str(properties[field])
+                for field in fields
+            },
         )
+        if admit_row is not None and not admit_row(row):
+            if not rows:
+                raise GeometryValidationError(
+                    "A parcel row is too large to return. Choose fewer display fields or shorten its source values."
+                )
+            stop.set()
+            return
+        rows.append(row)
 
     _visit_parcel_attributes(
         resolved,

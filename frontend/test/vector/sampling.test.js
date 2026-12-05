@@ -1,4 +1,5 @@
 import { CATALOG_SELECTION } from "../../test-support/raster/fixtures.js";
+import {MapPolygonGroups} from "../../src/map-layers/polygon-groups.js";
 import {modelVectorSources} from "../../src/model-vector-sources.js";
 import {eligibleVectorSources} from "../../src/models/vector-input.js";
 import test from "node:test";
@@ -168,7 +169,9 @@ test("run-result polygon pickers and Models retain the native layer, formulas an
             labelFields: [{name: "score", type: "float"}, {name: "Doubled", type: "float"}]}};
     const line = {...record, entry: {key: "river", label: "River"},
         state: {...record.state, style: {geometryKind: "line"}}};
-    const layers = {retainedRecords: [record, line], snapshots: () => []};
+    const drawingRecord = {};
+    const layers = {retainedRecords: [record, line], snapshots: () => [],
+        getRecord: key => key === record.entry.key ? record : drawingRecord};
     const drawing = {key: "local:annotation:sites", label: "Drawn sites", filter: EMPTY_VECTOR_FILTER,
         featureCounts: {matched: 1, total: 1}};
     const annotations = {describeVectorLayers: () => [drawing],
@@ -189,8 +192,21 @@ test("run-result polygon pickers and Models retain the native layer, formulas an
         ${groupUpdates.join("\n")}
         return {modelOptions: {${modelOptionsSource}}, getPolygonTargets, createPolygonSamplingArea};
     `)(adapter, modelVectorSources, eligibleVectorSources, layers, createVectorSamplingArea, EMPTY_VECTOR_FILTER, annotations, groups);
-    const expectedMembers = [record.entry, drawing].map(({key, label}) => ({key, label}));
+    assert.match(record.filterViewId, /^[a-f0-9-]{36}$/);
+    const expectedMembers = [{key: record.filterViewId, mapKey: record.entry.key, label: record.entry.label},
+        {key: "sites", mapKey: drawing.key, label: drawing.label}];
     assert.deepEqual(choices, [expectedMembers, expectedMembers], "group creation and map changes offer all eligible polygon layers");
+    const oldGroup = {id: "survey", name: "Survey polygons", members: [
+        {key: drawing.key, label: drawing.label}, {key: "lost-row", label: drawing.label},
+    ]};
+    let stored;
+    const groupEditor = Object.assign(Object.create(MapPolygonGroups.prototype), {
+        layers: new Map(), groups: [oldGroup], storage: {write(value) {stored = value; return true;}},
+        renderGroups() {},
+    });
+    groupEditor.updateLayers(choices[0]);
+    assert.deepEqual(groupEditor.snapshot()[0].members.map(member => member.key), ["sites", "lost-row"]);
+    assert.deepEqual(JSON.parse(stored), groupEditor.snapshot());
     const requests = [];
     t.mock.method(globalThis, "fetch", async (url, options) => {
         requests.push({url, options});

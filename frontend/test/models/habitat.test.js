@@ -10,8 +10,7 @@ import { ProcessingRequestError } from "../../src/processing/api.js";
 import { SummaryControlDocument } from "../../test-support/processing/summary-document.js";
 import { model, selection, job, fileManifest, clipResult } from "../../test-support/models/fixtures.js";
 
-const habitat = {...model, id: "habitat-condition", title: "Ecosystem Condition", previousDefinitionSha256: "b".repeat(64),
-    equivalentDefinitionSha256: "c".repeat(64),
+const habitat = {...model, id: "habitat-condition", title: "Ecosystem Condition",
     description: "Fit expected habitat responses from reference sites and map their similarity.", parameters: {
         family: {type: "choice", label: "Response model family", default: "ridge", choices: [
             {value: "ridge", label: "Ridge"}, {value: "lasso", label: "Lasso"},
@@ -191,12 +190,18 @@ function chooseStack(harness) {
 
 test("dataset rows map their own variables for the selected year without starting work while editing", async t => {
     const h = await fixture(); t.after(() => h.controller.destroy());
+    const local = {...habitat, id: "local-habitat-fit"};
+    h.api.discoverModels = async () => [habitat, local];
+    await h.controller.loadLibrary();
+    h.controller.setAllowedModelIds([local.id]);
+    h.controller.chooseModel(local); await settle();
     const stack = h.view.setup.inputs.stack;
     const row = stack.bandGroups.predictor.controls.get("d20").map;
     assert.equal(row.add.disabled, true);
     await choosePreparationSelection(h);
     edit(stack.year, "2019"); await settle();
     assert.equal(h.requests.length, 0);
+    assert.equal(row.add.disabled, false);
     const preview = {...model, id: "habitat-input-map"};
     h.api.discoverModels = async () => [habitat, preview];
     h.api.submitModelRun = async request => { h.requests.push(request); return job({model: preview}); };
@@ -830,44 +835,28 @@ test("optional dataset label failures and obsolete reads leave saved inputs and 
     assert.equal(h.controller.state.habitatDatasetLabels, null);
 });
 
-test("copying a run saved before the output relabel keeps the selected family", async t => {
-    const h = await fixture(); t.after(() => h.controller.destroy());
-    await choosePreparationSelection(h);
-    await chooseVector(h, "references", h.context.vectors[0], "North");
-    h.api.readModelInvocation = async () => {
-        const saved = structuredClone(h.requests[0]);
-        return {...saved, parameters: {family: "lasso"}, model: {...saved.model,
-            definitionSha256: habitat.equivalentDefinitionSha256, definition: habitat}};
-    };
-    await h.controller.submit();
-    await h.controller.duplicateRun();
-    const copied = captureModelSubmission(h.controller.state.draft, "copied-lasso");
-    assert.equal(copied.model.definitionSha256, habitat.definitionSha256);
-    assert.equal(copied.parameters.family, "lasso");
-});
-
-test("saved Ridge-only runs display and duplicate the model and dataset defaults", async t => {
-    const h = await fixture(); t.after(() => h.controller.destroy());
-    await choosePreparationSelection(h);
-    await chooseVector(h, "references", h.context.vectors[0], "North");
-    h.api.readModelInvocation = async () => {
-        const saved = structuredClone(h.requests[0]);
-        delete saved.inputs.stack.predictorBands; delete saved.inputs.stack.responseBands;
-        const previous = structuredClone(habitat);
-        previous.parameters = {}; previous.steps[0].parameters = {};
-        return {...saved, parameters: {}, model: {...saved.model, definitionSha256: habitat.previousDefinitionSha256, definition: previous}};
-    };
-    await h.controller.submit();
-    assert.equal(h.controller.state.error, "");
-    const summary = h.view.run.inputsBody.children[0].children.map(child => child.textContent);
-    assert.equal(summary.filter(text => text === "All configured bands").length, 2);
-    assert.ok(summary.includes("Ridge"));
-    await h.controller.duplicateRun();
-    assert.equal(h.view.setup.parameters.family.value, "ridge");
-    assert.equal(captureModelSubmission(h.controller.state.draft, "old-default").model.definitionSha256, habitat.definitionSha256);
-    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "default-api-datasets").inputs.stack,
-        {kind: "earthEngine", year: 2018, predictorBands: ["d20", "d25", "d26", "d35"],
-            responseBands: ["d04", "d02", "d03"]});
+test("historical Habitat runs remain readable but cannot be duplicated against a changed recipe", async t => {
+    for (const [digest, parameters] of [["b".repeat(64), {family: "lasso"}], ["c".repeat(64), {}]]) {
+        const h = await fixture(); t.after(() => h.controller.destroy());
+        await choosePreparationSelection(h);
+        await chooseVector(h, "references", h.context.vectors[0], "North");
+        h.api.readModelInvocation = async () => {
+            const saved = structuredClone(h.requests[0]);
+            delete saved.inputs.stack.predictorBands; delete saved.inputs.stack.responseBands;
+            const definition = structuredClone(habitat);
+            if (!parameters.family) {
+                definition.parameters = {}; definition.steps[0].parameters = {};
+            }
+            return {...saved, parameters, model: {...saved.model, definitionSha256: digest, definition}};
+        };
+        await h.controller.submit();
+        assert.equal(h.controller.state.invocation.model.definitionSha256, digest);
+        const summary = h.view.run.inputsBody.children[0].children.map(child => child.textContent);
+        assert.equal(summary.filter(text => text === "All configured bands").length, 2);
+        await h.controller.duplicateRun();
+        assert.equal(h.controller.state.page, "run");
+        assert.match(h.controller.state.error, /not available in setup/);
+    }
 });
 
 test("an empty response selection stays empty on refresh and prevents submission with useful guidance", async t => {
@@ -1394,13 +1383,22 @@ test("map a predictor using the input settings and area recorded by a completed 
     const preview = {...model, id: "habitat-input-map", inputs: {variable: {type: "habitat_input_map", label: "Input"}}};
     h.api.discoverModels = async () => [habitat, preview];
     h.api.submitModelRun = async request => { h.requests.push(request); return job({model: preview, jobId: "2".repeat(32)}); };
+    const local = {...habitat, id: "local-habitat-fit"};
+    h.api.discoverModels = async () => [habitat, local, preview];
+    await h.controller.loadLibrary();
+    h.controller.setAllowedModelIds([local.id]);
     const digest = "c".repeat(64), artifacts = fileManifest();
-    h.api.getJob = async () => job({model: habitat, status: "ready", expiresAt: artifacts.expiresAt, artifacts,
+    h.api.getJob = async () => job({model: local, status: "ready", expiresAt: artifacts.expiresAt, artifacts,
         result: {...clipResult, inputMaps: {configurationSha256: digest, bands: {d20: "Annual precipitation"}}}});
-    h.api.readModelInvocation = async () => ({model: {...habitat, definition: habitat}, parameters: {family: "ridge"},
+    h.api.readModelInvocation = async () => ({model: {...local, definition: local}, parameters: {family: "ridge"},
         inputs: {area: {kind: "catalogSelection", selection: preparationSelections[1]}, stack: {kind: "earthEngine", year: 2017, interpolation: {era5_daily: "nearest"}},
             references: {kind: "raster", source: h.context.rasters[3]}, habitat_mask: null, preparation: {resampling: {reference_mask: "nearest"}}}});
     await h.controller.showRun(artifacts.jobId);
+    assert.equal(h.view.run.inputMapHost.hidden, false);
+    h.controller.setAllowedModelIds([habitat.id]);
+    assert.equal(h.view.run.inputMapHost.hidden, true);
+    assert.equal(h.requests.length, 0);
+    h.controller.setAllowedModelIds([local.id]);
     const saved = h.view.run.inputMap;
     assert.equal(saved.root.hidden, false);
     assert.deepEqual(saved.variable.children.map(option => option.textContent), ["Annual precipitation"]);

@@ -76,8 +76,9 @@ test("Raster clip captures every polygon group member and its own filter", async
     assert.match(controls.areaDescription.textContent, /North basin/);
     assert.equal(view.setup.run.disabled, true);
 
-    h.context.vectors = [north, south];
+    h.context.vectors = [north, south].map(source => ({...source, viewId: source.key, key: `local:view:${crypto.randomUUID()}`}));
     h.controller.refreshMapLayers();
+    assert.equal(view.setup.run.disabled, false, "reopening both filtered views preserves the group");
     await h.controller.submit();
     assert.deepEqual(h.submitted[0].inputs.area, {
         kind: "polygonGroup", name: "River basins",

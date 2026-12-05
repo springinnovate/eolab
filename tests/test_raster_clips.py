@@ -6,6 +6,8 @@ import hashlib
 import json
 from pathlib import Path
 import time
+import tracemalloc
+from unittest.mock import Mock
 
 from affine import Affine
 import numpy
@@ -14,6 +16,7 @@ import rasterio
 from rasterio.features import geometry_mask
 from rasterio.transform import from_origin
 from pydantic import ValidationError
+from shapely.geometry import box, mapping
 
 from eolab_app.execution.bounded_process import (
     ProcessDeadlineError,
@@ -28,6 +31,7 @@ from eolab_app.processing.clip_models import (
     ClipPolygonGroupMember,
     ClipSpec,
 )
+from eolab_app.processing import raster_clip
 from eolab_app.processing.raster_clip import create_clip
 from catalog_selection_support import write_selection
 from raster_clip_support import LIMITS, make_spec
@@ -64,16 +68,21 @@ def test_plan_rejects_implicit_whole_arbitrary_sources_and_ambiguous_area(
         ClipInputs(**SOURCE, **extra)
 
 
-@pytest.mark.parametrize("whole", [False, True])
+@pytest.mark.parametrize(
+    "bounds",
+    [None, (0.03, 3.1, 6.8, 9.98), (0.64, 3.60, 6.40, 9.36)],
+)
 def test_clip_preserves_native_grid_values_zero_metadata_and_cog(
     tmp_path: Path,
-    whole: bool,
+    bounds: tuple[float, float, float, float] | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Compare every exported pixel and validity value against the original grid.
 
     Args:
         tmp_path: Isolated source and attempt directories.
-        whole: Export every native pixel instead of a geographic rectangle.
+        bounds: Whole source, partial edge blocks, or a block-aligned crop.
+        monkeypatch: Observe the order and extents of native pixel reads.
     """
     values = numpy.arange(720 * 720, dtype="int32").reshape(720, 720) - 100
     values[10:20, 10:20] = -9999
@@ -81,14 +90,26 @@ def test_clip_preserves_native_grid_values_zero_metadata_and_cog(
     path = write_source(tmp_path / "input.tif", values, nodata=-9999)
     area = (
         ClipArea(kind="wholeRaster", bounds=None)
-        if whole
-        else ClipArea(kind="bounds", bounds=(0.03, 3.1, 6.8, 9.98))
+        if bounds is None
+        else ClipArea(kind="bounds", bounds=bounds)
     )
     spec = make_spec(path, area)
     spec = ClipSpec.model_validate_json(spec.model_dump_json(by_alias=True))
     attempt = tmp_path / "attempt"
     attempt.mkdir()
+    reads = Mock(wraps=raster_clip.read_native_raster_block)
+    monkeypatch.setattr(raster_clip, "read_native_raster_block", reads)
     artifact = create_clip(path, spec, attempt, LIMITS)
+    with rasterio.open(path) as original:
+        window = rasterio.windows.Window(*spec.grid.window)
+        expected_reads = [
+            block
+            for _, block in original.block_windows(1)
+            if rasterio.windows.intersect(block, window)
+        ]
+        assert [call.args[1] for call in reads.call_args_list] == expected_reads
+    progress = json.loads((attempt / "progress.json").read_text())
+    assert progress["completedBlocks"] == progress["totalBlocks"] == len(expected_reads)
     with rasterio.open(attempt / "result.tif") as result:
         assert result.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
         assert result.overviews(1)
@@ -102,12 +123,21 @@ def test_clip_preserves_native_grid_values_zero_metadata_and_cog(
         assert tuple(result.transform)[:6] == spec.grid.transform
         data = result.read(1, masked=True)
         col, row, width, height = spec.grid.window
-        if whole:
+        if bounds is None:
             assert (col, row, height, width) == (0, 0, *values.shape)
             with rasterio.open(path) as original:
                 assert result.transform == original.transform
                 assert numpy.array_equal(result.read_masks(1), original.read_masks(1))
         expected = values[row : row + height, col : col + width]
+        expected_mask = expected == -9999
+        if bounds is not None:
+            expected_mask |= geometry_mask(
+                [mapping(box(*bounds))],
+                out_shape=result.shape,
+                transform=result.transform,
+                all_touched=True,
+            )
+        assert numpy.array_equal(numpy.ma.getmaskarray(data), expected_mask)
         assert numpy.array_equal(data.data[~data.mask], expected[~data.mask])
         assert numpy.count_nonzero((data.data == 0) & ~data.mask) >= 400
         assert data.count() == artifact.valid_pixels
@@ -120,6 +150,53 @@ def test_clip_preserves_native_grid_values_zero_metadata_and_cog(
     )
     assert not list(attempt.glob("*.msk"))
     assert not (attempt / "window.tif").exists()
+
+
+def test_clip_starts_reading_before_allocating_all_source_block_indexes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Start reading a sparse 65,536-block source with bounded coordinate storage.
+
+    Args:
+        tmp_path: Isolated sparse source and attempt directory.
+        monkeypatch: Stop at the first native read to avoid encoding a large COG.
+    """
+    path = tmp_path / "sparse.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=4096,
+        height=4096,
+        count=1,
+        dtype="uint8",
+        tiled=True,
+        blockxsize=16,
+        blockysize=16,
+        SPARSE_OK=True,
+        transform=from_origin(0, 10, 0.001, 0.001),
+        crs="EPSG:4326",
+    ):
+        pass
+    spec = make_spec(path, ClipArea(kind="wholeRaster", bounds=None))
+
+    def measure_first_read(*_args: object) -> None:
+        """Measure live reader allocations before unwinding this clip attempt."""
+        snapshot = tracemalloc.take_snapshot().filter_traces(
+            [tracemalloc.Filter(True, "*source_contract.py")]
+        )
+        assert sum(stat.size for stat in snapshot.statistics("filename")) < 256 * 1024
+        raise InterruptedError
+
+    read = Mock(side_effect=measure_first_read)
+    monkeypatch.setattr(raster_clip, "read_native_raster_block", read)
+    tracemalloc.start()
+    try:
+        with pytest.raises(InterruptedError):
+            create_clip(path, spec, tmp_path, LIMITS)
+        assert read.call_count == 1
+    finally:
+        tracemalloc.stop()
 
 
 @pytest.mark.parametrize("group_sources", [False, True])
@@ -174,6 +251,7 @@ def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
                 ),
             ),
             write_selection(tmp_path / "outside.gpkg", [outside]),
+            write_selection(tmp_path / "empty.gpkg", []),
         )
         area = ClipArea(
             kind="polygonGroup",

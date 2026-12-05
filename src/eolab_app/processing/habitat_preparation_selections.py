@@ -37,7 +37,6 @@ if TYPE_CHECKING:
         HabitatTilePlan,
     )
     from eolab_app.processing.habitat_models import HabitatRequest
-    from eolab_app.processing.ports import JobStore
 
 
 class HabitatPreparationSelections(Protocol):
@@ -239,48 +238,6 @@ class PostgresHabitatPreparationSelections:
             )
 
 
-async def import_retained_habitat_preparation_selections(
-    jobs: JobStore, store: HabitatPreparationSelections
-) -> None:
-    """Retain existing preparation selections before their job history expires.
-
-    Import reads validated, unexpired preparation inputs through their owning
-    history contract. Repeated worker startup does not duplicate references.
-
-    Args:
-        jobs: Existing paginated administrator job-history reader.
-        store: Durable preparation references to original Catalog selections.
-
-    Raises:
-        ProcessingError: If history or preparation references cannot be read or saved.
-        ValueError: If retained preparation metadata violates its persisted schema.
-    """
-    from eolab_app.processing.habitat_preparation import (
-        get_retained_habitat_preparation_inputs,
-    )
-    from eolab_app.processing.habitat_preparation_models import (
-        HABITAT_PREPARATION_OWNER,
-        OPERATION,
-    )
-
-    before = None
-    while True:
-        rows = await asyncio.to_thread(
-            jobs.list_session_jobs_page,
-            HABITAT_PREPARATION_OWNER,
-            (OPERATION,),
-            100,
-            before,
-        )
-        for row in rows:
-            inputs = get_retained_habitat_preparation_inputs(row)
-            if inputs is not None:
-                await asyncio.to_thread(store.record, inputs.selection)
-        if len(rows) < 100:
-            return
-        before = rows[-1]["created_at"], rows[-1]["id"]
-
-
 async def get_habitat_preparation_coverage(
     selection: CatalogSelection,
     year: int,
@@ -326,7 +283,7 @@ async def get_habitat_preparation_coverage(
             "Catalog selections for prepared Ecosystem Condition inputs are not available on this server. Ask an administrator to check the service configuration.",
             503,
         )
-    resolved = await _authorize_preparation_selection(selection, store, selections)
+    resolved = await authorize_preparation_selection(selection, store, selections)
     from eolab_app.processing.habitat_cache import read_planned_habitat_coverage
 
     return await read_planned_habitat_coverage(
@@ -340,7 +297,7 @@ async def get_habitat_preparation_coverage(
     )
 
 
-async def _authorize_preparation_selection(
+async def authorize_preparation_selection(
     selection: CatalogSelection,
     store: HabitatPreparationSelections,
     selections: CatalogSelectionReader,
@@ -409,7 +366,7 @@ async def validate_habitat_preparation_selection(
             503,
         )
     try:
-        resolved = await _authorize_preparation_selection(
+        resolved = await authorize_preparation_selection(
             request.catalogSelection,
             dependencies.preparation_selections,
             dependencies.selections,

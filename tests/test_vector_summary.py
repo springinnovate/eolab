@@ -95,6 +95,7 @@ def summary_source(
     rows: list[tuple[Any, int | float | str | None]],
     *,
     group_name: str = "state_name",
+    group_type: str = "str",
     value_name: str = "total_es",
     numeric_type: str = "float",
     candidate: VectorFilter | None = None,
@@ -107,6 +108,7 @@ def summary_source(
         directory: Isolated test source/output directory.
         rows: Group and value attributes, with one distinct polygon per row.
         group_name: Native grouping-column name for collision coverage.
+        group_type: Fiona source type for the grouping column.
         value_name: Native numeric-column name, including long names.
         numeric_type: Fiona source type for the value column.
         candidate: Optional exact selection predicate.
@@ -125,7 +127,7 @@ def summary_source(
         crs="EPSG:4326",
         schema={
             "geometry": "Unknown" if geometries is not None else "Polygon",
-            "properties": {group_name: "str", value_name: numeric_type},
+            "properties": {group_name: group_type, value_name: numeric_type},
         },
         GEOMETRY_NAME="source_geometry",
         FID="source_fid",
@@ -416,6 +418,26 @@ def test_integer_statistics_preserve_precision_and_choose_output_type(
         value = next(iter(result)).properties[f"{statistic}_total_es"]
         assert type(value) is (int if integer_output else float)
         assert value == expected
+
+
+def test_signed_int16_group_and_value_fields(tmp_path: Path) -> None:
+    """Publish a signed integer group and a sum wider than the source values.
+
+    Args:
+        tmp_path: Directory for the native source and published GeoPackages.
+    """
+    source, spec = summary_source(
+        tmp_path,
+        [(-3, 32000), (-3, 1000)],
+        group_type="int16",
+        numeric_type="int16",
+    )
+    calculate_vector_summary(source, spec, tmp_path)
+    with fiona.open(tmp_path / "result.gpkg", layer="summary") as result:
+        (feature,) = result
+        assert feature.properties["state_name"] == -3
+        assert feature.properties["sum_total_es"] == 33000
+        assert type(feature.properties["sum_total_es"]) is int
 
 
 def test_integer_mean_does_not_require_its_sum_to_fit_int64(tmp_path: Path) -> None:

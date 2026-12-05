@@ -21,8 +21,6 @@ import shapely
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from eolab_app.processing.model_definitions import (
-    EQUIVALENT_RECIPE_DIGEST,
-    PREVIOUS_RECIPE_DIGEST,
     FixedInputBinding,
     ModelSchema,
     ModelRegistry,
@@ -210,9 +208,7 @@ def build_model_calculation_request(
     """Bind a YAML recipe to its registered operation request.
 
     Checks the selected recipe version and checksum, applies parameter defaults,
-    and saves the effective inputs alongside the calculation request. A saved
-    setup from the explicitly supported Ridge-only recipe uses the current
-    definition and its defaults when submitted as a new run.
+    and saves the effective inputs alongside the calculation request.
 
     Args:
         request: The model, datasets, analysis area, parameters and label submitted by a user.
@@ -227,14 +223,7 @@ def build_model_calculation_request(
     """
     definition = registry.get(request.model.id, request.model.version)
     digest = definition.digest
-    same_inputs_and_parameters = request.model.definitionSha256 in (
-        digest,
-        EQUIVALENT_RECIPE_DIGEST.get(digest),
-    )
-    if not same_inputs_and_parameters and (
-        PREVIOUS_RECIPE_DIGEST.get(digest) != request.model.definitionSha256
-        or request.parameters
-    ):
+    if request.model.definitionSha256 != digest:
         raise ProcessingError(
             "model_changed",
             "The model definition changed. Refresh model setup before running.",
@@ -258,7 +247,6 @@ def build_model_calculation_request(
             {
                 "model": {
                     **request.model.model_dump(),
-                    "definitionSha256": digest,
                     "definition": definition,
                 },
                 "inputs": request.inputs,
@@ -353,8 +341,6 @@ def build_model_job_submission(
         export and at least seven days of result/detail retention after completion.
         It does not join another run's calculation.
 
-    Raises:
-        ProcessingError: If the saved recipe and inputs exceed the YAML size limits.
     """
     definition = invocation.model.definition
     operation = get_model_operation(definition.steps[0].operation)
@@ -407,7 +393,6 @@ def build_model_job_submission(
             name: describe_model_raster_source(identity)
             for name, identity in additional_sources.items()
         }
-    export_yaml(metadata, run=True)
     spec = ModelRunSpec(
         calculation=prepared.specification,
         implementationRevision=revision,
@@ -549,7 +534,6 @@ def record_model_preparation(
         The original recipe and selected inputs remain unchanged.
 
     Raises:
-        ProcessingError: If the updated Run YAML exceeds its document limits.
         ValidationError: If the stored model or prepared calculation is invalid.
         ValueError: If the prepared operation differs from the saved recipe.
     """
@@ -587,7 +571,6 @@ def record_model_preparation(
             ),
         }
     )
-    export_yaml(metadata, run=True)
     return replace(
         prepared,
         operation=MODEL_OPERATION,
@@ -646,11 +629,12 @@ def serialize_model_job(row: dict[str, Any]) -> dict[str, Any]:
         Running progress includes an installed operation's stage description when
         available. Unknown phases or unavailable operations omit the description;
         the response schema validates the resulting progress before delivery.
-        Completed results use their recorded numerical policy; expired results
-        have no download links.
+        Completed runs retain their file inventory if the operation has retired.
+        Installed operations also describe their result using its recorded numerical
+        policy. Expired results have no download links.
 
     Raises:
-        ProcessingError: If a completed result's operation or format is unsupported.
+        ProcessingError: If a completed file format disagrees with its installed operation.
     """
     summary = row["summary"]
     status = row["status"]
@@ -675,8 +659,10 @@ def serialize_model_job(row: dict[str, Any]) -> dict[str, Any]:
     stages = progress.get("stages", [])
     estimate = None
     forecast = status in {"queued", "running"} and "timingWork" in summary
+    operation = None
     if (
-        stages
+        artifact is not None
+        or stages
         or forecast
         or (status == "running" and isinstance(measured["phase"], str))
     ):
@@ -701,8 +687,7 @@ def serialize_model_job(row: dict[str, Any]) -> dict[str, Any]:
     measured["stages"] = stages
     identifier = row["id"]
     result = None
-    if artifact is not None:
-        operation = get_model_operation(summary["operationId"])
+    if artifact is not None and operation is not None:
         if artifact["media_type"] != operation.output.media_type:
             raise ProcessingError(
                 "invalid_model_result",
@@ -877,7 +862,7 @@ def export_model_job_yaml(row: dict[str, Any], *, run: bool) -> bytes:
 
     Raises:
         ProcessingError: If the job is not a model run, was deleted, or its saved
-            metadata expired; also if the YAML exceeds export limits.
+            metadata expired.
         ValidationError: If the saved recipe or execution details are invalid.
     """
     invocation = read_model_invocation(row)

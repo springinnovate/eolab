@@ -84,16 +84,20 @@ def test_registry_requires_matching_primary_source_declarations(
 
 
 @pytest.mark.parametrize("explicit_type", [False, True])
-@pytest.mark.parametrize("output_kind", ["vector", "report"])
+@pytest.mark.parametrize(("output_kind", "media_type"), [
+    ("vector", "application/json"), ("report", "application/json"),
+    ("statistics", "text/csv"), ("timeSeries", "application/json"),
+])
 def test_registry_rejects_an_unsupported_primary_result(
-    monkeypatch: pytest.MonkeyPatch, explicit_type: bool, output_kind: str
+    monkeypatch: pytest.MonkeyPatch, explicit_type: bool, output_kind: str, media_type: str
 ) -> None:
-    """Reject unsupported vector formats and administrator reports in Model YAML.
+    """Reject primary formats or presentations that cannot appear in a public result.
 
     Args:
         monkeypatch: Isolated trusted-operation registration.
         explicit_type: Whether YAML declares the type or uses the operation's default.
-        output_kind: Registered primary result without a public model-run contract.
+        output_kind: Registered primary output kind.
+        media_type: Declared file format for the download presentation.
     """
     document = ModelRegistry.load_installed().get("raster-clip", "1.1.0").to_document()
     original = operation_registry.get_model_operation("raster.clip.v1")
@@ -102,7 +106,7 @@ def test_registry_rejects_an_unsupported_primary_result(
         original.id: replace(
             original,
             output=OperationOutput(
-                "features", output_kind, "download", "application/json", "Result"
+                "features", output_kind, "download", media_type, "Result"
             ),
         ),
     }
@@ -226,10 +230,8 @@ def test_discovery_and_recipe_export_need_no_catalog_or_renderer(
 
     definition = ModelRegistry.load_installed().get("raster-summary", "1.1.0")
     definitions = tuple(
-        ModelDefinition.model_validate(
-            {**definition.to_document(), "version": f"1.0.{index}"}
-        )
-        for index in range(model_count)
+        ModelDefinition.model_validate({**definition.to_document(), "version": version})
+        for version in [*(f"1.0.{index}" for index in range(model_count)), "20261204.202612041230.1234567890"]
     )
     registry = ModelRegistry(definitions)
     app = FastAPI()
@@ -242,11 +244,11 @@ def test_discovery_and_recipe_export_need_no_catalog_or_renderer(
         response = client.get("/api/processing/models")
         assert response.status_code == 200, response.text
         models = response.json()["models"]
-        assert len(models) == model_count
+        assert len(models) == model_count + 1
         assert {model["version"]: model["definitionSha256"] for model in models} == {
             item.version: item.digest for item in definitions
         }
-        model = models[0]
+        model = next(item for item in models if len(item["version"]) == 32)
         recipe = client.get(
             f"/api/processing/models/raster-summary/versions/{model['version']}/yaml"
         )
@@ -410,6 +412,7 @@ def test_yaml_rejects_unsupported_or_unbounded_documents(document: bytes) -> Non
         {"steps": []},
         {"executionProfile": "/tmp/profile"},
         {"id": "../model"},
+        {"version": "20261204.202612041230.12345678901"},
     ],
 )
 def test_definition_rejects_invalid_contract_fields(change: dict[str, Any]) -> None:

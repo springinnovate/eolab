@@ -218,6 +218,7 @@ def create_app(
             "conflict": 409,
             "capacity": 503,
             "invalid_request": 422,
+            "request_too_large": 413,
         }[exc.code]
         response = error_response(status, exc.code, str(exc))
         if status == 503:

@@ -108,6 +108,7 @@ def _read_summary_schema(
         if group_type.split(":", 1)[0] not in {
             "str",
             "int",
+            "int16",
             "int32",
             "int64",
             "float",
@@ -120,7 +121,7 @@ def _read_summary_schema(
         integer_fields = {}
         for name in value_fields:
             value_type = fields[name].split(":", 1)[0]
-            if value_type not in {"int", "int32", "int64", "float"}:
+            if value_type not in {"int", "int16", "int32", "int64", "float"}:
                 raise ProcessingError(
                     "invalid_vector_summary_fields",
                     "Choose numeric fields to summarize.",

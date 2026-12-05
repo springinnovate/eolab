@@ -92,6 +92,47 @@ def test_publish_only_declared_files_and_account_inventory(tmp_path: Path) -> No
     assert not published.exists()
 
 
+def test_private_fit_is_verified_with_outputs_but_has_no_download_id(
+    tmp_path: Path,
+) -> None:
+    """Publish the complete fit only after verification, without adding a public file.
+
+    Args:
+        tmp_path: An isolated private Processing volume.
+    """
+    from eolab_app.processing.artifact_manifest import PrivateAttachment
+
+    storage, path, declarations = workspace(tmp_path)
+    data = b"completed scientific fit"
+    name = "habitat-fit.bin"
+    (path / name).write_bytes(data)
+    attachment = PrivateAttachment(
+        request_key="a" * 64,
+        training_key="b" * 64,
+        storage_name=name,
+        size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+    )
+    cancelled = Event()
+    cancelled.set()
+    with pytest.raises(ProcessingError):
+        storage.publish(ATTEMPT, declarations, cancelled, private_attachment=attachment)
+    assert not (tmp_path / "results" / ATTEMPT).exists()
+    (path / name).write_bytes(b"broken")
+    with pytest.raises(ProcessingError):
+        storage.publish(ATTEMPT, declarations, Event(), private_attachment=attachment)
+    assert not (tmp_path / "results" / ATTEMPT).exists()
+    (path / name).write_bytes(data)
+    manifest = storage.publish(
+        ATTEMPT, declarations, Event(), private_attachment=attachment
+    )
+    assert storage.artifact_path(ATTEMPT, name).read_bytes() == data
+    assert {file.storage_name for file in manifest.files} == {
+        item.storage_name for item in declarations
+    }
+    assert name not in (tmp_path / "results" / ATTEMPT / "manifest.json").read_text()
+
+
 @pytest.mark.parametrize(
     "invalid",
     [

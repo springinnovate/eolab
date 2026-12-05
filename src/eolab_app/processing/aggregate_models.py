@@ -8,6 +8,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidatorFunctionWrapHandler,
+    field_validator,
     ModelWrapValidatorHandler,
     PrivateAttr,
     SerializerFunctionWrapHandler,
@@ -113,6 +115,7 @@ class AggregatePlanRequest(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+    _uses_area: bool = PrivateAttr(default=True)
     sources: Annotated[
         dict[Alias, RasterAnalysisSourceReference], Field(min_length=1, max_length=1)
     ]
@@ -171,9 +174,31 @@ class AggregatePlanRequest(BaseModel):
         language = AggregateValidationRequest(
             alias=next(iter(request.sources)), calculations=request.calculations
         )
+        request._uses_area = language._uses_area
         if request.pixelPoint is None and language._uses_pixel_point:
             raise ValueError("Choose a map location for pixelValue(a)")
         return request
+
+
+    def for_execution(self) -> Self:
+        """Return the raster and sampling inputs actually used by these formulas.
+
+        Returns:
+            This request when its area is used or already represents the whole
+            grid. Point-only formulas keep the authorized raster and exact point
+            without admitting an unrelated geographic area or polygon upload.
+        """
+        if self._uses_area or self.wholeRaster:
+            return self
+        return self.model_copy(
+            update={
+                "selectedBounds": None,
+                "samplingBox": None,
+                "catalogSelection": None,
+                "polygonArea": None,
+                "wholeRaster": True,
+            }
+        )
 
 
 class AggregateJobRequest(AggregatePlanRequest):
@@ -223,6 +248,32 @@ class AggregateArea(BaseModel):
     geometries: tuple[dict[str, object], ...] = ()
     catalogSelection: ModelVectorSelection | None = None
     resolved: ResolvedCatalogSelection | None = Field(default=None, exclude=True)
+
+    @classmethod
+    def from_uploaded_polygons(
+        cls, polygons: PolygonSummaryInput, reference: PolygonAreaReference
+    ) -> Self:
+        """Capture validated uploaded polygons under their requested content identity.
+
+        Args:
+            polygons: Ring-validated coordinates returned by the owned upload reader.
+            reference: The caller's authorized upload identity and expected checksum.
+
+        Returns:
+            A private calculation area with bounds derived from those coordinates.
+
+        Raises:
+            ValueError: If the uploaded coordinates disagree with the expected checksum.
+        """
+        checksum = polygons.geometry_hash()
+        if checksum != reference.sha256:
+            raise ValueError("Polygon geometry does not match its calculation area identity")
+        return cls.model_construct(
+            kind="polygons",
+            bounds=polygons.bounds(),
+            geometryHash=checksum,
+            geometries=tuple(p.model_dump(mode="json") for p in polygons.polygons),
+        )
 
     @model_validator(mode="after")
     def require_area_contract(self) -> "AggregateArea":
@@ -330,6 +381,25 @@ class UnpreparedCalculation(BaseModel):
     operation: Literal["raster.aggregate.v1"] = OPERATION_VERSION
     request: AggregatePlanRequest
     polygonArea: AggregateArea | None = None
+
+    @field_validator("polygonArea", mode="wrap")
+    @classmethod
+    def reuse_uploaded_area(
+        cls, value: Any, handler: ValidatorFunctionWrapHandler
+    ) -> AggregateArea | None:
+        """Keep an admitted area for this batch member or validate a stored area.
+
+        Args:
+            value: An owned area captured by admission, raw saved inputs or None.
+            handler: Pydantic validation for the persisted polygon-area field.
+
+        Returns:
+            The admitted area, the validated saved area or None.
+
+        Raises:
+            ValueError: If the stored area violates its geometry or identity contract.
+        """
+        return value if isinstance(value, AggregateArea) else handler(value)
 
     @model_validator(mode="after")
     def check_uploaded_polygon_copy(self) -> "UnpreparedCalculation":

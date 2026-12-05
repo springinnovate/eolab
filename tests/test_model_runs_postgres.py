@@ -960,10 +960,31 @@ def test_raster_calculator_publishes_an_owned_geotiff(model_boundary: Any) -> No
         "layers": [
             {"alias": "a", "source": SOURCE, "resampling": "nearest"},
             {"alias": "b", "source": SOURCE, "resampling": "mean"},
+            {
+                "alias": "unused",
+                "source": {**SOURCE, "itemId": "geotiff-" + "f" * 24},
+                "resampling": "nearest",
+            },
         ],
         "expression": "max(0, b - a) + 2",
         "grid": {"kind": "match", "alias": "a"},
     }
+    for expression, grid_alias in [
+        ("unused", "a"),
+        ("area_max(unused)", "a"),
+        ("a", "unused"),
+    ]:
+        calculation = {
+            **body["inputs"]["calculation"],
+            "expression": expression,
+            "grid": {"kind": "match", "alias": grid_alias},
+        }
+        rejected = post_model_run(
+            client, {**body, "inputs": {**body["inputs"], "calculation": calculation}}
+        )
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["code"] == "source_unavailable"
+
     job = submit(client, body)
     assert client.portal.call(worker.run_once)
     base = f"/api/processing/jobs/{job['jobId']}"
@@ -1100,7 +1121,7 @@ def drawing_attachment(collection: dict[str, Any]) -> tuple[dict[str, Any], dict
 def test_polygon_flow_area_publishes_the_selected_direction_as_a_geotiff(
     model_boundary: Any, boundary: Any, source_origin: str
 ) -> None:
-    """Run, publish and download a known mask through ordinary Processing endpoints.
+    """Run the production native worker and download its expected flow mask.
 
     Args:
         model_boundary: Real model HTTP routes, worker and publication service.
@@ -1108,6 +1129,8 @@ def test_polygon_flow_area_publishes_the_selected_direction_as_a_geotiff(
             the vector selection API.
         source_origin: Supply the seed from the catalog, a drawing, or a filtered layer with several contributors.
     """
+    from eolab_app.processing.native_processes import create_native_process
+
     vector_client, _, dem_path, _, _ = boundary
     client, worker, service = model_boundary
     with rasterio.open(dem_path) as dem:
@@ -1156,7 +1179,11 @@ def test_polygon_flow_area_publishes_the_selected_direction_as_a_geotiff(
     assert invalid.status_code == 422
     assert invalid.json()["detail"]["code"] == "invalid_model_inputs"
     run = submit(client, body, documents)
-    assert client.portal.call(worker.run_once)
+    worker.native = create_native_process(worker.limits)
+    try:
+        assert client.portal.call(worker.run_once)
+    finally:
+        client.portal.call(worker.native.close)
     identifier = run["jobId"]
     base = f"/api/processing/jobs/{identifier}"
     ready = client.get(base).json()
@@ -1618,6 +1645,44 @@ def test_model_owner_idempotency_pagination_and_cancel(
     )
 
 
+def test_model_history_retains_files_after_an_operation_is_retired(
+    model_boundary: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep an owner's mixed Runs page and current cancellation available after retirement.
+
+    Args:
+        model_boundary: Real model HTTP, PostgreSQL and native raster worker.
+        monkeypatch: Remove the clip implementation after publication.
+    """
+    from eolab_app.processing import model_operations
+
+    client, worker, _ = model_boundary
+    clip = submit(client, model_request(client, "raster-clip"))
+    assert client.portal.call(worker.run_once)
+    clip_url = f"/api/processing/jobs/{clip['jobId']}"
+    published = client.get(clip_url).json()
+    assert published["result"] is not None
+    files = published["artifacts"]["files"]
+    current = submit(client, model_request(client, "raster-summary"))
+    installed = dict(model_operations.OPERATIONS)
+    del installed["raster.clip.v1"]
+    monkeypatch.setattr(model_operations, "OPERATIONS", installed)
+
+    response = client.get("/api/processing/model-runs")
+    assert response.status_code == 200, response.text
+    newest, retired = response.json()["jobs"]
+    assert newest["jobId"] == current["jobId"] and newest["status"] == "queued"
+    assert retired["jobId"] == clip["jobId"] and retired["status"] == "ready"
+    assert retired["result"] is None
+    assert retired["artifacts"]["files"] == files
+    assert client.get(files[0]["url"]).status_code == 200
+    assert client.get(clip_url).json()["artifacts"] == published["artifacts"]
+    cancelled = client.post(
+        f"/api/processing/jobs/{current['jobId']}/cancel", headers=HEADERS
+    )
+    assert cancelled.status_code == 202 and cancelled.json()["status"] == "cancelled"
+
+
 def test_model_history_pages_through_more_than_fifty_runs(model_boundary: Any) -> None:
     """Retrieve every retained model run when the session has more than 50.
 
@@ -1830,7 +1895,7 @@ def test_model_origin_size_and_metadata_limits(model_boundary: Any, store: Any) 
     assert (
         client.post(
             "/api/processing/model-runs",
-            content=b" " * 16385,
+            content=b" " * (256 * 1024 + 1),
             headers={**HEADERS, "Content-Type": "application/json"},
         ).status_code
         == 413
@@ -1856,6 +1921,9 @@ def test_model_origin_size_and_metadata_limits(model_boundary: Any, store: Any) 
         ("raster-clip", None),
         ("raster-clip", "catalog"),
         ("raster-clip", "drawing"),
+        ("raster-clip", "filtered"),
+        ("raster-clip", "all-empty"),
+        ("raster-clip", "missing"),
     ],
 )
 def test_model_vector_filter_preserves_catalog_selection(
@@ -1906,6 +1974,14 @@ def test_model_vector_filter_preserves_catalog_selection(
             path = tmp_path / "east.gpkg"
             write_geopackage_layer(path, "mask", crs="EPSG:4326", geometry=east)
             east_selection = register_selection(source_client, path)
+            if second_source in {"filtered", "all-empty"}:
+                east_selection["filter"]["rules"] = [
+                    {"field": "secret", "operator": "eq", "value": "absent"}
+                ]
+            if second_source == "all-empty":
+                selection["filter"] = east_selection["filter"]
+            if second_source == "missing":
+                east_selection["itemId"] = "missing-member"
         area = {
             "kind": "polygonGroup",
             "name": "Selected basins",
@@ -1925,6 +2001,14 @@ def test_model_vector_filter_preserves_catalog_selection(
     job = submit(client, body, documents)
     assert client.portal.call(worker.run_once)
     status = client.get(f"/api/processing/jobs/{job['jobId']}").json()
+    if second_source in {"all-empty", "missing"}:
+        assert status["status"] == "failed", status
+        assert status["error"]["code"] == (
+            "no_overlap" if second_source == "all-empty" else "selection_unavailable"
+        )
+        if second_source == "missing":
+            assert "East basin" in status["error"]["detail"]
+        return
     assert status["status"] == "ready", status
     capture = parse_yaml(
         client.get(f"/api/processing/jobs/{job['jobId']}/run-yaml").content, run=True
@@ -1933,13 +2017,19 @@ def test_model_vector_filter_preserves_catalog_selection(
     if second_source:
         with rasterio.open(boundary[2]) as source:
             expected = geometry_mask(
-                [west, east],
+                [west] if second_source == "filtered" else [west, east],
                 out_shape=source.shape,
                 transform=source.transform,
                 invert=True,
                 all_touched=True,
             )
+            expected_values = source.read(1)[expected]
         assert status["result"]["validPixels"] == numpy.count_nonzero(expected)
+        with rasterio.MemoryFile(client.get(status["result"]["url"]).content) as file:
+            with file.open() as clip:
+                numpy.testing.assert_array_equal(
+                    clip.read(1, masked=True).compressed(), expected_values
+                )
 
 
 @pytest.mark.parametrize("model_id", ["raster-summary", "raster-clip"])
@@ -2239,13 +2329,42 @@ def test_clip_model_download_matches_existing_clip_and_keeps_ownership(
     body = model_request(client, "raster-clip")
     job = submit(client, body)
     assert submit(client, body)["jobId"] == job["jobId"]
+    flat = clip_inputs(client)
+    ordinary_key = uuid4().hex
     ordinary = client.post(
         "/api/processing/raster-clips",
-        json={**clip_inputs(client), "requestId": uuid4().hex},
+        json={**flat, "requestId": ordinary_key},
         headers=HEADERS,
     )
     assert ordinary.status_code == 202
     assert ordinary.json()["jobId"] != job["jobId"]
+    source = {key: flat[key] for key in ("collectionId", "itemId")}
+    nested_key = uuid4().hex
+    nested_inputs = {"source": source, "selectedBounds": flat["selectedBounds"]}
+    nested = client.post(
+        "/api/processing/raster-clips",
+        json={**nested_inputs, "requestId": nested_key},
+        headers=HEADERS,
+    )
+    assert nested.status_code == 202, nested.text
+    for key, inputs, accepted in (
+        (ordinary_key, nested_inputs, ordinary),
+        (nested_key, flat, nested),
+    ):
+        retried = client.post(
+            "/api/processing/raster-clips",
+            json={**inputs, "requestId": key},
+            headers=HEADERS,
+        )
+        assert retried.status_code == 202, retried.text
+        assert retried.json()["jobId"] == accepted.json()["jobId"]
+    changed = client.post(
+        "/api/processing/raster-clips",
+        json={"source": source, "wholeRaster": True, "requestId": ordinary_key},
+        headers=HEADERS,
+    )
+    assert changed.status_code == 409, changed.text
+    assert changed.json()["detail"]["code"] == "request_conflict"
     assert client.portal.call(worker.run_once)
     assert client.portal.call(worker.run_once)
     ready = client.get(f"/api/processing/jobs/{job['jobId']}").json()
@@ -2263,8 +2382,12 @@ def test_clip_model_download_matches_existing_clip_and_keeps_ownership(
     assert hashlib.sha256(download.content).hexdigest() == result["sha256"]
     partial = client.get(result["url"], headers={"Range": "bytes=0-15"})
     assert partial.status_code == 206 and partial.content == download.content[:16]
+    shared = client.get(f"/api/processing/jobs/{nested.json()['jobId']}").json()
+    assert shared["status"] == "ready", shared
+    assert not client.portal.call(worker.run_once)
     legacy = client.get(f"/api/processing/jobs/{ordinary.json()['jobId']}").json()
     assert legacy["status"] == "ready", legacy
+    assert shared["result"]["sha256"] == legacy["result"]["sha256"]
     with (
         rasterio.MemoryFile(download.content) as file,
         file.open() as clipped,
