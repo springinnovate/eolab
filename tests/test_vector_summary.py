@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from sys import float_info
 from typing import Any
+from unittest.mock import patch
 
 import fiona
 import numpy as np
@@ -18,6 +19,7 @@ from shapely.geometry.base import BaseGeometry
 
 from eolab_app.attribute_filter import VectorFilter
 from eolab_app.catalog_selection import CatalogSelection, ResolvedCatalogSelection
+from eolab_app.processing import vector_summary
 from eolab_app.processing.model_definitions import ModelRegistry
 from eolab_app.processing.model_run_contracts import ModelRunRequest
 from eolab_app.processing.model_runs import build_model_calculation_request
@@ -203,7 +205,20 @@ def test_groups_preserve_exact_values_nulls_and_disconnected_parts(
             ("missing", None),
         ],
     )
-    artifact = calculate_vector_summary(source, spec, tmp_path)
+    # Group one finishes quickly, group two takes over half a second, and the
+    # final group finishes immediately afterward.
+    with (
+        patch("time.monotonic", side_effect=(10.0, 10.1, 10.7, 10.71)),
+        patch.object(
+            vector_summary, "write_progress", wraps=vector_summary.write_progress
+        ) as progress,
+    ):
+        artifact = calculate_vector_summary(source, spec, tmp_path)
+    assert [
+        call.args[2]
+        for call in progress.call_args_list
+        if call.args[1] == "merging_vector_groups"
+    ] == [0, 2, 3]
     values = read_summary(tmp_path / "result.gpkg")
     assert {key: pair[0] for key, pair in values.items()} == {
         "A": 1,
