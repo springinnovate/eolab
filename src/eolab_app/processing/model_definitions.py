@@ -568,6 +568,30 @@ def validate_operation(definition: ModelDefinition) -> None:
     contract = OPERATIONS.get(step.operation)
     valid = contract is not None
     if contract is not None:
+        for roles in contract.vector_picker_roles:
+            binding = step.inputs.get(roles.argument)
+            if not isinstance(binding, InputBinding):
+                raise ProcessingError(
+                    "unsupported_model_operation",
+                    f"The operation requires a vector picker for {roles.argument}.",
+                )
+            source = definition.inputs[binding.input]
+            rows = source.rows
+            for location, required, declared in (
+                ("fields", roles.fields, source.fields),
+                ("rows.fields", roles.row_fields, rows.fields if rows else {}),
+                (
+                    "rows.parameters",
+                    roles.row_parameters,
+                    rows.parameters if rows else {},
+                ),
+            ):
+                for role in required:
+                    if role not in declared:
+                        raise ProcessingError(
+                            "unsupported_model_operation",
+                            f"The operation requires the picker inputs.{binding.input}.{location}.{role}.",
+                        )
         outputs = {
             item.name: item for item in (contract.output, *contract.additional_outputs)
         }
