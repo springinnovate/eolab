@@ -112,7 +112,7 @@ export class ModelsController {
             },
             onVector: (name, key) => void this.chooseVector(name, key), onEditFilter: name => void this.openVectorFilter(name),
             onSubmit: () => void this.submit(), onRetry: () => void this.submit(true),
-            onRefreshRuns: () => void this.loadRuns(), onMore: () => void this.loadRuns(true), onRun: id => void this.showRun(id),
+            onRefreshRuns: () => void this.loadRuns("refresh"), onMore: () => void this.loadRuns("more"), onRun: id => void this.showRun(id),
             onClearRuns: () => this.requestClearFinishedRuns(), onConfirmClearRuns: () => this.deleteFinishedRuns(),
             onKeepRuns: () => {
                 if (!this.state.clearRunsConfirmation?.deleting) { this.state.clearRunsConfirmation = null; this.render(); }
@@ -846,12 +846,7 @@ export class ModelsController {
         this.rememberDeletion(job);
         this.onRunChange(job);
         this.habitatInputMaps.observe(job);
-        if (job.status === "deleted" && this.state.selectedRun === job.jobId) {
-            this.revision += 1;
-            this.state.selectedRun = null; this.state.invocation = null; this.state.invocationError = "";
-            this.state.yaml = null; this.state.deleteConfirmation = null;
-            if (this.state.page === "run") { this.state.page = "runs"; this.view.focusPage("runs"); }
-        }
+        if (job.status === "deleted") this.#closeUnavailableRun(job.jobId);
         this.#updateRunTracking(job.jobId);
         this.state.runs = [...this.runSnapshots.values()].filter(value => value.status !== "deleted")
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.jobId.localeCompare(a.jobId));
@@ -866,22 +861,70 @@ export class ModelsController {
         this.state.observationError = this.jobs.error; this.render();
     }
 
-    /** Load recoverable run history with explicit pagination.
-     * @param {boolean} [more=false] Append the next page instead of refreshing the first.
-     * @return {Promise<void>}
+    /** Close the details of a deleted or pruned run and ignore its outstanding reads.
+     * @param {string} id Run ID confirmed unavailable to this browser.
+     * @return {void}
      */
-    async loadRuns(more = false) {
+    #closeUnavailableRun(id) {
+        if (this.state.selectedRun !== id) return;
+        this.revision += 1;
+        this.state.selectedRun = null; this.state.invocation = null; this.state.invocationError = "";
+        this.state.yaml = null; this.state.deleteConfirmation = null;
+        if (this.state.page === "run") { this.state.page = "runs"; this.view.focusPage("runs"); }
+    }
+
+    /** Check retained runs missing from a history page before updating their status or removing them.
+     * Only the session's status response can distinguish a deleted run, pruned metadata, and a
+     * run that is still available on another page. Preserve newer local changes during either read.
+     * @param {Map<string,Object>} unlisted Snapshots displayed before the history request, excluding listed IDs.
+     * @param {()=>boolean} isCurrent Whether the history refresh or deletion count still owns this response.
+     * @return {Promise<void>} Completion after any confirmed changes reach the model and shared jobs views.
+     * @throws {Error} If the status request fails. The caller presents a retry message.
+     */
+    async #recheckUnlistedRuns(unlisted, isCurrent) {
+        const ids = [...unlisted.keys()].filter(id => this.runSnapshots.get(id) === unlisted.get(id));
+        if (!ids.length) return;
+        const {jobs, unavailableJobIds} = await this.api.readJobStatuses(ids);
+        if (!isCurrent()) return;
+        const updates = jobs.filter(job => {
+            const previous = unlisted.get(job.jobId);
+            return this.runSnapshots.get(job.jobId) === previous &&
+                (job.status !== previous.status || job.updatedAt !== previous.updatedAt);
+        });
+        for (const id of unavailableJobIds) {
+            if (this.runSnapshots.get(id) !== unlisted.get(id)) continue;
+            this.unavailableRunIds.add(id);
+            this.runSnapshots.delete(id);
+            this.#closeUnavailableRun(id);
+            this.#updateRunTracking(id);
+        }
+        if (unavailableJobIds.length) this.state.runs = this.state.runs.filter(job => !this.unavailableRunIds.has(job.jobId));
+        for (const job of updates) this.jobs.accept(job);
+    }
+
+    /** Load a model history page or refresh all runs already displayed in this browser.
+     * @param {"latest"|"refresh"|"more"} [action="latest"] Open the newest page, check all displayed runs, or append an older page.
+     * @return {Promise<void>} Completion after history, confirmed removals, or a retry message appears.
+     */
+    async loadRuns(action = "latest") {
         if (this.state.historyLoading) return;
         const revision = ++this.historyRevision;
+        const isCurrent = () => revision === this.historyRevision && !this.destroyed;
+        const retained = this.state.runs;
         this.state.historyLoading = true; this.state.historyError = ""; this.state.clearRunsMessage = ""; this.render();
         try {
-            const page = await this.api.listModelRuns(more ? this.state.nextCursor : null);
-            if (revision !== this.historyRevision || this.destroyed) return;
+            const page = await this.api.listModelRuns(action === "more" ? this.state.nextCursor : null);
+            if (!isCurrent()) return;
             for (const job of page.jobs) {
                 const current = this.runSnapshots.get(job.jobId);
                 if (!current || current.updatedAt <= job.updatedAt) this.rememberRun(job);
             }
             this.state.nextCursor = page.nextCursor; this.jobs.schedule();
+            if (action === "refresh" || (action === "latest" && page.nextCursor === null)) {
+                const unlisted = new Map(retained.map(job => [job.jobId, job]));
+                for (const job of page.jobs) unlisted.delete(job.jobId);
+                await this.#recheckUnlistedRuns(unlisted, isCurrent);
+            }
         } catch (error) { this.state.historyError = `Data tool runs unavailable: ${error.message}`; }
         finally { this.state.historyLoading = false; this.refreshMapLayers(); this.render(); }
     }
@@ -897,30 +940,21 @@ export class ModelsController {
         this.state.clearRunsConfirmation = confirmation;
         this.state.clearRunsMessage = ""; this.state.historyError = ""; this.render();
         const finishedRunIds = new Set();
-        const unlistedRunIds = new Set(this.state.runs.map(job => job.jobId));
+        const unlisted = new Map(this.state.runs.map(job => [job.jobId, job]));
+        const isCurrent = () => !this.destroyed && this.state.clearRunsConfirmation === confirmation;
         let cursor = null;
         try {
             do {
                 const page = await this.api.listModelRuns(cursor);
-                if (this.destroyed || this.state.clearRunsConfirmation !== confirmation) return;
+                if (!isCurrent()) return;
                 for (const job of page.jobs) {
-                    unlistedRunIds.delete(job.jobId);
+                    unlisted.delete(job.jobId);
                     if (!ACTIVE_JOB_STATES.has(job.status)) finishedRunIds.add(job.jobId);
                 }
                 cursor = page.nextCursor;
             } while (cursor);
-            if (unlistedRunIds.size) {
-                // A different tab may already have deleted a run still displayed here.
-                const statuses = await this.api.readJobStatuses([...unlistedRunIds]);
-                if (this.destroyed || this.state.clearRunsConfirmation !== confirmation) return;
-                for (const id of statuses.unavailableJobIds) {
-                    this.unavailableRunIds.add(id);
-                    this.runSnapshots.delete(id);
-                    this.#updateRunTracking(id);
-                }
-                this.state.runs = this.state.runs.filter(job => !this.unavailableRunIds.has(job.jobId));
-                for (const job of statuses.jobs) this.jobs.accept(job);
-            }
+            await this.#recheckUnlistedRuns(unlisted, isCurrent);
+            if (!isCurrent()) return;
             if (finishedRunIds.size) {
                 confirmation.remainingRunIds = finishedRunIds;
                 confirmation.total = finishedRunIds.size;
