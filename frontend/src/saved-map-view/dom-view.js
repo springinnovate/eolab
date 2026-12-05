@@ -516,7 +516,7 @@ export class SavedMapViewDomView {
     showResults(report) {
         this.#setCancelBlocked(false);
         if (report.loaded === report.total && report.details.length === 0) {
-            this.dialog.removeAttribute("aria-busy");
+            this.dialogDetails.removeAttribute("aria-busy");
             if (this.dialog.open) this.dialog.close("loaded");
             return;
         }
@@ -535,21 +535,31 @@ export class SavedMapViewDomView {
     }
 
     /**
-     * Show loading progress while restoring the saved map's layers.
+     * Open the progress dialog while the saved map's contents are still unknown.
      *
-     * @param {number} layerCount Number of map layers to restore.
      * @return {void}
      */
-    showLoading(layerCount) {
-        this.#prepareDialog(
-            "Opening map…",
-            `Loading ${formatCount(layerCount, "map item")}…`,
-            []
-        );
+    showLoading() {
+        this.#prepareDialog("Opening map…", "Reading the saved map…", []);
         this.cancelButton.hidden = true;
-        this.dialog.setAttribute("aria-busy", "true");
+        this.dialogDetails.setAttribute("aria-busy", "true");
         this.#setCancelBlocked(true);
         this.dialog.showModal();
+    }
+
+    /**
+     * Update the open dialog as each saved item succeeds or fails its check.
+     * @param {number} checked Number of completed layer checks.
+     * @param {number} total Number of items in the saved map.
+     * @return {void}
+     */
+    showLayerProgress(checked, total) {
+        if (total === 0) {
+            this.dialogSummary.textContent = "Applying map settings…";
+            return;
+        }
+        const count = `${checked} of ${formatCount(total, "map item")} checked.`;
+        this.dialogSummary.textContent = checked === total ? `${count} Applying map settings…` : count;
     }
 
     /**
@@ -642,7 +652,7 @@ export class SavedMapViewDomView {
         this.dialogUrl.hidden = true;
         this.dialogUrl.value = "";
         this.dialogDetails.replaceChildren();
-        this.dialog.removeAttribute("aria-busy");
+        this.dialogDetails.removeAttribute("aria-busy");
         this.cancelButton.hidden = false;
         this.dialogDetails.hidden = details.length === 0;
         for (const detail of details) {

@@ -318,12 +318,19 @@ test("author forms retain unavailable child and initial-open choices and reset t
 test("successful shared maps dismiss loading without a final click", () => {
   const { elements, view } = viewFixture();
   const dialog = elements.get("#saved-map-view-dialog");
+  const summary = elements.get("#saved-map-view-dialog-summary");
 
-  view.showLoading(2);
+  view.showLoading();
   assert.equal(elements.get("#saved-map-view-dialog-title").textContent,
     "Opening map…");
-  assert.equal(elements.get("#saved-map-view-dialog-summary").textContent,
-    "Loading 2 map items…");
+  assert.equal(summary.textContent, "Reading the saved map…");
+  view.showLayerProgress(0, 2);
+  assert.equal(summary.textContent, "0 of 2 map items checked.");
+  view.showLayerProgress(1, 2);
+  assert.equal(summary.textContent, "1 of 2 map items checked.");
+  view.showLayerProgress(2, 2);
+  assert.equal(summary.textContent, "2 of 2 map items checked. Applying map settings…");
+  assert.equal(dialog.returnValue, undefined, "progress never closes and reopens the dialog");
   assert.equal(elements.get("#saved-map-view-dialog-details").hidden, true);
   assert.equal(dialog.open, true);
 
@@ -331,13 +338,19 @@ test("successful shared maps dismiss loading without a final click", () => {
 
   assert.equal(dialog.open, false);
   assert.equal(dialog.returnValue, "loaded");
+
+  view.showLoading();
+  view.showLayerProgress(0, 0);
+  assert.equal(summary.textContent, "Applying map settings…");
+  view.showResults({ loaded: 0, total: 0, details: [] });
+  assert.equal(dialog.open, false);
 });
 
 test("partial shared maps retain an actionable result dialog", () => {
   const { elements, view } = viewFixture();
   const dialog = elements.get("#saved-map-view-dialog");
 
-  view.showLoading(2);
+  view.showLoading();
   view.showResults({
     loaded: 1,
     total: 2,
@@ -354,7 +367,7 @@ test("partial shared maps retain an actionable result dialog", () => {
 test("shared maps retain actionable restoration warnings", () => {
   const { elements, view } = viewFixture();
 
-  view.showLoading(1);
+  view.showLoading();
   view.showResults({
     loaded: 1,
     total: 1,
