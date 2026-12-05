@@ -114,10 +114,10 @@ def _write_pixel_percentiles(
 ) -> None:
     """Write exact linear percentiles for a batch of disk-backed pixel series.
 
-    Partition the mapped rows together when they share both requested ranks.
+    Partition populated rows together when they share both requested ranks.
     For differing ranks, sort short series in one native call or partition
-    long series individually. NumPy orders missing values last. All three
-    paths order in place and interpolate only the finite observations.
+    long series individually. NumPy orders missing values last. Contiguous
+    populated rows stay mapped; scattered rows fit in the existing batch target.
 
     Args:
         series: One row per pixel with a column per observation and NaN for
@@ -129,22 +129,26 @@ def _write_pixel_percentiles(
     Raises:
         FloatingPointError: If interpolation exceeds the reducer's float64 range.
     """
-    pixels = np.flatnonzero(counts)
-    if not pixels.size:
+    populated = np.flatnonzero(counts)
+    if not populated.size:
         return
-    positions = (counts[pixels] - 1).astype("float64") * percentile / 100
+    first, stop = populated[0], populated[-1] + 1
+    selected = slice(first, stop) if stop - first == populated.size else populated
+    rows = series[selected]
+    positions = (counts[selected] - 1).astype("float64") * percentile / 100
     lower = np.floor(positions).astype(np.intp)
     upper = np.ceil(positions).astype(np.intp)
     if np.all(lower == lower[0]) and np.all(upper == upper[0]):
-        series.partition((lower[0], upper[0]), axis=1)
-    elif pixels.size >= MIN_BATCH_SORT_ROWS:
-        series.sort(axis=1)
+        rows.partition((lower[0], upper[0]), axis=1)
+    elif len(rows) >= MIN_BATCH_SORT_ROWS:
+        rows.sort(axis=1)
     else:
-        for pixel, low, high in zip(pixels, lower, upper, strict=True):
-            series[pixel].partition((low, high))
+        for row, low, high in zip(rows, lower, upper, strict=True):
+            row.partition((low, high))
     fractions = positions - lower
-    result[pixels] = (
-        series[pixels, lower] * (1 - fractions) + series[pixels, upper] * fractions
+    indexes = np.arange(len(rows))
+    result[selected] = (
+        rows[indexes, lower] * (1 - fractions) + rows[indexes, upper] * fractions
     )
 
 

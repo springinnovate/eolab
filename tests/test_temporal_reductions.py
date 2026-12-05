@@ -497,9 +497,16 @@ def _trace_temporal_execution(
     return trace
 
 
-def test_uneven_percentiles_batch_rows_with_different_observation_counts() -> None:
-    """Order a short interval once across pixels even when every count differs."""
-    ordering_calls: list[str] = []
+@pytest.mark.parametrize("sparse", [False, True])
+def test_uneven_percentiles_batch_rows_with_different_observation_counts(
+    sparse: bool,
+) -> None:
+    """Batch uneven coverage and only order populated series in a sparse tile.
+
+    Args:
+        sparse: Use two populated rows or every possible observation count.
+    """
+    ordered_rows: list[int] = []
 
     class TracedSeries(np.ndarray):
         """Count native partition or sort calls on the pixel rows and their slices."""
@@ -511,7 +518,7 @@ def test_uneven_percentiles_batch_rows_with_different_observation_counts() -> No
                 *args: Positional arguments to the NumPy partition method.
                 **kwargs: Named partition options.
             """
-            ordering_calls.append("partition")
+            ordered_rows.append(self.shape[0] if self.ndim == 2 else 1)
             super().partition(*args, **kwargs)
 
         def sort(self, *args: Any, **kwargs: Any) -> None:
@@ -521,10 +528,13 @@ def test_uneven_percentiles_batch_rows_with_different_observation_counts() -> No
                 *args: Positional arguments to the NumPy sort method.
                 **kwargs: Named sorting options.
             """
-            ordering_calls.append("sort")
+            ordered_rows.append(self.shape[0] if self.ndim == 2 else 1)
             super().sort(*args, **kwargs)
 
     counts = np.arange(65, dtype="uint64")
+    if sparse:
+        counts.fill(0)
+        counts[[2, 48]] = 20
     columns = np.arange(64)
     series = np.where(columns < counts[:, None], 100.0 - columns, np.nan)
     expected = [
@@ -536,7 +546,9 @@ def test_uneven_percentiles_batch_rows_with_different_observation_counts() -> No
         series.view(TracedSeries), counts, 86.25, result
     )
     np.testing.assert_allclose(result, expected, equal_nan=True)
-    assert len(ordering_calls) <= 2
+    assert len(ordered_rows) <= 2
+    if sparse:
+        assert sum(ordered_rows) == 2
 
 
 def _expected_tiled_reduction(
