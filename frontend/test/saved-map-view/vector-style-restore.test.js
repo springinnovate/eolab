@@ -95,7 +95,7 @@ function createVectorRestoreFixture(automaticBoundary) {
     return { record, layer };
   }
   const view = {
-    result: null, bind: () => {}, setBusy: () => {}, showLoading: () => {},
+    result: null, bind: () => {}, setBusy: () => {}, showLoading: () => {}, showLayerProgress: () => {},
     setUnavailableLayerCount: () => {}, hideUndoReset: () => {}, showPublishedMapEditor: () => {},
     setPublishedMapSaving: () => {}, showPublishedMapEditStatus: () => {},
     showError: error => { throw error; },

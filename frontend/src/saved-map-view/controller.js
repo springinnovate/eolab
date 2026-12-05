@@ -249,7 +249,7 @@ export class SavedMapViewController {
     }
 
     /**
-     * Load the named record, then restore it through the ordinary layer owners.
+     * Read the named map and report how many layers have been checked as it opens.
      * A missing record is reported to the visitor without reading personal storage.
      * @return {Promise<void>} Completion after restoring the map or reporting its failure.
      */
@@ -259,7 +259,7 @@ export class SavedMapViewController {
         this.#cancelScheduledRemember();
         const generation = ++this.restoreGeneration;
         this.#setBusy(true);
-        this.view.showLoading(0);
+        this.view.showLoading();
         try {
             const saved = await (this.editPublishedMap
                 ? this.publicationApi.getForEditing(this.namedMapSlug)
@@ -267,8 +267,12 @@ export class SavedMapViewController {
             if (this.destroyed || generation !== this.restoreGeneration) return;
             if (!this.editPublishedMap) this.applyVisitorControls(saved.view.visitorControls);
             this.applyMapHeading(saved.title, saved.subtitle);
-            this.view.showLoading(saved.view.layers.length);
-            const report = await this.#restore(saved.view, generation);
+            const total = saved.view.layers.length;
+            let checked = 0;
+            this.view.showLayerProgress(checked, total);
+            const report = await this.#restore(saved.view, generation, {
+                onLayerChecked: () => this.view.showLayerProgress(++checked, total),
+            });
             if (report === null || this.destroyed || generation !== this.restoreGeneration) return;
             this.view.showResults(report);
             if (this.editPublishedMap) {
@@ -662,13 +666,16 @@ export class SavedMapViewController {
      *
      * @param {Object} savedMapView Validated saved-map document.
      * @param {number} restoreGeneration Current restoration generation.
-     * @param {Object} [options] Restoration timing.
+     * @param {Object} [options] Restoration timing and progress feedback.
      * @param {boolean} [options.privateStartup=false] Apply remembered appearance before preparing layers and retain unavailable Catalog views for the next startup.
+     * @param {()=>void} [options.onLayerChecked] Report one completed layer check, including failures, while this map is still opening.
      * @return {Promise<{loaded:number,total:number,details:string[]}|null>}
      * Per-layer restoration report, or null after supersession.
      */
-    async #restore(savedMapView, restoreGeneration, { privateStartup = false } = {}) {
-        const restoreReady = this.beforeRestore(() => !this.destroyed && restoreGeneration === this.restoreGeneration);
+    async #restore(savedMapView, restoreGeneration, { privateStartup = false, onLayerChecked } = {}) {
+        /** @type {()=>boolean} Whether this map still owns its restore and progress. */
+        const isCurrent = () => !this.destroyed && restoreGeneration === this.restoreGeneration;
+        const restoreReady = this.beforeRestore(isCurrent);
         this.catalogVisualization.clear();
         const initialAppearance = privateStartup
             ? this.#restoreViewportAndBasemap(savedMapView) : null;
@@ -676,12 +683,15 @@ export class SavedMapViewController {
             this.mapLegend?.restore(savedMapView.mapLegend ?? { visible: true, collapsed: false });
         }
         const preparingLayers = Promise.resolve(restoreReady).then(() => {
-            if (this.destroyed || restoreGeneration !== this.restoreGeneration) return null;
+            if (!isCurrent()) return null;
             return mapWithConcurrencyLimit(
                 savedMapView.layers,
                 RESTORE_CONCURRENCY,
-                layer => this.#restoreLayer(layer, savedMapView.viewer.origin,
-                    () => !this.destroyed && restoreGeneration === this.restoreGeneration)
+                async layer => {
+                    const result = await this.#restoreLayer(layer, savedMapView.viewer.origin, isCurrent);
+                    if (onLayerChecked && isCurrent()) onLayerChecked();
+                    return result;
+                }
             );
         });
         const [preparations, initialBasemapWarning] = await Promise.all([
@@ -691,13 +701,13 @@ export class SavedMapViewController {
         const stagedLayers = preparations
             .filter(({ staged }) => staged !== null)
             .map(({ staged }) => staged);
-        if (this.destroyed || restoreGeneration !== this.restoreGeneration) {
+        if (!isCurrent()) {
             this.#discardLayers(stagedLayers);
             return null;
         }
         const basemapWarning = privateStartup ? initialBasemapWarning
             : await this.#restoreViewportAndBasemap(savedMapView);
-        if (this.destroyed || restoreGeneration !== this.restoreGeneration) {
+        if (!isCurrent()) {
             this.#discardLayers(stagedLayers);
             return null;
         }

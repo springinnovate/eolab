@@ -93,7 +93,8 @@ select:hover:not(:disabled) {
   border-color: var(--text-3);
 }
 
-[aria-busy="true"] {
+[aria-busy="true"],
+.saved-map-view-dialog:has([aria-busy="true"]) {
   cursor: progress;
 }
 

@@ -706,6 +706,7 @@ function createView() {
     busy: [],
     result: null,
     loading: null,
+    progress: [],
     error: null,
     undoVisible: false,
     bind(handlers) { this.handlers = handlers; },
@@ -723,7 +724,8 @@ function createView() {
     showResults(result) { this.result = result; },
     setUnavailableLayerCount(count) { this.unavailableCount = count; },
     showUnavailableLayers(layers) { this.unavailableLayers = layers; },
-    showLoading(layerCount) { this.loading = layerCount; },
+    showLoading() { this.loading = true; },
+    showLayerProgress(checked, total) { this.progress.push([checked, total]); },
     showError(error, operation) {
       this.error = error;
       this.errorOperation = operation;
@@ -1007,7 +1009,8 @@ test("saved map controller stages concurrently and commits final saved order", a
     calls.findIndex(([kind]) => kind === "commit")
   );
   assert.equal(view.result.loaded, 2);
-  assert.equal(view.loading, 2);
+  assert.equal(view.loading, true);
+  assert.deepEqual(view.progress.at(-1), [2, 2]);
   assert.deepEqual(view.result.details, []);
   assert.deepEqual(viewportCalls, [saved.viewport]);
 });
@@ -1015,6 +1018,8 @@ test("saved map controller stages concurrently and commits final saved order", a
 test("saved map restoration bounds work and isolates layer failures", async () => {
   const view = createView();
   const activeCounts = [];
+  const otherLayersStaged = Promise.withResolvers(), finalLayer = Promise.withResolvers();
+  let stagedBeforeLast = 0;
   let active = 0;
   let commitWhileActive = null;
   let committed = null;
@@ -1045,7 +1050,9 @@ test("saved map restoration bounds work and isolates layer failures", async () =
     async stage(item, presentation) {
       active += 1;
       activeCounts.push(active);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await flushAsyncWork();
+      if (item.id === "layer-8") await finalLayer.promise;
+      else if (++stagedBeforeLast === layers.length - 1) otherLayersStaged.resolve();
       active -= 1;
       if (item.id === "layer-4") {
         throw new Error("publication failed");
@@ -1074,8 +1081,17 @@ test("saved map restoration bounds work and isolates layer failures", async () =
     viewerOrigin: "https://viewer.example",
   });
 
-  await controller.restoreStartupView();
+  const opening = controller.restoreStartupView();
+  await otherLayersStaged.promise;
+  await flushAsyncWork();
+  const progressWhileWaiting = [...view.progress];
+  const committedWhileWaiting = committed;
+  finalLayer.resolve();
+  await opening;
 
+  assert.deepEqual(progressWhileWaiting, layers.map((_, checked) => [checked, layers.length]));
+  assert.deepEqual(view.progress.at(-1), [9, 9]);
+  assert.equal(committedWhileWaiting, null);
   assert.equal(Math.max(...activeCounts), 4);
   assert.equal(commitWhileActive, 0);
   assert.deepEqual(
@@ -1150,6 +1166,7 @@ test("destroyed saved map restoration never commits its detached batch", async (
 
   assert.equal(committed, false);
   assert.equal(view.result, null);
+  assert.deepEqual(view.progress, [[0, 1]], "a destroyed map cannot report later progress");
 });
 
 test("saved map controller exposes the URL when clipboard access is denied", async () => {
@@ -1295,6 +1312,7 @@ for (const destroyDuringLoad of [false, true]) {
     finishBasemap(null);
     await restoring;
 
+    assert.deepEqual(view.progress, [], "private startups stay silent while preparing layers");
     assert.deepEqual(position, emptySavedMap(50, 60, 10).viewport);
     assert.equal(background, "none");
     assert.deepEqual(legend, { visible: true, collapsed: false });
