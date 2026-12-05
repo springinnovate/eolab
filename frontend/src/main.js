@@ -1003,7 +1003,7 @@ async function initializeCatalog(
             }
             annotations?.observeLayerOrder(layers);
             refreshSpatialFilters?.();
-            rasterSeries?.updateAvailableRasters(calculationLayers, temporalDatasets(layers));
+            rasterSeries?.updateAvailableRasters(calculationLayers, temporalDatasets(layers), layers.map(layer => layer.key));
             rasterVisualization?.syncVisibleLayers();
             layerStyleEditor?.refresh();
             vectorFeatureInspector?.syncVisibleLayers();
@@ -2184,8 +2184,9 @@ async function initializeCatalog(
     leafletMap.on("basemapchange", () => savedMapViewController?.scheduleRemember());
     rasterSeries.setArea(rasterSeriesArea, rasterSeriesAreaLabel);
     void rasterSeries.start();
-    rasterSeries.updateAvailableRasters(mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations),
-        temporalDatasets(mapLayerController.snapshots()));
+    const initialLayers = mapLayerController.snapshots();
+    rasterSeries.updateAvailableRasters(initialLayers.filter(layer => layer.capabilities?.calculations),
+        temporalDatasets(initialLayers), initialLayers.map(layer => layer.key));
     mapInspection.subscribeActiveTool(tool => rasterSeries.updateSamplingForPanelVisibility(tool === "raster-series"));
     for (const id of ["open-raster-series", "open-raster-series-dock"]) {
         document.querySelector(`#${id}`).addEventListener("click",

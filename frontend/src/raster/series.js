@@ -365,9 +365,10 @@ export class RasterSeriesController {
      * changes; hidden rasters remain selectable.
      * @param {Object[]} sources Ordered map snapshots with original-source references.
      * @param {Object[]} [datasets=[]] Distinct temporal Catalog identities retained in Map contents.
+     * @param {string[]} [retainedKeys] Map view keys, including sources temporarily unavailable for calculations.
      * @return {void}
      */
-    updateAvailableRasters(sources, datasets = []) {
+    updateAvailableRasters(sources, datasets = [], retainedKeys = sources.map(source => source.key)) {
         if (this.areaStatistics.hasCapturedInputs && !this.active) {
             sources = [...sources, ...this.sources.filter(source => this.selectedKeys.has(source.key) && !sources.some(item => item.key === source.key))];
             datasets = [...datasets, ...this.temporal.datasets.filter(dataset => dataset.key === this.temporal.datasetKey && !datasets.some(item => item.key === dataset.key))];
@@ -378,8 +379,8 @@ export class RasterSeriesController {
             Object.assign(this.temporal, {datasetKey: "", item: null, variable: "", loading: false, error: ""});
             this.sourceMode = "layers";
         }
-        const newKeys = new Set(sources.map(source => source.key));
-        this.selectionOverrides = new Map([...this.selectionOverrides].filter(([key]) => newKeys.has(key)));
+        const retained = new Set(retainedKeys);
+        this.selectionOverrides = new Map([...this.selectionOverrides].filter(([key]) => retained.has(key)));
         this.selectedKeys = new Set(sources.filter(source => this.selectionOverrides.get(source.key) ?? source.visible)
             .map(source => source.key));
         this.sources = sources.map(source => ({ ...source }));

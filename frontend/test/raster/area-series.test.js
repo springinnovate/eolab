@@ -622,6 +622,8 @@ test("explicit raster choices survive visibility, rename, reorder, clicks and pa
     h.controller.updateAvailableRasters([source("1"), source("2"), { ...source("hidden"), visible: false }]);
     h.view.actions.onSelect("1", false);
     h.view.actions.onSelect("hidden", true);
+    h.controller.updateAvailableRasters([], [], ["1", "2", "hidden"]);
+    assert.deepEqual(h.area.sources, [], "unavailable retained views cannot be submitted");
     h.controller.updateAvailableRasters([
         { ...source("hidden"), label: "Renamed hidden raster", visible: false },
         { ...source("2"), visible: false }, source("1"), source("new"),
@@ -631,6 +633,7 @@ test("explicit raster choices survive visibility, rename, reorder, clicks and pa
     await h.open();
     assert.deepEqual(h.area.sources.map(raster => raster.key), ["hidden", "new"]);
     await h.finish("ready", false, "hidden"); await h.finish("ready", false, "new");
+    assert.deepEqual(h.requests.filter(([kind]) => kind === "submit").map(([, request]) => request.source.itemId), ["hidden", "new"]);
     h.controller.updateSamplingForPanelVisibility(false);
     h.controller.updateAvailableRasters([source("1"), source("2"), source("hidden"), source("new")]);
     h.controller.setPosition({ longitude: 7, latitude: 8 });
