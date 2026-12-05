@@ -783,7 +783,7 @@ export class RasterSeriesController {
             const row = value.row;
             return {key: source.key, label: source.label, statisticId: formula.id, statisticLabel: value.label,
                 method: value.method, state: row?.state === "ok" ? "value" : value.error ? "error" : row?.state ?? "waiting",
-                value: row?.value == null ? null : Number(row.value), rawValue: row?.value ?? null, unit: row?.unit ?? "",
+                value: row?.value == null ? null : Number(row.value), rawValue: row?.value ?? null, valueType: row?.valueType, unit: row?.unit ?? "",
                 errorMessage: area.commonError ? "Not calculated. See the message above." : value.error ||
                     (!row ? area.progress.get(source.key)?.message || "Waiting" : ""),
                 cached: !!value.job?.result?.cacheHit};
@@ -836,7 +836,7 @@ export class RasterSeriesController {
                 const row = rows.find(value => value.label === capturedLabel);
                 return {key, xValue, label,
                     statisticId: formula.id, statisticLabel: formula.label || formula.expression, state: !matches ? "waiting" : row?.state === "ok" ? "value" : row?.state ?? "waiting",
-                    value: !matches || row?.value == null ? null : Number(row.value), rawValue: matches ? row?.value : null, unit: row?.unit ?? ""};
+                    value: !matches || row?.value == null ? null : Number(row.value), rawValue: matches ? row?.value : null, valueType: row?.valueType, unit: row?.unit ?? ""};
             });
             return {...formula, ...this.statisticDisplay.get(formula.id), previousRows: null, rows: seriesRows};
         });

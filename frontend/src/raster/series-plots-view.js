@@ -1,5 +1,5 @@
 /** Plot cards and legends for area statistics; calculation state stays with the controller. */
-import { formatSeriesNumber, renderOrdinalSeriesChart } from "../charts/series-chart.js";
+import { formatSeriesNumber, numericChartCoordinate, renderOrdinalSeriesChart } from "../charts/series-chart.js";
 import { createChartTooltip } from "../charts/chart-presentation.js";
 
 /** Default color and distinguishable dash/marker for each of the five statistics. */
@@ -238,7 +238,7 @@ export class RasterSeriesPlotsView {
                     color: statistic.color ?? STATISTIC_STYLES[statistic.styleIndex].color,
                     points: rows.map(row => ({
                         xLabel: row.label, xValue: row.xValue, yValue: row.state === "value" ? row.value : null,
-                        rawValue: row.rawValue, unit: row.unit, meanLabel: row.method ? row.statisticLabel : null,
+                        rawValue: row.rawValue, valueType: row.valueType, unit: row.unit, meanLabel: row.method ? row.statisticLabel : null,
                     })),
                 };
             });
@@ -305,6 +305,13 @@ export class RasterSeriesPlotsView {
         const focusLegend = legend.contains(focused) ? focused?.dataset?.statisticId : null;
         chart.replaceChildren(); legend.replaceChildren(); tooltip.hide();
         const values = series.flatMap(item => item.points).filter(point => Number.isFinite(point.yValue));
+        const wide = plot.scale === "linear" && state.chartType !== "bar"
+            ? values.find(point => point.valueType === "integer" && !Number.isSafeInteger(point.yValue)) : null;
+        const origin = wide ? BigInt(wide.rawValue) : undefined;
+        const coordinates = wide ? series.map(item => ({...item, points: item.points.map(point => ({...point,
+            yValue: !Number.isFinite(point.yValue) ? null : numericChartCoordinate(
+                point.valueType === "integer" ? BigInt(point.rawValue) : point.yValue, origin),
+        }))})) : series;
         const units = [...new Set(values.map(point => point.unit || "unit unspecified"))];
         const excluded = plot.scale === "log" ? values.filter(point => point.yValue <= 0).length : 0;
         const unitsText = units.length > 1 ? `Mixed units: ${units.join(", ")}. Assign statistics to separate plots if needed.` : "";
@@ -332,13 +339,13 @@ export class RasterSeriesPlotsView {
             : excluded && excluded === values.length ? "No positive values to plot. Choose Linear to see these results."
             : "Waiting for statistic values.";
         if (!chart.hidden) elements.domains = renderOrdinalSeriesChart({
-            documentContext: this.document, chart, series, chartType: state.chartType, yScale: plot.scale,
+            documentContext: this.document, chart, series: coordinates, chartType: state.chartType, yScale: plot.scale,
             width: chart.clientWidth, height: 260 + Math.max(0, (plot.axisFontSize ?? 11) - 11) * 5,
             pointSize: plot.pointSize ?? 5, xTickCount: plot.xTickCount ?? 5, yTickCount: plot.yTickCount ?? 5, axisFontSize: plot.axisFontSize ?? 11,
-            yBounds: plot.bounds ?? null, xBounds: state.temporal ? plot.xBounds ?? null : null,
+            yBounds: plot.bounds?.map(bound => numericChartCoordinate(bound, origin)) ?? null, xBounds: state.temporal ? plot.xBounds ?? null : null,
             xReverse: !!state.temporal && state.direction === "reverse",
             xScale: state.temporal ? "numeric" : "ordinal", xAxisLabel: state.temporal ? "Time (UTC)" : "Raster",
-            yAxisLabel: (units.length === 1 && units[0] !== "unit unspecified" ? `Value (${units[0]})` : "Value") + (plot.scale === "log" ? " · log" : ""),
+            yAxisLabel: (units.length === 1 && units[0] !== "unit unspecified" ? `Value (${units[0]})` : "Value") + (plot.scale === "log" ? " · log" : "") + (wide ? " relative to\n" + wide.rawValue : ""),
             yAxisLabelPosition: "top",
             ariaLabel: `Plot ${plot.displayNumber}${state.showingPrevious ? "; previous results" : ""}: ${series.map(item => item.label).join("; ")}`,
             pointAccessibleLabel: (point, item, index) => this.describePoint(series, index, plot.scale, state.showingPrevious),
@@ -348,6 +355,17 @@ export class RasterSeriesPlotsView {
                 this.highlightStatistic(inspection ? Number(inspection.series.id) : null);
             },
         });
+        if (wide && !chart.hidden && elements.domains) {
+            // The axis editor accepts absolute bounds, even when SVG coordinates use offsets.
+            elements.domains.yDomain = elements.domains.yDomain.map((offset, index) => {
+                const absolute = Number(origin + BigInt(Math.trunc(offset))) + offset % 1;
+                const roundedOffset = numericChartCoordinate(absolute, origin);
+                // Round outward when adjacent exact integers share one representable absolute bound.
+                if (index === 0 && roundedOffset > offset) return absolute - Math.abs(absolute) * Number.EPSILON;
+                if (index === 1 && roundedOffset < offset) return absolute + Math.abs(absolute) * Number.EPSILON;
+                return absolute;
+            });
+        }
         if (!chart.hidden && elements.domains === null) {
             chart.hidden = true;
             chart.setAttribute("hidden", "");

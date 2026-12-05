@@ -20,7 +20,8 @@ function setCaption(element, text) {
  * @property {string|null} [method] Precision of a sampling-box mean.
  * @property {string} statisticLabel Statistic name for the values table.
  * @property {string} state Value, pending or failure state from the owner.
- * @property {number|null} value Numeric plotting value.
+ * @property {number|null} value Numeric approximation used for ordinary axes.
+ * @property {string|null} [valueType] Scalar type supplied with the exact result.
  * @property {string|null} rawValue Exact scalar representation.
  * @property {string} [unit] Returned unit.
  * @property {string} [errorMessage] Per-raster status or error explanation.
