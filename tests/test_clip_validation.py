@@ -73,6 +73,9 @@ def test_clip_submission_preserves_canonical_hashes_and_stored_inputs(
         json.dumps(expected_request, sort_keys=True).encode()
     ).hexdigest()
     expected_work = identify_shared_calculation(UnpreparedClip(request=original))
+    if source == SOURCE:
+        nested = ClipInputs(source=SOURCE, **area)
+        assert identify_shared_calculation(UnpreparedClip(request=nested)) == expected_work
     jobs = MagicMock(spec=JobStore)
     file = JobInputFile("a" * 32, "b" * 32, "c" * 64, 100, "image/tiff", "result")
     jobs.inspect_input_file.return_value = file

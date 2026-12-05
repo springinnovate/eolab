@@ -60,7 +60,7 @@ for (const operation of ["clip", "calculation"]) {
         }
         const source = {collectionId: saved.intent.source.collectionId, itemId: saved.intent.source.itemId};
         assert.deepEqual(requests, [{requestId, catalogSelection: selection,
-            ...(operation === "clip" ? source : {sources: {a: source}, calculations: saved.intent.calculations})}]);
+            ...(operation === "clip" ? {source} : {sources: {a: source}, calculations: saved.intent.calculations})}]);
     });
 }
 

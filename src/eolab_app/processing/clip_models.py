@@ -2,6 +2,8 @@
 
 from eolab_app.catalog_selection import ResolvedCatalogSelection, ModelVectorSelection
 from dataclasses import dataclass, field
+import hashlib
+import json
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
@@ -147,6 +149,27 @@ class ClipJobRequest(ClipInputs):
     requestId: Annotated[
         str, Field(min_length=16, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
     ]
+
+    def retry_hash(self, *, alternate_catalog_form: bool = False) -> str:
+        """Identify this clip submission across retries with the same request ID.
+
+        Args:
+            alternate_catalog_form: For a Catalog raster, hash the other accepted
+                spelling of its source to compare with an already accepted job.
+                Other source types have only one spelling.
+
+        Returns:
+            SHA-256 of the source and complete area, excluding the retry ID.
+        """
+        inputs = self.model_dump(mode="json", by_alias=True, exclude={"requestId"})
+        if alternate_catalog_form:
+            if self.source is None:
+                inputs["source"] = {
+                    key: inputs.pop(key) for key in ("collectionId", "itemId")
+                }
+            elif isinstance(self.source, CatalogRasterRequest):
+                inputs.update(inputs.pop("source"))
+        return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 
 class UnpreparedClip(BaseModel):

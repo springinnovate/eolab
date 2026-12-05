@@ -2163,13 +2163,42 @@ def test_clip_model_download_matches_existing_clip_and_keeps_ownership(
     body = model_request(client, "raster-clip")
     job = submit(client, body)
     assert submit(client, body)["jobId"] == job["jobId"]
+    flat = clip_inputs(client)
+    ordinary_key = uuid4().hex
     ordinary = client.post(
         "/api/processing/raster-clips",
-        json={**clip_inputs(client), "requestId": uuid4().hex},
+        json={**flat, "requestId": ordinary_key},
         headers=HEADERS,
     )
     assert ordinary.status_code == 202
     assert ordinary.json()["jobId"] != job["jobId"]
+    source = {key: flat[key] for key in ("collectionId", "itemId")}
+    nested_key = uuid4().hex
+    nested_inputs = {"source": source, "selectedBounds": flat["selectedBounds"]}
+    nested = client.post(
+        "/api/processing/raster-clips",
+        json={**nested_inputs, "requestId": nested_key},
+        headers=HEADERS,
+    )
+    assert nested.status_code == 202, nested.text
+    for key, inputs, accepted in (
+        (ordinary_key, nested_inputs, ordinary),
+        (nested_key, flat, nested),
+    ):
+        retried = client.post(
+            "/api/processing/raster-clips",
+            json={**inputs, "requestId": key},
+            headers=HEADERS,
+        )
+        assert retried.status_code == 202, retried.text
+        assert retried.json()["jobId"] == accepted.json()["jobId"]
+    changed = client.post(
+        "/api/processing/raster-clips",
+        json={"source": source, "wholeRaster": True, "requestId": ordinary_key},
+        headers=HEADERS,
+    )
+    assert changed.status_code == 409, changed.text
+    assert changed.json()["detail"]["code"] == "request_conflict"
     assert client.portal.call(worker.run_once)
     assert client.portal.call(worker.run_once)
     ready = client.get(f"/api/processing/jobs/{job['jobId']}").json()
@@ -2187,8 +2216,12 @@ def test_clip_model_download_matches_existing_clip_and_keeps_ownership(
     assert hashlib.sha256(download.content).hexdigest() == result["sha256"]
     partial = client.get(result["url"], headers={"Range": "bytes=0-15"})
     assert partial.status_code == 206 and partial.content == download.content[:16]
+    shared = client.get(f"/api/processing/jobs/{nested.json()['jobId']}").json()
+    assert shared["status"] == "ready", shared
+    assert not client.portal.call(worker.run_once)
     legacy = client.get(f"/api/processing/jobs/{ordinary.json()['jobId']}").json()
     assert legacy["status"] == "ready", legacy
+    assert shared["result"]["sha256"] == legacy["result"]["sha256"]
     with (
         rasterio.MemoryFile(download.content) as file,
         file.open() as clipped,
