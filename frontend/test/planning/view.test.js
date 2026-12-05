@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {PlanningController} from "../../src/planning/controller.js";
 import {PlanningView} from "../../src/planning/view.js";
 import {SummaryControlDocument} from "../../test-support/processing/summary-document.js";
 
@@ -7,12 +8,56 @@ import {SummaryControlDocument} from "../../test-support/processing/summary-docu
  * @return {Object} Editor state with a same-view AOI and parcel role.
  */
 function editorState() {
-    return {page: "editor", active: true, loading: false, saving: false, error: "", message: "", library: [], dirty: true,
+    return {page: "editor", active: true, loading: false, saving: false, error: "", message: "", library: [], libraryStatus: {phase: "idle"}, dirty: true,
         choices: [{key: "custom", label: "Restoration parcels", filterSummary: "Region is north", idFields: [{name: "parcel_id", type: "int"}]}],
         draft: {title: "<script>text only</script>", aoiKey: "custom", parcelKey: "custom", parcelIdField: "parcel_id",
             interventions: [{id: "first", label: "Reforestation"}, {id: "second", label: "Silvopasture"}]},
         idCheck: {phase: "idle", message: ""}};
 }
+
+test("saved tool feedback follows the current list request and stays out of the editor", async () => {
+    const view = new PlanningView(new SummaryControlDocument());
+    let reply = Promise.withResolvers();
+    const controller = new PlanningController({
+        view, api: {list: () => reply.promise}, getLayerChoices: () => [], onClose() {},
+    });
+
+    const first = controller.loadLibrary();
+    assert.match(view.message.textContent, /loading saved planning tools/i);
+    assert.equal(view.tools.children.length, 0);
+    assert.equal(view.create.disabled, false);
+    reply.reject(new Error("Temporarily unavailable")); await first;
+    assert.match(view.error.textContent, /temporarily unavailable/i);
+    assert.equal(view.tools.children.length, 0);
+
+    reply = Promise.withResolvers();
+    const retry = controller.loadLibrary();
+    assert.equal(view.error.hidden, true);
+    reply.resolve([{id: "tool-a", title: "Wetland restoration"}]); await retry;
+    assert.equal(view.tools.children[0].textContent, "Wetland restoration");
+    assert.equal(view.message.hidden, true);
+
+    reply = Promise.withResolvers();
+    const refresh = controller.loadLibrary();
+    assert.equal(view.tools.children[0].textContent, "Wetland restoration");
+    assert.equal(view.tools.getAttribute("aria-busy"), "true");
+    controller.newTool();
+    reply.reject(new Error("Library request failed")); await refresh;
+    assert.equal(view.error.hidden, true);
+
+    reply = Promise.withResolvers();
+    controller.showLibrary();
+    const obsolete = reply;
+    reply = Promise.withResolvers();
+    const latest = controller.loadLibrary();
+    obsolete.resolve([{id: "tool-b", title: "Old list"}]); await Promise.resolve();
+    assert.match(view.message.textContent, /loading saved planning tools/i);
+    assert.equal(view.tools.children[0].textContent, "Wetland restoration");
+    reply.resolve([]); await latest;
+    assert.equal(view.tools.children[0].textContent, "No planning tools saved yet.");
+    assert.equal(view.tools.getAttribute("aria-busy"), "false");
+    controller.destroy();
+});
 
 test("real shell controls expose linked role filters and preserve intervention input focus while typing", () => {
     const document = new SummaryControlDocument(), view = new PlanningView(document), events = [];
