@@ -990,13 +990,14 @@ test("published results are explicit model choices without previews or map layer
 test("renewal updates the shared observer and all run consumers without resubmitting", async () => {
     const artifacts = fileManifest(), ready = job({status: "ready", expiresAt: artifacts.expiresAt, artifacts});
     const renewed = {...ready, expiresAt: "2099-02-01T00:00:00Z", updatedAt: "2026-10-10T00:00:00Z"};
-    const h = fixture({getJob: async () => ready, renewModelRun: async () => renewed});
+    const view = new ModelsView(new SummaryControlDocument());
+    const h = fixture({getJob: async () => ready, renewModelRun: async () => renewed}, view);
     const changes = []; h.controller.onRunChange = value => changes.push(value);
     await h.controller.showRun(ready.jobId);
     await h.controller.renewRun();
     assert.equal(h.controller.runSnapshots.get(ready.jobId), renewed);
     assert.equal(h.jobs.jobs[0], renewed); assert.equal(changes.at(-1), renewed);
-    assert.match(h.controller.state.actionMessage, /Results kept until/);
+    assert.match(view.run.feedback.textContent, /Results kept until/);
     h.controller.rememberRun(ready);
     assert.equal(h.controller.runSnapshots.get(ready.jobId), renewed);
     assert.equal(h.submitted.length, 0);
@@ -1021,12 +1022,13 @@ test("renaming an active run refreshes its consumers and duplicates the name wit
 });
 
 test("a rename failure preserves the run and a late rename does not edit a different run's inputs", async () => {
+    const view = new ModelsView(new SummaryControlDocument());
     const original = job(), h = fixture({getJob: async () => original,
-        renameModelRun: async () => { throw new Error("Connection lost"); }});
+        renameModelRun: async () => { throw new Error("Connection lost"); }}, view);
     await h.controller.showRun(original.jobId);
     assert.equal(await h.controller.renameRun("New name"), false);
-    assert.equal(h.controller.state.runs[0], original); assert.match(h.controller.state.error, /Could not rename.*Connection lost/);
-    assert.equal(h.controller.state.actionBusy, false);
+    assert.equal(h.controller.state.runs[0], original); assert.match(view.elements.error.textContent, /Could not rename.*Connection lost/);
+    assert.equal(view.run.rename.disabled, false);
     let finish;
     h.api.renameModelRun = () => new Promise(resolve => { finish = resolve; });
     const pending = h.controller.renameRun("New name");
@@ -1275,10 +1277,11 @@ test("deletion notices survive reload, isolate dismissal, expire and retain retr
 
 test("deletion failure preserves the visible run and never offers Undo", async () => {
     const ready = job({status: "ready", expiresAt: "2099-01-01T00:00:00Z"});
-    const h = fixture({getJob: async () => ready, deleteModelRun: async () => { throw new Error("Offline"); }});
+    const view = new ModelsView(new SummaryControlDocument());
+    const h = fixture({getJob: async () => ready, deleteModelRun: async () => { throw new Error("Offline"); }}, view);
     await h.controller.showRun(ready.jobId); h.controller.requestRunDeletion(); await h.controller.deleteRun();
     assert.equal(h.controller.state.runs.length, 1); assert.equal(h.controller.deletions.size, 0);
-    assert.equal(h.controller.state.selectedRun, ready.jobId); assert.match(h.controller.state.error, /Offline/);
+    assert.equal(h.controller.state.selectedRun, ready.jobId); assert.match(view.elements.error.textContent, /Offline/);
 });
 
 test("navigation during confirmation never deletes another run", async () => {
@@ -1532,11 +1535,41 @@ test("late submission and saved-input replies cannot replace a newly selected dr
 });
 
 test("progress observation preserves setup and explicit cancellation targets just its run", async () => {
-    const h = fixture(); h.controller.chooseModel(model); const draft = h.controller.state.draft;
+    const view = new ModelsView(new SummaryControlDocument()), h = fixture({}, view);
+    h.controller.chooseModel(model); const draft = h.controller.state.draft;
     h.jobs.accept(job({status: "running", progress: {phase: "calculating", completed: 2, total: 4, unit: "blocks"}}));
     assert.equal(h.controller.state.draft, draft); assert.equal(h.controller.state.page, "setup");
     await h.controller.showRun(job().jobId); await h.controller.cancelRun();
     assert.deepEqual(h.cancelled, [job().jobId]); assert.equal(h.controller.state.runs[0].status, "cancelled");
+
+    const first = job({jobId: "2".repeat(32), name: "North basin", status: "running"});
+    const second = job({jobId: "3".repeat(32), name: "South basin", status: "running"});
+    const pending = new Map(), requests = [];
+    h.api.getJob = async id => id === first.jobId ? first : second;
+    h.api.cancelJob = id => new Promise((resolve, reject) => {
+        requests.push(id); pending.set(id, {resolve, reject});
+    });
+    h.api.readJobStatuses = async () => ({jobs: [first, {...second, status: "cancelling"}], unavailableJobIds: []});
+    await h.controller.showRun(first.jobId);
+    view.run.cancel.dispatchEvent(new Event("click"));
+    await h.controller.cancelRun();
+    assert.deepEqual(requests, [first.jobId], "another action on this run must wait");
+    await h.controller.showRun(second.jobId);
+    assert.equal(view.run.cancel.disabled, false, "the other run can be cancelled immediately");
+    view.run.cancel.dispatchEvent(new Event("click"));
+    assert.deepEqual(requests, [first.jobId, second.jobId]);
+    assert.match(view.run.feedback.textContent, /requesting cancellation/i);
+    pending.get(first.jobId).reject(new Error("North basin service unavailable"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(view.run.cancel.disabled, true, "the second request is still pending");
+    assert.equal(view.elements.error.hidden, true);
+    await h.controller.showRun(first.jobId);
+    assert.equal(view.run.cancel.disabled, false);
+    assert.match(view.elements.error.textContent, /North basin service unavailable/);
+    pending.get(second.jobId).resolve({...second, status: "cancelling"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.jobs.jobs.find(run => run.jobId === second.jobId).status, "cancelling");
+    h.controller.destroy();
 });
 
 test("Runs history controls load result inputs while preserving unfinished setup", async () => {

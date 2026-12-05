@@ -616,6 +616,7 @@ export class ModelsView {
 
     /** Render run progress, results, saved inputs and deletion confirmation without replacing controls.
      * Saved choice parameters display their labels from the run's captured recipe.
+     * A pending action on this run is announced when its message changes.
      * @param {Object} state Controller snapshot with validated saved inputs and parameter values.
      * @return {void}
      */
@@ -652,7 +653,9 @@ export class ModelsView {
         r.confirmation.setAttribute("aria-busy", String(Boolean(state.actionBusy)));
         r.confirm.textContent = state.actionBusy ? "Please wait…" : "Delete run and results";
         r.confirm.disabled = Boolean(state.actionBusy); r.keep.disabled = Boolean(state.actionBusy);
-        r.feedback.textContent = state.actionMessage ?? ""; r.feedback.hidden = !r.feedback.textContent;
+        const feedback = state.actionMessage ?? "";
+        if (r.feedback.textContent !== feedback) r.feedback.textContent = feedback;
+        r.feedback.hidden = !feedback;
         const invocation = state.invocation;
         let result = job?.result;
         if (result?.kind === "raster" && invocation) {
