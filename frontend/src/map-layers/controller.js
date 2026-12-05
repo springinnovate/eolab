@@ -77,6 +77,7 @@ function normalizeCustomLayerName(value) {
  * @property {string} label Display name before removal.
  * @property {boolean} isCustom Whether the captured layer has Custom layer presentation.
  * @property {boolean} [isDuplicate] This view was created by duplicating another layer.
+ * @property {string} [filterViewId] Identity used by spatial filters that reference this view.
  * @property {string|null} [customName] Map-specific layer name, or null for its source name.
  * @property {number} index Top-first insertion position among live layers, adjusted as other removal cards change.
  * @property {boolean} visible Previous visibility.
@@ -909,6 +910,7 @@ export class MapLayerController {
         return {
             key, label: entry.label, customName: entry.customName ?? null, isCustom: entry.isCustom,
             ...(record.isDuplicate ? {isDuplicate: true} : {}),
+            ...(record.filterViewId ? {filterViewId: record.filterViewId} : {}),
             index: this.stack.entries.findIndex(candidate => candidate.key === key),
             visible: entry.visible, opacity: entry.opacity,
             ...(entry.legendIncluded === false ? {legendIncluded: false} : {}),
@@ -934,6 +936,7 @@ export class MapLayerController {
             record.entry.legendIncluded = snapshot.legendIncluded !== false;
             record.entry.isCustom = snapshot.isCustom;
             record.isDuplicate = snapshot.isDuplicate === true;
+            if (snapshot.filterViewId) record.filterViewId = snapshot.filterViewId;
             if (snapshot.fieldFormats) record.fieldFormats = snapshot.fieldFormats;
             this.render();
         }
@@ -957,6 +960,7 @@ export class MapLayerController {
             snapshot.key = `local:view:${globalThis.crypto.randomUUID()}`;
             snapshot.isCustom = true;
             snapshot.isDuplicate = true;
+            delete snapshot.filterViewId;
             await this.restoreLayerSnapshot(snapshot, isCurrent);
             if (!isCurrent()) return null;
             this.view.announceStatus?.(`Created a copy of ${snapshot.label}.`);
@@ -1140,6 +1144,7 @@ export class MapLayerController {
         entry.sourceName = record.entry.sourceName;
         record.entry = entry;
         if (previous.fieldFormats) record.fieldFormats = previous.fieldFormats;
+        if (previous.filterViewId) record.filterViewId = previous.filterViewId;
         this.records.set(key, record);
         previous.adapter.removed?.(previous);
         record.adapter.added?.(record, {fitToBounds: false});
