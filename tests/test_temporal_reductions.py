@@ -644,6 +644,9 @@ def test_tiled_period_maps_reuse_observation_handles_and_report_actual_work(
     assert first_read_update.reads < len(interval.observations)
     ordering = [update for update in trace.progress if update.phase == "ordering"]
     if reducer in {"median", "percentile"}:
+        # The advancing test clock exposes every progress check. Each 16-by-16
+        # native tile fits in one ordering batch, including its missing cells.
+        assert len(ordering) <= 2 * spec.grid.tileCount
         assert ordering[0].completed == 0
         assert ordering[-1].completed == spec.grid.width * spec.grid.height
         assert all(

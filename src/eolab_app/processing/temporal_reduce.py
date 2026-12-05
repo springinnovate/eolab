@@ -45,6 +45,8 @@ from eolab_app.raster.temporal import (
 
 # Target retained accumulator cells; one native window is always processed.
 STREAMING_BATCH_PIXELS = 1024 * 1024
+# Target working bytes for grouping pixel series with different valid counts.
+ORDERING_BATCH_BYTES = 1024 * 1024
 
 
 def _batch_windows(grid: TemporalReadGrid) -> Iterator[tuple[Window, ...]]:
@@ -102,6 +104,44 @@ def _read_observations(
             yield values
 
 
+def _write_pixel_percentiles(
+    series: NDArray[np.float64],
+    counts: NDArray[np.uint64],
+    percentile: float,
+    result: NDArray[np.float64],
+) -> None:
+    """Write exact linear percentiles for a batch of disk-backed pixel series.
+
+    Rows with the same number of finite observations share both requested
+    ranks. NumPy partitions them together and orders missing values last.
+    Uniform batches use the mapped rows directly, including a single series
+    larger than the batch target. Mixed coverage copies only the selected rows.
+
+    Args:
+        series: One row per pixel with a column per observation and NaN for
+            missing values. Partitioning may reorder observations within rows.
+        counts: Number of valid observations per row.
+        percentile: Requested percentile from zero through one hundred.
+        result: Output slice initialized to NaN for pixels without observations.
+
+    Raises:
+        FloatingPointError: If interpolation exceeds the reducer's float64 range.
+    """
+    distinct_counts = np.unique(counts)
+    for count in distinct_counts:
+        if count == 0:
+            continue
+        selected = slice(None) if distinct_counts.size == 1 else counts == count
+        samples = series[selected]
+        position = (int(count) - 1) * percentile / 100
+        lower, upper = math.floor(position), math.ceil(position)
+        samples.partition((lower, upper), axis=1)
+        fraction = position - lower
+        result[selected] = (
+            samples[:, lower] * (1 - fraction) + samples[:, upper] * fraction
+        )
+
+
 def _reduce_ordered_values(
     interval: ResolvedTemporalInterval,
     window: Window,
@@ -136,7 +176,9 @@ def _reduce_ordered_values(
     observations = len(interval.observations)
     counts = np.zeros(pixels, dtype="uint64")
     result = np.full(pixels, np.nan, dtype="float64")
-    size = pixels * observations * np.dtype("float64").itemsize
+    row_bytes = observations * np.dtype("float64").itemsize
+    batch_pixels = max(1, ORDERING_BATCH_BYTES // row_bytes)
+    size = pixels * row_bytes
     try:
         with scratch.open("w+b") as stream:
             stream.truncate(size)
@@ -151,18 +193,15 @@ def _reduce_ordered_values(
                     series[:, index] = np.where(valid, values.data, np.nan).ravel()
                     counts += valid.ravel().astype("uint64")
                 record_ordering(0)
-                for pixel in range(pixels):
-                    count = int(counts[pixel])
-                    if count:
-                        position = (count - 1) * percentile / 100
-                        lower, upper = math.floor(position), math.ceil(position)
-                        # NumPy orders NaNs after finite values. Partition works in
-                        # place on this contiguous disk-backed row, not the cube.
-                        series[pixel].partition((lower, upper))
-                        low, high = series[pixel, lower], series[pixel, upper]
-                        fraction = position - lower
-                        result[pixel] = low * (1 - fraction) + high * fraction
-                    record_ordering(1)
+                for start in range(0, pixels, batch_pixels):
+                    stop = min(start + batch_pixels, pixels)
+                    _write_pixel_percentiles(
+                        series[start:stop],
+                        counts[start:stop],
+                        percentile,
+                        result[start:stop],
+                    )
+                    record_ordering(stop - start)
                 del series
     finally:
         scratch.unlink(missing_ok=True)
@@ -467,7 +506,7 @@ def create_temporal_map(
         """Count processed pixel series across exact median/percentile windows.
 
         Args:
-            increment: One after a pixel is processed, or zero to enter the phase.
+            increment: Number of pixels finished in a batch, or zero to enter the phase.
 
         Raises:
             OSError: If the attempt's atomic progress file cannot be written.
