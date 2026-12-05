@@ -8,6 +8,7 @@ import logging
 import math
 from pathlib import Path
 import statistics
+import time
 from typing import Literal
 
 import fiona
@@ -280,6 +281,8 @@ def calculate_vector_summary(
     Processing supervises native execution without application-imposed work,
     memory or time ceilings. Repeated source fields share one list of values;
     all calculations share one source read and one geometry merge per group.
+    Merge progress records the number of groups written, with at most two
+    intermediate updates per second and a final update after the last group.
 
     Args:
         source: Authorized original polygons and captured exact predicate.
@@ -353,6 +356,7 @@ def calculate_vector_summary(
         )
     path = directory / "result.gpkg"
     write_progress(directory, "merging_vector_groups", 0, len(groups), unit="groups")
+    last_progress = time.monotonic()
     with fiona.open(
         path,
         "w",
@@ -380,13 +384,16 @@ def calculate_vector_summary(
                     "properties": properties,
                 }
             )
-            write_progress(
-                directory,
-                "merging_vector_groups",
-                completed,
-                len(groups),
-                unit="groups",
-            )
+            now = time.monotonic()
+            if completed == len(groups) or now - last_progress >= 0.5:
+                write_progress(
+                    directory,
+                    "merging_vector_groups",
+                    completed,
+                    len(groups),
+                    unit="groups",
+                )
+                last_progress = now
     with path.open("rb") as stream:
         checksum = hashlib.file_digest(stream, "sha256").hexdigest()
     artifact = VectorSummaryArtifact(
