@@ -170,17 +170,18 @@ def parse_yaml(data: bytes, *, run: bool = False) -> dict[str, Any]:
 
 
 def export_yaml(value: dict[str, Any], *, run: bool = False) -> bytes:
-    """Write Model YAML or Run YAML and verify it reads back with the same values.
+    """Write a reusable recipe or a complete record of an admitted model run.
 
     Args:
         value: A validated model definition or run record.
-        run: True to use the size and nesting limits for Run YAML.
+        run: Write a generated run record of any size. Reusable model recipes must
+            round-trip through the bounded Model YAML importer.
 
     Returns:
         UTF-8 YAML bytes preserving the supplied values and types.
 
     Raises:
-        ProcessingError: If the output exceeds document limits or changes on re-reading.
+        ProcessingError: If a reusable recipe exceeds import limits or changes on re-reading.
         ValueError: If a number is NaN or infinite.
         TypeError: If a supplied value cannot be represented in JSON.
     """
@@ -190,7 +191,9 @@ def export_yaml(value: dict[str, Any], *, run: bool = False) -> bytes:
     data = yaml.safe_dump(normalized, allow_unicode=True, sort_keys=False).encode(
         "utf-8"
     )
-    if encode_canonical_json(parse_yaml(data, run=run)) != encode_canonical_json(value):
+    if not run and encode_canonical_json(parse_yaml(data)) != encode_canonical_json(
+        value
+    ):
         raise ProcessingError(
             "invalid_model_yaml", "The model document cannot be exported faithfully."
         )

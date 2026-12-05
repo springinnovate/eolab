@@ -1754,7 +1754,7 @@ def test_model_origin_size_and_metadata_limits(model_boundary: Any, store: Any) 
     assert (
         client.post(
             "/api/processing/model-runs",
-            content=b" " * 16385,
+            content=b" " * (256 * 1024 + 1),
             headers={**HEADERS, "Content-Type": "application/json"},
         ).status_code
         == 413

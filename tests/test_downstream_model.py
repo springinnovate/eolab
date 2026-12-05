@@ -929,6 +929,39 @@ def test_model_worker_publishes_downstream_outputs_and_run_yaml(tmp_path: Path) 
     assert policy["beneficiariesRevision"] == provenance["beneficiariesRevision"]
     assert str(tmp_path) not in export_model_job_yaml(ready, run=True).decode()
 
+    # Model a completed run whose operator selected hundreds of distinct drains.
+    from eolab_app.processing.artifact_manifest import (
+        ArtifactManifest,
+        encode_manifest_files,
+    )
+    import yaml
+
+    template = next(
+        file for file in artifact.manifest.files if file.name == "routing_dem_drain_3"
+    )
+    files = tuple(file for file in artifact.manifest.files if file != template) + tuple(
+        replace(
+            template,
+            id=f"{drain:032x}",
+            name=f"routing_dem_drain_{drain}",
+            storage_name=f"dem-{drain}.tif",
+            filename=f"dem-{drain}.tif",
+        )
+        for drain in range(450)
+    )
+    inventory = ArtifactManifest(
+        files, sum(file.size for file in files) + len(encode_manifest_files(files))
+    )
+    wide_artifact = {**asdict(artifact), "manifest": asdict(inventory)}
+    wide_run = {
+        **ready,
+        "retained_outcome": {"status": "ready", "artifact": wide_artifact},
+    }
+    exported_files = yaml.safe_load(export_model_job_yaml(wide_run, run=True))[
+        "execution"
+    ]["outcome"]["artifacts"]
+    assert [file["name"] for file in exported_files] == [file.name for file in files]
+
     # A run finished on a newer build before this installation served the download.
     recorded_revision = "0123456789abcdef0123456789abcdef01234567"
     saved_policy = ready["retained_metadata"]["execution"]["numericalPolicy"]

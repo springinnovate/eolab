@@ -341,8 +341,6 @@ def build_model_job_submission(
         export and at least seven days of result/detail retention after completion.
         It does not join another run's calculation.
 
-    Raises:
-        ProcessingError: If the saved recipe and inputs exceed the YAML size limits.
     """
     definition = invocation.model.definition
     operation = get_model_operation(definition.steps[0].operation)
@@ -395,7 +393,6 @@ def build_model_job_submission(
             name: describe_model_raster_source(identity)
             for name, identity in additional_sources.items()
         }
-    export_yaml(metadata, run=True)
     spec = ModelRunSpec(
         calculation=prepared.specification,
         implementationRevision=revision,
@@ -537,7 +534,6 @@ def record_model_preparation(
         The original recipe and selected inputs remain unchanged.
 
     Raises:
-        ProcessingError: If the updated Run YAML exceeds its document limits.
         ValidationError: If the stored model or prepared calculation is invalid.
         ValueError: If the prepared operation differs from the saved recipe.
     """
@@ -575,7 +571,6 @@ def record_model_preparation(
             ),
         }
     )
-    export_yaml(metadata, run=True)
     return replace(
         prepared,
         operation=MODEL_OPERATION,
@@ -865,7 +860,7 @@ def export_model_job_yaml(row: dict[str, Any], *, run: bool) -> bytes:
 
     Raises:
         ProcessingError: If the job is not a model run, was deleted, or its saved
-            metadata expired; also if the YAML exceeds export limits.
+            metadata expired.
         ValidationError: If the saved recipe or execution details are invalid.
     """
     invocation = read_model_invocation(row)
