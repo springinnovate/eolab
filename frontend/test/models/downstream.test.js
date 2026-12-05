@@ -83,18 +83,31 @@ test("explicit vector and values choices capture the YAML-named inputs and selec
 
 test("raster masks have positive-cell semantics, do not follow map clicks, and reject removed inputs", async () => {
     const h = fixture(); await chooseInputs(h);
-    h.context.rasters.push({...raster, itemId: "start", label: "Starting mask", visible: false}); h.controller.refreshMapLayers();
+    const upload = {kind: "uploadedRaster", uploadId: "75bdc2b7-dcc1-420a-b9b1-ed9db35e789d", label: "Uploaded mask"};
+    h.context.rasters.push(upload, {...raster, itemId: "start", label: "Starting mask", visible: false});
+    h.controller.refreshMapLayers();
+    const choices = h.view.setup.inputs.start.source.querySelectorAll("option");
+    assert.equal(choices.some(option => option.textContent.includes(upload.label)), true);
     h.controller.chooseArea("start", "raster");
-    h.controller.editInput("start", {maskRaster: h.controller.state.draft.sources[1]});
+    h.controller.editInput("start", {maskRaster: upload});
+    assert.equal(h.view.setup.run.disabled, false);
+    const uploaded = captureModelSubmission(h.controller.state.draft, "a".repeat(32));
+    assert.deepEqual(uploaded.inputs.start, {kind: "raster", source: {kind: "uploadedRaster", uploadId: upload.uploadId}});
+    h.controller.state.invocation = {model: downstreamModel, inputs: uploaded.inputs, parameters: uploaded.parameters, label: uploaded.label};
+    await h.controller.duplicateRun();
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "b".repeat(32)).inputs, uploaded.inputs);
+    h.controller.editInput("start", {maskRaster: h.context.rasters.at(-1)});
+    h.controller.editInput("people", {raster: upload});
     const body = captureModelSubmission(h.controller.state.draft, "a".repeat(32));
-    assert.deepEqual(body.inputs.start, {kind: "catalogRaster", source: {collectionId: raster.collectionId, itemId: "start"}});
+    assert.deepEqual(body.inputs.start, {kind: "raster", source: {collectionId: raster.collectionId, itemId: "start"}});
+    assert.deepEqual(body.inputs.people, {kind: "uploadedRaster", uploadId: upload.uploadId});
     assert.equal(h.view.setup.inputs.start.maskGroup.hidden, false); assert.equal(h.view.setup.inputs.start.vectorGroup.hidden, true);
     assert.match(h.view.setup.inputs.start.maskHint.textContent, /valid cells greater than zero/);
     h.context.area = {kind: "selectedArea", selectedBounds: {west: 0, east: 1, south: 0, north: 1}}; h.controller.refreshMapArea();
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "b".repeat(32)).inputs, body.inputs);
     h.context.rasters.pop(); h.controller.refreshMapLayers();
     assert.equal(h.view.setup.run.disabled, true);
-    assert.throws(() => captureModelSubmission(h.controller.state.draft, "c".repeat(32)), /starting raster/);
+    assert.throws(() => captureModelSubmission(h.controller.state.draft, "c".repeat(32)), /Choose a raster/);
 });
 
 test("map refresh does not guess or replace the user's mask and values choices", async () => {
@@ -145,7 +158,7 @@ test("parameters keep optional cutoff blank and reject invalid distance values",
     assert.equal(captureModelSubmission(h.controller.state.draft, "x".repeat(32)).parameters.cutoff, null);
 });
 
-test("a raster-mask run can use a completed raster as values and duplicate those exact choices", async () => {
+test("a completed raster can supply the values or starting mask and either choice survives duplication", async () => {
     const h = fixture(); await settle();
     const previous = job({status: "ready", expiresAt: "2099-01-01T00:00:00Z", artifacts: fileManifest()});
     h.controller.rememberRun(previous); h.controller.refreshMapLayers();
@@ -155,13 +168,29 @@ test("a raster-mask run can use a completed raster as values and duplicate those
     h.controller.editInput("people", {raster: source});
     const expected = captureModelSubmission(h.controller.state.draft, "d".repeat(32));
     assert.deepEqual(expected.inputs.people, {kind: "runArtifact", jobId: source.jobId, artifactId: source.artifactId});
-    assert.deepEqual(expected.inputs.start, {kind: "catalogRaster", source: {collectionId: raster.collectionId, itemId: raster.itemId}});
+    assert.deepEqual(expected.inputs.start, {kind: "raster", source: {collectionId: raster.collectionId, itemId: raster.itemId}});
     h.controller.state.invocation = {model: downstreamModel, inputs: expected.inputs, parameters: expected.parameters, label: expected.label};
     await h.controller.duplicateRun();
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "e".repeat(32)).inputs, expected.inputs);
     assert.deepEqual(h.requests, []);
-    h.controller.editInput("start", {maskRaster: source});
-    assert.throws(() => captureModelSubmission(h.controller.state.draft, "f".repeat(32)), /starting raster/);
+    const picker = h.view.setup.inputs.start.source;
+    const option = Array.from(picker.querySelectorAll("option")).find(choice => choice.textContent.includes(source.label));
+    assert.ok(option);
+    picker.value = option.value;
+    picker.dispatchEvent(new Event("change"));
+    const fromResult = captureModelSubmission(h.controller.state.draft, "f".repeat(32));
+    assert.deepEqual(fromResult.inputs.start, {kind: "raster", source: expected.inputs.people});
+    h.controller.state.invocation = {model: downstreamModel, inputs: fromResult.inputs, parameters: fromResult.parameters, label: fromResult.label};
+    await h.controller.duplicateRun();
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "1".repeat(32)).inputs, fromResult.inputs);
+
+    const step = downstreamModel.steps[0];
+    h.controller.chooseModel({...downstreamModel, inputs: {start: downstreamModel.inputs.start},
+        steps: [{...step, inputs: {...step.inputs, values: {value: {collectionId: raster.collectionId, itemId: raster.itemId}}}}]});
+    const maskOnlyPicker = h.view.setup.inputs.start.source;
+    maskOnlyPicker.value = option.value;
+    maskOnlyPicker.dispatchEvent(new Event("change"));
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "2".repeat(32)).inputs, {start: fromResult.inputs.start});
 });
 
 test("saved model-configured runs need only their captured recipe and user inputs", async () => {

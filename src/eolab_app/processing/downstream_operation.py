@@ -9,7 +9,6 @@ from eolab_app.processing.downstream_models import (
     QueuedDownstream,
     DownstreamPlan,
     ClosedEdgeDownstreamNumericalPolicy,
-    RasterStartingMask,
     VectorStartingMask,
 )
 from eolab_app.processing.downstream_calculation import (
@@ -19,7 +18,8 @@ from eolab_app.processing.downstream_calculation import (
 from eolab_app.catalog_selection import CatalogSelection, SelectionUnavailableError
 from eolab_app.processing.models import PreparedJobPlan, ProcessingError
 from eolab_app.processing.operation_context import OperationContext
-from eolab_app.raster.models import AuthorizedRaster, CatalogRasterRequest
+from eolab_app.processing.raster_input_models import RasterInput
+from eolab_app.raster.models import AuthorizedRaster
 from eolab_app.raster.source_models import RasterSourceReference
 
 # Stage wording belongs to this operation, not the generic Models interface.
@@ -78,25 +78,25 @@ def get_values_source(
         value: Request or stored downstream specification.
 
     Returns:
-        Catalog raster identity or owned result-file reference.
+        The selected Catalog, uploaded or completed-run raster reference.
     """
     return downstream_inputs(value).values
 
 
 def get_additional_sources(
     value: DownstreamRequest | QueuedDownstream | DownstreamPlan,
-) -> dict[str, CatalogRasterRequest]:
+) -> dict[str, RasterSourceReference]:
     """Declare DEM and optional raster-mask inputs for authorization and execution.
 
     Args:
         value: Request or stored downstream specification.
 
     Returns:
-        Additional catalog rasters keyed by stable operation argument names.
+        The configured DEM and any raster starting mask, keyed by worker argument.
     """
     request = downstream_inputs(value)
-    result = {"dem": request.hydrology.dem}
-    if isinstance(request.starting_mask, RasterStartingMask):
+    result: dict[str, RasterSourceReference] = {"dem": request.hydrology.dem}
+    if isinstance(request.starting_mask, RasterInput):
         result["starting_mask"] = request.starting_mask.source
     return result
 

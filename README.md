@@ -152,6 +152,8 @@ remains NoData.
 
 **Map downstream areas and summarize raster values** uses the WWF model to trace and buffer downstream flow from a starting area, then calculates a statistic from positive raster values within the resulting area. For example, sum a population raster to estimate how many people are within the downstream area of a proposed restoration site.
 
+For **Flow starting area**, choose polygons or a raster from the Catalog, **Your uploads**, or **Completed runs**. Flow starts in valid cells greater than zero. To use your own mask, upload a single-band Byte GeoTIFF with a coordinate system, `1` for starting cells and `0` elsewhere. NoData cells are excluded.
+
 ![A teal downstream footprint near Tawau, Sabah, beside the completed run reporting a population total of 30,799.](docs/images/eolab-model-downstream-beneficiaries.jpg)
 
 *Sabah, Malaysia. In this example, EOLab mapped the area downstream of a selected corridor and estimated that about 30,800 people were within it using LandScan 2023 population data.*
