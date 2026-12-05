@@ -142,6 +142,8 @@ def _read_clip_block(
     native_window: Window,
     intersection: Window,
     selections: tuple[SelectedRasterArea, ...],
+    *,
+    skip_empty_polygon_blocks: bool,
 ) -> tuple[NDArray[numpy.generic], NDArray[numpy.bool_]]:
     """Return native clip pixels and their validity for part of one block.
 
@@ -151,11 +153,13 @@ def _read_clip_block(
         intersection: The part of that block inside the output rectangle.
         selections: All-touched polygon mask sources, or an empty tuple for the
             entire raster.
+        skip_empty_polygon_blocks: Skip original raster reads outside the
+            selected vector features. Box clips traverse all their crop blocks.
 
     Returns:
         Values in the source band type and a boolean validity mask. Pixels
         outside every selection receive the source NoData value or zero. A
-        wholly excluded block needs no source pixel or validity-mask read.
+        wholly excluded vector-selection block needs no source pixel or mask read.
 
     Raises:
         ValueError: If a polygon cannot be read or projected.
@@ -166,7 +170,7 @@ def _read_clip_block(
     if selections:
         shape = (int(intersection.height), int(intersection.width))
         selected = _clip_mask(selections, intersection, source.transform, shape)
-        if not selected.any():
+        if skip_empty_polygon_blocks and not selected.any():
             return numpy.full(shape, fill_value, dtype=source.dtypes[0]), selected
     native = read_native_raster_block(source, native_window)
     local = Window(
@@ -333,11 +337,19 @@ def create_clip(
                     **source_tags,
                 )
                 last_progress = 0.0
+                skip_empty_polygon_blocks = spec.area.kind in {
+                    "catalogSelection",
+                    "polygonGroup",
+                }
                 for index, (row, column) in enumerate(blocks):
                     native_window = source.block_window(1, row, column)
                     intersection = native_window.intersection(window)
                     data, valid = _read_clip_block(
-                        source, native_window, intersection, selections
+                        source,
+                        native_window,
+                        intersection,
+                        selections,
+                        skip_empty_polygon_blocks=skip_empty_polygon_blocks,
                     )
                     valid_count += int(numpy.count_nonzero(valid))
                     output = Window(
