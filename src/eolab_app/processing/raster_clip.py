@@ -137,6 +137,56 @@ def _clip_mask(
     return numpy.zeros(shape, dtype=bool) if included is None else included
 
 
+def _read_clip_block(
+    source: RasterDataset,
+    native_window: Window,
+    intersection: Window,
+    selections: tuple[SelectedRasterArea, ...],
+    *,
+    skip_empty_polygon_blocks: bool,
+) -> tuple[NDArray[numpy.generic], NDArray[numpy.bool_]]:
+    """Return native clip pixels and their validity for part of one block.
+
+    Args:
+        source: Open raster with the admitted grid, band type and NoData policy.
+        native_window: Complete source block in the raster's native coordinates.
+        intersection: The part of that block inside the output rectangle.
+        selections: All-touched polygon mask sources, or an empty tuple for the
+            entire raster.
+        skip_empty_polygon_blocks: Skip original raster reads outside the
+            selected vector features. Box clips traverse all their crop blocks.
+
+    Returns:
+        Values in the source band type and a boolean validity mask. Pixels
+        outside every selection receive the source NoData value or zero. A
+        wholly excluded vector-selection block needs no source pixel or mask read.
+
+    Raises:
+        ValueError: If a polygon cannot be read or projected.
+        rasterio.errors.RasterioError: If a required source block cannot be read.
+    """
+    fill_value = source.nodata if source.nodata is not None else 0
+    selected = None
+    if selections:
+        shape = (int(intersection.height), int(intersection.width))
+        selected = _clip_mask(selections, intersection, source.transform, shape)
+        if skip_empty_polygon_blocks and not selected.any():
+            return numpy.full(shape, fill_value, dtype=source.dtypes[0]), selected
+    native = read_native_raster_block(source, native_window)
+    local = Window(
+        intersection.col_off - native_window.col_off,
+        intersection.row_off - native_window.row_off,
+        intersection.width,
+        intersection.height,
+    )
+    values = native[local.toslices()]
+    valid = ~numpy.ma.getmaskarray(values) & numpy.isfinite(values.data)
+    if selected is not None:
+        valid &= selected
+    data = numpy.where(valid, values.data, fill_value)
+    return data.astype(source.dtypes[0], copy=False), valid
+
+
 def _plan_clip_grid(dataset: RasterDataset, window: Window) -> ClipGrid:
     """Describe the clip grid and count source blocks for progress.
 
@@ -287,22 +337,20 @@ def create_clip(
                     **source_tags,
                 )
                 last_progress = 0.0
+                skip_empty_polygon_blocks = spec.area.kind in {
+                    "catalogSelection",
+                    "polygonGroup",
+                }
                 for index, (row, column) in enumerate(blocks):
                     native_window = source.block_window(1, row, column)
-                    native = read_native_raster_block(source, native_window)
                     intersection = native_window.intersection(window)
-                    local = Window(
-                        intersection.col_off - native_window.col_off,
-                        intersection.row_off - native_window.row_off,
-                        intersection.width,
-                        intersection.height,
+                    data, valid = _read_clip_block(
+                        source,
+                        native_window,
+                        intersection,
+                        selections,
+                        skip_empty_polygon_blocks=skip_empty_polygon_blocks,
                     )
-                    values = native[local.toslices()]
-                    valid = ~numpy.ma.getmaskarray(values) & numpy.isfinite(values.data)
-                    if selections:
-                        valid &= _clip_mask(
-                            selections, intersection, source.transform, values.shape
-                        )
                     valid_count += int(numpy.count_nonzero(valid))
                     output = Window(
                         intersection.col_off - window.col_off,
@@ -310,14 +358,7 @@ def create_clip(
                         intersection.width,
                         intersection.height,
                     )
-                    data = numpy.where(
-                        valid,
-                        values.data,
-                        source.nodata if source.nodata is not None else 0,
-                    )
-                    destination.write(
-                        data.astype(source.dtypes[0], copy=False), 1, window=output
-                    )
+                    destination.write(data, 1, window=output)
                     destination.write_mask(valid.astype("uint8") * 255, window=output)
                     if time.monotonic() - last_progress > 0.5:
                         _progress(directory, "clipping", index + 1, block_count)

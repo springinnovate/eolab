@@ -203,14 +203,16 @@ def test_clip_starts_reading_before_allocating_all_source_block_indexes(
 def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
     tmp_path: Path,
     group_sources: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Mask polygon exteriors/holes while retaining valid zeros without a sentinel.
 
     Args:
         tmp_path: Isolated test storage.
         group_sources: Read the overlapping features from separate source layers.
+        monkeypatch: Record real source-data reads for the sparse selection.
     """
-    path = write_source(tmp_path / "zero.tif", numpy.zeros((100, 100), dtype="uint8"))
+    path = write_source(tmp_path / "zero.tif", numpy.zeros((260, 100), dtype="uint8"))
     polygon = {
         "type": "Polygon",
         "coordinates": [
@@ -223,6 +225,7 @@ def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
         "type": "MultiPolygon",
         "coordinates": [[[[0.5, 9.5], [0.8, 9.5], [0.8, 9.8], [0.5, 9.8], [0.5, 9.5]]]],
     }
+    distant = mapping(box(0.12, 7.61, 0.25, 7.76))
     if group_sources:
         omitted = {
             "type": "Polygon",
@@ -237,7 +240,7 @@ def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
             ],
         }
         sources = (
-            write_selection(tmp_path / "boundary.gpkg", [polygon]),
+            write_selection(tmp_path / "boundary.gpkg", [polygon, distant]),
             write_selection(
                 tmp_path / "overlap.gpkg",
                 [overlap, omitted],
@@ -255,7 +258,7 @@ def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
         )
         area = ClipArea(
             kind="polygonGroup",
-            bounds=(0.1, 9.1, 2.9, 9.9),
+            bounds=(0.1, 7.61, 2.9, 9.9),
             polygonGroup=ClipPolygonGroup(
                 kind="polygonGroup",
                 name="Selected basins",
@@ -269,20 +272,40 @@ def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
             resolvedGroup=sources,
         )
     else:
-        selected = write_selection(tmp_path / "selected.gpkg", [polygon, overlap])
+        selected = write_selection(
+            tmp_path / "selected.gpkg", [polygon, overlap, distant]
+        )
         area = ClipArea(
             kind="catalogSelection",
-            bounds=(0.1, 9.1, 0.9, 9.9),
+            bounds=(0.1, 7.61, 0.9, 9.9),
             catalogSelection=selected.selection,
             resolved=selected,
         )
     spec = make_spec(path, area)
     attempt = tmp_path / "attempt"
     attempt.mkdir()
+    reads = Mock(wraps=raster_clip.read_native_raster_block)
+    monkeypatch.setattr(raster_clip, "read_native_raster_block", reads)
     artifact = create_clip(path, spec, attempt, LIMITS)
+    geometries = [polygon, overlap, distant]
+    with rasterio.open(path) as original:
+        covered = geometry_mask(
+            geometries,
+            original.shape,
+            original.transform,
+            invert=True,
+            all_touched=True,
+        )
+        expected_reads = [
+            block
+            for _, block in original.block_windows(1)
+            if covered[block.toslices()].any()
+        ]
+    assert 0 < len(expected_reads) < spec.grid.nativeBlocks
+    assert [call.args[1] for call in reads.call_args_list] == expected_reads
     with rasterio.open(attempt / "result.tif") as result:
         expected = geometry_mask(
-            [polygon, overlap],
+            geometries,
             result.shape,
             result.transform,
             invert=True,
