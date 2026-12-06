@@ -3103,11 +3103,11 @@ async function initializeScanner(refreshCatalog) {
 }
 
 /**
- * Starts the browser application from its runtime contract.
+ * Open the map after loading its settings. Offer a page reload if the request fails.
  * Following another private edit link reloads its credentials and saved draft
  * together, discarding unsaved changes as ordinary page navigation does.
  *
- * @return {Promise<void>} Resolves after the interface is initialized.
+ * @return {Promise<void>} Resolves after initialization or after showing a settings error.
  */
 async function startApplication() {
     /** @type {EomapLayoutController|null} */
@@ -3136,8 +3136,21 @@ async function startApplication() {
             '<path d="m12 5-3-1-6 3v14l6-3 6 3 6-3v-6M9 4v14m6-5v8"></path>' +
             '<path d="M15 3h6v6m0-6-8 8"></path>';
     }
-    const appGlobalConfiguration = await loadAppGlobalConfiguration();
+    /** @type {AppGlobalConfiguration} */
+    let appGlobalConfiguration;
+    try {
+        appGlobalConfiguration = await loadAppGlobalConfiguration();
+    } catch {
+        document.querySelector("#map-startup-message").textContent =
+            "Couldn’t load the map settings. Check your connection and try again.";
+        const retry = document.querySelector("#retry-map-startup");
+        retry.hidden = false;
+        retry.addEventListener("click", () => window.location.reload(), {once: true});
+        return;
+    }
     applyAppGlobalConfiguration(appGlobalConfiguration);
+    document.querySelector("#map-startup").hidden = true;
+    document.querySelector("#app").hidden = false;
     bindPanelFadeSettings(document.querySelector("#app"),
         new SavedMapViewLocalStorage(undefined, "eolab.panel-fading.v1"));
     if (!isSharedViewer) initializeRenderingDiagnostics();
