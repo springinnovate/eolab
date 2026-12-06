@@ -9,7 +9,7 @@ from contextvars import ContextVar
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 import os
-from threading import Event, Lock
+from threading import Event, Lock, Thread
 from typing import Any
 
 from eolab_app.execution.bounded_process import stop_if_parent_dies
@@ -70,31 +70,29 @@ _request_reader: ContextVar[_RequestReader | None] = ContextVar(
 )
 
 
-class _ProcessReadStop:
-    """Observe the owning request's cancellation from a native reader process."""
+def _worker_stop_event(receiver: Connection) -> Event:
+    """Give a reader a local event for its own deadline and the owner's cancellation.
 
-    def __init__(self, receiver: Connection) -> None:
-        """Attach to a pipe whose writer closes when the request stops.
+    Args:
+        receiver: Pipe whose writer closes on cancellation or after the read ends.
 
-        Args:
-            receiver: Read-only endpoint transferred with the reader arguments.
-        """
-        self._receiver = receiver
+    Returns:
+        An event the reader can check on every feature without doing pipe I/O.
+    """
+    stop = Event()
 
-    def is_set(self) -> bool:
-        """Return whether the owning request has signaled cancellation."""
-        return self._receiver.poll()
+    def wait_for_owner() -> None:
+        """Wake the reader when its owner closes the pipe, then release the endpoint."""
+        with receiver:
+            receiver.poll(None)
+            stop.set()
 
-    def wait(self, timeout: float | None = None) -> bool:
-        """Wait for the owner to stop the native read.
-
-        Args:
-            timeout: Maximum seconds to wait, or None to wait indefinitely.
-
-        Returns:
-            True if the request stopped before the timeout elapsed.
-        """
-        return self._receiver.poll(timeout)
+    if receiver.poll():
+        receiver.close()
+        stop.set()
+    else:
+        Thread(target=wait_for_owner, daemon=True).start()
+    return stop
 
 
 class NativeReadStop(Event):
@@ -106,8 +104,8 @@ class NativeReadStop(Event):
         self._transfer_lock = Lock()
         self._pipe: tuple[Connection, Connection] | None = None
 
-    def __reduce__(self) -> tuple[type[_ProcessReadStop], tuple[Connection]]:
-        """Return the read endpoint for a child so only the owner can signal it.
+    def __reduce__(self) -> tuple[Callable[[Connection], Event], tuple[Connection]]:
+        """Transfer the owner's stop signal to a local event in the reader.
 
         Returns:
             The constructor and the endpoint to transfer with the native call.
@@ -118,7 +116,7 @@ class NativeReadStop(Event):
             receiver, sender = self._pipe
             if self.is_set():
                 sender.close()
-            return _ProcessReadStop, (receiver,)
+            return _worker_stop_event, (receiver,)
 
     def set(self) -> None:
         """Wake every reader by closing the owner's end of the pipe."""
@@ -126,6 +124,14 @@ class NativeReadStop(Event):
             super().set()
             if self._pipe is not None:
                 self._pipe[1].close()
+
+    def close(self) -> None:
+        """Release the pipe after native exit while preserving the owner's event state."""
+        with self._transfer_lock:
+            if self._pipe is not None:
+                for endpoint in self._pipe:
+                    endpoint.close()
+                self._pipe = None
 
 
 async def run_worker_read[Result](

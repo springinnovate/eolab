@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 from threading import Event
 from typing import Any
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 import fiona
@@ -16,6 +17,11 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from eolab_app.catalog.geopackage import build_stac_items
+from eolab_app.execution.request_workers import (
+    CpuLimitedRequestSlots,
+    NativeReadStop,
+    run_worker_read,
+)
 from eolab_app.rendering.errors import PublishedLayerChangedError
 from eolab_app.rendering.render_queue import GeoServerRenderQueue
 from eolab_app.diagnostics.tracker import GetMapRequestTracker
@@ -168,7 +174,24 @@ def test_public_filter_contract_rejects_expressions_unbounded_input_and_nonfinit
     assert "''' OR INCLUDE'" in filter_ecql(quoted)
 
 
-def test_exact_counts_and_partial_counts_share_bounded_field_reader(tmp_path):
+def _count_at_deadline(
+    source: ResolvedVectorSource, candidate: VectorFilter, stop: Event
+) -> VectorFilterCount:
+    """Count a real GeoPackage with the first feature arriving at the deadline.
+
+    Args:
+        source: Mounted fixture with eight features.
+        candidate: Numeric and category rules that require an OGR scan.
+        stop: Cancellation event received by the worker.
+
+    Returns:
+        The count reported when the scan runs out of time.
+    """
+    with patch.object(field_reader_module, "monotonic", side_effect=(0.0, 20.0)):
+        return OgrVectorFieldReader().count_filter(source, candidate, 8, stop)
+
+
+def test_exact_counts_and_partial_counts_share_bounded_field_reader(tmp_path: Path) -> None:
     """Count the complete source, omit partial numbers, and honor cancellation.
 
     Args:
@@ -184,6 +207,19 @@ def test_exact_counts_and_partial_counts_share_bounded_field_reader(tmp_path):
     cancel = Event(); cancel.set()
     assert reader.count_filter(source, candidate, 8, cancel) == VectorFilterCount()
     assert reader.count_filter(source, predicate(("observed", "ge", "2026-08-01")), 8, Event()).matched == 8
+
+    async def count_in_worker() -> VectorFilterCount:
+        """Run the deadline case through the same process boundary as a deployed read."""
+        slots = CpuLimitedRequestSlots(LocalReadSlots(1), (frozenset(),))
+        stop = NativeReadStop()
+        try:
+            async with slots.acquire("vector.filter-count.v1", None):
+                return await run_worker_read(_count_at_deadline, source, candidate, stop)
+        finally:
+            stop.set()
+            await slots.close()
+
+    assert asyncio.run(count_in_worker()) == VectorFilterCount()
 
 
 def test_filtered_publications_are_isolated_current_bounded_and_style_preserving(

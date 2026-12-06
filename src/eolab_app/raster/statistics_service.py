@@ -141,6 +141,8 @@ async def _run_native_reader[Result](
         cancellation.set()
         await finish_source_task(task)
         raise
+    finally:
+        cancellation.close()
 
 
 _StatisticsReader = Callable[
