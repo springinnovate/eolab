@@ -137,7 +137,7 @@ class NativeReadStop(Event):
 async def run_worker_read[Result](
     read: Callable[..., Result],
     *args: Any,
-    executor: Executor | None = None,
+    fallback_executor: Callable[[], Executor] | None = None,
 ) -> Result:
     """Run a synchronous native reader on its admitted worker's CPUs.
 
@@ -145,7 +145,8 @@ async def run_worker_read[Result](
         read: Installed source reader. A deployed worker receives the callable
             and its authorized inputs in a private process.
         *args: Original reader arguments.
-        executor: An existing caller-owned executor, such as the Catalog scan pool.
+        fallback_executor: Supply a caller-owned executor only when the slot
+            has no assigned reader. Other unassigned reads use an app thread.
 
     Returns:
         The original reader result.
@@ -153,15 +154,13 @@ async def run_worker_read[Result](
     Raises:
         Exception: The reader's exception or a failure to start its executor.
     """
-    if executor is not None:
-        # Catalog owns this pool for the duration of its scan. Spawned children
-        # inherit the CPU limit before numerical libraries create any threads.
-        with native_spawn_scope():
-            work = asyncio.get_running_loop().run_in_executor(executor, read, *args)
-        return await work
-    worker = _request_reader.get()
-    if worker is not None:
-        return await worker.read(read, *args)
+    reader = _request_reader.get()
+    if reader is not None:
+        return await reader.read(read, *args)
+    if fallback_executor is not None:
+        return await asyncio.get_running_loop().run_in_executor(
+            fallback_executor(), read, *args
+        )
     return await asyncio.to_thread(read, *args)
 
 

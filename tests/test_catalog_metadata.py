@@ -6,6 +6,7 @@ from concurrent.futures.process import BrokenProcessPool
 import os
 from pathlib import Path
 import pickle
+import sys
 from time import sleep
 from typing import Any, NoReturn
 from unittest.mock import AsyncMock, Mock
@@ -27,6 +28,8 @@ from eolab_app.catalog.metadata import (
 from eolab_app.catalog.models import DatasetCandidate, DatasetMetadataResult
 from eolab_app.catalog.ports import DatasetDiscovery
 from eolab_app.catalog.scanner import ScanManager
+from eolab_app.execution.request_workers import CpuLimitedRequestSlots, run_worker_read
+from eolab_infrastructure.worker_cpus import configured_worker_cpu_masks
 from tests.catalog_support import RecordingCatalogDatabase, RecordingCatalogWriter
 
 
@@ -120,7 +123,7 @@ def test_unknown_dataset_builder_is_captured_as_a_dataset_failure(
 
 
 def test_metadata_pipeline_owns_bounded_worker_completion() -> None:
-    """An empty workload starts and shuts down every configured worker."""
+    """Finish an empty scan after all of its queue consumers have exited."""
 
     async def collect_results() -> list[DatasetMetadataResult]:
         """Collect all results from an empty bounded pipeline.
@@ -138,6 +141,64 @@ def test_metadata_pipeline_owns_bounded_worker_completion() -> None:
         return [result async for result in pipeline.results([])]
 
     assert asyncio.run(collect_results()) == []
+
+
+def _record_metadata_process(
+    source_root: Path, candidate: DatasetCandidate
+) -> tuple[dict[str, Any], ...]:
+    """Return one test Item with the PID and CPUs of the process that read it.
+
+    Args:
+        source_root: Temporary scan root.
+        candidate: Dataset for a single Item.
+
+    Returns:
+        The test Item with its reader's PID and CPU set in its properties.
+    """
+    item, = build_test_items(source_root, candidate)
+    item["properties"] = {"pid": os.getpid(), "cpus": sorted(os.sched_getaffinity(0))}
+    return (item,)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux worker CPU assignment")
+def test_catalog_metadata_reuses_the_assigned_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Use the spare slot's reader for Catalog while an interactive read holds the other.
+
+    Args:
+        tmp_path: Scan root for one candidate.
+        monkeypatch: Assign one logical CPU per worker.
+    """
+    monkeypatch.setenv("CPUS_PER_WORKER", "1")
+    masks = configured_worker_cpu_masks(2)
+    slots = CpuLimitedRequestSlots(LocalReadSlots(2), masks)
+    registry = DatasetHandlerRegistry(handlers=(
+        DatasetHandler("test", discover_no_test_datasets, _record_metadata_process),
+    ))
+    fallback_pool = Mock(wraps=create_metadata_executor)
+    pipeline = MetadataPipeline(tmp_path, slots, 1, registry, fallback_pool)
+
+    async def scan() -> None:
+        """Read one Item and verify it came from the previously admitted reader."""
+        try:
+            async with slots.acquire("raster.pixel.v1", None):
+                foreground_pid = await run_worker_read(os.getpid)
+                async with slots.acquire("raster.pixel.v1", None):
+                    reader_pid = await run_worker_read(os.getpid)
+                    reader_cpus = await run_worker_read(os.sched_getaffinity, 0)
+                results = [result async for result in pipeline.results([
+                    DatasetCandidate(tmp_path / "1", "test"),
+                ])]
+            item, = results[0].items
+            assert item["id"] == "1-0"
+            assert reader_pid != foreground_pid
+            assert item["properties"] == {"pid": reader_pid, "cpus": sorted(reader_cpus)}
+            fallback_pool.assert_not_called()
+        finally:
+            await slots.close()
+
+    asyncio.run(scan())
 
 
 @pytest.mark.parametrize(
@@ -230,13 +291,13 @@ def test_producer_failure_interrupts_result_wait(
         "eolab_app.catalog.metadata.enqueue_dataset_candidates",
         AsyncMock(side_effect=failure),
     )
-    executor = Mock(spec=Executor)
+    create_pool = Mock()
     pipeline = MetadataPipeline(
         tmp_path,
         LocalReadSlots(2),
         1,
         create_default_dataset_handler_registry(),
-        executor_factory=Mock(return_value=executor),
+        executor_factory=create_pool,
     )
 
     async def collect_results() -> None:
@@ -247,7 +308,7 @@ def test_producer_failure_interrupts_result_wait(
         assert raised.value is failure
 
     asyncio.run(collect_results())
-    executor.shutdown.assert_called_once_with(wait=True, cancel_futures=True)
+    create_pool.assert_not_called()
 
 
 def test_worker_failure_while_iterator_is_suspended(
