@@ -133,7 +133,7 @@ export class PlanningView {
         control.value = selected;
     }
 
-    /** Refresh the library and retained form without replacing text inputs or intervention identities.
+    /** Show saved-tool request feedback in the library and preserve the editor's text inputs and intervention identities.
      * @param {import("./controller.js").PlanningState} state Planning-owned view state.
      * @param {Map<string,Object>} savedLayers Saved definitions retained for unavailable role labels.
      * @return {void}
@@ -148,11 +148,17 @@ export class PlanningView {
             return;
         }
         this.heading.textContent = state.page === "editor" ? "Configure planning tool" : "Planning tools";
-        this.error.textContent = state.error; this.error.hidden = !state.error;
-        this.message.textContent = state.loading ? "Opening planning tool and its map layers…" : state.message;
+        const {libraryStatus} = state;
+        const refreshingList = state.page === "library" && libraryStatus.phase === "loading";
+        const libraryError = state.page === "library" && libraryStatus.phase === "error" ? libraryStatus.message : "";
+        this.error.textContent = state.error || libraryError; this.error.hidden = !this.error.textContent;
+        this.message.textContent = state.loading ? "Opening planning tool and its map layers…"
+            : refreshingList ? "Loading saved planning tools…" : state.message;
         this.message.hidden = !this.message.textContent;
-        this.create.disabled = this.refresh.disabled = state.saving; this.resume.hidden = !draft; this.resume.disabled = busy;
-        this.tools.replaceChildren(...(state.library.length ? state.library.map(tool => {
+        this.create.disabled = state.saving; this.refresh.disabled = state.saving || refreshingList;
+        this.resume.hidden = !draft; this.resume.disabled = busy;
+        this.tools.setAttribute("aria-busy", String(libraryStatus.phase === "loading"));
+        this.tools.replaceChildren(...state.library.map(tool => {
             const button = this.button(tool.title, () => this.callbacks.onLoad(tool.id)); button.disabled = state.saving;
             button.setAttribute("class", "planning-tool");
             if (!this.participantView) return button;
@@ -162,7 +168,10 @@ export class PlanningView {
             link.setAttribute("aria-label", `Open scenarios for ${tool.title}`);
             row.append(button, link);
             return row;
-        }) : [this.element("p", "No planning tools saved yet.", "planning-help")]));
+        }));
+        if (libraryStatus.phase === "ready" && !state.library.length) {
+            this.tools.append(this.element("p", "No planning tools saved yet.", "planning-help"));
+        }
         if (!draft) return;
         if (this.title.value !== draft.title) this.title.value = draft.title;
         const choices = state.choices.map(choice => ({value: choice.key, label: choice.label}));
