@@ -2594,7 +2594,7 @@ async function initializeCatalog(
     }
 
     /**
-     * Append one successful Item Search page without changing the map viewport.
+     * Append one Item Search page with the current map actions for its new rows.
      *
      * @param {Object} itemCollection STAC ItemCollection response.
      * @param {boolean} isInitialPage Whether this starts a new result stream.
@@ -2645,9 +2645,10 @@ async function initializeCatalog(
                 itemButton.classList.add("is-selected");
                 itemButton.setAttribute("aria-pressed", "true");
             }
+            view.update(catalogMapActions.state(item));
             catalogResultsElement.append(view.element);
         }
-        refreshCatalogMapAction();
+        updateCatalogMapAction(catalogState.selectedItem);
 
         if (catalogResultsElement.childElementCount === 0) {
             const emptyCatalogMessage = document.createElement("p");
