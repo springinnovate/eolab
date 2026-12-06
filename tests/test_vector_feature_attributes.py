@@ -214,6 +214,27 @@ def test_http_rows_preserve_identity_values_order_and_exact_filters(
             wire_ids[2],
             wire_ids[0],
         ]
+        map_ids = tuple(str(fid + 1) for fid in ids) if original.driver == "ESRI Shapefile" else wire_ids
+        map_pick = client.post(
+            "/api/vector-sampling/features",
+            json={"selection": filtered, "featureIds": [map_ids[2], map_ids[0]], "idSource": "map"},
+        )
+        assert map_pick.status_code == 200, map_pick.text
+        assert map_pick.json()["features"] == allowed.json()["features"]
+        excluded = client.post(
+            "/api/vector-sampling/features",
+            json={"selection": filtered, "featureIds": [map_ids[1]], "idSource": "map"},
+        )
+        assert excluded.status_code == 409 and "features" not in excluded.json()
+        for requested_ids, expected_rows in [("allMatching", allowed.json()["features"]), ([], [])]:
+            matching = client.post(
+                "/api/vector-sampling/features",
+                json={"selection": filtered, "featureIds": requested_ids},
+            )
+            assert matching.status_code == 200, matching.text
+            assert sorted(matching.json()["features"], key=lambda row: row["id"]) == sorted(
+                expected_rows, key=lambda row: row["id"]
+            )
         for requested in [list(wire_ids), ["99999"]]:
             denied = client.post(
                 "/api/vector-sampling/features",
@@ -538,6 +559,7 @@ def _read_with_byte_budget(
     target: ResolvedCatalogSelection,
     feature_ids: tuple[int, ...],
     limits: VectorReadLimits,
+    map_ids: bool = False,
 ) -> None:
     """Run the attribute worker with a fixture-sized response budget in its child.
 
@@ -546,10 +568,11 @@ def _read_with_byte_budget(
         writer: Supervised process result pipe.
         target: Authorized original vector layer.
         feature_ids: Requested native IDs in response order.
+        map_ids: Whether to resolve display IDs to their original records.
         limits: Ordinary interactive limits, including the child's memory limit.
     """
     feature_attributes.MAX_FEATURE_ATTRIBUTE_BYTES = byte_limit
-    feature_attributes._read_feature_attributes(writer, target, feature_ids, limits)
+    feature_attributes._read_feature_attributes(writer, target, feature_ids, limits, map_ids)
 
 
 @pytest.mark.parametrize("failure", ["output", "wire-bytes", "features", "deadline"])
@@ -649,6 +672,10 @@ def test_result_attributes_keep_ownership_expiry_and_cancellation(
         """Read a real result, reject other owners, and cancel under its live lease."""
         result = await service.read_feature_attributes(request, "owner")
         assert result.features[0].id == "1" and not authority.leases
+        map_request = FeatureAttributesRequest(selection=selection, featureIds=("1",), idSource="map")
+        assert (await service.read_feature_attributes(map_request, "owner")).features == result.features
+        with pytest.raises(SourceFileError):
+            await service.read_feature_attributes(map_request, "other")
         with pytest.raises(SourceFileError):
             await service.read_feature_attributes(request, "other")
         authority.ready = False

@@ -84,7 +84,7 @@ async def load_spatial_read(
     Raises:
         SelectionUnavailableError: If the submitting reader or its authorization expired.
     """
-    if not resolved.selection.filter.intersections:
+    if not resolved.selection.filter.needs_spatial_read:
         return resolved
     if token is None:
         raise SelectionUnavailableError("The selected polygon filter is unavailable.")

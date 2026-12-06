@@ -7,6 +7,8 @@ import { rasterFormulaInputHandler } from "./raster-formula-input.js";
  * @typedef {Object} ModelInputHandler
  * @property {(definition:Object,context:Object)=>Object} createDraft Create independent editable state from recipe settings and current sources.
  * @property {(state:Object,definition:Object,context:Object)=>void} refresh Update live choices while preserving captured run inputs.
+ * @property {(definition:Object,source:Object)=>boolean} [acceptsSelection] Whether this input can take the inspected features.
+ * @property {(state:Object,source:Object)=>void} [useSelection] Attach a captured selection and its field metadata to the new draft.
  * @property {(state:Object)=>Object[]} [getRasterSources] Return selected raster metadata for observing completed-run inputs.
  * @property {(state:Object,definition:Object)=>Object} capture Return detached invocation data, throwing Error for incomplete user choices.
  * @property {(state:Object,value:Object,definition:Object)=>void} restore Copy a saved invocation into the newly created draft.

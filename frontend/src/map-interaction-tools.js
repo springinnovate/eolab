@@ -19,12 +19,14 @@ export class MapInteractionTools {
      * @param {boolean} [options.editing=false] Whether a layer editor already owns the map pointer.
      * @param {(actions:Readonly<MapPointerActions>)=>void} options.onActionsChange Active pointer actions after mode and editing state are applied.
      * @param {(target:Object,polygon:Object,signal:AbortSignal)=>Promise<void>} options.selectFeatures Acquisition request passed to the selection owner through composition.
+     * @param {(mode:MapMode)=>void} [options.onDirectoryAction] Open the chosen inspection from the task directory.
      * @param {()=>void} options.onClearSelection Explicit intent to clear selected features and plots.
      */
-    constructor({documentContext, map, leaflet, getTargets, availability, editing = false, onActionsChange, selectFeatures, onClearSelection}) {
+    constructor({documentContext, map, leaflet, getTargets, availability, editing = false, onActionsChange, selectFeatures, onClearSelection, onDirectoryAction = () => {}}) {
         Object.assign(this, {document:documentContext, map, leaflet, getTargets, availability, onActionsChange, selectFeatures, onClearSelection});
         this.root = documentContext.querySelector('#map-interaction-tools');
         this.buttons = [...this.root.querySelectorAll('[data-map-mode]')];
+        this.directoryButtons = [...documentContext.querySelectorAll('[data-task-mode]')];
         this.controls = this.root.querySelector('#lasso-controls');
         this.layerSelect = this.root.querySelector('#lasso-layer');
         this.status = this.root.querySelector('#map-interaction-status');
@@ -44,6 +46,12 @@ export class MapInteractionTools {
         this.color = documentContext.defaultView?.getComputedStyle(this.root).getPropertyValue('--brand').trim() || '#007ac2';
         this.bindings = [];
         for (const button of this.buttons) this.listen(button, 'click', () => this.setMode(button.dataset.mapMode));
+        for (const button of this.directoryButtons) this.listen(button, 'click', () => {
+            const mode = button.dataset.taskMode;
+            if (this.editing || !this.#isModeAvailable(mode)) return;
+            this.setMode(mode);
+            onDirectoryAction(mode);
+        });
         this.listen(this.layerSelect, 'change', () => { this.#cancelLassoWork(); this.refresh(); });
         this.listen(this.clearButton, 'click', () => { this.clear(); this.onClearSelection(); });
         this.listen(this.container, 'pointerdown', event => this.beginStroke(event), true);
@@ -124,13 +132,11 @@ export class MapInteractionTools {
         const { rasterValues, featurePicking } = this.availability;
         this.controls.hidden = mode !== 'lasso';
         const focused = this.document.activeElement;
-        for (const button of this.buttons) {
-            button.hidden = !this.#isModeAvailable(button.dataset.mapMode);
+        for (const button of [...this.buttons, ...this.directoryButtons]) {
+            const buttonMode = button.dataset.mapMode ?? button.dataset.taskMode;
+            button.hidden = !this.#isModeAvailable(buttonMode);
             button.disabled = this.editing || button.hidden;
-            button.setAttribute('aria-pressed', String(button.dataset.mapMode === mode));
-            if (button.dataset.mapMode === 'pixel') {
-                button.textContent = featurePicking ? 'Picker' : 'Pixel picker';
-            }
+            button.setAttribute('aria-pressed', String(buttonMode === mode));
         }
         if (!this.editing && this.buttons.includes(focused) && focused.hidden) {
             this.buttons.find(button => button.dataset.mapMode === mode).focus({preventScroll:true});
@@ -146,7 +152,7 @@ export class MapInteractionTools {
         }
         this.status.textContent = mode === 'lasso' ? this.selectionMessage || (this.layerSelect.value
             ? 'Drag around features. Cross your line or release to select. Esc cancels.' : 'Add a vector layer to the map to use Lasso.') :
-            mode === 'box' ? 'Click the map to place a histogram box.' : 'Drag to move the map.';
+            mode === 'box' ? 'Move the box over the map. Click to see its histogram.' : 'Drag to move the map.';
         if (mode === 'pixel') {
             this.status.textContent = [
                 rasterValues && 'Point at the map to pick pixel values.',

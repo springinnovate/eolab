@@ -102,8 +102,7 @@ test("the tool chooser survives passive panel opening and its restore command ex
     const h = fixture();
     const command = h.doc.createElement();
     h.toolActions.append(command);
-    assert.equal(h.toolName.textContent, "Choose a tool");
-    assert.equal(h.mapToolsButton.getAttribute("aria-label"), "Choose a tool");
+    assert.equal(h.toolName.textContent, "Map tools");
     assert.equal(h.mapToolsButton.hidden, false);
     assert.equal(h.expandButton.hidden, true);
     h.controller.showToolActions();
@@ -111,7 +110,7 @@ test("the tool chooser survives passive panel opening and its restore command ex
     assert.deepEqual(h.toolActionsCalls, ["show"], "a restore request does not toggle an open popover closed");
     command.focus();
     h.controller.showStyle("Resistance");
-    assert.equal(h.mapToolsButton.getAttribute("aria-label"), "Style, choose a map tool");
+    assert.equal(h.toolName.textContent, "Style");
     assert.deepEqual(h.toolActionsCalls, ["show", "hide", "show"]);
     assert.deepEqual(h.presentationOrder, ["tools-open", "dock-open", "tools-close", "tools-open"],
         "the menu is raised after the manual dock enters the native top layer");
@@ -124,7 +123,7 @@ test("the tool chooser survives passive panel opening and its restore command ex
     assert.equal(h.doc.activeElement, h.expandButton);
     assert.deepEqual(h.toolActionsCalls, ["show", "hide", "show", "hide"]);
     h.controller.hideStyle();
-    assert.equal(h.toolName.textContent, "Choose a tool");
+    assert.equal(h.toolName.textContent, "Map tools");
     assert.equal(h.toolbar.hidden, true, "closing the last retained tool keeps the user's collapse choice");
     h.controller.showToolActions();
     assert.equal(h.toolbar.hidden, false);
@@ -378,57 +377,32 @@ test("task headers retain their own source and scope while clicks and peer conte
     assert.equal(h.doc.querySelector("#open-raster-series").hidden, false);
 });
 
-test("raster destinations retain their buttons and focus through opening, closing and minimization", () => {
+test("raster task actions are available before a result and Open views retains the chosen result", () => {
     const h = fixture();
-    const opener = h.doc.querySelector("#open-raster-series-dock");
-    const context = h.doc.querySelector("#map-inspection-context");
-    h.controller.setToolContext("raster-series", { source: "Resistance", scope: "Whole raster" });
     h.controller.showStyle("Countries");
-    for (const id of ["map-click-histogram", "open-raster-series-dock"]) {
-        assert.equal(h.doc.querySelector(`#${id}`).hidden, false);
-        assert.equal(h.doc.querySelector(`#${id}`).getAttribute("aria-selected"), "false");
+    const retained = h.doc.querySelector("#open-raster-series-dock");
+    for (const action of ["task-inspect-histogram", "open-raster-series"]) {
+        assert.equal(h.doc.querySelector(`#${action}`).hidden, false);
     }
-
-    opener.focus();
+    assert.equal(retained.parentElement.hidden, true);
+    h.controller.setToolContext("raster-series", {source: "Resistance", scope: "Whole raster"});
+    h.map.focus();
     h.controller.showRasterSeries();
-    assert.equal(opener.hidden, false);
-    assert.equal(opener.getAttribute("aria-selected"), "true");
-    assert.equal(h.doc.activeElement, opener, "opening never replaces the focused destination");
-    assert.equal(h.doc.querySelector("#raster-series").getAttribute("aria-labelledby"), opener.id);
-    assert.equal(context.textContent, "Resistance · Whole raster");
-    const arrow = new Event("keydown", { cancelable: true });
-    Object.defineProperty(arrow, "key", { value: "ArrowLeft" });
-    opener.dispatchEvent(arrow);
-    assert.equal(arrow.defaultPrevented, true, "one tab stop reaches the previous enabled destination");
-    assert.equal(h.controller.activeTool, "histogram");
-    h.controller.closeHistogram(false);
-    assert.equal(h.controller.activeTool, "raster-series");
-    const nextArrow = new Event("keydown", { cancelable: true });
-    Object.defineProperty(nextArrow, "key", { value: "ArrowRight" });
-    opener.dispatchEvent(nextArrow);
-    assert.equal(nextArrow.defaultPrevented, true);
-    assert.equal(h.controller.activeTool, "feature");
-    h.controller.hideFeatureInspector();
-    assert.equal(h.controller.activeTool, "raster-series");
+    assert.equal(h.doc.activeElement, h.map);
+    assert.equal(retained.parentElement.hidden, false);
+    assert.equal(retained.getAttribute("aria-current"), "page");
+    assert.equal(h.doc.querySelector("#raster-series").getAttribute("aria-labelledby"), retained.id);
+    assert.equal(h.doc.querySelector("#map-inspection-context").textContent, "Resistance · Whole raster");
 
     h.minimizeButton.dispatchEvent(new Event("click"));
     assert.equal(h.panels.hidden, true);
-    assert.equal(opener.hidden, false);
-    assert.equal(opener.getAttribute("aria-selected"), "true", "collapse retains the selected view");
-    opener.focus();
-    h.controller.showRasterSeries();
+    h.expandButton.dispatchEvent(new Event("click"));
     assert.equal(h.panels.hidden, false);
-    assert.equal(opener.getAttribute("aria-selected"), "true");
-    assert.equal(h.doc.activeElement, opener);
-    assert.equal(context.textContent, "Resistance · Whole raster");
-    h.map.focus();
-    h.controller.showRasterSeries();
-    assert.equal(h.doc.activeElement, h.map, "background presentation never steals focus");
-
+    assert.equal(retained.getAttribute("aria-current"), "page");
     h.controller.hideRasterSeries();
     assert.equal(h.controller.activeTool, "style");
-    assert.equal(opener.hidden, false);
-    assert.equal(opener.getAttribute("aria-selected"), "false");
+    assert.equal(retained.parentElement.hidden, true);
+    assert.equal(h.doc.querySelector("#open-raster-series").disabled, false);
     h.controller.destroy();
 });
 
@@ -477,7 +451,7 @@ test("compact Features navigation preserves progress, errors and unread results 
     h.controller.showRasterSeries();
     assert.equal(h.featureTab.hidden, false);
     h.minimizeButton.dispatchEvent(new Event("click"));
-    assert.equal(h.featureTab.getAttribute("aria-selected"), "false");
+    assert.equal(h.featureTab.getAttribute("aria-current"), null);
     assert.equal(h.doc.activeElement, h.expandButton);
     h.controller.destroy();
 });
@@ -550,23 +524,23 @@ test("raster buttons stay stable beside point results and other retained tools",
     assert.equal(h.histogramTab.hidden, false);
     assert.equal(h.featureTab.hidden, false);
     assert.equal(tabs.hidden, false);
-    assert.equal(raster.getAttribute("aria-selected"), "true");
-    assert.equal(feature.getAttribute("aria-selected"), "false");
+    assert.equal(raster.getAttribute("aria-current"), "page");
+    assert.equal(feature.getAttribute("aria-current"), null);
     h.controller.showStyle("Countries");
     h.controller.showRasterSeries();
     raster.dispatchEvent(new Event("click"));
     assert.equal(tabs.hidden, false);
-    assert.equal(raster.tabIndex, 0);
-    assert.equal(h.styleTab.tabIndex, -1, "one tab stop serves every view");
+    assert.equal(raster.parentElement.hidden, false);
+    assert.equal(h.styleTab.parentElement.hidden, false);
     h.styleTab.dispatchEvent(new Event("click"));
-    assert.equal(raster.getAttribute("aria-selected"), "false");
+    assert.equal(raster.getAttribute("aria-current"), null);
     feature.dispatchEvent(new Event("click"));
-    assert.equal(feature.getAttribute("aria-selected"), "true");
+    assert.equal(feature.getAttribute("aria-current"), "page");
     h.minimizeButton.dispatchEvent(new Event("click"));
-    assert.equal(tabs.hidden, true);
+    assert.equal(h.toolbar.hidden, true);
     assert.equal(h.doc.querySelector("#map-inspection").getAttribute("data-minimized"), "true");
     h.expandButton.dispatchEvent(new Event("click"));
-    assert.equal(feature.getAttribute("aria-selected"), "true");
+    assert.equal(feature.getAttribute("aria-current"), "page");
     h.controller.setClickResult("histogram", null);
     assert.equal(h.histogramTab.hidden, false, "retained histogram remains reachable without a click card");
     h.controller.destroy();
@@ -577,7 +551,7 @@ test("distributions remain reachable before a click and after empty or failed ar
     const button = h.doc.querySelector("#map-click-histogram");
     h.controller.showStyle("Countries");
     h.controller.setToolContext("histogram", { source: "Visible rasters", scope: "Whole raster" });
-    button.dispatchEvent(new Event("click"));
+    h.controller.showHistogram();
     assert.equal(h.controller.activeTool, "histogram");
     assert.equal(h.controller.hasClick, false, "opening a view does not fabricate a map click");
     assert.equal(h.featureTab.disabled, false);
@@ -593,41 +567,30 @@ test("distributions remain reachable before a click and after empty or failed ar
     h.controller.destroy();
 });
 
-test("All tabs keeps the active and previous views in a crowded row and opens the original layer editor", t => {
-    let width = 385;
-    const h = fixture(doc => {
-        const list = doc.querySelector("#map-inspection-tabs");
-        const index = doc.querySelector("#map-inspection-all-tabs");
-        list.getBoundingClientRect = () => ({ width: width - (index.hidden ? 0 : 75), height: 44 });
-        index.getBoundingClientRect = () => ({ width: 75, height: 44 });
-        doc.querySelector("#map-inspection-tab-menu").matches = () => false;
-    });
+test("Open views lists only opened work and restores the original layer editor", t => {
+    const h = fixture();
     t.after(() => h.controller.destroy());
+    const retained = h.doc.querySelector("#retained-map-tasks");
+    assert.equal(retained.hidden, true);
     h.controller.showStyle("Iowa land cover");
     h.controller.showHistogram();
-    h.controller.setToolContext("models", { source: "Ecosystem Condition", scope: "" });
+    h.controller.setToolContext("models", {source: "Ecosystem Condition", scope: ""});
     h.controller.showModels();
     const model = h.doc.querySelector("#map-inspection-tab-models");
-    const index = h.doc.querySelector("#map-inspection-all-tabs");
-    const choices = h.doc.querySelector("#map-inspection-tab-menu").children.filter(row =>
-        !row.hidden && row.getAttribute("role") === "menuitemradio");
-    assert.equal(index.getAttribute("aria-label"), "All tabs (5)");
-    assert.equal(model.parentElement.getAttribute("data-overflow"), "false");
-    assert.equal(h.histogramTab.parentElement.getAttribute("data-overflow"), "false");
-    assert.equal(h.styleTab.parentElement.getAttribute("data-overflow"), "true");
-    assert.deepEqual(choices.map(row => row.children[0].textContent),
-        ["Histograms", "Raster statistics", "Features", "Data tools", "Style"]);
-    assert.equal(choices[3].getAttribute("aria-checked"), "true");
-    assert.equal(choices[3].children[1].textContent, "Ecosystem Condition");
-    assert.equal(choices[4].children[1].textContent, "Iowa land cover");
-    choices[4].dispatchEvent(new Event("click"));
-    assert.equal(h.doc.activeElement, h.styleTab);
-    assert.equal(h.style.getAttribute("data-map-inspection-active"), "true");
-    assert.equal(h.styleTab.parentElement.getAttribute("data-overflow"), "false");
-    width = 800;
+    assert.equal(retained.hidden, false);
+    assert.equal(model.getAttribute("aria-current"), "page");
+    assert.equal(h.histogramTab.parentElement.hidden, false);
+    assert.equal(h.featureTab.parentElement.hidden, true);
+    assert.equal(h.styleTab.getAttribute("aria-label"), "Style Iowa land cover");
+    h.styleTab.click();
+    assert.equal(h.style.getAttribute("aria-hidden"), "false");
+    assert.equal(model.getAttribute("aria-current"), null);
+    assert.equal(h.styleTab.getAttribute("aria-current"), "page");
     h.controller.updateLayerEditorName("style", "Land cover");
-    assert.equal(index.hidden, true);
-    assert.equal(choices[4].children[1].textContent, "Land cover");
+    assert.equal(h.styleTab.getAttribute("aria-label"), "Style Land cover");
+    h.controller.hideModels();
+    assert.equal(model.parentElement.hidden, true);
+    assert.equal(h.controller.activeTool, "style");
 });
 
 test("empty and failed streams remain understandable without opening unavailable results", () => {
@@ -635,13 +598,13 @@ test("empty and failed streams remain understandable without opening unavailable
     h.controller.beginMapClick({lat: 0, lng: 0});
     h.controller.setClickResult("histogram", null);
     h.controller.setClickResult("feature", {state: "empty", message: "No features at this click"});
-    assert.equal(h.doc.querySelector("#map-click-histogram").hidden, false);
-    assert.equal(h.doc.querySelector("#map-click-histogram").disabled, false);
+    assert.equal(h.doc.querySelector("#map-click-histogram").hidden, true);
+    assert.equal(h.doc.querySelector("#task-inspect-histogram").disabled, false);
     assert.equal(h.doc.querySelector("#map-inspection-tab-feature").disabled, false);
     assert.equal(h.controller.activeTool, null);
     assert.deepEqual(h.calls, ["show"]);
     h.controller.setClickResult("feature", {state: "error", message: "Inspection unavailable"});
-    h.doc.querySelector("#map-inspection-tab-feature").dispatchEvent(new Event("click"));
+    h.doc.querySelector("#open-features").click();
     assert.equal(h.controller.activeTool, "feature");
     h.controller.showRasterSeries();
     h.controller.beginMapClick({lat: 1, lng: 1});
@@ -660,7 +623,7 @@ test("Raster clips is transient while retained analysis results remain available
     const downloads = h.doc.querySelector("#raster-clips-panel");
     assert.equal(downloads.getAttribute("data-map-inspection-active"), "true");
     assert.equal(h.histogram.hidden, false);
-    assert.equal(h.histogram.contains(h.close), false, "the close action lives on the tab");
+    assert.equal(h.histogram.contains(h.close), false, "the close action lives in Open views");
     h.histogramTab.dispatchEvent(new Event("click"));
     assert.equal(downloads.hidden, true);
     assert.equal(h.histogram.getAttribute("data-map-inspection-active"), "true");
@@ -777,7 +740,7 @@ test("toolbar reflow reports its height without losing retained tools", () => {
             disconnect() { disconnected = true; }
         };
     });
-    for (const element of [h.doc.querySelector("#map-inspection"), h.toolActions, h.toolbar, h.doc.querySelector("#map-inspection-tabs")]) {
+    for (const element of [h.doc.querySelector("#map-inspection"), h.toolActions, h.toolbar]) {
         assert.ok(observed.includes(element));
     }
     const rootStyle = h.doc.querySelector("#map-inspection").style;
@@ -841,7 +804,7 @@ test("histogram and style have independent visibility on one persistent surface"
     const h = fixture();
     h.controller.showStyle("Coastal resistance.tif");
     assert.equal(h.style.getAttribute("data-map-inspection-active"), "true");
-    assert.equal(h.styleTab.getAttribute("aria-selected"), "true");
+    assert.equal(h.styleTab.getAttribute("aria-current"), "page");
     assert.equal(h.styleTab.textContent, "Style");
     assert.equal(h.styleTab.getAttribute("aria-label"), "Style Coastal resistance.tif");
     assert.equal(h.styleTab.title, "Style Coastal resistance.tif");
@@ -875,8 +838,8 @@ test("automatic histogram cleanup retains features and current focus", () => {
     h.controller.closeHistogram(false);
 
     assert.equal(h.histogram.hidden, true);
-    assert.equal(h.histogramTab.hidden, false);
-    assert.equal(h.histogramTab.getAttribute("aria-selected"), "false");
+    assert.equal(h.histogramTab.hidden, true);
+    assert.equal(h.histogramTab.getAttribute("aria-current"), null);
     assert.equal(h.feature.hidden, false);
     assert.equal(h.feature.getAttribute("data-map-inspection-active"), "true");
     assert.equal(h.doc.activeElement, h.featureTab);
@@ -972,7 +935,7 @@ test("vector feature inspection shares the map-side surface independently", () =
     h.controller.destroy();
 });
 
-test("dock minimization retains open tools and selecting a tab expands it", () => {
+test("restoring a minimized dock retains work for selection in the task directory", () => {
     const h = fixture();
     h.controller.showFeatureInspector();
     h.controller.showStyle();
@@ -983,9 +946,11 @@ test("dock minimization retains open tools and selecting a tab expands it", () =
     assert.equal(h.toolbar.hidden, true);
     assert.equal(h.feature.hidden, false);
     assert.equal(h.style.hidden, false);
-    assert.equal(h.styleTab.getAttribute("aria-selected"), "true");
+    assert.equal(h.styleTab.getAttribute("aria-current"), "page");
 
-    h.featureTab.dispatchEvent(new Event("click"));
+    h.expandButton.click();
+    h.controller.showToolActions();
+    h.featureTab.click();
     assert.equal(h.panels.hidden, false);
     assert.equal(h.expandButton.hidden, true);
     assert.equal(h.toolbar.hidden, false);
@@ -994,25 +959,19 @@ test("dock minimization retains open tools and selecting a tab expands it", () =
     h.controller.destroy();
 });
 
-test("open dock tabs support wrapping horizontal keyboard navigation", () => {
+test("native Open views buttons preserve browser shortcuts and activate their own region", () => {
     const h = fixture();
     h.controller.showVectorTimeSeries();
     h.controller.showStyle();
-    h.styleTab.focus();
-
-    const left = new Event("keydown", { cancelable: true });
-    Object.defineProperty(left, "key", { value: "ArrowLeft" });
-    h.styleTab.dispatchEvent(left);
-    assert.equal(left.defaultPrevented, true);
-    assert.equal(h.doc.activeElement, h.timeSeriesTab);
-    assert.equal(h.timeSeriesTab.getAttribute("aria-selected"), "true");
-
-    const right = new Event("keydown", { cancelable: true });
-    Object.defineProperty(right, "key", { value: "ArrowRight" });
-    h.timeSeriesTab.dispatchEvent(right);
-    assert.equal(right.defaultPrevented, true);
-    assert.equal(h.doc.activeElement, h.styleTab);
-    assert.equal(h.styleTab.getAttribute("aria-selected"), "true");
+    h.controller.showToolActions();
+    h.timeSeriesTab.focus();
+    const back = Object.assign(new Event("keydown", {cancelable: true}), {key: "ArrowLeft", altKey: true});
+    h.timeSeriesTab.dispatchEvent(back);
+    assert.equal(back.defaultPrevented, false);
+    assert.equal(h.controller.activeTool, "style");
+    h.timeSeriesTab.click();
+    assert.equal(h.timeSeriesTab.getAttribute("aria-current"), "page");
+    assert.equal(h.vectorTimeSeries.getAttribute("aria-hidden"), "false");
     h.controller.destroy();
 });
 
@@ -1117,15 +1076,16 @@ test("closing the last tool hides its empty surface while raster navigation rema
     h.controller.beginMapClick({ lat: -10, lng: -60 });
     h.controller.setClickResult("histogram", { state: "ready" });
     h.controller.showHistogram(1);
-    const reopen = h.doc.querySelector("#map-click-histogram");
+    const retained = h.doc.querySelector("#map-click-histogram");
     assert.equal(h.panels.hidden, false);
 
     h.close.dispatchEvent(new Event("click"));
 
     assert.equal(h.histogram.hidden, true);
     assert.equal(h.panels.hidden, true, "the empty top-layer container must not intercept map clicks");
-    assert.equal(h.featureTab.disabled, false, "Features remains an explicit inspection destination");
-    assert.equal(reopen.disabled, false);
+    assert.equal(h.doc.querySelector("#open-features").disabled, false);
+    assert.equal(h.doc.querySelector("#task-inspect-histogram").disabled, false);
+    assert.equal(retained.parentElement.hidden, true);
     assert.deepEqual(h.calls, ["show"], "retained results keep their popover");
     assert.equal(h.doc.activeElement, h.map);
 
@@ -1133,7 +1093,7 @@ test("closing the last tool hides its empty surface while raster navigation rema
     h.expandButton.dispatchEvent(new Event("click"));
     assert.equal(h.panels.hidden, true, "expanding only the result cards must not restore an empty surface");
 
-    reopen.dispatchEvent(new Event("click"));
+    h.controller.showHistogram();
     assert.equal(h.panels.hidden, false);
     assert.equal(h.histogram.hidden, false);
     h.controller.showStyle("Raster");
@@ -1166,7 +1126,7 @@ for (const [name, show, hide, args] of [
         assert.equal(h.panels.hidden, false);
         h.controller[hide]();
         assert.equal(h.panels.hidden, true);
-        assert.equal(h.featureTab.hidden, false);
+        assert.equal(h.featureTab.parentElement.hidden, true);
         assert.deepEqual(h.calls, ["show"]);
         h.controller.destroy();
     });
@@ -1193,7 +1153,7 @@ test("mixed raster and vector clicks never restore an empty inspection surface",
     h.controller.setClickResult("histogram", { state: "ready" });
     h.controller.setClickResult("feature", { state: "empty", message: "No features" });
     assert.equal(h.panels.hidden, true, "new result cards alone do not occupy panel space");
-    h.doc.querySelector("#map-click-histogram").dispatchEvent(new Event("click"));
+    h.controller.showHistogram();
     assert.equal(h.panels.hidden, false);
     h.controller.closeHistogram(false);
     h.controller.setClickResult("histogram", null);
@@ -1252,7 +1212,7 @@ test("raster series remains active during map inspection and closes without hidi
         h.controller.setClickResult("histogram", { state });
         assert.equal(h.histogramTab.getAttribute("data-loading"), String(state === "loading"));
         assert.equal(h.controller.activeTool, "raster-series");
-        assert.equal(statisticsButton.getAttribute("aria-selected"), "true");
+        assert.equal(statisticsButton.getAttribute("aria-current"), "page");
         assert.equal(h.doc.activeElement, statisticsButton);
         assert.equal(h.histogramTab.title, "2 raster results");
     }
@@ -1327,7 +1287,7 @@ test("Planning retains its place while ordinary layer filters are edited", () =>
     h.controller.subscribeActiveTool(tool => active.push(tool));
     h.controller.showPlanning();
     assert.equal(panel.hidden, false);
-    assert.equal(tab.getAttribute("aria-selected"), "true");
+    assert.equal(tab.getAttribute("aria-current"), "page");
     assert.equal(h.toolName.textContent, "Planning");
     h.controller.showFilter("Restoration parcels");
     assert.equal(h.controller.activeTool, "filter");
@@ -1346,17 +1306,17 @@ test("Data tools keeps its visible tool title when alone and alongside another e
     h.controller.showModels();
     const retainedTabs = h.doc.querySelector("#map-inspection-tabs");
     assert.equal(h.toolName.textContent, "Data tools");
-    assert.equal(retainedTabs.hidden, false, "the raster shortcuts remain available");
-    assert.equal(tab.parentElement.getAttribute("data-overflow"), "false", "a lone tool keeps its own close button");
-    assert.equal(tab.tabIndex, 0, "the selected tab is reachable by keyboard");
+    assert.equal(retainedTabs.hidden, false);
+    assert.equal(tab.parentElement.hidden, false);
+    assert.ok(tab.parentElement.contains(h.doc.querySelector("#models-close")));
     assert.equal(h.doc.querySelector("#map-inspection-context").hidden, true);
     assert.equal(tab.hidden, false);
-    assert.equal(tab.getAttribute("aria-selected"), "true");
+    assert.equal(tab.getAttribute("aria-current"), "page");
     assert.equal(models.getAttribute("data-map-inspection-active"), "true");
     h.controller.showStyle("Population");
     assert.equal(h.toolName.textContent, "Style");
     assert.equal(retainedTabs.hidden, false, "both retained tools are available for switching");
-    assert.equal(tab.parentElement.getAttribute("data-overflow"), "false");
+    assert.equal(tab.parentElement.hidden, false);
     assert.equal(tab.hidden, false);
     tab.dispatchEvent(new Event("click"));
     assert.equal(h.controller.activeTool, "models");

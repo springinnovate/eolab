@@ -55,7 +55,7 @@ def read_vector_source_owners(
     Raises:
         HTTPException: If an applicable ownership boundary cannot authorize the request.
     """
-    if payload.filter.intersections:
+    if payload.filter.needs_spatial_read:
         sources = (payload, *referenced_layers(payload.filter))
         upload = (
             get_browser_owner_hash(request, response, mutation_header="X-EOLab-Uploads")

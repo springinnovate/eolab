@@ -782,28 +782,31 @@ export class AnnotationController {
     /**
      * Open annotation details for a map click; composition still handles raster and catalog-vector sampling.
      * @param {{lat:number,lng:number}} position Click location.
+     * @param {{activate?:boolean}} [options] Whether to open and focus polygon controls for this pick.
      * @return {boolean} Whether a visible annotation polygon was selected.
      */
-    inspectAt(position) {
+    inspectAt(position, {activate = true} = {}) {
         this.clearInspection();
         this.inspectionMatches = this.polygonsAt(position);
         if (!this.inspectionMatches.length) return false;
-        this.selectInspectionMatch(0);
+        this.selectInspectionMatch(0, activate);
         return true;
     }
 
     /**
      * Highlight an overlap choice and reveal its owner-supplied controls in the existing panel.
      * @param {number} index Index in the current click's polygon matches.
+     * @param {boolean} [activate=true] Reveal the panel, or update only its retained result and map highlight.
      * @return {void}
      */
-    selectInspectionMatch(index) {
+    selectInspectionMatch(index, activate = true) {
         const hit = this.inspectionMatches[index];
         if (!hit) return;
         for (const controls of this.controls.values()) controls.clearPolygonInspection();
         for (const [id, rendering] of this.layers) rendering.setInspectedPolygon(id === hit.layerId ? hit.polygon.id : null);
         this.inspectedPolygon = { layerId: hit.layerId, polygonId: hit.polygon.id };
-        this.controls.get(hit.layerId).showPolygonInspection(hit, this.inspectionMatches, choice => this.selectInspectionMatch(choice), true);
+        this.controls.get(hit.layerId).showPolygonInspection(hit, this.inspectionMatches, choice => this.selectInspectionMatch(choice), activate);
+        if (!activate) return;
         this.panel.showLayer(`local:annotation:${hit.layerId}`);
         this.controls.get(hit.layerId).inspection.scrollIntoView({ block: "nearest" });
     }

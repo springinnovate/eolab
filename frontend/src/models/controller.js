@@ -248,6 +248,37 @@ export class ModelsController {
         if (this.state.active) this.view.focusPage();
     }
 
+    /** Find an input that can consume exactly the selected features.
+     * @param {Object} model Installed recipe on this map.
+     * @param {import("./vector-input.js").VectorInputSource} source Captured original vector and field metadata.
+     * @return {[string,Object]|undefined} Input name and declaration for this selection.
+     */
+    selectionInput(model, source) {
+        return Object.entries(model.inputs).find(([, input]) =>
+            getModelInputHandler(input.type)?.acceptsSelection?.(input, source) ||
+            source.geometryKind === "polygon" && ["summary_area", "clip_area", "explicit_area"].includes(input.type));
+    }
+
+    /** Choose a compatible data tool or open its setup with a fixed map selection.
+     * @param {import("./vector-input.js").VectorInputSource} source Layer identity, captured membership and available fields.
+     * @param {string|null} [recipeId=null] Specific installed recipe to prepare, or null to browse compatible tools.
+     * @return {Promise<void>} Completes when the chooser or the requested setup is ready.
+     */
+    async openForSelection(source, recipeId = null) {
+        this.navigate("library");
+        const selection = structuredClone(source);
+        this.librarySelection = selection;
+        this.state.query = "";
+        await this.open();
+        if (this.librarySelection !== selection || this.state.page !== "library") return;
+        if (recipeId) {
+            const model = this.state.library.find(item => item.id === recipeId && this.selectionInput(item, selection));
+            if (model) this.chooseModel(model);
+            else this.state.error = "This data tool is unavailable on this map.";
+        }
+        this.render();
+    }
+
     /** Open the retained Models page and refresh its library and history.
      * @return {Promise<void>} Completion of the library and history refresh requested here.
      */
@@ -282,15 +313,16 @@ export class ModelsController {
      * Other recipes remain available through the API and existing run history.
      * @return {Promise<void>}
      */
-    async loadLibrary() {
-        if (this.state.loading) return;
-        this.state.loading = true; this.state.libraryError = ""; this.render();
-        try {
-            this.installedModels = await this.listSetupModels();
+    loadLibrary() {
+        if (this.libraryRead) return this.libraryRead;
+        this.state.loading = true; this.state.libraryError = "";
+        this.libraryRead = this.listSetupModels().then(models => {
+            this.installedModels = models;
             this.#updateSetupLibrary();
-        }
-        catch (error) { this.state.libraryError = `Data tools unavailable: ${error.message}`; }
-        finally { this.state.loading = false; this.render(); }
+        }).catch(error => { this.state.libraryError = "Data tools unavailable: " + error.message; })
+            .finally(() => { this.libraryRead = null; this.state.loading = false; this.render(); });
+        this.render();
+        return this.libraryRead;
     }
 
     /** Switch pages and observe the runs used by the newly visible page.
@@ -298,6 +330,7 @@ export class ModelsController {
      * @return {void}
      */
     navigate(page) {
+        this.librarySelection = null;
         if (page === "setup" && !this.state.draft) return;
         if (page !== "setup" && this.state.draft) this.closeVectorFilter();
         this.revision += 1;
@@ -330,7 +363,20 @@ export class ModelsController {
         if (!this.#canSetUp(model)) return;
         this.revision += 1;
         this.#discardSetup();
-        this.state.draft = createModelDraft(model, this.inputContext(), this.newId(), this.getSetupIntegration(model));
+        const context = this.inputContext();
+        const source = this.librarySelection;
+        const input = source && this.selectionInput(model, source);
+        const handler = input && getModelInputHandler(input[1].type);
+        this.state.draft = createModelDraft(model, context, this.newId(), this.getSetupIntegration(model));
+        if (input) {
+            const state = this.state.draft.inputs[input[0]];
+            if (handler) handler.useSelection(state, source);
+            else {
+                const area = modelAreaInput({kind: "catalogSelection", catalogSelection: source.selection});
+                Object.assign(state, {area, capturedArea: area, areaMode: "captured", areaDescription: source.label, selectionError: ""});
+            }
+        }
+        this.librarySelection = null;
         this.state.page = "setup"; this.state.error = ""; this.state.yaml = null;
         this.#updateRunTracking();
         this.render(); this.view.focusPage();
@@ -1317,6 +1363,8 @@ export class ModelsController {
         const runAllowed = this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id);
         const action = this.state.page === "run" ? this.#runActions.get(this.state.selectedRun) : null;
         this.view.render({...this.state,
+            library: this.librarySelection ? this.state.library.filter(model => this.selectionInput(model, this.librarySelection)) : this.state.library,
+            selectionLabel: this.librarySelection?.label,
             actionBusy: Boolean(action?.pending), renamingRun: action?.pending === "rename" ? this.state.selectedRun : null,
             actionMessage: action?.message ?? "", error: this.state.error || action?.error || "",
             setupInputMaps: this.#allowsModel(this.state.draft?.model.id) ? this.habitatInputMaps : null,

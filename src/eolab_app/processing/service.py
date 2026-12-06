@@ -1329,7 +1329,7 @@ class ProcessingService:
                                     self.upload_storage.retain_source, path
                                 )
                         for selection in uploaded:
-                            resolve = self.areas.resolve_original_selection if selection.filter.intersections else self.areas.resolve_for_sampling
+                            resolve = self.areas.resolve_original_selection if selection.filter.needs_spatial_read else self.areas.resolve_for_sampling
                             resolved = await resolve(selection, upload_owner)
                             upload_id = str(selection.uploadId)
                             if upload_id not in retained:

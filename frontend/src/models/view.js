@@ -103,7 +103,8 @@ export class ModelsView {
             .map(name => [name, documentContext.querySelector(`#models-${name}`)]));
         this.navigation = Object.fromEntries(["library", "setup", "runs"].map(name => [name, documentContext.querySelector(`#models-nav-${name}`)]));
         this.tabStrip = new ToolTabStrip(documentContext, "models");
-        this.openers = ["open-models", "open-model-runs"].map(id => documentContext.querySelector(`#${id}`));
+        this.selectionSource = documentContext.querySelector("#models-selected-source");
+        this.openers = ["open-models", "open-model-runs", "resume-model-setup"].map(id => documentContext.querySelector(`#${id}`));
     }
 
     /** Create a text-only element.
@@ -130,7 +131,8 @@ export class ModelsView {
      */
     bind(handlers) {
         this.handlers = handlers;
-        this.listeners = [[this.openers[0], "click", handlers.onOpen], [this.openers[1], "click", () => { handlers.onPage("runs"); handlers.onOpen(); }],
+        this.listeners = [[this.openers[0], "click", () => { handlers.onPage("library"); handlers.onOpen(); }],
+            [this.openers[2], "click", () => { handlers.onPage("setup"); handlers.onOpen(); }], [this.openers[1], "click", () => { handlers.onPage("runs"); handlers.onOpen(); }],
             [this.elements.close, "click", handlers.onClose], [this.elements.query, "input", () => handlers.onQuery(this.elements.query.value)],
             [this.elements["refresh-runs"], "click", handlers.onRefreshRuns],
             [this.elements["clear-runs"], "click", handlers.onClearRuns], [this.elements["confirm-clear"], "click", handlers.onConfirmClearRuns],
@@ -829,6 +831,11 @@ export class ModelsView {
         const activeTab = this.navigation[state.page === "run" ? "runs" : state.page];
         const setupTitle = state.draft?.model.title ?? "";
         this.navigation.setup.disabled = !state.draft;
+        this.selectionSource.hidden = !state.selectionLabel || state.page !== "library";
+        this.selectionSource.textContent = state.selectionLabel ?? "";
+        this.openers[0].hidden = Boolean(state.noModelsSelected);
+        this.openers[2].hidden = !state.draft || state.noModelsSelected;
+        if (state.draft) this.openers[2].textContent = "Resume setup \u00b7 " + (state.draft.label || setupTitle);
         this.elements.page.setAttribute("aria-labelledby", activeTab.id);
         this.tabStrip.render(activeTab, {
             hidden: !state.active,

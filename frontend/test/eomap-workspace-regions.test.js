@@ -228,11 +228,13 @@ test("Map contents owns compact rows; the bounded map-tool dock owns styling", (
     const inspection = requireElementRange("map-inspection");
     assert.ok(editor.start > inspection.start && editor.end < inspection.end);
     assert.match(inspection.source, /popover="manual"/);
-    assert.match(editor.source, /role="tabpanel"/);
-    assert.match(inspection.source, /id="map-inspection-tabs"[^>]+role="tablist"/);
+    const directory = requireElementRange("workspace-tool-actions");
+    const retained = requireElementRange("map-inspection-tabs");
+    assert.ok(retained.start > directory.start && retained.end < directory.end);
+    assert.match(editor.source, /role="region"/);
     assert.match(inspection.source, /aria-labelledby="map-tool-name"/);
-    assert.match(requireElementRange("map-inspection-tab-menu").source, /popover="auto" role="menu" aria-label="All tabs"/);
-    assert.match(inspection.source, /id="open-raster-series-dock"[\s\S]*?aria-controls="raster-series"/);
+    assert.match(retained.source, /aria-label="Open views"/);
+    assert.match(directory.source, /id="open-raster-series-dock"[\s\S]*?aria-controls="raster-series"/);
     assert.doesNotMatch(inspection.source, /popovertarget="workspace-tool-actions"/);
     assert.match(
         inspection.source,
@@ -246,13 +248,10 @@ test("Map contents owns compact rows; the bounded map-tool dock owns styling", (
         ["style", "layer-style-editor"],
         ["settings", "settings-panel"],
     ]) {
-        const button = requireElementRange(`map-inspection-tab-${tab}`).source;
-        const classes = button.match(/\bclass="([^"]*)"/)?.[1] ?? "";
-        assert.ok(classes.split(/\s+/).includes("tool-tab"), `${tab} must use the shared tab styles`);
-        assert.match(
-            inspection.source,
-            new RegExp(`id="map-inspection-tab-${tab}"[\\s\\S]*?role="tab"[\\s\\S]*?aria-controls="${panelId}"`)
-        );
+        const button = requireElementRange(`map-inspection-tab-${tab}`);
+        assert.ok(button.start > retained.start && button.end < retained.end);
+        assert.ok(button.source.includes(`aria-controls="${panelId}"`));
+        assert.ok(requireElementRange(panelId).source.includes(`aria-labelledby="map-inspection-tab-${tab}`));
     }
     for (const id of [
         "layer-style-opacity", "raster-appearance-controls",
@@ -357,9 +356,9 @@ test("composition forwards inspection layout and CSS does not infer it from chan
 test("composition forwards compatible map areas and closes inspection when no raster accepts a click", () => {
     assert.match(
         COMPOSITION_SOURCE,
-        /if \(rasterValues \|\| histogramBox\) \{[\s\S]*?rasterClickSelected = rasterVisualization\.exploreAt\(event\.latlng, \{\s*histogram: histogramBox,\s*onSelected: area => \{\s*if \(area\?\.kind === "polygonArea"\) return;\s*updateRasterSeriesArea\(area, [^;]+\);\s*\},\s*\}\);\s*if \(!rasterClickSelected\) \{\s*mapInspection\.closeHistogram\(false\);\s*if \(histogramBox\) \{\s*const box = validPosition && mapInspection\.activeTool === "raster-series" && rasterSeries\.usesMapSamplingBox\s*\? rasterVisualization\.selectSamplingBox\(event\.latlng\) : null;\s*updateRasterSeriesArea\(box, box \? "Sampling box" : ""\);/
+        /if \(rasterValues \|\| histogramBox\) \{[\s\S]*?rasterClickSelected = rasterVisualization\.exploreAt\(event\.latlng, \{\s*histogram: histogramBox,\s*onSelected: area => \{\s*if \(area\?\.kind === "polygonArea"\) return;\s*updateRasterSeriesArea\(area, [^;]+\);\s*\},\s*\}\);\s*if \(!rasterClickSelected\) \{\s*if \(histogramBox\) mapInspection\.closeHistogram\(false\);\s*if \(histogramBox\) \{\s*const box = validPosition && mapInspection\.activeTool === "raster-series" && rasterSeries\.usesMapSamplingBox\s*\? rasterVisualization\.selectSamplingBox\(event\.latlng\) : null;\s*updateRasterSeriesArea\(box, box \? "Sampling box" : ""\);/
     );
-    assert.match(COMPOSITION_SOURCE, /if \(featurePicking\) \{\s*void vectorFeatureInspector\.inspect\(event\);\s*annotations\?\.inspectAt\(event\.latlng\);\s*\}/);
+    assert.match(COMPOSITION_SOURCE, /if \(featurePicking\) \{\s*void vectorFeatureInspector\.inspect\(event\);\s*annotations\?\.inspectAt\(event\.latlng, \{activate: mapInspection\.activeTool !== "models"\}\);\s*\}/);
     assert.match(COMPOSITION_SOURCE, /if \(!rasterValues && !featurePicking && !histogramBox\) return/);
 });
 
@@ -391,7 +390,7 @@ test("one collapsed sampling control stays outside the inspection panel and resu
         "the compact slider has its own slot beside the native disclosure and resize hint");
     assert.doesNotMatch(exploration.source, /id="raster-sampling-/);
     assert.ok(exploration.start > panel.end);
-    assert.match(exploration.source, /role="tabpanel"/);
+    assert.match(exploration.source, /role="region"/);
     assert.match(exploration.source, /aria-labelledby="map-click-histogram"/);
     for (const id of [
         "raster-comparison-mode",
@@ -434,8 +433,8 @@ test("one collapsed sampling control stays outside the inspection panel and resu
     assert.doesNotMatch(MARKUP, /analysis-aoi-disclosure|toggle-analysis-aoi/);
 });
 
-test("analysis destinations share one compact navigation above the selected result", () => {
-    const navigation = requireElementRange("map-inspection-tab-bar");
+test("the task directory groups opened analysis views and pairs each view with its own close control", () => {
+    const navigation = requireElementRange("retained-map-tasks");
     const histogram = requireElementRange("map-histogram-panel");
     for (const [id, panel, caption] of [
         ["map-click-histogram", "map-histogram-panel", "Histograms"],
@@ -445,9 +444,9 @@ test("analysis destinations share one compact navigation above the selected resu
         const control = requireElementRange(id);
         assert.ok(control.start > navigation.start && control.end < navigation.end);
         assert.ok(control.source.includes(`aria-controls="${panel}"`));
-        assert.match(control.source, /role="tab"/);
-        assert.match(control.source, /aria-selected="false"/);
-        assert.match(requireElementRange(panel).source, /role="tabpanel"/);
+        assert.match(control.source, /^<button\b[^>]*type="button"/);
+        assert.doesNotMatch(control.source, /role="tab"/);
+        assert.match(requireElementRange(panel).source, /role="region"/);
         assert.ok(control.source.includes(`>${caption}</button>`));
     }
     assert.ok(navigation.end < histogram.start);
@@ -474,7 +473,7 @@ test("analysis destinations share one compact navigation above the selected resu
         assert.match(close.source, /aria-label="Close [^"]+"/);
     }
     assert.doesNotMatch(requireElementRange("raster-series").source, /About Raster statistics|map-histogram-toolbar/);
-    assert.doesNotMatch(navigation.source, /<strong/);
+    assert.match(navigation.source, /Open views/);
     for (const removed of ["map-click-navigation", "map-click-summary", "map-click-feature", "open-raster-series-histogram", "map-histogram-heading"]) {
         assert.equal(countMarkupId(removed), 0);
     }
@@ -540,11 +539,11 @@ test("map overlays retain explicit non-reparenting region ownership", () => {
     );
     assert.match(
         MARKUP,
-        /id="map-histogram-panel"[^>]*role="tabpanel"/s
+        /id="map-histogram-panel"[^>]*role="region"/s
     );
 });
 
-test("workspace overflow shares one native action list", () => {
+test("All tasks opens one native directory with distinct launch and return actions", () => {
     const actions = requireElementRange("workspace-tool-actions");
     assert.match(actions.source, /popover="auto"/);
     assert.doesNotMatch(actions.source, /role="menu(?:item)?"/);
@@ -554,7 +553,20 @@ test("workspace overflow shares one native action list", () => {
     }
     const chooser = requireElementRange("map-tool-chooser");
     assert.match(chooser.source, /popovertarget="workspace-tool-actions"/);
-    assert.match(chooser.source, /<span id="map-tool-name">Choose a tool<\/span>/);
+    assert.match(chooser.source, />All tasks\b/);
+    assert.doesNotMatch(chooser.source, /id="map-tool-name"/);
+    assert.ok(requireElementRange("map-tool-name").start > chooser.end);
+    for (const [id, mode, label] of [
+        ["task-inspect-point", "pixel", "Inspect point"],
+        ["task-inspect-histogram", "box", "Inspect area histogram"],
+        ["task-lasso-features", "lasso", "Lasso features"],
+    ]) {
+        const command = requireElementRange(id);
+        assert.ok(command.start > actions.start && command.end < actions.end);
+        assert.ok(command.source.includes(`data-task-mode="${mode}"`));
+        assert.ok(command.source.endsWith(`>${label}</button>`));
+        assert.ok(requireElementRange("map-interaction-tools").source.match(new RegExp(`data-map-mode="${mode}"[^>]*>${label}</button>`)));
+    }
     assert.doesNotMatch(MARKUP, /id="(?:map-tools-more|map-inspection-more|open-raster-clips-dock)"/);
 });
 
@@ -575,8 +587,9 @@ test("the collapsible toolbar contains the tool chooser and filters, with a rest
 
 test("supporting analysis controls preserve native buttons, clear names and disclosure targets", () => {
     for (const [id, label] of [
-        ["open-models", "Data tools"],
-        ["open-model-runs", "Data tool runs"],
+        ["open-models", "Start a data tool"],
+        ["open-model-runs", "View runs"],
+        ["resume-model-setup", "Resume setup"],
         ["map-inspection-tab-models", "Data tools"],
         ["models-nav-library", "Choose a tool"],
     ]) {
@@ -609,7 +622,7 @@ test("supporting analysis controls preserve native buttons, clear names and disc
         assert.ok(button.includes(`aria-label="${action} map tools"`));
         assert.ok(button.includes('aria-controls="map-tools-toolbar map-inspection"'));
     }
-    for (const id of ["workspace-tool-actions", "map-inspection-tab-bar", "map-inspection-tabs", "map-inspection-panels"]) {
+    for (const id of ["workspace-tool-actions", "retained-map-tasks", "map-inspection-tabs", "map-inspection-panels"]) {
         assert.equal(countMarkupId(id), 1, `supporting control target ${id} exists once`);
     }
     for (const [id, accessibleName] of [
@@ -673,10 +686,10 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
         "map-inspection-tab-feature",
         "map-inspection-tab-time-series",
         "map-inspection-tab-feature-profile",
-        "map-inspection-tab-bar",
+        "retained-map-tasks",
         "map-click-histogram",
         "open-raster-series-dock",
-        "open-raster-series-dock",
+        "task-inspect-histogram",
         "map-inspection-tab-style",
         "toggle-map-inspection-dock",
         "map-histogram-panel",

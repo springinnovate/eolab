@@ -265,6 +265,9 @@ test("raster creation leads matching tools without changing discovery order or s
 
 test("tool rows show only task names while full descriptions remain searchable and visible in setup", () => {
     const h = fixture();
+    h.state.page = "runs"; h.view.render(h.state);
+    h.doc.querySelector("#open-models").dispatchEvent(new Event("click"));
+    assert.deepEqual(h.actions.map(([action, page]) => action === "Page" ? page : action), ["library", "Open"]);
     const recipe = {...model, description: "Valid pixels have equal weight; missing values are excluded.",
         outputs: {summary_result: {...model.outputs.statistics, label: "Summary statistic"},
             masked_values: {...model.outputs.statistics},

@@ -154,7 +154,7 @@ class RetainedVectorSelectionReader:
                 cannot be read.
         """
         original = await self._resolve_original(selection)
-        if not selection.filter.intersections:
+        if not selection.filter.needs_spatial_read:
             return original
         return await bind_intersections(original, self._read_polygon_view, limits=None)
 
@@ -215,7 +215,7 @@ class RetainedVectorSelectionReader:
                 resolve_vector_file_selection, path, selection
             )
         if isinstance(selection, CatalogSelection):
-            if not selection.filter.intersections:
+            if not selection.filter.needs_spatial_read:
                 return await self.catalog.resolve_for_sampling(selection)
             return await self.catalog.resolve_original_selection(selection)
         if isinstance(selection, ArtifactVectorSelection):

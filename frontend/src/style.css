@@ -4251,7 +4251,7 @@ article.raster-histogram-summary {
 }
 .data-tools-action .workspace-tool-action { flex: 1; }
 .map-tools-header {
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
+  grid-template-columns: auto auto minmax(0, 1fr) minmax(0, auto);
   align-self: flex-end;
   max-width: 100%;
   padding: 4px 6px 4px var(--panel-close-edge-padding);
@@ -4323,6 +4323,29 @@ article.raster-histogram-summary {
   box-shadow: var(--elevation-panel);
 }
 
+#workspace-tool-actions { width: min(350px, calc(100vw - 16px)); padding: 10px; }
+#task-directory-heading { margin: 4px 10px 8px; font-size: 1.05rem; }
+#map-tool-name { padding-inline: 4px; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .map-tools-header { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .map-tools-header .queue-activity { grid-column: 3; grid-row: 1; }
+  #map-tool-name { grid-column: 1 / -1; padding: 0 6px 3px; }
+}
+.task-more > summary { cursor: pointer; padding: 8px 10px; font-weight: 600; }
+.feature-analysis { display: grid; gap: 6px; padding: 8px 0; border-block: 1px solid var(--border-1); }
+.feature-analysis :is(label, p, output) { margin: 0; font-size: .85rem; }
+.feature-analysis select { width: 100%; }
+.feature-analysis summary { cursor: pointer; font-weight: 600; }
+.feature-analysis details[open] { display: grid; gap: 6px; }
+.feature-analysis-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.feature-analysis output { display: block; }
+.task-history .tool-tab-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; }
+.retained-task-context { grid-column: 1 / -1; padding: 0 8px 5px; color: var(--text-2); overflow-wrap: anywhere; }
+.task-history .tool-tab { flex: 1; text-align: start; white-space: normal; }
+.task-history .tool-tab[aria-current="page"] { font-weight: 650; background: var(--surface-selected); }
+.task-history .tool-tab-close { display: inline-flex; align-items: center; justify-content: center; }
+#workspace-tool-actions [hidden], .workspace-tool-actions-group:not(details):not(:has(button:not([hidden]))) { display: none; }
+.workspace-tool-actions-group h3 { margin: 0; }
 #workspace-tool-actions:not(:popover-open),
 .tool-tab-menu:not(:popover-open) { display: none; }
 .workspace-tool-actions-group { display: grid; }

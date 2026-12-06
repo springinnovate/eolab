@@ -168,7 +168,7 @@ function canRetryRasterStatistics(error) {
  * @property {(enabled:boolean)=>void} setPixelPickingEnabled Enable or hide transient pixel values.
  * @property {(choices:{rasterValues:boolean,histogramBox:boolean})=>void} setMapInspectionAvailability
  * Apply this viewer's permission to pick values or create and resize map boxes.
- * @property {(enabled:boolean)=>void} setSamplingBoxPointerEnabled Enable or clear box previews and first-sample guidance.
+ * @property {(enabled:boolean,options?:{explicit?:boolean})=>void} setSamplingBoxPointerEnabled Enable or clear box previews and first-sample guidance.
  * @property {() => void} clear Remove all retained raster interactions.
  * @property {() => void} reset Clear the raster and restore default styling.
  * @property {(item: Object) => Promise<Object|null>} show Publish and retain
@@ -401,6 +401,7 @@ export function initializeRasterViewer(
     let pixelPickerEnabled = inspectionInitiallyEnabled;
     let pointerInspectionEnabled = inspectionInitiallyEnabled;
     let samplingBoxPointerEnabled = inspectionInitiallyEnabled;
+    let explicitBoxPlacement = false;
     let firstSampleHintEnabled = true;
     let hasPlacedSamplingBox = false;
     let rasterCursorPosition = null;
@@ -1849,7 +1850,7 @@ export function initializeRasterViewer(
     function updateFirstSampleHint() {
         const offer = canOfferFirstSample();
         controlsView.setFirstSampleHintVisible(offer);
-        if (!offer && !controlsView.isSamplingBoxSelected()) rasterSampleWindowController.clearPreview();
+        if (!offer && !explicitBoxPlacement && !controlsView.isSamplingBoxSelected()) rasterSampleWindowController.clearPreview();
     }
 
     /** Synchronize histogram-area choices with lifecycle state.
@@ -4122,9 +4123,11 @@ export function initializeRasterViewer(
 
     /** Enable box previews and first-sample guidance independently of pixel picking.
      * @param {boolean} enabled Whether pointer movement should preview a sampling box.
+     * @param {{explicit?:boolean}} [options] Whether the user chose to place a new box.
      * @return {void}
      */
-    function setSamplingBoxPointerEnabled(enabled) {
+    function setSamplingBoxPointerEnabled(enabled, {explicit = false} = {}) {
+        explicitBoxPlacement = enabled && explicit;
         samplingBoxPointerEnabled = enabled;
         if (!enabled) rasterSampleWindowController.clearPreview();
         updateFirstSampleHint();
@@ -4534,7 +4537,7 @@ export function initializeRasterViewer(
             return;
         }
         const overMapControl = mapEvent.originalEvent?.target?.closest?.(".leaflet-control");
-        if (histogramBoxAvailable && samplingBoxPointerEnabled && !overMapControl && canUseRasterMapInteractions() && (controlsView.isSamplingBoxSelected() ||
+        if (histogramBoxAvailable && samplingBoxPointerEnabled && !overMapControl && canUseRasterMapInteractions() && (explicitBoxPlacement || controlsView.isSamplingBoxSelected() ||
             (canOfferFirstSample() && shouldOpenRasterHistogram(point)))) {
             rasterSampleWindowController.previewAt(mapEvent.latlng);
         } else {

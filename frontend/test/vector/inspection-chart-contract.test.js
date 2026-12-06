@@ -24,7 +24,7 @@ import { VectorTimeSeriesController } from "../../src/vector/time-series.js";
 function composition(fetchImplementation = null) {
   const source = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
   const start = source.search(/const\s+vectorTimeSeries\s*=\s*new\s+VectorTimeSeriesController\s*\(/);
-  const end = source.indexOf("function exploreMap(", start);
+  const end = source.indexOf("featureAnalysis = new FeatureSelectionAnalysis", start);
   const documentContext = new FakeRasterControlDocument();
   const events = new EventTarget();
   documentContext.addEventListener = events.addEventListener.bind(events);
@@ -86,7 +86,7 @@ function composition(fetchImplementation = null) {
     appGlobalConfiguration: {wmsUrl: "/wms"},
   };
   const controllers = new Function(...Object.keys(dependencies),
-    `let vectorFeatureInspector;\n${source.slice(start, end)}\n` +
+    `let vectorFeatureInspector, featureAnalysis;\n${source.slice(start, end)}\n` +
     "return {inspector: vectorFeatureInspector, profile: vectorFeatureProfile, series: vectorTimeSeries};"
   )(...Object.values(dependencies));
   return {...controllers, records, documentContext, status, mapActions, selectionDirections};
@@ -278,7 +278,7 @@ test("Lasso attributes feed real scatterplots and remain available after closing
   });
   t.after(() => {inspector.destroy(); profile.destroy(); series.destroy();});
   inspector.setPickingEnabled(false);
-  await inspector.inspectLasso(inspector.getSelectionTargets()[0],
+  await inspector.inspectSelection(inspector.getSelectionTargets()[0],
     {type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]]}, new AbortController().signal);
   assert.equal(status.feature.state, "ready");
   assert.equal(status.feature.position, null);
@@ -339,7 +339,7 @@ for (const action of ["rename", "restore"]) {
     const {inspector, profile, series, records, documentContext:doc} = composition(async () =>
       Response.json({matched:rows.length, featureIds:rows.map(row => row.id), geometry:null, features:rows}));
     t.after(() => {inspector.destroy(); profile.destroy(); series.destroy();});
-    const lasso = () => inspector.inspectLasso(inspector.getSelectionTargets()[0],
+    const lasso = () => inspector.inspectSelection(inspector.getSelectionTargets()[0],
       {type:"Polygon", coordinates:[[[0,0],[1,0],[1,1],[0,0]]]}, new AbortController().signal);
     const control = name => doc.querySelector("#vector-time-series-" + name);
     await lasso();
@@ -389,7 +389,7 @@ for (const plotName of ["Compare features", "One feature"]) {
       if (profile.currentObservation !== null) throw new Error("One feature could not draw.");
       renderProfile();
     });
-    const lasso = () => inspector.inspectLasso(inspector.getSelectionTargets()[0],
+    const lasso = () => inspector.inspectSelection(inspector.getSelectionTargets()[0],
       {type:"Polygon", coordinates:[[[0,0],[1,0],[1,1],[0,0]]]}, new AbortController().signal);
     await assert.rejects(lasso(), /could not draw/);
     assert.deepEqual(inspector.results.map(result => result.feature.id), ["19","23"]);
@@ -415,7 +415,7 @@ test("oversized JSON integers keep exact Values and explain unavailable absolute
   const {inspector, profile, series, documentContext:doc} = composition(async () =>
     Response.json({matched:2, featureIds:["1","2"], geometry:null, features:rows}));
   t.after(() => {inspector.destroy(); profile.destroy(); series.destroy();});
-  await inspector.inspectLasso(inspector.getSelectionTargets()[0],
+  await inspector.inspectSelection(inspector.getSelectionTargets()[0],
     {type:"Polygon", coordinates:[[[0,0],[3,0],[3,1],[0,0]]]}, new AbortController().signal);
   const profileChart = doc.querySelector("#vector-feature-profile-chart");
   const comparisonChart = doc.querySelector("#vector-time-series-chart");
@@ -531,7 +531,7 @@ test("wide parcel attributes keep their exact values and numeric spacing in both
   const {inspector, profile, series, documentContext:doc} = composition(async () =>
     Response.json({matched:3, featureIds:rows.map(row => row.id), geometry:null, features:rows}));
   t.after(() => {inspector.destroy(); profile.destroy(); series.destroy();});
-  await inspector.inspectLasso(inspector.getSelectionTargets()[0],
+  await inspector.inspectSelection(inspector.getSelectionTargets()[0],
     {type:"Polygon", coordinates:[[[0,0],[1,0],[1,1],[0,0]]]}, new AbortController().signal);
   assert.ok(doc.querySelector("#vector-feature-attributes").children.some(cell => cell.textContent === "9007199254740996"));
   const openProfile = doc.querySelector("#open-vector-feature-profile");

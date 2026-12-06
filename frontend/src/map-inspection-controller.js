@@ -1,4 +1,4 @@
-import { ToolTabStrip, positionToolMenu } from "./tool-tab-strip.js";
+import { positionToolMenu } from "./tool-tab-strip.js";
 
 /**
  * @typedef {Object} MapInspectionToolContext
@@ -34,7 +34,7 @@ export class MapInspectionController {
         this.toolName = documentContext.querySelector("#map-tool-name");
         this.dockContext = documentContext.querySelector("#map-inspection-context");
         this.tabList = documentContext.querySelector("#map-inspection-tabs");
-        this.tabStrip = new ToolTabStrip(documentContext, "map-inspection");
+        this.retainedTasks = documentContext.querySelector("#retained-map-tasks");
         this.toolActions = documentContext.querySelector("#workspace-tool-actions");
         this.mapToolsButton = documentContext.querySelector("#map-tool-chooser");
         this.toolActionsOpen = false;
@@ -48,7 +48,7 @@ export class MapInspectionController {
         /** @type {(event:MouseEvent)=>void} Dismiss before an action reaches its independent owner. */
         this.onToolActionsCommand = event => {
             const button = /** @type {Element} */ (event.target).closest("button");
-            if (button && !button.disabled) this.#closeToolActions();
+            if (button && !button.disabled && !button.classList.contains("tool-tab-close")) this.#closeToolActions();
         };
         this.toolActions.addEventListener("beforetoggle", this.onToolActionsBeforeToggle);
         this.toolActions.addEventListener("toggle", this.onToolActionsLayout);
@@ -150,6 +150,15 @@ export class MapInspectionController {
                 tab: documentContext.querySelector("#map-inspection-tab-style"),
             },
         ];
+        for (const tool of this.tools) {
+            const detail = documentContext.createElement("small");
+            detail.className = "retained-task-context";
+            detail.id = tool.tab.id + "-context";
+            tool.tab.parentElement.append(detail);
+            const describedBy = [tool.tab.getAttribute("aria-describedby"), detail.id].filter(Boolean).join(" ");
+            tool.tab.setAttribute("aria-describedby", describedBy);
+            tool.detail = detail;
+        }
         this.isOpen = false;
         this.activeTool = null;
         this.activationOrder = [];
@@ -247,9 +256,12 @@ export class MapInspectionController {
 
     /**
      * Expand Map tools and open its chooser so the caller can focus a command.
+     * @param {string} [command] Selector of a command whose containing section must be visible.
      * @return {void}
      */
-    showToolActions() {
+    showToolActions(command) {
+        const group = command && this.toolActions.querySelector(command)?.closest("details");
+        if (group) group.open = true;
         if (this.minimized) {
             this.minimized = false;
             this.#renderDock();
@@ -686,7 +698,8 @@ export class MapInspectionController {
      * @return {void}
      */
     #hideTool(name) {
-        const panelHadFocus = this.#tool(name).panel.contains(this.document.activeElement);
+        const tool = this.#tool(name);
+        const panelHadFocus = tool.panel.contains(this.document.activeElement) || tool.tab.parentElement.contains(this.document.activeElement);
         this.#closeToolState(name);
         this.#synchronize();
         if (panelHadFocus) this.#focusActiveTabOrChooser();
@@ -694,7 +707,7 @@ export class MapInspectionController {
 
     /** Focus the surviving tab after a tool closes, or the chooser when none remain. @return {void} */
     #focusActiveTabOrChooser() {
-        const target = this.activeTool ? this.#tool(this.activeTool).tab : this.mapToolsButton;
+        const target = this.toolActionsOpen && this.activeTool ? this.#tool(this.activeTool).tab : this.mapToolsButton;
         target.focus();
     }
 
@@ -916,8 +929,7 @@ export class MapInspectionController {
         this.root.setAttribute("data-minimized", String(this.minimized));
         this.root.setAttribute("data-active-tool", this.activeTool ?? "");
         const tool = this.activeTool === null ? null : this.#tool(this.activeTool);
-        this.toolName.textContent = tool?.label ?? "Choose a tool";
-        this.mapToolsButton.setAttribute("aria-label", tool ? `${tool.label}, choose a map tool` : "Choose a tool");
+        this.toolName.textContent = tool?.label ?? "Map tools";
         const featureResult = this.clickResults.find(entry => entry.name === "feature");
         const position = featureResult.snapshot && "position" in featureResult.snapshot
             ? featureResult.snapshot.position : this.clickPosition;
@@ -931,10 +943,16 @@ export class MapInspectionController {
         this.toolbar.hidden = this.minimized;
         this.expandButton.hidden = !this.minimized;
         if (!this.minimized && expandWasFocused) this.collapseButton.focus();
-        for (const { name, panel, tab, resultTab } of this.tools) {
+        for (const { name, panel, tab, context, detail } of this.tools) {
             const open = !panel.hidden;
             const active = open && this.activeTool === name;
-            tab.hidden = !resultTab && !open;
+            tab.hidden = !open;
+            tab.parentElement.hidden = !open;
+            detail.textContent = [context?.source, context?.scope].filter(Boolean).join(" \u00b7 ") ||
+                (name === "feature" ? featureClickLabel : "");
+            detail.hidden = !detail.textContent;
+            if (active) tab.setAttribute("aria-current", "page");
+            else tab.removeAttribute("aria-current");
             tab.setAttribute("data-open", String(open));
             panel.setAttribute("data-map-inspection-active", String(active));
             panel.setAttribute(
@@ -944,15 +962,7 @@ export class MapInspectionController {
         }
         const active = this.minimized ? null : this.activeTool;
         this.#renderResultNavigation(featureClickLabel);
-        const contexts = new Map(this.tools.map(({ tab, context, name }) => [
-            tab, [context?.source, context?.scope].filter(Boolean).join(" · ") ||
-                (name === "feature" ? featureClickLabel : ""),
-        ]));
-        const previous = this.activationOrder.at(-2);
-        this.tabStrip.render(tool?.tab ?? null, {
-            previous: previous ? this.#tool(previous).tab : null,
-            contexts, hidden: this.minimized,
-        });
+        this.retainedTasks.hidden = this.#openTools().length === 0;
         if (active !== this.reportedActiveTool) {
             this.#setClickResultActivity(false);
             this.#clearToolAttention();
@@ -1030,7 +1040,6 @@ export class MapInspectionController {
         this.#synchronize();
         this.tabList.removeEventListener("click", this.onTabCloseClick);
         this.tabList.removeEventListener("keydown", this.onTabCloseKey);
-        this.tabStrip.destroy();
         this.activityListeners.clear();
         this.#clickResultActivityListeners.clear();
     }

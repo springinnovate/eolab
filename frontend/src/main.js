@@ -111,6 +111,7 @@ import { showFeatureLocation } from "./vector/leaflet.js";
 import { readCatalogParcels } from "./vector/api.js";
 import { PlanningApiClient } from "./planning/api.js";
 import "./planning/style.css";
+import { FeatureSelectionAnalysis } from "./vector/selection-analysis.js";
 import { VectorFeatureInspectorController } from "./vector/feature-inspector.js";
 import { VectorFeatureProfileController } from "./vector/feature-profile.js";
 import {
@@ -914,6 +915,7 @@ async function initializeCatalog(
     let savedMapViewController = null;
     let planning = null;
     let vectorFeatureInspector = null;
+    let featureAnalysis = null;
     let mapFeatureHover = null;
     let mapInteractionTools = null;
     let vectorFilterControls = null;
@@ -931,7 +933,7 @@ async function initializeCatalog(
     let rasterClips = null;
     const mapLegend = new OnMapLegend(L, leafletMap, {
         toggleButton: document.querySelector("#toggle-map-legend"),
-        onRestoreRequested: () => mapInspection.showToolActions(),
+        onRestoreRequested: () => mapInspection.showToolActions("#toggle-map-legend"),
         onInclusion: (key, included) => mapLayerController.setLegendIncluded(key, included),
         onChange: () => savedMapViewController?.scheduleRemember(),
     });
@@ -998,6 +1000,7 @@ async function initializeCatalog(
             rasterClips?.syncLayerDownloads(calculationLayers);
             refreshCatalogMapAction();
             mapInteractionTools?.refresh();
+            if (featureAnalysis) featureAnalysis.setTargets(getModelVectorSources().filter(source => source.selection.kind !== "localVector"));
             if (polygonGeometryEditor?.key && !layers.some(layer => layer.key === polygonGeometryEditor.key)) {
                 polygonGeometryEditor.close();
             }
@@ -2035,6 +2038,7 @@ async function initializeCatalog(
             rasterVisualization.setMapInspectionAvailability({ rasterValues, histogramBox });
             rasterSeries.setMapSamplingBoxAvailable(histogramBox);
             mapInteractionTools?.setAvailability(visitorAvailability);
+            featureAnalysis?.refresh();
         },
         basemap: basemapControl,
         mapLegend,
@@ -2347,6 +2351,7 @@ async function initializeCatalog(
             }
         },
         onSampleChange: (sample, update) => {
+            featureAnalysis?.setSample(sample);
             if (update !== "labels") {
                 const returned = sample.observations.length;
                 let message = sample.message;
@@ -2374,6 +2379,20 @@ async function initializeCatalog(
         onFilterRequested: (sourceId) => vectorFilterControls.open(sourceId),
         onFeatureZoomRequested: zoomInspectedVectorFeature,
     });
+    featureAnalysis = new FeatureSelectionAnalysis({
+        documentContext: document, getAvailability: () => visitorAvailability,
+        selectFiltered: (source, signal) => vectorFeatureInspector.inspectSelection(source, null, signal),
+        openAnalysis: (source, action) => {
+            if (action === "histogram") {
+                rasterVisualization.setVectorSelection({selection: source.selection, label: source.label});
+                mapInspection.showHistogram();
+                return;
+            }
+            return models.openForSelection(source, action === "means" ? "polygon-raster-statistics" : null);
+        },
+    });
+    featureAnalysis.setTargets(getModelVectorSources().filter(source => source.selection.kind !== "localVector"));
+    leafletMap.on("unload", () => featureAnalysis.destroy());
     /**
      * Dispatch a completed Leaflet map click to the active inspection actions.
      *
@@ -2404,7 +2423,7 @@ async function initializeCatalog(
                     },
                 });
                 if (!rasterClickSelected) {
-                    mapInspection.closeHistogram(false);
+                    if (histogramBox) mapInspection.closeHistogram(false);
                     if (histogramBox) {
                         const box = validPosition && mapInspection.activeTool === "raster-series" && rasterSeries.usesMapSamplingBox
                             ? rasterVisualization.selectSamplingBox(event.latlng) : null;
@@ -2415,7 +2434,7 @@ async function initializeCatalog(
             }
             if (featurePicking) {
                 void vectorFeatureInspector.inspect(event);
-                annotations?.inspectAt(event.latlng);
+                annotations?.inspectAt(event.latlng, {activate: mapInspection.activeTool !== "models"});
             }
             mapInspection.keepVisibleClickResultReadable();
         } finally {
@@ -2500,14 +2519,19 @@ async function initializeCatalog(
         availability: visitorAvailability,
         editing: mapLayerEditing,
         getTargets: retainedVectorInspectionTargets,
-        selectFeatures: (target, polygon, signal) => vectorFeatureInspector.inspectLasso(target, polygon, signal),
+        onDirectoryAction: mode => {
+            if (mode === "box") mapInspection.showHistogram();
+            else if (mode === "lasso" || visitorAvailability.featurePicking) mapInspection.showFeatureInspector();
+            leafletMap.getContainer().focus({preventScroll: true});
+        },
+        selectFeatures: (target, polygon, signal) => vectorFeatureInspector.inspectSelection(target, polygon, signal),
         onClearSelection: () => vectorFeatureInspector.clearSelection(),
         onActionsChange: actions => {
             mapPointerActions = actions;
             mapFeatureHover.setEnabled(actions.featurePicking);
             vectorFeatureInspector.setPickingEnabled(actions.featurePicking);
             rasterVisualization.setPixelPickingEnabled(actions.rasterValues);
-            rasterVisualization.setSamplingBoxPointerEnabled(actions.histogramBox);
+            rasterVisualization.setSamplingBoxPointerEnabled(actions.histogramBox, {explicit: actions.histogramBox});
             rasterVisualization.setPointerInspectionEnabled(actions.rasterValues || actions.histogramBox);
         },
     });
@@ -3180,7 +3204,7 @@ async function startApplication() {
             apiKey: appGlobalConfiguration.placeSearch.apiKey,
             storage: new SavedMapViewLocalStorage(undefined, "eolab.place-search-visibility.v1"),
             toMapBounds: getSingleWorldMapBounds,
-            onRestoreRequested: () => mapInspection.showToolActions(),
+            onRestoreRequested: () => mapInspection.showToolActions("#toggle-place-search"),
         });
     }
     layoutController.registerPanelActivitySource(document.querySelector("#map-inspection"),

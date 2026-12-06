@@ -317,7 +317,7 @@ test("Lasso reads exact attributes from a hidden source with click picking disab
   t.after(() => h.controller.destroy());
   h.targets.splice(0);
   h.controller.setPickingEnabled(false);
-  await h.controller.inspectLasso(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
+  await h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
   const sample = h.sampleChanges.at(-1);
   assert.equal(sample.state, "ready");
   assert.equal(sample.position, null);
@@ -365,7 +365,7 @@ test("renaming Lasso layers refreshes active and restored status without another
     const original = h.selectionTargets[0];
     h.selectionTargets.push({key: "catalog|other", label: "Other layer", selection: {...original.selection, itemId: "other"}});
     for (const target of h.selectionTargets) {
-      await h.controller.inspectLasso(target, lassoPolygon, new AbortController().signal);
+      await h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
     }
     const completedReads = reads;
     original.label = h.targets[0].label = "Renamed parcels";
@@ -405,7 +405,7 @@ test("cancelled Lasso restores the completed selection and Clear rejects late at
   const original = h.sampleChanges.at(-1);
   pending = true;
   const abort = new AbortController();
-  const selection = h.controller.inspectLasso(h.selectionTargets[0], lassoPolygon, abort.signal);
+  const selection = h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, abort.signal);
   await new Promise(setImmediate);
   h.controller.setPickingEnabled(false);
   assert.equal(h.sampleChanges.at(-1).state, "loading", "Click acquisition must not cancel Lasso");
@@ -414,7 +414,7 @@ test("cancelled Lasso restores the completed selection and Clear rejects late at
   finishAttributes();
   await assert.rejects(selection, {name: "AbortError"});
   pending = false;
-  await h.controller.inspectLasso(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
+  await h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
   h.controller.navigateSelection("previous");
   assert.equal(h.currentObservationChanges.at(-1).featureId, "parcels.1");
   assert.equal(h.displays.at(-1), null);
@@ -422,7 +422,7 @@ test("cancelled Lasso restores the completed selection and Clear rejects late at
   assert.equal(h.currentObservationChanges.at(-1).featureId, "2");
   assert.equal(h.displays.at(-1).count, 1);
   pending = true;
-  const late = h.controller.inspectLasso(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
+  const late = h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
   await new Promise(setImmediate);
   h.controller.clearSelection();
   finishAttributes();
@@ -442,7 +442,7 @@ test("click display IDs never replace a different native feature's Lasso history
     }}));
     t.after(() => h.controller.destroy());
     await h.controller.inspect(inspectionEvent(12, 24));
-    const select = () => h.controller.inspectLasso(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
+    const select = () => h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
     await select();
     assert.deepEqual(h.selectionNavigation.at(-1), {canPrevious: true, canNext: false});
     await select();
@@ -466,7 +466,7 @@ test("empty and failed Lasso replacements never leave stale attributes in plots"
       features: [{id: "1", properties: {rank: 1}}, {id: "2", properties: {rank: 2}}]});
   });
   t.after(() => h.controller.destroy());
-  const select = () => h.controller.inspectLasso(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
+  const select = () => h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
   await select();
   outcome = "empty";
   await select();
@@ -511,7 +511,7 @@ test("Lasso history distinguishes empty views and exact native membership within
   const basins = {...parcels, key:"view-2", label:"Basins"};
   const ridges = {...parcels, key:"view-3", label:"Ridges"};
   h.selectionTargets.push(basins, ridges);
-  const lasso = target => h.controller.inspectLasso(target, lassoPolygon, new AbortController().signal);
+  const lasso = target => h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
   await lasso(parcels);
   ids = ["1", "9007199254740993"];
   await lasso(parcels);
@@ -545,7 +545,7 @@ test("invalidated Lasso history keeps earlier and later selections on their own 
         key: `catalog|${id}`, label: `Layer ${id}`, selection: {...original.selection, itemId: id},
       })));
       for (const target of h.selectionTargets) {
-        await h.controller.inspectLasso(target, lassoPolygon, new AbortController().signal);
+        await h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
       }
       for (let position = 2; position > index; position--) h.controller.navigateSelection("previous");
       if (change === "remove") h.selectionTargets.splice(index, 1);
@@ -585,14 +585,14 @@ test("cancelling after the first history entry expires preserves forward selecti
     const original = h.selectionTargets[0];
     h.selectionTargets.push({key: "catalog|later", label: "Later layer", selection: {...original.selection, itemId: "later"}});
     for (const target of h.selectionTargets) {
-      await h.controller.inspectLasso(target, lassoPolygon, new AbortController().signal);
+      await h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
     }
     h.controller.navigateSelection("previous");
     h.selectionTargets.shift();
     h.controller.syncVisibleLayers();
     pending = true;
     const abort = new AbortController();
-    const reading = h.controller.inspectLasso(h.selectionTargets[0], lassoPolygon, abort.signal);
+    const reading = h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, abort.signal);
     await new Promise(setImmediate);
     if (action === "abort") abort.abort();
     else h.controller.close();
@@ -1078,7 +1078,7 @@ test("one feature explains why plotting across features is unavailable", async (
   );
   assert.equal(
     h.documentContext.querySelector("#vector-time-series-action-help").textContent,
-    "Select at least two features with Picker or Lasso to compare their fields.",
+    "Select at least two features to compare their fields.",
   );
 });
 
@@ -1483,7 +1483,7 @@ test("changing the visible vector set invalidates results but retains inspection
   h.controller.syncVisibleLayers();
   assert.equal(
     h.documentContext.querySelector("#vector-feature-status").textContent,
-    "The selected layer or filter changed. Use Picker or Lasso to select features again.",
+    "The selected layer or filter changed. Select the features again.",
   );
   assert.equal(h.sampleChanges.at(-1).state, "invalidated");
   assert.deepEqual(h.selectionNavigation.at(-1), { canPrevious: false, canNext: false });

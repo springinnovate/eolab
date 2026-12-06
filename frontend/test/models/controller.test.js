@@ -106,6 +106,11 @@ test("published model choices govern search, retained setup and duplication whil
     h.api.discoverModels = async () => recipes;
     const libraryTitles = () => view.elements["library-items"].children.map(button => button.textContent);
     assert.deepEqual(libraryTitles(), [model.title, newer.title]);
+    const startTool = view.document.querySelector("#open-models");
+    const resumeSetup = view.document.querySelector("#resume-model-setup");
+    const viewRuns = view.document.querySelector("#open-model-runs");
+    assert.equal(startTool.hidden, false);
+    assert.equal(resumeSetup.hidden, true);
     recipes.push(seriesModel);
     await h.controller.loadLibrary();
     view.elements.query.value = clipModel.title;
@@ -116,11 +121,18 @@ test("published model choices govern search, retained setup and duplication whil
     assert.deepEqual(libraryTitles(), [model.title, newer.title]);
     view.elements["library-items"].children[1].dispatchEvent(new Event("click"));
     const previousRunButton = view.setup.run;
+    assert.equal(resumeSetup.hidden, false);
+    assert.match(resumeSetup.textContent, /New summary/);
     h.controller.setAllowedModelIds([]);
     assert.equal(h.controller.state.page, "library");
     assert.equal(view.navigation.setup.disabled, true);
     assert.equal(view.document.activeElement, view.navigation.library);
     assert.match(view.elements["library-status"].textContent, /no models for new runs/);
+    assert.equal(startTool.hidden, true);
+    assert.equal(resumeSetup.hidden, true);
+    assert.equal(viewRuns.hidden, false);
+    viewRuns.dispatchEvent(new Event("click"));
+    assert.equal(h.controller.state.page, "runs");
     previousRunButton.dispatchEvent(new Event("click"));
     h.controller.chooseModel(newer);
     h.controller.navigate("setup");
@@ -1847,6 +1859,30 @@ test("map changes preserve duplicate areas, model vector filters and recoverable
     h.context.area.selectedBounds.west = -20; h.controller.refreshMapArea();
     assert.deepEqual(h.controller.state.pending, pending);
     assert.deepEqual(draft.inputs.area.area, pending.inputs.area);
+});
+
+test("a raster summary opened for picked polygons submits the same original IDs after another map selection", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const h = fixture({}, view);
+    t.after(() => h.controller.destroy());
+    const selected = {...selection, filter: {...selection.filter, featureIds: ["17", "9007199254740993"]}};
+    const source = {key: "view:basins", label: "Basins · Point pick · 2 features", geometryKind: "polygon",
+        selection: structuredClone(selected), allSelection: structuredClone(selected), filter: selection.filter,
+        scalarFields: [], numericFields: [], featureCounts: {matched: 2, total: 2}};
+    await h.controller.openForSelection(source, model.id);
+    assert.equal(h.controller.state.page, "setup");
+    assert.match(view.setup.inputs.area.areaDescription.textContent, /Basins · Point pick · 2 features/);
+
+    const replacement = {...selection, filter: {...selection.filter, featureIds: ["42"]}};
+    source.selection.filter.featureIds = ["42"];
+    h.context.area = {kind: "catalogSelection", catalogSelection: replacement};
+    h.context.vectors = [{...source, selection: replacement, allSelection: replacement}];
+    h.controller.refreshMapLayers();
+    h.controller.refreshMapArea();
+    assert.equal(h.controller.state.page, "setup");
+    assert.equal(view.setup.run.disabled, false);
+    await h.controller.submit();
+    assert.deepEqual(h.submitted.map(request => request.inputs.area), [{kind: "catalogSelection", selection: selected}]);
 });
 
 test("map-linked setup refreshes after navigation and an invalid viewport clears its old bounds", () => {

@@ -647,9 +647,9 @@
         <section id="map-interaction-tools" data-pixel-picker-obstacle aria-label="Map interaction tools" hidden>
           <div class="map-interaction-strip" role="group" aria-label="Map interaction mode">
             <button type="button" data-map-mode="pan" aria-pressed="false">Pan</button>
-            <button type="button" data-map-mode="pixel" aria-pressed="true">Picker</button>
-            <button type="button" data-map-mode="box" aria-pressed="false">Histogram box</button>
-            <button type="button" data-map-mode="lasso" aria-pressed="false">Lasso</button>
+            <button type="button" data-map-mode="pixel" aria-pressed="true">Inspect point</button>
+            <button type="button" data-map-mode="box" aria-pressed="false">Inspect area histogram</button>
+            <button type="button" data-map-mode="lasso" aria-pressed="false">Lasso features</button>
           </div>
           <div id="lasso-controls" hidden>
             <label for="lasso-layer">Select features from</label>
@@ -745,7 +745,8 @@
           </button>
           <button id="map-tool-chooser" class="map-tool-chooser" type="button"
             popovertarget="workspace-tool-actions" aria-controls="workspace-tool-actions"
-            title="Choose a map tool"><span id="map-tool-name">Choose a tool</span><span aria-hidden="true">▾</span></button>
+            title="Choose a task">All tasks <span aria-hidden="true">&#9662;</span></button>
+          <strong id="map-tool-name">Map tools</strong>
           <span class="queue-activity" data-queue-activity title="Jobs across all users"></span>
         </header>
         <div class="map-filter-summary-group" data-pixel-picker-obstacle role="group" aria-labelledby="map-filter-summary-heading">
@@ -753,111 +754,111 @@
           <div id="map-filter-indicators" class="map-filter-indicators" hidden></div>
         </div>
       </div>
-      <div id="workspace-tool-actions" data-pixel-picker-obstacle popover="auto" role="group" aria-label="Map and analysis tools">
-        <div class="workspace-tool-actions-group">
-          <strong class="workspace-tool-actions-label">Planning</strong>
-          <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning tools</button>
-        </div>
-        <div class="workspace-tool-actions-group">
-          <strong class="workspace-tool-actions-label">Analysis</strong>
+      <nav id="workspace-tool-actions" data-pixel-picker-obstacle popover="auto" aria-labelledby="task-directory-heading">
+        <h2 id="task-directory-heading">Choose a task</h2>
+        <section class="workspace-tool-actions-group" aria-labelledby="inspect-map-heading">
+          <h3 id="inspect-map-heading" class="workspace-tool-actions-label">Inspect the map</h3>
+          <button id="task-inspect-point" data-task-mode="pixel" class="workspace-tool-action" type="button">Inspect point</button>
+          <button id="task-inspect-histogram" data-task-mode="box" class="workspace-tool-action" type="button">Inspect area histogram</button>
+          <button id="task-lasso-features" data-task-mode="lasso" class="workspace-tool-action" type="button">Lasso features</button>
+        </section>
+        <section class="workspace-tool-actions-group" aria-labelledby="explore-results-heading">
+          <h3 id="explore-results-heading" class="workspace-tool-actions-label">Explore data</h3>
+          <button id="open-features" class="workspace-tool-action" type="button" aria-controls="vector-feature-inspector">Selected features and vector statistics</button>
+          <button id="open-raster-series" class="workspace-tool-action" type="button" aria-controls="raster-series">Raster statistics</button>
+        </section>
+        <section class="workspace-tool-actions-group" aria-labelledby="data-tool-tasks-heading">
+          <h3 id="data-tool-tasks-heading" class="workspace-tool-actions-label">Data tools</h3>
           <div class="data-tools-action">
-            <button id="open-models" class="workspace-tool-action" type="button" aria-controls="models-panel" aria-describedby="data-tools-queue">Data tools</button>
+            <button id="open-models" class="workspace-tool-action" type="button" aria-controls="models-panel" aria-describedby="data-tools-queue">Start a data tool</button>
             <span id="data-tools-queue" class="queue-activity" data-queue-activity title="Jobs across all users"></span>
           </div>
-          <button id="open-model-runs" class="workspace-tool-action" type="button" aria-controls="models-panel">Data tool runs</button>
-          <button id="open-raster-series" class="workspace-tool-action" type="button"
-            aria-controls="raster-series">Raster statistics</button>
-          <button id="open-features" class="workspace-tool-action" type="button" aria-controls="vector-feature-inspector">Features</button>
-        </div>
-        <div class="workspace-tool-actions-group">
-          <strong class="workspace-tool-actions-label">Export</strong>
-          <button id="open-raster-clips" class="workspace-tool-action" type="button"
-            aria-controls="raster-clips-panel">Download raster clip</button>
-        </div>
-        <div class="workspace-tool-actions-group">
-          <strong class="workspace-tool-actions-label">Map display</strong>
-          <button id="toggle-place-search" class="workspace-tool-action" type="button"
-            aria-controls="map-place-search" aria-expanded="false" hidden>Show place search</button>
+          <button id="resume-model-setup" class="workspace-tool-action" type="button" aria-controls="models-panel" hidden>Resume setup</button>
+          <button id="open-model-runs" class="workspace-tool-action" type="button" aria-controls="models-panel">View runs</button>
+        </section>
+        <section id="retained-map-tasks" class="workspace-tool-actions-group" hidden>
+          <h3 class="workspace-tool-actions-label">Open views</h3>
+            <div id="map-inspection-tabs" class="task-history" role="group" aria-label="Open views">
+              <span class="tool-tab-item">
+                <button id="map-click-histogram" class="tool-tab" type="button" aria-controls="map-histogram-panel"
+                 >Histograms</button>
+                <button id="close-map-histogram" class="tool-tab-close" type="button" aria-label="Close raster histograms">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="open-raster-series-dock" class="tool-tab" type="button"
+                  aria-controls="raster-series">Raster statistics</button>
+                <button id="close-raster-series" class="tool-tab-close" type="button" aria-label="Close raster statistics">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="map-inspection-tab-feature" class="tool-tab" type="button"
+                  aria-controls="vector-feature-inspector" aria-describedby="map-click-feature-status">Features</button>
+                <button id="close-vector-inspector" class="tool-tab-close" type="button" aria-label="Close feature inspector">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="map-inspection-tab-models" class="tool-tab" type="button" aria-controls="models-panel" hidden>Data tools</button>
+                <button id="models-close" class="tool-tab-close" type="button" aria-label="Close Data tools">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="map-inspection-tab-planning" class="tool-tab" type="button" aria-controls="planning-panel" hidden>Planning</button>
+                <button id="close-planning" class="tool-tab-close" type="button" aria-label="Close Planning tools">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="map-inspection-tab-annotations" class="tool-tab" type="button" aria-controls="annotations-panel" hidden>Polygons</button>
+                <button id="close-annotations" class="tool-tab-close" type="button" aria-label="Close polygon editor">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="map-inspection-tab-raster-clips" class="tool-tab"
+                  type="button"  aria-controls="raster-clips-panel"
+                  hidden>Download raster clip</button>
+                <button id="raster-clips-close" class="tool-tab-close" type="button" aria-label="Close raster download">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="map-inspection-tab-time-series" class="tool-tab"
+                  type="button"  aria-controls="vector-time-series"
+                  hidden>Compare features</button>
+                <button id="close-vector-time-series" class="tool-tab-close" type="button" aria-label="Close feature comparison">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="map-inspection-tab-feature-profile" class="tool-tab"
+                  type="button"  aria-controls="vector-feature-profile"
+                  hidden>One feature</button>
+                <button id="close-vector-feature-profile" class="tool-tab-close" type="button" aria-label="Close feature plot">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="map-inspection-tab-filter" class="tool-tab"
+                  type="button"  aria-controls="vector-filter-panel"
+                  hidden>Filter</button>
+                <button id="close-map-vector-filter" class="tool-tab-close" type="button" aria-label="Close filter editor">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="map-inspection-tab-style" class="tool-tab"
+                  type="button"  aria-controls="layer-style-editor"
+                  hidden>Style</button>
+                <button id="close-layer-style" class="tool-tab-close" type="button" aria-label="Close style editor">×</button>
+              </span>
+              <span class="tool-tab-item">
+                <button id="map-inspection-tab-settings" class="tool-tab" type="button" aria-controls="settings-panel"
+                  hidden>Settings</button>
+                <button id="close-settings" class="tool-tab-close" type="button" aria-label="Close Settings">×</button>
+              </span>
+            </div>
+        </section>
+        <details class="workspace-tool-actions-group task-more">
+          <summary>More map tools</summary>
+          <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning tools</button>
+          <button id="open-raster-clips" class="workspace-tool-action" type="button" aria-controls="raster-clips-panel">Download raster clip</button>
+          <button id="toggle-place-search" class="workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>Show place search</button>
           <button id="toggle-map-legend" class="workspace-tool-action" type="button" aria-pressed="true">Hide legend</button>
           <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Settings</button>
-        </div>
-      </div>
+        </details>
+      </nav>
       <aside id="map-inspection" data-pixel-picker-obstacle popover="manual" aria-labelledby="map-tool-name" aria-describedby="map-inspection-context">
         <header class="map-inspection-dock-header">
           <p id="map-inspection-context" class="map-inspection-context" hidden></p>
           <p id="map-click-feature-status" class="map-inspection-raster-feedback" role="status" hidden></p>
-          <div id="map-inspection-tab-bar" class="tool-tab-bar">
-            <div id="map-inspection-tabs" class="tool-tab-list" role="tablist" aria-label="Map views">
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-click-histogram" class="tool-tab" type="button" role="tab" aria-controls="map-histogram-panel"
-                  aria-selected="false" tabindex="0">Histograms</button>
-                <button id="close-map-histogram" class="tool-tab-close" type="button" aria-label="Close raster histograms">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="open-raster-series-dock" class="tool-tab" type="button" role="tab"
-                  aria-controls="raster-series" aria-selected="false" tabindex="-1">Raster statistics</button>
-                <button id="close-raster-series" class="tool-tab-close" type="button" aria-label="Close raster statistics">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-feature" class="tool-tab" type="button" role="tab"
-                  aria-controls="vector-feature-inspector" aria-describedby="map-click-feature-status" aria-selected="false" tabindex="-1">Features</button>
-                <button id="close-vector-inspector" class="tool-tab-close" type="button" aria-label="Close feature inspector">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-models" class="tool-tab" type="button" role="tab" aria-controls="models-panel" aria-selected="false" tabindex="-1" hidden>Data tools</button>
-                <button id="models-close" class="tool-tab-close" type="button" aria-label="Close Data tools">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-planning" class="tool-tab" type="button" role="tab" aria-controls="planning-panel" aria-selected="false" tabindex="-1" hidden>Planning</button>
-                <button id="close-planning" class="tool-tab-close" type="button" aria-label="Close Planning tools">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-annotations" class="tool-tab" type="button" role="tab" aria-controls="annotations-panel" aria-selected="false" tabindex="-1" hidden>Polygons</button>
-                <button id="close-annotations" class="tool-tab-close" type="button" aria-label="Close polygon editor">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-raster-clips" class="tool-tab"
-                  type="button" role="tab" aria-controls="raster-clips-panel"
-                  aria-selected="false" tabindex="-1" hidden>Download raster clip</button>
-                <button id="raster-clips-close" class="tool-tab-close" type="button" aria-label="Close raster download">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-time-series" class="tool-tab"
-                  type="button" role="tab" aria-controls="vector-time-series"
-                  aria-selected="false" tabindex="-1" hidden>Compare features</button>
-                <button id="close-vector-time-series" class="tool-tab-close" type="button" aria-label="Close feature comparison">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-feature-profile" class="tool-tab"
-                  type="button" role="tab" aria-controls="vector-feature-profile"
-                  aria-selected="false" tabindex="-1" hidden>One feature</button>
-                <button id="close-vector-feature-profile" class="tool-tab-close" type="button" aria-label="Close feature plot">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-filter" class="tool-tab"
-                  type="button" role="tab" aria-controls="vector-filter-panel"
-                  aria-selected="false" tabindex="-1" hidden>Filter</button>
-                <button id="close-map-vector-filter" class="tool-tab-close" type="button" aria-label="Close filter editor">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-style" class="tool-tab"
-                  type="button" role="tab" aria-controls="layer-style-editor"
-                  aria-selected="false" tabindex="-1" hidden>Style</button>
-                <button id="close-layer-style" class="tool-tab-close" type="button" aria-label="Close style editor">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-settings" class="tool-tab" type="button" role="tab" aria-controls="settings-panel"
-                  aria-selected="false" tabindex="-1" hidden>Settings</button>
-                <button id="close-settings" class="tool-tab-close" type="button" aria-label="Close Settings">×</button>
-              </span>
-            </div>
-            <button id="map-inspection-all-tabs" class="tool-tab-index" type="button" aria-haspopup="menu" popovertarget="map-inspection-tab-menu"
-              aria-controls="map-inspection-tab-menu" hidden>All tabs (<span id="map-inspection-tab-count">0</span>) <span aria-hidden="true">▾</span></button>
-            <div id="map-inspection-tab-menu" class="tool-tab-menu" popover="auto" role="menu" aria-label="All tabs"></div>
-          </div>
         </header>
         <div id="map-inspection-panels" class="map-inspection-panels">
-          <section id="settings-panel" role="tabpanel" aria-labelledby="map-inspection-tab-settings" tabindex="-1" hidden>
+          <section id="settings-panel" role="region" aria-labelledby="map-inspection-tab-settings" tabindex="-1" hidden>
             <header class="map-histogram-toolbar">
               <h2>Panel fading</h2>
             </header>
@@ -893,8 +894,8 @@
             </fieldset>
             <button id="restore-panel-fade-defaults" class="secondary-button" type="button">Restore fade defaults</button>
           </section>
-          <section id="planning-panel" role="tabpanel" aria-labelledby="map-inspection-tab-planning" hidden></section>
-          <section id="models-panel" role="tabpanel" aria-labelledby="map-inspection-tab-models" hidden>
+          <section id="planning-panel" role="region" aria-labelledby="map-inspection-tab-planning" hidden></section>
+          <section id="models-panel" role="region" aria-labelledby="map-inspection-tab-models" hidden>
             <header class="tool-tab-bar models-header">
               <h2 id="models-heading" class="visually-hidden" tabindex="-1">Data tools</h2>
               <div id="models-tabs" class="tool-tab-list" role="tablist" aria-label="Data tools pages">
@@ -906,6 +907,7 @@
                 aria-controls="models-tab-menu" aria-describedby="models-heading" hidden>All tabs (<span id="models-tab-count">0</span>) <span aria-hidden="true">▾</span></button>
               <div id="models-tab-menu" class="tool-tab-menu" popover="auto" role="menu" aria-label="Data tools pages"></div>
             </header>
+            <p id="models-selected-source" class="models-help" hidden></p>
             <div id="models-page" role="tabpanel" aria-labelledby="models-nav-library">
               <h3 id="models-setup-heading" class="models-name" tabindex="-1" hidden></h3>
               <p id="models-error" class="models-error" role="alert" hidden></p>
@@ -938,7 +940,7 @@
               <pre id="models-yaml" aria-label="Tool definition (YAML)" tabindex="0" hidden></pre>
             </div>
           </section>
-          <section id="raster-series" role="tabpanel" aria-labelledby="open-raster-series-dock" hidden>
+          <section id="raster-series" role="region" aria-labelledby="open-raster-series-dock" hidden>
             <header class="raster-series-bar">
               <h2>Raster statistics</h2>
               <div class="raster-series-switch" role="group" aria-label="Result view">
@@ -1051,7 +1053,7 @@
               </details>
             </template>
           </section>
-          <section id="annotations-panel" role="tabpanel" aria-labelledby="map-inspection-tab-annotations" hidden>
+          <section id="annotations-panel" role="region" aria-labelledby="map-inspection-tab-annotations" hidden>
             <header class="map-histogram-toolbar"><h2 id="annotation-panel-title" tabindex="-1">Polygons</h2></header>
             <div class="annotation-layer-actions">
               <button class="secondary-button" id="undo-annotation-delete" type="button" hidden>Undo deletion</button>
@@ -1066,7 +1068,7 @@
               <p>Local layers stay on this device until you save them through Planning. Those linked drawings and live shared layers are included in map links; other local drawings are not. Anyone with the link can read the latest saved polygons, but the link does not grant editing permission. Shared layers show everyone’s polygons; you can edit only your own. Share copies the joining code. Removing a layer from your map does not delete its saved polygons. Choose Download on the layer card to keep a GeoJSON copy.</p>
             </details>
           </section>
-          <section id="raster-clips-panel" role="tabpanel" aria-labelledby="map-inspection-tab-raster-clips" hidden>
+          <section id="raster-clips-panel" role="region" aria-labelledby="map-inspection-tab-raster-clips" hidden>
             <header class="map-histogram-toolbar">
               <h2>Download raster clip</h2>
             </header>
@@ -1093,7 +1095,7 @@
               <div id="raster-clips-jobs"></div>
             </details>
           </section>
-          <section id="vector-feature-inspector" role="tabpanel"
+          <section id="vector-feature-inspector" role="region"
             aria-labelledby="map-inspection-tab-feature" hidden>
             <header class="vector-feature-inspector-header">
               <h2 id="vector-feature-inspector-heading">Feature inspector</h2>
@@ -1112,6 +1114,25 @@
               <button id="next-vector-selection" class="secondary-button" type="button"
                 aria-controls="vector-feature-inspector-details" disabled>Next selection <span aria-hidden="true">→</span></button>
             </div>
+            <div id="feature-analysis" class="feature-analysis">
+              <label for="feature-analysis-layer">Vector layer</label><select id="feature-analysis-layer"></select>
+              <button id="select-filtered-features" type="button" class="secondary-button">Select features matching the layer filter</button>
+              <p id="feature-selection-source" aria-live="polite"></p>
+              <details id="feature-statistics">
+                <summary>Vector statistics</summary>
+                <label for="feature-statistic-scope">Features to summarize</label>
+                <select id="feature-statistic-scope"><option value="selection">Selected features</option><option value="layer">Whole layer</option></select>
+                <label for="feature-statistic-field">Numeric field</label><select id="feature-statistic-field"></select>
+                <button id="calculate-feature-statistics" type="button" class="secondary-button">Summarize field</button>
+                <output id="feature-statistic-result" aria-live="polite"></output>
+              </details>
+              <div class="feature-analysis-actions">
+                <button id="feature-selection-histogram" type="button" class="secondary-button" hidden>Histogram over selected polygons</button>
+                <button id="feature-polygon-means" type="button" class="secondary-button" hidden>Compare raster means by polygon</button>
+                <button id="feature-selection-tools" type="button" class="secondary-button" hidden>Data tools for these features</button>
+              </div>
+              <p id="feature-selection-feedback" role="status" hidden></p>
+            </div>
             <div id="vector-feature-inspector-details">
               <div class="vector-feature-inspector-plots">
                 <span class="immediate-action-help">
@@ -1126,11 +1147,11 @@
                     type="button" aria-controls="vector-time-series"
                     aria-describedby="vector-time-series-action-help" disabled>Compare features</button>
                   <span id="vector-time-series-action-help" class="immediate-action-tooltip"
-                    role="tooltip">Select at least two features with Picker or Lasso to compare their fields.</span>
+                    role="tooltip">Select at least two features to compare their fields.</span>
                 </span>
               </div>
               <p id="vector-feature-status" class="vector-feature-status" role="status">
-                Use Picker or Lasso to select features, then inspect their attributes or plot their fields.
+                Select a feature to see its attributes or plot its numeric fields.
               </p>
               <article id="vector-feature-result" hidden>
                 <div class="vector-feature-result-heading">
@@ -1156,7 +1177,7 @@
               </article>
             </div>
           </section>
-          <section id="vector-time-series" role="tabpanel"
+          <section id="vector-time-series" role="region"
             aria-labelledby="map-inspection-tab-time-series" hidden>
             <header class="vector-time-series-header">
               <div class="vector-plot-modes" role="group" aria-label="What to plot">
@@ -1263,7 +1284,7 @@
                 aria-controls="map" disabled>Zoom to feature</button>
             </div>
           </section>
-          <section id="vector-feature-profile" role="tabpanel"
+          <section id="vector-feature-profile" role="region"
             aria-labelledby="map-inspection-tab-feature-profile" hidden>
             <header class="vector-time-series-header">
               <div class="vector-plot-modes" role="group" aria-label="What to plot">
@@ -1365,7 +1386,7 @@
                 aria-controls="map" disabled>Zoom to feature</button>
             </div>
           </section>
-          <section id="map-histogram-panel" role="tabpanel"
+          <section id="map-histogram-panel" role="region"
             aria-labelledby="map-click-histogram" hidden>
             <section id="map-histogram-overview" class="raster-histogram-overview"
               aria-label="Visible raster histograms">
@@ -1508,7 +1529,7 @@
                 role="status" aria-live="polite" aria-atomic="true"></p>
             </section>
           </section>
-<section id="vector-filter-panel" hidden role="tabpanel"
+<section id="vector-filter-panel" hidden role="region"
   aria-labelledby="map-inspection-tab-filter vector-filter-title">
   <header class="layer-style-header">
     <h2>Filter features</h2>
@@ -1540,7 +1561,7 @@
   <p id="vector-filter-help" class="vector-filter-help">Counts cover the whole layer. Filtering also applies to labels,
     feature inspection, and new feature plots. Colors and class ranges stay the same.</p>
 </section>
-<section id="layer-style-editor" hidden role="tabpanel"
+<section id="layer-style-editor" hidden role="region"
       aria-labelledby="map-inspection-tab-style layer-style-title">
       <header class="layer-style-header">
         <h2 id="layer-style-heading">Style layer</h2>

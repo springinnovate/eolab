@@ -81,6 +81,22 @@
         x < innerWidth && y < innerHeight && element.contains(document.elementFromPoint(x, y));
     }
 
+    /** Reveal a directory action and scroll it into view at the current viewport.
+     * @param {string} id Existing task or retained-view button.
+     * @returns {HTMLButtonElement} Reachable button in the native task directory.
+     * @throws {Error} If the button cannot receive pointer or keyboard input.
+     */
+    function directoryButton(id) {
+      const menu = document.querySelector("#workspace-tool-actions");
+      if (!menu.matches(":popover-open")) document.querySelector("#map-tool-chooser").click();
+      const button = document.getElementById(id);
+      const more = button.closest("details");
+      if (more && !more.open) more.querySelector("summary").click();
+      button.scrollIntoView({block: "nearest"});
+      check(button.tabIndex >= 0 && !button.disabled && isReachable(button), `Directory action ${id} is unreachable`);
+      return button;
+    }
+
     /** Verify overflow is contained in a scrollable region, rather than clipping its controls.
      * @param {HTMLElement} element Region with deliberately overflowing fixture content.
      * @param {string} name Region named in failure output.
@@ -113,7 +129,7 @@
       const command = document.querySelector("#toggle-map-legend");
       const menu = document.querySelector("#workspace-tool-actions");
       const legend = new OnMapLegend(L, map, {
-        toggleButton: command, onRestoreRequested: () => inspection.showToolActions(),
+        toggleButton: command, onRestoreRequested: () => inspection.showToolActions("#toggle-map-legend"),
         onChange() {}, onInclusion() {},
       });
       try {
@@ -199,7 +215,6 @@
     function checkFadeSettings() {
       const app = document.querySelector("#app");
       const panel = document.querySelector("#settings-panel");
-      const chooser = document.querySelector("#map-tool-chooser");
       const toggle = panel.querySelector("#enable-panel-fading");
       const fields = [...panel.querySelectorAll('input[type="number"]')];
       const [enterDelay, fadeIn, exitDelay, fadeOut, opacity] = fields;
@@ -220,9 +235,8 @@
         input.dispatchEvent(new Event("change", {bubbles: true}));
       }
       try {
-        chooser.click();
         const menu = document.querySelector("#workspace-tool-actions");
-        const command = menu.querySelector("#open-settings");
+        const command = directoryButton("open-settings");
         check([...menu.querySelectorAll("button")].at(-1) === command, "Settings is not the last Tools command");
         command.click();
         check(document.activeElement === panel && panel.getClientRects().length && !menu.matches(":popover-open"),
@@ -256,9 +270,10 @@
         panel.querySelector("#restore-panel-fade-defaults").click();
         check(!toggle.checked && fields.map(field => field.value).join(",") === defaults && storage.read() === null,
           "Restoring defaults left a custom preference");
-        document.querySelector("#close-settings").click();
-        check(document.activeElement === document.querySelector('#map-inspection-tabs [aria-selected="true"]') && panel.hidden,
-          "Closing Settings lost focus on the previous tool");
+        directoryButton("close-settings").click();
+        check(document.activeElement === menu.querySelector('[aria-current="page"]') && panel.hidden,
+          "Closing Settings lost focus on the previous open view");
+        menu.hidePopover();
       } finally {
         unbind();
         storage.clear();
@@ -271,29 +286,29 @@
      * @throws {Error} If a result changes the header text, layout, selected view or focus.
      */
     function checkHistogramResultNavigation(dock) {
-      const header = document.querySelector(".map-inspection-dock-header");
-      for (const [buttonId, open] of [
+      const header = document.querySelector(".map-tools-header");
+      const chooser = document.querySelector("#map-tool-chooser");
+      for (const [id, open] of [
         ["open-raster-series-dock", () => dock.showRasterSeries()],
         ["map-click-histogram", () => dock.showHistogram()],
       ]) {
         open();
         dock.beginMapClick({ lat: -5, lng: -63 });
-        const button = document.getElementById(buttonId);
-        button.focus();
-        const text = header.innerText;
+        chooser.focus();
+        const title = header.innerText;
         const height = header.offsetHeight;
-        check(height > 0, "Analysis navigation must be visible before results arrive");
+        check(height > 0 && isReachable(chooser), "All tasks must be reachable before a result arrives");
         for (const state of ["loading", "ready", "error"]) {
           dock.setClickResult("histogram", { state });
-          check(header.innerText === text && header.offsetHeight === height,
-            `Histogram ${state} changed the shared header with ${button.textContent} open`);
-          check(button.getAttribute("aria-selected") === "true" && document.activeElement === button,
-            `Histogram ${state} changed the selected view or moved keyboard focus`);
+          check(header.innerText === title && header.offsetHeight === height &&
+            document.getElementById(id).getAttribute("aria-current") === "page" && document.activeElement === chooser,
+            `Histogram ${state} changed the active task, header, or keyboard focus`);
         }
       }
       const featureError = "The selected feature could not be read.";
       dock.setClickResult("feature", { state: "error", message: featureError });
-      check(header.innerText.includes(featureError), "Feature inspection lost its own error feedback");
+      check(document.querySelector("#map-click-feature-status").innerText.includes(featureError),
+        "Feature inspection lost its own error feedback");
     }
 
     /** Inspect two map points, change tools during loading and check the dock's rendered opacity.
@@ -329,144 +344,72 @@
       check(dock.activeTool === "feature", "A completed histogram changed the foreground tool");
     }
 
-    /** Check context, typography and keyboard navigation in the crowded map tab row.
-     * @param {MapInspectionController} dock Mounted map inspection panel with the Style editor open.
-     * @returns {Promise<void>} Resolves after choosing Style from All tabs and moving to Filter with Left Arrow.
-     * @throws {Error} If the row wraps, hides the active view, loses context or changes focus on new results.
+    /** Check that open views stay accessible in the directory when several tasks are in progress.
+     * @param {MapInspectionController} dock Mounted map inspection panel with Style open.
+     * @returns {Promise<void>} Resolves after navigating and closing independent views.
+     * @throws {Error} If labels, focus, active work, popover state or scrollable actions are lost.
      */
     async function checkOpenMapViews(dock) {
       dock.showFilter("Survey plots");
       dock.showPlanning();
       dock.showAnnotations();
       dock.showHistogram();
-      dock.setToolContext("models", { source: "Ecosystem Condition", scope: "" });
+      dock.setToolContext("models", {source: "Ecosystem Condition", scope: ""});
       dock.showModels();
       await settleLayout();
-      const tabs = [...document.querySelectorAll("#map-inspection-tabs [role=tab]:not([hidden])")];
-      const visible = tabs.filter(tab => tab.checkVisibility({ visibilityProperty: true }));
-      check(new Set(visible.map(tab => tab.getBoundingClientRect().top)).size === 1,
-        "Open right-panel views occupy more than one row");
-      const models = document.querySelector("#map-inspection-tab-models");
-      const histogram = document.querySelector("#map-click-histogram");
-      const index = document.querySelector("#map-inspection-all-tabs");
-      const menu = document.querySelector("#map-inspection-tab-menu");
-      check(isReachable(models) && isReachable(histogram) && isReachable(index),
-        "The active model, previous histogram or All tabs is out of reach");
+      const menu = document.querySelector("#workspace-tool-actions");
+      const chooser = document.querySelector("#map-tool-chooser");
+      const models = directoryButton("map-inspection-tab-models");
+      check(models.parentElement.innerText.includes("Ecosystem Condition"),
+        "The retained Data tools entry must identify its current model");
       models.focus();
-      dock.beginMapClick({ lat: 43, lng: -93 });
-      dock.setClickResult("feature", { state: "ready", message: "One survey plot" });
-      check(document.activeElement === models && models.getAttribute("aria-selected") === "true",
-        "A background result moved focus away from model setup");
-      index.focus();
-      const modifiedDown = new KeyboardEvent("keydown", { key: "ArrowDown", ctrlKey: true, bubbles: true, cancelable: true });
-      check(index.dispatchEvent(modifiedDown) && document.activeElement === index && !menu.matches(":popover-open"),
-        "Ctrl+Down on All tabs must leave the menu closed and the shortcut available to the browser");
-      index.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-      await settleLayout();
-      const choices = [...menu.querySelectorAll('[role="menuitemradio"]:not([hidden])')];
-      check(menu.matches(":popover-open") && choices.length === tabs.length &&
-        index.textContent.includes(`(${tabs.length})`), "All tabs count and available views disagree");
-      const selected = menu.querySelector('[aria-checked="true"]');
-      check(selected.innerText.includes("Ecosystem Condition") && document.activeElement === selected,
-        "The menu lost the selected model's name or keyboard focus");
-      selected.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-      const planning = choices.find(choice => choice.querySelector("span").textContent === "Planning");
-      check(document.activeElement === planning && dock.activeTool === "models",
-        "Down Arrow from Data tools must focus the next tool row without closing or activating a tool");
-      planning.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-      check(document.activeElement === selected, "Up Arrow must return to the previous tool row");
-      const control = getComputedStyle(document.querySelector(".catalog-search input"));
-      const supporting = getComputedStyle(document.querySelector(".catalog-search"));
-      for (const label of [models, index, selected]) {
-        const style = getComputedStyle(label);
-        check(style.fontFamily === control.fontFamily && style.fontSize === control.fontSize,
-          "Tab labels do not use the app control typography");
-      }
-      check(getComputedStyle(selected.querySelector("small")).fontSize === supporting.fontSize,
-        "Tab context does not use the app supporting-text size");
-      const feature = choices.find(choice => choice.innerText.includes("New results"));
-      check(feature?.innerText.includes("Features"), "The unseen feature result is missing from All tabs");
-      const editor = choices.find(choice => choice.innerText.includes("Land cover"));
-      check(Boolean(editor), "The open Style editor lost its layer name");
+      dock.beginMapClick({lat: 43, lng: -93});
+      dock.showFeatureInspector({activate: false});
+      dock.setClickResult("feature", {state: "ready", message: "One survey plot"});
+      check(models.getAttribute("aria-current") === "page" && dock.activeTool === "models" &&
+        menu.matches(":popover-open") && document.activeElement === models,
+        "A background result replaced the chosen task or moved keyboard focus");
+      const feature = directoryButton("map-inspection-tab-feature");
+      check(feature.getAttribute("aria-description") === "New results", "Unseen feature results need an accessible cue");
+      const editor = directoryButton("map-inspection-tab-style");
+      check(editor.getAttribute("aria-label") === "Style Land cover", "The open style editor lost its layer name");
+      editor.focus();
       editor.click();
-      const style = document.querySelector("#map-inspection-tab-style");
-      check(document.activeElement === style && style.getAttribute("aria-selected") === "true" &&
-        isReachable(style) && !menu.matches(":popover-open"), "Selecting Style did not return to its visible tab");
-      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-      const filter = document.querySelector("#map-inspection-tab-filter");
-      check(document.activeElement === filter && filter.getAttribute("aria-selected") === "true" &&
-        document.querySelector("#vector-filter-panel").getAttribute("aria-hidden") === "false",
-        "Left Arrow after choosing Style did not focus Filter and open its panel");
-      document.querySelector("#open-settings").click();
-      dock.showPlanning();
+      check(dock.activeTool === "style" && !menu.matches(":popover-open") && isReachable(chooser),
+        "Selecting a retained view must present its original editor and dismiss the directory");
+      directoryButton("open-settings").click();
       dock.showRasterClips();
-      const clipTab = document.querySelector("#map-inspection-tab-raster-clips");
-      const tabBar = index.parentElement;
-      tabBar.style.inlineSize = `${clipTab.parentElement.offsetWidth + index.offsetWidth + 2}px`;
-      await settleLayout();
-      check(!isReachable(document.querySelector("#close-settings")) && isReachable(clipTab),
-        "Settings must be in overflow while Download raster clip is selected");
-      index.click();
-      await settleLayout();
-      const closeSettings = menu.querySelector('[role="menuitem"][aria-label="Close Settings"]');
-      check(closeSettings && isReachable(closeSettings), "All tabs must offer an independent Close Settings action");
-      const closeHistogram = menu.querySelector('[aria-label="Close raster histograms"]');
-      closeHistogram.focus();
-      for (const key of ["ArrowDown", "ArrowUp"]) {
-        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
-      }
-      check(document.activeElement === closeHistogram,
-        "Passing a tool without a close button must keep keyboard focus in the close column");
-      document.activeElement.click();
-      check(document.querySelector("#map-histogram-panel").hidden && dock.activeTool === "raster-clips",
-        "Closing Histograms after arrow navigation must keep the raster download open");
-      index.click();
-      await settleLayout();
-      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
-      const settingsChoice = [...menu.querySelectorAll('[role="menuitemradio"]')].find(choice =>
-        choice.querySelector("span").textContent === "Settings");
-      check(document.activeElement === settingsChoice, "End must focus Settings in the tool column");
-      settingsChoice.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-      check(document.activeElement === closeSettings, "The last overflow close action must be reachable by keyboard");
-      const browserBack = new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true });
+      const clip = directoryButton("map-inspection-tab-raster-clips");
+      const closeSettings = directoryButton("close-settings");
+      closeSettings.focus();
+      const browserBack = new KeyboardEvent("keydown", {key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true});
       check(closeSettings.dispatchEvent(browserBack) && document.activeElement === closeSettings,
-        "All tabs must leave Alt+Left available to the browser and keep focus on the close action");
-      closeSettings.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-      check(document.activeElement === settingsChoice, "Left Arrow on the close button must return to its tool");
-      settingsChoice.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        "The directory consumed the browser's Back shortcut");
       closeSettings.click();
-      check(document.querySelector("#settings-panel").hidden && dock.activeTool === "raster-clips" &&
-        document.activeElement === clipTab && !menu.matches(":popover-open"),
-        "Closing Settings from overflow must preserve the selected raster download");
-      tabBar.style.removeProperty("inline-size");
+      check(dock.activeTool === "raster-clips" && document.querySelector("#settings-panel").hidden &&
+        document.activeElement === clip && menu.matches(":popover-open"),
+        "Closing a background view must keep the raster download open and restore focus to it");
+      menu.hidePopover();
       dock.hideRasterClips();
-      for (const inMenu of [false, true]) {
-        dock.showFeatureInspector();
-        document.querySelector("#open-settings").click();
-        await settleLayout();
-        if (inMenu) { index.click(); await settleLayout(); }
-        const closeFeatures = inMenu ? menu.querySelector('[aria-label="Close feature inspector"]')
-          : document.querySelector("#close-vector-inspector");
-        closeFeatures.focus();
-        check(document.activeElement === closeFeatures, "The pending Features close action must accept focus");
-        dock.hideFeatureInspector();
-        dock.setClickResult("feature", null);
-        await settleLayout();
-        const selectedSettings = inMenu ? menu.querySelector('[aria-checked="true"]') : document.querySelector("#map-inspection-tab-settings");
-        check(document.activeElement === selectedSettings && dock.activeTool === "settings" &&
-          menu.matches(":popover-open") === inMenu,
-          `An empty result must return focus to Settings in the ${inMenu ? "open menu" : "tab row"}`);
-        if (inMenu) menu.hidePopover();
-      }
+      directoryButton("open-settings").click();
+      dock.showFeatureInspector({activate: false});
+      const pendingClose = directoryButton("close-vector-inspector");
+      pendingClose.focus();
+      dock.hideFeatureInspector();
+      dock.setClickResult("feature", null);
+      await settleLayout();
+      check(menu.matches(":popover-open") && document.activeElement === document.querySelector("#map-inspection-tab-settings"),
+        "An expired view must return keyboard focus to the current task in the open directory");
+      menu.hidePopover();
       dock.showFeatureInspector();
       const details = document.querySelector("#toggle-vector-inspector-details");
       details.focus();
-      check(document.activeElement === details, "The Features details control must have focus before the empty result");
       dock.hideFeatureInspector();
       dock.setClickResult("feature", null);
-      check(dock.activeTool === "settings" && document.activeElement === document.querySelector("#map-inspection-tab-settings"),
-        "An empty result must return focus from inside Features to the surviving Settings tab");
-      document.querySelector("#close-settings").click();
+      check(dock.activeTool === "settings" && document.activeElement === chooser,
+        "An empty result must return focus from inside Features to All tasks when the directory is closed");
+      directoryButton("close-settings").click();
+      menu.hidePopover();
       dock.hideModels();
       dock.hideAnnotations();
       dock.hidePlanning();
@@ -476,7 +419,7 @@
     /** Check keyboard navigation and draft retention across Data tools pages and map views.
      * @param {MapInspectionController} dock Mounted map panel.
      * @returns {Promise<void>} Resolves after checking navigation and returning to the map view.
-     * @throws {Error} If the two rows overlap, share selection, or lose access to a page.
+     * @throws {Error} If a Data tools page loses its keyboard navigation or named draft.
      */
     async function checkDataToolTabs(dock) {
       const api = { discoverModels: async () => [model], listModelRuns: async () => ({ jobs: [], nextCursor: null }) };
@@ -488,19 +431,18 @@
       const unsubscribe = dock.subscribeActiveTool(tool => models.setActive(tool === "models"));
       const row = document.querySelector("#models-tabs").parentElement;
       try {
-        document.querySelector("#open-models").click();
+        directoryButton("open-models").click();
         await settleLayout();
-        const upper = document.querySelector("#map-inspection-tab-bar");
+        const directory = document.querySelector("#workspace-tool-actions");
         const mapTab = document.querySelector("#map-inspection-tab-models");
         const library = document.querySelector("#models-nav-library");
         const setup = document.querySelector("#models-nav-setup");
         const runs = document.querySelector("#models-nav-runs");
-        check(Math.abs(upper.getBoundingClientRect().bottom - row.getBoundingClientRect().top) <= 1,
-          "Data tools must start immediately below the map tabs");
+        check(!directory.matches(":popover-open") && mapTab.getAttribute("aria-current") === "page",
+          "Starting a data tool must leave its own pages visible and close the directory");
         check(isReachable(library) && setup.disabled && isReachable(runs),
           "The library or Runs is unreachable, or Setup is enabled before choosing a tool");
-        check(getComputedStyle(mapTab.parentElement).boxShadow === getComputedStyle(library).boxShadow,
-          "The active map view and data page use different selection markers");
+
         document.querySelector("#models-library-items button").click();
         const name = document.querySelector("#models-setup input");
         name.value = "Watershed draft";
@@ -534,14 +476,13 @@
           "The selected Setup entry lost its tool name");
         choices.at(-1).click();
         check(runs === document.activeElement && runs.getAttribute("aria-selected") === "true" &&
-          isReachable(runs) && mapTab.getAttribute("aria-selected") === "true",
+          isReachable(runs) && mapTab.getAttribute("aria-current") === "page",
           "Opening Runs from overflow lost focus or changed the active map view");
         row.style.removeProperty("inline-size");
         await settleLayout();
-        document.querySelector("#map-click-histogram").click();
+        dock.showHistogram();
         check(!isReachable(row), "Data tools navigation remains visible on another map view");
-        mapTab.click();
-        setup.click();
+        directoryButton("resume-model-setup").click();
         check(isReachable(name) && name.value === "Watershed draft", "Returning to Setup lost the edited run name");
       } finally {
         row.style.removeProperty("inline-size");
@@ -552,7 +493,7 @@
       }
     }
 
-    /** Check panel close icon placement, collapse and restore, then close individual tools from their tabs.
+    /** Check panel close icon placement, collapse and restore, then close tasks in the directory.
      * @param {MapInspectionController} inspection Mounted map inspection panel.
      * @returns {Promise<void>} Resolves with the Style tab selected after its peers close.
      * @throws {Error} If a close icon is misaligned, a control is unreachable, or the wrong tool or focus returns.
@@ -563,10 +504,10 @@
       const collapseRight = document.querySelector("#toggle-map-inspection-dock");
       const expandRight = document.querySelector("#open-map-tools");
       const chooser = document.querySelector("#map-tool-chooser");
-      const toolName = chooser.querySelector("#map-tool-name");
-      check(toolName.textContent === "Choose a tool", "The empty panel has no named tool chooser");
+      const toolName = document.querySelector("#map-tool-name");
+      check(toolName.textContent === "Map tools" && chooser.textContent.includes("All tasks"), "The empty panel lost its task directory");
       inspection.showFeatureInspector();
-      document.querySelector("#close-vector-inspector").focus();
+      document.querySelector("#toggle-vector-inspector-details").focus();
       inspection.hideFeatureInspector();
       check(document.activeElement === chooser, "When the last focused tool disappears, focus must return to the chooser");
       const targetSize = matchMedia("(pointer: coarse)").matches ? 44 : 34;
@@ -593,11 +534,11 @@
       inspection.showStyle("Land cover");
       await settleLayout();
       check(toolName.textContent === "Style" && isReachable(chooser), "The active tool name cannot open the chooser");
-      if (document.querySelector("#map-inspection-all-tabs").hidden) {
-        check(isReachable(document.querySelector("#map-inspection-tab-style")) &&
-          isReachable(document.querySelector("#close-layer-style")) && isReachable(document.querySelector("#map-click-histogram")),
-          "A lone Style tab lost its close button or the Histograms shortcut");
-      }
+      const directory = document.querySelector("#workspace-tool-actions");
+      check(directoryButton("map-inspection-tab-style").getAttribute("aria-current") === "page" &&
+        directoryButton("close-layer-style") && directoryButton("task-inspect-histogram"),
+        "A lone Style task lost its close action or the histogram entry");
+      directory.hidePopover();
       check(isReachable(expandLeft) && isReachable(collapseRight), "One panel covers the other panel's button");
       inspection.showRasterClips();
       await settleLayout();
@@ -627,40 +568,28 @@
       expandRight.click();
       await settleLayout();
       check(document.activeElement === collapseRight && isReachable(chooser), "The tool chooser did not return");
-      check(isReachable(document.querySelector("#close-layer-style")) &&
-        document.querySelector("#map-inspection-tab-style").getAttribute("aria-label") === "Style Land cover",
+      check(directoryButton("map-inspection-tab-style").getAttribute("aria-label") === "Style Land cover",
         "The style editor did not reopen on Land cover");
-
-      const histogram = document.querySelector("#map-click-histogram");
-      const closeHistogram = document.querySelector("#close-map-histogram");
-      const settings = document.querySelector("#map-inspection-tab-settings");
-      const closeSettings = document.querySelector("#close-settings");
-      check(!isReachable(closeHistogram), "The unopened Histograms shortcut offers a close action");
+      check(!document.getElementById("close-map-histogram").checkVisibility(),
+        "An unopened histogram has a close action");
+      directory.hidePopover();
       inspection.showHistogram();
-      chooser.click();
-      document.querySelector("#open-settings").click();
-      await settleLayout();
-      for (const [tab, close] of [[histogram, closeHistogram], [settings, closeSettings]]) {
-        const label = tab.getBoundingClientRect(), button = close.getBoundingClientRect();
-        check(isReachable(close) && Math.abs(button.left - label.right) <= 1 &&
-          button.top === label.top && button.right <= tab.parentElement.getBoundingClientRect().right + 1,
-          `The close button for ${tab.textContent} is outside its tab`);
-      }
-      const row = document.querySelector("#map-inspection-tabs");
-      const stops = [...row.querySelectorAll("button")].filter(button =>
-        button.tabIndex >= 0 && !button.disabled && isReachable(button));
-      check(stops[0] === settings && stops[1] === closeSettings,
-        "Keyboard entry must reach the selected Settings tab before any close button");
-      closeSettings.focus();
-      closeSettings.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-      check(document.activeElement !== closeSettings && document.activeElement.classList.contains("tool-tab-close") &&
-        settings.getAttribute("aria-selected") === "true", "ArrowLeft on × must reach a background close without switching tools");
+      directoryButton("open-settings").click();
+      const settings = directoryButton("map-inspection-tab-settings");
+      const closeHistogram = directoryButton("close-map-histogram");
+      const histogram = document.querySelector("#map-click-histogram");
+      const bounds = histogram.parentElement.getBoundingClientRect();
+      const closeBounds = closeHistogram.getBoundingClientRect();
+      check(histogram.nextElementSibling === closeHistogram && closeBounds.left >= bounds.left &&
+        closeBounds.right <= bounds.right + 1, "The raster histogram has lost its own adjacent close action");
+      closeHistogram.focus();
       closeHistogram.click();
-      check(!isReachable(closeHistogram) && settings.getAttribute("aria-selected") === "true" &&
-        document.activeElement === settings, "Closing a background tab interrupted Settings");
-      closeSettings.click();
+      check(!closeHistogram.checkVisibility() && settings.getAttribute("aria-current") === "page" &&
+        document.activeElement === settings, "Closing a background histogram interrupted Settings");
+      directoryButton("close-settings").click();
       check(document.activeElement === document.querySelector("#map-inspection-tab-style") &&
-        inspection.activeTool === "style", "Closing Settings lost the previously open Style tab");
+        inspection.activeTool === "style", "Closing Settings lost the previously open Style task");
+      directory.hidePopover();
     }
 
     /** Check where a long catalog filename begins and ends in a rendered Map contents row.
@@ -711,14 +640,15 @@
       try {
         opener.focus();
         editor.open(opener.dataset.layerKey);
-        document.querySelector("#open-settings").click();
+        directoryButton("open-settings").click();
         contents.scrollTop = contents.scrollHeight;
         const position = contents.scrollTop;
         check(position > 0, "Map contents needs enough layers to scroll the Style opener out of view");
-        editor.closeButton.click();
+        directoryButton(editor.closeButton.id).click();
         check(contents.scrollTop === position && document.activeElement.id === "map-inspection-tab-settings",
           "Closing background Style moved Map contents or lost focus on Settings");
-        document.querySelector("#close-settings").click();
+        directoryButton("close-settings").click();
+        document.querySelector("#workspace-tool-actions").hidePopover();
       } finally {
         editor.destroy();
       }
