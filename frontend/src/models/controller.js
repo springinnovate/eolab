@@ -12,6 +12,14 @@ import { observationPeriod } from "../observation-period.js";
 const RECOVERY_KEY = "eolab.models.pending.v1";
 const DELETIONS_KEY = "eolab.models.deletions.v1";
 
+/** Messages for a run's pending request and any failure reported by its server action. */
+const RUN_ACTION_FEEDBACK = {
+    cancel: {pending: "Requesting cancellation…", failure: "Cancellation could not be confirmed"},
+    renew: {pending: "Extending result availability…", failure: "Could not extend this run"},
+    rename: {pending: "Saving run name…", failure: "Could not rename this run"},
+    delete: {pending: "Deleting run and results…", failure: "Deletion could not be confirmed"},
+};
+
 /** The finished runs presented together for confirmation and any subsequent retry.
  * @typedef {Object} FinishedRunDeletion
  * @property {Set<string>|null} remainingRunIds Finished run IDs still awaiting deletion, or null while counting.
@@ -32,6 +40,11 @@ function vectorAreaInputsEqual(left, right) {
 
 /** Keep editable model drafts separate from accepted, session-owned runs. */
 export class ModelsController {
+    /** The latest action and feedback for each run this person has changed.
+     * @type {Map<string,{pending:keyof typeof RUN_ACTION_FEEDBACK|null,message:string,error:string}>}
+     */
+    #runActions = new Map();
+
     /** Connect the Models view to API transport and composed catalog inputs.
      * @param {Object} dependencies Component dependencies.
      * @param {Object} dependencies.api Processing API client.
@@ -83,7 +96,7 @@ export class ModelsController {
             runs: [], nextCursor: null, historyLoading: false, historyError: "", selectedRun: null, invocation: null, invocationError: "", yaml: null,
             clearRunsConfirmation: null, clearRunsMessage: "",
             habitatDatasetLabels: null,
-            pending: null, submitting: false, submissionWait: null, actionBusy: false, renamingRun: null, deleteConfirmation: null, actionMessage: ""};
+            pending: null, submitting: false, submissionWait: null, deleteConfirmation: null};
         this.runSnapshots = new Map(); this.revision = 0; this.historyRevision = 0; this.temporalRevision = 0;
         /** @type {Set<string>} Runs no longer available to this session, including when an older read arrives. */
         this.unavailableRunIds = new Set();
@@ -1009,7 +1022,7 @@ export class ModelsController {
             this.jobs.tracked.delete(previous); this.tracked.delete(previous);
         }
         this.state.selectedRun = id; this.state.page = "run"; this.state.invocation = null; this.state.invocationError = "";
-        this.state.deleteConfirmation = null; this.state.actionMessage = "";
+        this.state.deleteConfirmation = null;
         this.state.error = ""; this.state.yaml = null; this.jobs.tracked.add(id); this.tracked.add(id); this.jobs.schedule();
         this.render(); this.view.focusPage();
         try {
@@ -1048,15 +1061,41 @@ export class ModelsController {
         }
     }
 
-    /** Cancel only the run whose Cancel button the user selected.
-     * @return {Promise<void>}
+    /** Show an action's progress and outcome with its run, including after navigation.
+     * A run accepts one action at a time. Other runs can accept actions independently.
+     * @param {string|null} id Selected run receiving the request.
+     * @param {keyof typeof RUN_ACTION_FEEDBACK} action Action shown while the request is pending.
+     * @param {()=>Promise<string|void>} perform Apply the server response and optionally return a success message.
+     * @return {Promise<boolean>} Whether the requested action succeeded.
+     */
+    async #performRunAction(id, action, perform) {
+        if (!id || this.#runActions.get(id)?.pending) return false;
+        const feedback = {pending: action, message: RUN_ACTION_FEEDBACK[action].pending, error: ""};
+        this.#runActions.set(id, feedback);
+        this.state.error = ""; this.render();
+        try {
+            feedback.message = await perform() ?? "";
+            return true;
+        } catch (error) {
+            feedback.message = "";
+            feedback.error = `${RUN_ACTION_FEEDBACK[action].failure}: ${error.message}`;
+            return false;
+        } finally {
+            feedback.pending = null;
+            if (!feedback.message && !feedback.error) this.#runActions.delete(id);
+            this.render();
+        }
+    }
+
+    /** Request cancellation and show its progress or failure with the selected run.
+     * @return {Promise<void>} Completion after the shared observer updates or the request fails.
      */
     async cancelRun() {
-        const id = this.state.selectedRun; if (!id || this.state.actionBusy) return;
-        this.state.actionBusy = true; this.render();
-        try { const job = await this.jobs.action(id, "cancel"); if (job) this.rememberRun(job); }
-        catch (error) { this.state.error = `Cancellation could not be confirmed: ${error.message}`; }
-        finally { this.state.actionBusy = false; this.render(); }
+        const id = this.state.selectedRun;
+        await this.#performRunAction(id, "cancel", async () => {
+            const job = await this.jobs.action(id, "cancel");
+            if (job) this.rememberRun(job);
+        });
     }
 
     /** Ask for confirmation before deleting the selected run and every output.
@@ -1064,8 +1103,9 @@ export class ModelsController {
      */
     requestRunDeletion() {
         const job = this.runSnapshots.get(this.state.selectedRun);
-        if (!job || this.state.actionBusy || ACTIVE_JOB_STATES.has(job.status) || job.status === "deleted") return;
-        this.state.deleteConfirmation = job.jobId; this.state.actionMessage = ""; this.render();
+        if (!job || this.#runActions.get(job.jobId)?.pending || ACTIVE_JOB_STATES.has(job.status) || job.status === "deleted") return;
+        this.#runActions.delete(job.jobId);
+        this.state.deleteConfirmation = job.jobId; this.render();
         this.view.focusDeleteConfirmation?.();
     }
 
@@ -1074,14 +1114,11 @@ export class ModelsController {
      */
     async renewRun() {
         const id = this.state.selectedRun;
-        if (!id || this.state.actionBusy) return;
-        this.state.actionBusy = true; this.state.actionMessage = ""; this.state.error = ""; this.render();
-        try {
+        await this.#performRunAction(id, "renew", async () => {
             const job = await this.api.renewModelRun(id);
             this.jobs.accept(job); this.rememberRun(job); this.refreshMapLayers();
-            if (this.state.selectedRun === id) this.state.actionMessage = `Results kept until ${new Date(job.expiresAt).toLocaleString()}.`;
-        } catch (error) { this.state.error = `Could not extend this run: ${error.message}`; }
-        finally { this.state.actionBusy = false; this.render(); }
+            return `Results kept until ${new Date(job.expiresAt).toLocaleString()}.`;
+        });
     }
 
     /** Rename the selected run and refresh its existing output labels through composition.
@@ -1090,22 +1127,16 @@ export class ModelsController {
      */
     async renameRun(label) {
         const id = this.state.selectedRun;
-        if (!id || this.state.actionBusy) return false;
-        this.state.actionBusy = true; this.state.renamingRun = id; this.state.actionMessage = ""; this.state.error = ""; this.render();
-        try {
+        return this.#performRunAction(id, "rename", async () => {
             if (!label.trim() || [...label.trim()].length > 80) throw new Error("Name this run using 1–80 characters.");
             const job = await this.api.renameModelRun(id, label.trim());
             this.jobs.accept(job); this.rememberRun(job); this.refreshMapLayers();
             if (this.state.selectedRun === id) {
                 const current = this.runSnapshots.get(id);
                 if (this.state.invocation) this.state.invocation = {...this.state.invocation, label: current.name};
-                this.state.actionMessage = "Run renamed.";
             }
-            return true;
-        } catch (error) {
-            if (this.state.selectedRun === id) this.state.error = `Could not rename this run: ${error.message}`;
-            return false;
-        } finally { this.state.actionBusy = false; this.state.renamingRun = null; this.render(); }
+            return "Run renamed.";
+        });
     }
 
     /** Delete the confirmed run and offer server-backed Undo for thirty seconds.
@@ -1113,17 +1144,15 @@ export class ModelsController {
      */
     async deleteRun() {
         const id = this.state.deleteConfirmation;
-        if (!id || id !== this.state.selectedRun || this.state.actionBusy) return;
-        this.state.actionBusy = true; this.state.error = ""; this.render();
-        try {
+        if (!id || id !== this.state.selectedRun) return;
+        await this.#performRunAction(id, "delete", async () => {
             const layers = this.captureRunLayers(id);
             const job = await this.api.deleteModelRun(id);
             this.jobs.accept(job); this.rememberRun(job);
             const notice = this.deletions.get(id);
             if (notice) notice.layers = layers;
             this.refreshMapLayers();
-        } catch (error) { this.state.error = `Deletion could not be confirmed: ${error.message}`; }
-        finally { this.state.actionBusy = false; this.render(); }
+        });
     }
 
     /** Keep one Undo notice per deletion, using only the server's original deadline.
@@ -1268,7 +1297,7 @@ export class ModelsController {
         this.render();
     }
 
-    /** Present the map's allowed setup recipes alongside the browser's session-owned runs.
+    /** Present the map's allowed recipes, session-owned runs and the selected run's action feedback.
      * @return {void}
      */
     render() {
@@ -1280,7 +1309,10 @@ export class ModelsController {
             runs: "Runs", run: job?.label ?? "Data tool run",
         }[this.state.page]);
         const runAllowed = this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id);
+        const action = this.state.page === "run" ? this.#runActions.get(this.state.selectedRun) : null;
         this.view.render({...this.state,
+            actionBusy: Boolean(action?.pending), renamingRun: action?.pending === "rename" ? this.state.selectedRun : null,
+            actionMessage: action?.message ?? "", error: this.state.error || action?.error || "",
             setupInputMaps: this.#allowsModel(this.state.draft?.model.id) ? this.habitatInputMaps : null,
             runInputMaps: runAllowed ? this.habitatInputMaps : null,
             noModelsSelected: this.allowedModelIds?.size === 0, duplicateRestricted: !runAllowed,
