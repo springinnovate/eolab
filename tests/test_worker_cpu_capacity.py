@@ -111,7 +111,7 @@ def test_four_workers_keep_independent_cpu_masks(
         monkeypatch: Configure two CPUs per worker.
         tmp_path: Marker for cancellation across the real reader process boundary.
     """
-    monkeypatch.setenv("CPUS_PER_WORKER", "2")
+    monkeypatch.setenv("EOLAB_CPUS_PER_WORKER", "2")
     original = _allowed_cpus()
     masks = configured_worker_cpu_masks(4)
     slots = CpuLimitedRequestSlots(_GrantedSlots(), masks)
@@ -187,8 +187,8 @@ def test_invalid_cpu_setting_fails_startup(
         monkeypatch: Set the deployment input.
         invalid: A value that cannot specify a positive whole number of CPUs.
     """
-    monkeypatch.setenv("CPUS_PER_WORKER", invalid)
-    with pytest.raises(ValueError, match="CPUS_PER_WORKER"):
+    monkeypatch.setenv("EOLAB_CPUS_PER_WORKER", invalid)
+    with pytest.raises(ValueError, match="EOLAB_CPUS_PER_WORKER"):
         configured_worker_cpu_masks(4)
 
 
@@ -211,7 +211,7 @@ def test_jobs_image_assigns_cpus_to_the_process_and_its_descendants(
     # The image's mount check precedes the command and requires a Docker bind mount.
     mount_check, *launcher = json.loads(entrypoint)
     assert mount_check.endswith("/require-read-only-scan-source")
-    monkeypatch.setenv("CPUS_PER_WORKER", "1")
+    monkeypatch.setenv("EOLAB_CPUS_PER_WORKER", "1")
     monkeypatch.setenv(
         "PATH", os.pathsep.join((str(Path(sys.executable).parent), os.environ["PATH"]))
     )

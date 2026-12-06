@@ -170,7 +170,7 @@ def test_catalog_metadata_reuses_the_assigned_reader(
         tmp_path: Scan root for one candidate.
         monkeypatch: Assign one logical CPU per worker.
     """
-    monkeypatch.setenv("CPUS_PER_WORKER", "1")
+    monkeypatch.setenv("EOLAB_CPUS_PER_WORKER", "1")
     masks = configured_worker_cpu_masks(2)
     slots = CpuLimitedRequestSlots(LocalReadSlots(2), masks)
     registry = DatasetHandlerRegistry(handlers=(

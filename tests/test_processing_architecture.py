@@ -227,21 +227,24 @@ def test_processing_deployment_preserves_concurrency_without_work_ceilings() -> 
     worker = services["processing-worker"]
     assert worker["command"] == ["python", "-m", "eolab_app.worker_cli"]
     assert "cpus" not in worker
-    assert "CPUS_PER_WORKER=${EOLAB_CPUS_PER_WORKER-2}" in worker["environment"]
+    assert "EOLAB_CPUS_PER_WORKER=${EOLAB_CPUS_PER_WORKER-2}" in worker["environment"]
     assert not {"mem_limit", "memswap_limit", "pids_limit"}.intersection(worker)
     limits = worker.get("deploy", {}).get("resources", {}).get("limits", {})
     assert not {"memory", "pids"}.intersection(limits)
     environment = dict(entry.split("=", 1) for entry in worker["environment"])
     # Processing exposes storage, concurrency and retention,
     # not total calculation budgets. New settings must preserve that policy.
-    assert {name for name in environment if name.startswith("PROCESSING_")} == {
+    assert {
+        name for name in environment if name.startswith(("PROCESSING_", "EOLAB_"))
+    } == {
         "PROCESSING_DATA_PATH",
-        "PROCESSING_WORKER_COUNT",
+        "EOLAB_WORKER_COUNT",
+        "EOLAB_CPUS_PER_WORKER",
         "PROCESSING_RESULT_TTL_SECONDS",
         "PROCESSING_METADATA_TTL_SECONDS",
     }
     assert (
-        environment["PROCESSING_WORKER_COUNT"]
+        environment["EOLAB_WORKER_COUNT"]
         == "${EOLAB_WORKER_COUNT-${EOLAB_PROCESSING_WORKER_COUNT-1}}"
     )
     assert not any(name.startswith("GEOSERVER") for name in environment)
@@ -287,7 +290,7 @@ def test_jobs_deployment_keeps_its_own_resource_and_filesystem_limits() -> None:
     assert jobs["mem_limit"] == "2g"
     assert jobs["memswap_limit"] == "2g"
     assert jobs["cpus"] == "${EOLAB_CPUS_PER_WORKER-2}"
-    assert jobs["environment"]["CPUS_PER_WORKER"] == jobs["cpus"]
+    assert jobs["environment"]["EOLAB_CPUS_PER_WORKER"] == jobs["cpus"]
     assert jobs["pids_limit"] == 32
     assert jobs["read_only"] is True
 

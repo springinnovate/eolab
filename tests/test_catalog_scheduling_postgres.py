@@ -86,7 +86,7 @@ def test_scan_and_selected_rebuild_share_workers_with_clip(
             monkeypatch.setenv(
                 "PG" + ("DATABASE" if key == "dbname" else key.upper()), value
             )
-    monkeypatch.setenv("PROCESSING_WORKER_COUNT", str(store.limits.worker_count))
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", str(store.limits.worker_count))
     mount = tmp_path / "catalog"
     path = mount / "marsh.gpkg"
     write_geopackage(path, "marsh")

@@ -72,7 +72,7 @@ def vector_app(
             monkeypatch.setenv(
                 "PG" + ("DATABASE" if key == "dbname" else key.upper()), value
             )
-    monkeypatch.setenv("PROCESSING_WORKER_COUNT", str(store.limits.worker_count))
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", str(store.limits.worker_count))
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
     monkeypatch.setattr(
         "eolab_app.main.GeoServerVectorPublisher", lambda *args: RecordingRenderer()

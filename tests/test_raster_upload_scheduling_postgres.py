@@ -57,7 +57,7 @@ def upload_app(
             monkeypatch.setenv(
                 "PG" + ("DATABASE" if key == "dbname" else key.upper()), value
             )
-    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", "1")
     return create_app(version_file_path)
 
 

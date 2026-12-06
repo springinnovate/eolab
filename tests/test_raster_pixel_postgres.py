@@ -61,9 +61,9 @@ def pixel_app(
             monkeypatch.setenv(
                 "PG" + ("DATABASE" if key == "dbname" else key.upper()), value
             )
-    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", "1")
     if getattr(request, "param", None) is not None:
-        monkeypatch.setenv("CPUS_PER_WORKER", str(request.param))
+        monkeypatch.setenv("EOLAB_CPUS_PER_WORKER", str(request.param))
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
     path = write_source(
         tmp_path / "pixels.tif",

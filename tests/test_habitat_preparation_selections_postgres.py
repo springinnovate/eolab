@@ -92,7 +92,7 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
             monkeypatch.setenv(
                 "PG" + ("DATABASE" if key == "dbname" else key.upper()), value
             )
-    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", "1")
     monkeypatch.setenv("PROCESSING_DATA_PATH", str(tmp_path))
     monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
     monkeypatch.setattr(

@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
+from itertools import cycle, islice
 import os
 from typing import Any
 
@@ -18,7 +19,7 @@ def configured_worker_cpu_masks(worker_count: int) -> tuple[CpuMask, ...]:
         worker_count: Validated number of shared native job slots.
 
     Returns:
-        Masks of up to CPUS_PER_WORKER logical CPUs from the container's allowed
+        Masks of up to EOLAB_CPUS_PER_WORKER logical CPUs from the container's allowed
         CPUs. Workers share CPUs when the host has fewer than requested.
         An empty tuple keeps direct, unconfigured library use platform independent.
 
@@ -26,24 +27,23 @@ def configured_worker_cpu_masks(worker_count: int) -> tuple[CpuMask, ...]:
         ValueError: If the configured CPU count is not a positive integer.
         RuntimeError: If the host cannot enforce the requested affinity.
     """
-    configured = os.environ.get("CPUS_PER_WORKER")
-    if configured is None:
+    raw_cpu_count = os.environ.get("EOLAB_CPUS_PER_WORKER")
+    if raw_cpu_count is None:
         return ()
     try:
-        width = int(configured)
-        if width < 1:
+        requested_cpus = int(raw_cpu_count)
+        if requested_cpus < 1:
             raise ValueError
     except ValueError as error:
-        raise ValueError("CPUS_PER_WORKER must be a positive integer") from error
+        raise ValueError("EOLAB_CPUS_PER_WORKER must be a positive integer") from error
     if not hasattr(os, "sched_setaffinity"):
-        raise RuntimeError("CPUS_PER_WORKER requires Linux CPU affinity")
-    allowed = sorted(os.sched_getaffinity(0))
-    width = min(width, len(allowed))
+        raise RuntimeError("EOLAB_CPUS_PER_WORKER requires Linux CPU affinity")
+    allowed_cpus = sorted(os.sched_getaffinity(0))
+    cpus_per_worker = min(requested_cpus, len(allowed_cpus))
+    round_robin_cpus = cycle(allowed_cpus)
     return tuple(
-        frozenset(
-            allowed[(worker * width + offset) % len(allowed)] for offset in range(width)
-        )
-        for worker in range(worker_count)
+        frozenset(islice(round_robin_cpus, cpus_per_worker))
+        for _ in range(worker_count)
     )
 
 

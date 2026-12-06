@@ -236,7 +236,7 @@ def test_scan_status_is_available_before_first_scan(
 ) -> None:
     """Expose an idle scanner state for the browser on initial startup."""
     monkeypatch.setenv("SCAN_BATCH_SIZE", "250")
-    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "3")
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", "3")
     response = TestClient(create_app(version_file_path)).get("/api/scans/current")
 
     assert response.status_code == 200
