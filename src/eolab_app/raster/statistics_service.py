@@ -9,7 +9,6 @@ from eolab_app.catalog_selection import (
 import asyncio
 import logging
 import math
-import threading
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
@@ -20,6 +19,7 @@ from typing import Any, Literal, Protocol, cast
 import rasterio
 from functools import partial
 
+from eolab_app.execution.request_workers import NativeReadStop, run_worker_read
 from eolab_app.polygon_areas import PolygonAreaReference, PolygonSummaryInput
 from eolab_app.raster.categorical_statistics import (
     CATEGORICAL_STATISTICS_ALGORITHM,
@@ -112,15 +112,15 @@ _StatisticsResult = _SingleRasterResult | RasterPairedStatistics
 
 async def _run_native_reader[Result](
     private: bool,
-    cancellation: threading.Event,
+    cancellation: NativeReadStop,
     reader: Callable[..., Result],
     *arguments: Any,
 ) -> Result:
-    """Return the native result after the supervised child or thread has exited.
+    """Read statistics while retaining the source and scheduler slot through completion.
 
     Args:
         private: Use the existing bounded child process for a private source.
-        cancellation: Stop predicate checked between native reads in a public thread.
+        cancellation: Stop signal checked between native reads of a public source.
         reader: Installed numerical operation.
         arguments: Authorized sources and sampling policy preceding the stop predicate.
 
@@ -133,7 +133,7 @@ async def _run_native_reader[Result](
     if private:
         return await read_private_raster(reader, *arguments, None)
     task = asyncio.create_task(
-        asyncio.to_thread(reader, *arguments, cancellation.is_set)
+        run_worker_read(reader, *arguments, cancellation.is_set)
     )
     try:
         return await asyncio.shield(task)
@@ -141,6 +141,8 @@ async def _run_native_reader[Result](
         cancellation.set()
         await finish_source_task(task)
         raise
+    finally:
+        cancellation.close()
 
 
 _StatisticsReader = Callable[
@@ -189,7 +191,7 @@ class _InflightStatistics:
     """
 
     task: asyncio.Task[_StatisticsResult]
-    cancellation_requested: threading.Event
+    cancellation_requested: NativeReadStop
     waiter_count: int = 0
     started: bool = False
     finished: bool = False
@@ -612,7 +614,7 @@ class RasterStatisticsService:
     def _join_or_queue_read(
         self,
         cache_key: tuple[object, ...],
-        compute: Callable[[threading.Event], Coroutine[Any, Any, _StatisticsResult]],
+        compute: Callable[[NativeReadStop], Coroutine[Any, Any, _StatisticsResult]],
     ) -> _InflightStatistics:
         """Join identical work or queue a new read while the state lock is held.
 
@@ -636,7 +638,7 @@ class RasterStatisticsService:
                 raise RasterStatisticsCapacityError(
                     "The histogram request queue is full. Try again shortly."
                 )
-            cancellation = threading.Event()
+            cancellation = NativeReadStop()
             task = asyncio.create_task(compute(cancellation))
             task.add_done_callback(self._retrieve_task_exception)
             self._tasks.add(task)
@@ -709,7 +711,7 @@ class RasterStatisticsService:
         authorized_y: RasterReadSource,
         selected_bounds: CanonicalWgs84Bounds | None,
         cache_key: tuple[object, ...],
-        cancellation_requested: threading.Event,
+        cancellation_requested: NativeReadStop,
         sampling_area: RasterSamplingArea,
     ) -> RasterPairedStatistics:
         """Compute one ordered source pair within shared bounded capacity.
@@ -809,7 +811,7 @@ class RasterStatisticsService:
         authorized_raster: RasterReadSource,
         cache_key: RasterStatisticsCacheKey,
         sampling_area: RasterSamplingArea,
-        cancellation_requested: threading.Event,
+        cancellation_requested: NativeReadStop,
         reader: _StatisticsReader,
     ) -> _SingleRasterResult:
         """Calculate and cache raster statistics while holding a reader slot.
@@ -860,7 +862,7 @@ class RasterStatisticsService:
         self,
         cache_key: tuple[object, ...],
         statistics: _StatisticsResult,
-        cancellation: threading.Event,
+        cancellation: NativeReadStop,
     ) -> None:
         """Retain one completed result within the combined LRU budget.
 

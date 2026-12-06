@@ -10,8 +10,7 @@ from eolab_app.processing.clip_models import RasterClipLimits
 from eolab_app.settings import load_processing_limits
 from eolab_app.routes.processing import COOKIE
 
-OVERRIDES = {
-    "PROCESSING_WORKER_COUNT": ("worker_count", 2),
+RETENTION_OVERRIDES = {
     "PROCESSING_RESULT_TTL_SECONDS": ("result_ttl_seconds", 3600),
     "PROCESSING_METADATA_TTL_SECONDS": ("metadata_ttl_seconds", 1209600),
 }
@@ -24,7 +23,9 @@ def isolated_processing_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     Args:
         monkeypatch: Restores the original environment after each test.
     """
-    for name in OVERRIDES:
+    for name in (
+        *RETENTION_OVERRIDES, "EOLAB_WORKER_COUNT", "PROCESSING_WORKER_COUNT"
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -37,18 +38,23 @@ def test_defaults_and_all_environment_overrides(
         monkeypatch: Supplies explicit deployment settings.
     """
     assert load_processing_limits() == RasterClipLimits()
-    for name, (_, value) in OVERRIDES.items():
+    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "7")
+    assert load_processing_limits().worker_count == 7
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", "2")
+    for name, (_, value) in RETENTION_OVERRIDES.items():
         monkeypatch.setenv(name, str(value))
     limits = load_processing_limits()
-    for attribute, value in OVERRIDES.values():
+    assert limits.worker_count == 2
+    for attribute, value in RETENTION_OVERRIDES.values():
         assert getattr(limits, attribute) == value
 
 
 @pytest.mark.parametrize(
     "name,value",
     [
-        ("PROCESSING_WORKER_COUNT", "0"),
-        ("PROCESSING_WORKER_COUNT", "33"),
+        ("EOLAB_WORKER_COUNT", "0"),
+        ("EOLAB_WORKER_COUNT", "33"),
+        ("EOLAB_WORKER_COUNT", "two"),
         ("PROCESSING_RESULT_TTL_SECONDS", "0"),
         ("PROCESSING_RESULT_TTL_SECONDS", "31536001"),
         ("PROCESSING_METADATA_TTL_SECONDS", "0"),
@@ -137,11 +143,20 @@ def test_compose_shares_each_budget_with_app_and_worker() -> None:
     )
     app = dict(entry.split("=", 1) for entry in services["app"]["environment"])
     defaults = RasterClipLimits()
-    for name, (attribute, _) in OVERRIDES.items():
+    for name, (attribute, _) in RETENTION_OVERRIDES.items():
         value = getattr(defaults, attribute)
-        entry = f"${{EOLAB_{name}-{value}}}"
-        assert worker[name] == app[name] == entry
+        assert worker[name] == app[name] == f"${{EOLAB_{name}-{value}}}"
         assert f"EOLAB_{name}={value}" in example
+    assert worker["EOLAB_WORKER_COUNT"] == app["EOLAB_WORKER_COUNT"] == (
+        "${EOLAB_WORKER_COUNT-${EOLAB_PROCESSING_WORKER_COUNT-1}}"
+    )
+    assert "EOLAB_WORKER_COUNT=1" in example
+    assert (
+        worker["EOLAB_CPUS_PER_WORKER"]
+        == app["EOLAB_CPUS_PER_WORKER"]
+        == "${EOLAB_CPUS_PER_WORKER-2}"
+    )
+    assert "EOLAB_CPUS_PER_WORKER=2" in example
 
 
 @pytest.mark.parametrize("value", ["1", "", "obsolete"])

@@ -401,6 +401,7 @@ def test_scheduler_has_only_explicit_operation_registration_edge() -> None:
     dockerfile = (root / "services/jobs/Dockerfile").read_text()
     assert "USER jobs" in dockerfile
     assert "COPY src/eolab_app/" in dockerfile
+    assert "COPY src/eolab_infrastructure/" in dockerfile
     compose = (
         (root / "docker-compose.yml")
         .read_text()

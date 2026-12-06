@@ -16,6 +16,7 @@ from eolab_app.catalog.handlers import (
 from eolab_app.catalog.models import DatasetCandidate, DatasetMetadataResult
 from eolab_app.catalog.descriptor_contract import NONSPATIAL_COLLECTION_ID
 from eolab_app.execution.bounded_process import stop_if_parent_dies
+from eolab_app.execution.request_workers import run_worker_read
 from eolab_app.source_files import finish_source_task
 from eolab_jobs.scheduling import RequestSlots, Urgency
 
@@ -28,7 +29,7 @@ async def run_catalog_read(
     operation: str,
     read: Callable[..., _Result],
     *args: Any,
-    executor: Executor | None = None,
+    fallback_executor: Callable[[], Executor] | None = None,
     background: bool = False,
 ) -> _Result:
     """Run a native Catalog source read after admission and hold the slot through exit.
@@ -38,7 +39,8 @@ async def run_catalog_read(
         operation: Trusted operation name recorded by the scheduler.
         read: Synchronous discovery or metadata builder.
         *args: Original authorized inputs for the reader.
-        executor: Isolated metadata pool, or None for a read on an application thread.
+        fallback_executor: Supply the scan's isolated pool for slots without an
+            assigned reader.
         background: Attribute a scan to the Catalog system group at background priority.
             A selected-item rebuild uses the caller's interactive browser group.
 
@@ -56,7 +58,9 @@ async def run_catalog_read(
         urgency=Urgency.BACKGROUND if background else Urgency.INTERACTIVE,
         scheduling_group="system:catalog" if background else None,
     ):
-        work = asyncio.get_running_loop().run_in_executor(executor, read, *args)
+        work = asyncio.create_task(
+            run_worker_read(read, *args, fallback_executor=fallback_executor)
+        )
         try:
             return await asyncio.shield(work)
         finally:
@@ -82,8 +86,8 @@ class MetadataPipeline:
                 also bounds the pool and the number of queued candidates.
             result_queue_size: Maximum completed results awaiting consumption.
             dataset_handlers: Explicit registry used for candidate dispatch.
-            executor_factory: Creates the worker executor. The default uses
-                isolated spawned processes; tests may inject threads.
+            executor_factory: Creates a scan-owned pool only if an admitted slot
+                has no reader. The default spawns isolated processes.
 
         """
         self.source_root = source_root
@@ -119,7 +123,15 @@ class MetadataPipeline:
         result_queue: asyncio.Queue[DatasetMetadataResult | None] = asyncio.Queue(
             maxsize=self.result_queue_size
         )
-        metadata_executor = self.executor_factory(worker_count)
+        scan_executor: Executor | None = None
+
+        def get_scan_executor() -> Executor:
+            """Return this scan's fallback pool, creating it on its first read."""
+            nonlocal scan_executor
+            if scan_executor is None:
+                scan_executor = self.executor_factory(worker_count)
+            return scan_executor
+
         path_producer = asyncio.create_task(
             enqueue_dataset_candidates(
                 dataset_candidates,
@@ -134,7 +146,7 @@ class MetadataPipeline:
                     self.source_root,
                     path_queue,
                     result_queue,
-                    metadata_executor,
+                    get_scan_executor,
                     self.dataset_handlers,
                 )
             )
@@ -172,13 +184,16 @@ class MetadataPipeline:
                     next_result, path_producer, *metadata_workers, return_exceptions=True
                 )
             )
-            closing = asyncio.create_task(
-                asyncio.to_thread(metadata_executor.shutdown, wait=True, cancel_futures=True)
-            )
-            try:
-                await asyncio.shield(closing)
-            finally:
-                await finish_source_task(closing)
+            if scan_executor is not None:
+                closing = asyncio.create_task(
+                    asyncio.to_thread(
+                        scan_executor.shutdown, wait=True, cancel_futures=True
+                    )
+                )
+                try:
+                    await asyncio.shield(closing)
+                finally:
+                    await finish_source_task(closing)
 
 
 async def enqueue_dataset_candidates(
@@ -204,7 +219,7 @@ async def read_dataset_metadata(
     source_root: Path,
     path_queue: asyncio.Queue[DatasetCandidate | None],
     result_queue: asyncio.Queue[DatasetMetadataResult | None],
-    metadata_executor: Executor,
+    get_scan_executor: Callable[[], Executor],
     dataset_handlers: DatasetHandlerRegistry,
 ) -> None:
     """Read dataset metadata until the producer signals completion.
@@ -214,7 +229,7 @@ async def read_dataset_metadata(
         source_root: Root of the mounted source tree.
         path_queue: Bounded worker input queue.
         result_queue: Bounded metadata result queue.
-        metadata_executor: Executor running metadata extraction.
+        get_scan_executor: Supply the scan's fallback pool if a slot has no reader.
         dataset_handlers: Explicit registry used for candidate dispatch.
     """
     while (dataset_candidate := await path_queue.get()) is not None:
@@ -225,7 +240,7 @@ async def read_dataset_metadata(
             source_root,
             dataset_candidate,
             dataset_handlers,
-            executor=metadata_executor,
+            fallback_executor=get_scan_executor,
             background=True,
         )
         await result_queue.put(metadata_result)

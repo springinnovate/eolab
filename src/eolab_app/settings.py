@@ -18,7 +18,7 @@ APPLICATION_VERSION_PATH = Path("/app/version")
 
 
 def load_processing_limits() -> RasterClipLimits:
-    """Load shared Processing worker-count and result-retention settings.
+    """Load the site's shared worker count and Processing result-retention periods.
 
     Former work-size, memory, disk and execution-time environment variables are
     ignored. Their presence in an older deployment does not limit new jobs.
@@ -30,30 +30,29 @@ def load_processing_limits() -> RasterClipLimits:
         ValueError: If an active setting is blank, nonintegral or out of range.
     """
     defaults = RasterClipLimits()
+    # Direct launches of older app and worker installations used this unprefixed name.
+    legacy_worker_count = os.environ.get(
+        "PROCESSING_WORKER_COUNT", str(defaults.worker_count)
+    )
     settings = {
-        "PROCESSING_WORKER_COUNT": ("worker_count", 1),
-        "PROCESSING_RESULT_TTL_SECONDS": ("result_ttl_seconds", 1),
-        "PROCESSING_METADATA_TTL_SECONDS": ("metadata_ttl_seconds", 1),
+        "EOLAB_WORKER_COUNT": ("worker_count", legacy_worker_count, 32),
+        "PROCESSING_RESULT_TTL_SECONDS": (
+            "result_ttl_seconds", str(defaults.result_ttl_seconds), 31_536_000,
+        ),
+        "PROCESSING_METADATA_TTL_SECONDS": (
+            "metadata_ttl_seconds", str(defaults.metadata_ttl_seconds), 31_536_000,
+        ),
     }
     values: dict[str, int] = {}
-    for environment_name, (attribute, minimum) in settings.items():
-        raw = os.environ.get(environment_name, str(getattr(defaults, attribute)))
+    for environment_name, (attribute, default, maximum) in settings.items():
+        raw = os.environ.get(environment_name, default)
         try:
             value = int(raw)
         except ValueError as error:
             raise ValueError(f"{environment_name} must be an integer") from error
-        if not minimum <= value <= 2**63 - 1:
-            raise ValueError(
-                f"{environment_name} must be between {minimum} and {2**63 - 1}"
-            )
-        if (
-            attribute in {"result_ttl_seconds", "metadata_ttl_seconds"}
-            and value > 31_536_000
-        ):
-            raise ValueError(f"{environment_name} must not exceed one year")
+        if not 1 <= value <= maximum:
+            raise ValueError(f"{environment_name} must be between 1 and {maximum}")
         values[attribute] = value
-    if values["worker_count"] > 32:
-        raise ValueError("PROCESSING_WORKER_COUNT must not exceed 32")
     return RasterClipLimits(**values)
 
 

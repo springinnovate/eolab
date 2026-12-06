@@ -10,6 +10,8 @@ import sys
 import time
 from typing import Any
 
+from eolab_infrastructure.worker_cpus import native_spawn_scope
+
 
 class ProcessDeadlineError(TimeoutError):
     """The child exited without a result or exceeded a caller-supplied deadline."""
@@ -129,7 +131,8 @@ async def run_bounded_process(
         daemon=True,
     )
     try:
-        process.start()
+        with native_spawn_scope():
+            process.start()
         # The parent must not retain a sending endpoint: a child that dies
         # halfway through a payload must produce EOF, not an endless read.
         # The async deadline covers the entire payload receive.

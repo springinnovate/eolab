@@ -65,7 +65,7 @@ def test_histogram_hits_and_misses_while_processing_owns_the_only_slot(
             monkeypatch.setenv(
                 "PG" + ("DATABASE" if key == "dbname" else key.upper()), settings[key]
             )
-    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", "1")
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
     other = {**SOURCE, "itemId": "geotiff-abcdef0123456789abcdef01"}
     items = {}

@@ -17,6 +17,7 @@ from eolab_app.execution.bounded_process import (
     run_bounded_process,
     stop_if_parent_dies,
 )
+from eolab_infrastructure.worker_cpus import native_spawn_scope
 
 
 class _CapturedProcessResult:
@@ -283,7 +284,8 @@ class ReusableProcess:
         child = _ProcessConnection(process, parent)
         self.child = child
         try:
-            process.start()
+            with native_spawn_scope():
+                process.start()
             child.startup = asyncio.create_task(self._wait_until_child_ready(child))
             # Background readiness failures are surfaced by run or replaced on
             # its next attempt; always retrieve them to avoid abandoned tasks.

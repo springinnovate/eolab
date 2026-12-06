@@ -33,8 +33,8 @@ def child_environment() -> dict[str, str]:
         if os.name == "nt" and key.upper() in {"SYSTEMROOT", "WINDIR"}
     }
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
-    # Each admitted child owns one CPU lane; native libraries must not fan out
-    # to the host's CPU count or inherit an operator's unrelated thread settings.
+    # The child inherits the supervisor's CPU affinity. Keep numerical pools
+    # serial within the container's separate process/thread limit.
     environment["OPENBLAS_NUM_THREADS"] = "1"
     environment["OMP_NUM_THREADS"] = "1"
     return environment

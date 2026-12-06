@@ -761,7 +761,7 @@ def test_worker_composition_requires_only_catalog_and_processing_configuration(
     monkeypatch.setenv("PROCESSING_DATA_PATH", str(tmp_path / "outputs"))
     monkeypatch.setenv("PROCESSING_MAX_WAITING_JOBS", "61")
     monkeypatch.setenv("PROCESSING_MAX_OWNER_WAITING_JOBS", "17")
-    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "2")
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", "2")
     monkeypatch.setenv("PROCESSING_MAX_EXECUTION_MEMORY_BYTES", str(4 * 1024**3))
     monkeypatch.delenv("GEOSERVER_ADMIN_PASSWORD", raising=False)
     monkeypatch.delenv("GEOSERVER_INTERNAL_URL", raising=False)

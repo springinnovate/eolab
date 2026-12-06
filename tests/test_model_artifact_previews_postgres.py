@@ -110,7 +110,7 @@ def test_private_metadata_waits_for_clip_before_taking_source_lease(
             monkeypatch.setenv(
                 "PG" + ("DATABASE" if key == "dbname" else key.upper()), value
             )
-    monkeypatch.setenv("PROCESSING_WORKER_COUNT", "1")
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", "1")
     monkeypatch.setenv("PROCESSING_DATA_PATH", str(worker.artifacts.root))
     catalog_root = tmp_path / "catalog"
     catalog_root.mkdir()

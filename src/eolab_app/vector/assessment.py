@@ -291,7 +291,9 @@ class VectorAssessmentService:
                 updated_item = await run_catalog_read(
                     self._slots,
                     "catalog.rebuild-vector-item.v1",
-                    self._rebuild_item,
+                    _rebuild_vector_item,
+                    self._dataset_handlers,
+                    self._scan_mount_path,
                     request.item_id,
                     source,
                 )
@@ -316,38 +318,38 @@ class VectorAssessmentService:
         await self._catalog.upsert_item(request, updated_item)
         return updated_item
 
-    def _rebuild_item(
-        self,
-        item_id: str,
-        source: ResolvedVectorSource,
-    ) -> dict[str, Any]:
-        """Dispatch exact source identity to its format-owned Item builder.
 
-        Args:
-            item_id: Selected stable Item identifier.
-            source: Validated mounted container and layer identity.
+def _rebuild_vector_item(
+    handlers: DatasetHandlerRegistry,
+    scan_mount: Path,
+    item_id: str,
+    source: ResolvedVectorSource,
+) -> dict[str, Any]:
+    """Read one selected vector Item from its original mounted dataset.
 
-        Returns:
-            Rebuilt Item with exactly the selected identity.
+    Args:
+        handlers: Installed dataset readers.
+        scan_mount: Root of the admitted Catalog sources.
+        item_id: Selected stable Item identifier.
+        source: Validated mounted container and layer identity.
 
-        Raises:
-            VectorConflictError: If the exact layer no longer exists.
-            Exception: Propagates format-owned metadata failures.
-        """
-        if source.source_path is None:
-            raise VectorConflictError("Remote vectors cannot be rebuilt locally")
-        candidate = DatasetCandidate(
-            path=source.source_path,
-            handler_name=source.source_format,
-            component_paths=source.component_paths,
-        )
-        items = self._dataset_handlers.build_items(
-            self._scan_mount_path,
-            candidate,
-        )
-        for item in items:
-            if item.get("id") == item_id:
-                return item
-        raise VectorConflictError(
-            "The exact cataloged vector layer is no longer present in its source"
-        )
+    Returns:
+        Rebuilt Item with the selected identity.
+
+    Raises:
+        VectorConflictError: If the source is remote or the exact layer is gone.
+        Exception: Propagates format-owned metadata failures.
+    """
+    if source.source_path is None:
+        raise VectorConflictError("Remote vectors cannot be rebuilt locally")
+    candidate = DatasetCandidate(
+        path=source.source_path,
+        handler_name=source.source_format,
+        component_paths=source.component_paths,
+    )
+    for item in handlers.build_items(scan_mount, candidate):
+        if item.get("id") == item_id:
+            return item
+    raise VectorConflictError(
+        "The exact cataloged vector layer is no longer present in its source"
+    )
