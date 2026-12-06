@@ -1290,13 +1290,11 @@ test("navigation during confirmation never deletes another run", async () => {
     assert.equal(calls, 0);
 });
 
-test("legacy catalog recipes exclude results and late history loads preserve the chosen input", async () => {
+test("displayed run rasters are deduplicated and reloading history preserves the chosen input", async () => {
     const artifacts = fileManifest(), parent = job({status: "ready", expiresAt: artifacts.expiresAt, artifacts});
     const h = fixture({listModelRuns: async () => ({jobs: [parent], nextCursor: null})});
     h.context.rasters.push({kind: "runArtifact", jobId: parent.jobId, artifactId: artifacts.files[0].artifactId, label: "Displayed result"});
     h.controller.chooseModel(model); await h.controller.loadRuns();
-    assert.equal(h.controller.state.draft.sources.length, 1);
-    h.controller.chooseModel({...model, inputs: {...model.inputs, raster: {type: "raster", label: "Raster"}}});
     const draft = h.controller.state.draft;
     assert.equal(draft.sources.length, 3, "Displayed results and run history refer to the same original source");
     h.controller.editInput("raster", {raster: draft.sources[1]});
@@ -1304,7 +1302,7 @@ test("legacy catalog recipes exclude results and late history loads preserve the
     assert.equal(draft.inputs.raster.raster.artifactId, artifacts.files[0].artifactId);
 });
 
-test("multiple map rasters require a choice; catalog-only inputs cannot become suggestions", () => {
+test("multiple visible rasters require a choice and suggestions come from the map", () => {
     const hidden = {...raster, itemId: "hidden", visible: false};
     let draft = createModelDraft(model, {rasters: [raster, {...raster, itemId: "second"}, hidden]}, "draft");
     assert.equal(draft.inputs.raster.raster, null); assert.equal(draft.sources.length, 3);
@@ -1406,21 +1404,27 @@ test("vector reads finish, cancel and fail independently for each named area", a
     h.controller.destroy();
 });
 
-test("a mixed raster recipe offers completed results only to fields that accept them", async () => {
+test("each named raster input offers the same sources and keeps its own selection", async () => {
     const view = new ModelsView(new SummaryControlDocument()), h = fixture({}, view), artifacts = fileManifest();
     const parent = job({status: "ready", expiresAt: artifacts.expiresAt, artifacts});
-    const recipe = {...model, inputs: {original: {type: "catalog_raster", label: "Original raster"},
+    const recipe = {...model, inputs: {original: {type: "raster", label: "Original raster"},
         processed: {type: "raster", label: "Processed raster"}, area: model.inputs.area}};
+    const upload = {kind: "uploadedRaster", uploadId: "75bdc2b7-dcc1-420a-b9b1-ed9db35e789d", label: "Uploaded mask", visible: false};
+    h.context.rasters.push(upload);
     h.controller.rememberRun(parent); h.controller.chooseModel(recipe);
     const controls = view.setup.inputs, draft = h.controller.state.draft;
     assert.equal(controls.original.source.children[0].value, "");
     assert.deepEqual(controls.original.source.children[1].children.map(option => option.value), [modelSourceKey(raster)]);
-    assert.deepEqual(controls.processed.source.children.slice(1).map(group => group.label), ["Map contents", "Completed runs"]);
+    for (const field of [controls.original, controls.processed]) {
+        assert.deepEqual(field.source.children.slice(1).map(group => group.label), ["Map contents", "Your uploads", "Completed runs"]);
+    }
     const source = draft.sources.find(value => value.kind === "runArtifact");
     controls.processed.source.value = modelSourceKey(source); controls.processed.source.dispatchEvent(new Event("change"));
     assert.deepEqual(captureModelSubmission(draft, "mixed-inputs").inputs, {
         original: {collectionId: raster.collectionId, itemId: raster.itemId},
         processed: {kind: "runArtifact", jobId: source.jobId, artifactId: source.artifactId}, area});
+    controls.original.source.value = modelSourceKey(upload); controls.original.source.dispatchEvent(new Event("change"));
+    assert.deepEqual(captureModelSubmission(draft, "uploaded-input").inputs.original, {kind: "uploadedRaster", uploadId: upload.uploadId});
     controls.original.source.value = ""; controls.original.source.dispatchEvent(new Event("change"));
     assert.equal(view.setup.run.disabled, true); assert.equal(draft.inputs.processed.raster.artifactId, source.artifactId);
     controls.original.source.value = modelSourceKey(raster); controls.original.source.dispatchEvent(new Event("change"));
@@ -1550,7 +1554,7 @@ test("Runs history controls load result inputs while preserving unfinished setup
         return {jobs: cursor ? [older, result] : [recent], nextCursor: cursor ? null : "older"};
     }}, view);
     h.controller.setActive(true);
-    h.controller.chooseModel({...model, inputs: {...model.inputs, raster: {type: "raster", label: "Raster"}}});
+    h.controller.chooseModel(model);
     const draft = h.controller.state.draft;
     h.controller.editDraft({label: "Unfinished summary", parameters: {summary: "mean(a)"}});
     view.navigation.runs.dispatchEvent(new Event("click")); await new Promise(resolve => setImmediate(resolve));

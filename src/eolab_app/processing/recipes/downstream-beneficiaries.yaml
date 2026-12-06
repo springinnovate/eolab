@@ -1,6 +1,6 @@
 schema: eolab.model/v1
 id: downstream-beneficiaries
-version: "4.0.0"
+version: "5.0.0"
 title: Map downstream areas and summarize raster values
 description: >-
   Use the WWF model to trace and buffer downstream flow from a starting area,

@@ -274,34 +274,6 @@ def summary_request() -> dict[str, Any]:
     )
 
 
-def test_historical_catalog_recipe_still_executes_without_rewriting_identity() -> None:
-    """The original catalog-only recipe remains valid alongside the raster input type."""
-    saved = parse_yaml(
-        Path("docs/model-examples/raster-summary.run.yaml").read_bytes(), run=True
-    )["invocation"]
-    definition = ModelDefinition.model_validate(saved["model"]["definition"])
-    request = ModelRunRequest.model_validate(
-        {
-            "requestId": "legacy-catalog-request",
-            "utcOffsetMinutes": 0,
-            "model": {
-                name: saved["model"][name]
-                for name in ("id", "version", "definitionSha256")
-            },
-            "inputs": saved["inputs"],
-            "parameters": saved["parameters"],
-            "label": saved["label"],
-        }
-    )
-    calculation, invocation = build_model_calculation_request(
-        request, ModelRegistry((definition,))
-    )
-    assert (
-        calculation.sources["a"].model_dump(by_alias=True) == saved["inputs"]["raster"]
-    )
-    assert invocation.model.definition.digest == saved["model"]["definitionSha256"]
-
-
 def test_installed_summary_matches_approved_example_and_round_trips() -> None:
     """Installed package discovery and YAML round trips preserve definition identity."""
     definition = ModelRegistry.load_installed().get("raster-summary", "1.1.0")
@@ -728,7 +700,7 @@ def test_downstream_recipe_binds_fixed_sources_and_settings() -> None:
     from eolab_app.processing.model_run_contracts import ModelInvocation
 
     registry = ModelRegistry.load_installed()
-    definition = registry.get("downstream-beneficiaries", "4.0.0")
+    definition = registry.get("downstream-beneficiaries", "5.0.0")
     assert set(definition.inputs) == {"starting_mask", "values"}
     binding = definition.steps[0].inputs["hydrology"]
     assert isinstance(binding, FixedInputBinding)
@@ -746,7 +718,7 @@ def test_downstream_recipe_binds_fixed_sources_and_settings() -> None:
         },
         inputs={
             "starting_mask": {
-                "kind": "catalogRaster",
+                "kind": "raster",
                 "source": {
                     "collectionId": "eolab-mounted-geotiffs",
                     "itemId": "geotiff-" + "1" * 24,
@@ -801,7 +773,7 @@ def test_fixed_downstream_inputs_reject_invalid_recipe_contracts(problem: str) -
     """
     document = (
         ModelRegistry.load_installed()
-        .get("downstream-beneficiaries", "4.0.0")
+        .get("downstream-beneficiaries", "5.0.0")
         .to_document()
     )
     binding = document["steps"][0]["inputs"]["hydrology"]

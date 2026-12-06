@@ -54,7 +54,7 @@ export function getModelRasterFields(draft) {
     const fields = [];
     for (const [name, definition] of Object.entries(draft.model.inputs)) {
         const state = draft.inputs[name];
-        if (["raster", "catalog_raster", "optional_raster"].includes(definition.type)) {
+        if (["raster", "optional_raster"].includes(definition.type)) {
             fields.push({state, field: "raster", optional: definition.type === "optional_raster"});
         } else if (["mask_source", "habitat_references"].includes(definition.type) && state.areaMode === "raster") {
             fields.push({state, field: "maskRaster", optional: false});
@@ -154,9 +154,9 @@ export function updateClipPolygonGroup(input) {
  */
 export function createModelDraft(model, context, id, integration = getModelSetupIntegration(model)) {
     const sources = structuredClone(context.rasters ?? []);
-    const catalogRasters = sources.filter(source => source.kind !== "runArtifact");
-    const visibleCatalogRasters = catalogRasters.filter(source => source.visible);
-    const suggestedRaster = visibleCatalogRasters.length === 1 ? visibleCatalogRasters[0] : catalogRasters.length === 1 ? catalogRasters[0] : null;
+    const mapRasters = sources.filter(source => source.kind !== "runArtifact");
+    const visibleRasters = mapRasters.filter(source => source.visible);
+    const suggestedRaster = visibleRasters.length === 1 ? visibleRasters[0] : mapRasters.length === 1 ? mapRasters[0] : null;
     const usesStartingMask = modelHasInput(model, "mask_source");
     const usesTemporal = modelHasInput(model, "temporal_interval");
     const statisticType = Object.values(model.inputs).find(input => ["temporal_reduction", "area_statistic"].includes(input.type))?.type;
@@ -166,7 +166,7 @@ export function createModelDraft(model, context, id, integration = getModelSetup
         const owned = integration?.createInput(input);
         if (owned !== undefined) inputs[name] = owned;
         else if (handler) inputs[name] = handler.createDraft(input, context);
-        else if (["raster", "catalog_raster", "optional_raster"].includes(input.type)) {
+        else if (["raster", "optional_raster"].includes(input.type)) {
             inputs[name] = {
                 raster: input.type !== "optional_raster" && !usesStartingMask && suggestedRaster ? structuredClone(suggestedRaster) : null,
                 copiedFromRun: false,
@@ -216,8 +216,8 @@ export function captureModelSubmission(draft, requestId, utcOffsetMinutes = -new
         const owned = draft.integration?.captureInput(draft, name, {captureRaster: captureModelRaster});
         if (owned !== undefined) inputs[name] = owned;
         else if (handler) inputs[name] = handler.capture(state, input);
-        else if (["raster", "catalog_raster", "optional_raster"].includes(input.type))
-            inputs[name] = input.type === "optional_raster" && state.raster === null ? null : captureModelRaster(state.raster, draft.sources, input.type);
+        else if (["raster", "optional_raster"].includes(input.type))
+            inputs[name] = input.type === "optional_raster" && state.raster === null ? null : captureModelRaster(state.raster, draft.sources);
         else if (input.type === "temporal_interval") inputs[name] = captureTemporalInput(draft.temporal, draft.reduction.reducer);
         else if (input.type === "temporal_reduction") inputs[name] = captureTemporalReduction(draft.reduction);
         else if (input.type === "area_statistic") inputs[name] = draft.reduction.reducer;
@@ -226,8 +226,7 @@ export function captureModelSubmission(draft, requestId, utcOffsetMinutes = -new
             const startingMask = input.type === "mask_source";
             const references = input.type === "habitat_references";
             if ((startingMask || references) && state.areaMode === "raster") {
-                const raster = state.maskRaster;
-                inputs[name] = {kind: references ? "raster" : "catalogRaster", source: captureModelRaster(raster, draft.sources, input.type)};
+                inputs[name] = {kind: "raster", source: captureModelRaster(state.maskRaster, draft.sources)};
             } else {
                 const area = state.area;
                 if (!area) throw new Error(state.selectionError || (startingMask ? "Choose the vector features where flow should start." : references ? "Choose the reference sites." : "Choose an analysis area before running the tool."));

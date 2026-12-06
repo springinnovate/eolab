@@ -14,16 +14,12 @@ export function modelSourceKey(source) {
 /** Capture an available raster choice using the ordinary path-free source contract.
  * @param {Object|null} raster Selected map raster, uploaded raster or owned run result.
  * @param {Object[]} sources Current source choices in this model setup.
- * @param {string} [type="raster"] Input type; catalog_raster and mask_source exclude run results.
  * @return {Object} Path-free original raster identity.
- * @throws {Error} If the source is absent, expired or ineligible for this input.
+ * @throws {Error} If the source is missing, unavailable or expired.
  */
-export function captureModelRaster(raster, sources, type = "raster") {
-    const startingMask = type === "mask_source";
+export function captureModelRaster(raster, sources) {
     if (!raster || !sources.some(source => modelSourceKey(source) === modelSourceKey(raster)))
-        throw new Error(startingMask ? "Choose a starting raster from Map contents." : "Choose a raster from Map contents or a completed run.");
-    if ((type === "catalog_raster" || startingMask) && raster.kind === "runArtifact")
-        throw new Error(startingMask ? "Choose a starting raster from Map contents." : "This recipe requires a raster from Map contents.");
+        throw new Error("Choose a raster from Map contents, Your uploads, or Completed runs.");
     if (raster.available === false || raster.kind === "runArtifact" && Date.parse(raster.expiresAt) <= Date.now())
         throw new Error("This raster is no longer available. Choose another input.");
     return rasterSourceReference(raster);

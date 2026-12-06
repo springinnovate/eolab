@@ -307,7 +307,7 @@ export class ModelsView {
                     options: this.options.bind(this), describeFilter: describeModelFilter}, this.handlers, name, input);
                 fields.append(inputs[name].root);
             }
-            else if (["raster", "catalog_raster", "optional_raster"].includes(input.type)) inputs[name] = this.buildRasterInput(fields, name, input);
+            else if (["raster", "optional_raster"].includes(input.type)) inputs[name] = this.buildRasterInput(fields, name, input);
             else if (isModelSpatialInput(input.type)) inputs[name] = this.buildSpatialInput(fields, name, input);
         }
         if (temporal) fields.append(temporal.reductionRoot);
@@ -374,9 +374,8 @@ export class ModelsView {
      * @return {boolean} Whether an available raster is selected, or an optional input is unset.
      */
     renderRasterInput(controls, input, value, state) {
-        const acceptsResults = input.type !== "catalog_raster";
         const optional = input.type === "optional_raster";
-        const sources = state.draft.sources.filter(source => acceptsResults || source.kind !== "runArtifact");
+        const sources = state.draft.sources;
         this.options(controls.source, [{value: "", label: optional ? "None" : "Choose a raster…"}, ...sources.map(source => ({value: modelSourceKey(source),
             group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map contents",
             disabled: source.available === false,
@@ -387,9 +386,9 @@ export class ModelsView {
             controls.reason.textContent = [value.raster.kind === "uploadedRaster" ? "Uploaded by you · Raster mask" : "",
                 value.copiedFromRun ? "Copied from the original run; choose another raster to change it." : ""].filter(Boolean).join(". ");
         } else {
-            controls.reason.textContent = optional ? "" : acceptsResults
-                ? "Choose a raster from Map contents or a completed run. Results do not need to be shown on the map."
-                : sources.length ? "Choose a raster from Map contents." : "Add a raster to Map contents to use this tool.";
+            controls.reason.textContent = optional ? "" : sources.length
+                ? "Choose a raster from Map contents, Your uploads, or Completed runs. You can use a completed result directly."
+                : "Add a raster to Map contents, upload a raster mask, or run a tool that produces a raster.";
         }
         controls.reason.hidden = !controls.reason.textContent;
         return optional && !value.raster || Boolean(value.raster) && value.raster.available !== false;
@@ -424,9 +423,10 @@ export class ModelsView {
             areaChoices.push(...value.polygonGroups.map(group => ({value: `polygonGroup:${group.id}`,
                 label: group.name, group: "Polygon groups"})));
         }
+        const maskRaster = value.maskRaster;
         if (usesRasterOrVector) {
-            const rasters = draft.sources.filter(source => references || source.kind !== "runArtifact");
-            if (value.maskRaster && !rasters.some(source => modelSourceKey(source) === modelSourceKey(value.maskRaster))) rasters.push({...value.maskRaster, available: false});
+            const rasters = [...draft.sources];
+            if (maskRaster && !rasters.some(source => modelSourceKey(source) === modelSourceKey(maskRaster))) rasters.push({...maskRaster, available: false});
             areaChoices.push(...rasters.map(source => ({value: `raster:${modelSourceKey(source)}`,
                 label: `${source.label ?? "Previously selected raster"} · ${source.kind === "uploadedRaster" ? "Raster mask" : "Raster"}` + (source.available === false ? " (unavailable)" : source.visible === false ? " (hidden on map)" : ""),
                 group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Catalog layers", disabled: source.available === false})));
@@ -434,20 +434,20 @@ export class ModelsView {
         let selected = value.areaMode;
         if (value.areaMode === "polygonGroup") selected = `polygonGroup:${value.polygonGroupId}`;
         else if (value.areaMode === "vector") selected = value.vectorKey ? `vector:${value.vectorKey}` : "";
-        else if (value.areaMode === "raster") selected = value.maskRaster ? `raster:${modelSourceKey(value.maskRaster)}` : "";
+        else if (value.areaMode === "raster") selected = maskRaster ? `raster:${modelSourceKey(maskRaster)}` : "";
         this.options(controls.source, areaChoices, selected);
         const rasterActive = usesRasterOrVector && value.areaMode === "raster";
         controls.maskGroup.hidden = !rasterActive;
         const selectedVector = value.areaMode === "vector" ? value.vectors.find(source => source.key === value.vectorKey) : null;
         controls.sourceOrigin.textContent = selectedVector ? [selectedVector.originLabels?.label, "Polygons"].filter(Boolean).join(" · ")
-            : rasterActive && value.maskRaster ? value.maskRaster.kind === "uploadedRaster" ? "Uploaded by you · Raster mask"
-                : value.maskRaster.kind === "runArtifact" ? "Completed run · Raster" : "Catalog · Raster"
+            : rasterActive && maskRaster ? maskRaster.kind === "uploadedRaster" ? "Uploaded by you · Raster mask"
+                : maskRaster.kind === "runArtifact" ? "Completed run · Raster" : "Catalog · Raster"
             : "";
         controls.sourceOrigin.hidden = !controls.sourceOrigin.textContent;
         controls.source.setAttribute("aria-describedby", [controls.choiceHint?.id ?? "", controls.sourceOrigin.hidden ? "" : controls.sourceOrigin.id,
             rasterActive ? `${controls.rasterReason.id} ${controls.maskHint.id}` : ""].filter(Boolean).join(" "));
-        controls.rasterReason.textContent = value.maskRaster?.available === false ? "This raster is no longer available. Choose another input." : "";
-        const rasterReady = Boolean(value.maskRaster) && value.maskRaster.available !== false;
+        controls.rasterReason.textContent = maskRaster?.available === false ? "This raster is no longer available. Choose another input." : "";
+        const rasterReady = Boolean(maskRaster) && maskRaster.available !== false;
         controls.vectorGroup.hidden = value.areaMode !== "vector";
         controls.mapHelp.hidden = !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
         let capturedHelp = "Uses the exact area from the original run. Choose another area above to change it.";
@@ -507,7 +507,7 @@ export class ModelsView {
         for (const [name, input] of Object.entries(draft.model.inputs)) {
             if (setupControls.inputs[name]?.renderModelInput) inputsReady = setupControls.inputs[name].renderModelInput(draft, state) && inputsReady;
             else if (getModelInputHandler(input.type)) inputsReady = setupControls.inputs[name].render(draft.inputs[name]) && inputsReady;
-            else if (["raster", "catalog_raster", "optional_raster"].includes(input.type)) inputsReady = this.renderRasterInput(setupControls.inputs[name], input, draft.inputs[name], state) && inputsReady;
+            else if (["raster", "optional_raster"].includes(input.type)) inputsReady = this.renderRasterInput(setupControls.inputs[name], input, draft.inputs[name], state) && inputsReady;
             else if (isModelSpatialInput(input.type)) inputsReady = this.renderSpatialInput(setupControls.inputs[name], input, draft.inputs[name], state) && inputsReady;
         }
         for (const [name, input] of Object.entries(setupControls.parameters)) {
@@ -732,9 +732,9 @@ export class ModelsView {
                     input.type === "optional_raster" ? value ? describeModelRaster(value, state.runs) : "None" :
                     input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · valid finite non-zero cells` :
                         describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value, invocation.vectorInputNames) :
-                    input.type === "mask_source" && value.kind === "catalogRaster" ?
-                    `${value.source.collectionId} / ${value.source.itemId} · valid cells greater than zero` :
-                    ["raster", "catalog_raster"].includes(input.type) ? describeModelRaster(value, state.runs) :
+                    input.type === "mask_source" && value.kind === "raster" ?
+                    `${describeModelRaster(value.source, state.runs)} · valid cells greater than zero` :
+                    input.type === "raster" ? describeModelRaster(value, state.runs) :
                         input.type === "temporal_interval" ? describeTemporalInterval(value) :
                             input.type === "temporal_reduction" ? describeTemporalReduction(value) :
                                 input.type === "area_statistic" ? describeAreaStatistic(value) : describeModelArea(value, invocation.vectorInputNames);

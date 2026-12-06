@@ -21,6 +21,7 @@ from eolab_app.processing.habitat_earth_engine import (
     HabitatTilePlan,
     load_habitat_stack,
 )
+from eolab_app.processing.raster_input_models import RasterInput
 from eolab_app.polygon_areas import PolygonAreaReference
 from eolab_app.sampling_box import Wgs84SamplingBox
 from eolab_app.raster.models import Wgs84Bounds
@@ -228,21 +229,6 @@ HabitatStack = HabitatRasterStack | HabitatEarthEngineStack
 """Manual raster choices or the packaged Earth Engine variables for one year."""
 
 
-class RasterReferenceSites(HabitatSchema):
-    """Use valid finite non-zero raster cells as reference sites.
-
-    Nearest-neighbor alignment preserves source membership. Zero, NoData and
-    nonfinite cells are excluded; valid negative values are reference sites.
-
-    Attributes:
-        kind: Selects the literal string "raster".
-        source: Catalog or session-owned raster selected for reference sites.
-    """
-
-    kind: Literal["raster"]
-    source: RasterSourceReference
-
-
 class VectorReferenceSites(HabitatSchema):
     """Use selected Catalog or uploaded polygons as reference sites."""
 
@@ -264,9 +250,10 @@ class PolygonReferenceSites(HabitatSchema):
 
 
 HabitatReferences = Annotated[
-    RasterReferenceSites | VectorReferenceSites | PolygonReferenceSites,
+    RasterInput | VectorReferenceSites | PolygonReferenceSites,
     Field(discriminator="kind"),
 ]
+"""Reference polygons or valid finite nonzero raster cells, aligned by nearest neighbor."""
 
 
 class HabitatPreparation(HabitatSchema):
@@ -379,7 +366,7 @@ class HabitatRequest(HabitatSchema):
                     for index, band in enumerate(self.stack.responses)
                 }
             )
-        if isinstance(self.references, RasterReferenceSites):
+        if isinstance(self.references, RasterInput):
             sources["reference_mask"] = self.references.source
         if self.habitat_mask is not None:
             sources["habitat_mask"] = self.habitat_mask
@@ -414,7 +401,7 @@ class HabitatRequest(HabitatSchema):
         if set(self.preparation.resampling) != set(self.get_raster_sources()):
             raise ValueError("Choose one resampling method for each selected raster.")
         if (
-            isinstance(self.references, RasterReferenceSites)
+            isinstance(self.references, RasterInput)
             and self.preparation.resampling["reference_mask"] != "nearest"
         ):
             raise ValueError("Reference sites require nearest-neighbor resampling.")

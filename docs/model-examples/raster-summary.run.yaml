@@ -6,17 +6,17 @@ capturedAt: "2026-10-09T00:00:00Z"
 invocation:
   model:
     id: raster-summary
-    version: "1.0.0"
-    definitionSha256: ef5845f4f67a4d7c5daa867191562c5f7f5d149f1fa31237c538cf0e5fa5aee7
+    version: "1.1.0"
+    definitionSha256: 6e42a6eacb2a55f1bd124063ab60646fcaf3be34a3e492a503a2997e505370d5
     definition:
       schema: eolab.model/v1
       id: raster-summary
-      version: "1.0.0"
-      title: Raster summary
-      description: Calculate one scalar expression for an explicit raster and area.
+      version: "1.1.0"
+      title: Calculate a raster statistic within an area
+      description: Calculate a mean, sum, minimum, maximum, or another summary value from raster pixels within an area you choose—for example, average elevation within a watershed. All selected polygons are treated as one combined area.
       inputs:
         raster:
-          type: catalog_raster
+          type: raster
           label: Raster
         area:
           type: summary_area
@@ -24,7 +24,7 @@ invocation:
       parameters:
         summary:
           type: summary_expression
-          label: Summary formula
+          label: Statistic formula
           alias: a
           grammar: eolab.scalar/v1
           default: "sum(a)"
@@ -38,6 +38,7 @@ invocation:
             expression: {parameter: summary}
       outputs:
         statistics:
+          label: Raster statistic for the chosen area
           source: calculate.statistics
           role: result
           presentation: table

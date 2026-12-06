@@ -317,7 +317,7 @@ export class ModelsController {
         if (!this.#canSetUp(model)) return;
         this.revision += 1;
         this.#discardSetup();
-        this.state.draft = createModelDraft(model, this.inputContext(model), this.newId(), this.getSetupIntegration(model));
+        this.state.draft = createModelDraft(model, this.inputContext(), this.newId(), this.getSetupIntegration(model));
         this.state.page = "setup"; this.state.error = ""; this.state.yaml = null;
         this.#updateRunTracking();
         this.render(); this.view.focusPage();
@@ -658,14 +658,11 @@ export class ModelsController {
     }
 
     /** Combine map inputs with this session's published raster results.
-     * @param {Object} model Recipe whose input contract controls eligible choices.
      * @return {Object} Existing map context with available completed-run inputs.
      */
-    inputContext(model) {
+    inputContext() {
         const context = this.getContext();
-        const acceptsResults = Object.values(model.inputs).some(input => ["raster", "optional_raster", "habitat_references", "habitat_stack", "raster_formula"].includes(input.type));
-        const choices = [...(context.rasters ?? []).filter(source => acceptsResults || source.kind !== "runArtifact"),
-            ...(acceptsResults ? modelResultSources([...this.runSnapshots.values()]) : [])];
+        const choices = [...(context.rasters ?? []), ...modelResultSources([...this.runSnapshots.values()])];
         return {...context, rasters: [...new Map(choices.map(source => [modelSourceKey(source), source])).values()]};
     }
 
@@ -679,7 +676,7 @@ export class ModelsController {
     refreshMapLayers() {
         const draft = this.state.draft;
         if (!draft || this.destroyed || this.state.submitting || this.state.pending) return;
-        const context = this.inputContext(draft.model);
+        const context = this.inputContext();
         if (draft.temporal) {
             draft.temporal.datasets = structuredClone(context.temporalDatasets ?? []);
             if (draft.temporal.datasetKey && !draft.temporal.datasets.some(source => modelSourceKey(source) === draft.temporal.datasetKey)) {
@@ -1185,7 +1182,7 @@ export class ModelsController {
         if (!model) { this.state.error = "This tool version is not available in setup. Its YAML remains available until metadata expires."; this.render(); return; }
         this.revision += 1;
         this.#discardSetup();
-        const draft = createModelDraft(model, this.inputContext(model), this.newId(), this.getSetupIntegration(model));
+        const draft = createModelDraft(model, this.inputContext(), this.newId(), this.getSetupIntegration(model));
         this.state.draft = draft; this.state.page = "setup"; this.state.error = ""; this.state.yaml = null;
         draft.label = this.runSnapshots.get(this.state.selectedRun)?.name ?? saved.label;
         Object.assign(draft.parameters, structuredClone(saved.parameters));
@@ -1194,7 +1191,7 @@ export class ModelsController {
             const handler = getModelInputHandler(definition.type);
             if (draft.integration?.restoreInput(draft, name, saved.inputs[name])) continue;
             if (handler) handler.restore(input, saved.inputs[name], definition);
-            else if (["raster", "catalog_raster", "optional_raster"].includes(definition.type)) {
+            else if (["raster", "optional_raster"].includes(definition.type)) {
                 input.raster = structuredClone(saved.inputs[name]);
                 input.copiedFromRun = true;
             } else if (definition.type === "temporal_interval") {
@@ -1205,8 +1202,7 @@ export class ModelsController {
                 draft.reduction = {...draft.reduction, ...saved.inputs[name]};
             } else if (definition.type === "area_statistic") {
                 draft.reduction.reducer = saved.inputs[name];
-            } else if (definition.type === "mask_source" && saved.inputs[name].kind === "catalogRaster" ||
-                definition.type === "habitat_references" && saved.inputs[name].kind === "raster") {
+            } else if (["mask_source", "habitat_references"].includes(definition.type) && saved.inputs[name].kind === "raster") {
                 input.area = null; input.areaMode = "raster";
                 input.maskRaster = structuredClone(saved.inputs[name].source);
             } else if (isModelSpatialInput(definition.type)) {

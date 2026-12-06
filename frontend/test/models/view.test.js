@@ -159,9 +159,9 @@ test("Undo busy and failed-retry states preserve the named notice and its contro
 });
 
 test("raster choices separate map layers from completed runs and explain unavailable results", () => {
-    const h = fixture(), recipe = {...model, inputs: {...model.inputs, raster: {type: "raster", label: "Raster"}}};
+    const h = fixture();
     const result = {kind: "runArtifact", jobId: "1".repeat(32), artifactId: "a".repeat(32), label: "Cuba clip · Clipped raster", expiresAt: "2099-01-01T00:00:00Z"};
-    h.state.draft = createModelDraft(recipe, {rasters: [raster, result], area}, "private-draft");
+    h.state.draft = createModelDraft(model, {rasters: [raster, result], area}, "private-draft");
     h.state.draft.inputs.raster.raster = result; h.state.nextCursor = "older";
     h.view.render(h.state);
     assert.deepEqual(h.view.setup.inputs.raster.source.children.slice(1).map(group => group.label), ["Map contents", "Completed runs"]);
@@ -177,8 +177,8 @@ test("raster choices separate map layers from completed runs and explain unavail
     assert.equal(h.view.setup.inputs.raster.reason.hidden, false);
     assert.match(h.view.setup.inputs.raster.reason.textContent, /no longer available/);
     h.state.draft.inputs.raster.raster = null; h.view.render(h.state);
-    assert.match(h.view.setup.inputs.raster.reason.textContent, /Map contents or a completed run/);
-    assert.match(h.view.setup.inputs.raster.reason.textContent, /do not need to be shown on the map/);
+    assert.match(h.view.setup.inputs.raster.reason.textContent, /Map contents, Your uploads, or Completed runs/);
+    assert.match(h.view.setup.inputs.raster.reason.textContent, /use a completed result directly/);
 });
 
 test("run history keeps its order and focused button when other runs appear or disappear", () => {
@@ -639,7 +639,7 @@ test("vector setup offers Edit filter and describes the predicate belonging to t
 });
 
 
-test("setup offers only map layers and explains how to add a missing raster", () => {
+test("setup explains how to add a missing raster", () => {
     const h = fixture();
     assert.equal(h.view.setup.rasterSearch, undefined); assert.equal(h.view.setup.vectorSearch, undefined);
     assert.equal(h.view.setup.inputs.raster.reason.hidden, true);
