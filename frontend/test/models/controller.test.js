@@ -1569,14 +1569,26 @@ test("definite rejection leaves the draft editable and does not silently retry",
     assert.equal(h.controller.state.pending, null); assert.match(h.controller.state.error, /Invalid formula/); assert.equal(h.values.size, 0);
 });
 
-test("late submission and saved-input replies cannot replace a newly selected draft", async () => {
-    let accept; const h = fixture({submitModelRun: () => new Promise(resolve => { accept = resolve; })});
+test("late submission and saved-input replies cannot replace a newly selected draft", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    let accept; const h = fixture({submitModelRun: () => new Promise(resolve => { accept = resolve; })}, view);
+    t.after(() => h.controller.destroy());
     h.controller.chooseModel(model); const pending = h.controller.submit();
     h.controller.chooseModel(model); const current = h.controller.state.draft.id;
     accept(job()); await pending;
     assert.equal(h.controller.state.page, "setup"); assert.equal(h.controller.state.draft.id, current); assert.equal(h.controller.state.runs.length, 1);
-    let reply; h.api.readModelInvocation = () => new Promise(resolve => { reply = resolve; });
-    const reading = h.controller.showRun(job().jobId); h.controller.chooseModel(model); reply(invocation); await reading;
+    const running = job({jobId: "2".repeat(32), status: "running",
+        progress: {description: "Sampling raster", completed: 2, total: 4, unit: "blocks"}});
+    h.api.getJob = async () => running;
+    const savedInputs = Promise.withResolvers();
+    h.api.readModelInvocation = () => savedInputs.promise;
+    const reading = h.controller.showRun(running.jobId);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(view.run.status.textContent, "Sampling raster · 2 of 4 blocks");
+    assert.equal(view.run.cancel.hidden, false);
+    assert.equal(view.run.inputsBody.textContent, "Reading saved inputs…");
+    assert.equal(view.run.duplicate.disabled, true);
+    h.controller.chooseModel(model); savedInputs.resolve(invocation); await reading;
     assert.equal(h.controller.state.page, "setup"); assert.equal(h.controller.state.invocation, null);
 });
 
