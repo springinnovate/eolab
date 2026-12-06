@@ -172,10 +172,52 @@ test("reopening Data tools clears recovered discovery and history errors on thei
     h.controller.navigate("runs");
     await new Promise(resolve => setImmediate(resolve));
     assert.match(view.elements.error.textContent, /History offline/);
-    h.api.listModelRuns = async () => ({jobs: [job()], nextCursor: null});
+    const finished = job({status: "ready"});
+    h.api.listModelRuns = async () => ({jobs: [finished], nextCursor: null});
     await h.controller.loadRuns();
     assert.equal(view.elements["runs-list"].children.length, 1);
     assert.equal(view.elements.error.textContent, "");
+    const expired = job({jobId: "2".repeat(32), status: "expired"});
+    h.jobs.accept(expired);
+    h.api.listModelRuns = async () => ({jobs: [], nextCursor: null});
+    h.api.readJobStatuses = async () => { throw new Error("Status offline"); };
+    view.elements["refresh-runs"].click(); await new Promise(setImmediate);
+    assert.equal(view.elements["runs-list"].children.length, 2, "a failed check cannot remove either row");
+    assert.match(view.elements.error.textContent, /Status offline/);
+    const statusReads = [];
+    h.api.readJobStatuses = async ids => {
+        statusReads.push(ids);
+        return {jobs: [{...finished, status: "deleted"}], unavailableJobIds: [expired.jobId]};
+    };
+    view.elements["refresh-runs"].click(); await new Promise(setImmediate);
+    h.jobs.notify();
+    assert.equal(view.elements["runs-list"].children.length, 0, "a refresh removes runs deleted or pruned in another tab");
+    assert.match(view.elements["runs-status"].textContent, /No data tool runs/);
+    assert.deepEqual(statusReads.map(ids => ids.sort()), [[finished.jobId, expired.jobId]]);
+    view.elements["refresh-runs"].click(); await new Promise(setImmediate);
+    assert.equal(statusReads.length, 1, "an already-current history needs no additional status read");
+});
+
+test("a delayed history refresh preserves a new submission and a newer local run update", async t => {
+    const retained = job({status: "expired"}), pruned = job({jobId: "2".repeat(32), status: "expired"});
+    const h = fixture({listModelRuns: async () => ({jobs: [retained, pruned], nextCursor: null})});
+    t.after(() => h.controller.destroy());
+    await h.controller.loadRuns();
+    const list = Promise.withResolvers(), statuses = Promise.withResolvers(), checkedIds = [];
+    h.api.listModelRuns = () => list.promise;
+    h.api.readJobStatuses = ids => { checkedIds.push(...ids); return statuses.promise; };
+    const refreshing = h.controller.loadRuns("refresh");
+    const submitted = job({jobId: "3".repeat(32), status: "queued"});
+    h.jobs.accept(submitted);
+    list.resolve({jobs: [], nextCursor: null}); await new Promise(setImmediate);
+    assert.deepEqual(checkedIds.sort(), [retained.jobId, pruned.jobId]);
+    const restored = {...retained, status: "ready", updatedAt: "2026-10-09T00:00:00Z"};
+    h.jobs.accept(restored);
+    statuses.resolve({jobs: [], unavailableJobIds: [retained.jobId, pruned.jobId]});
+    await refreshing;
+    h.jobs.notify();
+    assert.deepEqual(h.controller.state.runs.map(run => run.jobId).sort(), [retained.jobId, submitted.jobId]);
+    assert.equal(h.controller.runSnapshots.get(retained.jobId), restored);
 });
 
 test("a map recovers only eligible retries and other maps can submit independently in the same tab", async t => {
@@ -1544,7 +1586,7 @@ test("progress observation preserves setup and explicit cancellation targets jus
 });
 
 test("Runs history controls load result inputs while preserving unfinished setup", async () => {
-    const cursors = [], artifacts = fileManifest();
+    const cursors = [], statusReads = [], artifacts = fileManifest();
     const result = job({status: "ready", expiresAt: artifacts.expiresAt, artifacts});
     const recent = job({jobId: "2".repeat(32), name: "Recent", createdAt: "2026-10-09T00:00:00Z", updatedAt: "2026-10-09T00:00:00Z"});
     const older = job({jobId: "3".repeat(32), name: "Older"});
@@ -1552,6 +1594,9 @@ test("Runs history controls load result inputs while preserving unfinished setup
     const h = fixture({listModelRuns: async cursor => {
         cursors.push(cursor);
         return {jobs: cursor ? [older, result] : [recent], nextCursor: cursor ? null : "older"};
+    }, readJobStatuses: async ids => {
+        statusReads.push(ids);
+        return {jobs: [older, result].filter(run => ids.includes(run.jobId)), unavailableJobIds: []};
     }}, view);
     h.controller.setActive(true);
     h.controller.chooseModel(model);
@@ -1562,6 +1607,8 @@ test("Runs history controls load result inputs while preserving unfinished setup
     view.elements["refresh-runs"].dispatchEvent(new Event("click")); await new Promise(resolve => setImmediate(resolve));
     view.navigation.setup.dispatchEvent(new Event("click"));
     assert.deepEqual(cursors, [null, "older", null]);
+    assert.deepEqual(statusReads.map(ids => ids.sort()), [[result.jobId, older.jobId].sort()],
+        "only the explicit refresh checks the older rows absent from the first page");
     assert.deepEqual([...h.jobs.tracked].sort(), [recent.jobId, older.jobId]);
     assert.equal(h.controller.state.draft, draft); assert.equal(h.controller.state.page, "setup");
     assert.equal(view.setup.label.value, "Unfinished summary");
