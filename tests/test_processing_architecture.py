@@ -287,6 +287,7 @@ def test_jobs_deployment_keeps_its_own_resource_and_filesystem_limits() -> None:
     assert jobs["mem_limit"] == "2g"
     assert jobs["memswap_limit"] == "2g"
     assert jobs["cpus"] == "${EOLAB_CPUS_PER_WORKER-2}"
+    assert jobs["environment"]["CPUS_PER_WORKER"] == jobs["cpus"]
     assert jobs["pids_limit"] == 32
     assert jobs["read_only"] is True
 

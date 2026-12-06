@@ -33,8 +33,8 @@ def child_environment() -> dict[str, str]:
         if os.name == "nt" and key.upper() in {"SYSTEMROOT", "WINDIR"}
     }
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
-    # The Jobs container enforces the CPU allowance. Keep nested numerical
-    # library pools serial within its separate process/thread limit.
+    # The child inherits the supervisor's CPU affinity. Keep numerical pools
+    # serial within the container's separate process/thread limit.
     environment["OPENBLAS_NUM_THREADS"] = "1"
     environment["OMP_NUM_THREADS"] = "1"
     return environment

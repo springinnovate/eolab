@@ -36,6 +36,7 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r
     && adduser --system --ingroup jobs --home /service jobs
 
 COPY services/jobs/job_service/ ./job_service/
+COPY services/jobs/start_jobs.py ./
 COPY src/eolab_app/ ./eolab_app/
 COPY src/eolab_infrastructure/ ./eolab_infrastructure/
 COPY src/eolab_jobs/ ./eolab_jobs/
@@ -44,7 +45,7 @@ COPY --chown=jobs:jobs services/jobs/smoke.py /tmp/eolab-jobs-smoke.py
 USER jobs
 RUN PYTHONPATH=/service python /tmp/eolab-jobs-smoke.py --native \
     && rm /tmp/eolab-jobs-smoke.py
-ENTRYPOINT ["/usr/local/bin/require-read-only-scan-source"]
+ENTRYPOINT ["/usr/local/bin/require-read-only-scan-source", "python", "-m", "start_jobs"]
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/jobs/health', timeout=3)"]

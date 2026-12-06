@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -189,3 +190,43 @@ def test_invalid_cpu_setting_fails_startup(
     monkeypatch.setenv("CPUS_PER_WORKER", invalid)
     with pytest.raises(ValueError, match="CPUS_PER_WORKER"):
         configured_worker_cpu_masks(4)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Jobs deploys on Linux")
+def test_jobs_image_assigns_cpus_to_the_process_and_its_descendants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Run the Jobs image entry point and inspect a thread and a child process.
+
+    Args:
+        monkeypatch: Configure one allowed CPU and the source checkout's packages.
+    """
+    root = Path(__file__).resolve().parents[1]
+    jobs = root / "services/jobs"
+    entrypoint = next(
+        line.removeprefix("ENTRYPOINT ")
+        for line in (jobs / "Dockerfile").read_text().splitlines()
+        if line.startswith("ENTRYPOINT ")
+    )
+    # The image's mount check precedes the command and requires a Docker bind mount.
+    mount_check, *launcher = json.loads(entrypoint)
+    assert mount_check.endswith("/require-read-only-scan-source")
+    monkeypatch.setenv("CPUS_PER_WORKER", "1")
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join((str(Path(sys.executable).parent), os.environ["PATH"]))
+    )
+    monkeypatch.setenv(
+        "PYTHONPATH", os.pathsep.join(map(str, (root / "src", root / "tests")))
+    )
+    probe = (
+        "import json; from test_worker_cpu_capacity import _inspect_worker; "
+        "print(json.dumps([sorted(mask) for mask in _inspect_worker()[1:]]))"
+    )
+    output = subprocess.check_output(
+        [*launcher, sys.executable, "-c", probe],
+        cwd=jobs,
+        text=True,
+        timeout=20,
+    )
+    expected = [min(_allowed_cpus())]
+    assert json.loads(output) == [expected, expected, expected]

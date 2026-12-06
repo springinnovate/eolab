@@ -226,7 +226,8 @@ services:
       JOBS_EXECUTION_TIMEOUT_SECONDS: ${EOLAB_JOBS_EXECUTION_TIMEOUT_SECONDS-60}
       JOBS_QUEUE_TIMEOUT_SECONDS: ${EOLAB_JOBS_QUEUE_TIMEOUT_SECONDS-60}
       JOBS_MAX_TIMEOUT_SECONDS: ${EOLAB_JOBS_MAX_TIMEOUT_SECONDS-300}
-    # The Jobs supervisor executes one native child at a time.
+      CPUS_PER_WORKER: ${EOLAB_CPUS_PER_WORKER-2}
+    # The supervisor and its single native child also share this CPU-time quota.
     cpus: ${EOLAB_CPUS_PER_WORKER-2}
     mem_limit: 2g
     memswap_limit: 2g
