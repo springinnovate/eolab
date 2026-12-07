@@ -1060,10 +1060,17 @@ async function initializeCatalog(
         ["raster-series", document.querySelector("#raster-series-box-controls")],
         ["raster-clips", document.querySelector("#raster-clips-box-controls")],
     ]);
-    /** Place the box-width editor on the active task without changing its sampling area. @return {void} */
+    const histogramMode = document.querySelector("#raster-bivariate-controls");
+    const histogramHeaders = new Map([
+        ["histogram-placement", document.querySelector("#histogram-placement-header")],
+        ["histogram", document.querySelector("#histogram-result-header")],
+    ]);
+    /** Show the box editor and comparison choice on the active task, preserving the sample. @return {void} */
     const updateSamplingControls = () => {
         const slot = samplingSlots.get(activeSamplingTool);
         if (slot && samplingEditor.parentElement !== slot) slot.append(samplingEditor);
+        const header = histogramHeaders.get(activeSamplingTool);
+        if (header && histogramMode.parentElement !== header) header.append(histogramMode);
         const statistics = activeSamplingTool === "raster-series";
         const placingBox = activeSamplingTool === "histogram-placement";
         rasterControls.setSamplingAreaContext(statistics ? statisticsSamplingContext : null, placingBox);
@@ -1178,7 +1185,6 @@ async function initializeCatalog(
             mapInspection.setToolContext("histogram", snapshot === null ? null : { source: snapshot.source, scope: snapshot.scope });
             if (rasterClickSelected) mapInspection.setClickResult("histogram", snapshot);
         },
-        onStyleRequested: (key) => layerStyleEditor?.open(key),
         onTemporalInfo: inspectRetainedMapLayer,
         onBivariateRenderingChange: (selectedKeys) =>
             mapLayerController.setIndividualRendering(selectedKeys),
@@ -2495,8 +2501,11 @@ async function initializeCatalog(
         getTargets: retainedVectorInspectionTargets,
         onInspectRequested: (mode, fromShortcut) => {
             if (fromShortcut && !["home", "point", "histogram", "histogram-placement", "lasso"].includes(mapInspection.activeTool)) return;
-            if (mode === "box") mapInspection.showHistogramPlacement();
-            else if (mode === "pixel") mapInspection.showPointInspection();
+            if (mode === "box") {
+                const hasSampledSquare = latestHistogramPresentation !== null &&
+                    rasterVisualization.getSelectedArea()?.kind === "samplingBox";
+                mapInspection.inspectAreaHistogram(hasSampledSquare);
+            } else if (mode === "pixel") mapInspection.showPointInspection();
             else mapInspection.showLasso();
         },
         selectFeatures: async (target, polygon, signal) => {

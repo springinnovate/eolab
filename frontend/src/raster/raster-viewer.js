@@ -240,8 +240,6 @@ function canRetryRasterStatistics(error) {
  * Notify composition when the user chooses an area method, so obsolete vector reads can be cancelled.
  * @property {(area:Readonly<Object>|null,change:{waitingForPolygons:boolean,invalidatedArea:Readonly<Object>|null})=>void} [onSamplingAreaChange]
  * Report the presented area and an in-flight polygon choice or removed area to composition.
- * @property {(key:string) => void} [onStyleRequested] Notifies the composition
- * root that a histogram action should open one retained layer's style editor.
  * @property {(selectedKeys:string[]|null)=>void}
  * [onBivariateRenderingChange] Requests isolated source rendering for selected
  * catalog keys, or ordinary composite rendering for null.
@@ -318,12 +316,6 @@ export function initializeRasterViewer(
          *
          * @return {void}
          */ () => {},
-        onStyleRequested = /**
-         * Leave style presentation unchanged without a composition callback.
-         *
-         * @param {string} _key Retained raster identity supplied by the view.
-         * @return {void}
-         */ (_key) => {},
         onBivariateRenderingChange = /**
          * Keep ordinary composite rendering without a composition callback.
          *
@@ -348,9 +340,6 @@ export function initializeRasterViewer(
 ) {
     if (typeof onHistogramRequested !== "function") {
         throw new TypeError("Histogram presentation callback must be callable");
-    }
-    if (typeof onStyleRequested !== "function") {
-        throw new TypeError("Style presentation callback must be callable");
     }
     if (typeof onBivariateRenderingChange !== "function") {
         throw new TypeError("Bivariate rendering callback must be callable");
@@ -1985,7 +1974,7 @@ export function initializeRasterViewer(
                     : "Show at least two single-band raster layers to enable " +
                       "the 2D histogram."
         );
-        controlsView.setBivariateAvailability?.(canEnter, guidance);
+        controlsView.setBivariateAvailability?.(canEnter, guidance, eligible.length === 2);
     }
 
     /**
@@ -3684,6 +3673,10 @@ export function initializeRasterViewer(
         renderRasterSamplingAreaControls();
         renderRasterSampleWindowGuidance("");
         if (!canUseRasterMapInteractions()) return;
+        if (openHistogram && controlsView.compareNextBox) {
+            enterBivariateMode();
+            return;
+        }
         if (openHistogram) showHistogramWorkspace();
         refreshRetainedLayerHistograms(currentRasterSamplingArea());
         void rasterStatisticsController.activate(
@@ -5291,7 +5284,6 @@ export function initializeRasterViewer(
             }
         },
         onSelectHistogram: handleSelectLayerHistogram,
-        onStyleHistogram: key => { if (styleEditingEnabled) onStyleRequested(key); },
         onSampleWindowRangeInput: setRasterSampleWindowSize,
         onSampleWindowNumberInput: setRasterSampleWindowSize,
         onSampleWindowNumberChange: handleSampleWindowNumberChange,

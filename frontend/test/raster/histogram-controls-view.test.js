@@ -174,13 +174,10 @@ test("pending and failed summaries do not present cached charts as the current s
     assert.equal(list.children[0].children[1].textContent, "Histogram unavailable: No finite pixels in this sample.");
 });
 
-test("unavailable presentation replaces continuous charts without changing lifecycle or actions", () => {
+test("unavailable presentation replaces continuous charts without changing their lifecycle", () => {
     const doc = new FakeRasterControlDocument();
     const view = new RasterHistogramControlsView(doc);
-    const actions = [];
-    view.bind({
-        onStyleHistogram: (key) => actions.push(["style", key]),
-    });
+    view.bind({});
     const unavailableMessage = "Categorical area summaries are not available yet.";
     const list = doc.querySelector("#raster-histogram-list");
     for (const automatic of [false, true]) {
@@ -205,12 +202,6 @@ test("unavailable presentation replaces continuous charts without changing lifec
             assert.equal(summary.state, state);
         }
     }
-    for (const button of list.children[0].children.at(-1).children) {
-        button.dispatchEvent(new Event("click"));
-    }
-    assert.deepEqual(actions, [
-        ["style", "landcover"],
-    ]);
     view.unbind();
 });
 
@@ -247,11 +238,9 @@ test("histogram adapter owns labeled per-raster summaries without double binding
     const documentContext = new FakeRasterControlDocument();
     const view = new RasterHistogramControlsView(documentContext);
     const selected = [];
-    const styled = [];
     view.bind({
         onRetryStatistics() {},
         onSelectHistogram: (key) => selected.push(key),
-        onStyleHistogram: (key) => styled.push(key),
     });
     view.setActiveRasterAvailable(true);
     view.setActiveLayer("second-raster.tif");
@@ -277,15 +266,10 @@ test("histogram adapter owns labeled per-raster summaries without double binding
     const firstButton = firstRow.children[0];
     const secondButton = secondRow.children[0];
     firstButton.dispatchEvent(new Event("click"));
-    firstRow.children.at(-1).children[0].dispatchEvent(new Event("click"));
-    const actions = firstRow.children.at(-1).children;
-    assert.deepEqual(actions.map(button => button.getAttribute("aria-label")), [
-        "Style first-raster.tif",
-    ]);
+    assert.equal(firstRow.children.length, 1, "Only the chart selection belongs in this card");
     view.showWidget();
 
     assert.deepEqual(selected, ["first"]);
-    assert.deepEqual(styled, ["first"]);
     assert.equal(list.children.length, 2);
     assert.equal(firstRow.getAttribute("aria-label"),
         "Histogram — first-raster.tif");
@@ -406,14 +390,17 @@ test("zoom inputs debounce, repaint counted bins, and reject stale windows", asy
 
 test("overview labels fit compact panels and keep close full-range endpoints distinguishable", () => {
     const view = new RasterHistogramControlsView(new FakeRasterControlDocument());
-    for (const [low, high, labels] of [
-        [-0.0015827168247178197, 0.009182731493204832, ["-0.00158272", "0.00380001", "0.00918273"]],
-        [1e20, 2e20, ["1E20", "1.5E20", "2E20"]],
-        [1.35468391234701, 1.35468391234912, ["1.35468391234701", "1.35468391234912"]],
+    for (const [low, high, labels, shortLimits] of [
+        [-0.0015827168247178197, 0.009182731493204832, ["-0.00158272", "0.00380001", "0.00918273"], ["-0.001583", "0.009183"]],
+        [1e20, 2e20, ["1E20", "1.5E20", "2E20"], ["1E20", "2E20"]],
+        [1.35468391234701, 1.35468391234912, ["1.35468391234701", "1.35468391234912"], ["1.35468391234701", "1.35468391234912"]],
     ]) {
         const edges = Array.from({length: 65}, (_, i) => low + (high - low) * i / 64);
         view.renderHistogram({...RASTER_STATISTICS, histogram: {edges, counts: RASTER_STATISTICS.histogram.counts}}, DEFAULT_RASTER_STYLE);
-        const ticks = view.detailAxisControls.navigator.root.children[1].children;
+        const {root, inputs, limitReadouts} = view.detailAxisControls.navigator;
+        const ticks = root.children[1].children;
+        assert.deepEqual(limitReadouts.map(node => node.textContent), shortLimits);
+        assert.deepEqual(inputs.map(input => Number(input.value.replaceAll(",", ""))), [low, high]);
         assert.deepEqual(ticks.map(tick => tick.textContent), labels);
         assert.equal(Number(ticks[0].title.replaceAll(",", "")), low);
     }
@@ -507,36 +494,36 @@ test("another raster completing preserves a zoom edit and its focused controls",
 test("card reordering preserves action focus; removing the focused card moves focus and disables old actions", () => {
     const doc = new FakeRasterControlDocument();
     const view = new RasterHistogramControlsView(doc);
-    const styled = [];
-    view.bind({ onStyleHistogram: key => styled.push(key) });
+    const retried = [];
+    view.bind({ onRetryHistogram: key => retried.push(key) });
     const first = { key: "first", label: "drought.tif",
-        automatic: true, state: "ready", counts: [1, 2, 3] };
+        automatic: true, state: "error", canRetry: true, counts: null };
     const second = { ...first, key: "second", label: "rain.tif" };
     view.renderLayerHistograms([first, second], "first");
     const list = doc.querySelector("#raster-histogram-list");
     const firstCard = list.children[0];
     const secondCard = list.children[1];
-    const style = firstCard.children.at(-1).children[0];
-    style.focus();
+    const retry = firstCard.children.at(-1).children[0];
+    retry.focus();
     view.renderLayerHistograms([second, first], "first");
     assert.ok(list.children[0] === secondCard && list.children[1] === firstCard);
-    assert.ok(doc.activeElement === style);
-    style.dispatchEvent(new Event("click"));
-    assert.deepEqual(styled, ["first"]);
+    assert.ok(doc.activeElement === retry);
+    retry.dispatchEvent(new Event("click"));
+    assert.deepEqual(retried, ["first"]);
     view.renderLayerHistograms([second], "second");
     assert.ok(doc.activeElement === secondCard);
-    style.dispatchEvent(new Event("click"));
-    assert.deepEqual(styled, ["first"]);
+    retry.dispatchEvent(new Event("click"));
+    assert.deepEqual(retried, ["first"]);
     view.renderLayerHistograms([], null);
     assert.ok(doc.activeElement === view.histogramEmpty);
     assert.equal(view.histogramEmpty.hidden, false);
     assert.equal(list.children.length, 0);
     view.unbind();
-    view.bind({ onStyleHistogram: key => styled.push(key) });
+    view.bind({ onRetryHistogram: key => retried.push(key) });
     view.renderLayerHistograms([first], "first");
-    style.dispatchEvent(new Event("click"));
+    retry.dispatchEvent(new Event("click"));
     list.children[0].children.at(-1).children[0].dispatchEvent(new Event("click"));
-    assert.deepEqual(styled, ["first", "first"]);
+    assert.deepEqual(retried, ["first", "first"]);
     view.unbind();
 });
 

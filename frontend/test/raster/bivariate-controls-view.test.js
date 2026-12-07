@@ -27,12 +27,8 @@ class FakeElement extends EventTarget {
       add: (...names) => names.forEach((name) => this.classes.add(name)),
       remove: (...names) => names.forEach((name) => this.classes.delete(name)),
       contains: (name) => this.classes.has(name),
+      toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name),
     };
-  }
-
-  /** Return select options as the current child list. */
-  get options() {
-    return this.children;
   }
 
   /** Append one or more child elements. */
@@ -111,16 +107,10 @@ class FakeBivariateDocument {
       selector,
       new FakeElement(selector.slice(1), this),
     ]));
-    const mode = this.elements.get("#raster-comparison-mode");
     for (const axis of ["x", "y"]) {
       for (const [name, value] of Object.entries({ lower: 5, middle: 50, upper: 95 })) {
         this.elements.get(`#bivariate-${axis}-${name}`).value = String(value);
       }
-    }
-    for (const value of ["overlay", "bivariate"]) {
-      const option = new FakeElement("option", this);
-      option.value = value;
-      mode.append(option);
     }
   }
 
@@ -370,6 +360,32 @@ test("bivariate histogram wraps long raster basenames clear of Y ticks", () => {
   );
 });
 
+test("the placement header stages a paired comparison only while two usable rasters are available", () => {
+  const view = new BivariateRasterControlsView(new FakeBivariateDocument());
+  const changes = [];
+  view.bind({onBivariateModeChange: mode => changes.push(mode)});
+  view.renderMode({active: false});
+  view.setBoxPlacement(true);
+  view.setAvailability(false, "Add a second raster.", false);
+  assert.equal(view.root.hidden, true);
+  view.setAvailability(true, "Compare two rasters.", true);
+  assert.equal(view.root.hidden, false);
+  view.mode.checked = true;
+  view.mode.dispatchEvent(new Event("change"));
+  view.renderMode({active: false});
+  assert.equal(view.compareNextBox, true);
+  assert.deepEqual(changes, [], "Choosing 2D before placement must not sample the whole overlap");
+  view.setBoxPlacement(false);
+  assert.equal(view.mode.checked, false);
+  view.setAvailability(false, "Categorical layers cannot be compared.", true);
+  assert.equal(view.root.hidden, false);
+  assert.equal(view.mode.disabled, true);
+  assert.equal(view.status.classList.contains("visually-hidden"), false);
+  view.setAvailability(false, "Add a second raster.", false);
+  assert.equal(view.root.hidden, true);
+  view.unbind();
+});
+
 test("bivariate controls forward native mode, palette, swap, and retry actions", () => {
   const documentContext = new FakeBivariateDocument();
   const view = new BivariateRasterControlsView(documentContext);
@@ -383,7 +399,7 @@ test("bivariate controls forward native mode, palette, swap, and retry actions",
     onRetryPairedStatistics: () => actions.push(["retry"]),
   });
 
-  view.mode.value = "bivariate";
+  view.mode.checked = true;
   view.mode.dispatchEvent(new Event("change"));
   view.palette.value = "steelRose";
   view.palette.dispatchEvent(new Event("change"));

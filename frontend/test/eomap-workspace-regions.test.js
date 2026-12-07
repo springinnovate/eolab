@@ -377,6 +377,8 @@ test("histogram placement owns the single box editor and the map remains unobstr
     const panel = requireElementRange("control-panel");
     const exploration = requireElementRange("map-histogram-panel");
     assert.equal(countMarkupId("raster-sampling-disclosure"), 0, "Area histograms use only the map square");
+    assert.ok(requireElementRange("raster-bivariate-controls").start < requireElementRange("map-histogram-overview").start,
+        "Compare in 2D belongs above the charts");
     assert.equal(countMarkupId("histogram-task-scope"), 0, "Layer names belong on their charts");
     const clip = requireElementRange("raster-clips-sampling-controls");
     const sampling = requireElementRange("raster-sampling-area-controls");
@@ -419,8 +421,7 @@ test("histogram placement owns the single box editor and the map remains unobstr
     assert.ok(requireMarkupPosition("use-vector-for-raster") < vector.start);
     assert.ok(vector.end < sampling.end);
     assert.match(vector.source, /aria-label="Polygon sample area" hidden/);
-    assert.match(exploration.source, /1D – visible rasters/);
-    assert.match(exploration.source, /2D – compare rasters/);
+    assert.match(requireElementRange("raster-bivariate-controls").source, /Compare in 2D/);
     assert.match(exploration.source, /No visible raster layers/);
     assert.match(requireElementRange("raster-histogram-list").source,
         /aria-label="Raster histograms"/);
@@ -477,16 +478,16 @@ test("the task directory groups opened analysis views and pairs each view with i
     assert.doesNotMatch(STYLESHEET, /max-height: 45%|\.map-click-results|\.map-click-summary/);
 });
 
-test("histogram charts precede optional help, point details and mode controls", () => {
+test("histogram comparison is labeled at the top and paired results precede their status", () => {
     assert.match(requireElementRange("close-map-histogram").source,
         /aria-label="Close raster histograms">×/);
     assert.match(requireElementRange("map-click-histogram").source,
         />Histograms</);
     const mode = requireElementRange("raster-bivariate-controls");
-    assert.match(mode.source, /class="visually-hidden">Histogram mode/);
+    assert.match(mode.source, /<label><input type="checkbox"[^>]*> Compare in 2D<\/label>/);
     assert.match(mode.source, /aria-describedby="raster-bivariate-status"/);
     for (const id of ["raster-histogram-list", "raster-histogram", "raster-bivariate-statistics"]) {
-        assert.ok(requireElementRange(id).end < mode.start, `${id} precedes mode controls`);
+        assert.ok(mode.end < requireElementRange(id).start, `${id} follows the comparison choice`);
     }
     assert.ok(requireMarkupPosition("raster-bivariate-histogram") < requireMarkupPosition("raster-bivariate-statistics-status"));
     assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*overflow:\s*visible/s);

@@ -32,7 +32,8 @@ export class ContinuousHistogramControls {
         this.binWidth.className = "histogram-bin-width";
         this.pixelCount = doc.createElement("span");
         this.pixelCount.className = "histogram-sample-count";
-        this.pixelCount.textContent = `${statistics.validSampleCount.toLocaleString()} sampled pixels`;
+        this.pixelCount.textContent = `${statistics.validSampleCount.toLocaleString()} sampled pixels · `;
+        this.pixelCount.append(this.binWidth);
         this.#select();
         if (this.request) this.redraw();
     }
@@ -93,7 +94,7 @@ export class ContinuousHistogramControls {
     redraw() {
         const {edges, counts} = this.bins;
         const width = (edges.at(-1) - edges[0]) / counts.length;
-        this.binWidth.textContent = `${counts.length} bins · width ${formatHistogramMagnitude(width, 8)}`;
+        this.binWidth.textContent = `${counts.length} bins · width ${formatHistogramMagnitude(width, 4)}`;
         this.draw(this.bins, {x: this.valueAxis, y: this.heightAxis});
     }
 

@@ -249,6 +249,7 @@ export class BivariateRasterControlsView {
      */
     constructor(documentContext = globalThis.document) {
         this.documentContext = documentContext;
+        this.placingBox = false;
         this.root = requireRasterControl(
             documentContext,
             "#raster-bivariate-controls"
@@ -445,18 +446,33 @@ export class BivariateRasterControlsView {
     /**
      * Present whether the explicit bivariate choice can currently start.
      *
-     * @param {boolean} canEnter Whether two catalog raster candidates exist.
-     * @param {string} guidance Concise eligibility guidance.
+     * @param {boolean} canEnter Whether the raster pair supports numeric comparison.
+     * @param {string} guidance Explanation of eligibility or the active comparison.
+     * @param {boolean} hasPair Whether two visible catalog rasters are candidates.
      * @return {void}
      */
-    setAvailability(canEnter, guidance) {
-        const option = [...this.mode.options].find(
-            (candidate) => candidate.value === "bivariate"
-        );
-        if (option !== undefined) {
-            option.disabled = !canEnter && this.mode.value !== "bivariate";
-        }
+    setAvailability(canEnter, guidance, hasPair) {
+        this.root.hidden = !hasPair;
+        this.mode.disabled = !canEnter;
+        if (!canEnter) this.mode.checked = false;
+        this.root.title = guidance;
         this.status.textContent = guidance;
+        this.status.classList.toggle("visually-hidden", canEnter);
+    }
+
+    /** Stage a comparison while the user is choosing the first sampling square.
+     * @param {boolean} placingBox Whether the histogram placement page is open.
+     * @return {void}
+     */
+    setBoxPlacement(placingBox) {
+        if (placingBox === this.placingBox) return;
+        this.placingBox = placingBox;
+        this.mode.checked = !this.panel.hidden;
+    }
+
+    /** @return {boolean} Whether the user chose a paired histogram for the square about to be placed. */
+    get compareNextBox() {
+        return this.placingBox && this.mode.checked && !this.mode.disabled && !this.root.hidden;
     }
 
     /**
@@ -466,7 +482,7 @@ export class BivariateRasterControlsView {
      * @return {void}
      */
     renderMode(state) {
-        this.mode.value = state.active ? "bivariate" : "overlay";
+        if (!this.placingBox || !this.panel.hidden || state.active) this.mode.checked = state.active;
         this.panel.hidden = !state.active;
         this.statisticsPanel.hidden = !state.active;
         if (!state.active) {
@@ -1271,9 +1287,10 @@ export class BivariateRasterControlsView {
         this.histogramSummary.textContent = summary;
     }
 
-    /** Forward explicit overlay/bivariate selection. @return {void} */
+    /** Apply the comparison choice to the open result, or leave it staged until placement. @return {void} */
     #handleModeChange() {
-        this.handlers?.onBivariateModeChange(this.mode.value);
+        if (this.placingBox && this.panel.hidden) return;
+        this.handlers?.onBivariateModeChange(this.mode.checked ? "bivariate" : "overlay");
     }
 
     /** Forward one coordinated palette selection. @return {void} */

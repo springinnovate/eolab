@@ -3450,23 +3450,6 @@ div.chart-tooltip {
   box-shadow: none;
 }
 
-.raster-bivariate-controls {
-  position: static;
-  display: grid;
-  width: 100%;
-  max-height: none;
-  order: initial;
-  grid-template-rows: auto auto;
-  gap: 12px;
-  margin: 0 0 14px;
-  overflow: visible;
-  border: 1px solid var(--border-2);
-  border-radius: 6px;
-  background: var(--surface-2);
-  padding: 12px;
-  box-shadow: none;
-}
-
 .raster-appearance-body {
   min-height: 0;
   overflow: visible;
@@ -3494,15 +3477,17 @@ div.chart-tooltip {
 
 .raster-histogram-percentiles {
   min-inline-size: 0;
-  gap: 2px;
+  grid-template-columns: max-content minmax(36px, 1fr) max-content;
+  gap: 2px 5px;
   margin: 2px 0;
   border: 0;
   background: none;
   padding: 0;
 }
 .raster-histogram-percentiles label {
-  grid-template-columns: 6em minmax(36px, 1fr) minmax(90px, auto);
-  gap: 5px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: inherit;
 }
 .raster-histogram-percentiles input[type="range"] {
   height: 24px;
@@ -3526,6 +3511,7 @@ div.chart-tooltip {
   display: none;
 }
 .raster-histogram-percentiles .raster-percentile-status {
+  grid-column: 1 / -1;
   margin: 0;
   font-size: 0.68rem;
 }
@@ -3868,7 +3854,6 @@ article.raster-histogram-summary {
   margin-top: 10px;
 }
 
-.raster-bivariate-controls label,
 .raster-bivariate-palette-controls label {
   display: grid;
   gap: 5px;
@@ -3877,7 +3862,6 @@ article.raster-histogram-summary {
   font-weight: 600;
 }
 
-.raster-bivariate-controls select,
 .raster-bivariate-palette-controls select {
   min-width: 0;
   border: 1px solid var(--border-1);
@@ -4875,8 +4859,16 @@ article.raster-histogram-summary {
 }
 
 #map-histogram-panel, #models-panel, #vector-feature-inspector.task-page { padding: 17px 19px 20px; }
+.histogram-task-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin-bottom: 6px;
+}
 #map-inspection :is(#histogram-result-title, #histogram-placement-title) {
-  margin: 0 0 6px;
+  margin: 0;
   font-size: 1rem;
   line-height: 1.25;
 }
@@ -4902,7 +4894,12 @@ article.raster-histogram-summary {
 
 #map-histogram-panel .raster-histogram-summary { padding: 0; border: 0; background: transparent; gap: 2px; }
 #map-histogram-panel .raster-histogram-summary-name { font-size: 0.88rem; line-height: 1.3; }
-#map-histogram-panel .histogram-bar-height-scale { gap: 4px; font-size: 0.76rem; }
+#map-histogram-panel .histogram-bar-height-scale { width: fit-content; gap: 4px; font-size: 0.76rem; }
+#map-histogram-panel :is(.histogram-navigator, .raster-histogram-percentiles) {
+  box-sizing: border-box;
+  inline-size: min(100%, clamp(13.5rem, 66%, 17rem));
+  justify-self: start;
+}
 #map-histogram-panel .histogram-navigator { padding-block: 0; }
 #map-histogram-panel .raster-histogram-summary + .raster-histogram-summary { padding-top: 4px; border-top: 1px solid var(--border-1); }
 #map-histogram-panel .raster-histogram-summary-select { padding: 0; }
@@ -4921,17 +4918,17 @@ article.raster-histogram-summary {
 #map-histogram-panel .raster-histogram { grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; border: 0; background: transparent; }
 #map-histogram-panel .raster-histogram-body { overflow: visible; padding: 0; }
 #map-histogram-panel .raster-bivariate-axis-key { margin: 6px 0; }
-#map-histogram-panel .raster-bivariate-controls {
-  gap: 4px;
-  margin: 12px 0 0;
-  padding: 10px 0 0;
-  border: 0;
-  border-top: 1px solid var(--border-1);
-  background: transparent;
+.raster-bivariate-controls { min-width: 0; }
+.raster-bivariate-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  color: var(--text-1);
+  font-size: var(--font-size-ui);
+  cursor: pointer;
 }
-#map-histogram-panel .raster-bivariate-controls label { width: fit-content; max-width: 100%; }
-#map-histogram-panel .raster-bivariate-controls select { padding: 4px 24px 4px 6px; font-size: 0.72rem; }
-#map-histogram-panel .raster-bivariate-status { margin: 0; font-size: 0.7rem; }
+.raster-bivariate-controls input { margin: 0; accent-color: var(--brand); }
 .layer-style-header { position: sticky; top: 0; z-index: 1; background: var(--surface-1); display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .layer-style-header h2 { margin: 0; font-size: 1rem; }
 #layer-style-title { overflow-wrap: anywhere; font-weight: 600; font-size: 0.85rem; }
@@ -5559,7 +5556,6 @@ article.raster-histogram-summary {
   font-size: 0.68rem;
   font-variant-numeric: tabular-nums;
 }
-.histogram-bin-width { margin-inline-start: auto; }
 .histogram-navigator { min-width: 0; padding-block: 3px; }
 .histogram-overview {
   position: relative;
@@ -5629,6 +5625,21 @@ article.raster-histogram-summary {
 .histogram-range-fields { display: grid; margin: 2px 0; font-size: 0.76rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: 5px; }
 .histogram-range-fields label { display: grid; gap: 3px; min-width: 0; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
 .histogram-range-fields input { box-sizing: border-box; width: 100%; min-width: 0; padding: 4px; text-align: right; font-variant-numeric: tabular-nums; }
+/* The editable value keeps its full precision. Its short readout fits the resting field. */
+.histogram-limit-field { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.histogram-limit-field > * { grid-area: 1 / 1; }
+.histogram-limit-field > span {
+  align-self: center;
+  padding-inline: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.histogram-limit-field input:not(:focus):not([aria-invalid="true"]) { color: transparent; }
+.histogram-limit-field input:is(:focus, [aria-invalid="true"]) + span { visibility: hidden; }
 .histogram-range-fields .secondary-button { margin: 0; padding: 4px 6px; white-space: nowrap; }
 .histogram-range-status { margin: 2px 0; font-size: 0.72rem; color: var(--text-2); }
 .histogram-range-status:empty { display: none; }

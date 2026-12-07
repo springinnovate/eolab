@@ -21,8 +21,6 @@ import { requireRasterControl } from "./required-control.js";
  * @property {(statistics:Object,range:number[],signal:AbortSignal)=>Promise<import("./continuous-histogram-controls.js").HistogramBins>} onLoadHistogramRange Recount the same source and area within numeric limits.
  * @property {(key: string) => void} onSelectHistogram Activates one retained
  * raster whose histogram summary was selected.
- * @property {(key: string) => void} onStyleHistogram Opens Style for one
- * retained raster represented by a histogram summary.
  * @property {(key:string)=>void} [onRetryHistogram] Retry this raster's histogram.
  * @property {(key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings)=>void}
  * onHistogramPercentiles Update this view's percentile inspection and rescale choice.
@@ -51,7 +49,6 @@ import { requireRasterControl } from "./required-control.js";
 
 /**
  * @typedef {Object} HistogramSummaryCard
- * @property {HTMLButtonElement} styleButton Shortcut to the layer's appearance editor.
  * @property {string} key Raster identity.
  * @property {string} signature Serialized presentation last rendered in the card.
  * @property {HTMLElement} root Article owning the chart and actions.
@@ -228,7 +225,6 @@ export class RasterHistogramControlsView {
         this.styleEditingEnabled = enabled;
         this.detailPercentileControls?.setStyleEditingEnabled(enabled);
         for (const card of this.summaryCards.values()) {
-            card.styleButton.hidden = !enabled;
             card.percentileControls?.setStyleEditingEnabled(enabled);
         }
     }
@@ -405,7 +401,6 @@ export class RasterHistogramControlsView {
             () => presentation.style, valueLabel, () => this.detailPercentileControls?.markers ?? []);
         this.detailAxisControls = controls;
         const scale = controls.createBarHeightScaleControl();
-        scale.append(controls.binWidth);
         this.detailBarHeightHost.replaceChildren(controls.pixelCount, scale);
         controls.setEnabled(this.histogram.getAttribute("aria-busy") !== "true");
         presentation.redraw = redraw;
@@ -570,37 +565,24 @@ export class RasterHistogramControlsView {
             card.chart = chart;
             card.redraw = redraw;
             const scale = controls.createBarHeightScaleControl();
-            scale.append(controls.binWidth);
             content.append(controls.pixelCount, scale, chart, controls.navigator.root);
             if (card.percentileControls) content.append(card.percentileControls.root);
         } else if (!presentationUnavailable && summary.state === "ready" && summary.counts !== null && summary.counts.length > 0) {
             content.append(this.#createSummaryPreview(summary));
         }
         if (card.percentileControls && card.chart === null) content.append(card.percentileControls.root);
-        const actions = this.documentContext.createElement("div");
-        actions.className = "raster-histogram-summary-actions";
-        const style = this.documentContext.createElement("button");
-        style.type = "button";
-        style.className = "secondary-button";
-        style.textContent = "Style this raster";
-        card.styleButton = style;
-        style.hidden = !this.styleEditingEnabled;
-        style.setAttribute("aria-controls", "layer-style-editor");
-        style.setAttribute("aria-label", `Style ${summary.label}`);
-        this.#bindSummaryAction(card, style, "onStyleHistogram");
-        actions.append(style);
-        if (summary.automatic) {
-            if (summary.canRetry) {
-                const retry = this.documentContext.createElement("button");
-                retry.type = "button";
-                retry.className = "secondary-button";
-                retry.textContent = "Retry histogram";
-                retry.setAttribute("aria-label", `Retry histogram for ${summary.label}`);
-                this.#bindSummaryAction(card, retry, "onRetryHistogram");
-                actions.append(retry);
-            }
+        if (summary.automatic && summary.canRetry) {
+            const actions = this.documentContext.createElement("div");
+            actions.className = "raster-histogram-summary-actions";
+            const retry = this.documentContext.createElement("button");
+            retry.type = "button";
+            retry.className = "secondary-button";
+            retry.textContent = "Retry histogram";
+            retry.setAttribute("aria-label", `Retry histogram for ${summary.label}`);
+            this.#bindSummaryAction(card, retry, "onRetryHistogram");
+            actions.append(retry);
+            container.append(actions);
         }
-        container.append(actions);
         return card;
     }
 

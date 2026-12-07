@@ -256,8 +256,14 @@ export class MapInspectionController {
         (target || this.homeHeading).focus();
     }
 
-    /** Show placement instructions while the map previews the next sampling box. @return {void} */
-    showHistogramPlacement() { this.#visitPage("histogram-placement"); }
+    /** Open the sampled square's histogram, or show where to place the first square.
+     * @param {boolean} hasSampledSquare Whether the raster viewer has a current sampling square.
+     * @return {void}
+     */
+    inspectAreaHistogram(hasSampledSquare) {
+        if (hasSampledSquare) this.showHistogram();
+        else this.#visitPage("histogram-placement");
+    }
 
     /** Open the page for drawing a selection on one vector layer. @return {void} */
     showLasso() { this.#visitPage("lasso"); }

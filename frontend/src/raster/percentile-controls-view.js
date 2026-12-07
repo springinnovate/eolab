@@ -1,6 +1,6 @@
 /** Inspect histogram percentiles and opt into rescaling one raster view. */
 import { estimateRasterHistogramPercentile } from "./statistics.js";
-import { formatRasterPixelValue } from "./value-format.js";
+import { formatHistogramMagnitude } from "./histogram-axes.js";
 import { clampHistogramPercentileInput } from "./percentile-slider-input.js";
 
 /** @typedef {{lower:number,middle:number,upper:number,rescale:boolean}} HistogramPercentileSettings */
@@ -139,7 +139,7 @@ export class RasterPercentileControlsView {
             const value = this.statistics === null ? null
                 : estimateRasterHistogramPercentile(this.statistics, this.settings[name]);
             this.estimates[name] = value;
-            const text = `${this.settings[name]}% ≈ ${value === null ? "—" : formatRasterPixelValue(value)}`;
+            const text = `${this.settings[name]}% ≈ ${value === null ? "—" : formatHistogramMagnitude(value, 4)}`;
             this.values[name].textContent = text;
             this.inputs[name].disabled = this.statistics === null;
             this.inputs[name].setAttribute("aria-valuetext", text);

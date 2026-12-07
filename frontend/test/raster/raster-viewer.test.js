@@ -406,8 +406,8 @@ function createFakeControlsView() {
         setUnivariateHistogramVisible(isVisible) {
             this.univariateHistogramVisible = isVisible;
         },
-        setBivariateAvailability(canEnter, guidance) {
-            this.bivariateAvailability = { canEnter, guidance };
+        setBivariateAvailability(canEnter, guidance, hasPair) {
+            this.bivariateAvailability = { canEnter, guidance, hasPair };
         },
         readBivariatePercentiles(axis) {
             return this.bivariatePercentiles?.[axis] ?? { lower: 5, middle: 50, upper: 95, rescale: false };
@@ -3037,7 +3037,6 @@ test("published styles survive histogram, palette, category and paired actions w
     const publishedStatistics = createDeferred();
     const h = visibleLayerFixture(item => item.id === "second" ? publishedStatistics.promise :
         Promise.resolve(createLayerStatistics(item)), {clock}, {styleEditingEnabled: false,
-        onStyleRequested: key => styleRequests.push(key),
         onBivariateRenderingChange: keys => renderingSelections.push(keys)});
     h.controlsView.openBivariateStyle = () => styleRequests.push("paired");
     try {
@@ -3059,7 +3058,6 @@ test("published styles survive histogram, palette, category and paired actions w
         const ordinary = layer.parameters.env;
         const actions = h.controlsView.handlers;
         assert.equal(h.viewer.openStyle(x.entry.key), false);
-        actions.onStyleHistogram(x.entry.key);
         actions.onAppearanceModeChange("categorical");
         actions.onCategoricalStyleChange();
         actions.onPaletteChange();
@@ -3088,6 +3086,33 @@ test("published styles survive histogram, palette, category and paired actions w
         h.viewer.setStyleEditingEnabled(false);
         assert.equal(layer.parameters.env, ordinary);
         assert.equal(layer.opacity, 0.35);
+        assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
+    } finally { h.destroy(); }
+});
+
+test("placing the first square in 2D reads just that box for the visible pair", async () => {
+    const pairedAreas = [];
+    const h = visibleLayerFixture(async (item, area) => createLayerStatistics(item, area), {
+        loadPairedStatistics: async (_x, _y, area) => {
+            pairedAreas.push(area);
+            return pairedStatistics();
+        },
+    });
+    try {
+        await h.viewer.show(createRasterItem("first"));
+        assert.equal(h.controlsView.bivariateAvailability.hasPair, false);
+        await h.viewer.show(createRasterItem("second"));
+        assert.equal(h.controlsView.bivariateAvailability.hasPair, true);
+        h.controlsView.compareNextBox = true;
+        h.viewer.setSamplingBoxPointerEnabled(true, {explicit: true});
+        assert.deepEqual(pairedAreas, []);
+        h.viewer.exploreAt({lng: 4, lat: 2}, {histogram: true});
+        await flushPromises();
+        assert.equal(h.controlsView.bivariateMode.active, true);
+        const area = h.viewer.getSelectedArea();
+        assert.equal(area.kind, "samplingBox");
+        assert.deepEqual(area.samplingBox.center, {longitude: 4, latitude: 2});
+        assert.deepEqual(pairedAreas, [area]);
         assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
     } finally { h.destroy(); }
 });
@@ -3354,7 +3379,7 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     const originals = h.mapLayers.retainedRecords.map(record => structuredClone(record.state.rasterStyle));
     const styleKey = h.mapLayers.retainedRecords[0].entry.key;
     assert.equal(h.viewer.openPairedStyle(styleKey), false);
-    pairedView.mode.value = "bivariate";
+    pairedView.mode.checked = true;
     pairedView.mode.dispatchEvent(new Event("change"));
     await flushPromises();
     documentContext.querySelectorAll = () => [];
@@ -3407,7 +3432,7 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     assert.equal(pairedView.labels.xStyle.midpoint, 124);
     assert.equal(pairedView.labels.yStyle.midpoint, 8);
     assert.equal(pairedView.rangeControls.x.label.textContent, pairedView.labels.xLabel);
-    pairedView.mode.value = "overlay";
+    pairedView.mode.checked = false;
     pairedView.mode.dispatchEvent(new Event("change"));
     assert.equal(h.viewer.openPairedStyle(styleKey), false);
     editor.destroy();

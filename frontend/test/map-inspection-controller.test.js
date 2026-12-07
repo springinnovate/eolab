@@ -1166,6 +1166,15 @@ test("annotation click details remain active while independent raster and vector
     h.controller.destroy();
 });
 
+test("choosing the area histogram task reopens the sampled square or starts placement", () => {
+    const h = fixture();
+    h.controller.inspectAreaHistogram(false);
+    assert.equal(h.controller.activeTool, "histogram-placement");
+    h.controller.inspectAreaHistogram(true);
+    assert.equal(h.controller.activeTool, "histogram");
+    h.controller.destroy();
+});
+
 test("one sidebar editor follows the active sampling task and keeps each task's area", () => {
     const h = fixture();
     const view = new RasterSamplingAreaControlsView(h.doc);
@@ -1178,7 +1187,7 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
         {setSamplingAreaContext: (context, placingBox) => view.setAreaContext(context, placingBox)}, h.controller);
     view.setSampleWindowSize(200, 14000);
     view.setSamplingAreaMode("wholeRaster", "Whole raster");
-    h.controller.showHistogramPlacement();
+    h.controller.inspectAreaHistogram(false);
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-placement-controls"));
     assert.equal(view.mapBoxControls.hidden, false);
     assert.equal(view.isSamplingBoxSelected(), false, "opening placement does not commit an area");

@@ -1385,7 +1385,9 @@
             </div>
           </section>
           <section id="histogram-placement-page" class="task-page" aria-labelledby="histogram-placement-title" hidden>
-            <h2 id="histogram-placement-title" class="task-heading" tabindex="-1">Inspect area histogram</h2>
+            <div class="histogram-task-header" id="histogram-placement-header">
+              <h2 id="histogram-placement-title" class="task-heading" tabindex="-1">Inspect area histogram</h2>
+            </div>
             <p id="histogram-placement-hint" class="task-description">Add a raster layer, then click the map to sample it.</p>
             <div id="histogram-placement-controls">
               <div id="raster-sampling-editor">
@@ -1410,7 +1412,14 @@
           </section>
           <section id="map-histogram-panel" role="region"
             aria-labelledby="map-click-histogram" hidden>
-            <h2 id="histogram-result-title" class="task-heading" tabindex="-1">Area histogram</h2>
+            <div class="histogram-task-header" id="histogram-result-header">
+              <h2 id="histogram-result-title" class="task-heading" tabindex="-1">Area histogram</h2>
+              <section class="raster-bivariate-controls" id="raster-bivariate-controls"
+                data-eomap-region="raster-interpretation" aria-label="Histogram mode" hidden>
+                <label><input type="checkbox" id="raster-comparison-mode" aria-describedby="raster-bivariate-status"> Compare in 2D</label>
+                <p class="raster-bivariate-status" id="raster-bivariate-status" role="status"></p>
+              </section>
+            </div>
             <div id="histogram-result-controls"></div>
             <section id="map-histogram-overview" class="raster-histogram-overview"
               aria-label="Visible raster histograms">
@@ -1534,21 +1543,6 @@
                   role="status" aria-live="polite" aria-atomic="true"></p>
               </div>
             </section>
-            <details class="task-options">
-              <summary>Histogram mode</summary>
-              <section class="raster-bivariate-controls" id="raster-bivariate-controls"
-                data-eomap-region="raster-interpretation" aria-label="Histogram mode">
-                <label for="raster-comparison-mode">
-                  <span class="visually-hidden">Histogram mode</span>
-                  <select id="raster-comparison-mode" aria-describedby="raster-bivariate-status">
-                    <option value="overlay">1D – visible rasters</option>
-                    <option value="bivariate">2D – compare rasters</option>
-                  </select>
-                </label>
-                <p class="raster-bivariate-status" id="raster-bivariate-status"
-                  role="status" aria-live="polite" aria-atomic="true"></p>
-              </section>
-            </details>
           </section>
 <section id="vector-filter-panel" hidden role="region"
   aria-labelledby="map-inspection-tab-filter vector-filter-title">
