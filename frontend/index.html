@@ -650,11 +650,23 @@
         <div id="map-filter-indicators" class="map-filter-indicators" hidden></div>
       </div>
 
-      <aside id="map-inspection" data-pixel-picker-obstacle popover="manual" aria-label="All tasks" aria-describedby="map-inspection-context">
+      <aside id="map-inspection" data-pixel-picker-obstacle popover="manual" aria-label="Choose a tool" aria-describedby="map-inspection-context">
         <header class="map-tools-header map-inspection-dock-header">
-          <button id="map-task-back" type="button" class="task-back" hidden><span aria-hidden="true">‹</span> Back<span id="map-task-back-to"></span></button>
-          <strong id="map-tool-name">Workspace</strong>
-          <button id="map-tool-chooser" type="button" class="task-back" aria-controls="workspace-tool-actions" hidden>All tasks</button>
+          <h2 id="task-directory-heading" tabindex="-1">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>
+            Choose a tool
+          </h2>
+          <button id="map-tool-chooser" type="button" aria-controls="workspace-tool-actions" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>
+            Choose a tool
+          </button>
+          <span class="immediate-action-help">
+            <button id="map-task-back" type="button" aria-labelledby="map-task-back-to" hidden>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
+              Back
+            </button>
+            <span id="map-task-back-to" class="immediate-action-tooltip" role="tooltip"></span>
+          </span>
           <button id="toggle-map-inspection-dock" type="button" class="task-hide" aria-controls="map-inspection" aria-expanded="true">Hide panel</button>
         </header>
         <div class="map-inspection-feedback">
@@ -662,7 +674,6 @@
           <p id="map-click-feature-status" class="map-inspection-raster-feedback" role="status" hidden></p>
         </div>
         <nav id="workspace-tool-actions" class="task-page" aria-labelledby="task-directory-heading">
-          <h2 id="task-directory-heading" class="task-heading" tabindex="-1">Choose a task</h2>
           <section class="task-section" aria-labelledby="inspect-map-heading">
             <h3 id="inspect-map-heading">Inspect the map</h3>
             <div class="task-list">

@@ -107,7 +107,7 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     h.tools.setMode('lasso');
     assert.equal(h.map.dragEnabled,false);
     const pan = h.directoryButtons.find(button => button.dataset.taskMode === 'pan');
-    assert.ok(pan, 'A person can leave lasso for Pan from All tasks');
+    assert.ok(pan, 'A person can leave lasso for Pan from Choose a tool');
     pan.dispatchEvent(new Event('click'));
     assert.equal(h.document.activeElement, h.container);
     assert.equal(h.modeStatus.textContent, 'Drag to move the map.');

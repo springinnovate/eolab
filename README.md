@@ -31,9 +31,9 @@ Search the **Catalog** by place name, filename, keyword, author, paper title, or
 
 In **Map contents**, show, hide, rename, or reorder layers. The first layer draws on top. Duplicate a layer to try a second style or filter and keep both views. Copy a style between compatible layers, and use the legend to show readers what the colors mean.
 
-With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, choose **All tasks → More map tools → Show place search**.
+With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, choose **Choose a tool → More map tools → Show place search**.
 
-The right panel starts at **All tasks**. Choose an inspection or analysis to open its page. **Back** returns to the previous task and its map mode, up to ten visits. For example, after editing a polygon, use Back to resume the tool setup with your inputs. **All tasks** opens the directory. **Continue** appears when there are selected features or an unfinished tool setup. Choose **Start a data tool** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **More map tools → Settings** and turn off **Fade panels when idle**.
+The right panel opens at **Choose a tool**. Select an inspection or analysis to open its page. **Back** returns to the previous task and its map mode, up to ten visits. For example, after editing a polygon, use Back to resume the tool setup with your inputs. **Choose a tool** reopens the directory. **Continue** appears when there are selected features or an unfinished tool setup. Choose **Start a data tool** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **More map tools → Settings** and turn off **Fade panels when idle**.
 
 <details>
 <summary>Color scales, category names, and vector labels</summary>
@@ -46,7 +46,7 @@ Use a color gradient for continuous measurements such as rainfall. A percentile 
 
 ### Inspect a place and compare measurements
 
-Drag to move around the map. To leave an inspection or lasso and pan without selecting anything, choose **All tasks → More map tools → Pan map**. Choose **Inspect point** and click the map for raster values and features at that location. Choose a layer in the result to inspect its features. **Lasso features** selects features in one vector layer. Reopen a selection from **All tasks → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
+Drag to move around the map. To leave an inspection or lasso and pan without selecting anything, choose **Choose a tool → More map tools → Pan map**. Choose **Inspect point** and click the map for raster values and features at that location. Choose a layer in the result to inspect its features. **Lasso features** selects features in one vector layer. Reopen a selection from **Choose a tool → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
 
 To show friendly field names, units, or currency in **Features**, choose **Edit units and field names** on the vector layer card. This works even when the layer is hidden. Choose **Download prefilled CSV** to get the layer’s current settings. Keep `field` unchanged, enter friendly names in `display_name`, and save the file as UTF-8 CSV. Choose **Upload edited CSV**, review the changes, then choose **Apply to this layer**. Applying the CSV replaces the display settings for that layer view. To preview changes using a feature’s actual values, open **Edit units and field names** from the Feature inspector.
 

@@ -855,7 +855,7 @@ export class ModelsView {
         this.renderDeletions(state.deletions ?? []);
         this.renderLibraryItems(state.library, state.query);
         let libraryStatus = this.elements["library-items"].children.length || state.libraryError ? "" : "No matching tools.";
-        if (state.noModelsSelected) libraryStatus = "This map offers no models for new runs. Open View runs from All tasks to see earlier work.";
+        if (state.noModelsSelected) libraryStatus = "This map offers no models for new runs. To see earlier work, open Choose a tool and select View runs.";
         if (state.missingModels) libraryStatus = "A model selected for this map is unavailable on this site. Ask the map publisher to review the choices.";
         this.elements["library-status"].textContent = state.loading ? "Loading data tools…" : libraryStatus;
         this.renderSetup(state); this.renderSubmissionStatus(state); this.renderRun(state);

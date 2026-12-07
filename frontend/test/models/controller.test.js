@@ -291,7 +291,7 @@ test("Models navigation retains an unfinished setup and focuses actual model and
         openers[page].click();
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(h.controller.state.page, page);
-        assert.equal(h.tabContext.label, { library: "Choose a tool", setup: model.title, runs: "Runs" }[page]);
+        assert.equal(h.tabContext.label, { library: "Data tool library", setup: model.title, runs: "Runs" }[page]);
         assert.equal(doc.activeElement, page === "setup" ? view.elements["setup-heading"] : view.elements.heading);
         assert.equal(openers.setup.hidden, false);
         assert.equal(h.controller.state.draft, draft);

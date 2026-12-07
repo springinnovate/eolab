@@ -232,7 +232,7 @@ test("Map contents owns compact rows; the bounded map-tool dock owns styling", (
     const retained = requireElementRange("map-inspection-tabs");
     assert.ok(retained.start > directory.start && retained.end < directory.end);
     assert.match(editor.source, /role="region"/);
-    assert.match(inspection.source, /aria-label="All tasks"/);
+    assert.match(inspection.source, /aria-label="Choose a tool"/);
     assert.match(retained.source, /aria-label="Open views"/);
     assert.match(directory.source, /id="open-raster-series-dock"[\s\S]*?aria-controls="raster-series"/);
     assert.doesNotMatch(inspection.source, /popovertarget="workspace-tool-actions"/);
@@ -536,7 +536,7 @@ test("map overlays retain explicit non-reparenting region ownership", () => {
     );
 });
 
-test("All tasks opens one native directory with distinct launch and return actions", () => {
+test("Choose a tool opens one native directory ahead of the Back and Hide panel actions", () => {
     const actions = requireElementRange("workspace-tool-actions");
     const dock = requireElementRange("map-inspection");
     assert.ok(actions.start > dock.start && actions.end < dock.end);
@@ -548,9 +548,12 @@ test("All tasks opens one native directory with distinct launch and return actio
     }
     const chooser = requireElementRange("map-tool-chooser");
     assert.match(chooser.source, /aria-controls="workspace-tool-actions"/);
-    assert.match(chooser.source, /All tasks<\/button>/);
-    assert.doesNotMatch(chooser.source, /id="map-tool-name"/);
-    assert.ok(requireElementRange("map-tool-name").start < chooser.start);
+    const back = requireElementRange("map-task-back");
+    const heading = requireElementRange("task-directory-heading");
+    assert.match(chooser.source, /Choose a tool\s*<\/button>/);
+    assert.match(heading.source, /Choose a tool\s*<\/h2>/);
+    assert.ok(heading.end < actions.start, "The directory heading belongs in the header");
+    assert.ok(chooser.end < back.start && back.end < requireElementRange("toggle-map-inspection-dock").start);
     for (const [id, mode, label] of [
         ["task-inspect-point", "pixel", "Inspect point"],
         ["task-inspect-histogram", "box", "Inspect area histogram"],

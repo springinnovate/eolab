@@ -1375,7 +1375,7 @@ export class ModelsController {
             return { key: "runs", label: "Runs", available: () => true, restore: () => this.navigate("runs") };
         }
         const selection = this.librarySelection;
-        return { key: selection ?? "library", label: selection ? "Tools for " + selection.label : "Choose a tool",
+        return { key: selection ?? "library", label: selection ? "Tools for " + selection.label : "Data tool library",
             available: () => true, restore: () => this.navigate("library", selection) };
     }
 

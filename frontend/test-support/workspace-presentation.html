@@ -301,7 +301,7 @@
         chooser.focus();
         const title = header.innerText;
         const height = header.offsetHeight;
-        check(height > 0 && isReachable(chooser), "All tasks must be reachable before a result arrives");
+        check(height > 0 && isReachable(chooser), "Choose a tool must be reachable before a result arrives");
         for (const state of ["loading", "ready", "error"]) {
           dock.setClickResult("histogram", { state });
           check(header.innerText === title && header.offsetHeight === height &&
@@ -439,7 +439,7 @@
       check(dock.activeTool === "models" && home.hidden && document.activeElement === back,
         "A background result replaced the foreground task or moved focus");
       back.click();
-      check(!home.hidden && document.activeElement === title, "All tasks did not focus the directory heading");
+      check(!home.hidden && document.activeElement === title, "Choose a tool did not focus the directory heading");
       check(directoryButton("map-inspection-tab-models").parentElement.innerText.includes("Ecosystem Condition"),
         "The retained Data tools entry lost its named setup");
       const feature = directoryButton("map-inspection-tab-feature");
@@ -511,8 +511,19 @@
         dock.showAnnotations();
         const previous = document.querySelector("#map-task-back");
         check(previous && isReachable(previous), "The polygon editor must offer Back to the tool setup");
-        check(previous.textContent.includes(model.title), "Back must name the tool being resumed");
+        check(previous.textContent.trim() === "Back", "The visible Back label grew to include the previous tool name");
+        const destination = document.getElementById(previous.getAttribute("aria-labelledby"));
+        check(destination?.textContent === "Back to " + model.title, "Back must identify the exact return destination for assistive technology");
+        const chooser = document.querySelector("#map-tool-chooser"), hide = document.querySelector("#toggle-map-inspection-dock");
+        const [chooseBox, backBox, hideBox] = [chooser, previous, hide].map(button => button.getBoundingClientRect());
+        const minTarget = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+        check(chooser.textContent.trim() === "Choose a tool" && chooseBox.right <= backBox.left && backBox.right <= hideBox.left &&
+          Math.min(chooseBox.bottom, backBox.bottom, hideBox.bottom) > Math.max(chooseBox.top, backBox.top, hideBox.top) &&
+          [chooseBox, backBox, hideBox].every(box => box.height >= minTarget && box.width >= minTarget),
+          "Choose a tool, Back and Hide panel must fit in order on one row with usable targets");
         previous.focus();
+        await settleLayout();
+        check(getComputedStyle(destination).opacity > 0 && isReachable(previous), "Focusing Back must reveal the destination");
         previous.click();
         await settleLayout();
         check(isReachable(name) && name.value === "Watershed draft" && document.activeElement === setupTitle,
@@ -552,7 +563,9 @@
       const chooser = document.querySelector("#map-tool-chooser"), home = document.querySelector("#workspace-tool-actions");
       const heading = document.querySelector("#task-directory-heading");
       inspection.showToolActions();
-      check(isReachable(heading) && chooser.hidden && isReachable(collapseRight), "Home must expose Choose a task and Hide panel");
+      check(isReachable(heading) && heading.textContent.trim() === "Choose a tool" &&
+        heading.parentElement === collapseRight.parentElement && chooser.hidden && isReachable(collapseRight),
+        "Home must expose Choose a tool once, as the header heading beside Hide panel");
       const filterPanel = document.querySelector("#map-tools-toolbar");
       const indicators = document.querySelector("#map-filter-indicators");
       const dock = document.querySelector("#map-inspection");
@@ -594,7 +607,7 @@
         "Unavailable vector inspection must not leave an empty section on the point page");
       chooser.focus();
       chooser.click();
-      check(document.activeElement === heading && !home.hidden, "All tasks did not focus the directory heading");
+      check(document.activeElement === heading && !home.hidden, "Choose a tool did not focus the directory heading");
       const targetSize = matchMedia("(pointer: coarse)").matches ? 44 : 34;
       const chevron = getComputedStyle(document.querySelector("#toggle-map-layers"), "::after");
       // The chevron rotates about its center. Include its translation when measuring from the row's inner edge.

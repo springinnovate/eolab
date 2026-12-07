@@ -41,7 +41,6 @@ export class MapInspectionController {
         this.root = documentContext.querySelector("#map-inspection");
         this.toolbar = documentContext.querySelector("#map-tools-toolbar");
         this.panels = documentContext.querySelector("#map-inspection-panels");
-        this.toolName = documentContext.querySelector("#map-tool-name");
         this.dockContext = documentContext.querySelector("#map-inspection-context");
         this.tabList = documentContext.querySelector("#map-inspection-tabs");
         this.retainedTasks = documentContext.querySelector("#retained-map-tasks");
@@ -259,7 +258,7 @@ export class MapInspectionController {
     }
 
     /**
-     * Return to All tasks and focus its title or a requested directory command.
+     * Open the tool directory and focus its heading or the requested command.
      * @param {string} [command] Selector of the command to reveal.
      * @return {void}
      */
@@ -307,7 +306,7 @@ export class MapInspectionController {
         }
     }
 
-    /** Remember only distinct foreground visits. All tasks is a chooser between those visits.
+    /** Remember distinct foreground visits, skipping detours through the tool directory.
      * @return {void}
      */
     #rememberCurrent() {
@@ -362,7 +361,7 @@ export class MapInspectionController {
                 (visit.mode && visit.mode !== mode && this.#mapModes.available(visit.mode))));
     }
 
-    /** Update the Back destination after the map owner changes pointer mode or viewer permissions.
+    /** Update the accessible name and tooltip for Back with the last available destination.
      * @return {void}
      */
     refreshBackButton() {
@@ -372,8 +371,7 @@ export class MapInspectionController {
             const tool = this.tools.find(candidate => candidate.name === previous.name);
             const label = previous.page?.label ?? tool?.label ??
                 (previous.name === "pan" ? "Pan map" : this.taskPages.get(previous.name).querySelector("h2")?.textContent || "task");
-            this.backDestination.textContent = " to " + label;
-            this.backButton.title = "Back to " + label;
+            this.backDestination.textContent = "Back to " + label;
         }
     }
 
@@ -1046,14 +1044,14 @@ export class MapInspectionController {
         this.panels.hidden = this.minimized || home;
         this.toolActions.hidden = this.minimized || !home;
         this.mapToolsButton.hidden = home;
-        this.toolName.hidden = !home || !this.backButton.hidden;
+        this.homeHeading.hidden = !home;
         this.parentButton.hidden = !this.fromFeatures || this.feature.hidden;
         for (const [name, panel] of this.taskPages) panel.hidden = this.minimized || name !== this.activeTool;
         this.root.setAttribute("data-minimized", String(this.minimized));
         this.root.setAttribute("data-active-tool", this.activeTool ?? "");
         const tool = this.tools.find(entry => entry.name === this.activeTool);
-        this.toolName.textContent = home ? "Workspace" : tool?.label || this.taskPages.get(this.activeTool)?.querySelector?.("h2")?.textContent || "Map tasks";
-        this.root.setAttribute("aria-label", home ? "All tasks" : this.toolName.textContent);
+        const panelLabel = home ? "Choose a tool" : tool?.label || this.taskPages.get(this.activeTool)?.querySelector?.("h2")?.textContent || "Map tools";
+        this.root.setAttribute("aria-label", panelLabel);
         this.collapseButton.setAttribute("aria-expanded", String(!this.minimized));
         this.expandButton.setAttribute("aria-expanded", String(!this.minimized));
         const featureResult = this.clickResults.find(entry => entry.name === "feature");
