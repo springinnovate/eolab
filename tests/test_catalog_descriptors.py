@@ -6,6 +6,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 from typing import Any, IO
+from unittest.mock import patch
 
 import numpy
 import pytest
@@ -346,6 +347,14 @@ def test_removed_cross_directory_descriptor_restores_spatial_item_in_partial_sco
     sidecar.unlink()
     assert scan(tmp_path, writer, paths=(payload,))["failed"] == 0
     assert DESCRIPTOR_SOURCE_KEY in writer.write_session.items[key]["assets"]
+    with patch.object(
+        Path, "iterdir", side_effect=PermissionError("cannot list payload")
+    ):
+        status = scan(tmp_path, writer, paths=(metadata,))
+    assert status["errors"] == [
+        {"path": "metadata/depth.eolab.yaml", "error": "cannot list payload"}
+    ]
+    assert DESCRIPTOR_SOURCE_KEY in writer.write_session.items[key]["assets"]
     assert scan(tmp_path, writer, paths=(metadata,))["failed"] == 0
     assert DESCRIPTOR_SOURCE_KEY not in writer.write_session.items[key]["assets"]
 
@@ -673,6 +682,34 @@ def test_nonspatial_descriptor_move_keeps_declared_identity(tmp_path: Path) -> N
     assert (
         item["assets"][DESCRIPTOR_SOURCE_KEY]["href"]
         == (tmp_path / "new.eolab.yaml").as_uri()
+    )
+
+
+def test_moved_raster_directory_retires_the_old_catalog_item(tmp_path: Path) -> None:
+    """Keep only the raster at its new location after a full catalog rescan.
+
+    Args:
+        tmp_path: Isolated mount containing the raster and its sidecar.
+    """
+    old = tmp_path / "old"
+    old.mkdir()
+    write_raster(old / "depth.tif")
+    write_descriptor(
+        old / "depth.tif.eolab.yaml", descriptor_document("depth.tif", kind="raster")
+    )
+    writer = RecordingCatalogWriter()
+    assert scan(tmp_path, writer)["failed"] == 0
+    (old_key,) = writer.write_session.items
+
+    moved = old.rename(tmp_path / "moved")
+    status = scan(tmp_path, writer)
+    assert status["errors"] == []
+    assert old_key not in writer.write_session.items
+    (item,) = writer.write_session.items.values()
+    assert item["properties"]["title"] == "Study data"
+    assert (
+        item["assets"]["data"][ASSET_SOURCE_KEY]["href"]
+        == (moved / "depth.tif").as_uri()
     )
 
 
