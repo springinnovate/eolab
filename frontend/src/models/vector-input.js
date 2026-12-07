@@ -367,7 +367,9 @@ class VectorInputView {
         this.ui.options(this.source, [{value: "", label: state.capturedSource ? state.capturedSource.label : captured ? "Layer and filter from original run" : "Choose a vector layer…"},
             ...state.vectors.map(value => ({value: value.key, label: value.label}))], state.vectorKey);
         this.source.required = !captured;
-        this.scope.value = state.featureScope; this.scope.disabled = Boolean(captured);
+        this.scope.value = state.featureScope;
+        this.scope.disabled = Boolean(captured);
+        this.scope.parentElement.hidden = Boolean(captured);
         const unavailableFields = [];
         for (const [role, field] of Object.entries(this.definition.fields ?? {})) {
             if (this.renderField(this.fields[role], field, state.fields[role], source, captured ? [state.fields[role]] : null)) unavailableFields.push(field.label);

@@ -145,6 +145,7 @@ test("a tool opened from a lasso keeps its source, matching features and editabl
     const controls = h.view.setup.inputs.features;
     assert.equal(controls.source.children[0].textContent, pickedLayer.label);
     assert.equal(controls.scope.disabled, true);
+    assert.equal(controls.scope.parentElement.hidden, true);
 
     const secondLasso = {type: "Polygon", coordinates: [[[8, 8], [9, 8], [9, 9], [8, 8]]]};
     const replacement = {...selection, itemId: "east-regions", filter: {...predicate,
