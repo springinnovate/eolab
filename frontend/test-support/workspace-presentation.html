@@ -315,10 +315,10 @@
         "Feature inspection lost its own error feedback");
     }
 
-    /** Check that a sampled layer's scale, zoom and percentiles all fit in the open task panel.
+    /** Check the width of ordinary and paired chart controls and the visibility of a sampled layer’s controls.
      * @param {MapInspectionController} dock Mounted task panel.
      * @returns {Promise<void>} Resolves after the sampled chart has been checked at this viewport size.
-     * @throws {Error} If an essential chart control needs scrolling or the phone sheet covers the map.
+     * @throws {Error} If controls stretch across a chart, a sampled layer’s controls need scrolling or the phone sheet covers the map.
      */
     async function checkHistogramControlVisibility(dock) {
       dock.showHistogram();
@@ -336,14 +336,25 @@
         await settleLayout();
         const panel = document.querySelector("#map-inspection").getBoundingClientRect();
         const card = document.querySelector("#raster-histogram-list article");
+        const plotWidth = card.querySelector("svg.raster-histogram-chart").getBoundingClientRect().width;
         for (const selector of [".histogram-bar-height-scale", ".histogram-navigator", ".raster-histogram-percentiles"]) {
           const control = card.querySelector(selector).getBoundingClientRect();
-          const plotWidth = card.querySelector("svg.raster-histogram-chart").getBoundingClientRect().width;
           check(control.width <= plotWidth * 0.75, selector + " is " + control.width + "px wide beside a " + plotWidth + "px plot");
           check(control.height > 0 && control.top >= panel.top && control.bottom <= panel.bottom,
             selector + " must fit inside the task panel (" + control.top + "–" + control.bottom + " within " + panel.top + "–" + panel.bottom + ")");
         }
         if (innerWidth <= 700) check(panel.top >= 120, "The histogram leaves too little map space to place another square");
+        const paired = document.querySelector("#raster-bivariate-statistics");
+        const pairControls = document.querySelector("#raster-bivariate-panel");
+        paired.hidden = pairControls.hidden = false;
+        try {
+          for (const selector of [".raster-bivariate-palette-controls", "label[for='bivariate-x-middle']", "label[for='bivariate-y-middle']"]) {
+            const width = pairControls.querySelector(selector).getBoundingClientRect().width;
+            check(width > 0 && width <= plotWidth * 0.75, selector + " is " + width + "px wide beside the " + plotWidth + "px chart area");
+          }
+        } finally {
+          paired.hidden = pairControls.hidden = true;
+        }
       } finally {
         placement.append(widthEditor);
         view.unbind();

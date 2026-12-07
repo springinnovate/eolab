@@ -3802,15 +3802,6 @@ article.raster-histogram-summary {
     right: 8px;
     bottom: auto;
   }
-
-  .raster-percentile-controls:not(.raster-histogram-percentiles) label {
-    grid-template-columns: 42px minmax(60px, 1fr);
-  }
-
-  .raster-percentile-controls:not(.raster-histogram-percentiles) output {
-    grid-column: 2;
-    text-align: left;
-  }
 }
 
 @media (max-width: 1199px) and (max-height: 480px) {
@@ -3846,11 +3837,12 @@ article.raster-histogram-summary {
 /* Bivariate raster comparison ------------------------------------------ */
 
 .raster-bivariate-palette-controls {
+  width: fit-content;
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   margin-top: 10px;
 }
 
@@ -4024,7 +4016,8 @@ article.raster-histogram-summary {
 }
 
 .raster-bivariate-range label {
-  grid-template-columns: 68px minmax(60px, 1fr) minmax(105px, auto);
+  grid-template-columns: 5.5em minmax(36px, 1fr) 8em;
+  gap: 4px;
 }
 
 .raster-bivariate-range output {
@@ -4035,16 +4028,6 @@ article.raster-histogram-summary {
   display: flex;
   gap: 6px;
   font-weight: 400;
-}
-
-@media (max-width: 480px) {
-  .raster-bivariate-range label {
-    grid-template-columns: 68px minmax(60px, 1fr);
-  }
-
-  .raster-bivariate-range output {
-    grid-column: 2;
-  }
 }
 
 .raster-bivariate-range > p {
@@ -4895,7 +4878,7 @@ article.raster-histogram-summary {
 #map-histogram-panel .raster-histogram-summary { padding: 0; border: 0; background: transparent; gap: 2px; }
 #map-histogram-panel .raster-histogram-summary-name { font-size: 0.88rem; line-height: 1.3; }
 #map-histogram-panel .histogram-bar-height-scale { width: fit-content; gap: 4px; font-size: 0.76rem; }
-#map-histogram-panel :is(.histogram-navigator, .raster-histogram-percentiles) {
+#map-histogram-panel :is(.histogram-navigator, .raster-histogram-percentiles, .raster-bivariate-range label[for]) {
   box-sizing: border-box;
   inline-size: min(100%, clamp(13.5rem, 66%, 17rem));
   justify-self: start;
