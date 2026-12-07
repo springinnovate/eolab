@@ -439,9 +439,11 @@ test("bar-height buttons reveal rare bins above each chart with zoom immediately
         counts: statistics.histogram.counts, statistics, style: DEFAULT_RASTER_STYLE };
     view.renderLayerHistograms([summary, {...summary, key: "second", label: "Rainfall"}], "first");
     const [first, second] = doc.querySelector("#raster-histogram-list").children;
-    assert.ok(first.children.some(child => child.className === "histogram-bar-height-scale"), "Scale must be visible above the plot without opening a disclosure");
-    const group = first.children.find(child => child.className === "histogram-bar-height-scale");
-    const chartIndex = first.children.indexOf(group) + 1;
+    const toolbar = first.children.find(child => child.className === "histogram-chart-toolbar");
+    const [sample, group] = toolbar.children;
+    assert.equal(sample.className, "histogram-sample-count");
+    assert.equal(group.className, "histogram-bar-height-scale");
+    const chartIndex = first.children.indexOf(toolbar) + 1;
     assert.equal(first.children[chartIndex], first.querySelector("svg"));
     assert.equal(first.children[chartIndex + 1], view.summaryCards.get("first").axisControls.navigator.root);
     const [label, linear, log] = group.children;
@@ -680,7 +682,7 @@ test("each histogram inspects percentiles immediately and keeps controls through
     view.renderLayerHistograms([first, second], "first");
     const card = view.summaryCards.get("first"), other = view.summaryCards.get("second");
     const chartIndex = card.root.children.indexOf(card.chart);
-    assert.equal(card.root.children[chartIndex - 1].className, "histogram-bar-height-scale");
+    assert.equal(card.root.children[chartIndex - 1].className, "histogram-chart-toolbar");
     assert.equal(card.root.children[chartIndex + 1], card.axisControls.navigator.root);
     assert.equal(card.root.children[chartIndex + 2], card.percentileControls.root);
     assert.equal(card.root.children[0].textContent, first.label);

@@ -1391,7 +1391,7 @@
             <p id="histogram-placement-hint" class="task-description">Add a raster layer, then click the map to sample it.</p>
             <div id="histogram-placement-controls">
               <div id="raster-sampling-editor">
-                <div id="raster-map-box-controls">
+                <div id="raster-map-box-controls" title="Alt + scroll over the map to resize the box.">
                   <label class="sampling-width-title" for="raster-sample-window-range">Box width</label>
                   <div class="raster-sample-window-size">
                     <input id="raster-sample-window-range" type="range" min="0" max="1000" step="any"
@@ -1399,11 +1399,11 @@
                     <label class="sampling-width-number">
                       <span class="visually-hidden">Exact box width in kilometers</span>
                       <input id="raster-sample-window-number" type="number" min="1" step="1" value="600"
-                        inputmode="numeric" aria-describedby="raster-sample-window-status" />
+                        inputmode="numeric" aria-describedby="raster-box-scroll-hint raster-sample-window-status" />
                       <span aria-hidden="true">km</span>
                     </label>
                   </div>
-                  <p id="raster-box-scroll-hint">Alt + scroll over the map to resize the box.</p>
+                  <span id="raster-box-scroll-hint" class="visually-hidden">Alt + scroll over the map to resize the box.</span>
                 </div>
                 <p id="raster-sample-window-status" class="raster-sample-window-status visually-hidden"
                   role="status" aria-live="polite" aria-atomic="true"></p>
@@ -1471,7 +1471,7 @@
                       <output id="bivariate-x-upper-value" for="bivariate-x-upper"></output>
                     </label>
                     <p id="bivariate-x-range-status" role="status"></p>
-                    <label class="raster-bivariate-rescale"><input id="match-bivariate-x-percentiles" type="checkbox" disabled /><span>Match the map color scale to these percentiles</span></label>
+                    <label class="raster-bivariate-rescale"><input id="match-bivariate-x-percentiles" type="checkbox" disabled /><span>Match map colors to percentiles</span></label>
                   </fieldset>
                   <fieldset class="raster-percentile-controls raster-bivariate-range">
                     <legend>Vertical (Y) · <span id="bivariate-y-range-label"></span></legend>
@@ -1494,7 +1494,7 @@
                       <output id="bivariate-y-upper-value" for="bivariate-y-upper"></output>
                     </label>
                     <p id="bivariate-y-range-status" role="status"></p>
-                    <label class="raster-bivariate-rescale"><input id="match-bivariate-y-percentiles" type="checkbox" disabled /><span>Match the map color scale to these percentiles</span></label>
+                    <label class="raster-bivariate-rescale"><input id="match-bivariate-y-percentiles" type="checkbox" disabled /><span>Match map colors to percentiles</span></label>
                   </fieldset>
                   <details class="raster-bivariate-color-key">
                     <summary>Color key</summary>

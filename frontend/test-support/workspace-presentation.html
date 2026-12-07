@@ -315,10 +315,10 @@
         "Feature inspection lost its own error feedback");
     }
 
-    /** Check the width of ordinary and paired chart controls and the visibility of a sampled layer’s controls.
+    /** Check that histogram controls leave room for the chart in the open task panel.
      * @param {MapInspectionController} dock Mounted task panel.
      * @returns {Promise<void>} Resolves after the sampled chart has been checked at this viewport size.
-     * @throws {Error} If controls stretch across a chart, a sampled layer’s controls need scrolling or the phone sheet covers the map.
+     * @throws {Error} If controls occupy extra rows, extend outside the panel or leave too little map visible.
      */
     async function checkHistogramControlVisibility(dock) {
       dock.showHistogram();
@@ -336,10 +336,21 @@
         await settleLayout();
         const panel = document.querySelector("#map-inspection").getBoundingClientRect();
         const card = document.querySelector("#raster-histogram-list article");
-        const plotWidth = card.querySelector("svg.raster-histogram-chart").getBoundingClientRect().width;
+        const plot = card.querySelector("svg.raster-histogram-chart").getBoundingClientRect();
+        const count = card.querySelector(".histogram-sample-count").getBoundingClientRect();
+        const scale = card.querySelector(".histogram-bar-height-scale").getBoundingClientRect();
+        const percentiles = card.querySelector(".raster-histogram-percentiles").getBoundingClientRect();
+        const controlHeight = plot.top - Math.min(count.top, scale.top) + percentiles.bottom - plot.bottom;
+        check(controlHeight <= 148, "Histogram controls take " + controlHeight + "px above and below the plot");
+        const box = widthEditor.querySelector("#raster-map-box-controls");
+        check(box.getBoundingClientRect().height <= 38 && box.title.includes("Alt + scroll"),
+          "Box width and its map shortcut must fit on one row");
+        const overview = card.querySelector(".histogram-overview").getBoundingClientRect();
+        const limits = card.querySelector(".histogram-range-fields").getBoundingClientRect();
+        check(overview.right <= limits.left && overview.bottom > limits.top, "Zoom and its limits must share a row");
         for (const selector of [".histogram-bar-height-scale", ".histogram-navigator", ".raster-histogram-percentiles"]) {
           const control = card.querySelector(selector).getBoundingClientRect();
-          check(control.width <= plotWidth * 0.75, selector + " is " + control.width + "px wide beside a " + plotWidth + "px plot");
+          check(control.left >= panel.left && control.right <= panel.right, selector + " extends outside the panel");
           check(control.height > 0 && control.top >= panel.top && control.bottom <= panel.bottom,
             selector + " must fit inside the task panel (" + control.top + "–" + control.bottom + " within " + panel.top + "–" + panel.bottom + ")");
         }
@@ -348,9 +359,10 @@
         const pairControls = document.querySelector("#raster-bivariate-panel");
         paired.hidden = pairControls.hidden = false;
         try {
-          for (const selector of [".raster-bivariate-palette-controls", "label[for='bivariate-x-middle']", "label[for='bivariate-y-middle']"]) {
-            const width = pairControls.querySelector(selector).getBoundingClientRect().width;
-            check(width > 0 && width <= plotWidth * 0.75, selector + " is " + width + "px wide beside the " + plotWidth + "px chart area");
+          for (const fieldset of [card.querySelector(".raster-histogram-percentiles"), ...pairControls.querySelectorAll("fieldset")]) {
+            const sliders = [...fieldset.querySelectorAll('input[type="range"]')].map(input => input.getBoundingClientRect());
+            check(sliders.length === 3 && sliders.every(rect => rect.height >= 24 && Math.abs(rect.top - sliders[0].top) <= 1),
+              "Lower, middle and upper percentile sliders must share a row in each histogram");
           }
         } finally {
           paired.hidden = pairControls.hidden = true;

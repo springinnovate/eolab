@@ -30,18 +30,20 @@ export class ContinuousHistogramControls {
         this.navigator = new HistogramRangeNavigator(doc, this.full, range => this.setValueWindow(range), () => this.#cancel());
         this.binWidth = doc.createElement("span");
         this.binWidth.className = "histogram-bin-width";
-        this.pixelCount = doc.createElement("span");
-        this.pixelCount.className = "histogram-sample-count";
-        this.pixelCount.textContent = `${statistics.validSampleCount.toLocaleString()} sampled pixels · `;
-        this.pixelCount.append(this.binWidth);
         this.#select();
         if (this.request) this.redraw();
     }
 
-    /** Create the scale selector displayed directly above this histogram.
-     * @return {HTMLDivElement} Labeled Linear and Log buttons for the vertical axis.
+    /** Group the sample count, bin width and bar-height choices directly above the plot.
+     * @return {HTMLDivElement} Chart toolbar with the current sample metadata and scale buttons.
      */
-    createBarHeightScaleControl() {
+    createChartToolbar() {
+        const toolbar = this.document.createElement("div");
+        toolbar.className = "histogram-chart-toolbar";
+        const pixelCount = this.document.createElement("span");
+        pixelCount.className = "histogram-sample-count";
+        pixelCount.textContent = `${this.total.toLocaleString()} sampled pixels · `;
+        pixelCount.append(this.binWidth);
         const group = this.document.createElement("div");
         group.className = "histogram-bar-height-scale";
         group.setAttribute("role", "group");
@@ -66,7 +68,8 @@ export class ContinuousHistogramControls {
             this.scaleButtons.push(button);
             group.append(button);
         }
-        return group;
+        toolbar.append(pixelCount, group);
+        return toolbar;
     }
 
     /** Fit the scale to the displayed bins using the entire sample as the percentage denominator.

@@ -400,8 +400,7 @@ export class RasterHistogramControlsView {
         const { controls, redraw } = this.#createAxisControls(key, this.histogramChart, statistics,
             () => presentation.style, valueLabel, () => this.detailPercentileControls?.markers ?? []);
         this.detailAxisControls = controls;
-        const scale = controls.createBarHeightScaleControl();
-        this.detailBarHeightHost.replaceChildren(controls.pixelCount, scale);
+        this.detailBarHeightHost.replaceChildren(controls.createChartToolbar());
         controls.setEnabled(this.histogram.getAttribute("aria-busy") !== "true");
         presentation.redraw = redraw;
         this.detailAxesHost.replaceChildren(
@@ -564,8 +563,7 @@ export class RasterHistogramControlsView {
             card.axisControls = controls;
             card.chart = chart;
             card.redraw = redraw;
-            const scale = controls.createBarHeightScaleControl();
-            content.append(controls.pixelCount, scale, chart, controls.navigator.root);
+            content.append(controls.createChartToolbar(), chart, controls.navigator.root);
             if (card.percentileControls) content.append(card.percentileControls.root);
         } else if (!presentationUnavailable && summary.state === "ready" && summary.counts !== null && summary.counts.length > 0) {
             content.append(this.#createSummaryPreview(summary));

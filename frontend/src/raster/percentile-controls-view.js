@@ -29,6 +29,16 @@ export class RasterPercentileControlsView {
         this.values = {};
         this.onInput = onInput;
         this.handleInput = this.#handleInput.bind(this);
+        const rescaleLabel = documentContext.createElement("label");
+        rescaleLabel.className = "raster-histogram-rescale";
+        this.rescaleInput = documentContext.createElement("input");
+        this.rescaleInput.type = "checkbox";
+        this.rescaleInput.addEventListener("change", this.handleInput);
+        const rescaleText = documentContext.createElement("span");
+        rescaleText.textContent = "Match map colors to percentiles";
+        rescaleLabel.append(this.rescaleInput, rescaleText);
+        this.rescaleLabel = rescaleLabel;
+        this.root.append(rescaleLabel);
         for (const [name, labelText] of PERCENTILE_STOPS) {
             const label = documentContext.createElement("label");
             const nameElement = documentContext.createElement("span");
@@ -46,19 +56,10 @@ export class RasterPercentileControlsView {
             this.inputs[name] = input;
             this.values[name] = output;
         }
-        const rescaleLabel = documentContext.createElement("label");
-        rescaleLabel.className = "raster-histogram-rescale";
-        this.rescaleInput = documentContext.createElement("input");
-        this.rescaleInput.type = "checkbox";
-        this.rescaleInput.addEventListener("change", this.handleInput);
-        const rescaleText = documentContext.createElement("span");
-        rescaleText.textContent = "Match the map color scale to these percentiles";
-        rescaleLabel.append(this.rescaleInput, rescaleText);
-        this.rescaleLabel = rescaleLabel;
         this.status = documentContext.createElement("p");
         this.status.className = "raster-percentile-status";
         this.status.setAttribute("role", "status");
-        this.root.append(rescaleLabel, this.status);
+        this.root.append(this.status);
     }
 
     /** Show color matching independently of the sliders used to read percentile estimates.
