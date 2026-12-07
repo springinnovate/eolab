@@ -373,7 +373,7 @@ test("map-layer Info can reveal Catalog through composition", () => {
     );
 });
 
-test("one collapsed sampling control stays outside the inspection panel and results column", () => {
+test("histogram placement owns the single box editor and the map remains unobstructed", () => {
     const panel = requireElementRange("control-panel");
     const exploration = requireElementRange("map-histogram-panel");
     const disclosure = requireElementRange("raster-sampling-disclosure");
@@ -381,14 +381,14 @@ test("one collapsed sampling control stays outside the inspection panel and resu
     const toolbar = requireElementRange("map-tools-toolbar");
     const box = requireElementRange("raster-map-box-controls");
     const inspection = requireElementRange("map-inspection");
-    assert.ok(disclosure.start > toolbar.start && disclosure.end < toolbar.end,
-        "persistent map tools retain sampling independently of the inspection popover");
-    assert.ok(disclosure.end < inspection.start);
-    assert.ok(box.start > disclosure.start && box.end < disclosure.end, "one disclosure exposes box sizing and area choices");
+    const placement = requireElementRange("histogram-placement-page");
+    assert.ok(box.start > placement.start && box.end < placement.end, "the width slider starts on the placement page");
+    assert.ok(disclosure.start > inspection.start && disclosure.end < inspection.end);
+    assert.doesNotMatch(toolbar.source, /raster-sampling|raster-sample-window/);
     assert.equal(countMarkupId("raster-sample-window-range"), 1);
-    assert.match(toolbar.source, /<\/details>\s*<div id="raster-compact-box-size" hidden><\/div>\s*<p id="raster-box-scroll-hint"/,
-        "the compact slider has its own slot beside the native disclosure and resize hint");
-    assert.doesNotMatch(exploration.source, /id="raster-sampling-/);
+    assert.equal(countMarkupId("raster-sample-window-number"), 1);
+    assert.doesNotMatch(MARKUP, /id="(?:raster-sampling-tool|histogram-box-width|histogram-result-width)"/);
+    assert.match(box.source, /Alt[^<]*scroll/i);
     assert.ok(exploration.start > panel.end);
     assert.match(exploration.source, /role="region"/);
     assert.match(exploration.source, /aria-labelledby="map-click-histogram"/);
@@ -404,7 +404,6 @@ test("one collapsed sampling control stays outside the inspection panel and resu
     assert.match(disclosure.source, /^\s*<details[^>]*>/);
     assert.doesNotMatch(disclosure.source, /^\s*<details[^>]*\bopen\b/);
     assert.match(disclosure.source, /id="raster-sampling-area-summary"/);
-    assert.match(disclosure.source, /class="raster-disclosure-chevron"[^>]*aria-hidden="true"/);
     assert.match(sampling.source, /role="radiogroup" aria-label="Sample area"/);
     assert.equal((disclosure.source.match(/<details\b/g) ?? []).length, 1);
     assert.doesNotMatch(disclosure.source, /raster-active|raster-style-controls|Sample by vector layer|<small>Use all/);
@@ -418,13 +417,10 @@ test("one collapsed sampling control stays outside the inspection panel and resu
             new RegExp(`id="${choice}"[^>]*type="radio"[^>]*name="raster-sampling-area"`, "s")
         );
     }
-    assert.ok(requireMarkupPosition("use-map-window-for-raster") < box.start);
-    assert.ok(box.end < requireMarkupPosition("clear-raster-sample-window"));
     const vector = requireElementRange("vector-sampling");
     assert.ok(requireMarkupPosition("use-vector-for-raster") < vector.start);
     assert.ok(vector.end < sampling.end);
     assert.match(vector.source, /aria-label="Polygon sample area" hidden/);
-    assert.match(box.source, /id="raster-map-box-controls"[^>]*hidden/);
     assert.match(exploration.source, /1D – visible rasters/);
     assert.match(exploration.source, /2D – compare rasters/);
     assert.match(exploration.source, /No visible raster layers/);
@@ -499,8 +495,6 @@ test("histogram charts precede optional help, point details and mode controls", 
     assert.match(STYLESHEET, /#map-histogram-panel,[^{]*\{[^}]*height:\s*100%[^}]*overflow-y:\s*auto/s);
     assert.match(STYLESHEET, /\.map-histogram-toolbar\s*\{[^}]*display:\s*flex[^}]*justify-content:\s*space-between/s);
     assert.match(STYLESHEET, /\.map-histogram-toolbar h2\s*\{[^}]*font-size:\s*1rem/s);
-    assert.match(STYLESHEET, /\.raster-disclosure-chevron\s*\{[^}]*border:\s*1px solid var\(--border-1\)[^}]*border-radius:\s*50%/s);
-    assert.match(STYLESHEET, /details\[open\] > summary > \.raster-disclosure-chevron::before\s*\{[^}]*rotate\(45deg\)/s);
     assert.match(STYLESHEET, /#map-histogram-panel \.raster-bivariate-statistics,\s*#map-histogram-panel \.raster-histogram\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/s);
     assert.doesNotMatch(MARKUP, /Inspect features|Select map window|Sample map center/);
 });
@@ -645,7 +639,7 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
         "raster-appearance-controls",
         "raster-appearance-layer",
         "raster-sampling-disclosure",
-        "raster-sampling-disclosure-body",
+        "raster-sampling-editor",
         "raster-sampling-area-summary",
         "raster-sampling-area-controls",
         "use-map-window-for-raster",

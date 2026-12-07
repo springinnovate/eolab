@@ -1165,47 +1165,49 @@ test("annotation click details remain active while independent raster and vector
     h.controller.destroy();
 });
 
-test("sampling widget retains disclosure and area through Models, tool switches and minimization", () => {
+test("one sidebar editor follows the active sampling task and keeps each task's area", () => {
     const h = fixture();
     const view = new RasterSamplingAreaControlsView(h.doc);
-    const widget = h.doc.querySelector("#raster-sampling-tool");
-    const box = h.doc.querySelector("#raster-map-box-controls");
-    h.doc.querySelector("#raster-histogram-box-controls").append(box);
-    view.bind({});
-    view.setSampleWindowSize(200, 14000);
-    view.setSamplingAreaMode("selectedArea", "Sampling box");
+    const editor = h.doc.querySelector("#raster-sampling-editor");
     const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
     const composition = main.slice(main.indexOf("    let activeSamplingTool ="),
-        main.indexOf("    /** Focus shared area choices"));
+        main.indexOf("    const calculationRequests ="));
     const presentContext = new Function("document", "rasterControls", "mapInspection",
         `${composition}\nreturn presentSamplingContext;`)(h.doc,
-        {setSamplingAreaContext: context => view.setAreaContext(context)}, h.controller);
+        {setSamplingAreaContext: (context, placingBox) => view.setAreaContext(context, placingBox)}, h.controller);
+    view.setSampleWindowSize(200, 14000);
+    view.setSamplingAreaMode("wholeRaster", "Whole raster");
+    h.controller.showHistogramPlacement();
+    assert.equal(editor.parentElement, h.doc.querySelector("#histogram-placement-controls"));
+    assert.equal(view.mapBoxControls.hidden, false);
+    assert.equal(view.isSamplingBoxSelected(), false, "opening placement does not commit an area");
+    view.setSamplingAreaMode("selectedArea", "Sampling box");
+    h.controller.showHistogram(1);
+    assert.equal(editor.parentElement, h.doc.querySelector("#histogram-result-controls"));
     view.openAreaEditor();
-    for (const open of [() => h.controller.showHistogram(1), () => h.controller.showModels(),
-        () => h.controller.showStyle("Temperature"), () => h.controller.showFilter("Countries"),
-        () => h.controller.showAnnotations(), () => h.controller.showRasterClips()]) {
+    assert.equal(view.disclosure.hidden, false);
+    presentContext("raster-series", {source: "Temperature", scope: "Reference polygons", usesSamplingBox: false});
+    h.controller.showRasterSeries();
+    assert.equal(editor.parentElement, h.doc.querySelector("#raster-series-box-controls"));
+    assert.equal(view.disclosure.hidden, true);
+    assert.equal(view.mapBoxControls.hidden, true, "statistics keeps its own captured polygon area");
+    presentContext("raster-series", {source: "Temperature", scope: "Sampling box", usesSamplingBox: true});
+    assert.equal(view.mapBoxControls.hidden, false);
+    h.controller.showRasterClips();
+    assert.equal(editor.parentElement, h.doc.querySelector("#raster-clips-sampling-controls"));
+    assert.equal(view.disclosure.hidden, false);
+    for (const open of [() => h.controller.showModels(), () => h.controller.showStyle("Temperature"),
+        () => h.controller.showFilter("Countries"), () => h.controller.showAnnotations()]) {
         open();
-        assert.equal(widget.hidden, false);
-        assert.equal(view.disclosure.open, true, "a different panel cannot collapse sampling controls");
         assert.equal(view.sampleWindowNumber.value, "200");
         assert.equal(view.useMapWindowButton.checked, true);
     }
-    presentContext("raster-series", {source: "Temperature", scope: "Reference polygons", usesSamplingBox: false});
-    h.controller.showRasterSeries();
-    assert.equal(box.parentElement, h.doc.querySelector("#raster-series-box-controls"));
-    assert.equal(box.hidden, true, "statistics keep their own captured polygon-area context");
-    h.controller.showModels();
-    assert.equal(box.parentElement, h.doc.querySelector("#raster-histogram-box-controls"));
-    assert.equal(box.hidden, false, "Models retain the ordinary map sampling area");
     h.doc.querySelector("#toggle-map-inspection-dock").dispatchEvent(new Event("click"));
-    assert.equal(view.disclosure.open, true);
-    assert.equal(widget.hidden, false);
-    view.disclosure.open = false;
-    h.controller.hideModels();
     h.controller.showHistogram(1);
-    assert.equal(view.disclosure.open, false, "a user's collapsed state also survives panel changes");
-    assert.equal(widget.hidden, false);
-    view.unbind();
+    assert.equal(editor.parentElement, h.doc.querySelector("#histogram-result-controls"));
+    assert.equal(view.disclosure.open, true, "returning to a result retains the editor state");
+    assert.equal(view.sampleWindowNumber.value, "200");
+    h.controller.destroy();
 });
 
 test("Planning retains its place while ordinary layer filters are edited", () => {

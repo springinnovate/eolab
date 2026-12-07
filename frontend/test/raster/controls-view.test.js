@@ -130,7 +130,7 @@ test("RasterControlsView exposes accessible explicit histogram-area choices", ()
     assert.deepEqual(received, ["whole", "box", "vector"]);
     assert.equal(
         documentContext.querySelector("#raster-sampling-area-summary").textContent,
-        "Sample area · AOI · area.gpkg · boundary"
+        "AOI · area.gpkg · boundary"
     );
     view.setClearSampleWindowLabel("Clear selected histogram");
     view.setSamplingAreaMode("none");

@@ -2925,7 +2925,7 @@ test('accepting a vector area without a raster keeps its editor available withou
     assert.deepEqual(requests, []);
     sampling.disclosure.open = false;
     sampling.disclosure.dispatchEvent(new Event('toggle'));
-    assert.equal(sampling.samplingAreaSummary.textContent, 'Sample area · Polygon layer');
+    assert.equal(sampling.samplingAreaSummary.textContent, 'Polygon layer');
     sampling.unbind();
     h.destroy();
 });
@@ -4986,6 +4986,20 @@ test("Alt-scroll resizes the committed box around its center and leaves other ma
         await h.viewer.show(createRasterItem("wheel"));
         assert.equal(scroll(-100), false, "whole-raster mode keeps wheel zoom");
         h.controlsView.handlers.onSampleWindowRangeInput(100);
+        h.viewer.setSamplingBoxPointerEnabled(true, {explicit: true});
+        h.leafletMap.emit("mousemove", {latlng: {lng: 12, lat: 20}});
+        const [ghost] = [...h.leafletMap.layers].find(layer => layer.kind === "preview").members;
+        const initialBounds = ghost.boundsHistory.at(-1);
+        const initialRequests = requests.length;
+        assert.equal(scroll(-100, {altKey: false}), false, "ordinary scrolling still zooms");
+        assert.equal(scroll(-100), true, "Alt+scroll sizes the box before the first click");
+        assert.equal(h.controlsView.sampleWindowSizeKm, 110);
+        assert.notDeepEqual(ghost.boundsHistory.at(-1), initialBounds, "the ghost grows at the resting pointer");
+        assert.equal(h.viewer.getSelectedArea(), null);
+        assert.equal(requests.length, initialRequests, "resizing a preview does not sample the raster");
+        h.controlsView.handlers.onSampleWindowRangeInput(100);
+        h.viewer.setSamplingBoxPointerEnabled(true);
+
         h.viewer.exploreAt({lng: 12, lat: 20});
         await flushPromises();
         const original = h.viewer.getSelectedArea();

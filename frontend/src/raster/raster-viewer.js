@@ -3876,6 +3876,7 @@ export function initializeRasterViewer(
         if (!histogramBoxAvailable) return false;
         const wasResizing = rasterSampleWindowResizeTimeout !== null;
         const sideLengthKm = Number(value);
+        renderRasterSampleWindowGuidance("");
         try {
             rasterSampleWindowController.setWindowSize(sideLengthKm);
         } catch {
@@ -3909,7 +3910,6 @@ export function initializeRasterViewer(
         } else {
             cancelRasterSampleWindowResize();
             if (presentedBounds !== null) restoreRasterSampleWindow(presentedBounds);
-            renderRasterSampleWindowGuidance("");
         }
         if (bivariateMode.active) updateBivariatePercentileValues();
         refreshActiveSessionPresentation();
@@ -3923,15 +3923,17 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Resize the selected box on Alt + vertical scroll before Leaflet handles zoom.
+     * Resize the pointer preview or committed box on Alt + vertical scroll before Leaflet handles zoom.
      * Accumulate small trackpad movements. One wheel step changes the side length
      * by about ten percent and always moves at least one kilometer within the limits.
      * @param {WheelEvent} event Wheel input over the map viewport.
      * @return {void}
      */
     function handleSampleBoxWheel(event) {
-        if (!histogramBoxAvailable || !pointerInspectionEnabled || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-            !event.deltaY || !controlsView.isSamplingBoxSelected() ||
+        const placingBox = explicitBoxPlacement && canUseRasterMapInteractions() && !pendingVectorSelection;
+        if (!histogramBoxAvailable || !pointerInspectionEnabled ||
+            !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY ||
+            !(placingBox || controlsView.isSamplingBoxSelected()) ||
             event.target.closest(".leaflet-control, .leaflet-popup")) {
             boxWheelRemainder = 0;
             return;

@@ -49,31 +49,22 @@ test("opening and collapsing sampling controls retains the chosen area and box s
     view.setSampleWindowSize(200, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM);
     view.setSamplingAreaMode("selectedArea", "200 km box");
     assert.equal(view.mapBoxControls.hidden, false);
-    assert.equal(view.dimensions.textContent, "200 × 200 km");
-    assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 200 × 200 km");
-    assert.equal(view.rangeLabel.parentNode, view.compactSizeControls);
-    assert.equal(view.compactSizeControls.hidden, false);
-    assert.equal(view.scrollHint.hidden, false);
+    assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 200 km wide");
     view.sampleWindowRange.dispatchEvent(new Event("input"));
     assert.deepEqual(edits, ["200"]);
     view.openAreaEditor();
     assert.equal(view.disclosure.open, true);
-    assert.equal(view.rangeLabel.parentNode, view.expandedSizeControls);
-    assert.equal(view.compactSizeControls.hidden, true);
-    assert.equal(view.scrollHint.hidden, false);
     assert.equal(view.sampleWindowNumber.value, "200");
-    assert.equal(view.samplingAreaSummary.textContent, "Sample area", "expanded controls show dimensions only beside the slider");
+    assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 200 km wide");
     view.setSampleWindowSize(80, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM);
-    assert.equal(view.samplingAreaSummary.textContent, "Sample area");
-    assert.equal(view.dimensions.textContent, "80 × 80 km");
+    assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 80 km wide");
     assert.equal(document.activeElement, view.disclosureSummary);
     view.disclosure.open = false;
     view.disclosure.dispatchEvent(new Event("toggle"));
     assert.equal(view.disclosure.open, false);
     assert.equal(view.useMapWindowButton.checked, true);
     assert.equal(view.sampleWindowNumber.value, "80");
-    assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 80 × 80 km");
-    assert.equal(view.rangeLabel.parentNode, view.compactSizeControls);
+    assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 80 km wide");
     assert.equal(view.sampleWindowRange.getAttribute("aria-valuetext"), "80 kilometers");
     // A radio change hides sizing before a proposed polygon selection is accepted.
     view.useMapWindowButton.checked = false;
@@ -81,8 +72,6 @@ test("opening and collapsing sampling controls retains the chosen area and box s
     document.querySelector("#raster-sampling-area-controls").dispatchEvent(new Event("change"));
     assert.equal(view.mapBoxControls.hidden, true);
     assert.equal(view.vectorControls.hidden, false, "the selected radio immediately reveals its controls");
-    assert.equal(view.compactSizeControls.hidden, true);
-    assert.equal(view.scrollHint.hidden, true);
     view.setSamplingAreaMode("vector", "Selected polygons");
     assert.equal(view.mapBoxControls.hidden, true);
     view.setSamplingAreaMode("wholeRaster");
@@ -122,14 +111,10 @@ test("logarithmic box controls preserve exact kilometers and accessible values",
     view.bind({ onSampleWindowRangeInput: value => received.push(Number(value)),
         onSampleWindowNumberChange: value => received.push(Number(value)) });
     view.setSampleWindowSize(200, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM);
-    for (const selector of ["#histogram-box-width", "#histogram-result-width"]) {
-        const width = documentContext.querySelector(selector);
-        assert.equal(width.value, "200");
-        width.value = "10";
-        width.dispatchEvent(new Event("change"));
-        assert.equal(received.at(-1), 10);
-    }
     assert.equal(number.value, "200");
+    number.value = "10";
+    number.dispatchEvent(new Event("change"));
+    assert.equal(received.at(-1), 10);
     assert.equal(number.max, String(MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM));
     for (const size of [1, 80, 200, 301, 1000, 5000, 10000, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM]) {
         view.setSampleWindowSize(size, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM);
@@ -185,14 +170,18 @@ test("composed area context keeps a foreground polygon workflow separate from hi
     assert.equal(view.mapBoxControls.hidden, true);
     view.disclosure.open = false;
     view.setSamplingAreaMode("wholeRaster", "Whole raster");
-    assert.equal(view.samplingAreaSummary.textContent, "Sample area · Shared reserve drawings");
+    assert.equal(view.samplingAreaSummary.textContent, "Shared reserve drawings");
     view.setAreaContext(null);
-    assert.equal(view.samplingAreaSummary.textContent, "Sample area · Whole raster");
+    assert.equal(view.samplingAreaSummary.textContent, "Whole raster");
     view.setAreaContext({scope: "Statistics box", usesSamplingBox: true});
-    assert.equal(view.compactSizeControls.hidden, false);
-    assert.equal(view.scrollHint.hidden, false);
+    assert.equal(view.mapBoxControls.hidden, false);
     view.setAreaContext(null);
-    assert.equal(view.compactSizeControls.hidden, true);
+    assert.equal(view.mapBoxControls.hidden, true);
+    view.setAreaContext(null, true);
+    assert.equal(view.mapBoxControls.hidden, false, "placement exposes width before any box exists");
+    assert.equal(view.useMapWindowButton.checked, false, "entering placement keeps the committed area");
+    view.setSamplingBoxAvailable(false);
+    assert.equal(view.mapBoxControls.hidden, true);
 });
 
 test("spatial guidance is visible independently of numeric validity and clears on recovery", () => {

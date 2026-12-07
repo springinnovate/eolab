@@ -235,60 +235,6 @@ async function loadAppGlobalConfiguration() {
 }
 
 /**
- * Keep the first-sample instruction in the map's available space. With the sidebar open,
- * the existing sample-area control reserves room at the desktop map edge or in the compact toolbar.
- * @param {L.Map} map Map containing the unobstructed placement for a collapsed sidebar.
- * @return {void}
- */
-function placeFirstSampleHint(map) {
-    const hint = document.querySelector("#raster-first-sample-hint");
-    const tool = document.querySelector("#raster-sampling-tool");
-    const sidebarOpen = !document.querySelector("#control-panel").inert;
-    const chooserVisible = !tool.closest("[hidden]");
-    const host = sidebarOpen && chooserVisible ? tool : map.getContainer();
-    if (hint.parentElement !== host) host.append(hint);
-}
-
-/**
- * Float the sample-area chooser with the desktop map navigation controls. On smaller
- * screens the workspace drawers cover the map, so keep it in their measured toolbar.
- * @param {L.Map} map Map whose controls share the visible viewport.
- * @return {void}
- */
-function placeSamplingTool(map) {
-    const tool = document.querySelector("#raster-sampling-tool");
-    const toolbar = tool.parentElement;
-    const desktop = window.matchMedia("(min-width: 1200px)");
-    const control = L.control({position: "bottomleft"});
-    /** @return {HTMLElement} Map control containing the existing chooser and its inputs. */
-    control.onAdd = () => {
-        const slot = L.DomUtil.create("div", "map-sampling-control");
-        L.DomEvent.disableClickPropagation(slot);
-        L.DomEvent.disableScrollPropagation(slot);
-        L.DomEvent.on(slot, "mousemove keydown", L.DomEvent.stopPropagation);
-        slot.append(tool);
-        return slot;
-    };
-    /** Return the chooser to the toolbar when the map releases its control. @return {void} */
-    control.onRemove = () => {
-        L.DomEvent.off(control.getContainer());
-        toolbar.prepend(tool);
-    };
-
-    /** Move the chooser between layouts and retain focus on its active control. @return {void} */
-    function updatePlacement() {
-        const focused = tool.contains(document.activeElement) ? document.activeElement : null;
-        if (desktop.matches) control.addTo(map);
-        else control.remove();
-        placeFirstSampleHint(map);
-        focused?.focus({preventScroll: true});
-    }
-    updatePlacement();
-    desktop.addEventListener("change", updatePlacement);
-    map.once("unload", () => desktop.removeEventListener("change", updatePlacement));
-}
-
-/**
  * Create the map and supply the floating panels that cover its canvas.
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
@@ -309,7 +255,6 @@ function initializeMap(appGlobalConfiguration) {
     };
     recoveryControl.addTo(leafletMap);
     addMapCoordinateGuide(L, leafletMap);
-    placeSamplingTool(leafletMap);
 
     const mapPositionElement = document.querySelector("#map-position");
     leafletMap.getContainer().append(mapPositionElement);
@@ -1108,15 +1053,21 @@ async function initializeCatalog(
     const rasterControls = new RasterControlsView(document);
     let activeSamplingTool = null;
     let statisticsSamplingContext = null;
-    /** Present the appropriate area choices without changing widget visibility or the selected area. @return {void} */
+    const samplingEditor = document.querySelector("#raster-sampling-editor");
+    const samplingSlots = new Map([
+        ["histogram-placement", document.querySelector("#histogram-placement-controls")],
+        ["histogram", document.querySelector("#histogram-result-controls")],
+        ["raster-series", document.querySelector("#raster-series-box-controls")],
+        ["raster-clips", document.querySelector("#raster-clips-sampling-controls")],
+    ]);
+    /** Put the width and area controls on the foreground page without changing its sampled area. @return {void} */
     const updateSamplingControls = () => {
+        const slot = samplingSlots.get(activeSamplingTool);
+        if (slot && samplingEditor.parentElement !== slot) slot.append(samplingEditor);
         const statistics = activeSamplingTool === "raster-series";
-        document.querySelector("#raster-sampling-area-controls").hidden = statistics;
-        document.querySelector("#raster-series-area-controls").hidden = !statistics;
-        const slot = document.querySelector(statistics ? "#raster-series-box-controls" : "#raster-histogram-box-controls");
-        const boxControls = document.querySelector("#raster-map-box-controls");
-        if (boxControls.parentElement !== slot) slot.append(boxControls);
-        rasterControls.setSamplingAreaContext(statistics ? statisticsSamplingContext : null);
+        const placingBox = activeSamplingTool === "histogram-placement";
+        rasterControls.setSamplingAreaContext(statistics ? statisticsSamplingContext : null, placingBox);
+        document.querySelector("#raster-sampling-disclosure").hidden = statistics || placingBox;
     };
     /** Reflect tool-owned scope in the shared controls without changing calculation inputs.
      * @param {string} tool Sampling workflow name.
@@ -1132,10 +1083,6 @@ async function initializeCatalog(
         activeSamplingTool = tool;
         updateSamplingControls();
     });
-    /** Focus shared area choices without switching tools or starting calculations. @return {void} */
-    const editProcessingArea = () => {
-        rasterControls.openSamplingControls();
-    };
     const calculationRequests = new CalculationRequests({
         api: processingApi, jobs: processingJobs, storage: new CalculationSessionStorage(browserSessionStorage()),
         onActivity: area => rasterVisualization?.setSamplingActivity(area),
@@ -1146,7 +1093,6 @@ async function initializeCatalog(
         canEditStyle,
         areaStatistics: rasterAreaSeries,
         getTemporalItem: source => catalogItemClient.get({collection: source.collectionId, id: source.itemId}),
-        onOpenArea: editProcessingArea,
         onAreaChoice: choice => {
             if (choice === "vector") void summarySampling.use();
             else {
@@ -1178,7 +1124,7 @@ async function initializeCatalog(
             mapInspection.highlightActiveTool();
         },
         onClose: () => mapInspection.hideRasterClips(),
-        onEditArea: editProcessingArea,
+        onEditArea: () => rasterControls.openSamplingControls(),
     });
     mapInspection.subscribeActiveTool(tool => rasterClips.setActive(tool === "raster-clips"));
     mapLayerController.onDownload = (key) => {
@@ -1214,7 +1160,6 @@ async function initializeCatalog(
             mapInspection.showRasterSeries();
         },
         onSamplingAreaChange: (area, {waitingForPolygons, invalidatedArea}) => {
-            document.querySelector("#histogram-result-width-field").hidden = !["selectedArea", "samplingBox"].includes(area?.kind);
             // A drawing reference belongs to this histogram selection and is released with it.
             if (area?.kind === "polygonArea" || invalidatedArea?.kind === "polygonArea" ||
                 (waitingForPolygons && vectorSampling?.getSelectedTarget()?.item === null)) return;
@@ -3219,10 +3164,7 @@ async function startApplication() {
     layoutController = new EomapLayoutController({
         documentContext: document,
         schedule: window.setTimeout.bind(window),
-        invalidateMapSize: () => {
-            leafletMap.invalidateSize();
-            placeFirstSampleHint(leafletMap);
-        },
+        invalidateMapSize: () => leafletMap.invalidateSize(),
         allowCatalog: !isSharedViewer,
         allowMapContents: !isSharedViewer,
         allowOperationalStatus: !isSharedViewer,

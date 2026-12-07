@@ -113,7 +113,7 @@ export class RasterSeriesView {
         this.valueCaption = documentContext.querySelector("#raster-series-value-caption");
         this.download = documentContext.querySelector("#raster-series-download");
         this.sourceSignature = null;
-        this.areaChoices = ["selection", "whole", "vector"].map(choice => [choice, documentContext.querySelector("#raster-series-area-" + choice)]);
+        this.areaChoices = ["selection", "whole", "vector"].map(choice => [choice, documentContext.querySelector("#raster-series-pick-" + choice)]);
         this.formulaRows = documentContext.querySelector("#raster-series-formulas");
         /** @type {Map<number, HTMLDivElement>} Retained editor nodes owned by this view. */
         this.formulaNodes = new Map();
@@ -143,12 +143,11 @@ export class RasterSeriesView {
         this.resizeObserver.observe(this.root);
     }
 
-    /** Update both entry points that create a new map box for the series.
+    /** Enable or disable the statistics page's sampling-box choice.
      * @param {boolean} available Whether the viewer can choose a map sampling box.
      * @return {void}
      */
     setMapSamplingBoxAvailable(available) {
-        this.document.querySelector("#raster-series-area-selection").disabled = !available;
         this.document.querySelector("#raster-series-pick-selection").disabled = !available;
     }
 
@@ -161,7 +160,6 @@ export class RasterSeriesView {
      * @param {(type:string)=>void} actions.onChartType Change line/scatter presentation.
      * @param {()=>void} actions.onDownload Download the current values.
      * @param {(choice:string)=>void} actions.onArea Sampling box, whole raster or polygons.
-     * @param {()=>void} actions.onOpenArea Open the floating Sample area tool.
      * @param {(preset:string)=>void} actions.onAddFormula Add statistic.
      * @param {(id:number,change:{label?:string,expression?:string,threshold?:number})=>void} actions.onEditFormula Update formula, threshold or display name.
      * @param {(id:number)=>void} actions.onRemoveFormula Remove statistic.
@@ -204,19 +202,14 @@ export class RasterSeriesView {
             }
         });
         this.document.querySelector("#raster-series-sources-done").addEventListener("click", () => openPicker(null, true));
-        for (const [choice] of this.areaChoices) {
-            const pick = this.document.querySelector("#raster-series-pick-" + choice);
-            pick.addEventListener("click", () => {
-                if (pick.disabled) return;
-                openPicker(null, true);
-                if (choice === this.snapshot.area.areaChoice && this.snapshot.area.area) return;
-                actions.onArea(choice);
-                if (choice === "vector" || (choice === "selection" && !this.snapshot.area.area)) actions.onOpenArea();
+        this.document.querySelector("#raster-series-area-done").addEventListener("click", () => openPicker(null, true));
+        for (const [choice, button] of this.areaChoices) {
+            button.addEventListener("click", () => {
+                if (button.disabled) return;
+                if (choice === "whole") openPicker(null, true);
+                if (choice !== this.snapshot.area.areaChoice || !this.snapshot.area.area) actions.onArea(choice);
             });
         }
-        this.document.querySelector("#raster-series-adjust-area").addEventListener("click", () => {
-            openPicker(null, true); actions.onOpenArea();
-        });
         this.document.querySelector("#raster-series-temporal-variable").addEventListener("change", event => actions.onTemporalVariable(event.target.value));
         /** Create a text-only period control element.
          * @param {string} tag HTML tag. @param {string} [text=""] Caption.
@@ -246,11 +239,11 @@ export class RasterSeriesView {
             if (this.snapshot.area.areaChoice === "vector") {
                 actions.onArea("vector");
                 this.document.querySelector("#raster-series-open-area").focus({preventScroll: true});
-            } else actions.onOpenArea();
+            } else {
+                openPicker(areaButton);
+                this.document.querySelector("#raster-series-pick-vector").focus({preventScroll: true});
+            }
         });
-        for (const [choice, input] of this.areaChoices) {
-            input.addEventListener("change", () => { if (input.checked) actions.onArea(choice); });
-        }
         this.document.querySelector("#raster-series-add-formula").addEventListener("change", event => {
             actions.onAddFormula(event.target.value); event.target.value = "";
         });
@@ -665,9 +658,6 @@ export class RasterSeriesView {
             if (plot.getAttribute("aria-label") !== label) plot.setAttribute("aria-label", label);
             if (plot.value !== String(formula.plotId)) plot.value = String(formula.plotId);
         }
-        for (const [choice, input] of this.areaChoices) {
-            if (input.checked !== (choice === area.areaChoice)) input.checked = choice === area.areaChoice;
-        }
         const summary = this.document.querySelector("#raster-series-area-summary");
         const label = area.areaChoice === "whole" ? "Whole raster" : area.areaLabel || "No area selected";
         if (summary.textContent !== label) summary.textContent = label;
@@ -684,8 +674,7 @@ export class RasterSeriesView {
         if (addFormula.disabled !== (area.formulas.length >= 5)) addFormula.disabled = area.formulas.length >= 5;
         const writeFormula = this.document.querySelector("#raster-series-write-formula");
         if (writeFormula.disabled !== addFormula.disabled) writeFormula.disabled = addFormula.disabled;
-        for (const [choice] of this.areaChoices) {
-            const button = this.document.querySelector("#raster-series-pick-" + choice);
+        for (const [choice, button] of this.areaChoices) {
             const pressed = String(choice === area.areaChoice);
             if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
         }
