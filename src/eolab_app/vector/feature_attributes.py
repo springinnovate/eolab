@@ -206,6 +206,11 @@ def collect_feature_attributes(
         return FeatureAttributesResult(selection=target.selection, features=())
     try:
         with _limit_memory(limits.memory_bytes):
+            requested_ids = (
+                tuple(sorted(target.matches.ids))
+                if feature_ids is None and target.matches is not None
+                else feature_ids
+            )
             features: list[FeatureAttributes] = []
             envelope = FeatureAttributesResult(selection=target.selection, features=())
             encoded_size = len(envelope.model_dump_json(by_alias=True).encode("utf-8"))
@@ -214,7 +219,7 @@ def collect_feature_attributes(
                     target,
                     limits,
                     monotonic() + limits.seconds,
-                    feature_ids=feature_ids,
+                    feature_ids=requested_ids,
                     read_geometry=False,
                 )
             ) as originals:
@@ -237,7 +242,7 @@ def collect_feature_attributes(
                             "Select fewer features and try again."
                         )
                     features.append(feature)
-            if feature_ids is not None and len(features) != len(feature_ids):
+            if requested_ids is not None and len(features) != len(requested_ids):
                 raise SelectionUnavailableError(
                     "Some selected features do not match this layer's filter. Select the features again."
                 )

@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -640,6 +641,10 @@ def test_failed_attribute_reads_never_return_partial_rows(
         monkeypatch.setattr(
             feature_attributes, "VectorReadLimits", lambda: VectorReadLimits(features=1)
         )
+        last_match = match_features(original, {}, VectorFilter(), required_area=box(0.0179, -0.001, 0.019, 0.002))
+        assert last_match.ids == {ids[-1]}
+        matched = asyncio.run(read_feature_attributes(replace(original, matches=last_match), None, LocalReadSlots(1)))
+        assert [(row.id, row.properties["product"]) for row in matched.features] == [(str(ids[-1]), -1.5)]
         message = "interactive feature limit"
     else:
         monkeypatch.setattr(
