@@ -2521,7 +2521,8 @@ async function initializeCatalog(
         getTargets: retainedVectorInspectionTargets,
         onDirectoryAction: mode => {
             if (mode === "box") mapInspection.showHistogram();
-            else if (mode === "lasso" || visitorAvailability.featurePicking) mapInspection.showFeatureInspector();
+            else if (mode === "pixel") mapInspection.showPointInspection(visitorAvailability);
+            else mapInspection.showFeatureInspector();
             leafletMap.getContainer().focus({preventScroll: true});
         },
         selectFeatures: (target, polygon, signal) => vectorFeatureInspector.inspectSelection(target, polygon, signal),

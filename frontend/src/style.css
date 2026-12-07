@@ -4332,6 +4332,7 @@ article.raster-histogram-summary {
   #map-tool-name { grid-column: 1 / -1; padding: 0 6px 3px; }
 }
 .task-more > summary { cursor: pointer; padding: 8px 10px; font-weight: 600; }
+#vector-feature-inspector[data-point-only="true"] > :not(#point-inspection-guidance) { display: none; }
 .feature-analysis { display: grid; gap: 6px; padding: 8px 0; border-block: 1px solid var(--border-1); }
 .feature-analysis :is(label, p, output) { margin: 0; font-size: .85rem; }
 .feature-analysis select { width: 100%; }

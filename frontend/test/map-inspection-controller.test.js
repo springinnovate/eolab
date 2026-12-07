@@ -188,7 +188,13 @@ test("statistics menu action remains enabled in every panel state", () => {
 
 test("Features opens before a click and retains Lasso context through unrelated raster clicks", () => {
     const h = fixture();
+    h.controller.showModels();
+    h.controller.showPointInspection({rasterValues: true, featurePicking: false});
+    assert.equal(h.controller.activeTool, "feature");
+    assert.equal(h.toolName.textContent, "Inspect point");
+    assert.equal(h.feature.getAttribute("data-point-only"), "true");
     h.doc.querySelector("#open-features").dispatchEvent(new Event("click"));
+    assert.equal(h.feature.getAttribute("data-point-only"), "false");
     assert.equal(h.controller.activeTool, "feature");
     assert.equal(h.featureTab.disabled, false);
     h.controller.setClickResult("feature", {state: "ready", message: "117 selected features", position: null});

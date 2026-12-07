@@ -77,6 +77,8 @@ export class MapInspectionController {
         this.annotations = documentContext.querySelector("#annotations-panel");
         this.rasterSeries = documentContext.querySelector("#raster-series");
         this.feature = documentContext.querySelector("#vector-feature-inspector");
+        this.pointGuidance = documentContext.querySelector("#point-inspection-guidance");
+        this.pointGuidance.hidden = true;
         this.featureDetails = documentContext.querySelector(
             "#vector-feature-inspector-details"
         );
@@ -463,7 +465,23 @@ export class MapInspectionController {
      * @return {void}
      */
     showFeatureInspector(options = {}) {
+        if (options.activate !== false) {
+            this.pointGuidance.hidden = true;
+            this.feature.setAttribute("data-point-only", "false");
+        }
         this.#showTool("feature", options);
+    }
+
+    /** Open point inspection with the instructions for this map's enabled sources.
+     * @param {{rasterValues:boolean,featurePicking:boolean}} access Available point actions.
+     * @return {void}
+     */
+    showPointInspection({rasterValues, featurePicking}) {
+        this.pointGuidance.textContent = [rasterValues && "Move over the map to see raster values at the pointer.",
+            featurePicking && "Click a feature to inspect its attributes here."].filter(Boolean).join(" ");
+        this.pointGuidance.hidden = false;
+        this.feature.setAttribute("data-point-only", String(!featurePicking));
+        this.#showTool("feature");
     }
 
     /** Begin one click's presentation without changing the user's foreground tool.
@@ -929,7 +947,7 @@ export class MapInspectionController {
         this.root.setAttribute("data-minimized", String(this.minimized));
         this.root.setAttribute("data-active-tool", this.activeTool ?? "");
         const tool = this.activeTool === null ? null : this.#tool(this.activeTool);
-        this.toolName.textContent = tool?.label ?? "Map tools";
+        this.toolName.textContent = tool?.name === "feature" && !this.pointGuidance.hidden ? "Inspect point" : tool?.label ?? "Map tools";
         const featureResult = this.clickResults.find(entry => entry.name === "feature");
         const position = featureResult.snapshot && "position" in featureResult.snapshot
             ? featureResult.snapshot.position : this.clickPosition;
