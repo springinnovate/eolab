@@ -643,23 +643,11 @@
       <button id="open-map-tools" class="map-panel-toggle map-panel-toggle--right map-panel-opener" data-map-panel data-pixel-picker-obstacle
         type="button" aria-controls="map-tools-toolbar map-inspection" aria-expanded="false"
         aria-label="Show task panel" title="Show task panel" hidden>Show panel</button>
-      <div id="map-tools-toolbar" class="map-tool-openers" data-map-panel role="region" aria-label="Map tools">
-        <section id="map-interaction-tools" data-pixel-picker-obstacle aria-label="Map interaction tools" hidden>
-          <div class="map-interaction-strip">
-            <label for="map-action">Map action</label>
-            <select id="map-action">
-              <option value="pan">Pan</option>
-              <option value="pixel" selected>Inspect point</option>
-              <option value="box">Inspect area histogram</option>
-              <option value="lasso">Lasso features</option>
-            </select>
-          </div>
-          <p id="map-interaction-status" class="visually-hidden" role="status" aria-live="polite"></p>
-        </section>
-        <div class="map-filter-summary-group" data-pixel-picker-obstacle role="group" aria-labelledby="map-filter-summary-heading">
-          <strong id="map-filter-summary-heading" class="map-filter-summary-heading">Currently filtered vector layers</strong>
-          <div id="map-filter-indicators" class="map-filter-indicators" hidden></div>
-        </div>
+      <p id="map-interaction-status" class="visually-hidden" role="status" aria-live="polite"></p>
+      <div id="map-tools-toolbar" class="map-filter-summary-group" data-map-panel
+        data-pixel-picker-obstacle role="region" aria-labelledby="map-filter-summary-heading">
+        <strong id="map-filter-summary-heading" class="map-filter-summary-heading">Currently filtered vector layers</strong>
+        <div id="map-filter-indicators" class="map-filter-indicators" hidden></div>
       </div>
 
       <aside id="map-inspection" data-pixel-picker-obstacle popover="manual" aria-label="All tasks" aria-describedby="map-inspection-context">
@@ -785,6 +773,7 @@
         </details>
         <details class="workspace-tool-actions-group task-more">
           <summary>More map tools</summary>
+          <button id="task-pan-map" class="workspace-tool-action" type="button" data-task-mode="pan" aria-controls="map">Pan map</button>
           <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning tools</button>
           <button id="open-raster-clips" class="workspace-tool-action" type="button" aria-controls="raster-clips-panel">Download raster clip</button>
           <button id="toggle-place-search" class="workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>Show place search</button>

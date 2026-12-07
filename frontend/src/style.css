@@ -164,14 +164,11 @@ select:hover:not(:disabled) {
   .temporal-scrubber select, .timeline-transport button, .timeline-transport input { min-height: 44px; }
 }
 
-#raster-first-sample-hint {
+#map > #raster-first-sample-hint {
   margin: 0;
-  padding: 0 8px 8px;
   color: var(--text-1);
   font-size: var(--font-size-ui);
   pointer-events: none;
-}
-#map > #raster-first-sample-hint {
   position: absolute;
   z-index: 800;
   bottom: 42px;
@@ -332,7 +329,7 @@ h5 {
   cursor: pointer;
 }
 
-.map-panel-toggle[hidden], .map-tool-openers[hidden] { display: none; }
+.map-panel-toggle[hidden], .map-filter-summary-group[hidden] { display: none; }
 .map-panel-toggle:hover { border-color: var(--text-3); background: var(--surface-hover); }
 .map-panel-toggle:active { background: var(--surface-selected); }
 
@@ -1624,23 +1621,6 @@ h5 {
 #raster-sample-window-number[aria-invalid="true"] {
   border-color: var(--status-danger);
   accent-color: var(--status-danger);
-}
-
-.raster-sample-window-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.raster-sample-window-actions .secondary-button {
-  margin-top: 0;
-  padding: 6px 8px;
-}
-
-.raster-sample-window-actions [aria-pressed="true"] {
-  border-color: var(--brand);
-  background: var(--brand);
-  color: var(--surface-1);
 }
 
 .raster-sample-window-status {
@@ -4176,7 +4156,7 @@ article.raster-histogram-summary {
   font-weight: 650;
 }
 
-/* One toolbar stays anchored while independent tool panels open beside the map. */
+/* Active vector filters sit above the right panel. */
 @media (min-width: 1200px) {
   #app:not(.is-control-panel-collapsed) {
     --map-tools-available-width: calc(
@@ -4184,43 +4164,15 @@ article.raster-histogram-summary {
     );
   }
 }
-.map-tool-openers {
-  position: fixed;
-  top: var(--workspace-edge);
-  right: var(--workspace-edge);
-  z-index: 1101;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: min(var(--inspection-width), var(--map-tools-available-width));
-  padding-bottom: 6px;
-  pointer-events: none;
-}
-#map-interaction-tools {
-  padding: 5px;
-  border: 1px solid var(--border-1);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-  box-shadow: var(--elevation-control);
-  pointer-events: auto;
-}
-#map-interaction-tools:not([hidden]) { align-self: end; }
-#map-interaction-tools label[for="map-action"] { margin-inline: 5px; color: var(--text-2); font-size: 12px; font-weight: 600; }
-#map-action { max-width: 100%; min-height: 30px; font: inherit; font-size: 13px; }
-#lasso-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; }
-#lasso-controls[hidden] { display: none; }
-#lasso-controls label { font-size: var(--font-size-support); color: var(--text-2); }
-#lasso-layer { flex: 1 1 110px; min-width: 0; max-width: 100%; }
-#map-interaction-status { margin: 6px 2px 0; color: var(--text-2); font-size: var(--font-size-support); overflow-wrap: anywhere; }
 .leaflet-container.is-lasso-active { touch-action: none; }
 .leaflet-container.is-lasso-active,
 .is-lasso-active .leaflet-pane .leaflet-interactive {
   cursor: url("./lasso-cursor.svg") 7 13, crosshair;
 }
 @media (pointer: coarse) {
-  #map-action, #lasso-layer, #clear-lasso-selection { min-height: 44px; }
+  #lasso-layer, #clear-lasso-selection { min-height: 44px; }
 }
-#app :is(.control-panel, .map-tool-openers) {
+#app :is(.control-panel, .map-filter-summary-group) {
   transition: width 220ms ease, var(--panel-fade, opacity 0s);
 }
 .queue-activity {
@@ -4386,10 +4338,10 @@ article.raster-histogram-summary {
 #map-inspection {
   box-sizing: border-box;
   position: fixed;
-  inset: calc(var(--workspace-edge) + var(--map-tools-height, 42px)) var(--workspace-edge) var(--workspace-edge) auto;
+  inset: calc(var(--workspace-edge) + var(--map-tools-height, 0px)) var(--workspace-edge) var(--workspace-edge) auto;
   display: flex;
-  height: calc(100dvh - 32px - var(--map-tools-height, 42px));
-  max-height: calc(100dvh - 32px - var(--map-tools-height, 42px));
+  height: calc(100dvh - 32px - var(--map-tools-height, 0px));
+  max-height: calc(100dvh - 32px - var(--map-tools-height, 0px));
   flex-direction: column;
   gap: 0;
   margin: 0;
@@ -4404,15 +4356,6 @@ article.raster-histogram-summary {
   container: map-inspection / inline-size;
   overflow: visible;
   pointer-events: none;
-}
-
-/* On wide screens the actions and results share one card beside the map. */
-@media (min-width: 1200px) {
-  #app[data-inspection-expanded="true"] .map-tool-openers {
-    padding-bottom: 0;
-  }
-  #app[data-inspection-expanded="true"] .map-filter-summary-group { order: -1; }
-
 }
 
 #app[data-inspection-wide="true"] {
@@ -5380,11 +5323,11 @@ article.raster-histogram-summary {
 /* On narrow screens the menu and panel tabs share the top row above the map. */
 @media (max-width: 1199px) {
   #app {
-    --tools-clearance: max(var(--map-tools-height, 42px), calc(var(--panel-toggle-size) + 6px));
+    --tools-clearance: max(var(--map-tools-height, 0px), calc(var(--panel-toggle-size) + 6px));
     --left-panel-tab-width: min(12rem, 35vw);
   }
   .map-panel-opener { gap: 4px; padding-inline: 6px; }
-  #app.is-control-panel-collapsed:has(#map-tools-toolbar:not([hidden])) #open-panel {
+  #app.is-control-panel-collapsed:has(.map-filter-summary-group:not([hidden]) > .map-filter-indicators:not([hidden])) #open-panel {
     max-inline-size: var(--left-panel-tab-width);
   }
   #app:not(.is-control-panel-collapsed):not(:is(.is-expanded-catalog-workspace, .is-expanded-map-layers-workspace)) #map {
@@ -5452,6 +5395,11 @@ article.raster-histogram-summary {
 .vector-filter-value-picker :is(input, button):focus-visible { outline: 2px solid var(--text-1); outline-offset: 2px; }
 .map-layer-filter-status { grid-column: 2 / -1; justify-self: start; font-size: var(--font-size-support); }
 .map-filter-summary-group {
+  position: fixed;
+  top: var(--workspace-edge);
+  right: var(--workspace-edge);
+  z-index: 1101;
+  width: min(var(--inspection-width), var(--map-tools-available-width));
   border: 1px solid var(--border-1);
   border-radius: var(--radius);
   background: var(--surface-1);

@@ -9,7 +9,7 @@ import { findLassoLoop, lassoEnclosesArea } from './lasso-geometry.js';
 /** Map-tool controls and lasso drawing, independent of raster and vector implementations. */
 export class MapInteractionTools {
     /**
-     * Activate an allowed starting mode and connect its controls and gestures.
+     * Activate an allowed starting mode and connect the task directory, keyboard shortcut and map gestures.
      * @param {Object} options Map and UI dependencies.
      * @param {Document} options.documentContext Owning document.
      * @param {Object} options.map Leaflet map used to capture geographic positions.
@@ -19,20 +19,17 @@ export class MapInteractionTools {
      * @param {boolean} [options.editing=false] Whether a layer editor already owns the map pointer.
      * @param {(actions:Readonly<MapPointerActions>)=>void} options.onActionsChange Active pointer actions after mode and editing state are applied.
      * @param {(target:Object,polygon:Object,signal:AbortSignal)=>Promise<void>} options.selectFeatures Acquisition request passed to the selection owner through composition.
-     * @param {(mode:MapMode,fromMap:boolean)=>void} [options.onInspectRequested] Open the chosen inspection from a task or the map strip.
+     * @param {(mode:MapMode,fromShortcut:boolean)=>void} [options.onInspectRequested] Open the chosen inspection from the task directory or the P shortcut.
      * @param {()=>void} options.onClearSelection Explicit intent to clear selected features and plots.
      */
     constructor({documentContext, map, leaflet, getTargets, availability, editing = false, onActionsChange, selectFeatures, onClearSelection, onInspectRequested = () => {}}) {
         Object.assign(this, {document:documentContext, map, leaflet, getTargets, availability, onActionsChange, selectFeatures, onClearSelection, onInspectRequested});
-        this.root = documentContext.querySelector('#map-interaction-tools');
-        this.modeSelect = this.root.querySelector('#map-action');
-        this.modeOptions = [...this.modeSelect.options];
         this.directoryButtons = [...documentContext.querySelectorAll('[data-task-mode]')];
         this.lassoPage = documentContext.querySelector('#lasso-task-page');
         this.layerSelect = documentContext.querySelector('#lasso-layer');
         this.filterContext = documentContext.querySelector('#lasso-filter-context');
         this.status = documentContext.querySelector('#lasso-selection-status');
-        this.modeStatus = this.root.querySelector('#map-interaction-status');
+        this.modeStatus = documentContext.querySelector('#map-interaction-status');
         this.clearButton = documentContext.querySelector('#clear-lasso-selection');
         this.resumeButton = documentContext.querySelector('#resume-lasso-mode');
         this.container = map.getContainer();
@@ -47,12 +44,11 @@ export class MapInteractionTools {
         this.abort = null;
         this.dragWasEnabled = null;
         this.selectionMessage = null;
-        this.color = documentContext.defaultView?.getComputedStyle(this.root).getPropertyValue('--brand').trim() || '#007ac2';
+        this.color = documentContext.defaultView?.getComputedStyle(this.container).getPropertyValue('--brand').trim() || '#007ac2';
         this.bindings = [];
-        this.listen(this.modeSelect, 'change', () => this.requestMode(this.modeSelect.value, true));
-        for (const button of this.directoryButtons) this.listen(button, 'click', () => this.requestMode(button.dataset.taskMode, false));
-        this.listen(this.resumeButton, 'click', () => this.requestMode('lasso', false));
-        this.listen(documentContext.querySelector('#draw-another-lasso'), 'click', () => this.requestMode('lasso', false));
+        for (const button of this.directoryButtons) this.listen(button, 'click', () => this.requestMode(button.dataset.taskMode));
+        this.listen(this.resumeButton, 'click', () => this.requestMode('lasso'));
+        this.listen(documentContext.querySelector('#draw-another-lasso'), 'click', () => this.requestMode('lasso'));
         this.listen(this.layerSelect, 'change', () => { this.#cancelLassoWork(); this.refresh(); });
         this.listen(this.clearButton, 'click', () => { this.clear(); this.onClearSelection(); });
         this.listen(this.container, 'pointerdown', event => this.beginStroke(event), true);
@@ -76,7 +72,6 @@ export class MapInteractionTools {
         map.on('movestart zoomstart', this.onMapMove);
         this.refresh();
         this.#activateMode(this.mode);
-        this.root.hidden = false;
     }
 
     /** Register an event released when the map closes.
@@ -93,22 +88,23 @@ export class MapInteractionTools {
 
     /** Choose an available map action while the map is free for navigation and inspection.
      * @param {MapMode} mode Requested map action.
-     * @return {void}
+     * @return {boolean} Whether the requested mode could be activated.
      */
     setMode(mode) {
-        if (this.editing || !this.#isModeAvailable(mode)) return;
+        if (this.editing || !this.#isModeAvailable(mode)) return false;
         this.#activateMode(mode);
+        return true;
     }
 
-    /** Arm a mode requested by a person and tell the workspace which inspection was chosen.
+    /** Activate a requested map mode, focusing the map for Pan or opening the chosen inspection.
      * @param {MapMode} mode Requested map action.
-     * @param {boolean} fromMap Whether the request came from the strip or map shortcut.
+     * @param {boolean} [fromShortcut=false] Whether the P shortcut requested inspection while another task may be open.
      * @return {void}
      */
-    requestMode(mode, fromMap) {
-        if (this.editing || !this.#isModeAvailable(mode)) return;
-        this.setMode(mode);
-        if (mode !== 'pan') this.onInspectRequested(mode, fromMap);
+    requestMode(mode, fromShortcut = false) {
+        if (!this.setMode(mode)) return;
+        if (mode === 'pan') this.container.focus({preventScroll: true});
+        else this.onInspectRequested(mode, fromShortcut);
     }
 
     /** Apply effective choices and return to Pan if the current mode is no longer available.
@@ -144,9 +140,6 @@ export class MapInteractionTools {
         const { rasterValues, featurePicking } = this.availability;
         this.resumeButton.hidden = mode === 'lasso' || !this.availability.lasso;
         this.resumeButton.disabled = this.editing;
-        this.modeSelect.replaceChildren(...this.modeOptions.filter(option => this.#isModeAvailable(option.value)));
-        this.modeSelect.value = mode;
-        this.modeSelect.disabled = this.editing;
         for (const button of this.directoryButtons) {
             button.hidden = !this.#isModeAvailable(button.dataset.taskMode);
             button.disabled = this.editing || button.hidden;
@@ -382,7 +375,6 @@ export class MapInteractionTools {
      */
     dispose() {
         this.clear(); this.#activateMode('pan');
-        this.root.hidden = true;
         this.map.off('movestart zoomstart', this.onMapMove);
         for (const unbind of this.bindings) unbind();
     }

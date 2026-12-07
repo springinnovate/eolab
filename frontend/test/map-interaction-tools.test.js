@@ -31,22 +31,18 @@ class Control extends EventTarget {
  */
 function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254740993'],geometry:{type:'FeatureCollection',features:[]}}),
     availability=resolveVisitorControls()) {
-    const root=new Control(),select=new Control(),status=new Control(),clear=new Control(),lassoPage=new Control(),container=new Control();
+    const select=new Control(),status=new Control(),clear=new Control(),lassoPage=new Control(),container=new Control();
     const modeStatus=new Control(),resume=new Control(),filterContext=new Control();
-    const mapAction = new Control(), directoryButtons = [];
-    const selectContents = mapMarkup.match(/<select id="map-action"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? '';
-    mapAction.options = [...selectContents.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g)].map(([, value, label]) =>
-        Object.assign(new Control(), {value, textContent: label}));
+    const directoryButtons = [];
     for (const [, mode, contents] of mapMarkup.matchAll(/<button\b[^>]*\sdata-task-mode="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)) {
         const button = new Control();
         button.textContent = contents.match(/<strong>([^<]+)<\/strong>/)?.[1] ?? contents.trim();
         button.dataset.taskMode = mode;
         directoryButtons.push(button);
     }
-    root.querySelectorAll=()=>[];
-    root.querySelector=selector=>selector==='#map-action' ? mapAction : modeStatus;
     const document=new Control();document.querySelectorAll=()=>directoryButtons;
-    const nodes={'#map-interaction-tools':root,'#lasso-task-page':lassoPage,'#lasso-layer':select,'#lasso-selection-status':status,
+    container.focus=()=>{document.activeElement=container;};
+    const nodes={'#map-interaction-status':modeStatus,'#lasso-task-page':lassoPage,'#lasso-layer':select,'#lasso-selection-status':status,
         '#clear-lasso-selection':clear,'#resume-lasso-mode':resume,'#lasso-filter-context':filterContext,'#draw-another-lasso':new Control()};
     document.querySelector=selector=>nodes[selector];document.createElement=()=>new Control();
     const capture=new Set();container.setPointerCapture=id=>capture.add(id);container.hasPointerCapture=id=>capture.has(id);container.releasePointerCapture=id=>capture.delete(id);
@@ -62,15 +58,15 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
         circleMarker: () => layer(),
     };
     let targets=[{key:'hidden-view',label:'Filtered sites',visible:false,filterSummary:'kind matches forest',selection:{collectionId:'vectors',itemId:'sites',assetKey:'data',layerName:'sites',filter:{enabled:true,match:'any',rules:[{field:'kind',operator:'eq',value:'forest'}]}}}];
-    const actions=[], openedFromDirectory=[];
+    const actions=[], inspectionRequests=[];
     const tools=new MapInteractionTools({documentContext:document,map,leaflet,getTargets:()=>targets,
         availability,onActionsChange:active=>actions.push(active),onClearSelection:()=>{},
-        onInspectRequested:mode=>openedFromDirectory.push(mode),
+        onInspectRequested:mode=>inspectionRequests.push(mode),
         selectFeatures:async(target,area,signal)=>{
             const result=await selectFeatures(target.selection,area,signal);
             if (!signal.aborted) tools.setSelectionDisplay({polygon:area,geometry:result.geometry,count:result.matched,label:target.label});
         }});
-    return {tools,root,select,status,clear,lassoPage,resume,mapAction,modeStatus,filterContext,directoryButtons,openedFromDirectory,container,document,map,layers,actions,setTargets:next=>{targets=next;},getTargets:()=>targets};
+    return {tools,select,status,clear,lassoPage,resume,modeStatus,filterContext,directoryButtons,inspectionRequests,container,document,map,layers,actions,setTargets:next=>{targets=next;},getTargets:()=>targets};
 }
 
 /** Return one primary pointer event in the fake map's screen coordinates.
@@ -95,16 +91,22 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     assert.equal(h.modeStatus.hidden, true);
     assert.match(h.filterContext.textContent, /kind matches forest/);
     assert.deepEqual(h.actions.at(-1),{rasterValues:false,featurePicking:false,histogramBox:false});
-    h.tools.setEditing(true);assert.equal(h.mapAction.disabled,true);assert.equal(h.map.dragEnabled,true);
+    h.tools.setEditing(true);assert.equal(h.map.dragEnabled,true);
     assert.deepEqual(h.actions.at(-1),{rasterValues:false,featurePicking:false,histogramBox:false});
     for (const button of h.directoryButtons) {
         assert.equal(button.disabled, true);
         button.dispatchEvent(new Event('click'));
     }
-    assert.deepEqual(h.openedFromDirectory, []);
+    assert.deepEqual(h.inspectionRequests, []);
     assert.equal(h.tools.mode, 'lasso');
     h.tools.setEditing(false);assert.equal(h.map.dragEnabled,false);
-    h.tools.setMode('pan');assert.equal(h.map.dragEnabled,true);
+    const pan = h.directoryButtons.find(button => button.dataset.taskMode === 'pan');
+    assert.ok(pan, 'A person can leave lasso for Pan from All tasks');
+    pan.dispatchEvent(new Event('click'));
+    assert.equal(h.document.activeElement, h.container);
+    assert.equal(h.modeStatus.textContent, 'Drag to move the map.');
+    assert.equal(h.map.dragEnabled, true);
+    assert.deepEqual(h.actions.at(-1), {rasterValues:false, featurePicking:false, histogramBox:false});
     h.tools.setMode('lasso');
     const showPixels=new Event('keydown',{cancelable:true});Object.defineProperty(showPixels,'key',{value:'p'});
     h.document.dispatchEvent(showPixels);
@@ -216,26 +218,21 @@ test('releasing a straight stroke or tracing it back across an earlier edge sele
     }
 });
 
-test('published map choices govern inspection in the directory, toolbar, and keyboard shortcuts', () => {
+test('published map choices govern inspection from the directory and keyboard', () => {
     const choices = {inspectAndSelect:false, rasterValues:true, histogramBox:true, lasso:true};
     const h = fixture(undefined, resolveVisitorControls({version:1, choices}));
     const actions = {rasterValues:false, featurePicking:false, histogramBox:false};
     assert.equal(h.tools.mode, 'pan');
     assert.deepEqual(h.actions, [actions]);
     assert.equal(h.map.dragEnabled, true);
-    assert.deepEqual(h.mapAction.children.map(option => option.value), ['pan']);
-    assert.deepEqual(h.directoryButtons.map(button => button.textContent), ['Inspect point', 'Inspect area histogram', 'Lasso features']);
-    for (const button of h.directoryButtons) {
-        assert.equal(button.hidden, true);
+    const visibleLabels = () => h.directoryButtons.filter(button => !button.hidden).map(button => button.textContent);
+    assert.deepEqual(visibleLabels(), ['Pan map']);
+    for (const button of h.directoryButtons.filter(button => button.dataset.taskMode !== 'pan')) {
         assert.equal(button.disabled, true);
         button.dispatchEvent(new Event('click'));
+        assert.equal(h.tools.setMode(button.dataset.taskMode), false);
     }
-    assert.deepEqual(h.openedFromDirectory, []);
-    for (const mode of ['pixel', 'box', 'lasso']) {
-        h.mapAction.value = mode;
-        h.mapAction.dispatchEvent(new Event('change'));
-        h.tools.setMode(mode);
-    }
+    assert.deepEqual(h.inspectionRequests, []);
     const key = Object.assign(new Event('keydown', {cancelable:true}), {key:'P'});
     h.document.dispatchEvent(key);
     assert.equal(key.defaultPrevented, false);
@@ -244,27 +241,22 @@ test('published map choices govern inspection in the directory, toolbar, and key
 
     h.tools.setAvailability(resolveVisitorControls({version:1, choices:{...choices, inspectAndSelect:true}}));
     assert.equal(h.tools.mode, 'pan');
+    assert.deepEqual(visibleLabels(), ['Inspect point', 'Inspect area histogram', 'Lasso features', 'Pan map']);
     for (const button of h.directoryButtons) {
+        assert.equal(button.disabled, false);
         button.dispatchEvent(new Event('click'));
         assert.equal(h.tools.mode, button.dataset.taskMode);
-        const option = h.mapAction.children.find(peer => peer.value === button.dataset.taskMode);
-        assert.equal(option.textContent, button.textContent);
-        assert.equal(h.mapAction.value, button.dataset.taskMode);
     }
-    assert.deepEqual(h.openedFromDirectory, ['pixel', 'box', 'lasso']);
-    h.mapAction.value = 'lasso';
-    h.mapAction.dispatchEvent(new Event('change'));
-    assert.equal(h.openedFromDirectory.at(-1), 'lasso');
-    assert.equal(h.openedFromDirectory.length, 4, 'The strip also opens the Lasso task');
+    assert.deepEqual(h.inspectionRequests, ['pixel', 'box', 'lasso']);
     h.document.dispatchEvent(key);
     assert.equal(h.tools.mode, 'pixel');
     assert.deepEqual(h.actions.at(-1), {...actions, rasterValues:true});
     h.tools.setAvailability(resolveVisitorControls({version:1, choices:{inspectAndSelect:true, featurePicking:true}}));
     assert.equal(h.tools.mode, 'pixel');
-    assert.deepEqual(h.directoryButtons.filter(button => !button.hidden).map(button => button.textContent), ['Inspect point']);
+    assert.deepEqual(visibleLabels(), ['Inspect point', 'Pan map']);
     const box = h.directoryButtons.find(button => button.dataset.taskMode === 'box');
     box.dispatchEvent(new Event('click'));
-    assert.deepEqual(h.openedFromDirectory, ['pixel', 'box', 'lasso', 'lasso', 'pixel']);
+    assert.deepEqual(h.inspectionRequests, ['pixel', 'box', 'lasso', 'pixel']);
     assert.equal(h.tools.mode, 'pixel');
     assert.deepEqual(h.actions.at(-1), {...actions, featurePicking:true});
 });

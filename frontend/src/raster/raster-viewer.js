@@ -5393,8 +5393,6 @@ export function initializeRasterViewer(
         remove,
         setVectorSelection,
         getSelectedArea,
-        // Composition reuses these same map-sampling actions from the floating
-        // area form; Processing retains its own polygon selection lifecycle.
         /** Select a permitted geodesic box for area consumers independently of histogram coverage.
          * @param {{lng:number,lat:number}} [position] Clicked position, defaulting to the map center.
          * @return {Object|null} Captured samplingBox descriptor, or null if disabled or outside its geographic limits.

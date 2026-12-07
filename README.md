@@ -46,7 +46,7 @@ Use a color gradient for continuous measurements such as rainfall. A percentile 
 
 ### Inspect a place and compare measurements
 
-Use **Pan** to move around the map. Choose **Inspect point** and click the map for raster values and features at that location. Choose a layer in the result to inspect its features. **Lasso features** selects features in one vector layer. Reopen a selection from **All tasks → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
+Drag to move around the map. To leave an inspection or lasso and pan without selecting anything, choose **All tasks → More map tools → Pan map**. Choose **Inspect point** and click the map for raster values and features at that location. Choose a layer in the result to inspect its features. **Lasso features** selects features in one vector layer. Reopen a selection from **All tasks → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
 
 To show friendly field names, units, or currency in **Features**, choose **Edit units and field names** on the vector layer card. This works even when the layer is hidden. Choose **Download prefilled CSV** to get the layer’s current settings. Keep `field` unchanged, enter friendly names in `display_name`, and save the file as UTF-8 CSV. Choose **Upload edited CSV**, review the changes, then choose **Apply to this layer**. Applying the CSV replaces the display settings for that layer view. To preview changes using a feature’s actual values, open **Edit units and field names** from the Feature inspector.
 

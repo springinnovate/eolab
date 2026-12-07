@@ -273,7 +273,7 @@ test("Map contents owns compact rows; the bounded map-tool dock owns styling", (
     assert.match(rendering.source, /id="raster-layer-stack"/);
     assert.doesNotMatch(MARKUP, /id="open-histogram-map-layers"/);
     assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*position:\s*fixed/s);
-    assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*height:\s*calc\(100dvh - 32px - var\(--map-tools-height, 42px\)\)/s);
+    assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*height:\s*calc\(100dvh - 32px - var\(--map-tools-height, 0px\)\)/s);
     assert.match(STYLESHEET, /\.map-inspection-panels\s*\{[^}]*min-height:\s*0[^}]*overflow:\s*hidden/s);
     assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*pointer-events:\s*none/s);
     assert.match(
@@ -561,14 +561,22 @@ test("All tasks opens one native directory with distinct launch and return actio
         assert.ok(command.start > actions.start && command.end < actions.end);
         assert.ok(command.source.includes(`data-task-mode="${mode}"`));
         assert.ok(command.source.includes(`<strong>${label}</strong>`));
-        assert.match(requireElementRange("map-action").source, new RegExp(`<option value="${mode}"[^>]*>${label}</option>`));
     }
+    const pan = requireElementRange("task-pan-map");
+    assert.ok(pan.start > actions.start && pan.end < actions.end);
+    assert.match(pan.source, /data-task-mode="pan" aria-controls="map">Pan map<\/button>/);
     assert.doesNotMatch(MARKUP, /id="(?:map-tools-more|map-inspection-more|open-raster-clips-dock)"/);
 });
 
 test("the task panel owns its navigation and the map toolbar owns filter indicators", () => {
     const toolbar = requireElementRange("map-tools-toolbar");
     const dock = requireElementRange("map-inspection");
+    assert.equal(countMarkupId("map-action"), 0, "the map must not show a second action chooser");
+    assert.equal(countMarkupId("map-interaction-tools"), 0);
+    const status = requireElementRange("map-interaction-status");
+    assert.match(status.source, /role="status"/);
+    assert.ok(status.end < toolbar.start);
+
     assert.ok(requireElementRange("open-map-tools").end < toolbar.start);
     assert.ok(toolbar.end < dock.start);
     for (const id of ["map-tool-chooser", "toggle-map-inspection-dock", "map-filter-indicators"]) {
@@ -579,7 +587,6 @@ test("the task panel owns its navigation and the map toolbar owns filter indicat
     }
     assert.equal(countMarkupId("map-inspection-more-summary"), 0);
     assert.equal(countMarkupId("map-inspection-filter-indicators"), 0);
-    assert.doesNotMatch(COMPOSITION_SOURCE, /\.append\(document\.querySelector\("\.map-tool-openers"\)\)/);
 });
 
 test("supporting analysis controls preserve native buttons, clear names and disclosure targets", () => {

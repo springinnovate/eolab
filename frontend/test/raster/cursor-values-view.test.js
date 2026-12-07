@@ -164,13 +164,13 @@ test("presentation refresh rejects changing the sampled point or numeric result"
     "7.000e+0");
 });
 
-test("pixel picker anchors its marker and keeps the readout clear of Map tools and viewport edges", () => {
+test("pixel picker anchors its marker and keeps the readout clear of active filter indicators and viewport edges", () => {
   const documentContext = new FakeRasterControlDocument();
   documentContext.defaultView = { innerWidth: 300, innerHeight: 220 };
   const catalog = documentContext.querySelector("#control-panel");
   catalog.setAttribute("data-pixel-picker-obstacle", "left");
   catalog.getBoundingClientRect = () => ({ left: 8, right: 66, top: 8, bottom: 212 });
-  const toolbar = documentContext.querySelector("#map-interaction-tools");
+  const toolbar = documentContext.querySelector("#map-tools-toolbar");
   toolbar.setAttribute("data-pixel-picker-obstacle", "");
   toolbar.getBoundingClientRect = () => ({ left: 210, right: 292, top: 8, bottom: 88 });
   const timeline = documentContext.querySelector("#temporal-scrubber");

@@ -2496,8 +2496,8 @@ async function initializeCatalog(
         availability: visitorAvailability,
         editing: mapLayerEditing,
         getTargets: retainedVectorInspectionTargets,
-        onInspectRequested: (mode, fromMap) => {
-            if (fromMap && !["home", "point", "histogram", "histogram-placement", "lasso"].includes(mapInspection.activeTool)) return;
+        onInspectRequested: (mode, fromShortcut) => {
+            if (fromShortcut && !["home", "point", "histogram", "histogram-placement", "lasso"].includes(mapInspection.activeTool)) return;
             if (mode === "box") mapInspection.showHistogramPlacement();
             else if (mode === "pixel") mapInspection.showPointInspection();
             else mapInspection.showLasso();
