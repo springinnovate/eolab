@@ -367,6 +367,18 @@
         } finally {
           paired.hidden = pairControls.hidden = true;
         }
+        const histogram = document.querySelector("#map-histogram-panel");
+        const { boxSizing, inlineSize } = histogram.style;
+        try {
+          Object.assign(histogram.style, { boxSizing: "content-box", inlineSize: "248px" });
+          await settleLayout();
+          const strip = card.querySelector(".histogram-overview").getBoundingClientRect();
+          const fields = card.querySelector(".histogram-range-fields").getBoundingClientRect();
+          check(fields.top >= strip.bottom && strip.width >= 120,
+            "At a 248px plot width, move the limits below the zoom strip to keep both readable");
+        } finally {
+          Object.assign(histogram.style, { boxSizing, inlineSize });
+        }
       } finally {
         placement.append(widthEditor);
         view.unbind();

@@ -5640,9 +5640,10 @@ article.raster-histogram-summary {
   .histogram-grip::before { content: ""; position: absolute; inset: -11px 0; }
   .histogram-grip-minimum, .histogram-grip-maximum { width: 24px; }
 }
-@container histogram-panel (max-width: 17rem) {
+@container histogram-panel (max-width: 20rem) {
   .histogram-navigator { grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
   .histogram-range-fields { grid-column: 1; grid-row: 3; }
+  .histogram-range-fields label { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px; }
 }
 .histogram-axis-clipped {
   stroke: var(--text-1);
