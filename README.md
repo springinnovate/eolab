@@ -33,7 +33,7 @@ In **Map contents**, show, hide, rename, or reorder layers. The first layer draw
 
 With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, choose **All tasks → More map tools → Show place search**.
 
-Open **All tasks** on the right to choose an inspection or analysis. **Open views** takes you back to work you already opened. Under **Data tools**, choose **Start a data tool** to browse tools, **Resume setup** to continue a draft, or **View runs** to check results. To keep panels fully visible, choose **More map tools → Settings** and turn off **Fade panels when idle**.
+The right panel starts at **All tasks**. Choose an inspection or analysis to open its page. **All tasks** returns home. **Continue** appears when there are selected features or an unfinished tool setup. Choose **Start a data tool** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **More map tools → Settings** and turn off **Fade panels when idle**.
 
 <details>
 <summary>Color scales, category names, and vector labels</summary>
@@ -46,7 +46,7 @@ Use a color gradient for continuous measurements such as rainfall. A percentile 
 
 ### Inspect a place and compare measurements
 
-Use **Pan** to move around the map. Choose **Inspect point** to read raster values under the pointer or click a vector feature to see its attributes. Reopen the feature inspector from **All tasks → Selected features and vector statistics**.
+Use **Pan** to move around the map. Choose **Inspect point** and click the map for raster values and features at that location. Choose a layer in the result to inspect its features. **Lasso features** selects features in one vector layer. Reopen a selection from **All tasks → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
 
 To show friendly field names, units, or currency in **Features**, choose **Edit units and field names** on the vector layer card. This works even when the layer is hidden. Choose **Download prefilled CSV** to get the layer’s current settings. Keep `field` unchanged, enter friendly names in `display_name`, and save the file as UTF-8 CSV. Choose **Upload edited CSV**, review the changes, then choose **Apply to this layer**. Applying the CSV replaces the display settings for that layer view. To preview changes using a feature’s actual values, open **Edit units and field names** from the Feature inspector.
 

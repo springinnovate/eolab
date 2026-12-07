@@ -119,8 +119,16 @@ test("logarithmic box controls preserve exact kilometers and accessible values",
     const range = documentContext.querySelector("#raster-sample-window-range");
     const number = documentContext.querySelector("#raster-sample-window-number");
     const received = [];
-    view.bind({ onSampleWindowRangeInput: value => received.push(Number(value)) });
+    view.bind({ onSampleWindowRangeInput: value => received.push(Number(value)),
+        onSampleWindowNumberChange: value => received.push(Number(value)) });
     view.setSampleWindowSize(200, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM);
+    for (const selector of ["#histogram-box-width", "#histogram-result-width"]) {
+        const width = documentContext.querySelector(selector);
+        assert.equal(width.value, "200");
+        width.value = "10";
+        width.dispatchEvent(new Event("change"));
+        assert.equal(received.at(-1), 10);
+    }
     assert.equal(number.value, "200");
     assert.equal(number.max, String(MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM));
     for (const size of [1, 80, 200, 301, 1000, 5000, 10000, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM]) {

@@ -5214,6 +5214,7 @@ test("histogram clicks use visible coverage without requesting unused pixel valu
     const { leaflet, rectangleLayers } = createFakeLeaflet();
     const controlsView = createFakeControlsView();
     const pixelRequests = [];
+    const pointResults = [];
     let histogramPresentationRequests = 0;
     const viewer = initializeRasterViewer(
         {
@@ -5221,6 +5222,7 @@ test("histogram clicks use visible coverage without requesting unused pixel valu
             leafletMap,
             leaflet,
             onTileError() {},
+            onPointInspection: snapshot => pointResults.push(snapshot),
             onHistogramRequested() {
                 histogramPresentationRequests += 1;
             },
@@ -5263,6 +5265,13 @@ test("histogram clicks use visible coverage without requesting unused pixel valu
     assert.equal(viewer.exploreAt({ lng: -50, lat: 20 }), false);
     await flushPromises();
     assert.equal(pixelRequests.length, 0);
+    assert.equal(histogramPresentationRequests, 1);
+    const clicked = {lng: 0, lat: 20};
+    viewer.exploreAt(clicked, {histogram: false, inspectPoint: true});
+    await flushPromises();
+    assert.equal(pixelRequests.length, 1);
+    assert.deepEqual(pointResults.at(-1).position, {longitude: 0, latitude: 20});
+    assert.equal(pointResults.at(-1).samples[0].state, "outside");
     assert.equal(histogramPresentationRequests, 1);
     viewer.destroy();
 
@@ -5307,6 +5316,46 @@ test("histogram clicks use visible coverage without requesting unused pixel valu
     await flushPromises();
     assert.equal(areaRequests.length, 0);
     assert.deepEqual(h.viewer.getSelectedArea(), previousArea);
+    h.destroy();
+});
+
+test("Inspect point keeps all visible pixel layers at the clicked position across later map movement and box selection", async () => {
+    const requests = [], snapshots = [];
+    const h = visibleLayerFixture(undefined, {
+        samplePixel(item, position, signal) {
+            const request = {...createDeferred(), item, position, signal};
+            requests.push(request);
+            return request.promise;
+        },
+    }, {onPointInspection: snapshot => snapshots.push(snapshot)});
+    for (const name of ["elevation", "land-cover", "rain"]) {
+        const item = createRasterItem(name);
+        if (name === "rain") item.assets.data["raster:bands"] = [{unit: "mm"}];
+        await h.viewer.show(item);
+    }
+    const inspect = {histogram: false, inspectPoint: true};
+    h.viewer.exploreAt({lng: 10, lat: 20}, inspect);
+    assert.equal(requests.length, 2);
+    h.viewer.exploreAt({lng: 11, lat: 21}, inspect);
+    assert.equal(requests[0].signal.aborted, true);
+    requests[0].resolve({inBounds: true, value: 9999});
+    requests[1].resolve({inBounds: true, value: 7777});
+    requests[2].resolve({inBounds: true, value: 0});
+    requests[3].resolve({inBounds: true, value: null});
+    await flushPromises();
+    requests[4].resolve({inBounds: false, value: null});
+    await flushPromises();
+    const clicked = snapshots.at(-1);
+    assert.deepEqual(clicked.position, {longitude: 11, latitude: 21});
+    assert.deepEqual(clicked.samples.map(({label, state, value, unit}) => [label, state, value, unit]), [
+        ["rain", "value", 0, "mm"], ["land-cover", "nodata", null, ""], ["elevation", "outside", null, ""],
+    ]);
+    h.leafletMap.emit("movestart", {});
+    h.leafletMap.emit("moveend", {});
+    h.viewer.exploreAt({lng: 15, lat: 25}, {histogram: true});
+    await flushPromises();
+    assert.equal(snapshots.at(-1), clicked);
+    assert.equal(requests.length, 5);
     h.destroy();
 });
 

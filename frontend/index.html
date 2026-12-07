@@ -642,21 +642,19 @@
       >Pixel picker hidden · Press P to show</button>
       <button id="open-map-tools" class="map-panel-toggle map-panel-toggle--right map-panel-opener" data-map-panel data-pixel-picker-obstacle
         type="button" aria-controls="map-tools-toolbar map-inspection" aria-expanded="false"
-        aria-label="Expand map tools" title="Expand map tools" hidden>Map tools</button>
+        aria-label="Show task panel" title="Show task panel" hidden>Show panel</button>
       <div id="map-tools-toolbar" class="map-tool-openers" data-map-panel role="region" aria-label="Map tools">
         <section id="map-interaction-tools" data-pixel-picker-obstacle aria-label="Map interaction tools" hidden>
-          <div class="map-interaction-strip" role="group" aria-label="Map interaction mode">
-            <button type="button" data-map-mode="pan" aria-pressed="false">Pan</button>
-            <button type="button" data-map-mode="pixel" aria-pressed="true">Inspect point</button>
-            <button type="button" data-map-mode="box" aria-pressed="false">Inspect area histogram</button>
-            <button type="button" data-map-mode="lasso" aria-pressed="false">Lasso features</button>
+          <div class="map-interaction-strip">
+            <label for="map-action">Map action</label>
+            <select id="map-action">
+              <option value="pan">Pan</option>
+              <option value="pixel" selected>Inspect point</option>
+              <option value="box">Inspect area histogram</option>
+              <option value="lasso">Lasso features</option>
+            </select>
           </div>
-          <div id="lasso-controls" hidden>
-            <label for="lasso-layer">Select features from</label>
-            <select id="lasso-layer"></select>
-            <button id="clear-lasso-selection" type="button" class="secondary-button" hidden>Clear selection</button>
-          </div>
-          <p id="map-interaction-status" role="status" aria-live="polite"></p>
+          <p id="map-interaction-status" class="visually-hidden" role="status" aria-live="polite"></p>
         </section>
         <section id="raster-sampling-tool" data-pixel-picker-obstacle aria-label="Sample area controls">
             <details class="raster-sampling-disclosure" id="raster-sampling-disclosure">
@@ -737,47 +735,69 @@
               Select a raster to choose its sample area.
             </p>
         </section>
-        <header class="map-panel-header map-tools-header" data-pixel-picker-obstacle>
-          <button id="toggle-map-inspection-dock" class="map-panel-close"
-            type="button" aria-controls="map-tools-toolbar map-inspection" aria-expanded="true"
-            aria-label="Collapse map tools" title="Collapse map tools">
-            <svg aria-hidden="true" viewBox="0 0 26 26"><path d="M8 8l10 10m0-10L8 18"/></svg>
-          </button>
-          <button id="map-tool-chooser" class="map-tool-chooser" type="button"
-            popovertarget="workspace-tool-actions" aria-controls="workspace-tool-actions"
-            title="Choose a task">All tasks <span aria-hidden="true">&#9662;</span></button>
-          <strong id="map-tool-name">Map tools</strong>
-          <span class="queue-activity" data-queue-activity title="Jobs across all users"></span>
-        </header>
+
         <div class="map-filter-summary-group" data-pixel-picker-obstacle role="group" aria-labelledby="map-filter-summary-heading">
           <strong id="map-filter-summary-heading" class="map-filter-summary-heading">Currently filtered vector layers</strong>
           <div id="map-filter-indicators" class="map-filter-indicators" hidden></div>
         </div>
       </div>
-      <nav id="workspace-tool-actions" data-pixel-picker-obstacle popover="auto" aria-labelledby="task-directory-heading">
-        <h2 id="task-directory-heading">Choose a task</h2>
-        <section class="workspace-tool-actions-group" aria-labelledby="inspect-map-heading">
-          <h3 id="inspect-map-heading" class="workspace-tool-actions-label">Inspect the map</h3>
-          <button id="task-inspect-point" data-task-mode="pixel" class="workspace-tool-action" type="button">Inspect point</button>
-          <button id="task-inspect-histogram" data-task-mode="box" class="workspace-tool-action" type="button">Inspect area histogram</button>
-          <button id="task-lasso-features" data-task-mode="lasso" class="workspace-tool-action" type="button">Lasso features</button>
-        </section>
-        <section class="workspace-tool-actions-group" aria-labelledby="explore-results-heading">
-          <h3 id="explore-results-heading" class="workspace-tool-actions-label">Explore data</h3>
-          <button id="open-features" class="workspace-tool-action" type="button" aria-controls="vector-feature-inspector">Selected features and vector statistics</button>
-          <button id="open-raster-series" class="workspace-tool-action" type="button" aria-controls="raster-series">Raster statistics</button>
-        </section>
-        <section class="workspace-tool-actions-group" aria-labelledby="data-tool-tasks-heading">
-          <h3 id="data-tool-tasks-heading" class="workspace-tool-actions-label">Data tools</h3>
-          <div class="data-tools-action">
-            <button id="open-models" class="workspace-tool-action" type="button" aria-controls="models-panel" aria-describedby="data-tools-queue">Start a data tool</button>
-            <span id="data-tools-queue" class="queue-activity" data-queue-activity title="Jobs across all users"></span>
-          </div>
-          <button id="resume-model-setup" class="workspace-tool-action" type="button" aria-controls="models-panel" hidden>Resume setup</button>
-          <button id="open-model-runs" class="workspace-tool-action" type="button" aria-controls="models-panel">View runs</button>
-        </section>
-        <section id="retained-map-tasks" class="workspace-tool-actions-group" hidden>
-          <h3 class="workspace-tool-actions-label">Open views</h3>
+
+      <aside id="map-inspection" data-pixel-picker-obstacle popover="manual" aria-label="All tasks" aria-describedby="map-inspection-context">
+        <header class="map-tools-header map-inspection-dock-header">
+          <strong id="map-tool-name">Workspace</strong>
+          <button id="map-tool-chooser" type="button" class="task-back" aria-controls="workspace-tool-actions" hidden><span aria-hidden="true">‹</span> All tasks</button>
+          <button id="toggle-map-inspection-dock" type="button" class="task-hide" aria-controls="map-inspection" aria-expanded="true">Hide panel</button>
+        </header>
+        <div class="map-inspection-feedback">
+          <p id="map-inspection-context" class="map-inspection-context" hidden></p>
+          <p id="map-click-feature-status" class="map-inspection-raster-feedback" role="status" hidden></p>
+        </div>
+        <nav id="workspace-tool-actions" class="task-page" aria-labelledby="task-directory-heading">
+          <h2 id="task-directory-heading" class="task-heading" tabindex="-1">Choose a task</h2>
+          <section class="task-section" aria-labelledby="inspect-map-heading">
+            <h3 id="inspect-map-heading">Inspect the map</h3>
+            <div class="task-list">
+              <button id="task-inspect-point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><strong>Inspect point</strong><small>Read a pixel and the features at that location.</small></span>
+              </button>
+              <button id="task-inspect-histogram" class="task-row workspace-tool-action" type="button" data-task-mode="box">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Inspect area histogram</strong><small>Place a sampling box to see the distribution of its pixel values.</small></span>
+              </button>
+              <button id="task-lasso-features" class="task-row workspace-tool-action" type="button" data-task-mode="lasso">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17c-5-3-3-11 5-12 7-1 12 4 9 9-2 4-8 5-12 3-3-2-5 0-4 2 1 3 6 2 6-1"/></svg><span><strong>Lasso features</strong><small>Draw around features in one vector layer.</small></span>
+              </button>
+            </div>
+          </section>
+          <section class="task-section" aria-labelledby="continue-tasks-heading">
+            <h3 id="continue-tasks-heading">Continue</h3>
+            <div class="task-list">
+              <button id="open-features" class="task-row workspace-tool-action" type="button" aria-controls="vector-feature-inspector" hidden>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Analyze selected features</strong><small id="selected-feature-context"></small></span>
+              </button>
+              <button id="resume-model-setup" class="task-row workspace-tool-action" type="button" aria-controls="models-panel" hidden>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 17-1 4 4-1L20 7l-3-3z"/></svg><span><strong>Resume tool setup</strong><small id="resume-model-label"></small></span>
+              </button>
+            </div>
+          </section>
+          <section class="task-section" aria-labelledby="analysis-tasks-heading">
+            <h3 id="analysis-tasks-heading">Analysis and runs</h3>
+            <div class="task-list">
+              <button id="open-raster-series" class="task-row workspace-tool-action" type="button" aria-controls="raster-series">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5zm3 4h8m-7 5h1m4 0h1m-6 4h1m4 0h1"/></svg><span><strong>Raster statistics</strong><small>Choose the raster area to summarize.</small></span>
+              </button>
+              <button id="open-vector-statistics" class="task-row workspace-tool-action" type="button" aria-controls="vector-statistics-page">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Vector layer statistics</strong><small>Summarize a whole layer or work with its filtered features.</small></span>
+              </button>
+              <button id="open-models" class="task-row workspace-tool-action" type="button" aria-controls="models-panel">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 5a5 5 0 0 0-6 7l-5 6a2 2 0 0 0 3 3l6-6a5 5 0 0 0 7-7l-4 4-3-3z"/></svg><span><strong>Start a data tool</strong><small>Choose a calculation and set its inputs.</small></span>
+              </button>
+              <button id="open-model-runs" class="task-row workspace-tool-action" type="button" aria-controls="models-panel">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 6M3 6v5h5m4-4v5l3 2"/></svg><span><strong>View runs</strong><small>Progress and results from this browser.</small></span>
+              </button>
+            </div>
+          </section>
+        <details id="retained-map-tasks" class="workspace-tool-actions-group" hidden>
+          <summary>Open views</summary>
             <div id="map-inspection-tabs" class="task-history" role="group" aria-label="Open views">
               <span class="tool-tab-item">
                 <button id="map-click-histogram" class="tool-tab" type="button" aria-controls="map-histogram-panel"
@@ -842,7 +862,7 @@
                 <button id="close-settings" class="tool-tab-close" type="button" aria-label="Close Settings">×</button>
               </span>
             </div>
-        </section>
+        </details>
         <details class="workspace-tool-actions-group task-more">
           <summary>More map tools</summary>
           <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning tools</button>
@@ -852,12 +872,8 @@
           <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Settings</button>
         </details>
       </nav>
-      <aside id="map-inspection" data-pixel-picker-obstacle popover="manual" aria-labelledby="map-tool-name" aria-describedby="map-inspection-context">
-        <header class="map-inspection-dock-header">
-          <p id="map-inspection-context" class="map-inspection-context" hidden></p>
-          <p id="map-click-feature-status" class="map-inspection-raster-feedback" role="status" hidden></p>
-        </header>
         <div id="map-inspection-panels" class="map-inspection-panels">
+          <button id="task-parent" class="task-back task-parent" type="button" hidden>‹ Selected features</button>
           <section id="settings-panel" role="region" aria-labelledby="map-inspection-tab-settings" tabindex="-1" hidden>
             <header class="map-histogram-toolbar">
               <h2>Panel fading</h2>
@@ -896,20 +912,11 @@
           </section>
           <section id="planning-panel" role="region" aria-labelledby="map-inspection-tab-planning" hidden></section>
           <section id="models-panel" role="region" aria-labelledby="map-inspection-tab-models" hidden>
-            <header class="tool-tab-bar models-header">
-              <h2 id="models-heading" class="visually-hidden" tabindex="-1">Data tools</h2>
-              <div id="models-tabs" class="tool-tab-list" role="tablist" aria-label="Data tools pages">
-                <button id="models-nav-library" class="tool-tab" type="button" role="tab" aria-controls="models-page" aria-selected="true">Choose a tool</button>
-                <button id="models-nav-setup" class="tool-tab" type="button" role="tab" aria-controls="models-page" aria-selected="false" tabindex="-1" disabled>Setup</button>
-                <button id="models-nav-runs" class="tool-tab" type="button" role="tab" aria-controls="models-page" aria-selected="false" tabindex="-1">Runs</button>
-              </div>
-              <button id="models-all-tabs" class="tool-tab-index" type="button" aria-haspopup="menu" popovertarget="models-tab-menu"
-                aria-controls="models-tab-menu" aria-describedby="models-heading" hidden>All tabs (<span id="models-tab-count">0</span>) <span aria-hidden="true">▾</span></button>
-              <div id="models-tab-menu" class="tool-tab-menu" popover="auto" role="menu" aria-label="Data tools pages"></div>
-            </header>
+            <button id="models-back" class="task-back" type="button" hidden></button>
+            <h2 id="models-heading" class="task-heading" tabindex="-1">Start a data tool</h2>
             <p id="models-selected-source" class="models-help" hidden></p>
-            <div id="models-page" role="tabpanel" aria-labelledby="models-nav-library">
-              <h3 id="models-setup-heading" class="models-name" tabindex="-1" hidden></h3>
+            <div id="models-page" role="region" aria-label="Start a data tool">
+              <h2 id="models-setup-heading" class="task-heading models-name" tabindex="-1" hidden></h2>
               <p id="models-error" class="models-error" role="alert" hidden></p>
               <div id="models-deletions"></div>
               <div id="models-feedback-home">
@@ -930,19 +937,23 @@
               <div id="models-run" hidden></div>
               <div id="models-runs" hidden>
                 <p id="models-runs-status" class="models-help" role="status"></p>
-                <div class="models-actions">
-                  <button id="models-refresh-runs" class="models-action" type="button">Refresh runs</button>
-                  <button id="models-clear-runs" class="models-action models-action-danger" type="button" aria-haspopup="dialog" disabled>Delete all finished runs</button>
-                </div>
                 <div id="models-runs-list"></div>
                 <button id="models-more" class="models-action" type="button" hidden>Load older runs</button>
+                <details class="task-options">
+                  <summary>Manage runs</summary>
+                  <p class="models-help">Jobs across all users · <span id="data-tools-queue" data-queue-activity></span></p>
+                  <div class="models-actions">
+                    <button id="models-refresh-runs" class="models-action" type="button">Refresh runs</button>
+                    <button id="models-clear-runs" class="models-action models-action-danger" type="button" aria-haspopup="dialog" disabled>Delete all finished runs</button>
+                  </div>
+                </details>
               </div>
               <pre id="models-yaml" aria-label="Tool definition (YAML)" tabindex="0" hidden></pre>
             </div>
           </section>
           <section id="raster-series" role="region" aria-labelledby="open-raster-series-dock" hidden>
             <header class="raster-series-bar">
-              <h2>Raster statistics</h2>
+              <h2 class="task-heading" tabindex="-1">Raster statistics</h2>
               <div class="raster-series-switch" role="group" aria-label="Result view">
                 <button id="raster-series-result-button" class="secondary-button" type="button" aria-pressed="true">Result</button>
                 <button id="raster-series-values-button" class="secondary-button" type="button" aria-pressed="false">Values</button>
@@ -1095,46 +1106,88 @@
               <div id="raster-clips-jobs"></div>
             </details>
           </section>
-          <section id="vector-feature-inspector" role="region"
-            aria-labelledby="map-inspection-tab-feature" hidden>
-            <p id="point-inspection-guidance" class="map-inspection-context" hidden></p>
-            <header class="vector-feature-inspector-header">
-              <h2 id="vector-feature-inspector-heading">Feature inspector</h2>
-              <div class="vector-feature-inspector-actions">
-                <button id="clear-vector-selection" class="secondary-button" type="button" disabled>Clear selection</button>
-                <button id="toggle-vector-inspector-details"
-                  class="analysis-panel-action vector-feature-inspector-toggle"
-                  type="button" aria-controls="vector-feature-inspector-details"
-                  aria-expanded="true">Collapse</button>
+          <section id="point-inspection-page" class="task-page" aria-labelledby="point-inspection-heading" hidden>
+            <h2 id="point-inspection-heading" class="task-heading" tabindex="-1">Inspect point</h2>
+            <p id="point-inspection-instructions" class="task-description">Click a location on the map.</p>
+            <p id="point-inspection-position" class="task-metric" hidden></p>
+            <section id="point-raster-group" class="task-group" aria-labelledby="point-raster-heading" hidden>
+              <h3 id="point-raster-heading">Raster values</h3>
+              <p id="point-raster-status" role="status"></p>
+              <ul id="point-raster-results" class="point-result-list"></ul>
+            </section>
+            <section id="point-feature-group" class="task-group" aria-labelledby="point-feature-heading" hidden>
+              <h3 id="point-feature-heading">Features at this point</h3>
+              <p id="point-feature-status" role="status"></p>
+              <ul id="point-feature-results" class="point-result-list"></ul>
+            </section>
+          </section>
+          <section id="vector-feature-inspector" class="task-page" aria-labelledby="selected-feature-heading" hidden>
+            <h2 id="selected-feature-heading" tabindex="-1">Analyze selected features</h2>
+            <p id="feature-selection-source" class="task-scope" aria-live="polite"></p>
+            <label id="feature-analysis-layer-choice" hidden>Choose a layer
+              <select id="feature-analysis-layer"></select>
+            </label>
+            <p id="map-click-context" class="map-inspection-context" hidden></p>
+            <section id="feature-attribute-actions" class="task-section" aria-labelledby="feature-attributes-title" hidden>
+              <h3 id="feature-attributes-title">Feature attributes</h3>
+              <div class="task-list">
+                <button id="open-selected-feature-details" class="task-row" type="button" aria-controls="vector-feature-details-page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5h4m8 0h4v4M4 15v4h4m8 0h4v-4M8 12h8"/></svg><span><strong>Inspect one feature</strong><small>Read its attributes or plot its numeric fields.</small></span></button>
+                <button id="open-vector-time-series" class="task-row" type="button" aria-controls="vector-time-series" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Compare features</strong><small id="vector-time-series-action-help">Compare numeric fields across the selected features.</small></span></button>
+                <button id="open-selected-field-summary" class="task-row" type="button" aria-controls="vector-feature-summary-page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5zm3 4h8m-7 5h1m4 0h1m-6 4h1m4 0h1"/></svg><span><strong>Summarize a field</strong><small>Calculate statistics from the selected features’ values.</small></span></button>
               </div>
-            </header>
-            <p id="map-click-context" class="map-inspection-context"></p>
+            </section>
+            <section id="feature-area-actions" class="task-section" aria-labelledby="feature-area-title" hidden>
+              <h3 id="feature-area-title">Use these features</h3>
+              <div class="task-list">
+                <button id="feature-selection-histogram" class="task-row" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10V4h6m6 0h6v6M3 14v6h6m6 0h6v-6M8 15l3-4 3 2 3-5"/></svg><span><strong>Inspect raster inside polygons</strong><small>See a histogram across the selected area.</small></span></button>
+                <button id="feature-polygon-means" class="task-row" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Compare raster means by polygon</strong><small>Calculate a separate result for each selected polygon.</small></span></button>
+                <button id="feature-selection-tools" class="task-row" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 5a5 5 0 0 0-6 7l-5 6a2 2 0 0 0 3 3l6-6a5 5 0 0 0 7-7l-4 4-3-3z"/></svg><span><strong>Use in a data tool</strong><small>Choose a tool for these features.</small></span></button>
+              </div>
+            </section>
+            <p id="feature-selection-feedback" role="status" hidden></p>
+            <button id="draw-another-lasso" class="secondary-button" type="button" hidden>Draw another lasso</button>
             <div class="vector-selection-history" role="group" aria-label="Selection history">
               <button id="previous-vector-selection" class="secondary-button" type="button"
                 aria-controls="vector-feature-inspector-details" disabled><span aria-hidden="true">←</span> Previous selection</button>
               <button id="next-vector-selection" class="secondary-button" type="button"
                 aria-controls="vector-feature-inspector-details" disabled>Next selection <span aria-hidden="true">→</span></button>
+              <button id="clear-vector-selection" class="summary-text-button" type="button" disabled>Clear selection</button>
             </div>
-            <div id="feature-analysis" class="feature-analysis">
-              <label for="feature-analysis-layer">Vector layer</label><select id="feature-analysis-layer"></select>
-              <button id="select-filtered-features" type="button" class="secondary-button">Select features matching the layer filter</button>
-              <p id="feature-selection-source" aria-live="polite"></p>
-              <details id="feature-statistics">
-                <summary>Vector statistics</summary>
-                <label for="feature-statistic-scope">Features to summarize</label>
-                <select id="feature-statistic-scope"><option value="selection">Selected features</option><option value="layer">Whole layer</option></select>
-                <label for="feature-statistic-field">Numeric field</label><select id="feature-statistic-field"></select>
-                <button id="calculate-feature-statistics" type="button" class="secondary-button">Summarize field</button>
-                <output id="feature-statistic-result" aria-live="polite"></output>
-              </details>
-              <div class="feature-analysis-actions">
-                <button id="feature-selection-histogram" type="button" class="secondary-button" hidden>Histogram over selected polygons</button>
-                <button id="feature-polygon-means" type="button" class="secondary-button" hidden>Compare raster means by polygon</button>
-                <button id="feature-selection-tools" type="button" class="secondary-button" hidden>Data tools for these features</button>
-              </div>
-              <p id="feature-selection-feedback" role="status" hidden></p>
-            </div>
+          </section>
+          <section id="lasso-task-page" class="task-page" aria-labelledby="lasso-task-title" hidden>
+            <h2 id="lasso-task-title" tabindex="-1">Lasso features</h2>
+            <p>Choose a layer, then drag around the features you want.</p>
+            <label for="lasso-layer">Vector layer</label>
+            <select id="lasso-layer"></select>
+            <p id="lasso-filter-context" class="task-scope"></p>
+            <p id="lasso-selection-status" role="status" aria-live="polite"></p>
+            <button id="resume-lasso-mode" class="secondary-button" type="button" hidden>Activate lasso</button>
+            <button id="show-lasso-selection" class="secondary-button" type="button" hidden>Return to selected features</button>
+            <button id="clear-lasso-selection" class="summary-text-button" type="button" hidden>Clear selection</button>
+          </section>
+          <section id="vector-statistics-page" class="task-page" aria-labelledby="vector-statistics-title" hidden>
+            <h2 id="vector-statistics-title" tabindex="-1">Vector layer statistics</h2>
+            <label for="vector-statistics-layer">Vector layer</label><select id="vector-statistics-layer"></select>
+            <label for="vector-statistics-field">Numeric field</label><select id="vector-statistics-field"></select>
+            <p id="vector-statistics-scope" class="task-scope"></p>
+            <output id="vector-statistics-result" aria-live="polite"></output>
+            <section id="vector-filter-analysis" class="task-section" aria-labelledby="vector-filter-analysis-title" hidden>
+              <h3 id="vector-filter-analysis-title">Features matching the map filter</h3>
+              <p id="vector-filter-description"></p>
+              <button id="select-filtered-features" type="button" class="secondary-button">Analyze matching features</button>
+              <p id="vector-filter-analysis-status" role="status" hidden></p>
+            </section>
+          </section>
+          <section id="vector-feature-summary-page" class="task-page" aria-labelledby="feature-summary-title" hidden>
+            <h2 id="feature-summary-title" tabindex="-1">Summarize a field</h2>
+            <p id="feature-summary-source" class="task-scope"></p>
+            <label for="feature-statistic-field">Numeric field</label><select id="feature-statistic-field"></select>
+            <output id="feature-statistic-result" aria-live="polite"></output>
+          </section>
+          <section id="vector-feature-details-page" class="task-page" aria-labelledby="feature-details-title" hidden>
+            <h2 id="feature-details-title" tabindex="-1">Inspect one feature</h2>
             <div id="vector-feature-inspector-details">
+              <h3 id="vector-feature-inspector-heading">Feature attributes</h3>
               <div class="vector-feature-inspector-plots">
                 <span class="immediate-action-help">
                   <button id="open-vector-feature-profile" class="secondary-button"
@@ -1142,13 +1195,6 @@
                     aria-describedby="vector-feature-profile-action-help" disabled>Plot this feature</button>
                   <span id="vector-feature-profile-action-help" class="immediate-action-tooltip"
                     role="tooltip">Plot the numeric fields on this feature.</span>
-                </span>
-                <span class="immediate-action-help">
-                  <button id="open-vector-time-series" class="secondary-button"
-                    type="button" aria-controls="vector-time-series"
-                    aria-describedby="vector-time-series-action-help" disabled>Compare features</button>
-                  <span id="vector-time-series-action-help" class="immediate-action-tooltip"
-                    role="tooltip">Select at least two features to compare their fields.</span>
                 </span>
               </div>
               <p id="vector-feature-status" class="vector-feature-status" role="status">
@@ -1387,8 +1433,21 @@
                 aria-controls="map" disabled>Zoom to feature</button>
             </div>
           </section>
+          <section id="histogram-placement-page" class="task-page" aria-labelledby="histogram-placement-title" hidden>
+            <h2 id="histogram-placement-title" class="task-heading" tabindex="-1">Inspect area histogram</h2>
+            <p class="task-description">Move the sampling box over the map. Click to place it and see the distribution of pixel values inside.</p>
+            <div class="task-scope"><span>Raster layers</span><strong id="histogram-placement-source">Choose a raster layer to inspect.</strong></div>
+            <label class="task-field" for="histogram-box-width">Box width (km)
+              <input id="histogram-box-width" type="number" min="1" step="1" value="600" inputmode="numeric">
+            </label>
+          </section>
           <section id="map-histogram-panel" role="region"
             aria-labelledby="map-click-histogram" hidden>
+            <h2 class="task-heading" tabindex="-1">Inspect area histogram</h2>
+            <p id="histogram-task-scope" class="task-description"></p>
+            <label id="histogram-result-width-field" class="task-field" for="histogram-result-width" hidden>Box width (km)
+              <input id="histogram-result-width" type="number" min="1" step="1" value="600" inputmode="numeric">
+            </label>
             <section id="map-histogram-overview" class="raster-histogram-overview"
               aria-label="Visible raster histograms">
               <p class="raster-histogram-empty" id="raster-histogram-empty">
@@ -1517,18 +1576,21 @@
                   role="status" aria-live="polite" aria-atomic="true"></p>
               </div>
             </section>
-            <section class="raster-bivariate-controls" id="raster-bivariate-controls"
-              data-eomap-region="raster-interpretation" aria-label="Histogram mode">
-              <label for="raster-comparison-mode">
-                <span class="visually-hidden">Histogram mode</span>
-                <select id="raster-comparison-mode" aria-describedby="raster-bivariate-status">
-                  <option value="overlay">1D – visible rasters</option>
-                  <option value="bivariate">2D – compare rasters</option>
-                </select>
-              </label>
-              <p class="raster-bivariate-status" id="raster-bivariate-status"
-                role="status" aria-live="polite" aria-atomic="true"></p>
-            </section>
+            <details class="task-options">
+              <summary>Histogram mode</summary>
+              <section class="raster-bivariate-controls" id="raster-bivariate-controls"
+                data-eomap-region="raster-interpretation" aria-label="Histogram mode">
+                <label for="raster-comparison-mode">
+                  <span class="visually-hidden">Histogram mode</span>
+                  <select id="raster-comparison-mode" aria-describedby="raster-bivariate-status">
+                    <option value="overlay">1D – visible rasters</option>
+                    <option value="bivariate">2D – compare rasters</option>
+                  </select>
+                </label>
+                <p class="raster-bivariate-status" id="raster-bivariate-status"
+                  role="status" aria-live="polite" aria-atomic="true"></p>
+              </section>
+            </details>
           </section>
 <section id="vector-filter-panel" hidden role="region"
   aria-labelledby="map-inspection-tab-filter vector-filter-title">

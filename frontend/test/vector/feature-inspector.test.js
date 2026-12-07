@@ -303,6 +303,55 @@ function inspectionEvent(x, y, longitude = 5, latitude = 5) {
 
 const lassoPolygon = {type: "Polygon", coordinates: [[[0, 0], [8, 0], [8, 8], [0, 0]]]};
 
+test("a point layer opens just its own attributes and plots, and the neighboring hit remains available", async () => {
+  const requested = [];
+  const delayed = [];
+  let holdReads = false;
+  const h = createFixture(async (_url, {body}) => {
+    const layer = body.get("layers");
+    requested.push(layer);
+    const names = layer === "eolab:parcels" ? ["North", "South"] : ["Creek"];
+    if (holdReads) await new Promise(resolve => delayed.push(resolve));
+    return {ok: true, json: async () => ({type: "FeatureCollection", features: names.map((name, index) => ({
+      type: "Feature", id: layer + "." + (index + 1), geometry: null, properties: {name, rank: index + 3},
+    }))})};
+  });
+  h.targets.push({...h.targets[0], sourceId: "streams", label: "Streams",
+    publication: {...h.targets[0].publication, layerName: "eolab:streams"}});
+  const position = {lng: 5, lat: 5};
+  await h.controller.inspect(inspectionEvent(10, 20));
+  assert.equal(h.sampleChanges.at(-1).observations.length, 3);
+  assert.equal(h.controller.selectPointLayer("streams", position), true);
+  assert.equal(h.sampleChanges.at(-1).sourceId, "streams");
+  assert.deepEqual(h.sampleChanges.at(-1).observations.map(row => row.properties.name), ["Creek"]);
+  assert.equal(h.documentContext.querySelector("#vector-feature-position").textContent, "1 of 1");
+  assert.equal(h.documentContext.querySelector("#open-vector-time-series").disabled, true);
+  assert.equal(h.controller.selectPointLayer("catalog|parcels", {lng: 6, lat: 5}), false);
+  assert.equal(h.controller.selectPointLayer("catalog|parcels", position), true);
+  assert.deepEqual(h.sampleChanges.at(-1).observations.map(row => row.properties.name), ["North", "South"]);
+  assert.equal(h.documentContext.querySelector("#open-vector-time-series").disabled, false);
+  assert.equal(requested.length, 2);
+  const original = h.sampleChanges.at(-1), points = [];
+  holdReads = true;
+  const background = {onPointSample: sample => points.push(sample), keepSelection: true};
+  const older = h.controller.inspect(inspectionEvent(30, 40, 4, 3), background);
+  const newer = h.controller.inspect(inspectionEvent(50, 60, 6, 7), background);
+  assert.equal(h.sampleChanges.at(-1), original, "Starting another point must keep the selected parcel values");
+  delayed.splice(2).forEach(finish => finish());
+  await newer;
+  assert.deepEqual(points.at(-1).position, {lng: 6, lat: 7});
+  assert.equal(points.at(-1).observations.length, 3);
+  assert.deepEqual(h.currentObservationChanges.at(-1).properties.name, "North");
+  delayed.forEach(finish => finish());
+  await older;
+  assert.equal(h.sampleChanges.at(-1), original);
+  assert.equal(h.controller.selectPointLayer("streams", {lng: 4, lat: 3}), false);
+  assert.equal(h.controller.selectPointLayer("streams", {lng: 6, lat: 7}), true);
+  assert.equal(h.currentObservationChanges.at(-1).properties.name, "Creek");
+  h.controller.clearSelection();
+  assert.equal(h.controller.selectPointLayer("streams", position), false);
+});
+
 test("Lasso reads exact attributes from a hidden source with click picking disabled", async t => {
   const ids = ["-7", "2147483648", "9007199254740993"];
   const requests = [];
@@ -1444,6 +1493,12 @@ test("Escape dismisses a pending inspection and keeps map-originated focus on th
   assert.equal(pressEscape(h.documentContext, plotControl).defaultPrevented, false,
     "an Escape from another tool still belongs to it after it returns focus to the map");
   assert.equal(signal.aborted, false);
+  const retained = h.documentContext.querySelector("#vector-feature-inspector");
+  retained.setAttribute("aria-hidden", "true");
+  assert.equal(pressEscape(h.documentContext, h.mapContainer).defaultPrevented, false,
+    "a retained feature page must leave Escape with the current map task");
+  assert.equal(signal.aborted, false);
+  retained.setAttribute("aria-hidden", "false");
   pressEscape(h.documentContext, h.mapContainer);
   assert.equal(await nextInspection, false);
   assert.equal(h.documentContext.activeElement, h.mapContainer, "the dock must not take focus from the map");

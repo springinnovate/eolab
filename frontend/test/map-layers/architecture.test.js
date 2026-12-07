@@ -20,7 +20,7 @@ test("dock context stays display-only and does not import tool implementations",
     const source = await readFile(new URL("../../src/map-inspection-controller.js", import.meta.url), "utf8");
     const strip = await readFile(new URL("../../src/tool-tab-strip.js", import.meta.url), "utf8");
     const imports = /\b(?:from\s+|import\s*\(?\s*)["']([^"']+)["']/g;
-    assert.deepEqual(Array.from(source.matchAll(imports), match => match[1]), ["./tool-tab-strip.js"]);
+    assert.deepEqual(Array.from(source.matchAll(imports), match => match[1]), []);
     assert.deepEqual([...strip.matchAll(imports)], [], "shared tab presentation cannot pull in a tool indirectly");
     for (const ownedStateControl of ["#calculations-area", "#raster-clips-source", "#raster-series-area", "#annotation-panel-layer"]) {
         assert.equal((source + strip).includes(`querySelector("${ownedStateControl}")`), false,

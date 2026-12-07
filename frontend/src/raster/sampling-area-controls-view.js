@@ -67,6 +67,8 @@ export class RasterSamplingAreaControlsView {
             documentContext,
             "#raster-sample-window-number"
         );
+        this.boxWidthInputs = [this.sampleWindowNumber, requireRasterControl(documentContext, "#histogram-box-width"),
+            requireRasterControl(documentContext, "#histogram-result-width")];
         this.clearSampleWindowButton = requireRasterControl(
             documentContext,
             "#clear-raster-sample-window"
@@ -119,14 +121,10 @@ export class RasterSamplingAreaControlsView {
             this.boundSampleWindowRangeInput
         );
         this.sampleWindowRange.addEventListener("keydown", this.boundSampleWindowRangeKeydown);
-        this.sampleWindowNumber.addEventListener(
-            "input",
-            this.boundSampleWindowNumberInput
-        );
-        this.sampleWindowNumber.addEventListener(
-            "change",
-            this.boundSampleWindowNumberChange
-        );
+        for (const input of this.boxWidthInputs) {
+            input.addEventListener("input", this.boundSampleWindowNumberInput);
+            input.addEventListener("change", this.boundSampleWindowNumberChange);
+        }
         this.clearSampleWindowButton.addEventListener(
             "change",
             this.boundClearSampleWindow
@@ -147,14 +145,10 @@ export class RasterSamplingAreaControlsView {
             this.boundSampleWindowRangeInput
         );
         this.sampleWindowRange.removeEventListener("keydown", this.boundSampleWindowRangeKeydown);
-        this.sampleWindowNumber.removeEventListener(
-            "input",
-            this.boundSampleWindowNumberInput
-        );
-        this.sampleWindowNumber.removeEventListener(
-            "change",
-            this.boundSampleWindowNumberChange
-        );
+        for (const input of this.boxWidthInputs) {
+            input.removeEventListener("input", this.boundSampleWindowNumberInput);
+            input.removeEventListener("change", this.boundSampleWindowNumberChange);
+        }
         this.clearSampleWindowButton.removeEventListener(
             "change",
             this.boundClearSampleWindow
@@ -176,13 +170,15 @@ export class RasterSamplingAreaControlsView {
      */
     setSampleWindowSize(value, maximumSizeKm) {
         this.maximumWindowSizeKm = maximumSizeKm;
-        this.sampleWindowNumber.max = String(maximumSizeKm);
+        for (const input of this.boxWidthInputs) {
+            input.max = String(maximumSizeKm);
+            input.value = String(value);
+        }
         this.sampleWindowRange.value = String(
             Math.log(Number(value)) / Math.log(maximumSizeKm) *
                 SAMPLE_WINDOW_SLIDER_STEPS
         );
         this.sampleWindowRange.setAttribute("aria-valuetext", `${value} kilometers`);
-        this.sampleWindowNumber.value = String(value);
         this.dimensions.textContent = `${value} × ${value} km`;
         this.#renderAreaSummary();
     }
@@ -266,10 +262,9 @@ export class RasterSamplingAreaControlsView {
         this.sampleWindowStatus.classList.toggle(
             "visually-hidden", !isInvalid && !this.#sampleWindowGuidanceVisible
         );
-        if (isInvalid) {
-            this.sampleWindowNumber.setAttribute("aria-invalid", "true");
-        } else {
-            this.sampleWindowNumber.removeAttribute("aria-invalid");
+        for (const input of this.boxWidthInputs) {
+            if (isInvalid) input.setAttribute("aria-invalid", "true");
+            else input.removeAttribute("aria-invalid");
         }
     }
 
@@ -373,14 +368,20 @@ export class RasterSamplingAreaControlsView {
         this.handlers.onSampleWindowRangeInput(String(next));
     }
 
-    /** Forward a numeric size edit with its current text value. @return {void} */
-    #handleSampleWindowNumberInput() {
-        this.handlers.onSampleWindowNumberInput(this.sampleWindowNumber.value);
+    /** Forward the width entered in the map control or task page.
+     * @param {Event} event Edit from the numeric field.
+     * @return {void}
+     */
+    #handleSampleWindowNumberInput(event) {
+        this.handlers.onSampleWindowNumberInput(event.currentTarget.value);
     }
 
-    /** Forward a committed numeric size edit. @return {void} */
-    #handleSampleWindowNumberChange() {
-        this.handlers.onSampleWindowNumberChange(this.sampleWindowNumber.value);
+    /** Commit the width entered in the map control or task page.
+     * @param {Event} event Change from the numeric field.
+     * @return {void}
+     */
+    #handleSampleWindowNumberChange(event) {
+        this.handlers.onSampleWindowNumberChange(event.currentTarget.value);
     }
 
     /** Forward whole-raster restoration. @return {void} */

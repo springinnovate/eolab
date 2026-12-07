@@ -25,6 +25,7 @@ const POINT_SAMPLE_CONCURRENCY = 2;
  * @property {"X"|"Y"|null} axis Optional active bivariate axis.
  * @property {"loading"|"value"|"nodata"|"outside"|"error"} state Result state.
  * @property {number|null} value Finite sampled value only in value state.
+ * @property {string} unit Band-one source unit at the time of the click, or empty when unspecified.
  * @property {string} errorMessage Failure detail only in error state.
  */
 
@@ -161,14 +162,11 @@ export class RasterPointSamplesController {
         }
         this.position = Object.freeze({ ...position });
         this.participants = normalized;
-        this.results = normalized.map((participant) => ({
-            key: participant.key,
-            label: participant.label,
-            axis: participant.axis,
-            state: "loading",
-            value: null,
-            errorMessage: "",
-        }));
+        this.results = normalized.map(({key, label, axis, item}) => {
+            const unit = item.assets?.data?.["raster:bands"]?.[0]?.unit;
+            return {key, label, axis, unit: typeof unit === "string" ? unit.trim() : "",
+                state: "loading", value: null, errorMessage: ""};
+        });
         const generation = this.generation;
         const abortController = new AbortController();
         this.abortController = abortController;

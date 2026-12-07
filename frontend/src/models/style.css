@@ -68,11 +68,13 @@
 }
 .models-tool:last-child { border-bottom: 0; }
 .models-tool:hover { background: var(--surface-hover); color: var(--brand-press); }
-.models-card, .models-result { padding: 12px; border: 1px solid var(--border-1); border-radius: var(--radius); margin: 10px 0; overflow-wrap: anywhere; }
-.models-card { position: relative; background: var(--surface-2); }
+.models-result { padding: 12px; border: 1px solid var(--border-1); border-radius: var(--radius); margin: 10px 0; overflow-wrap: anywhere; }
+.models-card { position: relative; display: grid; gap: 2px; padding: 10px 22px 10px 1px; border-bottom: 1px solid var(--border-2); overflow-wrap: anywhere; }
+.models-card h3 { margin: 0; font-size: 14px; }
+.models-card::after { content: "›"; position: absolute; inset: 50% 3px auto auto; transform: translateY(-50%); pointer-events: none; color: var(--text-2); }
 .models-card:hover { background: var(--surface-hover); border-color: var(--brand); }
 .models-card p { font-size: var(--font-size-support); }
-.models-card-open { padding: 0; border: 0; background: transparent; color: var(--brand-hover); font: inherit; text-align: left; cursor: pointer; }
+.models-card-open { padding: 0; border: 0; background: transparent; color: var(--text-1); font: inherit; text-align: left; cursor: pointer; }
 /* Extend the title's native button to the card without adding another tab stop. */
 .models-card-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
 .models-result { display: grid; gap: 5px; }

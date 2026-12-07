@@ -926,7 +926,11 @@ export class ModelsController {
         this.revision += 1;
         this.state.selectedRun = null; this.state.invocation = null; this.state.invocationError = "";
         this.state.yaml = null; this.state.deleteConfirmation = null;
-        if (this.state.page === "run") { this.state.page = "runs"; this.view.focusPage("runs"); }
+        if (this.state.page === "run") {
+            this.state.page = "runs";
+            this.render();
+            if (this.state.active) this.view.focusPage("runs");
+        }
     }
 
     /** Check retained runs missing from a history page before updating their status or removing them.

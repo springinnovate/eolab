@@ -30,6 +30,7 @@ export function isNumericFeatureValue(value) {
  * Bounded observations and presentation state from one vector inspection.
  * @typedef {Object} VectorInspectionSample
  * @property {"click"|"filter"|"lasso"|null} method Action that selected these features.
+ * @property {string|null} sourceId Retained layer for an explicitly scoped selection, including one layer chosen at a point.
  * @property {Object|null} selection Captured original source and exact predicate for a single-layer inspection.
  * @property {"loading"|"ready"|"empty"|"invalidated"|"interrupted"} state
  * An interrupted inspection retains only observations received before dismissal.

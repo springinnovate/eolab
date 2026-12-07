@@ -14,7 +14,7 @@ const STYLESHEET = readFileSync(
 test("vector time-series controls and accessible outputs are present", () => {
   for (const identifier of [
     "open-vector-time-series",
-    "toggle-vector-inspector-details",
+    "open-selected-feature-details",
     "vector-feature-inspector-details",
     "zoom-inspected-vector-feature",
     "vector-time-series",
@@ -45,7 +45,7 @@ test("vector time-series controls and accessible outputs are present", () => {
   );
   assert.match(
     MARKUP,
-    /id="toggle-vector-inspector-details"[^>]+aria-controls="vector-feature-inspector-details"[^>]+aria-expanded="true"/,
+    /id="open-selected-feature-details"[^>]+aria-controls="vector-feature-details-page"/,
   );
   assert.match(
     MARKUP,
@@ -68,10 +68,7 @@ test("vector time-series controls and accessible outputs are present", () => {
   assert.doesNotMatch(MARKUP, />Time series<\/button>/);
   assert.match(MARKUP, /id="vector-time-series-chart"[^>]+role="group"/);
   assert.match(STYLESHEET, /#vector-time-series\[hidden\]/);
-  assert.match(
-    STYLESHEET,
-    /#vector-feature-inspector:has\(#vector-feature-inspector-details\[hidden\]\)/,
-  );
+  assert.match(MARKUP, /id="vector-feature-details-page"[^>]*hidden>[\s\S]*?id="vector-feature-inspector-details"/);
   assert.match(
     STYLESHEET,
     /\.vector-time-series-chart\[hidden\]\s*\{\s*display:\s*none;/,
@@ -127,7 +124,7 @@ test("feature-field plotting has searchable, accessible series controls", () => 
   );
   assert.match(
     MARKUP,
-    />Select at least two features to compare their fields\.<\/span>/,
+    /id="vector-time-series-action-help">Compare numeric fields across the selected features\.<\/small>/,
   );
   assert.match(
     MARKUP,

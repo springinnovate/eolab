@@ -469,7 +469,11 @@ test("a card's bar-height buttons reveal rare bins and stay in sync with its axi
         counts: statistics.histogram.counts, statistics, style: DEFAULT_RASTER_STYLE };
     view.renderLayerHistograms([summary, {...summary, key: "second", label: "Rainfall"}], "first");
     const [first, second] = doc.querySelector("#raster-histogram-list").children;
-    const group = first.children.find(child => child.className === "histogram-bar-height-scale");
+    const options = first.children.find(child => child.className === "task-options");
+    assert.equal(options.children[0].textContent, "Chart and style options");
+    assert.equal(Boolean(options.open), false);
+    options.open = true;
+    const group = options.children.find(child => child.className === "histogram-bar-height-scale");
     const [label, linear, log] = group.children;
     assert.equal(label.textContent, "Sampled pixels (%)");
     const chart = first.querySelector("svg");

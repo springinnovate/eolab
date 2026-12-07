@@ -1,0 +1,131 @@
+/** Present the raster cells and feature hits at the last explicitly inspected point. */
+/** Display one captured point while raster and feature results arrive independently. */
+export class PointInspectionView {
+    /**
+     * @param {Document} documentContext Document containing the Inspect point page.
+     * @param {(sourceId:string,position:{lng:number,lat:number})=>boolean} openFeatures Open this point's hits on one layer.
+     */
+    constructor(documentContext, openFeatures) {
+        this.document = documentContext;
+        this.openFeatures = openFeatures;
+        const get = id => documentContext.querySelector("#" + id);
+        this.instructions = get("point-inspection-instructions");
+        this.coordinate = get("point-inspection-position");
+        this.rasterGroup = get("point-raster-group");
+        this.rasterStatus = get("point-raster-status");
+        this.rasters = get("point-raster-results");
+        this.featureGroup = get("point-feature-group");
+        this.featureStatus = get("point-feature-status");
+        this.features = get("point-feature-results");
+        this.position = null;
+        this.rasterEnabled = false;
+        this.featuresEnabled = false;
+    }
+
+    /** Show only the inspections enabled for this map.
+     * @param {{rasterValues:boolean,featurePicking:boolean}} access Current visitor choices.
+     * @return {void}
+     */
+    setAvailability({rasterValues, featurePicking}) {
+        if ((this.rasterEnabled && !rasterValues) || (this.featuresEnabled && !featurePicking)) this.clear();
+        this.rasterEnabled = rasterValues;
+        this.featuresEnabled = featurePicking;
+        this.instructions.textContent = rasterValues && featurePicking ? "Click a location on the map to read raster values and find features." :
+            rasterValues ? "Click a location on the map to read raster values." :
+            featurePicking ? "Click a location on the map to find features." : "Point inspection is unavailable on this map.";
+        this.rasterGroup.hidden = !this.position || !rasterValues;
+        this.featureGroup.hidden = !this.position || !featurePicking;
+    }
+
+    /** Release every result from the previous map or inspection permission. @return {void} */
+    clear() {
+        this.position = null;
+        this.instructions.hidden = false;
+        this.coordinate.textContent = "";
+        this.coordinate.hidden = true;
+        this.rasterGroup.hidden = true;
+        this.featureGroup.hidden = true;
+        this.rasters.replaceChildren();
+        this.features.replaceChildren();
+        this.rasterStatus.textContent = "";
+        this.featureStatus.textContent = "";
+    }
+
+    /** Replace both results before either reader can respond synchronously.
+     * @param {{lng:number,lat:number}} position Canonical map click.
+     * @param {boolean} hasFeatureLayers Whether any visible layer can be inspected for feature hits.
+     * @return {void}
+     */
+    begin(position, hasFeatureLayers) {
+        this.position = Object.freeze({lng: position.lng, lat: position.lat});
+        this.instructions.hidden = true;
+        this.coordinate.hidden = false;
+        this.coordinate.textContent = "Latitude " + position.lat.toFixed(5) + "° · Longitude " + position.lng.toFixed(5) + "°";
+        this.rasterGroup.hidden = !this.rasterEnabled;
+        this.featureGroup.hidden = !this.featuresEnabled;
+        this.rasters.replaceChildren();
+        this.features.replaceChildren();
+        this.rasterStatus.textContent = "Reading raster values…";
+        this.featureStatus.textContent = hasFeatureLayers ? "Looking for features…" : "No visible feature layers.";
+    }
+
+    /** Display a progressive original-raster read only at its own clicked point.
+     * @param {{position:{longitude:number,latitude:number},samples:ReadonlyArray<Object>,omittedCount?:number}|null} snapshot Raster values and individual outcomes.
+     * @return {void}
+     */
+    setRasterSample(snapshot) {
+        if (!this.rasterEnabled || !this.position) return;
+        if (snapshot && (snapshot.position.longitude !== this.position.lng || snapshot.position.latitude !== this.position.lat)) return;
+        const samples = snapshot?.samples ?? [];
+        this.rasters.classList.toggle("point-single-raster", samples.length === 1);
+        this.rasterStatus.textContent = !samples.length ? "No raster values available at this point." :
+            snapshot.omittedCount ? "Showing the first " + samples.length + " raster layers. " + snapshot.omittedCount + " more omitted." : "";
+        this.rasters.replaceChildren(...samples.map(sample => {
+            const row = this.document.createElement("li"), label = this.document.createElement("span"), value = this.document.createElement("strong");
+            label.className = "point-source-label";
+            value.className = "point-result-value";
+            label.textContent = sample.label;
+            if (sample.state === "value") {
+                value.textContent = (sample.displayValue ?? String(sample.value)) + (sample.unit ? " " + sample.unit : "");
+            } else {
+                value.textContent = ({loading: "Reading…", nodata: "NoData", outside: "Outside raster", error: sample.errorMessage || "Read failed"})[sample.state];
+            }
+            row.append(label, value);
+            return row;
+        }));
+    }
+
+    /** Offer the exact layers intersecting this point once their feature inspection completes.
+     * @param {import("./vector/inspection-observation.js").VectorInspectionSample} sample Original feature results.
+     * @return {void}
+     */
+    setFeatureSample(sample) {
+        if (!this.featuresEnabled || !this.position || sample.sourceId || sample.method !== "click" ||
+            sample.position?.lng !== this.position.lng || sample.position?.lat !== this.position.lat) return;
+        const layers = new Map();
+        for (const observation of sample.observations) {
+            const group = layers.get(observation.sourceId) ?? {label: observation.layerLabel, count: 0};
+            group.count += 1;
+            layers.set(observation.sourceId, group);
+        }
+        const messages = [];
+        if (sample.state === "loading") messages.push("Looking for features…");
+        else if (sample.state === "interrupted" || sample.state === "invalidated") messages.push(sample.message);
+        else if (!layers.size && !sample.failedLayers) messages.push("No features found at this point.");
+        if (sample.failedLayers) messages.push(sample.failedLayers + (sample.failedLayers === 1 ? " layer could" : " layers could") + " not be inspected.");
+        this.featureStatus.textContent = messages.join(" ");
+        this.features.replaceChildren(...Array.from(layers, ([sourceId, {label, count}]) => {
+            const row = this.document.createElement("li"), layer = this.document.createElement("span"), action = this.document.createElement("button");
+            layer.textContent = label;
+            action.type = "button";
+            action.textContent = count + (count === 1 ? " feature" : " features");
+            action.setAttribute("aria-label", "View " + action.textContent + " from " + label);
+            action.disabled = sample.state !== "ready";
+            action.addEventListener("click", () => {
+                if (!this.openFeatures(sourceId, this.position)) this.featureStatus.textContent = "Click this point again to open its features.";
+            });
+            row.append(layer, action);
+            return row;
+        }));
+    }
+}

@@ -232,7 +232,7 @@ test("Map contents owns compact rows; the bounded map-tool dock owns styling", (
     const retained = requireElementRange("map-inspection-tabs");
     assert.ok(retained.start > directory.start && retained.end < directory.end);
     assert.match(editor.source, /role="region"/);
-    assert.match(inspection.source, /aria-labelledby="map-tool-name"/);
+    assert.match(inspection.source, /aria-label="All tasks"/);
     assert.match(retained.source, /aria-label="Open views"/);
     assert.match(directory.source, /id="open-raster-series-dock"[\s\S]*?aria-controls="raster-series"/);
     assert.doesNotMatch(inspection.source, /popovertarget="workspace-tool-actions"/);
@@ -356,9 +356,9 @@ test("composition forwards inspection layout and CSS does not infer it from chan
 test("composition forwards compatible map areas and closes inspection when no raster accepts a click", () => {
     assert.match(
         COMPOSITION_SOURCE,
-        /if \(rasterValues \|\| histogramBox\) \{[\s\S]*?rasterClickSelected = rasterVisualization\.exploreAt\(event\.latlng, \{\s*histogram: histogramBox,\s*onSelected: area => \{\s*if \(area\?\.kind === "polygonArea"\) return;\s*updateRasterSeriesArea\(area, [^;]+\);\s*\},\s*\}\);\s*if \(!rasterClickSelected\) \{\s*if \(histogramBox\) mapInspection\.closeHistogram\(false\);\s*if \(histogramBox\) \{\s*const box = validPosition && mapInspection\.activeTool === "raster-series" && rasterSeries\.usesMapSamplingBox\s*\? rasterVisualization\.selectSamplingBox\(event\.latlng\) : null;\s*updateRasterSeriesArea\(box, box \? "Sampling box" : ""\);/
+        /if \(rasterValues \|\| histogramBox\) \{[\s\S]*?rasterClickSelected = rasterVisualization\.exploreAt\(event\.latlng, \{\s*histogram: histogramBox,\s*inspectPoint: rasterValues,\s*onSelected: area => \{\s*if \(area\?\.kind === "polygonArea"\) return;\s*updateRasterSeriesArea\(area, [^;]+\);\s*\},\s*\}\);[\s\S]*?if \(!rasterClickSelected\) \{\s*if \(histogramBox\) mapInspection\.closeHistogram\(false\);\s*if \(histogramBox\) \{\s*const box = validPosition && mapInspection\.activeTool === "raster-series" && rasterSeries\.usesMapSamplingBox\s*\? rasterVisualization\.selectSamplingBox\(event\.latlng\) : null;\s*updateRasterSeriesArea\(box, box \? "Sampling box" : ""\);/
     );
-    assert.match(COMPOSITION_SOURCE, /if \(featurePicking\) \{\s*void vectorFeatureInspector\.inspect\(event\);\s*annotations\?\.inspectAt\(event\.latlng, \{activate: mapInspection\.activeTool !== "models"\}\);\s*\}/);
+    assert.match(COMPOSITION_SOURCE, /if \(featurePicking\) \{\s*void vectorFeatureInspector\.inspect\(event, \{\s*keepSelection: mapInspection\.minimized \|\| mapInspection\.activeTool !== "point",\s*onPointSample: sample => pointInspection\.setFeatureSample\(sample\),?\s*\}\);\s*annotations\?\.inspectAt\(event\.latlng, \{activate: mapInspection\.activeTool === "annotations"\}\);\s*\}/);
     assert.match(COMPOSITION_SOURCE, /if \(!rasterValues && !featurePicking && !histogramBox\) return/);
 });
 
@@ -446,7 +446,7 @@ test("the task directory groups opened analysis views and pairs each view with i
         assert.ok(control.source.includes(`aria-controls="${panel}"`));
         assert.match(control.source, /^<button\b[^>]*type="button"/);
         assert.doesNotMatch(control.source, /role="tab"/);
-        assert.match(requireElementRange(panel).source, /role="region"/);
+        assert.match(requireElementRange(panel).source, /role="region"|<section[^>]+aria-labelledby=/);
         assert.ok(control.source.includes(`>${caption}</button>`));
     }
     assert.ok(navigation.end < histogram.start);
@@ -545,17 +545,19 @@ test("map overlays retain explicit non-reparenting region ownership", () => {
 
 test("All tasks opens one native directory with distinct launch and return actions", () => {
     const actions = requireElementRange("workspace-tool-actions");
-    assert.match(actions.source, /popover="auto"/);
+    const dock = requireElementRange("map-inspection");
+    assert.ok(actions.start > dock.start && actions.end < dock.end);
+    assert.doesNotMatch(actions.source, /popover="auto"/);
     assert.doesNotMatch(actions.source, /role="menu(?:item)?"/);
     for (const id of ["open-raster-series", "open-raster-clips", "toggle-map-legend", "open-settings"]) {
         assert.match(actions.source, new RegExp(`id="${id}"`));
         assert.equal(countMarkupId(id), 1);
     }
     const chooser = requireElementRange("map-tool-chooser");
-    assert.match(chooser.source, /popovertarget="workspace-tool-actions"/);
-    assert.match(chooser.source, />All tasks\b/);
+    assert.match(chooser.source, /aria-controls="workspace-tool-actions"/);
+    assert.match(chooser.source, /All tasks<\/button>/);
     assert.doesNotMatch(chooser.source, /id="map-tool-name"/);
-    assert.ok(requireElementRange("map-tool-name").start > chooser.end);
+    assert.ok(requireElementRange("map-tool-name").start < chooser.start);
     for (const [id, mode, label] of [
         ["task-inspect-point", "pixel", "Inspect point"],
         ["task-inspect-histogram", "box", "Inspect area histogram"],
@@ -564,20 +566,21 @@ test("All tasks opens one native directory with distinct launch and return actio
         const command = requireElementRange(id);
         assert.ok(command.start > actions.start && command.end < actions.end);
         assert.ok(command.source.includes(`data-task-mode="${mode}"`));
-        assert.ok(command.source.endsWith(`>${label}</button>`));
-        assert.ok(requireElementRange("map-interaction-tools").source.match(new RegExp(`data-map-mode="${mode}"[^>]*>${label}</button>`)));
+        assert.ok(command.source.includes(`<strong>${label}</strong>`));
+        assert.match(requireElementRange("map-action").source, new RegExp(`<option value="${mode}"[^>]*>${label}</option>`));
     }
     assert.doesNotMatch(MARKUP, /id="(?:map-tools-more|map-inspection-more|open-raster-clips-dock)"/);
 });
 
-test("the collapsible toolbar contains the tool chooser and filters, with a restore tab outside it", () => {
+test("the task panel owns its navigation and the map toolbar owns filter indicators", () => {
     const toolbar = requireElementRange("map-tools-toolbar");
     const dock = requireElementRange("map-inspection");
     assert.ok(requireElementRange("open-map-tools").end < toolbar.start);
     assert.ok(toolbar.end < dock.start);
     for (const id of ["map-tool-chooser", "toggle-map-inspection-dock", "map-filter-indicators"]) {
         const control = requireElementRange(id);
-        assert.ok(control.start > toolbar.start && control.end < toolbar.end);
+        const owner = id === "map-filter-indicators" ? toolbar : dock;
+        assert.ok(control.start > owner.start && control.end < owner.end);
         assert.equal(countMarkupId(id), 1);
     }
     assert.equal(countMarkupId("map-inspection-more-summary"), 0);
@@ -589,39 +592,16 @@ test("supporting analysis controls preserve native buttons, clear names and disc
     for (const [id, label] of [
         ["open-models", "Start a data tool"],
         ["open-model-runs", "View runs"],
-        ["resume-model-setup", "Resume setup"],
-        ["map-inspection-tab-models", "Data tools"],
-        ["models-nav-library", "Choose a tool"],
+        ["resume-model-setup", "Resume tool setup"],
     ]) {
-        assert.ok(requireElementRange(id).source.endsWith(`>${label}</button>`), `${id} names its destination`);
+        assert.ok(requireElementRange(id).source.includes(`<strong>${label}</strong>`), `${id} names its destination`);
     }
-    assert.match(requireElementRange("models-heading").source, /class="visually-hidden" tabindex="-1">Data tools<\/h2>$/);
-    const mapTabs = requireElementRange("map-inspection-tabs");
-    const dataTabs = requireElementRange("models-tabs");
-    assert.ok(mapTabs.end < dataTabs.start);
-    assert.match(dataTabs.source, /role="tablist" aria-label="Data tools pages"/);
-    for (const page of ["library", "setup", "runs"]) {
-        const tab = requireElementRange(`models-nav-${page}`);
-        assert.ok(tab.start > dataTabs.start && tab.end < dataTabs.end);
-        assert.match(tab.source, /role="tab" aria-controls="models-page"/);
-    }
-    assert.match(requireElementRange("models-page").source, /role="tabpanel" aria-labelledby="models-nav-library"/);
-    const chooser = requireElementRange("map-tool-chooser").source;
-    assert.match(chooser, /^<button\b[^>]*\btype="button"/);
-    assert.match(chooser, /aria-controls="workspace-tool-actions"/);
-    const closeIcons = ["collapse-panel", "toggle-map-inspection-dock"].map(id => {
-        const icon = requireElementRange(id).source.match(/<svg\b[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg>/);
-        assert.ok(icon, `${id} has a decorative close icon`);
-        return icon[0].trim();
-    });
-    assert.equal(closeIcons[0], closeIcons[1], "Both panels display the same close icon");
-    for (const [id, action] of [["toggle-map-inspection-dock", "Collapse"], ["open-map-tools", "Expand"]]) {
-        const button = requireElementRange(id).source;
-        assert.match(button, /^<button\b[^>]*\btype="button"/);
-        assert.ok(button.includes(`aria-expanded="${action === "Collapse"}"`));
-        assert.ok(button.includes(`aria-label="${action} map tools"`));
-        assert.ok(button.includes('aria-controls="map-tools-toolbar map-inspection"'));
-    }
+    assert.match(requireElementRange("models-heading").source, /tabindex="-1">Start a data tool<\/h2>$/);
+    assert.equal(countMarkupId("models-tabs"), 0);
+    assert.match(requireElementRange("models-page").source, /role="region" aria-label="Start a data tool"/);
+    assert.match(requireElementRange("map-tool-chooser").source, /aria-controls="workspace-tool-actions"/);
+    assert.match(requireElementRange("toggle-map-inspection-dock").source, /aria-expanded="true">Hide panel<\/button>/);
+    assert.match(requireElementRange("open-map-tools").source, /aria-expanded="false"/);
     for (const id of ["workspace-tool-actions", "retained-map-tasks", "map-inspection-tabs", "map-inspection-panels"]) {
         assert.equal(countMarkupId(id), 1, `supporting control target ${id} exists once`);
     }

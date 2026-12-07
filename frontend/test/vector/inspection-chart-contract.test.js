@@ -5,6 +5,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
 import { numericInspectorFields } from "../../src/feature-field-formats.js";
+import { EMPTY_VECTOR_FILTER, vectorFilterSummary } from "../../src/vector/filter.js";
 import { vectorInspectionObservation, VectorFeatureInspectorController } from "../../src/vector/feature-inspector.js";
 import { VectorFeatureProfileController } from "../../src/vector/feature-profile.js";
 import { VectorTimeSeriesController } from "../../src/vector/time-series.js";
@@ -35,7 +36,7 @@ function composition(fetchImplementation = null) {
   const comparison = documentContext.querySelector("#vector-time-series");
   comparison.hidden = true;
   const vectorMapLayerAdapter = {
-    exportFilterState: () => ({}),
+    exportFilterState: () => EMPTY_VECTOR_FILTER,
     describeSource: record => ({
       selection: {
         collectionId: "eolab-mounted-vectors", itemId: record.itemId, assetKey: "data", layerName: record.itemId,
@@ -48,7 +49,8 @@ function composition(fetchImplementation = null) {
     itemId, entry: { key: "catalog|" + itemId, label: itemId, visible: false }, adapter: vectorMapLayerAdapter,
   }));
   const dependencies = {
-    numericInspectorFields,
+    numericInspectorFields, vectorFilterSummary,
+    pointInspection: {setFeatureSample(sample) { status.pointSample = sample; }},
     savedMapViewController: {scheduleRemember() {status.remembered = true;}},
     vectorMapLayerAdapter,
     mapLayerController: { retainedRecords: records, getRecord: key => records.find(record => record.entry.key === key) },
@@ -148,6 +150,7 @@ test("inspection composition delivers distinct observations to both chart consum
   inspector.onSampleChange(Object.freeze({
     state: "ready", message: "Ready", observations,
   }));
+  assert.equal(status.pointSample.observations, observations);
   inspector.onCurrentObservationChange(observations[1], {
     position: 2, total: 2, canPrevious: true, canNext: false,
   });

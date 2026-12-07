@@ -552,6 +552,7 @@ export class RasterHistogramControlsView {
             card.percentileControls.render(summary.statistics, summary.style,
                 summary.percentileSettings, summary.canRescale, summary.percentileMessage);
         }
+        let chartOptions;
         if (summary.categorical && summary.state === "ready") {
             const chart = createCategoricalRasterHistogram(summary.categorical, this.documentContext, {
                 expanded: this.categoryExpansions.get(summary.key) ?? false,
@@ -573,9 +574,17 @@ export class RasterHistogramControlsView {
             card.redraw = redraw;
             const scale = controls.createBarHeightScaleControl();
             scale.append(controls.binWidth);
-            content.append(controls.pixelCount, scale, chart, controls.navigator.root);
-            if (card.percentileControls) content.append(card.percentileControls.root);
-            content.append(controls.root);
+            const axisLabel = this.documentContext.createElement("span");
+            axisLabel.textContent = "Share of sampled pixels (%)";
+            axisLabel.className = "raster-histogram-summary-status";
+            content.append(controls.pixelCount, axisLabel, chart);
+            chartOptions = this.documentContext.createElement("details");
+            chartOptions.className = "task-options";
+            const optionsTitle = this.documentContext.createElement("summary");
+            optionsTitle.textContent = "Chart and style options";
+            chartOptions.append(optionsTitle, scale, controls.navigator.root);
+            if (card.percentileControls) chartOptions.append(card.percentileControls.root);
+            chartOptions.append(controls.root);
         } else if (!presentationUnavailable && summary.state === "ready" && summary.counts !== null && summary.counts.length > 0) {
             content.append(this.#createSummaryPreview(summary));
         }
@@ -591,7 +600,7 @@ export class RasterHistogramControlsView {
         style.setAttribute("aria-controls", "layer-style-editor");
         style.setAttribute("aria-label", `Style ${summary.label}`);
         this.#bindSummaryAction(card, style, "onStyleHistogram");
-        actions.append(style);
+        (chartOptions ?? actions).append(style);
         if (summary.canCalculate) {
             const calculate = this.documentContext.createElement("button");
             calculate.type = "button";
@@ -613,6 +622,7 @@ export class RasterHistogramControlsView {
             }
         }
         container.append(actions);
+        if (chartOptions) container.append(chartOptions);
         return card;
     }
 

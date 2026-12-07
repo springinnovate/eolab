@@ -39,7 +39,7 @@ import {
 import { MapLayerController } from "../map-layers/controller.js";
 import { MapLayerStackView } from "../map-layers/layer-stack-view.js";
 import { RasterCursorSamplesController } from "./cursor-samples.js";
-import { RasterPointSamplesController } from "./point-samples.js";
+import { MAXIMUM_POINT_SAMPLE_PARTICIPANTS, RasterPointSamplesController } from "./point-samples.js";
 import {
     formatRasterPixelValue,
     getRasterDisplayName,
@@ -177,7 +177,7 @@ function canRetryRasterStatistics(error) {
  * showSource Retain an authorized original raster through the same controls.
  * @property {() => void} syncVisibleLayers Opt into histogram selection from
  * the top visible rasters and synchronize analysis without choosing a style target.
- * @property {(position:{lng:number,lat:number}, options?:{onSelected?:(area:Object|null)=>void,histogram?:boolean}) => boolean} exploreAt Select
+ * @property {(position:{lng:number,lat:number}, options?:{onSelected?:(area:Object|null)=>void,histogram?:boolean,inspectPoint?:boolean}) => boolean} exploreAt Select
  * one validated, in-bounds map window and request its histogram when analysis
  * is active.
  * @property {(enabled:boolean) => void} setFirstSampleHintEnabled Allow the first-sample hint and preview while browsing the map.
@@ -234,6 +234,8 @@ function canRetryRasterStatistics(error) {
  * that an explicit analysis action should reveal its presentation workspace.
  * @property {(snapshot:{state:"loading"|"error"|"ready",source:string,scope:string}|null)=>void} [onHistogramChange]
  * Receives the histogram activity, participating rasters and sampling area for dock navigation.
+ * @property {import("./point-samples.js").RasterPointSamplesChanged} [onPointInspection]
+ * Receive exact original pixel values only for the explicit point inspection.
  * @property {(method:"box"|"whole"|"vector")=>void} [onSamplingMethodChange]
  * Notify composition when the user chooses an area method, so obsolete vector reads can be cancelled.
  * @property {(area:Readonly<Object>|null,change:{waitingForPolygons:boolean,invalidatedArea:Readonly<Object>|null})=>void} [onSamplingAreaChange]
@@ -305,6 +307,7 @@ export function initializeRasterViewer(
         onTemporalInfo = /** @param {Object} _item Temporal Catalog Item. @return {void} */ (_item) => {},
         onCalculateRequested = /** @param {Object} _item Original raster. @param {Object|null} _area Histogram scope. @param {string} _label View name. @param {string} _key View identity. @return {void} */ (_item, _area, _label, _key) => {},
         onHistogramChange = () => {},
+        onPointInspection = () => {},
         onSamplingAreaChange = () => {},
         onSamplingMethodChange = () => {},
         onLayersChange = /**
@@ -797,6 +800,12 @@ export function initializeRasterViewer(
         samplePixel,
         highlightPairedHistogramPoint
     );
+    let highlightInspectionPoint = false;
+    let omittedPointRasters = 0;
+    const inspectedPointSamples = new RasterPointSamplesController(samplePixel, snapshot => {
+        if (highlightInspectionPoint) highlightPairedHistogramPoint(snapshot);
+        onPointInspection(snapshot ? Object.freeze({...applyPixelCategoryLabels(snapshot), omittedCount: omittedPointRasters}) : null);
+    });
     const cursorSamplesController = new RasterCursorSamplesController(
         sampleCursorPixel,
         renderRasterCursorSamples,
@@ -1463,7 +1472,7 @@ export function initializeRasterViewer(
         const visibleCount = followsVisibleLayers ? allVisibleRasterRecords().length : sessions.length;
         const participation = visibleCount > sessions.length
             ? `Top ${sessions.length} of ${visibleCount} visible rasters`
-            : `${sessions.length} raster layer${sessions.length === 1 ? "" : "s"}`;
+            : sessions.length === 1 ? sessions[0].label : `${sessions.length} raster layers`;
         onHistogramChange(Object.freeze({state, source: participation, scope}));
     }
 
@@ -3713,6 +3722,24 @@ export function initializeRasterViewer(
         refreshActiveSessionPresentation();
     }
 
+    /** Sample visible original rasters for the point page, or the raster opened directly from Catalog.
+     * @param {{longitude:number,latitude:number}} point Geographic coordinates reported by the map.
+     * @return {void}
+     */
+    function inspectRasterPoint(point) {
+        pointSamplesController.clear();
+        if (!isCanonicalWgs84Position(point)) {
+            inspectedPointSamples.clear();
+            return;
+        }
+        const candidates = followsVisibleLayers ? rasterCursorSampleParticipants() : rasterPointSampleParticipants();
+        const rasters = candidates.filter(({item}) => item.capabilities?.pixels !== false);
+        omittedPointRasters = Math.max(0, rasters.length - MAXIMUM_POINT_SAMPLE_PARTICIPANTS);
+        inspectedPointSamples.sample(rasters.slice(0, MAXIMUM_POINT_SAMPLE_PARTICIPANTS).map(layer => ({
+            ...layer, axis: layer.axis ?? null,
+        })), point);
+    }
+
     /**
      * Explore one composition-owned map position with the current window size.
      *
@@ -3728,10 +3755,14 @@ export function initializeRasterViewer(
      * with the committed sampling area only when the box is accepted.
      * @param {boolean} [options.histogram] Explicitly request or suppress box placement;
      * omitted callers retain the existing automatic histogram behavior.
+     * @param {boolean} [options.inspectPoint] Request durable pixel values at this click.
      * @return {boolean} Whether raster coverage makes the histogram workspace
      * relevant, including guidance when the requested box cannot be selected.
      */
-    function exploreAt(position, { onSelected = () => {}, histogram } = {}) {
+    function exploreAt(position, { onSelected = () => {}, histogram, inspectPoint = false } = {}) {
+        const point = {longitude: position.lng, latitude: position.lat};
+        highlightInspectionPoint = inspectPoint;
+        if (inspectPoint && rasterValuePickingAvailable) inspectRasterPoint(point);
         if (!canUseRasterMapInteractions() && rasterPointSampleParticipants().length === 0) {
             return false;
         }
@@ -3739,10 +3770,6 @@ export function initializeRasterViewer(
             onSelected(getSelectedArea());
             return true;
         }
-        const point = {
-            longitude: position.lng,
-            latitude: position.lat,
-        };
         if (!isCanonicalWgs84Position(point)) {
             pointSamplesController.clear();
             return false;
@@ -3758,7 +3785,7 @@ export function initializeRasterViewer(
                 return true;
             }
         }
-        if (bivariateMode.active && rasterValuePickingAvailable) {
+        if (!inspectPoint && bivariateMode.active && rasterValuePickingAvailable) {
             pointSamplesController.sample(rasterPointSampleParticipants(), point);
         }
         if (openHistogram) {
@@ -4012,9 +4039,10 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function highlightPairedHistogramPoint(snapshot) {
-        if (snapshot === null || !bivariateMode.active) return;
-        const x = snapshot.samples.find((sample) => sample.axis === "X");
-        const y = snapshot.samples.find((sample) => sample.axis === "Y");
+        const axes = getBivariatePairCandidates();
+        if (snapshot === null || axes === null) return;
+        const x = snapshot.samples.find(sample => sample.key === axes.xCandidate.key);
+        const y = snapshot.samples.find(sample => sample.key === axes.yCandidate.key);
         if (x?.state === "value" && y?.state === "value") {
             controlsView.highlightPairedStatistics?.(x.value, y.value);
         }
@@ -4097,6 +4125,7 @@ export function initializeRasterViewer(
             if (!rasterValues) {
                 hidePixelPicker();
                 pointSamplesController.clear();
+                inspectedPointSamples.clear();
             }
         }
         if (histogramBoxAvailable === histogramBox) return;
@@ -4621,6 +4650,7 @@ export function initializeRasterViewer(
         analysisRasterSession = null;
         mapLayers.removeOwned(rasterMapLayerAdapter);
         pointSamplesController.clear();
+        inspectedPointSamples.clear();
         cursorSamplesController.clear();
         rasterStatisticsController.clear();
         pairedStatisticsController.clear();
@@ -4758,6 +4788,7 @@ export function initializeRasterViewer(
         if (activeLayerKey === session.key) deactivateActiveLayer();
         cancelLayerHistogramRequest(session);
         pointSamplesController.clear();
+        inspectedPointSamples.clear();
         cursorSamplesController.clear();
         const oldAnalysis = session.analysis;
         if (unitsChanged) {

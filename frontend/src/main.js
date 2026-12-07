@@ -11,6 +11,7 @@ import { annotationSummaryPolygons, filterAnnotationPolygons } from "./annotatio
 import { SpatialFilterViews } from "./vector/spatial-filter.js";
 import { VectorSelectionOverlay } from "./vector/selection-overlay.js";
 import { MapInteractionTools } from "./map-interaction-tools.js";
+import { PointInspectionView } from "./point-inspection-view.js";
 import { resolveVisitorControls, visitorInitialPanels, VISITOR_CONTROLS_VERSION } from "./visitor-controls.js";
 /**
  * Browser entry point and application composition root for EOLab.
@@ -916,6 +917,12 @@ async function initializeCatalog(
     let planning = null;
     let vectorFeatureInspector = null;
     let featureAnalysis = null;
+    const pointInspection = new PointInspectionView(document, (sourceId, position) => {
+        if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position)) return false;
+        mapInspection.showFeatureInspector();
+        return true;
+    });
+    pointInspection.setAvailability(visitorAvailability);
     let mapFeatureHover = null;
     let mapInteractionTools = null;
     let vectorFilterControls = null;
@@ -1207,6 +1214,7 @@ async function initializeCatalog(
             mapInspection.showRasterSeries();
         },
         onSamplingAreaChange: (area, {waitingForPolygons, invalidatedArea}) => {
+            document.querySelector("#histogram-result-width-field").hidden = !["selectedArea", "samplingBox"].includes(area?.kind);
             // A drawing reference belongs to this histogram selection and is released with it.
             if (area?.kind === "polygonArea" || invalidatedArea?.kind === "polygonArea" ||
                 (waitingForPolygons && vectorSampling?.getSelectedTarget()?.item === null)) return;
@@ -1220,8 +1228,11 @@ async function initializeCatalog(
         onHistogramRequested: () => mapInspection.showHistogram(null, {
             activate: !selectingMapClick && !["raster-series", "raster-clips", "models"].includes(mapInspection.activeTool),
         }),
+        onPointInspection: snapshot => pointInspection.setRasterSample(snapshot),
         onHistogramChange: snapshot => {
             latestHistogramPresentation = snapshot;
+            document.querySelector("#histogram-placement-source").textContent = snapshot?.source ?? "Choose a raster layer to inspect.";
+            document.querySelector("#histogram-task-scope").textContent = snapshot ? [snapshot.source, snapshot.scope].join(" · ") : "";
             mapInspection.setToolContext("histogram", snapshot === null ? null : { source: snapshot.source, scope: snapshot.scope });
             if (rasterClickSelected) mapInspection.setClickResult("histogram", snapshot);
         },
@@ -2024,6 +2035,7 @@ async function initializeCatalog(
         applyMapHeading,
         applyVisitorControls: settings => {
             visitorAvailability = resolveVisitorControls(settings);
+            pointInspection.setAvailability(visitorAvailability);
             const { styleEditing } = visitorAvailability;
             rasterVisualization.setStyleEditingEnabled(styleEditing);
             vectorFeatureInspector.setStyleEditingEnabled(styleEditing);
@@ -2054,6 +2066,7 @@ async function initializeCatalog(
          * @return {Promise<void>} Completion after current-view cleanup, or supersession.
          */
         beforeRestore: async isCurrent => {
+            pointInspection.clear();
             await annotationsReady;
             await annotations.prepareDrawingMapRestore(isCurrent);
             if (!isCurrent()) return;
@@ -2309,8 +2322,10 @@ async function initializeCatalog(
         return mapLayerController.retainedRecords.flatMap(record => {
             if (record.adapter !== vectorMapLayerAdapter) return [];
             const source = record.adapter.describeSource(record);
-            return source.selection ? [{key: record.entry.key, label: record.entry.label,
-                selection: {...source.selection, filter: record.adapter.exportFilterState(record)}}] : [];
+            if (!source.selection) return [];
+            const filter = record.adapter.exportFilterState(record);
+            return [{key: record.entry.key, label: record.entry.label, filterSummary: vectorFilterSummary(filter),
+                selection: {...source.selection, filter}}];
         });
     }
     /**
@@ -2352,6 +2367,7 @@ async function initializeCatalog(
         },
         onSampleChange: (sample, update) => {
             featureAnalysis?.setSample(sample);
+            pointInspection.setFeatureSample(sample);
             if (update !== "labels") {
                 const returned = sample.observations.length;
                 let message = sample.message;
@@ -2381,7 +2397,11 @@ async function initializeCatalog(
     });
     featureAnalysis = new FeatureSelectionAnalysis({
         documentContext: document, getAvailability: () => visitorAvailability,
-        selectFiltered: (source, signal) => vectorFeatureInspector.inspectSelection(source, null, signal),
+        selectPointLayer: (key, position) => vectorFeatureInspector.selectPointLayer(key, position),
+        selectFiltered: async (source, signal) => {
+            await vectorFeatureInspector.inspectSelection(source, null, signal);
+            if (mapInspection.activeTool === "vector-statistics" && !mapInspection.minimized) mapInspection.showFeatureInspector();
+        },
         openAnalysis: (source, action) => {
             if (action === "histogram") {
                 rasterVisualization.setVectorSelection({selection: source.selection, label: source.label});
@@ -2392,6 +2412,8 @@ async function initializeCatalog(
         },
     });
     featureAnalysis.setTargets(getModelVectorSources().filter(source => source.selection.kind !== "localVector"));
+    mapInspection.subscribeActiveTool(page => featureAnalysis.setActivePage(page));
+    document.querySelector("#show-lasso-selection").addEventListener("click", () => mapInspection.showFeatureInspector());
     leafletMap.on("unload", () => featureAnalysis.destroy());
     /**
      * Dispatch a completed Leaflet map click to the active inspection actions.
@@ -2404,24 +2426,31 @@ async function initializeCatalog(
         if (!mapLayerEditing && !drawingEditing && planning?.selectAt([event.latlng.lng, event.latlng.lat])) return;
         const { rasterValues, featurePicking, histogramBox } = mapPointerActions;
         if (!rasterValues && !featurePicking && !histogramBox) return;
+        const point = {longitude: event.latlng.lng, latitude: event.latlng.lat};
+        const validPosition = isCanonicalWgs84Position(point);
+        if ((rasterValues || featurePicking) && validPosition) {
+            pointInspection.begin(event.latlng, featurePicking && visibleVectorInspectionTargets().length > 0);
+            if (!mapInspection.minimized && ["home", "point"].includes(mapInspection.activeTool)) mapInspection.showPointInspection(visitorAvailability);
+        }
         mapInspection.beginMapClick(event.latlng);
         rasterClickSelected = false;
         selectingMapClick = true;
         try {
             if (rasterValues || histogramBox) {
-                const position = { longitude: event.latlng.lng, latitude: event.latlng.lat };
-                const validPosition = isCanonicalWgs84Position(position);
                 if (visitorAvailability.rasterValues) {
-                    pixelPoint = validPosition ? Object.freeze(position) : null;
+                    pixelPoint = validPosition ? Object.freeze(point) : null;
                     rasterSeries.setPosition(pixelPoint);
                 }
                 rasterClickSelected = rasterVisualization.exploreAt(event.latlng, {
                     histogram: histogramBox,
+                    inspectPoint: rasterValues,
                     onSelected: area => {
                         if (area?.kind === "polygonArea") return;
                         updateRasterSeriesArea(area, area?.kind === "catalogSelection" ? "Selected polygons" : ["selectedArea", "samplingBox"].includes(area?.kind) ? "Sampling box" : "Sample area");
                     },
                 });
+                if (rasterClickSelected && histogramBox && !mapInspection.minimized &&
+                    ["home", "histogram-placement"].includes(mapInspection.activeTool)) mapInspection.showHistogram();
                 if (!rasterClickSelected) {
                     if (histogramBox) mapInspection.closeHistogram(false);
                     if (histogramBox) {
@@ -2433,8 +2462,11 @@ async function initializeCatalog(
                 mapInspection.setClickResult("histogram", rasterClickSelected ? latestHistogramPresentation : null);
             }
             if (featurePicking) {
-                void vectorFeatureInspector.inspect(event);
-                annotations?.inspectAt(event.latlng, {activate: mapInspection.activeTool !== "models"});
+                void vectorFeatureInspector.inspect(event, {
+                    keepSelection: mapInspection.minimized || mapInspection.activeTool !== "point",
+                    onPointSample: sample => pointInspection.setFeatureSample(sample),
+                });
+                annotations?.inspectAt(event.latlng, {activate: mapInspection.activeTool === "annotations"});
             }
             mapInspection.keepVisibleClickResultReadable();
         } finally {
@@ -2519,13 +2551,16 @@ async function initializeCatalog(
         availability: visitorAvailability,
         editing: mapLayerEditing,
         getTargets: retainedVectorInspectionTargets,
-        onDirectoryAction: mode => {
-            if (mode === "box") mapInspection.showHistogram();
-            else if (mode === "pixel") mapInspection.showPointInspection(visitorAvailability);
-            else mapInspection.showFeatureInspector();
-            leafletMap.getContainer().focus({preventScroll: true});
+        onInspectRequested: (mode, fromMap) => {
+            if (fromMap && !["home", "point", "histogram", "histogram-placement", "lasso"].includes(mapInspection.activeTool)) return;
+            if (mode === "box") mapInspection.showHistogramPlacement();
+            else if (mode === "pixel") mapInspection.showPointInspection();
+            else mapInspection.showLasso();
         },
-        selectFeatures: (target, polygon, signal) => vectorFeatureInspector.inspectSelection(target, polygon, signal),
+        selectFeatures: async (target, polygon, signal) => {
+            await vectorFeatureInspector.inspectSelection(target, polygon, signal);
+            if (mapInspection.activeTool === "lasso" && !mapInspection.minimized) mapInspection.showFeatureInspector();
+        },
         onClearSelection: () => vectorFeatureInspector.clearSelection(),
         onActionsChange: actions => {
             mapPointerActions = actions;

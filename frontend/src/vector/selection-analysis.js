@@ -1,6 +1,7 @@
 /** Choose a vector inspection scope and hand its original features to an analysis. */
 import { fsum } from "d3";
 import { getVectorLayerStatistics } from "./api.js";
+import { vectorFilterSummary } from "./filter.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
 import { readPickedFeatureIds } from "./lasso.js";
 
@@ -29,69 +30,80 @@ export function summarizeSelectedField(rows, field) {
     return {count: values.length, mean, minimum, maximum};
 }
 
-/** Present feature-set statistics and emit explicit requests with captured original membership. */
+/** Present selected-feature actions separately from the original whole-layer statistics. */
 export class FeatureSelectionAnalysis {
-    /** Bind the fields and task actions inside the feature inspector.
-     * @param {Object} options View dependencies supplied by map composition.
-     * @param {Document} options.documentContext Document containing the controls.
-     * @param {()=>Object} options.getAvailability Effective published-map capabilities.
-     * @param {(source:Object,signal:AbortSignal)=>Promise<void>} options.selectFiltered Inspect the complete active filter.
-     * @param {(source:Object,action:string)=>Promise<void>|void} options.openAnalysis Open a histogram, compatible library or per-polygon recipe.
+    /** Bind the two scopes and their explicit handoffs to the map composition.
+     * @param {Object} options View and source dependencies.
+     * @param {Document} options.documentContext Document containing the task pages.
+     * @param {()=>Object} options.getAvailability Published-map capabilities.
+     * @param {(source:Object,signal:AbortSignal)=>Promise<void>} options.selectFiltered Acquire all original features matching the applied filter.
+     * @param {(sourceId:string,position:{lng:number,lat:number})=>void} options.selectPointLayer Open one layer from a mixed point result.
+     * @param {(source:Object,action:string)=>Promise<void>|void} options.openAnalysis Open the requested analysis with captured membership.
      */
-    constructor({documentContext, getAvailability, selectFiltered, openAnalysis}) {
-        Object.assign(this, {document: documentContext, getAvailability, selectFiltered, openAnalysis});
+    constructor({documentContext, getAvailability, selectFiltered, selectPointLayer, openAnalysis}) {
+        Object.assign(this, {document: documentContext, getAvailability, selectFiltered, selectPointLayer, openAnalysis});
         const get = id => documentContext.getElementById(id);
-        this.layer = get("feature-analysis-layer");
-        this.scope = get("feature-statistic-scope");
+        this.selectedLayer = get("feature-analysis-layer");
+        this.layerChoice = get("feature-analysis-layer-choice");
         this.field = get("feature-statistic-field");
-        this.sourceLabel = get("feature-selection-source");
         this.result = get("feature-statistic-result");
+        this.summaryScope = get("feature-summary-source");
+        this.heading = get("selected-feature-heading");
+        this.sourceLabel = get("feature-selection-source");
+        this.homeButton = get("open-features");
+        this.homeContext = get("selected-feature-context");
+        this.returnButton = get("show-lasso-selection");
+        this.drawButton = get("draw-another-lasso");
+        this.attributes = get("feature-attribute-actions");
+        this.compare = get("open-vector-time-series");
+        this.summarizeButton = get("open-selected-field-summary");
+        this.areaActions = get("feature-area-actions");
+        this.areaTitle = get("feature-area-title");
         this.status = get("feature-selection-feedback");
-        this.filterButton = get("select-filtered-features");
-        this.calculate = get("calculate-feature-statistics");
         this.actions = new Map([["histogram", get("feature-selection-histogram")], ["means", get("feature-polygon-means")], ["tools", get("feature-selection-tools")]]);
-        this.targets = null;
+        this.layer = get("vector-statistics-layer");
+        this.layerField = get("vector-statistics-field");
+        this.layerScope = get("vector-statistics-scope");
+        this.layerResult = get("vector-statistics-result");
+        this.filterGroup = get("vector-filter-analysis");
+        this.filterDescription = get("vector-filter-description");
+        this.filterButton = get("select-filtered-features");
+        this.filterStatus = get("vector-filter-analysis-status");
+        this.targets = [];
         this.sample = null;
-        this.read = null;
-        this.filterRead = null;
+        this.activePage = null;
         this.listeners = new AbortController();
         const on = (node, type, action) => node.addEventListener(type, action, {signal: this.listeners.signal});
-        on(this.layer, "change", () => { this.filterRead?.abort(); this.refresh(); });
-        on(this.scope, "change", () => this.refresh());
-        on(this.field, "change", () => this.refresh());
-        on(this.filterButton, "click", async () => {
-            if (this.filterButton.disabled || this.filterButton.hidden) return;
-            this.filterRead?.abort();
-            const read = this.filterRead = new AbortController();
-            try { await this.selectFiltered(this.target, read.signal); }
-            catch (error) { if (!read.signal.aborted && error.name !== "AbortError") this.feedback(error.message); }
+        on(this.selectedLayer, "change", () => {
+            if (this.selectedLayer.value && this.sample?.position) this.selectPointLayer(this.selectedLayer.value, this.sample.position);
         });
-        on(this.calculate, "click", () => this.summarize());
+        on(this.layer, "change", () => { this.filterRead?.abort(); this.refreshLayer(); });
+        on(this.layerField, "change", () => this.readLayerField());
+        on(this.field, "change", () => this.summarizeSelection());
+        on(this.filterButton, "click", () => this.inspectFilter());
         for (const [action, button] of this.actions) on(button, "click", () => this.open(action));
     }
 
-    /** Look up the layer currently named by the inspector's selector. @return {Object|undefined} Authorized source metadata. */
-    get target() { return this.targets?.find(target => target.key === this.layer.value); }
+    /** Original layer containing the selected features. @return {Object|undefined} Single-layer metadata, when chosen. */
+    get selectedSource() { return this.targets.find(target => target.key === (this.sample?.sourceId ?? this.selectedLayer.value)); }
 
-    /** Return this layer's original inspected observations. @return {Object[]} Matching scalar rows. */
-    get rows() { return this.sample?.observations.filter(row => row.sourceId === this.layer.value) ?? []; }
-
-    /** Update a select while retaining its choice when the field or source is still offered.
+    /** Set a task selector's choices and keep an existing choice when it still applies.
      * @param {HTMLSelectElement} select Owning control.
-     * @param {Array<[string,string]>} choices Values and names.
+     * @param {Array<[string,string]>} choices Values and labels.
      * @return {void}
      */
     options(select, choices) {
         const previous = select.value;
-        select.replaceChildren(...choices.map(([value, text]) => {
+        select.replaceChildren(...choices.map(([value, label]) => {
             const option = this.document.createElement("option");
-            option.value = value; option.textContent = text; return option;
+            option.value = value; option.textContent = label; return option;
         }));
-        if (choices.some(([value]) => value === previous)) select.value = previous;
+        select.value = choices.some(([value]) => value === previous) ? previous : choices[0]?.[0] ?? "";
+        select.disabled = !choices.length;
     }
 
-    /** Update original layer choices after a map or availability change.
-     * @param {Object[]} targets Retained catalog, uploaded and result views with field metadata.
+    /** Reconcile the two independent layer choices against the retained original sources.
+     * @param {Object[]} targets Catalog, uploaded and result views with applied predicates.
      * @return {void}
      */
     setTargets(targets) {
@@ -102,97 +114,172 @@ export class FeatureSelectionAnalysis {
         this.refresh();
     }
 
-    /** Follow completed selections and history restores while preserving layer-specific counts.
-     * @param {Object} sample Scalar observations, acquisition method and optional original-source selection.
+    /** Publish a completed, partial or restored selection without changing the whole-layer statistics.
+     * @param {import("./inspection-observation.js").VectorInspectionSample} sample Latest immutable selection.
      * @return {void}
      */
     setSample(sample) {
         this.sample = sample;
-        if (sample.observations.length && !this.rows.length) this.layer.value = sample.observations[0].sourceId;
-        this.refresh();
+        this.refreshSelection();
     }
 
-    /** Show usable actions for the chosen geometry, source and visitor settings. @return {void} */
+    /** Read statistics when their task opens and release a superseded whole-layer read on departure.
+     * @param {string|null} page Visible workspace task, or null for a hidden workspace.
+     * @return {void}
+     */
+    setActivePage(page) {
+        if (page === this.activePage) return;
+        if (this.activePage === "feature") this.actionRead?.abort();
+        this.activePage = page;
+        if (page === "vector-statistics") this.refreshLayer();
+        else this.layerRead?.abort();
+        if (page === "feature-summary") this.summarizeSelection();
+    }
+
+    /** Update controls and in-flight requests when published access or source metadata changes. @return {void} */
     refresh() {
-        this.read?.abort();
-        const source = this.target, rows = this.rows, access = this.getAvailability();
-        if (!access.lasso) this.filterRead?.abort();
-        const ready = this.sample?.state === "ready" && rows.length > 0;
-        const ways = [access.featurePicking && "Inspect point", access.lasso && "Lasso features", access.lasso && "the layer filter"].filter(Boolean);
-        this.feedback("");
-        this.result.textContent = "";
-        this.sourceLabel.textContent = source && ready ? this.selectionLabel(source, rows.length) :
-            source ? (ways.length ? "Select features with " + ways.join(" or ") + "." : "Choose a field to see whole-layer statistics.") :
-                "Add a vector layer to inspect its features.";
-        this.filterButton.hidden = !access.lasso;
-        if (!ways.length) this.scope.value = "layer";
-        this.filterButton.disabled = !source;
-        const selectedFields = source?.numericFields?.map(field => field.name) ?? [];
-        const fieldNames = this.scope.value === "layer" ? selectedFields :
-            [...new Set([...selectedFields, ...rows.flatMap(row => Object.keys(row.properties).filter(key => isNumericFeatureValue(row.properties[key])))])];
-        this.options(this.field, fieldNames.map(name => [name, name]));
-        this.calculate.disabled = !source || !this.field.value || (this.scope.value !== "layer" && !ready);
-        for (const [action, button] of this.actions) {
-            const available = action === "histogram" ? source?.geometryKind === "polygon" && access.histogramBox :
-                Boolean(access.runModels && (access.allowedModelIds === null || access.allowedModelIds?.length) &&
-                    (action !== "means" || source?.geometryKind === "polygon" && (access.allowedModelIds === null || access.allowedModelIds.includes("polygon-raster-statistics"))));
-            button.hidden = !ready || !available;
+        if (!this.getAvailability().lasso) this.filterRead?.abort();
+        this.refreshSelection();
+        this.refreshLayer();
+    }
+
+    /** Present only the actions supported by this selection, its geometry, and visitor settings. @return {void} */
+    refreshSelection() {
+        this.actionRead?.abort();
+        this.status.textContent = ""; this.status.hidden = true;
+        const sample = this.sample, rows = sample?.observations ?? [], access = this.getAvailability();
+        const byLayer = new Map(rows.map(row => [row.sourceId, row.layerLabel]));
+        const ready = sample?.state === "ready" && rows.length > 0 &&
+            (sample.method === "click" ? access.featurePicking : access.lasso);
+        this.layerChoice.hidden = !ready || byLayer.size < 2;
+        this.options(this.selectedLayer, byLayer.size > 1 ? [["", "All selected layers"], ...byLayer] : [...byLayer]);
+        this.selectedLayer.value = sample?.sourceId ?? (byLayer.size === 1 ? byLayer.keys().next().value : "");
+        const source = this.selectedSource;
+        const label = source ? this.selectionLabel(source.label, rows.length) :
+            byLayer.size > 1 ? this.selectionLabel(byLayer.size + " layers", rows.length) : "";
+        this.heading.textContent = sample?.state === "empty" ? "No features selected" : "Analyze selected features";
+        this.sourceLabel.textContent = label || sample?.message || "Inspect a point or draw a lasso to select features.";
+        this.summaryScope.textContent = label;
+        this.homeButton.hidden = this.returnButton.hidden = !ready;
+        this.homeContext.textContent = ready ? label : "";
+        this.drawButton.hidden = !access.lasso;
+        this.attributes.hidden = !ready;
+        this.compare.hidden = !ready || rows.length < 2;
+        const numeric = new Set(source?.numericFields.map(field => field.name));
+        if (source && ready) for (const row of rows) for (const [name, value] of Object.entries(row.properties)) {
+            if (isNumericFeatureValue(value)) numeric.add(name);
         }
+        this.options(this.field, [...numeric].map(name => [name, name]));
+        this.summarizeButton.hidden = !ready || !source || !numeric.size;
+        if (this.activePage === "feature-summary") this.summarizeSelection();
+        const polygons = source?.geometryKind === "polygon";
+        const canRun = access.runModels && (access.allowedModelIds === null || access.allowedModelIds?.length > 0);
+        this.actions.get("histogram").hidden = !ready || !polygons || !access.histogramBox;
+        this.actions.get("means").hidden = !ready || !polygons || rows.length < 2 || !canRun ||
+            (access.allowedModelIds !== null && !access.allowedModelIds.includes("polygon-raster-statistics"));
+        this.actions.get("tools").hidden = !ready || !source || !canRun;
+        this.areaActions.hidden = [...this.actions.values()].every(button => button.hidden);
+        this.areaTitle.textContent = polygons ? (rows.length === 1 ? "Use this polygon" : "Use these polygons") : "Use these features";
     }
 
-    /** Describe the features entering a result or a new setup.
-     * @param {Object} source Original view.
-     * @param {number} count Number of selected features on that view.
-     * @return {string} Layer name, selection method and feature count.
+    /** Name the layer, acquisition method, and number of original features entering an action.
+     * @param {string} label Source name or number of layers.
+     * @param {number} count Number of original features.
+     * @return {string} Human-readable selection scope.
      */
-    selectionLabel(source, count) {
-        return [source.label, METHODS[this.sample.method] ?? "Selection", count.toLocaleString() + (count === 1 ? " feature" : " features")].join(" · ");
+    selectionLabel(label, count) {
+        return [label, METHODS[this.sample.method] ?? "Selection", count.toLocaleString() + (count === 1 ? " feature" : " features")].join(" · ");
     }
 
-    /** Show feedback for this feature analysis. @param {string} message Action status. @return {void} */
-    feedback(message) { this.status.textContent = message; this.status.hidden = !message; }
+    /** Update whole-layer field and filter choices without relying on a selected map feature. @return {void} */
+    refreshLayer() {
+        this.layerRead?.abort();
+        const source = this.targets.find(target => target.key === this.layer.value);
+        this.options(this.layerField, (source?.numericFields ?? []).map(field => [field.name, field.name]));
+        this.layerScope.textContent = source ? "Whole layer · " + source.label + ". Includes features outside the map filter." : "Add a vector layer to see its statistics.";
+        this.filterGroup.hidden = !source || !this.getAvailability().lasso;
+        this.filterButton.disabled = this.filterGroup.hidden;
+        this.filterDescription.textContent = source ? vectorFilterSummary(source.filter) : "";
+        this.filterStatus.textContent = ""; this.filterStatus.hidden = true;
+        if (this.activePage === "vector-statistics") void this.readLayerField();
+    }
 
-    /** Display statistics from the selected rows or the original whole-layer statistics reader.
-     * @return {Promise<void>} Completes after the named field's result is displayed or superseded.
+    /** Show numeric values and their contributing count without rounding exact integers.
+     * @param {HTMLElement} output Result container.
+     * @param {{count:number,mean:string|number|null,minimum:bigint|number|null,maximum:bigint|number|null}} values Computed statistics.
+     * @return {void}
      */
-    async summarize() {
-        if (this.calculate.disabled) return;
-        this.read?.abort();
-        const read = this.read = new AbortController();
-        const source = this.target, field = this.field.value, whole = this.scope.value === "layer", rows = this.rows;
-        this.result.textContent = "Calculating…";
+    showStatistics(output, values) {
+        const count = this.document.createElement("p");
+        count.textContent = values.count.toLocaleString() + (values.count === 1 ? " numeric value" : " numeric values");
+        output.replaceChildren(count);
+        if (!values.count) return;
+        const list = this.document.createElement("dl");
+        list.className = "task-statistics";
+        for (const [label, value] of [["Mean", values.mean], ["Minimum", values.minimum], ["Maximum", values.maximum]]) {
+            const name = this.document.createElement("dt"), result = this.document.createElement("dd");
+            name.textContent = label; result.textContent = String(value);
+            list.append(name, result);
+        }
+        output.append(list);
+    }
+
+    /** Summarize the field for the original selected rows shown on the task. @return {void} */
+    summarizeSelection() {
+        if (this.summarizeButton.hidden) { this.result.textContent = "Select features with a numeric field."; return; }
+        this.showStatistics(this.result, summarizeSelectedField(this.sample.observations, this.field.value));
+    }
+
+    /** Read the chosen whole-layer field, ignoring the map filter as the scope promises.
+     * @return {Promise<void>} Completes after the result appears or a newer task or field supersedes it.
+     */
+    async readLayerField() {
+        this.layerRead?.abort();
+        const source = this.targets.find(target => target.key === this.layer.value), field = this.layerField.value;
+        if (!source || !field) { this.layerResult.textContent = source ? "This layer has no numeric fields." : ""; return; }
+        const read = this.layerRead = new AbortController();
+        this.layerResult.textContent = "Reading layer statistics…";
         try {
-            const summary = whole ? (await getVectorLayerStatistics(source.selection, [field], read.signal))[0] : summarizeSelectedField(rows, field);
-            if (read.signal.aborted) return;
-            const scope = whole ? source.label + " · Whole layer" : this.selectionLabel(source, rows.length);
-            const values = summary.count + (summary.count === 1 ? " numeric value" : " numeric values");
-            this.result.textContent = scope + " · " + field + " · " + values + (summary.count ?
-                " · Mean " + summary.mean + " · Min " + summary.minimum + " · Max " + summary.maximum : "");
-        } catch (error) { if (!read.signal.aborted) this.result.textContent = error.message; }
+            const [summary] = await getVectorLayerStatistics(source.selection, [field], read.signal);
+            if (!read.signal.aborted) this.showStatistics(this.layerResult, summary);
+        } catch (error) { if (!read.signal.aborted) this.layerResult.textContent = error.message; }
     }
 
-    /** Bind the source and membership visible at activation before handing them to another task.
+    /** Analyze the complete map filter on the named whole-layer task using the original feature reader.
+     * @return {Promise<void>} Completes after the matching features open or the request is superseded.
+     */
+    async inspectFilter() {
+        if (this.filterButton.disabled || !this.getAvailability().lasso) return;
+        this.filterRead?.abort();
+        const read = this.filterRead = new AbortController();
+        this.filterStatus.textContent = "Reading matching features…"; this.filterStatus.hidden = false;
+        try { await this.selectFiltered(this.targets.find(target => target.key === this.layer.value), read.signal); }
+        catch (error) { if (!read.signal.aborted && error.name !== "AbortError") this.filterStatus.textContent = error.message; return; }
+        if (!read.signal.aborted) this.filterStatus.hidden = true;
+    }
+
+    /** Bind the displayed membership to a new histogram or model setup.
      * @param {"histogram"|"means"|"tools"} action Desired analysis.
-     * @return {Promise<void>} Completes when the captured input is opened, superseded or rejected.
+     * @return {Promise<void>} Completes when the captured input opens, is superseded or fails.
      */
     async open(action) {
         if (this.actions.get(action).hidden) return;
-        this.read?.abort();
-        const read = this.read = new AbortController();
-        const source = this.target, rows = this.rows, label = this.selectionLabel(source, rows.length);
+        this.actionRead?.abort();
+        const read = this.actionRead = new AbortController();
+        const source = this.selectedSource, rows = this.sample.observations, label = this.selectionLabel(source.label, rows.length);
         try {
             let selection = this.sample.selection;
             if (this.sample.method === "click") {
-                this.feedback("Identifying picked features in the original layer…");
+                this.status.textContent = "Identifying picked features in the original layer…"; this.status.hidden = false;
                 const ids = await readPickedFeatureIds(source.selection, rows.map(row => row.featureId), read.signal);
                 selection = {...source.selection, filter: {...source.selection.filter, featureIds: ids}};
             }
             if (read.signal.aborted || !selection) return;
-            this.feedback("");
+            this.status.hidden = true;
             await this.openAnalysis({...structuredClone(source), label, selection, allSelection: selection, featureCounts: {matched: rows.length, total: rows.length}}, action);
-        } catch (error) { if (!read.signal.aborted) this.feedback(error.message); }
+        } catch (error) { if (!read.signal.aborted) { this.status.textContent = error.message; this.status.hidden = false; } }
     }
 
-    /** Cancel original reads and dispose all bound UI commands. @return {void} */
-    destroy() { this.read?.abort(); this.filterRead?.abort(); this.listeners.abort(); }
+    /** Cancel source reads and release the three task pages' controls. @return {void} */
+    destroy() { this.actionRead?.abort(); this.layerRead?.abort(); this.filterRead?.abort(); this.listeners.abort(); }
 }
