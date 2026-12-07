@@ -5533,12 +5533,16 @@ summary:hover > .raster-disclosure-chevron {
 }
 
 @media (max-width: 700px) {
-  #app[data-inspection-expanded="true"] { --inspection-space: 0px; }
+  #app { --inspection-sheet-height: 53dvh; }
+  #app[data-inspection-expanded="true"] {
+    --inspection-space: 0px;
+    --map-bottom-clearance: calc(var(--inspection-sheet-height) + var(--workspace-gap));
+  }
   #map-inspection {
     inset: auto var(--workspace-edge) var(--workspace-edge);
     width: auto;
-    max-height: 53dvh;
-    height: 53dvh;
+    max-height: var(--inspection-sheet-height);
+    height: var(--inspection-sheet-height);
   }
 }
 #app.is-workspace-unavailable #map {
@@ -5907,12 +5911,16 @@ summary:hover > .raster-disclosure-chevron {
 
 .map-place-search {
   --place-search-bottom-gap: 46px;
+  --place-search-clearance: max(var(--map-bottom-clearance, 0px),
+    calc(var(--place-search-bottom-gap) + var(--place-search-timeline-height, 0px)));
   position: fixed;
-  inset: auto auto calc(var(--workspace-edge) + var(--place-search-bottom-gap))
+  inset: auto auto calc(var(--workspace-edge) + var(--place-search-clearance))
     calc(var(--workspace-edge) + var(--map-controls-left, 0px) + 10px);
   display: grid;
   gap: 6px;
   width: min(19rem, calc(100vw - 20px), var(--map-controls-max-width, 100vw));
+  max-height: calc(100dvh - 2 * var(--workspace-edge) - var(--place-search-clearance));
+  overflow-y: auto;
   padding: 7px 9px;
   border: 1px solid var(--border-1);
   border-radius: var(--radius);
@@ -5927,7 +5935,7 @@ summary:hover > .raster-disclosure-chevron {
 .map-place-search [hidden],
 #toggle-place-search[hidden] { display: none; }
 #map:has(> .temporal-scrubber:not([hidden])) .map-place-search {
-  bottom: calc(var(--workspace-edge) + var(--place-search-bottom-gap) + var(--timeline-height));
+  --place-search-timeline-height: var(--timeline-height);
 }
 .map-place-search-status:empty { position: absolute; }
 .map-place-search header,

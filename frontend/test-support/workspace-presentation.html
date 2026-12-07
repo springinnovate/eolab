@@ -462,6 +462,21 @@
       const heading = document.querySelector("#task-directory-heading");
       inspection.showToolActions();
       check(isReachable(heading) && chooser.hidden && isReachable(collapseRight), "Home must expose Choose a task and Hide panel");
+      if (matchMedia("(max-width: 700px)").matches) {
+        const search = document.querySelector("#map-place-search");
+        search.hidden = false;
+        search.showPopover();
+        const sheet = document.querySelector("#map-inspection").getBoundingClientRect();
+        const visibleSearch = search.getBoundingClientRect();
+        check(visibleSearch.top >= 0 && visibleSearch.bottom <= sheet.top,
+          "Find a place covers the task sheet on a phone");
+        collapseRight.click();
+        check(search.getBoundingClientRect().bottom > sheet.top, "Hiding the task sheet left unused space below place search");
+        expandRight.click();
+        check(search.getBoundingClientRect().bottom <= sheet.top, "Restoring the task sheet covered its rows with place search");
+        search.hidePopover();
+        search.hidden = true;
+      }
       inspection.showPointInspection();
       check(home.hidden && isReachable(chooser) && !document.querySelector("#point-inspection-page").hidden, "Inspect point did not replace Home");
       const featureResults = document.querySelector("#point-feature-group");
