@@ -4116,7 +4116,17 @@ article.raster-histogram-summary {
 }
 .task-hide { margin-inline-start: auto; font-size: 12px; color: var(--text-2); }
 .task-back:hover, .task-hide:hover { text-decoration: underline; }
-.task-back span { margin-inline-end: 3px; }
+.task-back span[aria-hidden] { margin-inline-end: 3px; }
+#map-task-back {
+  min-width: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+#map-tool-chooser, .task-hide { flex-shrink: 0; }
+#map-task-back-to { font-weight: 400; }
 
 /* Compact enabled controls retain clear boundaries, contrast and focus rings. */
 .analysis-panel-action {

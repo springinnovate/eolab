@@ -1797,7 +1797,7 @@ async function initializeCatalog(
                 {matched: area.matched, total: area.total, complete: true});
         },
         onOpen: () => mapInspection.showModels(),
-        onViewLabel: label => mapInspection.setToolContext("models", { source: label, scope: "" }),
+        onPageLocation: page => mapInspection.setToolPage("models", page),
         onClose: () => { mapInspection.hideModels(); leafletMap.getContainer().focus(); },
     });
     if (!isSharedViewer && editableMapSlug === null) {
@@ -2499,9 +2499,13 @@ async function initializeCatalog(
         availability: visitorAvailability,
         editing: mapLayerEditing,
         getTargets: retainedVectorInspectionTargets,
-        onInspectRequested: (mode, fromShortcut) => {
-            if (fromShortcut && !["home", "point", "histogram", "histogram-placement", "lasso"].includes(mapInspection.activeTool)) return;
-            if (mode === "box") {
+        onModeRequested: (mode, fromShortcut) => {
+            if (fromShortcut && !["home", "pan", "point", "histogram", "histogram-placement", "lasso"].includes(mapInspection.activeTool)) {
+                if (mapInteractionTools.mode !== mode) mapInspection.rememberPointerChange();
+                return;
+            }
+            if (mode === "pan") mapInspection.showPanMap();
+            else if (mode === "box") {
                 const hasSampledSquare = latestHistogramPresentation !== null &&
                     rasterVisualization.getSelectedArea()?.kind === "samplingBox";
                 mapInspection.inspectAreaHistogram(hasSampledSquare);
@@ -2515,12 +2519,18 @@ async function initializeCatalog(
         onClearSelection: () => vectorFeatureInspector.clearSelection(),
         onActionsChange: actions => {
             mapPointerActions = actions;
+            mapInspection.refreshBackButton();
             mapFeatureHover.setEnabled(actions.featurePicking);
             vectorFeatureInspector.setPickingEnabled(actions.featurePicking);
             rasterVisualization.setPixelPickingEnabled(actions.rasterValues);
             rasterVisualization.setSamplingBoxPointerEnabled(actions.histogramBox, {explicit: actions.histogramBox});
             rasterVisualization.setPointerInspectionEnabled(actions.rasterValues || actions.histogramBox);
         },
+    });
+    mapInspection.bindMapModeHistory({
+        current: () => mapInteractionTools.mode,
+        available: mode => mapInteractionTools.isModeAvailable(mode),
+        restore: mode => mapInteractionTools.restoreMode(mode),
     });
     leafletMap.on("unload", () => mapInteractionTools.dispose());
     leafletMap.on("click", exploreMap);

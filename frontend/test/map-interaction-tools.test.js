@@ -61,7 +61,7 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
     const actions=[], inspectionRequests=[];
     const tools=new MapInteractionTools({documentContext:document,map,leaflet,getTargets:()=>targets,
         availability,onActionsChange:active=>actions.push(active),onClearSelection:()=>{},
-        onInspectRequested:mode=>inspectionRequests.push(mode),
+        onModeRequested:mode=>inspectionRequests.push(mode),
         selectFeatures:async(target,area,signal)=>{
             const result=await selectFeatures(target.selection,area,signal);
             if (!signal.aborted) tools.setSelectionDisplay({polygon:area,geometry:result.geometry,count:result.matched,label:target.label});
@@ -99,7 +99,13 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     }
     assert.deepEqual(h.inspectionRequests, []);
     assert.equal(h.tools.mode, 'lasso');
-    h.tools.setEditing(false);assert.equal(h.map.dragEnabled,false);
+    assert.equal(h.tools.restoreMode('box'), true);
+    assert.deepEqual(h.actions.at(-1), {rasterValues:false,featurePicking:false,histogramBox:false},
+        'Returning to a page must leave an unfinished polygon in control of the pointer');
+    h.tools.setEditing(false);
+    assert.deepEqual(h.actions.at(-1), {rasterValues:false,featurePicking:false,histogramBox:true});
+    h.tools.setMode('lasso');
+    assert.equal(h.map.dragEnabled,false);
     const pan = h.directoryButtons.find(button => button.dataset.taskMode === 'pan');
     assert.ok(pan, 'A person can leave lasso for Pan from All tasks');
     pan.dispatchEvent(new Event('click'));
@@ -247,7 +253,7 @@ test('published map choices govern inspection from the directory and keyboard', 
         button.dispatchEvent(new Event('click'));
         assert.equal(h.tools.mode, button.dataset.taskMode);
     }
-    assert.deepEqual(h.inspectionRequests, ['pixel', 'box', 'lasso']);
+    assert.deepEqual(h.inspectionRequests, ['pixel', 'box', 'lasso', 'pan']);
     h.document.dispatchEvent(key);
     assert.equal(h.tools.mode, 'pixel');
     assert.deepEqual(h.actions.at(-1), {...actions, rasterValues:true});
@@ -256,7 +262,7 @@ test('published map choices govern inspection from the directory and keyboard', 
     assert.deepEqual(visibleLabels(), ['Inspect point', 'Pan map']);
     const box = h.directoryButtons.find(button => button.dataset.taskMode === 'box');
     box.dispatchEvent(new Event('click'));
-    assert.deepEqual(h.inspectionRequests, ['pixel', 'box', 'lasso', 'pixel']);
+    assert.deepEqual(h.inspectionRequests, ['pixel', 'box', 'lasso', 'pan', 'pixel']);
     assert.equal(h.tools.mode, 'pixel');
     assert.deepEqual(h.actions.at(-1), {...actions, featurePicking:true});
 });

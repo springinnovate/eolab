@@ -842,7 +842,7 @@ export class ModelsView {
         this.openers[2].hidden = !state.draft || state.noModelsSelected;
         this.resumeLabel.textContent = state.draft?.label || setupTitle;
         this.elements.back.hidden = state.page !== "setup" && state.page !== "run";
-        this.elements.back.textContent = state.page === "setup" ? "‹ Tool library" : "‹ View runs";
+        this.elements.back.textContent = state.page === "setup" ? "Tool library" : "View runs";
         this.elements.heading.hidden = state.page === "setup" || state.page === "run";
         this.elements.heading.textContent = state.page === "runs" ? "View runs" : "Start a data tool";
         this.elements.page.setAttribute("aria-label", {library: "Start a data tool", setup: setupTitle,

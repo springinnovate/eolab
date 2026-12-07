@@ -33,7 +33,7 @@ function fixture(overrides = {}, viewOverride = null, visitorOptions = {}) {
     const storage = {getItem: key => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)};
     const tabContext = { label: "" };
     const controller = new ModelsController({api, jobs, view, storage, clock, ...visitorOptions, getContext: () => ({...context, vectors: context.vectors?.map(value => ({geometryKind: "polygon", ...value}))}),
-        onViewLabel: label => { tabContext.label = label; },
+        onPageLocation: page => { tabContext.label = page.label; tabContext.page = page; },
         getCatalogItem: source => api.getCatalogItem(source),
         loadTemporalTimes: (...args) => api.loadTemporalTimes(...args),
         prepareVector: async source => ({selection: {...selection, filter: source.filter}, matched: 3, total: 8}), editVectorFilter: async request => { filterRequests.push(request); },
@@ -280,7 +280,7 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     assert.equal(doc.activeElement, view.elements.heading);
     openers.library.click();
     view.elements["library-items"].children[0].dispatchEvent(new Event("click"));
-    const draft = h.controller.state.draft, setup = view.setup;
+    const draft = h.controller.state.draft, setup = view.setup, setupVisit = h.tabContext.page;
     assert.equal(view.elements["setup-heading"].textContent, model.title);
     assert.equal(h.tabContext.label, model.title);
     assert.equal(doc.activeElement, view.elements["setup-heading"]);
@@ -310,11 +310,19 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     assert.equal(view.run.title.textContent, saved.name);
     assert.equal(h.tabContext.label, saved.label);
     assert.equal(view.run.title.tabIndex, -1);
-    view.document.querySelector("#resume-model-setup").click();
+    const runVisit = h.tabContext.page;
+    setupVisit.restore();
     assert.equal(h.controller.state.draft, draft);
     assert.equal(view.setup, setup);
     assert.equal(draft.label, "My unfinished analysis");
     assert.equal(draft.parameters.summary, "mean(a)");
+    runVisit.restore();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.controller.state.selectedRun, saved.jobId);
+    assert.equal(view.run.title.textContent, saved.name);
+    h.controller.chooseModel(model);
+    assert.equal(setupVisit.available(), false, "Choosing a new setup must retire the earlier draft");
+    assert.equal(runVisit.available(), true);
     assert.equal(h.submitted.length, 0);
 });
 
@@ -1868,6 +1876,15 @@ test("a raster summary opened for picked polygons submits the same original IDs 
     const source = {key: "view:basins", label: "Basins · Point pick · 2 features", geometryKind: "polygon",
         selection: structuredClone(selected), allSelection: structuredClone(selected), filter: selection.filter,
         scalarFields: [], numericFields: [], featureCounts: {matched: 2, total: 2}};
+    await h.controller.openForSelection(source);
+    const chooserVisit = h.tabContext.page;
+    h.controller.chooseModel(model);
+    const setupVisit = h.tabContext.page;
+    chooserVisit.restore();
+    assert.equal(view.selectionSource.textContent, source.label);
+    assert.equal(h.tabContext.page.key, chooserVisit.key);
+    setupVisit.restore();
+    assert.equal(h.controller.state.page, "setup");
     await h.controller.openForSelection(source, model.id);
     assert.equal(h.controller.state.page, "setup");
     assert.match(view.setup.inputs.area.areaDescription.textContent, /Basins · Point pick · 2 features/);

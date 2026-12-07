@@ -486,6 +486,7 @@
       const models = new ModelsController({
         api, jobs, view: new ModelsView(document), getContext: () => ({rasters: [raster], area}),
         onOpen: () => dock.showModels(), onClose: () => dock.hideModels(), closeVectorFilter() {},
+        onPageLocation: page => dock.setToolPage("models", page),
       });
       const unsubscribe = dock.subscribeActiveTool(tool => models.setActive(tool === "models"));
       const heading = document.querySelector("#models-heading"), back = document.querySelector("#models-back");
@@ -506,6 +507,23 @@
         check(isReachable(name) && setupTitle.textContent === model.title && !back.hidden, "Opening a tool lost its setup or parent navigation");
         name.value = "Watershed draft";
         name.dispatchEvent(new Event("input", {bubbles: true}));
+        dock.showToolActions();
+        dock.showAnnotations();
+        const previous = document.querySelector("#map-task-back");
+        check(previous && isReachable(previous), "The polygon editor must offer Back to the tool setup");
+        check(previous.textContent.includes(model.title), "Back must name the tool being resumed");
+        previous.focus();
+        previous.click();
+        await settleLayout();
+        check(isReachable(name) && name.value === "Watershed draft" && document.activeElement === setupTitle,
+          "Going Back from Polygons must restore the original draft, inputs and keyboard focus");
+        dock.showToolActions();
+        directoryButton("open-model-runs").click();
+        await settleLayout();
+        previous.click();
+        await settleLayout();
+        check(isReachable(name) && name.value === "Watershed draft" && document.activeElement === setupTitle,
+          "Back from run history must return directly to the unfinished setup");
         back.focus();
         back.click();
         check(!document.querySelector("#models-library").hidden && document.activeElement === heading, "The setup Back command did not return to the library heading");

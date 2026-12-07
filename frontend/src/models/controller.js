@@ -66,7 +66,8 @@ export class ModelsController {
      * its selected recipes' unconfirmed submissions in this tab.
      * @param {()=>void} dependencies.onOpen Open the composed Analysis panel.
      * @param {()=>void} dependencies.onClose Hide the panel without cancelling jobs.
-     * @param {(label:string)=>void} [dependencies.onViewLabel] Present the current page, selected model or run name in the workspace.
+     * @param {(page:{key:string|object,label:string,available:()=>boolean,restore:()=>void})=>void}
+     * [dependencies.onPageLocation] Present a return destination for the current library, draft or run.
      * @param {(job:Object,file:Object)=>Promise<void>} [dependencies.showOutput] Show one chosen file through composition.
      * @param {(jobId:string,artifactId:string,file:Object)=>Object} [dependencies.outputState] Display-only map capability, inclusion and feedback.
      * @param {(job:Object)=>void} [dependencies.onRunChange] Notify composition of authoritative run availability and expiry.
@@ -77,7 +78,7 @@ export class ModelsController {
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve the installed setup adapter.
      */
     constructor({api, jobs, view, getContext, getCatalogItem, showAreaOutline, loadTemporalTimes, prepareVector, bindVectorInputs, editVectorFilter, closeVectorFilter, applyMapFilter, storage = null, onOpen, onClose,
-        showOutput = async () => {}, outputState = () => ({}), onRunChange = () => {}, onViewLabel = () => {},
+        showOutput = async () => {}, outputState = () => ({}), onRunChange = () => {}, onPageLocation = () => {},
         captureRunLayers = () => [], restoreRunLayers = async () => {}, clock = globalThis,
         allowedModelIds = null, recoveryScope = "",
         newId = () => globalThis.crypto.randomUUID().replaceAll("-", ""), getSetupIntegration = getModelSetupIntegration}) {
@@ -89,7 +90,7 @@ export class ModelsController {
         this.installedModels = null;
         this.outputState = outputState;
         this.onRunChange = onRunChange;
-        this.onViewLabel = onViewLabel;
+        this.onPageLocation = onPageLocation;
         Object.assign(this, {captureRunLayers, restoreRunLayers, clock});
         this.deletions = new Map();
         this.state = {page: "library", active: false, library: [], missingModels: false, loading: false, libraryError: "", error: "", query: "", draft: null,
@@ -265,9 +266,8 @@ export class ModelsController {
      * @return {Promise<void>} Completes when the chooser or the requested setup is ready.
      */
     async openForSelection(source, recipeId = null) {
-        this.navigate("library");
         const selection = structuredClone(source);
-        this.librarySelection = selection;
+        this.navigate("library", selection);
         this.state.query = "";
         await this.open();
         if (this.librarySelection !== selection || this.state.page !== "library") return;
@@ -327,10 +327,11 @@ export class ModelsController {
 
     /** Switch pages and observe the runs used by the newly visible page.
      * @param {string} page Library, setup, runs or run.
+     * @param {import("./vector-input.js").VectorInputSource|null} [librarySelection=null] Captured features to offer compatible tools for.
      * @return {void}
      */
-    navigate(page) {
-        this.librarySelection = null;
+    navigate(page, librarySelection = null) {
+        this.librarySelection = librarySelection;
         if (page === "setup" && !this.state.draft) return;
         if (page !== "setup" && this.state.draft) this.closeVectorFilter();
         this.revision += 1;
@@ -1353,6 +1354,31 @@ export class ModelsController {
         this.render();
     }
 
+    /** Describe the page the user can return to without recreating a draft or starting a run.
+     * @param {Object|undefined} job Latest display details for the selected run.
+     * @return {{key:string|object,label:string,available:()=>boolean,restore:()=>void}} A location that expires with its draft or run.
+     */
+    #pageLocation(job) {
+        const { page, draft, selectedRun } = this.state;
+        if (page === "setup" && draft) {
+            const id = draft.id;
+            return { key: "setup:" + id, label: draft.model.title,
+                available: () => this.state.draft?.id === id,
+                restore: () => this.navigate("setup") };
+        }
+        if (page === "run" && selectedRun) {
+            return { key: "run:" + selectedRun, label: job?.label ?? "Data tool run",
+                available: () => !this.unavailableRunIds.has(selectedRun) && this.runSnapshots.get(selectedRun)?.status !== "deleted",
+                restore: () => { void this.showRun(selectedRun); } };
+        }
+        if (page === "runs") {
+            return { key: "runs", label: "Runs", available: () => true, restore: () => this.navigate("runs") };
+        }
+        const selection = this.librarySelection;
+        return { key: selection ?? "library", label: selection ? "Tools for " + selection.label : "Choose a tool",
+            available: () => true, restore: () => this.navigate("library", selection) };
+    }
+
     /** Present the map's allowed recipes, session-owned runs and the selected run's action feedback.
      * @return {void}
      */
@@ -1360,10 +1386,7 @@ export class ModelsController {
         if (this.destroyed) return;
         if ((!this.state.active || this.state.page !== "runs") && !this.state.clearRunsConfirmation?.deleting) this.state.clearRunsConfirmation = null;
         const job = this.runSnapshots.get(this.state.selectedRun);
-        this.onViewLabel({
-            library: "Choose a tool", setup: this.state.draft?.model.title ?? "Setup",
-            runs: "Runs", run: job?.label ?? "Data tool run",
-        }[this.state.page]);
+        this.onPageLocation(this.#pageLocation(job));
         const runAllowed = this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id);
         const action = this.state.page === "run" ? this.#runActions.get(this.state.selectedRun) : null;
         this.view.render({...this.state,

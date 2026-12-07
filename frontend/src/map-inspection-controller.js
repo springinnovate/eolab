@@ -4,8 +4,19 @@
  * @property {string} scope Tool-owned spatial or feature scope; empty when inapplicable.
  */
 
+/** A retained subpage, such as an unfinished setup or one run, supplied by its owner.
+ * @typedef {{key:string|object,label:string,available:()=>boolean,restore:()=>void}} MapToolPage
+ */
+/** @typedef {{name:string, mode:string|null, page:MapToolPage|null, fromFeatures:boolean}} MapTaskVisit */
+
 /** Shared non-modal presentation surface for independent map-side tools. */
 export class MapInspectionController {
+    /** @type {MapTaskVisit[]} Previous foreground destinations, oldest first. */
+    #history = [];
+    /** @type {MapTaskVisit|null} Destination being restored without recording another visit. */
+    #returningTo = null;
+    /** @type {{current:()=>string,available:(mode:string)=>boolean,restore:(mode:string)=>void}|null} */
+    #mapModes = null;
     /** @type {boolean} Whether the user is reading a result of an explicit map click. */
     #readingClickResult = false;
     /** @type {Set<(active:boolean)=>void>} Subscribers to the visible result's reading state. */
@@ -37,6 +48,10 @@ export class MapInspectionController {
         this.toolActions = documentContext.querySelector("#workspace-tool-actions");
         this.mapToolsButton = documentContext.querySelector("#map-tool-chooser");
         this.homeHeading = documentContext.querySelector("#task-directory-heading");
+        this.backButton = documentContext.querySelector("#map-task-back");
+        this.backDestination = documentContext.querySelector("#map-task-back-to");
+        this.onBack = () => this.#goBack();
+        this.backButton.addEventListener("click", this.onBack);
         this.parentButton = documentContext.querySelector("#task-parent");
         this.taskPages = new Map([
             ["histogram-placement", "#histogram-placement-page"], ["point", "#point-inspection-page"], ["lasso", "#lasso-task-page"],
@@ -256,6 +271,143 @@ export class MapInspectionController {
         (target || this.homeHeading).focus();
     }
 
+    /** Connect the map owner's current pointer choice, availability and restoration to panel visits.
+     * @param {{current:()=>string,available:(mode:string)=>boolean,restore:(mode:string)=>void}} modes Map-mode operations supplied by composition.
+     * @return {void}
+     */
+    bindMapModeHistory(modes) { this.#mapModes = modes; }
+
+    /** Show the directory with Pan selected as a destination that Back can return to. @return {void} */
+    showPanMap() { this.#visitPage("pan"); }
+
+    /** Remember the foreground task before a keyboard shortcut changes just its pointer.
+     * @return {void}
+     */
+    rememberPointerChange() {
+        this.#rememberCurrent();
+        this.#renderDock();
+    }
+
+    /** Present a tool-owned subpage and retain its previous location when it was in the foreground.
+     * @param {string} name Retained tool name.
+     * @param {MapToolPage} page Current location and the owner's operations for returning to it.
+     * @return {void}
+     */
+    setToolPage(name, page) {
+        const tool = this.#tool(name);
+        const changed = tool.page?.key !== page.key;
+        if (changed && tool.page && this.activeTool === name) this.#rememberCurrent();
+        const previousLabel = tool.page?.label;
+        tool.page = page;
+        if (changed || previousLabel !== page.label) {
+            tool.context = { source: page.label, scope: "" };
+            this.#renderDock();
+        } else {
+            this.refreshBackButton();
+        }
+    }
+
+    /** Remember only distinct foreground visits. All tasks is a chooser between those visits.
+     * @return {void}
+     */
+    #rememberCurrent() {
+        if (this.#returningTo || !this.activeTool || this.activeTool === "home") return;
+        const page = this.tools.find(tool => tool.name === this.activeTool)?.page ?? null;
+        const mode = this.#mapModes?.current() ?? null;
+        const visit = { name: this.activeTool, page, mode, fromFeatures: this.fromFeatures };
+        this.#history = this.#history.filter(entry => this.#canRestoreVisit(entry));
+        if (!this.#canRestoreVisit(visit)) return;
+        const last = this.#history.at(-1);
+        if (last?.name === visit.name && last.page?.key === page?.key && last.mode === mode) return;
+        this.#history.push(visit);
+        if (this.#history.length > 10) this.#history.shift();
+    }
+
+    /** Record leaving a task, skipping the intermediate square-placement page and a reselected directory entry.
+     * @param {string} next Destination about to become visible.
+     * @return {void}
+     */
+    #leaveFor(next) {
+        if (this.#returningTo || next === this.activeTool) return;
+        if (this.activeTool === "home") {
+            const last = this.#history.at(-1);
+            if (last?.name === next && last.page?.key === this.tools.find(tool => tool.name === next)?.page?.key) {
+                this.#history.pop();
+            }
+        } else if (this.activeTool !== "histogram-placement" || next !== "histogram") {
+            this.#rememberCurrent();
+        }
+    }
+
+    /** Check that the owner can reopen the page and any pointer required by that task.
+     * Ordinary tools can reopen with the current pointer if the old one is no longer allowed.
+     * @param {MapTaskVisit} visit Previous task and pointer choice.
+     * @return {boolean} Whether this visit is still reachable.
+     */
+    #canRestoreVisit(visit) {
+        if (visit.page && !visit.page.available()) return false;
+        const pointerTask = ["pan", "point", "histogram-placement", "histogram", "lasso"].includes(visit.name);
+        return !pointerTask || !visit.mode || this.#mapModes.available(visit.mode);
+    }
+
+    /** Find the last available visit that would change the foreground task or pointer.
+     * @param {boolean} [includeCurrent=false] Include a provisional fallback chosen while closing the foreground tool.
+     * @return {MapTaskVisit|undefined} Restorable destination, if any.
+     */
+    #previousVisit(includeCurrent = false) {
+        const key = this.tools.find(tool => tool.name === this.activeTool)?.page?.key;
+        const mode = this.#mapModes?.current() ?? null;
+        return this.#history.findLast(visit =>
+            this.#canRestoreVisit(visit) && (includeCurrent || visit.name !== this.activeTool || visit.page?.key !== key ||
+                (visit.mode && visit.mode !== mode && this.#mapModes.available(visit.mode))));
+    }
+
+    /** Update the Back destination after the map owner changes pointer mode or viewer permissions.
+     * @return {void}
+     */
+    refreshBackButton() {
+        const previous = this.#previousVisit();
+        this.backButton.hidden = !previous;
+        if (previous) {
+            const tool = this.tools.find(candidate => candidate.name === previous.name);
+            const label = previous.page?.label ?? tool?.label ??
+                (previous.name === "pan" ? "Pan map" : this.taskPages.get(previous.name).querySelector("h2")?.textContent || "task");
+            this.backDestination.textContent = " to " + label;
+            this.backButton.title = "Back to " + label;
+        }
+    }
+
+    /** Restore a retained page and its pointer mode, leaving draft inputs and map edits with their owners.
+     * @param {boolean} [closingTool=false] Consume the preceding visit as the replacement for a closed tool, preserving outside focus.
+     * @return {boolean} Whether a destination was restored.
+     */
+    #goBack(closingTool = false) {
+        const visit = this.#previousVisit(closingTool);
+        if (!visit) {
+            this.refreshBackButton();
+            return false;
+        }
+        this.#history.length = this.#history.indexOf(visit);
+        this.#returningTo = visit;
+        try {
+            if (visit.mode && visit.mode !== this.#mapModes.current() && this.#mapModes.available(visit.mode)) {
+                this.#mapModes.restore(visit.mode);
+            }
+            const name = visit.name === "histogram-placement" && !this.histogram.hidden ? "histogram" : visit.name;
+            const tool = this.tools.find(candidate => candidate.name === name);
+            if (visit.page && visit.page.key !== tool?.page?.key) visit.page.restore();
+            if (tool) this.#activateTool(name);
+            else this.#visitPage(name);
+            if (!closingTool) {
+                if (name === "pan") this.map.focus({ preventScroll: true });
+                else this.#focusPageTitle();
+            }
+        } finally {
+            this.#returningTo = null;
+        }
+        return true;
+    }
+
     /** Open the sampled square's histogram, or show where to place the first square.
      * @param {boolean} hasSampledSquare Whether the raster viewer has a current sampling square.
      * @return {void}
@@ -280,17 +432,19 @@ export class MapInspectionController {
      */
     #visitPage(name) {
         const moveFocus = this.root.contains(this.document.activeElement);
-        this.fromFeatures = ["feature-details", "feature-summary"].includes(name);
+        this.#leaveFor(name);
+        this.fromFeatures = this.#returningTo?.fromFeatures ?? ["feature-details", "feature-summary"].includes(name);
         this.activeTool = name;
-        this.minimized = false;
+        if (!this.#returningTo) this.minimized = false;
         this.#renderDock();
-        if (moveFocus && name !== "home") this.#focusPageTitle();
+        if (moveFocus && !this.#returningTo && name !== "home" && name !== "pan") this.#focusPageTitle();
     }
 
     /** Move keyboard focus into the current page after explicit panel navigation. @return {void} */
     #focusPageTitle() {
         const panel = this.taskPages.get(this.activeTool) ?? this.tools.find(tool => tool.name === this.activeTool)?.panel;
-        const heading = panel?.querySelector?.("h2:not([hidden])");
+        const headings = panel?.querySelectorAll('h2, h3[tabindex="-1"]') ?? [];
+        const heading = Array.from(headings).find(node => !node.closest("[hidden]"));
         if (heading) heading.tabIndex = -1;
         (heading ?? this.mapToolsButton).focus();
     }
@@ -694,14 +848,15 @@ export class MapInspectionController {
     #hideTool(name) {
         const tool = this.#tool(name);
         const panelHadFocus = tool.panel.contains(this.document.activeElement) || tool.tab.parentElement.contains(this.document.activeElement);
+        const closingForeground = this.activeTool === name;
         this.#closeToolState(name);
-        this.#renderDock();
+        if (!closingForeground || !this.#goBack(true)) this.#renderDock();
         if (panelHadFocus) this.#focusActiveTabOrChooser();
     }
 
     /** Restore focus to the visible panel navigation after a result is closed. @return {void} */
     #focusActiveTabOrChooser() {
-        const target = this.minimized ? this.expandButton : this.activeTool === "home" ? this.homeHeading : this.mapToolsButton;
+        const target = this.minimized ? this.expandButton : ["home", "pan"].includes(this.activeTool) ? this.homeHeading : this.mapToolsButton;
         target.focus();
     }
 
@@ -717,6 +872,9 @@ export class MapInspectionController {
     #closeToolState(name) {
         const tool = this.#tool(name);
         tool.panel.hidden = true;
+        this.#history = this.#history.filter(visit => visit.name !== name &&
+            !(name === "histogram" && visit.name === "histogram-placement") &&
+            !(name === "feature" && ["feature-details", "feature-summary"].includes(visit.name)));
         this.activationOrder = this.activationOrder.filter(
             (candidate) => candidate !== name
         );
@@ -734,11 +892,10 @@ export class MapInspectionController {
     #activateTool(name) {
         const tool = this.#tool(name);
         if (tool.panel.hidden) return;
-        if (name !== "raster-clips" && !this.rasterClips.hidden) {
-            this.#closeToolState("raster-clips");
-        }
+        this.#leaveFor(name);
         const focusFromPage = this.activeTool !== name && this.root.contains(this.document.activeElement);
-        if (this.activeTool !== name) {
+        if (this.#returningTo) this.fromFeatures = this.#returningTo.fromFeatures;
+        else if (this.activeTool !== name) {
             this.fromFeatures = ["feature", "feature-details", "feature-summary"].includes(this.activeTool) &&
                 ["time-series", "feature-profile", "histogram", "models"].includes(name);
         }
@@ -749,16 +906,16 @@ export class MapInspectionController {
             (candidate) => candidate !== name
         );
         this.activationOrder.push(name);
-        this.minimized = false;
+        if (!this.#returningTo) this.minimized = false;
         this.#renderDock();
-        if (focusFromPage) this.#focusPageTitle();
+        if (focusFromPage && !this.#returningTo) this.#focusPageTitle();
     }
 
     /**
      * Resolve one controller-owned presentation descriptor.
      *
      * @param {string} name Stable presentation name.
-     * @return {{name:string,label:string,task:string,context:MapInspectionToolContext|null,panel:HTMLElement,tab:HTMLButtonElement,raster?:boolean,resultTab?:boolean}}
+     * @return {{name:string,label:string,context:MapInspectionToolContext|null,page?:MapToolPage,panel:HTMLElement,tab:HTMLButtonElement,raster?:boolean,resultTab?:boolean}}
      * Tool descriptor.
      * @throws {RangeError} When the controller receives an unknown tool name.
      */
@@ -884,12 +1041,13 @@ export class MapInspectionController {
      * @return {void}
      */
     #renderDock() {
-        const home = this.activeTool === "home";
+        const home = this.activeTool === "home" || this.activeTool === "pan";
+        this.refreshBackButton();
         this.panels.hidden = this.minimized || home;
         this.toolActions.hidden = this.minimized || !home;
         this.mapToolsButton.hidden = home;
-        this.toolName.hidden = !home;
-        this.parentButton.hidden = !this.fromFeatures;
+        this.toolName.hidden = !home || !this.backButton.hidden;
+        this.parentButton.hidden = !this.fromFeatures || this.feature.hidden;
         for (const [name, panel] of this.taskPages) panel.hidden = this.minimized || name !== this.activeTool;
         this.root.setAttribute("data-minimized", String(this.minimized));
         this.root.setAttribute("data-active-tool", this.activeTool ?? "");
@@ -970,6 +1128,9 @@ export class MapInspectionController {
     /** Release presentation listeners without changing retained analysis state. @return {void} */
     destroy() {
         this.#clearToolAttention();
+        this.backButton.removeEventListener("click", this.onBack);
+        this.#history = [];
+        this.#mapModes = null;
         this.mapToolsButton.removeEventListener("click", this.onHome);
         this.parentButton.removeEventListener("click", this.onParent);
         for (const command of this.pageCommands.keys()) command.removeEventListener("click", this.onPageCommand);

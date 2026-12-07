@@ -508,6 +508,10 @@ test("Open views lists only opened work and restores the original layer editor",
     const model = h.doc.querySelector("#map-inspection-tab-models");
     assert.equal(retained.hidden, false);
     assert.equal(model.getAttribute("aria-current"), "page");
+    h.controller.showToolActions();
+    h.controller.showAnnotations();
+    h.doc.querySelector("#map-task-back").click();
+    assert.equal(h.controller.activeTool, "models", "Back from Polygons restores the tool in one step through All tasks");
     assert.equal(h.histogramTab.parentElement.hidden, false);
     assert.equal(h.featureTab.parentElement.hidden, true);
     assert.equal(h.styleTab.getAttribute("aria-label"), "Style Iowa land cover");
@@ -545,7 +549,82 @@ test("empty and failed streams remain understandable without opening unavailable
     h.controller.destroy();
 });
 
-test("Raster clips is transient while retained analysis results remain available", () => {
+test("Back consumes the last ten distinct visits and ignores directory detours, background results and hiding", () => {
+    const h = fixture(), back = h.doc.querySelector("#map-task-back");
+    const pages = ["point", "lasso", "vector-statistics"];
+    const open = [() => h.controller.showPointInspection(), () => h.controller.showLasso(),
+        () => h.controller.showVectorStatistics()];
+    assert.equal(back.hidden, true);
+    for (let i = 0; i < 13; i++) {
+        h.controller.showToolActions();
+        open[i % 3]();
+        open[i % 3]();
+        h.controller.showHistogram(null, {activate: false});
+    }
+    h.minimizeButton.click();
+    h.expandButton.click();
+    for (let i = 11; i >= 2; i--) {
+        assert.equal(back.hidden, false);
+        back.click();
+        assert.equal(h.controller.activeTool, pages[i % 3]);
+    }
+    assert.equal(back.hidden, true, "The oldest two visits have fallen off the stack");
+    h.controller.showToolActions();
+    assert.equal(back.hidden, false);
+    back.click();
+    assert.equal(h.controller.activeTool, pages[2]);
+    assert.equal(back.hidden, true);
+    h.controller.destroy();
+});
+
+test("Back restores the previous pointer, skips unavailable modes and never reopens closed work", () => {
+    const h = fixture(), back = h.doc.querySelector("#map-task-back");
+    let mode = "pixel", lassoAllowed = true;
+    h.controller.bindMapModeHistory({current: () => mode, available: value => value !== "lasso" || lassoAllowed,
+        restore: value => { mode = value; }});
+    h.controller.showPointInspection();
+    h.controller.showToolActions();
+    h.controller.inspectAreaHistogram(false);
+    mode = "box";
+    h.controller.showHistogram();
+    h.controller.showToolActions();
+    h.controller.showLasso();
+    mode = "lasso";
+    h.controller.showAnnotations();
+    h.controller.showModels();
+    h.controller.hideAnnotations();
+    lassoAllowed = false;
+    h.controller.refreshBackButton();
+    back.click();
+    assert.equal(h.controller.activeTool, "histogram");
+    assert.equal(mode, "box");
+    back.click();
+    assert.equal(h.controller.activeTool, "point");
+    assert.equal(mode, "pixel");
+    assert.equal(back.hidden, true, "Placing a square and its result are one task");
+    h.controller.showToolActions();
+    h.controller.showPanMap();
+    mode = "pan";
+    h.controller.showModels();
+    back.click();
+    assert.equal(h.controller.activeTool, "pan");
+    assert.equal(h.doc.activeElement, h.map);
+    back.click();
+    assert.equal(h.controller.activeTool, "point");
+    lassoAllowed = true;
+    h.controller.showLasso();
+    mode = "lasso";
+    h.controller.showModels();
+    h.controller.showAnnotations();
+    lassoAllowed = false;
+    mode = "pan";
+    back.click();
+    assert.equal(h.controller.activeTool, "models", "An unavailable pointer must not hide an otherwise usable tool");
+    assert.equal(mode, "pan");
+    h.controller.destroy();
+});
+
+test("Back reopens the retained raster clip and explicit Close returns to its histogram", () => {
     const h = fixture();
     h.controller.showHistogram();
     h.controller.showRasterClips();
@@ -554,9 +633,10 @@ test("Raster clips is transient while retained analysis results remain available
     assert.equal(h.histogram.hidden, false);
     assert.equal(h.histogram.contains(h.close), false, "the close action lives in Open views");
     h.histogramTab.dispatchEvent(new Event("click"));
-    assert.equal(downloads.hidden, true);
+    assert.equal(downloads.getAttribute("aria-hidden"), "true");
     assert.equal(h.histogram.getAttribute("data-map-inspection-active"), "true");
-    h.controller.showRasterClips();
+    h.doc.querySelector("#map-task-back").click();
+    assert.equal(downloads.getAttribute("data-map-inspection-active"), "true");
     h.controller.hideRasterClips();
     assert.equal(downloads.hidden, true);
     assert.equal(h.histogram.getAttribute("data-map-inspection-active"), "true");

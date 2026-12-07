@@ -652,8 +652,9 @@
 
       <aside id="map-inspection" data-pixel-picker-obstacle popover="manual" aria-label="All tasks" aria-describedby="map-inspection-context">
         <header class="map-tools-header map-inspection-dock-header">
+          <button id="map-task-back" type="button" class="task-back" hidden><span aria-hidden="true">‹</span> Back<span id="map-task-back-to"></span></button>
           <strong id="map-tool-name">Workspace</strong>
-          <button id="map-tool-chooser" type="button" class="task-back" aria-controls="workspace-tool-actions" hidden><span aria-hidden="true">‹</span> All tasks</button>
+          <button id="map-tool-chooser" type="button" class="task-back" aria-controls="workspace-tool-actions" hidden>All tasks</button>
           <button id="toggle-map-inspection-dock" type="button" class="task-hide" aria-controls="map-inspection" aria-expanded="true">Hide panel</button>
         </header>
         <div class="map-inspection-feedback">
@@ -782,7 +783,7 @@
         </details>
       </nav>
         <div id="map-inspection-panels" class="map-inspection-panels">
-          <button id="task-parent" class="task-back task-parent" type="button" hidden>‹ Selected features</button>
+          <button id="task-parent" class="task-back task-parent" type="button" hidden>Selected features</button>
           <section id="settings-panel" role="region" aria-labelledby="map-inspection-tab-settings" tabindex="-1" hidden>
             <header class="map-histogram-toolbar">
               <h2>Panel fading</h2>
