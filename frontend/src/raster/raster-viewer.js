@@ -1378,7 +1378,7 @@ export function initializeRasterViewer(
             for (const { entry, state } of records.slice(1)) {
                 if (getLayerHistogramPresentation(state).state === "idle") {
                     const area = currentRasterSamplingArea();
-                    setSessionSamplingArea(state, area);
+                    setHistogramSamplingArea(state.analysis, area);
                     void requireLayerHistogramController(state).activate(state.item, area);
                 }
             }
@@ -1402,6 +1402,14 @@ export function initializeRasterViewer(
             error.code === "sampling_box_outside_raster";
     }
 
+    /** Return the retained rasters participating in the histogram, in map order.
+     * @return {Object[]} Visible participants when following the map, otherwise all retained rasters.
+     */
+    function retainedHistogramRecords() {
+        return followsVisibleLayers ? visibleRasterRecords()
+            : mapLayers.retainedRecords.filter(({ adapter }) => adapter === rasterMapLayerAdapter);
+    }
+
     /**
      * Render applicable histogram cards in layer order and identify a box
      * that missed every participating raster.
@@ -1414,8 +1422,7 @@ export function initializeRasterViewer(
             onHistogramChange(null);
             return;
         }
-        const records = followsVisibleLayers ? visibleRasterRecords()
-            : mapLayers.retainedRecords.filter(({ adapter }) => adapter === rasterMapLayerAdapter);
+        const records = retainedHistogramRecords();
         const summaries = records.filter(({ state }) => !isOutsideHistogramBox(state))
             .map(({ state }) => buildLayerHistogramSummary(state));
         const activeRetainedKey = summaries.some(
@@ -1461,40 +1468,40 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Apply one shared user-selected sampling area to an inactive raster
-     * session before its independent statistics request starts.
+     * Select a raster histogram's area and discard the previous area's result.
+     * The individual histogram can then be requested immediately or after leaving 2D.
      *
-     * @param {Object} session Inactive retained raster session.
+     * @param {RasterAnalysisState} analysis Raster session whose individual histogram will use the area.
      * @param {Readonly<Object>} samplingArea Validated sampling-area union.
      * @return {void}
      */
-    function setSessionSamplingArea(session, samplingArea) {
+    function setHistogramSamplingArea(analysis, samplingArea) {
         if (samplingArea.kind === "wholeRaster") {
-            session.analysis.selectedRasterBounds = null;
-            session.analysis.selectedPolygonSampling = null;
-            session.analysis.selectedRasterCenter = null;
-            session.analysis.selectedRasterWindowSizeKm = null;
-            session.analysis.selectedRasterStatistics = null;
-            session.analysis.selectedRasterStatisticsState = "idle";
-            session.analysis.selectedRasterStatisticsError = null;
+            analysis.selectedRasterBounds = null;
+            analysis.selectedPolygonSampling = null;
+            analysis.selectedRasterCenter = null;
+            analysis.selectedRasterWindowSizeKm = null;
+            analysis.selectedRasterStatistics = null;
+            analysis.selectedRasterStatisticsState = "idle";
+            analysis.selectedRasterStatisticsError = null;
             return;
         }
-        session.analysis.selectedRasterBounds = samplingArea.kind === "samplingBox"
+        analysis.selectedRasterBounds = samplingArea.kind === "samplingBox"
             ? samplingBoxBounds(samplingArea.samplingBox)
             : samplingArea.kind === "selectedArea" ? samplingArea.selectedBounds : null;
-        session.analysis.selectedPolygonSampling = ["catalogSelection", "polygonArea"].includes(samplingArea.kind)
+        analysis.selectedPolygonSampling = ["catalogSelection", "polygonArea"].includes(samplingArea.kind)
             ? rasterAnalysis.selectedPolygonSampling
             : null;
-        session.analysis.selectedRasterCenter = samplingArea.kind === "samplingBox"
+        analysis.selectedRasterCenter = samplingArea.kind === "samplingBox"
             ? samplingArea.samplingBox.center
             : null;
-        session.analysis.selectedRasterWindowSizeKm = samplingArea.kind === "samplingBox"
+        analysis.selectedRasterWindowSizeKm = samplingArea.kind === "samplingBox"
             ? samplingArea.samplingBox.sideLengthKm
             : null;
-        session.analysis.selectedRasterStatistics = null;
-        session.analysis.selectedRasterStatisticsState = "idle";
-        session.analysis.selectedRasterStatisticsError = null;
-        session.analysis.rasterStatisticsIsApplicable = false;
+        analysis.selectedRasterStatistics = null;
+        analysis.selectedRasterStatisticsState = "idle";
+        analysis.selectedRasterStatisticsError = null;
+        analysis.rasterStatisticsIsApplicable = false;
     }
 
     /**
@@ -1668,20 +1675,11 @@ export function initializeRasterViewer(
     function refreshRetainedLayerHistograms(samplingArea, onlyMissing = false) {
         if (pendingVectorSelection) return;
         refreshActiveSessionPresentation();
-        const analyzedKeys = followsVisibleLayers
-            ? new Set(visibleRasterRecords().map(({ entry }) => entry.key))
-            : null;
-        for (const record of mapLayers.retainedRecords) {
-            if (
-                record.adapter !== rasterMapLayerAdapter ||
-                (analyzedKeys !== null && !analyzedKeys.has(record.entry.key)) ||
-                record.entry.key === activeLayerKey
-            ) {
-                continue;
-            }
+        for (const record of retainedHistogramRecords()) {
+            if (record.entry.key === activeLayerKey) continue;
             const session = record.state;
             if (onlyMissing && getLayerHistogramPresentation(session).state !== "idle") continue;
-            setSessionSamplingArea(session, samplingArea);
+            setHistogramSamplingArea(session.analysis, samplingArea);
             void requireLayerHistogramController(session).activate(
                 session.item,
                 samplingArea
@@ -3674,6 +3672,11 @@ export function initializeRasterViewer(
         renderRasterSampleWindowGuidance("");
         if (!canUseRasterMapInteractions()) return;
         if (openHistogram && controlsView.compareNextBox) {
+            const area = currentRasterSamplingArea();
+            setHistogramSamplingArea(rasterAnalysis, area);
+            for (const {entry, state} of retainedHistogramRecords()) {
+                if (entry.key !== activeLayerKey) setHistogramSamplingArea(state.analysis, area);
+            }
             enterBivariateMode();
             return;
         }

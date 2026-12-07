@@ -3092,7 +3092,11 @@ test("published styles survive histogram, palette, category and paired actions w
 
 test("placing the first square in 2D reads just that box for the visible pair", async () => {
     const pairedAreas = [];
-    const h = visibleLayerFixture(async (item, area) => createLayerStatistics(item, area), {
+    const ordinaryAreas = [];
+    const h = visibleLayerFixture(async (item, area) => {
+        ordinaryAreas.push({id: item.id, area});
+        return createLayerStatistics(item, area);
+    }, {
         loadPairedStatistics: async (_x, _y, area) => {
             pairedAreas.push(area);
             return pairedStatistics();
@@ -3114,6 +3118,13 @@ test("placing the first square in 2D reads just that box for the visible pair", 
         assert.deepEqual(area.samplingBox.center, {longitude: 4, latitude: 2});
         assert.deepEqual(pairedAreas, [area]);
         assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
+        assert.equal(ordinaryAreas.some(read => read.area.kind === "samplingBox"), false);
+        h.controlsView.handlers.onBivariateModeChange("overlay");
+        await flushPromises();
+        const boxReads = ordinaryAreas.filter(read => read.area.kind === "samplingBox");
+        assert.deepEqual(boxReads.map(read => read.id).sort(), ["geotiff-first", "geotiff-second"]);
+        for (const read of boxReads) assert.deepEqual(read.area, area);
+        for (const card of h.controlsView.layerHistograms) assert.deepEqual(card.statistics.samplingBox, area.samplingBox);
     } finally { h.destroy(); }
 });
 
