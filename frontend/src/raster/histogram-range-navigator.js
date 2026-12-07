@@ -92,7 +92,7 @@ export class HistogramRangeNavigator {
             ticks.append(tick);
         }
         const fields = doc.createElement("div");
-        fields.className = "histogram-axis-controls histogram-range-fields";
+        fields.className = "histogram-range-fields";
         this.inputs = ["Min", "Max"].map((label, index) => {
             const wrapper = doc.createElement("label");
             const caption = doc.createElement("span");

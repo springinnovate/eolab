@@ -376,14 +376,17 @@ test("map-layer Info can reveal Catalog through composition", () => {
 test("histogram placement owns the single box editor and the map remains unobstructed", () => {
     const panel = requireElementRange("control-panel");
     const exploration = requireElementRange("map-histogram-panel");
-    const disclosure = requireElementRange("raster-sampling-disclosure");
+    assert.equal(countMarkupId("raster-sampling-disclosure"), 0, "Area histograms use only the map square");
+    assert.equal(countMarkupId("histogram-task-scope"), 0, "Layer names belong on their charts");
+    const clip = requireElementRange("raster-clips-sampling-controls");
     const sampling = requireElementRange("raster-sampling-area-controls");
     const toolbar = requireElementRange("map-tools-toolbar");
     const box = requireElementRange("raster-map-box-controls");
     const inspection = requireElementRange("map-inspection");
     const placement = requireElementRange("histogram-placement-page");
     assert.ok(box.start > placement.start && box.end < placement.end, "the width slider starts on the placement page");
-    assert.ok(disclosure.start > inspection.start && disclosure.end < inspection.end);
+    assert.ok(sampling.start > clip.start && sampling.end < clip.end);
+    assert.ok(clip.start > inspection.start && clip.end < inspection.end);
     assert.doesNotMatch(toolbar.source, /raster-sampling|raster-sample-window/);
     assert.equal(countMarkupId("raster-sample-window-range"), 1);
     assert.equal(countMarkupId("raster-sample-window-number"), 1);
@@ -401,12 +404,7 @@ test("histogram placement owns the single box editor and the map remains unobstr
         assert.match(exploration.source, new RegExp(`id="${id}"`));
         assert.doesNotMatch(panel.source, new RegExp(`id="${id}"`));
     }
-    assert.match(disclosure.source, /^\s*<details[^>]*>/);
-    assert.doesNotMatch(disclosure.source, /^\s*<details[^>]*\bopen\b/);
-    assert.match(disclosure.source, /id="raster-sampling-area-summary"/);
-    assert.match(sampling.source, /role="radiogroup" aria-label="Sample area"/);
-    assert.equal((disclosure.source.match(/<details\b/g) ?? []).length, 1);
-    assert.doesNotMatch(disclosure.source, /raster-active|raster-style-controls|Sample by vector layer|<small>Use all/);
+    assert.match(sampling.source, /role="radiogroup" aria-label="Clip area"/);
     for (const choice of [
         "clear-raster-sample-window",
         "use-map-window-for-raster",
@@ -645,7 +643,6 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
         "raster-layer-stack",
         "raster-appearance-controls",
         "raster-appearance-layer",
-        "raster-sampling-disclosure",
         "raster-sampling-editor",
         "raster-sampling-area-summary",
         "raster-sampling-area-controls",

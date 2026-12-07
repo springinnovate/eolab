@@ -1058,16 +1058,15 @@ async function initializeCatalog(
         ["histogram-placement", document.querySelector("#histogram-placement-controls")],
         ["histogram", document.querySelector("#histogram-result-controls")],
         ["raster-series", document.querySelector("#raster-series-box-controls")],
-        ["raster-clips", document.querySelector("#raster-clips-sampling-controls")],
+        ["raster-clips", document.querySelector("#raster-clips-box-controls")],
     ]);
-    /** Put the width and area controls on the foreground page without changing its sampled area. @return {void} */
+    /** Place the box-width editor on the active task without changing its sampling area. @return {void} */
     const updateSamplingControls = () => {
         const slot = samplingSlots.get(activeSamplingTool);
         if (slot && samplingEditor.parentElement !== slot) slot.append(samplingEditor);
         const statistics = activeSamplingTool === "raster-series";
         const placingBox = activeSamplingTool === "histogram-placement";
         rasterControls.setSamplingAreaContext(statistics ? statisticsSamplingContext : null, placingBox);
-        document.querySelector("#raster-sampling-disclosure").hidden = statistics || placingBox;
     };
     /** Reflect tool-owned scope in the shared controls without changing calculation inputs.
      * @param {string} tool Sampling workflow name.
@@ -1124,7 +1123,6 @@ async function initializeCatalog(
             mapInspection.highlightActiveTool();
         },
         onClose: () => mapInspection.hideRasterClips(),
-        onEditArea: () => rasterControls.openSamplingControls(),
     });
     mapInspection.subscribeActiveTool(tool => rasterClips.setActive(tool === "raster-clips"));
     mapLayerController.onDownload = (key) => {
@@ -1155,11 +1153,9 @@ async function initializeCatalog(
         onTileError: reportMapTileError,
         inspectionInitiallyEnabled: !isSharedViewer,
         styleEditingEnabled: canEditStyle(),
-        onCalculateRequested: (item, area, label, key) => {
-            rasterSeries.selectSource(describeCalculationSource(item, label), area, key);
-            mapInspection.showRasterSeries();
-        },
         onSamplingAreaChange: (area, {waitingForPolygons, invalidatedArea}) => {
+            document.querySelector("#histogram-result-title").textContent = ["catalogSelection", "polygonArea"].includes(area?.kind)
+                ? "Selected polygon histogram" : "Area histogram";
             // A drawing reference belongs to this histogram selection and is released with it.
             if (area?.kind === "polygonArea" || invalidatedArea?.kind === "polygonArea" ||
                 (waitingForPolygons && vectorSampling?.getSelectedTarget()?.item === null)) return;
@@ -1176,8 +1172,9 @@ async function initializeCatalog(
         onPointInspection: snapshot => pointInspection.setRasterSample(snapshot),
         onHistogramChange: snapshot => {
             latestHistogramPresentation = snapshot;
-            document.querySelector("#histogram-placement-source").textContent = snapshot?.source ?? "Choose a raster layer to inspect.";
-            document.querySelector("#histogram-task-scope").textContent = snapshot ? [snapshot.source, snapshot.scope].join(" · ") : "";
+            document.querySelector("#histogram-placement-hint").textContent = snapshot
+                ? "Move the square over the map. Click to sample the pixels inside."
+                : "Add a raster layer, then click the map to sample it.";
             mapInspection.setToolContext("histogram", snapshot === null ? null : { source: snapshot.source, scope: snapshot.scope });
             if (rasterClickSelected) mapInspection.setClickResult("histogram", snapshot);
         },

@@ -1015,7 +1015,37 @@
               <p class="raster-clip-availability">Temporary download; expiry is shown when it is ready.</p>
               <button id="raster-clips-create" class="primary-button" type="submit" disabled>Prepare download</button>
             </form>
-            <div id="raster-clips-sampling-controls" hidden></div>
+            <div id="raster-clips-sampling-controls" hidden>
+              <div id="raster-clips-box-controls"></div>
+              <span id="raster-sampling-area-summary" class="visually-hidden"></span>
+              <div class="raster-sampling-area-options" id="raster-sampling-area-controls"
+                role="radiogroup" aria-label="Clip area" aria-describedby="raster-sampling-area-summary">
+                <label class="raster-sampling-area-option" for="use-map-window-for-raster">
+                  <input id="use-map-window-for-raster" type="radio"
+                    name="raster-sampling-area" value="selectedArea" disabled />
+                  <span>Sampling box</span>
+                </label>
+                <label class="raster-sampling-area-option" for="clear-raster-sample-window">
+                  <input id="clear-raster-sample-window" type="radio"
+                    name="raster-sampling-area" value="wholeRaster" disabled />
+                  <span id="raster-sampling-area-whole-label">Whole raster</span>
+                </label>
+                <label class="raster-sampling-area-option" for="use-vector-for-raster">
+                  <input id="use-vector-for-raster" type="radio" name="raster-sampling-area" value="vector" />
+                  <span>Polygon layer</span>
+                </label>
+                <section class="vector-selection-card" id="vector-sampling" aria-label="Polygon sample area" hidden>
+                  <label>Polygon layer <select data-vector-sampling="layer" aria-label="Sample polygon layer"></select></label>
+                  <small data-vector-sampling="predicate"></small>
+                  <div class="downloads-actions">
+                    <button type="button" class="secondary-button" data-vector-sampling="filter">Edit filter</button>
+                    <button type="button" class="secondary-button" data-vector-sampling="retry" hidden>Retry</button>
+                    <button type="button" class="secondary-button" data-vector-sampling="remove" hidden>Clear selection</button>
+                  </div>
+                  <p data-vector-sampling="status" role="status"></p>
+                </section>
+              </div>
+            </div>
             <p id="raster-clips-message" role="status" aria-live="polite"></p>
             <p id="raster-clips-pending" role="status" hidden></p>
             <button id="raster-clips-retry-submission" class="secondary-button" type="button" hidden>Retry download</button>
@@ -1356,8 +1386,7 @@
           </section>
           <section id="histogram-placement-page" class="task-page" aria-labelledby="histogram-placement-title" hidden>
             <h2 id="histogram-placement-title" class="task-heading" tabindex="-1">Inspect area histogram</h2>
-            <p class="task-description">Move the sampling box over the map. Click to place it and see the distribution of pixel values inside.</p>
-            <div class="task-scope"><span>Raster layers</span><strong id="histogram-placement-source">Choose a raster layer to inspect.</strong></div>
+            <p id="histogram-placement-hint" class="task-description">Add a raster layer, then click the map to sample it.</p>
             <div id="histogram-placement-controls">
               <div id="raster-sampling-editor">
                 <div id="raster-map-box-controls">
@@ -1376,44 +1405,12 @@
                 </div>
                 <p id="raster-sample-window-status" class="raster-sample-window-status visually-hidden"
                   role="status" aria-live="polite" aria-atomic="true"></p>
-                <details id="raster-sampling-disclosure" class="sampling-scope">
-                  <summary aria-describedby="raster-sampling-area-summary">Change sample area</summary>
-                  <span id="raster-sampling-area-summary" class="visually-hidden"></span>
-                  <div class="raster-sampling-area-options" id="raster-sampling-area-controls"
-                    role="radiogroup" aria-label="Sample area">
-                    <label class="raster-sampling-area-option" for="use-map-window-for-raster">
-                      <input id="use-map-window-for-raster" type="radio"
-                        name="raster-sampling-area" value="selectedArea" disabled />
-                      <span>Sampling box</span>
-                    </label>
-                    <label class="raster-sampling-area-option" for="clear-raster-sample-window">
-                      <input id="clear-raster-sample-window" type="radio"
-                        name="raster-sampling-area" value="wholeRaster" disabled />
-                      <span id="raster-sampling-area-whole-label">Whole raster</span>
-                    </label>
-                    <label class="raster-sampling-area-option" for="use-vector-for-raster">
-                      <input id="use-vector-for-raster" type="radio" name="raster-sampling-area" value="vector" />
-                      <span>Polygon layer</span>
-                    </label>
-                    <section class="vector-selection-card" id="vector-sampling" aria-label="Polygon sample area" hidden>
-                      <label>Polygon layer <select data-vector-sampling="layer" aria-label="Sample polygon layer"></select></label>
-                      <small data-vector-sampling="predicate"></small>
-                      <div class="downloads-actions">
-                        <button type="button" class="secondary-button" data-vector-sampling="filter">Edit filter</button>
-                        <button type="button" class="secondary-button" data-vector-sampling="retry" hidden>Retry</button>
-                        <button type="button" class="secondary-button" data-vector-sampling="remove" hidden>Clear selection</button>
-                      </div>
-                      <p data-vector-sampling="status" role="status"></p>
-                    </section>
-                  </div>
-                </details>
               </div>
             </div>
           </section>
           <section id="map-histogram-panel" role="region"
             aria-labelledby="map-click-histogram" hidden>
-            <h2 class="task-heading" tabindex="-1">Inspect area histogram</h2>
-            <p id="histogram-task-scope" class="task-description"></p>
+            <h2 id="histogram-result-title" class="task-heading" tabindex="-1">Area histogram</h2>
             <div id="histogram-result-controls"></div>
             <section id="map-histogram-overview" class="raster-histogram-overview"
               aria-label="Visible raster histograms">
@@ -1434,13 +1431,7 @@
               <svg class="raster-bivariate-histogram" id="raster-bivariate-histogram"
                 viewBox="0 0 660 620" preserveAspectRatio="xMinYMin meet"
                 role="group" tabindex="-1" hidden></svg>
-              <div id="raster-bivariate-axis-controls"></div>
-              <div class="downloads-actions">
-                <button id="calculate-bivariate-x" class="secondary-button" type="button">Analyze X</button>
-                <button id="calculate-bivariate-y" class="secondary-button" type="button">Analyze Y</button>
-              </div>
-              <details class="raster-bivariate-style-ranges" id="raster-bivariate-style-ranges">
-                <summary>Percentiles and colors</summary>
+              <section class="raster-bivariate-style-ranges" id="raster-bivariate-style-ranges" aria-label="Percentiles and colors">
                 <div id="raster-bivariate-panel" hidden>
                   <div class="raster-bivariate-palette-controls">
                     <label for="raster-bivariate-palette">
@@ -1449,7 +1440,7 @@
                     </label>
                     <button class="secondary-button" id="swap-raster-bivariate-axes" type="button">Swap X/Y</button>
                   </div>
-                  <p class="raster-bivariate-range-help">Use the sliders to read percentiles for each raster in the paired sample. <span class="raster-bivariate-style-help">Turn on matching to update its map colors as the percentiles change.</span></p>
+
                   <fieldset class="raster-percentile-controls raster-bivariate-range">
                     <legend>Horizontal (X) · <span id="bivariate-x-range-label"></span></legend>
                     <label for="bivariate-x-lower">
@@ -1509,7 +1500,7 @@
                     <p class="raster-bivariate-explanation">The histogram color key shows how a pair of X and Y values determines each bin’s color.</p>
                   </details>
                 </div>
-              </details>
+              </section>
               <p class="raster-histogram-status" id="raster-bivariate-statistics-status"
                 role="status" aria-live="polite" aria-atomic="true"></p>
               <dl class="raster-bivariate-axis-key" aria-label="Raster axes">

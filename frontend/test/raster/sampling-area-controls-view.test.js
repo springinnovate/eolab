@@ -40,7 +40,7 @@ test("sampling-area adapter requires its semantic subgroup root", () => {
     );
 });
 
-test("opening and collapsing sampling controls retains the chosen area and box size", () => {
+test("box sizing and clip area controls retain the chosen area and width", () => {
     const document = new FakeRasterControlDocument();
     const view = new RasterSamplingAreaControlsView(document);
     const edits = [];
@@ -52,16 +52,10 @@ test("opening and collapsing sampling controls retains the chosen area and box s
     assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 200 km wide");
     view.sampleWindowRange.dispatchEvent(new Event("input"));
     assert.deepEqual(edits, ["200"]);
-    view.openAreaEditor();
-    assert.equal(view.disclosure.open, true);
     assert.equal(view.sampleWindowNumber.value, "200");
     assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 200 km wide");
     view.setSampleWindowSize(80, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM);
     assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 80 km wide");
-    assert.equal(document.activeElement, view.disclosureSummary);
-    view.disclosure.open = false;
-    view.disclosure.dispatchEvent(new Event("toggle"));
-    assert.equal(view.disclosure.open, false);
     assert.equal(view.useMapWindowButton.checked, true);
     assert.equal(view.sampleWindowNumber.value, "80");
     assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 80 km wide");
@@ -91,7 +85,6 @@ test("area editing keeps vector selection and retained box sizing available with
     assert.equal(view.vectorChoice.disabled, false);
     view.vectorChoice.checked = true;
     document.querySelector("#raster-sampling-area-controls").dispatchEvent(new Event("change"));
-    view.openAreaEditor();
     assert.equal(view.vectorControls.hidden, false);
     view.setSamplingAreaMode("selectedArea", "Retained box");
     assert.equal(view.mapBoxControls.hidden, false);
@@ -165,10 +158,8 @@ test("composed area context keeps a foreground polygon workflow separate from hi
     const view = new RasterSamplingAreaControlsView(document);
     view.setSamplingAreaMode("selectedArea", "Histogram box");
     view.setAreaContext({scope: "Shared reserve drawings", usesSamplingBox: false});
-    view.openAreaEditor();
     assert.equal(view.isSamplingBoxSelected(), false);
     assert.equal(view.mapBoxControls.hidden, true);
-    view.disclosure.open = false;
     view.setSamplingAreaMode("wholeRaster", "Whole raster");
     assert.equal(view.samplingAreaSummary.textContent, "Shared reserve drawings");
     view.setAreaContext(null);
@@ -187,7 +178,6 @@ test("composed area context keeps a foreground polygon workflow separate from hi
 test("spatial guidance is visible independently of numeric validity and clears on recovery", () => {
     const document = new FakeRasterControlDocument();
     const view = new RasterSamplingAreaControlsView(document);
-    view.disclosure.open = false;
     view.setSampleWindowInvalid(false);
     view.setSampleWindowStatus("Whole raster selected.");
     assert.equal(view.sampleWindowStatus.classList.contains("visually-hidden"), true);
@@ -197,7 +187,6 @@ test("spatial guidance is visible independently of numeric validity and clears o
     assert.equal(view.sampleWindowNumber.getAttribute("aria-invalid"), null);
     view.setSampleWindowInvalid(false);
     assert.equal(view.sampleWindowStatus.classList.contains("visually-hidden"), false);
-    assert.equal(view.disclosure.open, false);
 
     view.setSampleWindowStatus("Selected map window.");
     assert.equal(view.sampleWindowStatus.classList.contains("visually-hidden"), true);

@@ -1184,18 +1184,14 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     view.setSamplingAreaMode("selectedArea", "Sampling box");
     h.controller.showHistogram(1);
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-result-controls"));
-    view.openAreaEditor();
-    assert.equal(view.disclosure.hidden, false);
     presentContext("raster-series", {source: "Temperature", scope: "Reference polygons", usesSamplingBox: false});
     h.controller.showRasterSeries();
     assert.equal(editor.parentElement, h.doc.querySelector("#raster-series-box-controls"));
-    assert.equal(view.disclosure.hidden, true);
     assert.equal(view.mapBoxControls.hidden, true, "statistics keeps its own captured polygon area");
     presentContext("raster-series", {source: "Temperature", scope: "Sampling box", usesSamplingBox: true});
     assert.equal(view.mapBoxControls.hidden, false);
     h.controller.showRasterClips();
-    assert.equal(editor.parentElement, h.doc.querySelector("#raster-clips-sampling-controls"));
-    assert.equal(view.disclosure.hidden, false);
+    assert.equal(editor.parentElement, h.doc.querySelector("#raster-clips-box-controls"));
     for (const open of [() => h.controller.showModels(), () => h.controller.showStyle("Temperature"),
         () => h.controller.showFilter("Countries"), () => h.controller.showAnnotations()]) {
         open();
@@ -1205,7 +1201,6 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     h.doc.querySelector("#toggle-map-inspection-dock").dispatchEvent(new Event("click"));
     h.controller.showHistogram(1);
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-result-controls"));
-    assert.equal(view.disclosure.open, true, "returning to a result retains the editor state");
     assert.equal(view.sampleWindowNumber.value, "200");
     h.controller.destroy();
 });

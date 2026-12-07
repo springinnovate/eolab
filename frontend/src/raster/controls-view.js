@@ -441,11 +441,6 @@ export class RasterControlsView {
         this.#samplingAreaView.setAreaContext(context, placingBox);
     }
 
-    /** Focus area choices without opening or recalculating a histogram. @return {void} */
-    openSamplingControls() {
-        this.#samplingAreaView.openAreaEditor();
-    }
-
     /**
      * Reveal the contextual histogram for an explicit sampling request.
      * The current result remains owned by the histogram adapter.
@@ -534,14 +529,6 @@ export class RasterControlsView {
      */
     renderBivariateMode(state) {
         this.#bivariateView.renderMode(state);
-    }
-
-    /** Set whether the paired histogram can hand its area to other tools.
-     * @param {boolean} available Whether the area is supported by the destination tools.
-     * @return {void}
-     */
-    setPairedAreaActionsAvailable(available) {
-        this.#bivariateView.setAreaActionsAvailable(available);
     }
 
     /** Reveal and focus the paired controls in the histogram. @return {void} */

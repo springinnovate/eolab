@@ -242,8 +242,6 @@ function canRetryRasterStatistics(error) {
  * Report the presented area and an in-flight polygon choice or removed area to composition.
  * @property {(key:string) => void} [onStyleRequested] Notifies the composition
  * root that a histogram action should open one retained layer's style editor.
- * @property {(item:Object,area:Readonly<Object>|null,label:string,key:string)=>void} [onCalculateRequested]
- * Calculate the original raster with its explicit area and originating view name/key.
  * @property {(selectedKeys:string[]|null)=>void}
  * [onBivariateRenderingChange] Requests isolated source rendering for selected
  * catalog keys, or ordinary composite rendering for null.
@@ -305,7 +303,6 @@ export function initializeRasterViewer(
         inspectionInitiallyEnabled = true,
         styleEditingEnabled = true,
         onTemporalInfo = /** @param {Object} _item Temporal Catalog Item. @return {void} */ (_item) => {},
-        onCalculateRequested = /** @param {Object} _item Original raster. @param {Object|null} _area Histogram scope. @param {string} _label View name. @param {string} _key View identity. @return {void} */ (_item, _area, _label, _key) => {},
         onHistogramChange = () => {},
         onPointInspection = () => {},
         onSamplingAreaChange = () => {},
@@ -1080,8 +1077,8 @@ export function initializeRasterViewer(
      * @return {{key:string,sourceKey:string,label:string,state:string,
      * counts:number[]|null,automatic:boolean,valueLabel:string,
      * statistics:Object|null,style:Object,
-     * canRetry:boolean,canCalculate:boolean,errorMessage:string}} Histogram view model with cached
-     * counts, ready-only statistics, coloring, calculation capability and retry state.
+     * canRetry:boolean,errorMessage:string}} Histogram view model with cached
+     * counts, ready-only statistics, coloring and retry state.
      */
     function buildLayerHistogramSummary(session) {
         const presentation = getLayerHistogramPresentation(session);
@@ -1112,8 +1109,6 @@ export function initializeRasterViewer(
             percentileMessage: percentiles.message,
             errorMessage: presentation.state === "error" ? error?.message ?? "" : "",
             canRetry: presentation.state === "error" && canRetryRasterStatistics(error),
-            canCalculate: session.item.capabilities?.calculations !== false &&
-                session.analysis.selectedPolygonSampling?.area.kind !== "polygonArea",
         };
     }
 
@@ -1765,29 +1760,6 @@ export function initializeRasterViewer(
         return samplingAreaForWindow(analysis.selectedRasterBounds,analysis.selectedRasterCenter,analysis.selectedRasterWindowSizeKm);
     }
 
-    /** Open Raster statistics for a histogram whose area can be carried over.
-     * @param {string} key Histogram session.
-     * @return {void}
-     */
-    function calculateHistogram(key) {
-        if (pendingVectorSelection) return;
-        const session = key === activeLayerKey ? { item: activeRasterItem } : getBivariateCandidateSession(key);
-        const area = getSelectedArea(key, "1d");
-        if (session?.item && area?.kind !== "polygonArea") onCalculateRequested(session.item, area,
-            mapLayers.getRecord(key)?.entry.label ?? getRasterDisplayName(session.item), key);
-    }
-
-    /** Open Raster statistics for a paired axis whose area can be carried over.
-     * @param {"x"|"y"} axis Histogram axis.
-     * @return {void}
-     */
-    function calculatePairedHistogram(axis) {
-        if (pendingVectorSelection) return;
-        const pair = getBivariatePairCandidates();
-        const area = getSelectedArea(null, "2d");
-        if (pair && area?.kind !== "polygonArea") onCalculateRequested(pair[`${axis}Candidate`].item, area, pair[`${axis}Candidate`].label, pair[`${axis}Candidate`].key);
-    }
-
     /**
      * Release cancelled loading markers while preserving completed results.
      *
@@ -1868,7 +1840,6 @@ export function initializeRasterViewer(
      */
     function renderRasterSamplingAreaControls(invalidatedArea = null) {
         onSamplingAreaChange(getSelectedArea(), {waitingForPolygons: pendingVectorSelection, invalidatedArea});
-        controlsView.setPairedAreaActionsAvailable?.(!pendingVectorSelection && bivariatePolygonSampling?.area.kind !== "polygonArea");
         updateFirstSampleHint();
         if (pendingVectorSelection) {
             controlsView.setSamplingAreaMode("vector", "Polygon layer");
@@ -5321,8 +5292,6 @@ export function initializeRasterViewer(
         },
         onSelectHistogram: handleSelectLayerHistogram,
         onStyleHistogram: key => { if (styleEditingEnabled) onStyleRequested(key); },
-        onCalculateHistogram: calculateHistogram,
-        onCalculatePairedHistogram: calculatePairedHistogram,
         onSampleWindowRangeInput: setRasterSampleWindowSize,
         onSampleWindowNumberInput: setRasterSampleWindowSize,
         onSampleWindowNumberChange: handleSampleWindowNumberChange,

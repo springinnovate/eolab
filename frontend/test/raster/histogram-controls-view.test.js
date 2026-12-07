@@ -128,7 +128,7 @@ test("unchanged cards retain chart observers; changed cards and unbinding releas
     const { ResizeObserver, instances } = createFakeResizeObservers();
     doc.defaultView = { ResizeObserver };
     const view = new RasterHistogramControlsView(doc);
-    const summary = { key: "first", label: "drought.tif", canCalculate: true,
+    const summary = { key: "first", label: "drought.tif",
         automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
         statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE };
     view.renderLayerHistograms([summary], "first");
@@ -150,7 +150,7 @@ test("pending and failed summaries do not present cached charts as the current s
     const doc = new FakeRasterControlDocument();
     const view = new RasterHistogramControlsView(doc);
     const summary = {
-        key: "first", label: "drought.tif", canCalculate: true,
+        key: "first", label: "drought.tif",
         automatic: true, counts: [1, 4, 2], statistics: RASTER_STATISTICS,
         style: DEFAULT_RASTER_STYLE, valueLabel: "Raster value (%)",
     };
@@ -180,14 +180,13 @@ test("unavailable presentation replaces continuous charts without changing lifec
     const actions = [];
     view.bind({
         onStyleHistogram: (key) => actions.push(["style", key]),
-        onCalculateHistogram: (key) => actions.push(["summarize", key]),
     });
     const unavailableMessage = "Categorical area summaries are not available yet.";
     const list = doc.querySelector("#raster-histogram-list");
     for (const automatic of [false, true]) {
         for (const state of ["idle", "loading", "ready", "error"]) {
             const summary = Object.freeze({
-                key: "landcover", label: "landcover.tif", canCalculate: true,
+                key: "landcover", label: "landcover.tif",
                 automatic, state, counts: RASTER_STATISTICS.histogram.counts,
                 statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE,
                 unavailableMessage,
@@ -210,7 +209,7 @@ test("unavailable presentation replaces continuous charts without changing lifec
         button.dispatchEvent(new Event("click"));
     }
     assert.deepEqual(actions, [
-        ["style", "landcover"], ["summarize", "landcover"],
+        ["style", "landcover"],
     ]);
     view.unbind();
 });
@@ -221,7 +220,7 @@ test("unavailable presentation releases previous chart observers and can resume 
     doc.defaultView = { ResizeObserver };
     const view = new RasterHistogramControlsView(doc);
     const summary = {
-        key: "landcover", label: "landcover.tif", canCalculate: true,
+        key: "landcover", label: "landcover.tif",
         automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
         statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE,
     };
@@ -249,12 +248,10 @@ test("histogram adapter owns labeled per-raster summaries without double binding
     const view = new RasterHistogramControlsView(documentContext);
     const selected = [];
     const styled = [];
-    const summarized = [];
     view.bind({
         onRetryStatistics() {},
         onSelectHistogram: (key) => selected.push(key),
         onStyleHistogram: (key) => styled.push(key),
-        onCalculateHistogram: (key) => summarized.push(key),
     });
     view.setActiveRasterAvailable(true);
     view.setActiveLayer("second-raster.tif");
@@ -263,14 +260,12 @@ test("histogram adapter owns labeled per-raster summaries without double binding
             key: "first",
             label: "first-raster.tif",
             state: "ready",
-            canCalculate: true,
             counts: [1, 4, 2],
         },
         {
             key: "second",
             label: "second-raster.tif",
             state: "loading",
-            canCalculate: true,
             counts: null,
         },
     ];
@@ -285,14 +280,12 @@ test("histogram adapter owns labeled per-raster summaries without double binding
     firstRow.children.at(-1).children[0].dispatchEvent(new Event("click"));
     const actions = firstRow.children.at(-1).children;
     assert.deepEqual(actions.map(button => button.getAttribute("aria-label")), [
-        "Style first-raster.tif", "Calculate statistics for first-raster.tif over this area",
+        "Style first-raster.tif",
     ]);
-    actions[1].dispatchEvent(new Event("click"));
     view.showWidget();
 
     assert.deepEqual(selected, ["first"]);
     assert.deepEqual(styled, ["first"]);
-    assert.deepEqual(summarized, ["first"]);
     assert.equal(list.children.length, 2);
     assert.equal(firstRow.getAttribute("aria-label"),
         "Histogram — first-raster.tif");
@@ -331,7 +324,7 @@ test("histogram adapter owns labeled per-raster summaries without double binding
     assert.deepEqual(selected, ["first", "first"]);
 });
 
-test("axis edits redraw only the local chart and persist through a new sample", () => {
+test("bar scale changes redraw only the local chart and persist through a new sample", () => {
     const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);
     view.bind({ onRetryStatistics: () => assert.fail("Axes must not request statistics") });
     view.renderHistogram(RASTER_STATISTICS, DEFAULT_RASTER_STYLE);
@@ -343,15 +336,8 @@ test("axis edits redraw only the local chart and persist through a new sample", 
     view.setStatisticsBusy(false);
     log.dispatchEvent(new Event("click"));
     assert.match(view.histogramChart.getAttribute("aria-label"), /Y scale: log/);
-    view.detailAxisControls.reset.dispatchEvent(new Event("click"));
-    const fields = view.detailAxisControls.rows.get("y").fields;
-    fields.bounds.input.value = "values";
-    fields.bounds.input.dispatchEvent(new Event("change"));
-    fields.maximum.input.value = "1";
-    fields.maximum.input.dispatchEvent(new Event("change"));
-    assert.equal(view.detailAxisControls.axes.y.maximum, 1);
     view.renderHistogram({ ...RASTER_STATISTICS }, DEFAULT_RASTER_STYLE);
-    assert.equal(view.detailAxisControls.axes.y.maximum, 1);
+    assert.match(view.histogramChart.getAttribute("aria-label"), /Y scale: log/);
     assert.deepEqual(RASTER_STATISTICS, original);
     view.clearStatistics();
     assert.equal(view.detailAxesHost.children.length, 0);
@@ -360,7 +346,7 @@ test("axis edits redraw only the local chart and persist through a new sample", 
     view.unbind();
 });
 
-test("range inputs and the axis editor debounce, repaint counted bins, and reject stale windows", async t => {
+test("zoom inputs debounce, repaint counted bins, and reject stale windows", async t => {
     t.mock.timers.enable({apis: ["setTimeout"]});
     const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);
     const requests = [];
@@ -379,10 +365,8 @@ test("range inputs and the axis editor debounce, repaint counted bins, and rejec
     t.mock.timers.tick(1);
     assert.deepEqual(requests[0].range, [2, 5]);
     assert.equal(requests[0].sample, RASTER_STATISTICS);
-    const fields = editor.rows.get("x").fields;
-    assert.equal(fields.bounds.input.value, "values");
-    fields.maximum.input.value = "6";
-    fields.maximum.input.dispatchEvent(new Event("input"));
+    max.value = "6";
+    max.dispatchEvent(new Event("input"));
     assert.equal(requests[0].signal.aborted, true);
     assert.equal(max.value, "6");
     t.mock.timers.tick(200);
@@ -397,7 +381,7 @@ test("range inputs and the axis editor debounce, repaint counted bins, and rejec
     assert.match(bars[32].getAttribute("aria-label"), /0.03% of the valid sample \(2 pixels\)/);
     assert.equal(bars[32].style.fill, getRasterStyleColor(DEFAULT_RASTER_STYLE, 4 + 1 / 32));
     assert.equal(editor.binWidth.textContent, "64 bins · width 0.0625");
-    assert.equal(editor.axes.y.maximum, 0.05);
+    assert.equal(editor.heightAxis.maximum, 0.05);
     const key = new Event("keydown", {cancelable: true});
     Object.defineProperty(key, "key", {value: "End"});
     nav.grips.get("pan").dispatchEvent(key);
@@ -409,7 +393,6 @@ test("range inputs and the axis editor debounce, repaint counted bins, and rejec
     nav.reset.dispatchEvent(new Event("click"));
     assert.deepEqual(nav.inputs.map(input => input.value), ["-10", "30"]);
     assert.equal(editor.binWidth.textContent, "64 bins · width 0.625");
-    assert.equal(fields.bounds.input.value, "auto");
     min.value = "3";
     min.dispatchEvent(new Event("input"));
     t.mock.timers.tick(200);
@@ -461,7 +444,7 @@ test("replacing a card's source discards its pending recount even with identical
     assert.equal(requests[1].signal.aborted, true);
 });
 
-test("a card's bar-height buttons reveal rare bins and stay in sync with its axis editor", () => {
+test("bar-height buttons reveal rare bins above each chart with zoom immediately below", () => {
     const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);
     const statistics = { ...RASTER_STATISTICS, validSampleCount: 10000,
         sampleMinimum: 0, sampleMaximum: 2.5, histogram: {edges: [0, 1, 2, 3, 4], counts: [9990, 9, 1, 0]} };
@@ -469,11 +452,11 @@ test("a card's bar-height buttons reveal rare bins and stay in sync with its axi
         counts: statistics.histogram.counts, statistics, style: DEFAULT_RASTER_STYLE };
     view.renderLayerHistograms([summary, {...summary, key: "second", label: "Rainfall"}], "first");
     const [first, second] = doc.querySelector("#raster-histogram-list").children;
-    const options = first.children.find(child => child.className === "task-options");
-    assert.equal(options.children[0].textContent, "Chart and style options");
-    assert.equal(Boolean(options.open), false);
-    options.open = true;
-    const group = options.children.find(child => child.className === "histogram-bar-height-scale");
+    assert.ok(first.children.some(child => child.className === "histogram-bar-height-scale"), "Scale must be visible above the plot without opening a disclosure");
+    const group = first.children.find(child => child.className === "histogram-bar-height-scale");
+    const chartIndex = first.children.indexOf(group) + 1;
+    assert.equal(first.children[chartIndex], first.querySelector("svg"));
+    assert.equal(first.children[chartIndex + 1], view.summaryCards.get("first").axisControls.navigator.root);
     const [label, linear, log] = group.children;
     assert.equal(label.textContent, "Sampled pixels (%)");
     const chart = first.querySelector("svg");
@@ -484,10 +467,6 @@ test("a card's bar-height buttons reveal rare bins and stay in sync with its axi
     assert.equal(linear.getAttribute("aria-pressed"), "true");
     log.focus();
     log.dispatchEvent(new Event("click"));
-    const editor = view.summaryCards.get("first").axisControls;
-    const fields = editor.rows.get("y").fields;
-    assert.equal(editor.root.open, false);
-    assert.equal(fields.scale.input.value, "log");
     assert.equal(log.getAttribute("aria-pressed"), "true");
     assert.equal(doc.activeElement, log);
     assert.ok(Number(bars()[2].getAttribute("height")) > 10);
@@ -496,51 +475,32 @@ test("a card's bar-height buttons reveal rare bins and stay in sync with its axi
         assert.deepEqual(bars().map(bar => bar.getAttribute(attr)), originalBars.map(bar => bar.getAttribute(attr)));
     }
     assert.match(otherChart.getAttribute("aria-label"), /Y scale: linear/);
-    fields.scale.input.value = "linear";
-    fields.scale.input.dispatchEvent(new Event("change"));
+    linear.dispatchEvent(new Event("click"));
     assert.equal(linear.getAttribute("aria-pressed"), "true");
     assert.deepEqual(bars().map(bar => bar.getAttribute("height")), originalBars.map(bar => bar.getAttribute("height")));
-    fields.bounds.input.value = "values";
-    fields.bounds.input.dispatchEvent(new Event("change"));
-    log.dispatchEvent(new Event("click"));
-    assert.equal(editor.root.open, true);
-    assert.match(editor.rows.get("y").status.textContent, /positive minimum/);
-    assert.equal(log.getAttribute("aria-pressed"), "false");
-    editor.reset.dispatchEvent(new Event("click"));
-    log.dispatchEvent(new Event("click"));
-    editor.reset.dispatchEvent(new Event("click"));
-    assert.equal(linear.getAttribute("aria-pressed"), "true");
     view.unbind();
 });
 
-test("another raster completing preserves a pending axis edit and its focused controls", async () => {
+test("another raster completing preserves a zoom edit and its focused controls", async () => {
     const doc = new FakeRasterControlDocument();
     const view = new RasterHistogramControlsView(doc);
-    const first = { key: "first", label: "drought.tif", canCalculate: true,
+    const first = { key: "first", label: "drought.tif",
         automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
         statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE };
     const second = { ...first, key: "second", label: "rain.tif", state: "loading" };
     view.renderLayerHistograms([first, second], "first");
     const list = doc.querySelector("#raster-histogram-list");
     const card = list.children[0];
-    const { root: editor, rows } = view.summaryCards.get("first").axisControls;
-    assert.equal(editor.children[1].children[0].textContent, "Bar height (% of pixels)");
-    editor.open = true;
-    editor.dispatchEvent(new Event("toggle"));
-    const { bounds: { input: range }, maximum: { input: maximum } } = rows.get("y").fields;
-    range.value = "values";
-    range.dispatchEvent(new Event("change"));
+    const editor = view.summaryCards.get("first").axisControls;
+    const maximum = editor.navigator.inputs[1];
     maximum.focus();
     maximum.value = "1";
     maximum.dispatchEvent(new Event("input"));
     view.renderLayerHistograms([structuredClone(first), { ...second, state: "ready" }], "first");
-    await new Promise(resolve => setTimeout(resolve, 250));
-    assert.ok(list.children[0] === card, "The unchanged card must retain its DOM identity");
-    assert.ok(list.contains(maximum));
-    assert.ok(doc.activeElement === maximum);
+    assert.ok(list.children[0] === card);
+    assert.equal(doc.activeElement, maximum);
     assert.equal(maximum.value, "1");
-    assert.equal(editor.open, true);
-    assert.equal(view.axisStates.get("first").options.y.maximum, "1");
+    assert.deepEqual(view.axisStates.get("first").range, [-10, 1]);
     view.unbind();
 });
 
@@ -549,7 +509,7 @@ test("card reordering preserves action focus; removing the focused card moves fo
     const view = new RasterHistogramControlsView(doc);
     const styled = [];
     view.bind({ onStyleHistogram: key => styled.push(key) });
-    const first = { key: "first", label: "drought.tif", canCalculate: true,
+    const first = { key: "first", label: "drought.tif",
         automatic: true, state: "ready", counts: [1, 2, 3] };
     const second = { ...first, key: "second", label: "rain.tif" };
     view.renderLayerHistograms([first, second], "first");
@@ -585,12 +545,12 @@ test("categorical expansion and focus survive another result, then continuous an
     const { ResizeObserver, instances } = createFakeResizeObservers();
     doc.defaultView = { ResizeObserver };
     const view = new RasterHistogramControlsView(doc);
-    const first = { key: "land", label: "landcover.tif", canCalculate: true,
+    const first = { key: "land", label: "landcover.tif",
         automatic: true, state: "ready", counts: null,
         categorical: { validHectares: 15, nodataHectares: 0, sampledPixelCount: 15,
             rows: Array.from({ length: 15 }, (_, code) => ({ code, label: `Class ${code}`,
                 hectares: 1, percentage: 100 / 15, color: "#ffffff", opacity: 1 })) } };
-    const second = { key: "second", label: "rain.tif", canCalculate: true,
+    const second = { key: "second", label: "rain.tif",
         automatic: true, state: "loading", counts: null };
     view.renderLayerHistograms([first, second], "land");
     const list = doc.querySelector("#raster-histogram-list");
@@ -620,50 +580,36 @@ test("categorical expansion and focus survive another result, then continuous an
     view.unbind();
 });
 
-test("invalid axis drafts survive unrelated updates; removal and unbinding cancel pending edits", async () => {
+test("invalid zoom drafts survive unrelated updates and disposal disables the controls", async () => {
     const doc = new FakeRasterControlDocument();
     const view = new RasterHistogramControlsView(doc);
-    const first = { key: "first", label: "drought.tif", canCalculate: true,
+    const first = { key: "first", label: "drought.tif",
         automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
         statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE };
     view.renderLayerHistograms([first], "first");
     const editor = view.summaryCards.get("first").axisControls;
-    const { fields, status } = editor.rows.get("y");
-    fields.bounds.input.value = "values";
-    fields.bounds.input.dispatchEvent(new Event("change"));
-    fields.maximum.input.value = "-1";
-    fields.maximum.input.dispatchEvent(new Event("change"));
-    assert.match(status.textContent, /Chart unchanged/);
-    const error = status.textContent;
+    const maximum = editor.navigator.inputs[1];
+    maximum.value = "-100";
+    maximum.dispatchEvent(new Event("input"));
+    const error = editor.navigator.status.textContent;
+    assert.match(error, /Minimum must be below maximum/);
     view.renderLayerHistograms([first, { ...first, key: "second", state: "error" }], "first");
-    assert.ok(view.summaryCards.get("first").axisControls === editor);
-    assert.equal(fields.maximum.input.value, "-1");
-    assert.equal(status.textContent, error);
-    const options = structuredClone(view.axisStates.get("first").options);
-    fields.maximum.input.value = "1";
-    fields.maximum.input.dispatchEvent(new Event("input"));
+    assert.equal(view.summaryCards.get("first").axisControls, editor);
+    assert.equal(maximum.value, "-100");
+    assert.equal(editor.navigator.status.textContent, error);
     view.renderLayerHistograms([], null);
-    await new Promise(resolve => setTimeout(resolve, 250));
-    assert.deepEqual(view.axisStates.get("first").options, options);
-    view.renderLayerHistograms([first], "first");
-    const lastEditor = view.summaryCards.get("first").axisControls;
-    const retainedState = view.axisStates.get("first");
-    const lastMaximum = lastEditor.rows.get("y").fields.maximum.input;
-    lastMaximum.value = "1";
-    lastMaximum.dispatchEvent(new Event("input"));
+    assert.equal(editor.enabled, false);
     view.unbind();
-    await new Promise(resolve => setTimeout(resolve, 250));
-    assert.deepEqual(retainedState.options, options);
     assert.equal(view.summaryCards.size, 0);
     assert.equal(view.axisStates.size, 0);
 });
 
-test("style changes repaint the chart without interrupting pending axis edits", async () => {
+test("style changes repaint the chart without interrupting a zoom edit", async () => {
     const doc = new FakeRasterControlDocument();
     const { ResizeObserver, instances } = createFakeResizeObservers();
     doc.defaultView = { ResizeObserver };
     const view = new RasterHistogramControlsView(doc);
-    const first = { key: "first", label: "drought.tif", canCalculate: true,
+    const first = { key: "first", label: "drought.tif",
         automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
         statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE };
     const second = { ...first, key: "second", label: "rain.tif" };
@@ -671,31 +617,23 @@ test("style changes repaint the chart without interrupting pending axis edits", 
     const card = view.summaryCards.get("first"), untouched = view.summaryCards.get("second");
     const chart = card.chart, editor = card.axisControls;
     const otherChartContents = [...untouched.chart.children];
-    editor.root.open = true;
-    editor.root.dispatchEvent(new Event("toggle"));
-    const fields = editor.rows.get("y").fields;
-    fields.bounds.input.value = "values";
-    fields.bounds.input.dispatchEvent(new Event("change"));
-    fields.maximum.input.focus();
-    fields.maximum.input.value = "1";
-    fields.maximum.input.dispatchEvent(new Event("input"));
+    const maximum = editor.navigator.inputs[1];
+    maximum.focus();
+    maximum.value = "1";
+    maximum.dispatchEvent(new Event("input"));
     const recolored = { ...first, style: { ...DEFAULT_RASTER_STYLE,
         minimumColor: "#000000", midpointColor: "#000000", maximumColor: "#000000" } };
     view.renderLayerHistograms([recolored, second], "first");
     assert.ok(view.summaryCards.get("first") === card);
     assert.ok(card.chart === chart && card.axisControls === editor);
-    assert.ok(doc.activeElement === fields.maximum.input);
-    assert.equal(editor.root.open, true);
-    assert.equal(fields.maximum.input.value, "1");
+    assert.equal(doc.activeElement, maximum);
+    assert.equal(maximum.value, "1");
     const bars = chart.children.filter(child => child.classList.contains("raster-histogram-bar"));
     assert.ok(bars.length > 0 && bars.every(bar => bar.style.fill === "#000000"));
     assert.ok(view.summaryCards.get("second") === untouched);
     assert.ok(untouched.chart.children.every((child, index) => child === otherChartContents[index]));
-    await new Promise(resolve => setTimeout(resolve, 250));
-    assert.equal(editor.axes.y.maximum, 1, "The pending edit still commits after a style repaint");
-    fields.maximum.input.value = "2";
-    fields.maximum.input.dispatchEvent(new Event("change"));
-    assert.equal(editor.axes.y.maximum, 2);
+    editor.scaleButtons[1].dispatchEvent(new Event("click"));
+    assert.match(chart.getAttribute("aria-label"), /Y scale: log/);
     assert.deepEqual(chart.children.filter(child => child.classList.contains("raster-histogram-bar"))
         .map(bar => bar.style.fill), bars.map(() => "#000000"), "Later axis edits use the latest colors");
     view.renderLayerHistograms([second], "second");
@@ -710,7 +648,7 @@ test("changed sample, units and retry state refresh only that card", () => {
     const view = new RasterHistogramControlsView(doc);
     const retries = [];
     view.bind({ onRetryHistogram: key => retries.push(key) });
-    const first = { key: "first", label: "drought.tif", canCalculate: true,
+    const first = { key: "first", label: "drought.tif",
         automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
         statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE };
     const second = { ...first, key: "second", label: "rain.tif" };
@@ -742,41 +680,23 @@ test("changed sample, units and retry state refresh only that card", () => {
 });
 
 
-test("histogram Processing actions follow the source capability while interactive controls remain", () => {
-    const doc = new FakeRasterControlDocument();
-    const view = new RasterHistogramControlsView(doc);
-    const summary = {
-        key: "weather", label: "Temperature", state: "ready",
-        counts: [1, 3, 2], canCalculate: false,
-    };
-    view.renderLayerHistograms([summary], "weather");
-    const list = doc.querySelector("#raster-histogram-list");
-    assert.deepEqual(list.children[0].children.at(-1).children.map(button => button.getAttribute("aria-label")), [
-        "Style Temperature",
-    ]);
-    assert.equal(list.children[0].children[0].getAttribute("aria-label"), "Show detailed histogram for Temperature");
-    view.renderLayerHistograms([{ ...summary, canCalculate: true }], "weather");
-    assert.deepEqual(list.children[0].children.at(-1).children.map(button => button.getAttribute("aria-label")), [
-        "Style Temperature", "Calculate statistics for Temperature over this area",
-    ]);
-    view.renderLayerHistograms([summary], "weather");
-    assert.equal(list.children[0].children.at(-1).children.length, 1);
-    view.unbind();
-});
-
-
 test("each histogram inspects percentiles immediately and keeps controls through recoloring and pending data", () => {
     const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);
     const received = [];
     view.bind({ onHistogramPercentiles: (key, settings) => received.push({ key, settings }) });
     const settings = { lower: 5, middle: 50, upper: 95, rescale: false };
-    const first = { key: "first", label: "Temperature", canCalculate: true,
+    const first = { key: "first", label: "Temperature",
         automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
         statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE,
         percentileSettings: settings, canRescale: true, percentileMessage: "" };
     const second = { ...first, key: "second" };
     view.renderLayerHistograms([first, second], "first");
     const card = view.summaryCards.get("first"), other = view.summaryCards.get("second");
+    const chartIndex = card.root.children.indexOf(card.chart);
+    assert.equal(card.root.children[chartIndex - 1].className, "histogram-bar-height-scale");
+    assert.equal(card.root.children[chartIndex + 1], card.axisControls.navigator.root);
+    assert.equal(card.root.children[chartIndex + 2], card.percentileControls.root);
+    assert.equal(card.root.children[0].textContent, first.label);
     const input = card.percentileControls.inputs.lower;
     input.focus();
     input.value = "20";

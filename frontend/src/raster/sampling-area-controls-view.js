@@ -44,8 +44,6 @@ export class RasterSamplingAreaControlsView {
             "#raster-sampling-area-controls"
         );
         this.firstSampleHint = requireRasterControl(documentContext, "#raster-first-sample-hint");
-        this.disclosure = requireRasterControl(documentContext, "#raster-sampling-disclosure");
-        this.disclosureSummary = requireRasterControl(documentContext, "#raster-sampling-disclosure > summary");
         this.areaLabel = "No raster selected";
         this.samplingAreaSummary = requireRasterControl(
             documentContext,
@@ -215,15 +213,6 @@ export class RasterSamplingAreaControlsView {
         return this.areaContext?.usesSamplingBox ?? this.useMapWindowButton.checked;
     }
 
-    /** Open the existing area choices while leaving the current results visible.
-     * @return {void}
-     */
-    openAreaEditor() {
-        this.disclosure.open = true;
-        this.#renderSelectedControls();
-        this.disclosureSummary.focus();
-    }
-
     /** Show width during placement or for an existing box, and expose the selected polygon inputs.
      * @return {void}
      */
@@ -303,7 +292,7 @@ export class RasterSamplingAreaControlsView {
         this.#renderSelectedControls();
     }
 
-    /** Describe the current scope to assistive technology for the Change sample area control.
+    /** Describe the selected area for the clip editor’s radio group.
      * @return {void}
      */
     #renderAreaSummary() {

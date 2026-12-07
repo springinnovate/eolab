@@ -184,7 +184,6 @@ test("RasterControlsView delegates retained histogram summaries", () => {
     view.renderLayerHistograms([
         {
             key: "retained-raster",
-            canCalculate: true,
             label: "retained-raster.tif",
             state: "ready",
             counts: [1, 3, 2],

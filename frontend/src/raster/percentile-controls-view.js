@@ -54,15 +54,11 @@ export class RasterPercentileControlsView {
         const rescaleText = documentContext.createElement("span");
         rescaleText.textContent = "Match the map color scale to these percentiles";
         rescaleLabel.append(this.rescaleInput, rescaleText);
-        const help = documentContext.createElement("p");
         this.rescaleLabel = rescaleLabel;
-        this.rescaleHelp = help;
-        help.className = "raster-histogram-rescale-help";
-        help.textContent = "Map colors update as you move the sliders.";
         this.status = documentContext.createElement("p");
         this.status.className = "raster-percentile-status";
         this.status.setAttribute("role", "status");
-        this.root.append(rescaleLabel, help, this.status);
+        this.root.append(rescaleLabel, this.status);
     }
 
     /** Show color matching independently of the sliders used to read percentile estimates.
@@ -71,7 +67,6 @@ export class RasterPercentileControlsView {
      */
     setStyleEditingEnabled(enabled) {
         this.rescaleLabel.hidden = !enabled;
-        this.rescaleHelp.hidden = !enabled;
         if (this.settings) this.#renderValues();
     }
 
