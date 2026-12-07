@@ -5328,6 +5328,9 @@ article.raster-histogram-summary {
 
 @media (max-width: 700px) {
   #app { --inspection-sheet-height: 53dvh; }
+  #app[data-inspection-tall="true"] {
+    --inspection-sheet-height: min(46rem, 76dvh);
+  }
   #app[data-inspection-expanded="true"] {
     --inspection-space: 0px;
     --map-bottom-clearance: calc(var(--inspection-sheet-height) + var(--workspace-gap));

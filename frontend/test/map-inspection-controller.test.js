@@ -584,12 +584,12 @@ test("active-tool subscriptions report expanded presentation, support detachment
 
 test("layout reports follow dock transitions, not repeated result updates", () => {
     const h = fixture();
-    assert.deepEqual(h.layouts, [{ open: true, expanded: true, wide: false, toolbarHeight: 44 }]);
+    assert.deepEqual(h.layouts, [{ open: true, expanded: true, wide: false, tall: false, toolbarHeight: 44 }]);
     h.controller.beginMapClick({ lat: 0, lng: 0 });
     h.controller.setClickResult("feature", { state: "empty", message: "No features" });
-    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: false, toolbarHeight: 44 });
+    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: false, tall: false, toolbarHeight: 44 });
     h.controller.showHistogram();
-    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: false, toolbarHeight: 44 });
+    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: false, tall: true, toolbarHeight: 44 });
     const count = h.layouts.length;
     for (let i = 0; i < 25; i++) {
         h.controller.showHistogram(i, { activate: false });
@@ -597,17 +597,18 @@ test("layout reports follow dock transitions, not repeated result updates", () =
     }
     assert.equal(h.layouts.length, count, "result content does not change shell layout");
     h.controller.showVectorTimeSeries();
-    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: true, toolbarHeight: 44 });
+    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: true, tall: false, toolbarHeight: 44 });
     h.minimizeButton.dispatchEvent(new Event("click"));
-    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: false, wide: true, toolbarHeight: 0 });
+    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: false, wide: true, tall: false, toolbarHeight: 0 });
     h.expandButton.dispatchEvent(new Event("click"));
-    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: true, toolbarHeight: 44 });
+    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: true, tall: false, toolbarHeight: 44 });
     h.controller.hideVectorTimeSeries();
-    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: false, toolbarHeight: 44 });
+    assert.equal(h.controller.activeTool, "histogram");
+    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: false, tall: true, toolbarHeight: 44 });
     h.controller.closeHistogram();
-    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: false, toolbarHeight: 44 });
+    assert.deepEqual(h.layouts.at(-1), { open: true, expanded: true, wide: false, tall: false, toolbarHeight: 44 });
     h.controller.destroy();
-    assert.deepEqual(h.layouts.at(-1), { open: false, expanded: false, wide: false, toolbarHeight: 44 });
+    assert.deepEqual(h.layouts.at(-1), { open: false, expanded: false, wide: false, tall: false, toolbarHeight: 44 });
 });
 
 test("toolbar reflow reports its height and positions the open task panel", () => {
@@ -629,12 +630,12 @@ test("toolbar reflow reports its height and positions the open task panel", () =
         };
     });
     const rootStyle = h.doc.querySelector("#map-inspection").style;
-    assert.deepEqual(h.layouts.at(-1), {open: true, expanded: true, wide: false, toolbarHeight: 44});
+    assert.deepEqual(h.layouts.at(-1), {open: true, expanded: true, wide: false, tall: false, toolbarHeight: 44});
     const count = h.layouts.length;
     height = 119.5;
     notifyResize();
     assert.equal(h.layouts.length, count + 1);
-    assert.deepEqual(h.layouts.at(-1), {open: true, expanded: true, wide: false, toolbarHeight: 120});
+    assert.deepEqual(h.layouts.at(-1), {open: true, expanded: true, wide: false, tall: false, toolbarHeight: 120});
     assert.equal(rootStyle.getPropertyValue("--map-tools-height"), "120px");
     assert.deepEqual(h.calls, ["show"], "filter geometry leaves the directory in place");
     notifyResize();

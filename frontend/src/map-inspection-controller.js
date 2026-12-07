@@ -16,10 +16,11 @@ export class MapInspectionController {
      *
      * @param {Object} dependencies Presentation dependencies.
      * @param {Document} [dependencies.documentContext=document] Owning document.
-     * @param {function({open: boolean, expanded: boolean, wide: boolean, toolbarHeight: number}):void}
+     * @param {function({open: boolean, expanded: boolean, wide: boolean, tall: boolean, toolbarHeight: number}):void}
      * [dependencies.onLayoutChange] Receives initial layout and subsequent changes.
      * Expanded includes the home directory and task pages. Wide selects
-     * the wider vector-chart presentation. Toolbar height is measured in CSS pixels.
+     * the wider vector-chart presentation. Tall gives the histogram more room on a phone.
+     * Toolbar height is measured in CSS pixels.
      * Result updates report a change only when they change these states or dimensions.
      */
     constructor({ documentContext = document, onLayoutChange = () => {} } = {}) {
@@ -949,12 +950,13 @@ export class MapInspectionController {
             open: this.isOpen,
             expanded,
             wide: this.activeTool === "time-series" || this.activeTool === "feature-profile",
+            tall: this.activeTool === "histogram",
             toolbarHeight,
         };
         const previous = this.reportedLayout;
         if (previous && previous.open === layout.open &&
             previous.expanded === layout.expanded && previous.wide === layout.wide &&
-            previous.toolbarHeight === layout.toolbarHeight) return;
+            previous.tall === layout.tall && previous.toolbarHeight === layout.toolbarHeight) return;
         this.reportedLayout = layout;
         this.onLayoutChange({ ...layout });
     }

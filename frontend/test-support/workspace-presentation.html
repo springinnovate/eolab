@@ -12,6 +12,9 @@
     import L from "leaflet";
     import "leaflet/dist/leaflet.css";
     import { createSingleWorldMap } from "../src/map.js";
+    import { RasterHistogramControlsView } from "../src/raster/histogram-controls-view.js";
+    import { DEFAULT_RASTER_STYLE } from "../src/raster/style.js";
+    import { RASTER_STATISTICS } from "./raster/fixtures.js";
     import { TemporalScrubber } from "../src/raster/temporal-scrubber.js";
     import { OnMapLegend } from "../src/map-layers/on-map-legend.js";
     import { initializeCatalogPaneControls } from "../src/catalog-pane-controller.js";
@@ -310,6 +313,39 @@
       dock.setClickResult("feature", { state: "error", message: featureError });
       check(document.querySelector("#map-click-feature-status").innerText.includes(featureError),
         "Feature inspection lost its own error feedback");
+    }
+
+    /** Check that a sampled layer's scale, zoom and percentiles all fit in the open task panel.
+     * @param {MapInspectionController} dock Mounted task panel.
+     * @returns {Promise<void>} Resolves after the sampled chart has been checked at this viewport size.
+     * @throws {Error} If an essential chart control needs scrolling or the phone sheet covers the map.
+     */
+    async function checkHistogramControlVisibility(dock) {
+      dock.showHistogram();
+      const view = new RasterHistogramControlsView(document);
+      const widthEditor = document.querySelector("#raster-sampling-editor");
+      const placement = widthEditor.parentElement;
+      document.querySelector("#histogram-result-controls").append(widthEditor);
+      try {
+        view.renderLayerHistograms([{
+          key: "flood", label: "Historical 10-year river flood: projected return period under SSP2-4.5",
+          automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
+          statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE, canRescale: true,
+          percentileSettings: {lower: 5, middle: 50, upper: 95, rescale: false},
+        }], "flood");
+        await settleLayout();
+        const panel = document.querySelector("#map-inspection").getBoundingClientRect();
+        const card = document.querySelector("#raster-histogram-list article");
+        for (const selector of [".histogram-bar-height-scale", ".histogram-navigator", ".raster-histogram-percentiles"]) {
+          const control = card.querySelector(selector).getBoundingClientRect();
+          check(control.height > 0 && control.top >= panel.top && control.bottom <= panel.bottom,
+            selector + " must fit inside the task panel (" + control.top + "–" + control.bottom + " within " + panel.top + "–" + panel.bottom + ")");
+        }
+        if (innerWidth <= 700) check(panel.top >= 120, "The histogram leaves too little map space to place another square");
+      } finally {
+        placement.append(widthEditor);
+        view.unbind();
+      }
     }
 
     /** Inspect two map points, change tools during loading and check the dock's rendered opacity.
@@ -732,6 +768,7 @@
       checkLegendControls(inspection);
       checkFadeSettings();
       checkHistogramResultNavigation(inspection);
+      await checkHistogramControlVisibility(inspection);
       checkMapClickFade(inspection);
       inspection.destroy();
       layout.destroy();
