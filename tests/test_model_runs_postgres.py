@@ -1754,18 +1754,20 @@ def test_download_lease_keeps_readable_filename_after_result_expiry(
         ).fetchone()[0]
 
     def acquired_before_expiry(
-        identifier: str, requesting_owner: str
+        identifier: str, requesting_owner: str, catalog_subject: dict[str, str]
     ) -> tuple[dict[str, Any], str]:
         """Return the lease already granted before result expiry.
 
         Args:
             identifier: Expected public model-run identity.
             requesting_owner: Original session hash.
+            catalog_subject: Session references to retain with this public download.
 
         Returns:
             The owned result snapshot and active transfer lease.
         """
         assert identifier == job["jobId"] and requesting_owner == owner
+        assert catalog_subject == {}
         return row, lease
 
     monkeypatch.setattr(store, "acquire_transfer", acquired_before_expiry)
@@ -2314,6 +2316,7 @@ def test_model_vector_filter_preserves_catalog_selection(
     tmp_path: Path,
     model_id: str,
     second_source: str | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Clip or summarize selected original polygons and record the exact sources.
 
@@ -2323,6 +2326,7 @@ def test_model_vector_filter_preserves_catalog_selection(
         boundary: Existing vector-selection/catalog API fixture.
         tmp_path: Mounted fixture root.
         second_source: Optional second group member from a catalog layer or a drawing.
+        monkeypatch: Withdraw the second catalog member during admission or worker execution.
     """
     client, worker, _ = model_boundary
     source_client = boundary[0]
@@ -2362,8 +2366,6 @@ def test_model_vector_filter_preserves_catalog_selection(
                 ]
             if second_source == "all-empty":
                 selection["filter"] = east_selection["filter"]
-            if second_source == "missing":
-                east_selection["itemId"] = "missing-member"
         area = {
             "kind": "polygonGroup",
             "name": "Selected basins",
@@ -2380,9 +2382,25 @@ def test_model_vector_filter_preserves_catalog_selection(
             "area": area,
         },
     )
+    if second_source == "missing":
+        with monkeypatch.context() as catalog:
+            catalog.delitem(
+                source_client.app.state.vector_items, east_selection["itemId"]
+            )
+            rejected = post_model_run(client, body, documents)
+            assert rejected.status_code == 422
+            assert rejected.json()["detail"]["code"] == "source_unavailable"
     job = submit(client, body, documents)
-    assert client.portal.call(worker.run_once)
-    status = client.get(f"/api/processing/jobs/{job['jobId']}").json()
+    status_url = f"/api/processing/jobs/{job['jobId']}"
+    with monkeypatch.context() as catalog:
+        if second_source == "missing":
+            catalog.delitem(
+                source_client.app.state.vector_items, east_selection["itemId"]
+            )
+        assert client.portal.call(worker.run_once)
+        if second_source == "missing":
+            assert client.get(status_url).status_code == 403
+    status = client.get(status_url).json()
     if second_source in {"all-empty", "missing"}:
         assert status["status"] == "failed", status
         assert status["error"]["code"] == (

@@ -5,17 +5,24 @@ import hashlib
 import json
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 from starlette.responses import Response
 
+from eolab_app.catalog.job_access import recorded_catalog_session, sign_catalog_request
+from eolab_app.catalog.stac_api import read_access_item
 from eolab_app.catalog_selection import CatalogSelection
+from eolab_app.routes.catalog_permissions import create_jobs_catalog_router
+from eolab_jobs_protocol.catalog import CatalogSubject
 from eolab_app.main import create_app
 from eolab_app.routes.vector_sampling import create_vector_sampling_router
 from eolab_app.settings import load_settings
@@ -34,7 +41,12 @@ from eolab_app.vector.sources import MountedVectorResolver
 from eolab_jobs.client import JobsClient
 from job_service.configuration import Settings
 from job_service.executor import ExecutionResult
-from scheduled_jobs_support import ScheduledJobsApp, scheduled_jobs_app, scheduler_api
+from scheduled_jobs_support import (
+    SCHEDULER_TOKEN,
+    ScheduledJobsApp,
+    scheduled_jobs_app,
+    scheduler_api,
+)
 from test_processing_jobs import store
 
 # Real HTTP Catalog and two polygon features, including a hole and a typed filter.
@@ -418,13 +430,18 @@ def test_lasso_respects_jobs_timeout_ceiling(
             httpx2.AsyncClient(transport=httpx2.ASGITransport(app=jobs)) as client,
         ):
             await compare_selection_job(
-                JobsClient(client, settings.jobs_token),
+                JobsClient(
+                    client,
+                    settings.jobs_token,
+                    data_headers=partial(sign_catalog_request, SCHEDULER_TOKEN),
+                ),
                 "a" * 64,
                 LASSO_EXECUTION_SECONDS,
                 max_timeout_seconds=settings.jobs_max_timeout_seconds,
             )
 
-    asyncio.run(select())
+    with recorded_catalog_session(CatalogSubject(), None):
+        asyncio.run(select())
     assert execution_timeouts == [expected_timeout]
 
 
@@ -432,6 +449,7 @@ def test_users_queue_selections_ahead_of_waiting_outlines(
     outline_case: tuple,
     monkeypatch: pytest.MonkeyPatch,
     scheduled_jobs_app: ScheduledJobsApp,
+    scheduler_api: FastAPI,
 ) -> None:
     """Use the real Jobs HTTP manager to queue users, cancel one, and order work.
 
@@ -439,8 +457,9 @@ def test_users_queue_selections_ahead_of_waiting_outlines(
         outline_case: Valid path-free selection and expected outline.
         monkeypatch: Replaces only native execution with a controlled slow worker.
         scheduled_jobs_app: Jobs service connected to the shared scheduler.
+        scheduler_api: Private Jobs endpoint that checks the fixture catalog.
     """
-    selection, outline, _ = outline_case
+    selection, outline, url = outline_case
 
     async def scenario() -> None:
         """Hold one execution while several independent callers submit work."""
@@ -476,7 +495,15 @@ def test_users_queue_selections_ahead_of_waiting_outlines(
         async with (
             jobs_app.router.lifespan_context(jobs_app),
             httpx2.AsyncClient(transport=httpx2.ASGITransport(app=jobs_app)) as http,
+            httpx2.AsyncClient() as stac,
         ):
+            scheduler_api.include_router(
+                create_jobs_catalog_router(
+                    SCHEDULER_TOKEN,
+                    partial(read_access_item, stac, url),
+                    lambda _: AsyncMock(return_value=False),
+                )
+            )
             adapter = SelectionJobs(JobsClient(http, TOKEN))
             display = OutlineJobs(JobsClient(http, TOKEN))
             first = asyncio.create_task(adapter(selection))
