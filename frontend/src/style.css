@@ -1143,12 +1143,14 @@ h5 {
   align-items: start;
 }
 .map-layer-identity {
-  display: grid; align-content: safe center; min-width: 0; min-height: var(--layer-action-height); max-height: 100%;
-  overflow: auto; padding-inline-start: var(--layer-title-indent);
+  display: grid; align-content: safe center; justify-self: end;
+  /* Align with the live title while leaving room for the removal status on narrow panels. */
+  width: max-content; min-width: calc(100% - var(--layer-title-indent)); max-width: 100%;
+  min-height: var(--layer-action-height); max-height: 100%; overflow: auto;
 }
 .map-layer-removal > [data-layer-action="undo-removal"] { gap: 3px; padding-inline: 5px; color: var(--brand-hover); font-size: 12px; font-weight: 600; }
 .map-layer-removal > [data-layer-action="undo-removal"] svg { width: 13px; height: 13px; }
-.map-layer-removal .raster-layer-name { color: var(--text-3); cursor: default; }
+.map-layer-removal .raster-layer-name { contain: inline-size; color: var(--text-3); cursor: default; }
 .raster-layer-error { grid-column: 1 / -1; margin: 4px 0; font-size: var(--font-size-title); overflow-wrap: anywhere; }
 .temporal-layer-controls { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px; min-width: 0; }
 .temporal-layer-controls label { display: grid; gap: 3px; min-width: 0; color: var(--text-2); font-size: var(--font-size-support); }
