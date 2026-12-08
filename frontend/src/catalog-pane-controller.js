@@ -211,23 +211,64 @@ export function initializeCatalogPaneControls(
     });
 }
 
-/** Keep source-local search and controls mounted when switching between Add data sources.
+/** @typedef {"catalog"|"uploads"|"shared"} AddDataSourceName Source shown in the Add data workspace. */
+
+/** Bind the Add data shortcut and source picker, keeping each source's search and results mounted.
  * @param {Document} doc Map viewer document.
- * @param {boolean} published Whether private and shared sources are unavailable.
- * @param {(name:string)=>void} onSelect Refresh the selected library through composition.
- * @return {(name:"catalog"|"uploads"|"shared")=>void} Open a source from another explicit layer action.
+ * @param {boolean} published Whether visitors can use only the catalog source.
+ * @param {(name:AddDataSourceName)=>void} onSelect Reveal the workspace and prepare the chosen source before focusing its search.
+ * @return {(name:AddDataSourceName)=>void} Open a source and focus its search from an explicit layer action.
  */
 export function initializeDataSources(doc, published, onSelect) {
-    const select = doc.querySelector("#add-data-source");
+    const bar = doc.querySelector("#add-data-actions");
+    const shortcut = doc.querySelector("#toggle-catalog-workspace");
+    const picker = doc.querySelector("#choose-data-source");
+    const label = doc.querySelector("#data-source-name");
+    const menu = doc.querySelector("#data-source-options");
+    const choices = Array.from(menu.querySelectorAll("button"));
     const panes = {catalog: doc.querySelector("#catalog-layout"), uploads: doc.querySelector("#source-uploads"),
         shared: doc.querySelector("#source-shared")};
-    select.closest("label").hidden = published;
-    /** Display the selected source and refresh its data. @param {string} name Source option value. @return {void} */
-    function show(name) {
-        select.value = name;
+    picker.hidden = published;
+
+    /** Open the chosen source at its existing search field.
+     * @param {AddDataSourceName} name Source requested by the user.
+     * @return {void}
+     */
+    function openSource(name) {
+        if (shortcut.disabled || (published && name !== "catalog")) return;
+        menu.hidePopover();
         for (const [key, pane] of Object.entries(panes)) pane.hidden = key !== name;
+        for (const choice of choices) {
+            const current = choice.value === name;
+            choice.setAttribute("aria-current", String(current));
+            choice.autofocus = current;
+            if (current) label.textContent = choice.textContent;
+        }
         onSelect(name);
+        panes[name].querySelector('input[type="search"]').focus({preventScroll: true});
     }
-    select.addEventListener("change", () => show(select.value));
-    return show;
+    // Workspace navigation handles the primary button before its click bubbles to this group.
+    bar.addEventListener("click", event => {
+        const choice = event.target.closest("button[value]");
+        if (choice) openSource(choice.value);
+    });
+    bar.addEventListener("keydown", event => {
+        if (event.target === picker && event.key === "ArrowDown") {
+            event.preventDefault();
+            menu.showPopover({source: picker});
+            return;
+        }
+        if (!menu.matches(":popover-open")) return;
+        if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            menu.hidePopover();
+            picker.focus();
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            choices[(choices.indexOf(doc.activeElement) + step + choices.length) % choices.length].focus();
+        }
+    });
+    return openSource;
 }

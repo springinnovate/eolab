@@ -114,7 +114,7 @@ function getCatalogSearchSuggestionOptionId(filter) {
  */
 export class CatalogSearchSuggestions {
     /**
-     * Bind filter suggestions to the search input and its viewport.
+     * Bind filter suggestions to the search input, reserving the Add data bar when present.
      *
      * @param {Document} [documentContext=document] Catalog document.
      * @param {ReadonlyArray<Object>} [filters=CATALOG_SEARCH_FILTERS]
@@ -131,6 +131,7 @@ export class CatalogSearchSuggestions {
             "#catalog-search-combobox"
         );
         this.input = documentContext.querySelector("#catalog-search");
+        this.upperAnchor = documentContext.querySelector("#add-data-actions") ?? this.input;
         this.panel = documentContext.querySelector(
             "#catalog-search-suggestions"
         );
@@ -192,8 +193,7 @@ export class CatalogSearchSuggestions {
     }
 
     /**
-     * Keep the open helper above the input and within the viewport.
-     * When there is less than two rows of space above, use a short list below.
+     * Place suggestions above the search controls when two rows fit, or below the field.
      * Close it when the input scrolls offscreen. The native popover escapes
      * the Catalog pane's clipping containers.
      * @return {void}
@@ -206,7 +206,8 @@ export class CatalogSearchSuggestions {
             this.close();
             return;
         }
-        const above = anchor.top - 12;
+        const upperEdge = this.upperAnchor.getBoundingClientRect().top;
+        const above = upperEdge - 12;
         const below = innerHeight - anchor.bottom - 12;
         const placeAbove = above >= 80 || above >= below;
         const width = Math.min(anchor.width, innerWidth - 16);
@@ -214,7 +215,7 @@ export class CatalogSearchSuggestions {
         this.panel.style.maxHeight = `${Math.max(0, Math.min(160, placeAbove ? above : below))}px`;
         this.panel.style.left = `${Math.max(8, Math.min(anchor.left, innerWidth - width - 8))}px`;
         const height = this.panel.getBoundingClientRect().height;
-        this.panel.style.top = `${placeAbove ? anchor.top - height - 4 : anchor.bottom + 4}px`;
+        this.panel.style.top = `${placeAbove ? upperEdge - height - 4 : anchor.bottom + 4}px`;
     }
 
     /**

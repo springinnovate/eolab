@@ -106,7 +106,13 @@ function keyboardEvent(key) {
   return event;
 }
 
-function createSuggestionFixture() {
+/** Build a searchable catalog with optional map-panel navigation.
+ * @param {boolean} [withAddDataBar=false] Include the bar above the catalog search.
+ * @returns {{component: CatalogSearchSuggestions, document: FakeDocument,
+ *   input: FakeElement, list: FakeElement, panel: FakeElement, root: FakeElement,
+ *   bar: FakeElement}} Suggestion controller and its document and controls.
+ */
+function createSuggestionFixture(withAddDataBar = false) {
   const document = new FakeDocument();
   const root = document.createElement("div");
   const input = document.createElement("input");
@@ -119,8 +125,10 @@ function createSuggestionFixture() {
   document.elements.set("#catalog-search", input);
   document.elements.set("#catalog-search-suggestions", panel);
   document.elements.set("#catalog-search-suggestion-list", list);
+  const bar = document.createElement("div");
+  if (withAddDataBar) document.elements.set("#add-data-actions", bar);
   const component = new CatalogSearchSuggestions(document);
-  return { component, document, input, list, panel, root };
+  return { component, document, input, list, panel, root, bar };
 }
 
 test("Catalog filter descriptions are executable parser-owned syntax", () => {
@@ -307,6 +315,18 @@ test("Catalog suggestions stay above the input and follow viewport and scroll ch
   component.root.dispatchEvent(focusout);
   assert.equal(panel.popoverOpen, false);
   assert.equal(input.getAttribute("aria-expanded"), "false");
+});
+
+test("Catalog suggestions keep the Add data bar reachable above a focused search", () => {
+  const {component, input, panel, bar} = createSuggestionFixture(true);
+  input.bounds = {left: 27, top: 100, bottom: 136, width: 300};
+  bar.bounds = {top: 50};
+  component.open();
+  assert.equal(panel.style.top, "140px", "use space below the input when the bar is near the top");
+  bar.bounds.top = 325;
+  input.bounds = {left: 27, top: 380, bottom: 416, width: 300};
+  component.open();
+  assert.equal(panel.style.top, "193px", "a panel low on the screen leaves room above its navigation");
 });
 
 test("Catalog suggestion markup retains an accessible listbox outside pane clipping", () => {

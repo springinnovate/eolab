@@ -254,9 +254,21 @@
               <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>
               Map layers <span id="map-layer-counts">0</span>
             </button>
-            <button id="toggle-catalog-workspace" class="workspace-disclosure" type="button" aria-controls="eomap-catalog-region" aria-expanded="false">
-              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg> Add data
-            </button>
+            <div class="add-data-actions" id="add-data-actions">
+              <button id="toggle-catalog-workspace" class="workspace-disclosure" type="button" value="catalog"
+                aria-controls="eomap-catalog-region" aria-expanded="false" title="Search catalog">
+                <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg> Add data
+              </button>
+              <button id="choose-data-source" class="data-source-toggle" type="button" popovertarget="data-source-options" hidden>
+                <span id="data-source-name">Catalog</span><span class="visually-hidden">, choose a data source</span>
+                <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div popover="auto" id="data-source-options" role="group" aria-label="Data sources">
+                <button type="button" value="catalog" aria-current="true" autofocus>Catalog</button>
+                <button type="button" value="uploads">Your uploads</button>
+                <button type="button" value="shared">Shared layers</button>
+              </div>
+            </div>
           </nav>
           <section hidden
             class="catalog-panel eomap-workspace-region"
@@ -268,18 +280,12 @@
             <div id="data-removal" class="data-removal" hidden>
               <span role="status"></span><button type="button" class="sheet-action">Undo</button>
             </div>
-            <label class="data-sources" for="add-data-source">Source
-              <select id="add-data-source"><option value="catalog">Catalog</option>
-                <option value="uploads">Your uploads</option><option value="shared">Shared layers</option></select>
-            </label>
-            <section class="data-source-pane" id="source-uploads" hidden>
-              <h2>Your uploads</h2>
-              <label class="source-search">Find an upload <input type="search" id="find-upload"></label>
+            <section class="data-source-pane" id="source-uploads" aria-label="Your uploads" hidden>
+              <input class="source-search" type="search" id="find-upload" aria-label="Find an upload" placeholder="Find an upload…">
               <button class="secondary-button" id="upload-polygons" type="button">Upload a file</button>
             </section>
-            <section class="data-source-pane" id="source-shared" hidden>
-              <h2>Shared layers</h2>
-              <label class="source-search">Find a shared layer <input type="search" id="find-shared-layer"></label>
+            <section class="data-source-pane" id="source-shared" aria-label="Shared layers" hidden>
+              <input class="source-search" type="search" id="find-shared-layer" aria-label="Find a shared layer" placeholder="Find a shared layer…">
               <div id="joined-layer-list"></div>
               <p id="joined-layer-status" role="status"></p>
                       <div class="annotation-layer-actions" role="group" aria-label="Shared layers">
@@ -307,7 +313,7 @@
                           type="search"
                           role="combobox"
                           autocomplete="off"
-                          placeholder="Search filenames, hazards, or data types..."
+                          placeholder="Search catalog…"
                           aria-autocomplete="list"
                           aria-controls="catalog-search-suggestion-list"
                           aria-haspopup="listbox"
