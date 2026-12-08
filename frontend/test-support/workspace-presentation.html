@@ -664,7 +664,7 @@
      * @param {HTMLElement} row First rendered layer row.
      * @param {string} filename Expected complete source name.
      * @returns {void}
-     * @throws {Error} If the row spacing or style controls change, the filename is lost, or Rename cannot be reached.
+     * @throws {Error} If the row spacing or style controls change, the filename is lost, or the layer commands wrap.
      */
     function checkMapLayerFilename(row, filename) {
       const checkbox = row.querySelector('[data-layer-action="visibility"]');
@@ -672,8 +672,9 @@
       const swatch = row.querySelector('[data-layer-action="style"]');
       check(checkbox.getAttribute("aria-label").includes(filename) && name.textContent === filename &&
         name.getAttribute("aria-label").includes(filename), "The visibility or layer actions lost the complete filename");
-      const [eye, title, style] = [checkbox, name, swatch].map(control => control.getBoundingClientRect());
-      check(eye.right <= title.left && title.right <= style.left && title.bottom > eye.top && title.top < eye.bottom &&
+      const zoomButton = row.querySelector('[data-layer-action="zoom"]');
+      const [eye, zoom, title, style] = [checkbox, zoomButton, name, swatch].map(control => control.getBoundingClientRect());
+      check(eye.right <= zoom.left && zoom.right <= title.left && zoom.left - eye.right <= 2 && title.right <= style.left && title.bottom > eye.top && title.top < eye.bottom &&
         isReachable(swatch), "The filename overlaps its visibility or style control");
       const key = swatch.querySelector(".map-layer-color-key").getBoundingClientRect();
       const pencil = swatch.querySelector(":scope > svg").getBoundingClientRect();
@@ -691,11 +692,18 @@
       const pitch = nextRow.top - rowBounds.top;
       check(matchMedia("(pointer: coarse)").matches ? pitch >= 44 : Math.abs(pitch - 34) <= 1,
         `Layer rows have an unexpected spacing of ${pitch}px`);
+      const more = row.querySelector('[data-layer-action="details"]');
+      const menu = row.querySelector(".map-layer-details");
       name.click();
-      const rename = row.querySelector('[data-layer-action="rename"]');
-      rename.scrollIntoView({block: "nearest"});
-      check(isReachable(rename), "The full row actions do not expose Rename");
-      name.click();
+      check(menu.hidden, "The layer name opened More actions");
+      more.click();
+      const commands = [...menu.querySelectorAll("button")].filter(button => button.offsetWidth);
+      const boxes = commands.map(button => button.getBoundingClientRect());
+      check(commands.every(button => button.textContent.trim() && button.querySelector("svg")) &&
+        boxes.every((box, i) => box.width > menu.clientWidth * .9 && (!i || box.top >= boxes[i - 1].bottom - 1)),
+        "More must present a vertical list of labeled, full-width icon commands");
+      check(commands.at(-1).dataset.layerAction === "remove", "Remove must come last");
+      more.click();
     }
 
     /** Check the visible gradient, its scale and editable stop rows in an open raster editor.

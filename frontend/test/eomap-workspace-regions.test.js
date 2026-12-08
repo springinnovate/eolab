@@ -345,15 +345,11 @@ test("composition forwards compatible map areas and closes inspection when no ra
     assert.match(COMPOSITION_SOURCE, /if \(!rasterValues && !featurePicking && !histogramBox\) return/);
 });
 
-test("map-layer Info can reveal Catalog through composition", () => {
-    assert.match(
-        COMPOSITION_SOURCE,
-        /if \(!isSharedViewer\) \{\s*onCatalogWorkspaceRequested\(\);\s*showDataSource\("catalog"\);\s*\}\s*selectCatalogItem\(item, null, returnFocusTarget\);/
-    );
-    assert.match(
-        COMPOSITION_SOURCE,
-        /\(\) => layoutController\.showWorkspace\("catalog"\)/
-    );
+test("retained layer information uses the layer workspace and leaves Catalog search and analysis alone", () => {
+    const start = COMPOSITION_SOURCE.indexOf("    function inspectRetainedMapLayer(");
+    const information = COMPOSITION_SOURCE.slice(start, COMPOSITION_SOURCE.indexOf("    catalogLayerZoom.addEventListener", start));
+    assert.match(information, /catalogPaneControls\.showInspector\(\{\s*fromMapLayers: true/);
+    assert.doesNotMatch(information, /selectCatalogItem|onCatalogWorkspaceRequested|rasterVisualization/);
 });
 
 test("histogram placement owns the single box editor and the map remains unobstructed", () => {

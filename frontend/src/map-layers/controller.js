@@ -108,8 +108,7 @@ export class MapLayerController {
      * Observer for explicit reorders, excluding restoration and asynchronous layer additions.
      * @param {(item:Object)=>void} [configuration.onItemZoom] Requests that a
      * higher-level consumer fit the map to one authoritative Catalog Item.
-     * @param {(item:Object)=>void} [configuration.onItemInfo] Requests that a
-     * higher-level consumer present one authoritative Catalog Item's details.
+     * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onLayerInfo] Open information for the exact retained view, including local layers.
      * @param {(snapshot:RemovedMapLayer,isCurrent:()=>boolean)=>Promise<void>} [configuration.restoreRemovedLayer]
      * Composition callback that restores a snapshot through its owning component.
      * @param {MapLayerStack} [configuration.stack] Pure retained-layer state.
@@ -123,14 +122,14 @@ export class MapLayerController {
         onLayersChange = () => {},
         onOrderChange = () => {},
         onItemZoom = () => {},
-        onItemInfo = () => {},
+        onLayerInfo = () => {},
         restoreRemovedLayer = async () => { throw new Error("Layer restoration is unavailable."); },
         stack = new MapLayerStack(),
         leafletLayers = new LeafletLayerSet(leafletMap),
     }) {
         if (
             typeof onItemZoom !== "function" ||
-            typeof onItemInfo !== "function"
+            typeof onLayerInfo !== "function"
         ) {
             throw new TypeError(
                 "Map-layer Item navigation callbacks must be callable"
@@ -141,7 +140,6 @@ export class MapLayerController {
         this.onLayersChange = onLayersChange;
         this.onOrderChange = onOrderChange;
         this.onItemZoom = onItemZoom;
-        this.onItemInfo = onItemInfo;
         this.stack = stack;
         this.leafletLayers = leafletLayers;
         this.records = new Map();
@@ -173,10 +171,10 @@ export class MapLayerController {
                 if (record.entry.item === null) record.adapter.zoom?.(record);
                 else this.onItemZoom(record.entry.item);
             },
-            onInfo: (key) => {
+            onInfo: onLayerInfo,
+            onSourceInfo: key => {
                 const record = this.#requireRecord(key);
-                if (record.entry.item === null) record.adapter.info?.(record);
-                else this.onItemInfo(record.entry.item);
+                record.adapter.info?.(record);
             },
             onGroupAction: id => this.onGroupAction?.(id),
             onCopyStyle: (key) => this.copyStyle(key),

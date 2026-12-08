@@ -450,9 +450,9 @@ test("vector calculators stay visible beside duplication and Catalog actions do 
   const row = doc.querySelector("#raster-layer-list").children[0];
   assert.match(actionControl(row, "details").getAttribute("aria-label"), /^More actions for /);
   const calculator = actionControl(row, "field-calculator");
-  assert.equal(calculator.textContent, "");
+  assert.equal(calculator.textContent, "Field calculator");
   assert.equal(calculator.getAttribute("aria-disabled"), "false");
-  assert.equal(elementsByClass(row, "map-layer-data-actions")[0].contains(calculator), true);
+  assert.equal(elementsByClass(row, "map-layer-details")[0].contains(calculator), true);
   assert.equal(elementsByClass(row, "map-layer-details")[0].contains(calculator), true);
   actionControl(row, "details").dispatchEvent(new Event("click"));
   assert.equal(actionControl(row, "add-view").textContent, "Duplicate vector");
@@ -562,7 +562,8 @@ test("calculator help cancels when hover ends, rows refresh, geometry changes or
 test("calculator and clipboard explanations share focus, dismissal and viewport ownership", t => {
   t.mock.timers.enable({apis: ["setTimeout"]});
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
-  const layer = {...LAYERS[0], datasetKind: "vector", canCalculateFields: true};
+  const layer = {...LAYERS[0], datasetKind: "vector", canCalculateFields: true,
+    styleClipboard: {...LAYERS[0].styleClipboard, canPaste: true, sourceLabel: "Source"}};
   view.render([layer], layer.key);
   const row = view.list.children[0];
   const paste = actionControl(row, "paste-style"), calculator = actionControl(row, "field-calculator");
@@ -617,7 +618,7 @@ test("Catalog and Custom rows share one unchanged order and use explicit layer m
   assert.match(actionControl(rows[0], "add-view").getAttribute("aria-label"), /^Duplicate /);
   const details = elementsByClass(rows[0], "map-layer-details")[0];
   assert.equal(details.hidden, true);
-  assert.equal(elementsByClass(details, "map-layer-source")[0].textContent, "Based on: temperature.tif");
+  assert.doesNotMatch(subtreeText(details), /Based on: temperature\.tif/);
 });
 
 test("uploaded provenance is visible independently of names, view keys and Custom styling", () => {
@@ -947,10 +948,10 @@ test("rows retain identity, map, style, clipboard, and removal actions", () => {
     assert.match(actionControl(row, "zoom").getAttribute("aria-label"), /^Zoom to /);
     assert.match(actionControl(row, "info").getAttribute("aria-label"), /^Raster information for /);
     assert.equal(actionControl(row, "copy-style").disabled, false);
-    assert.equal(actionControl(row, "copy-style").textContent, "");
+    assert.equal(subtreeText(actionControl(row, "copy-style")), "Copy style");
     assert.match(elementsByClass(row, "map-layer-action-tooltip")[0].textContent, /Copy style and opacity/);
     assert.match(actionControl(row, "copy-style").getAttribute("aria-label"), /^Copy style from /);
-    assert.equal(actionControl(row, "paste-style").getAttribute("aria-disabled"), "true");
+    assert.throws(() => actionControl(row, "paste-style"));
     assert.match(actionControl(row, "reorder").getAttribute("aria-label"), /position \d of 3/);
     assert.equal(actionControl(row, "reorder").getAttribute("aria-pressed"), "false");
     assert.equal(actionControl(row, "visibility").type, "checkbox");
@@ -972,31 +973,36 @@ test("an uploaded vector keeps map controls without an unavailable Catalog Info 
   const view = new MapLayerStackView(doc);
   view.render([{ ...LAYERS[0], item: null, datasetKind: "vector", canInfo: false, canFilter: true }], null);
   const row = doc.querySelector("#raster-layer-list").children[0];
-  assert.throws(() => actionControl(row, "info"));
+  assert.equal(actionControl(row, "info").textContent, "Vector information");
+  assert.throws(() => actionControl(row, "source-info"));
   for (const action of ["style", "filter", "zoom", "visibility", "copy-style", "remove"]) actionControl(row, action);
 });
 
-test("compact rows expose a grip, eye, name, style and More actions; secondary controls still act on the chosen layer", () => {
+test("compact rows expose Zoom directly, inspect by name and reserve More for layer commands", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const raster = {...LAYERS[0], datasetKind: "raster", capabilities: {calculations: true}, legend: {kind: "fixed", label: "Raster"}};
   const vector = {...LAYERS[1], datasetKind: "vector", capabilities: undefined, canFilter: true, canEditFieldDisplay: true, visible: false};
   const opened = [];
-  view.bind({onEditFieldDisplay: key => opened.push(key)});
+  view.bind({onInfo: layer => opened.push(layer.key), onEditFieldDisplay: key => opened.push(key)});
   view.render([raster, vector], null);
   const [rasterRow, vectorRow] = view.list.children;
   for (const row of [rasterRow, vectorRow]) {
     const menu = elementsByClass(row, "map-layer-details")[0], name = actionControl(row, "name");
-    const [grip, eye, title, style, more] = row.children;
-    assert.deepEqual([grip.dataset.layerAction, eye.dataset.layerAction, title.children[0].dataset.layerAction,
-      style.dataset.layerAction, more.dataset.layerAction], ["reorder", "visibility", "name", "style", "details"]);
-    assert.equal(menu.hidden, true);
+    const [grip, eye, zoom, title, style, more] = row.children;
+    assert.deepEqual([grip, eye, zoom, title.children[0], style, more].map(element => element.dataset.layerAction),
+      ["reorder", "visibility", "zoom", "name", "style", "details"]);
     name.dispatchEvent(new Event("click"));
-    assert.equal(name.getAttribute("aria-expanded"), "true");
+    assert.equal(opened.at(-1), row.dataset.layerKey);
+    assert.equal(name.getAttribute("aria-expanded"), null);
+    assert.equal(menu.hidden, true);
+    more.dispatchEvent(new Event("click"));
     assert.equal(more.getAttribute("aria-expanded"), "true");
-    assert.equal(name.getAttribute("aria-controls"), menu.id);
     assert.equal(menu.hidden, false);
-    for (const action of ["zoom", "rename", "copy-style", "paste-style", "info", "remove"]) {
-      assert.ok(menu.contains(actionControl(row, action)), action + " is accessible in More actions");
+    for (const action of ["rename", "copy-style", "info", "remove"]) {
+      const button = actionControl(row, action);
+      assert.ok(menu.contains(button));
+      assert.ok(subtreeText(button).trim(), action + " needs a visible label");
+      assert.ok(button.children.some(child => child.tagName === "SVG"), action + " needs an icon");
     }
     for (const action of ["zoom", "rename"]) {
       const button = actionControl(row, action);
@@ -1007,7 +1013,7 @@ test("compact rows expose a grip, eye, name, style and More actions; secondary c
     }
     more.dispatchEvent(new Event("click"));
     assert.equal(menu.hidden, true);
-    assert.equal(name.getAttribute("aria-expanded"), "false");
+    assert.equal(name.getAttribute("aria-expanded"), null);
   }
   actionControl(rasterRow, "details").dispatchEvent(new Event("click"));
   for (const action of ["calculate", "legend", "download"]) assert.ok(actionControl(rasterRow, action).closest(".map-layer-details"));
@@ -1019,7 +1025,7 @@ test("compact rows expose a grip, eye, name, style and More actions; secondary c
   assert.ok(editor.closest(".map-layer-details"));
   assert.ok(actionControl(vectorRow, "filter").closest(".map-layer-details"));
   editor.dispatchEvent(new Event("click"));
-  assert.deepEqual(opened, [vector.key]);
+  assert.deepEqual(opened, [raster.key, vector.key, vector.key]);
   assert.throws(() => actionControl(rasterRow, "edit-field-display"));
 });
 
@@ -1038,7 +1044,7 @@ test("Download opens the requested raster view from its own More actions", () =>
     more.dispatchEvent(new Event("click"));
     assert.equal(more.getAttribute("aria-expanded"), "true");
     const download = actionControl(row, "download");
-    assert.ok(elementsByClass(row, "map-layer-data-actions")[0].contains(download));
+    assert.ok(elementsByClass(row, "map-layer-details")[0].contains(download));
     assert.ok(download.getAttribute("aria-label").includes(layer.label));
     download.dispatchEvent(new Event("click"));
   }
@@ -1046,43 +1052,42 @@ test("Download opens the requested raster view from its own More actions", () =>
   assert.throws(() => actionControl(unavailableRow, "download"), /expected one download/);
 });
 
-test("joined clipboard icons explain empty, incompatible and pending states without activating unavailable actions", () => {
+test("Paste appears on compatible rows and remains visible but inactive during a pending paste", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc), actions = [];
   view.bind({onCopyStyle: key => actions.push(["copy", key]), onPasteStyle: key => actions.push(["paste", key])});
   const states = [
     {canCopy: false, canPaste: false, pasting: false, sourceLabel: null, pasteReason: "Copy a style first."},
     {canCopy: true, canPaste: false, pasting: false, sourceLabel: "Raster", pasteReason: "A raster style cannot be pasted onto a vector."},
+    {canCopy: true, canPaste: true, pasting: false, sourceLabel: "Raster", pasteReason: "Paste style from Raster."},
     {canCopy: true, canPaste: false, pasting: true, sourceLabel: "Raster", pasteReason: "Pasting style onto Temperature."},
   ];
   for (const styleClipboard of states) {
     view.render([{...LAYERS[0], styleClipboard}], null);
     const row = doc.querySelector("#raster-layer-list").children[0];
-    const group = elementsByClass(row, "map-layer-style-actions")[0];
-    const paste = actionControl(row, "paste-style");
-    const tooltip = elementsByClass(row, "map-layer-action-tooltip")[1];
-    assert.equal(group.getAttribute("role"), "group");
-    assert.equal(group.getAttribute("aria-label"), `Style controls for ${LAYERS[0].label}`);
-    assert.ok(row.children.includes(actionControl(row, "style")));
-    assert.ok(group.contains(actionControl(row, "copy-style")));
-    assert.equal(paste.disabled, false, "unavailable Paste remains keyboard focusable");
-    assert.equal(paste.getAttribute("aria-disabled"), "true");
-    assert.equal(paste.getAttribute("aria-busy"), String(styleClipboard.pasting));
-    assert.equal(paste.getAttribute("aria-describedby"), tooltip.id);
-    assert.equal(tooltip.textContent, styleClipboard.pasteReason);
-    paste.dispatchEvent(new Event("click"));
+    assert.ok(elementsByClass(row, "map-layer-details")[0].contains(actionControl(row, "copy-style")));
+    if (styleClipboard.pasting || styleClipboard.canPaste) {
+      const paste = actionControl(row, "paste-style");
+      assert.ok(row.children.includes(paste), "Paste is directly reachable with More closed");
+      assert.equal(paste.getAttribute("aria-disabled"), String(styleClipboard.pasting));
+      assert.equal(paste.getAttribute("aria-busy"), String(styleClipboard.pasting));
+      assert.equal(actionTooltip(row, "paste-style").textContent, styleClipboard.pasteReason);
+      paste.dispatchEvent(new Event("click"));
+    } else {
+      assert.throws(() => actionControl(row, "paste-style"));
+    }
     if (!styleClipboard.canCopy) actionControl(row, "copy-style").dispatchEvent(new Event("click"));
   }
-  assert.deepEqual(actions, []);
+  assert.deepEqual(actions, [["paste", LAYERS[0].key]]);
   view.unbind();
 });
 
 test("clipboard explanations debounce hover, open immediately on focus, and clean up on Escape, scrolling and rerender", t => {
   t.mock.timers.enable({apis: ["setTimeout"]});
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
-  view.render([LAYERS[0]], null);
+  view.render([{...LAYERS[0], styleClipboard: {...LAYERS[0].styleClipboard, canPaste: true, sourceLabel: "Source"}}], null);
   let row = doc.querySelector("#raster-layer-list").children[0];
   let paste = actionControl(row, "paste-style");
-  const tooltip = elementsByClass(row, "map-layer-action-tooltip")[1];
+  const tooltip = actionTooltip(row, "paste-style");
   paste.dispatchEvent(new Event("pointerenter"));
   t.mock.timers.tick(79);
   assert.equal(tooltip.hidden, true);
@@ -1119,12 +1124,12 @@ test("clipboard explanations debounce hover, open immediately on focus, and clea
   doc.dispatchEvent(new Event("scroll"));
   assert.equal(tooltip.hidden, true);
   paste.dispatchEvent(new Event("pointerenter"));
-  view.render([LAYERS[0]], null);
+  view.render([{...LAYERS[0], styleClipboard: {...LAYERS[0].styleClipboard, canPaste: true, sourceLabel: "Source"}}], null);
   t.mock.timers.tick(100);
   assert.equal(tooltip.hidden, true, "a removed row cannot display a delayed explanation");
   row = doc.querySelector("#raster-layer-list").children[0];
   paste = actionControl(row, "paste-style");
-  const nextTooltip = elementsByClass(row, "map-layer-action-tooltip")[1];
+  const nextTooltip = actionTooltip(row, "paste-style");
   paste.dispatchEvent(interactionEvent("pointerdown", {pointerType: "touch"}));
   assert.equal(nextTooltip.hidden, false);
   doc.dispatchEvent(new Event("pointerdown"));
@@ -1393,7 +1398,7 @@ test("direct row actions forward stable identity", () => {
   view.bind({
     onStyle: key => received.push(["style", key]),
     onZoom: key => received.push(["zoom", key]),
-    onInfo: key => received.push(["info", key]),
+    onInfo: layer => received.push(["info", layer.key]),
     onCopyStyle: key => received.push(["copy-style", key]),
     onPasteStyle: key => received.push(["paste-style", key]),
     onVisibility: (key, visible) => received.push(["visibility", key, visible]),
@@ -1931,14 +1936,15 @@ test("an owner-supplied details control replaces Info and retains focus", () => 
   const layer = { ...LAYERS[0], detailsControl: editButton };
   view.render([layer], null);
   const list = documentContext.querySelector("#raster-layer-list");
-  assert.ok(elementsByClass(list, "map-layer-data-actions")[0].contains(editButton));
-  assert.throws(() => actionControl(list.children[0], "info"), "Info must not duplicate Edit");
+  assert.ok(elementsByClass(list, "map-layer-details")[0].contains(editButton));
+  actionControl(list.children[0], "info");
+  assert.throws(() => actionControl(list.children[0], "source-info"), "Source action must not duplicate Edit");
   assert.ok(elementsByClass(list, "map-layer-details")[0].contains(actionControl(list.children[0], "remove")));
   actionControl(list.children[0], "details").dispatchEvent(new Event("click"));
   editButton.focus();
   view.render([LAYERS[1], layer], null);
   assert.equal(documentContext.activeElement, editButton);
-  assert.ok(elementsByClass(list, "map-layer-data-actions")[1].contains(editButton));
+  assert.ok(elementsByClass(list, "map-layer-details")[1].contains(editButton));
 });
 
 test("layer types and owner style targets distinguish annotations without embedding their editor", () => {
@@ -1953,7 +1959,7 @@ test("layer types and owner style targets distinguish annotations without embedd
     assert.equal(actionControl(row, "style").getAttribute("aria-controls"), "layer-style-editor");
 });
 
-test("More actions keeps provenance and the owner action together", () => {
+test("More preserves the drawing owner’s action and its keyboard focus", () => {
   const documentContext = new FakeLayerStackDocument();
   const view = new MapLayerStackView(documentContext);
   const primaryControl = documentContext.createElement("div");
@@ -1961,13 +1967,9 @@ test("More actions keeps provenance and the owner action together", () => {
   const layer = { ...LAYERS[0], sourceName: LAYERS[0].label, attribution: "Shared by Maria · Watersheds", primaryControl };
   view.render([layer], null);
   const row = documentContext.querySelector("#raster-layer-list").children[0];
-  const attribution = elementsByClass(row, "map-layer-attribution")[0];
   const details = elementsByClass(row, "map-layer-details")[0];
-  assert.equal(attribution.textContent, layer.attribution);
-  assert.equal(elementsByClass(details, "map-layer-source").length, 0, "the displayed name is not repeated as source information");
-  assert.ok(details.contains(attribution));
   assert.equal(details.hidden, true);
-  assert.equal(row.children.includes(attribution), false);
+  assert.doesNotMatch(subtreeText(details), /Shared by Maria/, "provenance belongs on the information page");
   actionControl(row, "details").dispatchEvent(new Event("click"));
   assert.ok(details.contains(primaryControl));
   draw.focus(); view.render([layer], null);

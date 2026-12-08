@@ -386,14 +386,14 @@ test("controller forwards authoritative Items to composition callbacks", async (
         leafletMap: createMap(),
         view,
         onItemZoom: (item) => received.push(["zoom", item]),
-        onItemInfo: (item) => received.push(["info", item]),
+        onLayerInfo: layer => received.push(["info", layer.item]),
     });
     const item = catalogItem("navigation");
     const key = getCatalogItemKey(item);
     await controller.show(item, createAdapter("test"));
 
     view.handlers.onZoom(key);
-    view.handlers.onInfo(key);
+    view.handlers.onInfo(controller.snapshots()[0]);
 
     assert.deepEqual(received, [
         ["zoom", item],
@@ -414,7 +414,7 @@ test("controller rejects invalid Item navigation boundaries", () => {
         () => new MapLayerController({
             leafletMap: createMap(),
             view: createView(),
-            onItemInfo: "details",
+            onLayerInfo: "details",
         }),
         /navigation callbacks must be callable/,
     );
@@ -619,7 +619,7 @@ test("direct pastes retain the current action through concurrent completion and 
     /** @param {string} key Layer key. @param {string} intent Action name. @return {void} Activate a focused native button. */
     const click = (key, intent) => {
         const more = action(key, "details");
-        if (more.getAttribute("aria-expanded") === "false") more.dispatchEvent(new Event("click"));
+        if (intent === "copy-style" && more.getAttribute("aria-expanded") === "false") more.dispatchEvent(new Event("click"));
         const button = action(key, intent);
         button.focus();
         button.dispatchEvent(new Event("click"));
@@ -630,17 +630,17 @@ test("direct pastes retain the current action through concurrent completion and 
         pending.delete(key); await new Promise(resolve => setImmediate(resolve));
     };
 
-    assert.equal(action(first, "paste-style").getAttribute("aria-disabled"), "true");
+    assert.equal(action(first, "paste-style"), undefined);
     controller.setOpacity(source, 0.37);
     click(source, "copy-style");
     assert.equal(doc.activeElement, action(source, "copy-style"));
-    assert.equal(action(incompatible, "paste-style").getAttribute("aria-disabled"), "true");
-    assert.equal(action(first, "paste-style").textContent, "");
+    assert.equal(action(incompatible, "paste-style"), undefined);
+    assert.equal(action(first, "paste-style").textContent, "Paste");
     assert.match(action(first, "paste-style").getAttribute("aria-label"), /^Paste style onto raster first/);
 
     click(first, "paste-style");
     assert.equal(doc.activeElement, action(first, "paste-style"));
-    assert.equal(action(first, "paste-style").textContent, "");
+    assert.equal(action(first, "paste-style").textContent, "Paste");
     assert.equal(action(first, "paste-style").getAttribute("aria-disabled"), "true");
     assert.equal(action(first, "paste-style").getAttribute("aria-busy"), "true");
     assert.equal(action(first, "paste-style").disabled, false);
@@ -653,7 +653,7 @@ test("direct pastes retain the current action through concurrent completion and 
     await complete(first);
     assert.equal(doc.activeElement, action(second, "paste-style"), "the earlier paste cannot steal focus back");
     for (const key of [first, second]) {
-        assert.equal(action(key, "details").getAttribute("aria-expanded"), "true");
+        assert.equal(action(key, "details").getAttribute("aria-expanded"), "false");
         assert.equal(action(key, "paste-style").getAttribute("aria-disabled"), "false");
         assert.equal(controller.getRecord(key).entry.opacity, 0.37);
     }
@@ -679,8 +679,8 @@ test("direct pastes retain the current action through concurrent completion and 
     click(incompatible, "copy-style");
     action(first, "paste-style").focus();
     await complete(first);
-    assert.equal(action(first, "paste-style").getAttribute("aria-disabled"), "true");
-    assert.equal(doc.activeElement, action(first, "paste-style"), "an incompatible finished paste retains its discoverable action and focus");
+    assert.equal(action(first, "paste-style"), undefined);
+    assert.equal(doc.activeElement, action(first, "style"), "focus returns to the same layer when Paste is no longer compatible");
 
     click(source, "copy-style");
     click(first, "paste-style");
@@ -825,7 +825,8 @@ test("bulk visibility does not change empty stacks or pending additions", async 
 
 test("local layers keep their identity and survive Catalog clearing and restoration", async () => {
     const view = createView(), map = createMap();
-    const controller = new MapLayerController({ leafletMap: map, view });
+    const information = [];
+    const controller = new MapLayerController({leafletMap: map, view, onLayerInfo: layer => information.push([layer.item, layer.key])});
     const local = createAdapter("local");
     local.snapshot = () => ({ datasetKind: "annotation" });
     let zoomed = 0, inspected = 0;
@@ -834,7 +835,10 @@ test("local layers keep their identity and survive Catalog clearing and restorat
     const record = controller.addLocal({key: "local:annotation:one", label: "Workshop"}, local);
     assert.equal(record.entry.item, null);
     view.handlers.onZoom(record.entry.key);
-    view.handlers.onInfo(record.entry.key);
+    view.handlers.onInfo(controller.snapshots()[0]);
+    assert.deepEqual(information, [[null, record.entry.key]]);
+    assert.equal(inspected, 0);
+    view.handlers.onSourceInfo(record.entry.key);
     assert.equal(zoomed, 1);
     assert.equal(inspected, 1);
     const catalog = createAdapter("raster");
