@@ -2058,6 +2058,27 @@
       </form>
     </dialog>
 
+    <dialog id="workshop-review" class="saved-map-view-dialog" aria-labelledby="workshop-review-heading">
+      <form>
+        <h2 id="workshop-review-heading">Review datasets shared by this map</h2>
+        <ul data-datasets></ul>
+        <div data-restricted>
+          <label><input name="confirmed" type="checkbox"> I have permission to share the listed datasets with workshop participants.</label>
+          <label data-password-label for="workshop-new-password">Workshop password</label>
+          <input id="workshop-new-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256">
+        </div>
+        <div class="saved-map-view-dialog-actions"><button type="button" data-cancel>Back</button><button type="submit">Publish map</button></div>
+      </form>
+    </dialog>
+    <dialog id="workshop-unlock" class="saved-map-view-dialog" aria-labelledby="workshop-unlock-heading">
+      <form>
+        <h2 id="workshop-unlock-heading">Open workshop map</h2>
+        <label for="workshop-password">Workshop password</label>
+        <input id="workshop-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+        <p role="status"></p>
+        <div class="saved-map-view-dialog-actions"><button type="button" data-cancel>Cancel</button><button type="submit">Open map</button></div>
+      </form>
+    </dialog>
     <dialog id="publish-map-dialog" class="saved-map-view-dialog" aria-labelledby="publish-map-heading">
       <form id="publish-map-form">
         <h2 id="publish-map-heading">Publish map</h2>
@@ -2088,7 +2109,7 @@
         </div>
         <p id="publish-map-status" role="status" aria-live="polite"></p>
         <div class="saved-map-view-dialog-actions">
-          <button id="publish-map-submit" type="submit">Create map link</button>
+          <button id="publish-map-submit" type="submit">Review and publish</button>
           <button id="publish-map-close" type="button" class="secondary-button">Cancel</button>
         </div>
       </form>

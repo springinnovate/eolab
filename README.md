@@ -317,6 +317,8 @@ Folder access declarations use `eolab-access.yaml` under `restricted_by_license/
 
 In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group and a recipient, and issue the key. Copy the entire block and deliver it privately. Recipients choose **Enter access key** in the Catalog actions menu. Each redemption lasts up to 12 hours in the browser session. Replacing or revoking a key immediately ends access from that key.
 
+When publishing a map, choose **Review and publish** to check the included datasets, license terms and participant permissions. If a guarded layer permits workshop sharing, confirm your permission and set a workshop password. Give participants the map link and password and keep the edit link private. Changing the map asks participants to enter the password again.
+
 </details>
 
 <details>

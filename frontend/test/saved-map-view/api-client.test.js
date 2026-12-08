@@ -11,6 +11,26 @@ const view = createSavedMapView({
 const record = { slug: "amazon", title: "Amazon", subtitle: "Priorities", view };
 const editToken = "a".repeat(64);
 
+test("workshop passwords travel only in the same-site publication or unlock body", async () => {
+  const calls = [];
+  const client = new SavedMapApiClient(async (url, options) => {
+    calls.push({url, options, body: JSON.parse(options.body)});
+    if (url.endsWith("/unlock")) return new Response(null, {status:204});
+    if (url.endsWith("/review")) return Response.json({datasets: [], password_required: false});
+    return Response.json({...record, editToken});
+  });
+  const workshop = { confirmed: true, review_id: "d".repeat(64), password: "synthetic workshop password" };
+  await client.review(view);
+  const published = await client.create({...record, workshop});
+  await client.unlock("amazon", workshop.password);
+  assert.deepEqual(calls.map(call => call.url), ["/api/saved-maps/review", "/api/saved-maps", "/api/saved-maps/amazon/unlock"]);
+  assert.deepEqual(calls[0].body, view);
+  assert.deepEqual(calls[1].body.workshop, workshop);
+  assert.deepEqual(calls[2].body, {password: workshop.password});
+  assert.ok(calls.every(call => call.options.credentials === "same-origin" && call.options.cache === "no-store"));
+  assert.equal(published.view.workshop, undefined);
+});
+
 test("admin editing uses a separate authenticated API, fixed slug and revision", async () => {
   const calls = [];
   const client = new SavedMapApiClient(async (url, options) => {

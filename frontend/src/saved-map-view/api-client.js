@@ -103,7 +103,7 @@ export class SavedMapApiClient {
         const view = parseSavedMapView(JSON.stringify(candidate.view));
         return this.#request("/api/saved-maps", {
             method: "POST", headers: { "Content-Type": "application/json", "X-EOLab-Saved-Maps": "1" },
-            body: JSON.stringify({ ...fields, view }),
+            body: JSON.stringify({ ...fields, view, workshop: candidate.workshop }),
         }, fields.slug, "publication");
     }
 
@@ -116,6 +116,47 @@ export class SavedMapApiClient {
     async get(slug) {
         validateLinkName(slug);
         return this.#request(`/api/saved-maps/${slug}`, { method: "GET" }, slug);
+    }
+
+    /**
+     * Look up license disclosures and participant rights for the captured map.
+     * @param {Object} view Captured map including layers initially switched off.
+     * @return {Promise<Object>} Review identifying datasets, blocking terms and password requirements.
+     * @throws {Error} If the service cannot review the current catalog records.
+     */
+    review(view) {
+        return this.#postWorkshop("/api/saved-maps/review", view);
+    }
+
+    /**
+     * Exchange the participant password for this map's browser session.
+     * @param {string} slug Published map name.
+     * @param {string} password Password entered in the participant dialog.
+     * @return {Promise<null>} Completes when the server sets the session cookie.
+     * @throws {Error} If the password is rejected or the map is unavailable.
+     */
+    unlock(slug, password) {
+        validateLinkName(slug);
+        return this.#postWorkshop(`/api/saved-maps/${slug}/unlock`, { password });
+    }
+
+    /**
+     * Send same-origin workshop input without retaining the request or following redirects.
+     * @param {string} path Review or participant session endpoint.
+     * @param {Object} body Map view or password form.
+     * @return {Promise<Object|null>} License review or an empty unlock acknowledgement.
+     * @throws {Error} If the service rejects the request.
+     */
+    async #postWorkshop(path, body) {
+        const response = await this.fetch(path, {
+            method: "POST", credentials: "same-origin", redirect: "error", cache: "no-store",
+            headers: { "Content-Type": "application/json", "X-EOLab-Saved-Maps": "1" },
+            body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+        });
+        if (response.status === 204) return null;
+        const result = await response.json();
+        if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "The workshop request failed. Try again.");
+        return result;
     }
 
     /**
@@ -142,7 +183,7 @@ export class SavedMapApiClient {
         const view = parseSavedMapView(JSON.stringify(candidate.view));
         return this.#requestEdit(slug, {
             method: "PUT", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ...fields, view, revision: candidate.revision }),
+            body: JSON.stringify({ ...fields, view, revision: candidate.revision, workshop: candidate.workshop }),
         });
     }
 
@@ -201,7 +242,7 @@ export class SavedMapApiClient {
         try { record = JSON.parse(await new Blob(chunks).text()); }
         catch { throw new Error("Saved-map service returned an unreadable response. Try again shortly."); }
         if (!response.ok) {
-            throw new Error(typeof record?.detail === "string" ? record.detail : `Saved-map request failed (${response.status}). Try again shortly.`);
+            throw Object.assign(new Error(typeof record?.detail === "string" ? record.detail : `Saved-map request failed (${response.status}). Try again shortly.`), { status: response.status });
         }
         const fields = validateMapPublication(record);
         if (fields.slug !== slug) throw new Error("Saved-map service returned a different map.");

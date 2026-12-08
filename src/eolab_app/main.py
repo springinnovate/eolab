@@ -56,6 +56,7 @@ from eolab_app.catalog_keys import CatalogKeyStore
 from eolab_app.vector_field_values import CatalogVectorFieldValueQuery, VectorFieldValuePage
 from eolab_app.catalog.data_permissions import CatalogPermissionDenied, require_catalog_use
 from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware
+from eolab_app.routes.workshop_access import WorkshopAccess
 from eolab_app.routes.catalog_keys import create_catalog_keys_router
 from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
 from eolab_app.catalog.reconciliation import MissingItemReconciler
@@ -936,12 +937,18 @@ def create_app(
         read_drawing=read_drawing_source,
     )
     application.include_router(create_planning_scenarios_router(planning_scenarios))
-    application.include_router(create_saved_maps_router(saved_maps))
     catalog_keys = CatalogKeyStore()
-    application.add_middleware(CatalogPermissionMiddleware, keys=catalog_keys)
+    workshops = WorkshopAccess(
+        saved_maps, catalog_keys,
+        partial(read_access_item, catalog_client, app_global_configuration.catalog_internal_url),
+    )
+    application.include_router(create_saved_maps_router(saved_maps, workshops))
+    application.add_middleware(
+        CatalogPermissionMiddleware, keys=catalog_keys, workshop=workshops.allows
+    )
     application.include_router(create_catalog_keys_router(catalog_keys, app_global_configuration.admin_password))
     application.include_router(
-        create_saved_maps_admin_router(saved_maps, app_global_configuration.admin_password)
+        create_saved_maps_admin_router(saved_maps, app_global_configuration.admin_password, workshops)
     )
     application.include_router(
         create_catalog_router(
@@ -1161,7 +1168,8 @@ def create_app(
             The application HTML. Missing or invalid map names are reported by its viewer.
         """
         return FileResponse(
-            static_directory / "index.html", headers={"Cache-Control": "no-cache"}
+            static_directory / "index.html",
+            headers={"Cache-Control": "no-cache", "Referrer-Policy": "same-origin"},
         )
 
     application.mount(

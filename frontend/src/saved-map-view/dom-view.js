@@ -1,5 +1,6 @@
 /** DOM presentation and browser-link interaction for portable saved maps. */
 import { suggestMapLinkName } from "./api-client.js";
+import { reviewWorkshop, unlockWorkshop } from "./workshop-dialogs.js";
 import { VISITOR_CONTROLS_VERSION, visitorControlChoices, visitorInitialPanels } from "../visitor-controls.js";
 
 /** @typedef {ReadonlyArray<{id:string,title:string}>} PublisherModels */
@@ -350,7 +351,7 @@ export class SavedMapViewDomView {
         this.publishDialog.removeEventListener("cancel", this.blockCancel);
         if (busy) {
             this.publishDialog.addEventListener("cancel", this.blockCancel);
-            this.publishStatus.textContent = "Creating shared map…";
+            this.publishStatus.textContent = "Checking dataset permissions…";
         }
     }
 
@@ -360,6 +361,21 @@ export class SavedMapViewDomView {
      * @return {void}
      */
     showPublicationError(message) { this.publishStatus.textContent = message; }
+
+    /**
+     * Show the licenses and collect any required consent for the current map.
+     * @param {Object} review Server's current license and operation disclosure.
+     * @param {boolean} editing Whether the map already exists.
+     * @return {Promise<Object|undefined|null>} Workshop consent, public acceptance or cancellation.
+     */
+    reviewWorkshop(review, editing) { return reviewWorkshop(this.document, review, editing); }
+
+    /**
+     * Prompt for the participant password, allowing a retry on an incorrect entry.
+     * @param {function(string):Promise<null>} submit Redeem the password for this map.
+     * @return {Promise<boolean>} Whether the participant unlocked the map.
+     */
+    unlockWorkshop(submit) { return unlockWorkshop(this.document, submit); }
 
     /**
      * Show separate public and private links with their own open and copy actions.

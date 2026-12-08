@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
+from hmac import compare_digest
 from importlib.resources import files
 from secrets import token_hex
 from typing import Any, cast
@@ -13,6 +14,12 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
+from eolab_app.saved_maps.workshop_grants import (
+    STORED_WORKSHOP_GRANT,
+    WorkshopLayerGrant,
+    WorkshopPublication,
+    password_verifier,
+)
 
 from eolab_app.saved_maps.models import (
     CreateSavedMap,
@@ -116,11 +123,14 @@ class SavedMapStore:
                 files("eolab_app.saved_maps").joinpath("schema.sql").read_text()
             )
 
-    def create_saved_map(self, request: CreateSavedMap) -> PublishedSavedMap:
+    def create_saved_map(
+        self, request: CreateSavedMap, *, workshop: WorkshopPublication | None = None
+    ) -> PublishedSavedMap:
         """Store a new map without replacing an existing map with the same URL name.
 
         Args:
             request: Validated title, optional subtitle, URL name and map document.
+            workshop: Server-reviewed dataset grants and salted verifier, when required.
 
         Returns:
             Stored map with its creation timestamp and newly issued private edit token.
@@ -146,9 +156,11 @@ class SavedMapStore:
                     "This site's saved-map capacity is full. Contact the site administrator.",
                 )
             edit_token = token_hex(32)
+            if workshop and workshop.grants and not workshop.verifier:
+                raise SavedMapError(422, "Set a password for this workshop map.")
             cursor.execute(
-                "INSERT INTO saved_maps.maps (slug, title, subtitle, view, edit_token_digest) "
-                "VALUES (%s, %s, %s, %s, %s) "
+                "INSERT INTO saved_maps.maps (slug, title, subtitle, view, edit_token_digest, workshop_password, workshop_grants) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) "
                 'RETURNING slug, title, subtitle, view, revision, created_at AS "createdAt"',
                 (
                     request.slug,
@@ -156,18 +168,29 @@ class SavedMapStore:
                     request.subtitle,
                     Jsonb(request.view.model_dump(mode="json", exclude_unset=True)),
                     _map_edit_token_digest(edit_token),
+                    workshop.verifier if workshop else None,
+                    Jsonb(workshop.grants if workshop else []),
                 ),
             )
             return PublishedSavedMap.model_validate(
                 {**cursor.fetchone(), "editToken": edit_token}
             )
 
-    def get_saved_map(self, slug: str, *, edit_token: str | None = None) -> SavedMap:
+    def get_saved_map(
+        self,
+        slug: str,
+        *,
+        edit_token: str | None = None,
+        participant: str | None = None,
+        administrator: bool = False,
+    ) -> SavedMap:
         """Read an active map by its exact URL name; deleted maps are unavailable.
 
         Args:
             slug: Validated lowercase URL name.
             edit_token: Require this private edit token to match the map when supplied.
+            participant: Opaque workshop cookie presented by the participant.
+            administrator: The calling admin endpoint already verified site credentials.
 
         Returns:
             Stored title, subtitle, map document and creation timestamp.
@@ -177,15 +200,25 @@ class SavedMapStore:
         """
         with self.transaction() as cursor:
             cursor.execute(
-                'SELECT slug, title, subtitle, view, revision, created_at AS "createdAt" '
+                'SELECT slug, title, subtitle, view, revision, created_at AS "createdAt", '
+                "workshop_password IS NOT NULL AND NOT EXISTS (SELECT 1 FROM saved_maps.workshop_sessions s "
+                "WHERE s.digest=%(participant)s AND s.slug=maps.slug AND s.revision=maps.revision AND s.expires_at>now()) AS locked "
                 f"FROM saved_maps.maps WHERE {ACTIVE_MAP_CONDITION}",
-                {"slug": slug, "edit_token_digest": _map_edit_token_digest(edit_token)},
+                {
+                    "slug": slug,
+                    "edit_token_digest": _map_edit_token_digest(edit_token),
+                    "participant": sha256((participant or "").encode()).digest(),
+                },
             )
             row = cursor.fetchone()
             if row is None:
                 if edit_token is not None:
                     raise SavedMapError(403, INVALID_MAP_EDIT_LINK)
                 raise SavedMapError(404, "Saved map not found.")
+            if row.pop("locked") and not (administrator or edit_token):
+                raise SavedMapError(
+                    401, "Enter the workshop password to open this map."
+                )
             try:
                 return SavedMap.model_validate(row)
             except ValidationError as error:
@@ -193,6 +226,95 @@ class SavedMapStore:
                     422,
                     "This saved map has settings this site cannot open. Ask the map owner for an updated map.",
                 ) from error
+
+    def unlock_workshop(self, slug: str, password: str, address: str) -> str:
+        """Verify the workshop password and issue access tied to this map revision.
+
+        Args:
+            slug: Fixed URL name of a published workshop map.
+            password: Participant's submitted password.
+            address: Connecting address for bounded password attempts.
+
+        Returns:
+            A fresh opaque session cookie. Only its digest is stored.
+
+        Raises:
+            SavedMapError: If the map is absent, password is wrong or attempts are limited.
+        """
+        token = token_hex(32)
+        with self.transaction() as cursor:
+            cursor.execute(
+                "SELECT revision,workshop_password FROM saved_maps.maps WHERE slug=%s AND deleted_at IS NULL FOR SHARE",
+                (slug,),
+            )
+            row = cursor.fetchone()
+            if not row or not row["workshop_password"]:
+                raise SavedMapError(404, "Workshop map not found.")
+            cursor.execute(
+                "DELETE FROM saved_maps.workshop_attempts WHERE expires_at<=now()"
+            )
+            cursor.execute(
+                "DELETE FROM saved_maps.workshop_sessions WHERE expires_at<=now()"
+            )
+            address_digest = sha256(address.encode()).digest()
+            cursor.execute(
+                """INSERT INTO saved_maps.workshop_attempts AS previous
+                (slug,address_digest,attempts,expires_at) VALUES (%s,%s,1,now()+interval '5 minutes')
+                ON CONFLICT(slug,address_digest) DO UPDATE SET attempts=previous.attempts+1
+                WHERE previous.attempts<12 RETURNING attempts""",
+                (slug, address_digest),
+            )
+            if cursor.fetchone() is None:
+                raise SavedMapError(
+                    429, "Too many password attempts. Try again in five minutes."
+                )
+            verifier = row["workshop_password"]
+            correct = compare_digest(
+                verifier, password_verifier(password, verifier.split(".", 1)[0])
+            )
+            if correct:
+                cursor.execute(
+                    "DELETE FROM saved_maps.workshop_attempts WHERE slug=%s AND address_digest=%s",
+                    (slug, address_digest),
+                )
+                cursor.execute(
+                    """INSERT INTO saved_maps.workshop_sessions(digest,slug,revision,expires_at)
+                    VALUES (%s,%s,%s,now()+interval '12 hours')""",
+                    (sha256(token.encode()).digest(), slug, row["revision"]),
+                )
+        if not correct:
+            raise SavedMapError(403, "The workshop password is incorrect.")
+        return token
+
+    def participant_grant(
+        self, slug: str, token: str, collection: str, item_id: str
+    ) -> WorkshopLayerGrant | None:
+        """Find one exact published layer in an unlocked, current map revision.
+
+        Args:
+            slug: Workshop map's URL name.
+            token: Private cookie obtained by unlocking this map.
+            collection: Requested catalog collection.
+            item_id: Requested catalog item.
+
+        Returns:
+            Its stored delegation or None when the map, session or layer is unavailable.
+        """
+        with self.transaction() as cursor:
+            cursor.execute(
+                """SELECT grant_item FROM saved_maps.workshop_sessions s JOIN saved_maps.maps m
+                ON m.slug=s.slug AND m.revision=s.revision
+                CROSS JOIN LATERAL jsonb_array_elements(m.workshop_grants) AS grant_item
+                WHERE s.digest=%s AND s.slug=%s AND s.expires_at>now() AND m.deleted_at IS NULL
+                AND grant_item->>'collection'=%s AND grant_item->>'item'=%s""",
+                (sha256(token.encode()).digest(), slug, collection, item_id),
+            )
+            row = cursor.fetchone()
+            return (
+                STORED_WORKSHOP_GRANT.validate_python(row["grant_item"])
+                if row
+                else None
+            )
 
     def list_published_maps(self) -> list[PublishedMapSummary]:
         """List active and deleted maps for administration without loading documents.
@@ -379,7 +501,12 @@ class SavedMapStore:
             )
 
     def update_saved_map(
-        self, slug: str, request: UpdateSavedMap, *, edit_token: str | None = None
+        self,
+        slug: str,
+        request: UpdateSavedMap,
+        *,
+        edit_token: str | None = None,
+        workshop: WorkshopPublication | None = None,
     ) -> SavedMap:
         """Replace an active map's configuration if the revision and access still match.
 
@@ -388,6 +515,7 @@ class SavedMapStore:
             request: Validated replacement configuration and expected revision.
             edit_token: Private token required for a publisher's save. Administrators
                 can save with their existing authorization and no token.
+            workshop: Server-reviewed replacement grants, with an optional rotated password.
 
         Returns:
             Updated map with the same URL and creation time, and a new revision.
@@ -404,8 +532,11 @@ class SavedMapStore:
         with self.transaction() as cursor:
             cursor.execute(
                 "UPDATE saved_maps.maps SET title=%(title)s, subtitle=%(subtitle)s, "
-                "view=%(view)s, revision=revision+1 "
+                "view=%(view)s, revision=revision+1, workshop_grants=%(grants)s, "
+                "workshop_password=CASE WHEN %(protected)s THEN coalesce(%(verifier)s,workshop_password) END "
                 f"WHERE {ACTIVE_MAP_CONDITION} AND revision=%(revision)s "
+                "AND (workshop_password IS NULL OR %(reviewed)s) "
+                "AND (NOT %(protected)s OR %(verifier)s::text IS NOT NULL OR workshop_password IS NOT NULL) "
                 'RETURNING slug, title, subtitle, view, revision, created_at AS "createdAt"',
                 {
                     **map_access,
@@ -415,19 +546,32 @@ class SavedMapStore:
                         request.view.model_dump(mode="json", exclude_unset=True)
                     ),
                     "revision": request.revision,
+                    "grants": Jsonb(workshop.grants if workshop else []),
+                    "protected": bool(workshop and workshop.grants),
+                    "reviewed": workshop is not None,
+                    "verifier": workshop.verifier if workshop else None,
                 },
             )
             row = cursor.fetchone()
             if row is not None:
                 return SavedMap.model_validate(row)
             cursor.execute(
-                f"SELECT 1 FROM saved_maps.maps WHERE {ACTIVE_MAP_CONDITION}",
+                f"SELECT revision, workshop_password IS NOT NULL AS protected FROM saved_maps.maps WHERE {ACTIVE_MAP_CONDITION}",
                 map_access,
             )
-            if cursor.fetchone() is None:
+            current = cursor.fetchone()
+            if current is None:
                 if edit_token is not None:
                     raise SavedMapError(403, INVALID_MAP_EDIT_LINK)
                 raise SavedMapError(404, "Saved map not found.")
+            if (
+                current["revision"] == request.revision
+                and workshop
+                and workshop.grants
+                and not workshop.verifier
+                and not current["protected"]
+            ):
+                raise SavedMapError(422, "Set a password for this workshop map.")
             raise SavedMapError(
                 409,
                 "This map changed while you were editing it. Reload to see the latest version before saving.",

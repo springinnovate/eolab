@@ -10,7 +10,8 @@ import { SavedMapApiClient } from "../src/saved-map-view/api-client.js";
 export function createNamedMapFixture(initialView = null) {
   const fields = { slug: "survey", title: "Survey", subtitle: "" };
   const record = { ...fields, view: initialView, revision: 1 };
-  const publicationApi = new SavedMapApiClient(async (_url, request) => {
+  const publicationApi = new SavedMapApiClient(async (url, request) => {
+    if (url.endsWith("/review")) return Response.json({ datasets: [], password_required: false });
     if (request.method !== "GET") {
       Object.assign(record, JSON.parse(request.body));
       record.revision++;
