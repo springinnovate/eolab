@@ -104,7 +104,7 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(order:"name-ascending"|"name-descending"|"visible-first"|"layer-type")=>void} onSort Sort the drawing stack once.
  * @property {(key:string,name:string|null)=>void} onRename Set a catalog layer's custom name; null restores its source name.
  * @property {(key: string) => void} onRemove Remove one retained layer.
- * @property {(removal:LayerRemoval)=>void} onUndoRemove Restore the layer belonging to this card.
+ * @property {(removal:LayerRemoval, options?:{focusRestoredLayer?:boolean})=>void} onUndoRemove Restore a removed view, optionally keeping focus with the calling control.
  * @property {(removal:LayerRemoval)=>void} onDismissRemoval Close this card and forget its Undo.
  *
  * @typedef {Object} LayerRemoval
@@ -130,7 +130,11 @@ export class MapLayerStackView {
         this.styleTarget = null;
         this.dataRemoval = requireLayerStackElement(documentContext, "#data-removal");
         this.dataUndo = this.dataRemoval.querySelector("button");
-        this.dataUndo.addEventListener("click", () => this.handlers.onUndoRemove(this.latestRemoval));
+        this.dataUndo.addEventListener("click", () => {
+            if (this.dataUndo.getAttribute("aria-disabled") !== "true") {
+                this.handlers?.onUndoRemove(this.latestRemoval, {focusRestoredLayer: false});
+            }
+        });
         this.documentContext = documentContext;
         this.filterIndicators = documentContext.querySelector("#map-filter-indicators");
         /** @type {Map<string,{root:HTMLDivElement,label:HTMLElement,summary:HTMLSpanElement,edit:HTMLButtonElement}>} Stable filter controls in the persistent map toolbar. */
@@ -225,11 +229,15 @@ export class MapLayerStackView {
     showRemovals(removals, restoring, latest) {
         if (!this.allowRemoval) return;
         this.latestRemoval = latest;
+        if (!latest && this.documentContext.activeElement === this.dataUndo) {
+            this.documentContext.querySelector("#toggle-catalog-workspace").focus({preventScroll: true});
+        }
         this.dataRemoval.hidden = !latest;
         if (latest) {
-            this.dataRemoval.querySelector("span").textContent = latest.error ?? `Removed ${latest.snapshot.label}`;
+            this.dataRemoval.querySelector("span").textContent = latest.error ?? (latest === restoring
+                ? `Restoring ${latest.snapshot.label}…` : `Removed ${latest.snapshot.label}`);
             this.dataUndo.setAttribute("aria-label", `Undo removal of ${latest.snapshot.label}`);
-            this.dataUndo.disabled = restoring !== null;
+            this.dataUndo.setAttribute("aria-disabled", String(restoring !== null));
         }
         const cards = new Map();
         for (const removal of removals) {

@@ -1207,6 +1207,22 @@ test("deleting a source cancels its pending Undo without affecting another layer
     assert.deepEqual(h.controller.snapshots().map(layer => layer.item.id), ["c", "b"]);
 });
 
+test("restoring from Add data keeps focus there while a Map layers Undo can focus its restored row", async () => {
+    const {controller, view, adapter} = undoFixture();
+    const item = catalogItem("rainfall"), key = getCatalogItemKey(item);
+    const render = view.render.bind(view), focus = [];
+    view.render = (layers, active, target) => { render(layers, active); if (target) focus.push(target); };
+    await controller.show(item, adapter);
+    controller.removeWithUndo(key);
+    focus.length = 0;
+    await controller.undoLayerRemoval(view.latestRemoval, {focusRestoredLayer: false});
+    assert.equal(controller.getRecord(key).entry.key, key);
+    assert.deepEqual(focus, []);
+    controller.removeWithUndo(key);
+    await controller.undoLayerRemoval(view.latestRemoval);
+    assert.deepEqual(focus.at(-1), {key, action: "remove"});
+});
+
 test("each explicit removal stays undoable, including the final layer, across internal removals", async () => {
     const { controller, view, adapter } = undoFixture();
     for (const id of ["a", "b", "c"]) await controller.show(catalogItem(id), adapter);

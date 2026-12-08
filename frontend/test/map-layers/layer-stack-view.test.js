@@ -245,6 +245,7 @@ class FakeLayerStackDocument extends EventTarget {
       ["#raster-layer-list", new FakeLayerStackElement("ol", this)],
       ["#raster-layer-stack-status", new FakeLayerStackElement("p", this)],
       ["#map-layer-counts", new FakeLayerStackElement("span", this)],
+      ["#toggle-catalog-workspace", new FakeLayerStackElement("button", this)],
       ["#map-layers-show-all", new FakeLayerStackElement("button", this)],
       ["#map-layers-hide-all", new FakeLayerStackElement("button", this)],
       ["#map-layers-sort", new FakeLayerStackElement("select", this)],
@@ -516,7 +517,7 @@ test("calculator help debounces hover but opens immediately for focus and touch"
   const escape = interactionEvent("keydown", {key: "Escape"});
   doc.dispatchEvent(escape);
   assert.equal(escape.defaultPrevented, true);
-  assert.equal(workspaceEscapes, 0, "dismissing help must not also collapse Map contents");
+  assert.equal(workspaceEscapes, 0, "dismissing help must not also collapse Map layers");
   assert.equal(tooltip.hidden, true);
   assert.equal(calculator.getAttribute("aria-describedby"), tooltip.id);
   const secondEscape = interactionEvent("keydown", {key: "Escape"});
@@ -1822,7 +1823,7 @@ test("Add data Undo follows the latest removal even when a same-named view sorts
   const bottom = {...LAYERS[0], key: "copy-bottom"}, top = {...bottom, key: "copy-top"};
   const first = {snapshot: bottom, cardIndex: 1, error: null};
   const latest = {snapshot: top, cardIndex: 0, error: null};
-  view.bind({onUndoRemove: removal => restored.push(removal.snapshot.key)});
+  view.bind({onUndoRemove: (removal, options) => restored.push([removal.snapshot.key, options])});
   view.render([top, bottom], null);
   const notice = doc.querySelector("#data-removal"), undo = notice.querySelector("button");
   view.showRemovals([first], null, first);
@@ -1832,15 +1833,28 @@ test("Add data Undo follows the latest removal even when a same-named view sorts
   assert.equal(notice.hidden, false);
   assert.equal(notice.querySelector("span").textContent, "Removed " + top.label);
   assert.equal(undo.getAttribute("aria-label"), "Undo removal of " + top.label);
+  undo.focus();
   undo.dispatchEvent(new Event("click"));
   view.showRemovals([latest, first], latest, latest);
-  assert.equal(undo.disabled, true);
+  assert.equal(undo.getAttribute("aria-disabled"), "true");
+  assert.equal(undo.disabled, false, "Undo stays keyboard-focused while the source restores");
+  undo.dispatchEvent(new Event("click"));
+  assert.equal(restored.length, 1);
   view.showRemovals([first], null, first);
-  assert.equal(undo.disabled, false);
+  assert.equal(undo.getAttribute("aria-disabled"), "false");
+  assert.ok(doc.activeElement === undo);
   undo.dispatchEvent(new Event("click"));
   view.showRemovals([], null);
-  assert.deepEqual(restored, [top.key, bottom.key]);
+  assert.deepEqual(restored, [[top.key, {focusRestoredLayer: false}], [bottom.key, {focusRestoredLayer: false}]]);
   assert.equal(notice.hidden, true);
+  assert.ok(doc.activeElement === doc.querySelector("#toggle-catalog-workspace"));
+
+  view.showRemovals([first], null, first);
+  undo.focus();
+  view.showRemovals([first], first, first);
+  doc.querySelector("#map-layers-sort").focus();
+  view.showRemovals([], null);
+  assert.ok(doc.activeElement === doc.querySelector("#map-layers-sort"), "a user who moves during restoration keeps focus");
 });
 
 test("revealing one same-named temporal view focuses its retained row without changing visibility or order", () => {
