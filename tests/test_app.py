@@ -822,6 +822,8 @@ def test_raster_statistics_sample_a_projected_catalog_raster(
         "estimated": False,
         "sampleMinimum": 10.0,
         "sampleMaximum": 40.0,
+        "sampleMean": 25.0,
+        "sampleStandardDeviation": pytest.approx(125 ** 0.5),
         "percentiles": {"p05": 11.5, "p50": 25.0, "p95": 38.5},
         "histogram": response_document["histogram"],
         "suggestedRange": {
@@ -862,6 +864,8 @@ def test_raster_statistics_sample_a_projected_catalog_raster(
         "estimated": False,
         "sampleMinimum": 10.0,
         "sampleMaximum": 30.0,
+        "sampleMean": 20.0,
+        "sampleStandardDeviation": 10.0,
         "percentiles": {"p05": 11.0, "p50": 20.0, "p95": 29.0},
         "histogram": selected_document["histogram"],
         "suggestedRange": {

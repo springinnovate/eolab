@@ -328,6 +328,34 @@ BOX_PREVIEW_MAX_OVERVIEW_DIMENSION = 2048
 BOX_PREVIEW_ALGORITHM = "box-statistics-native-or-nearest-v2"
 
 
+def _sample_moments(
+    values: NDArray[numpy.float64],
+    magnitude: float,
+    statistics: tuple[BoxStatistic, ...],
+) -> dict[BoxStatistic, float]:
+    """Return the requested mean and population deviation in the original band units.
+
+    Args:
+        values: Nonempty finite pixels included in this sample.
+        magnitude: Largest absolute value in the sample.
+        statistics: Requested measures. Only mean and stdev are computed here.
+
+    Returns:
+        Selected moments keyed by their statistic names.
+    """
+    bound, exponent = math.frexp(magnitude)
+    scaled = numpy.ldexp(values, -exponent)
+    results: dict[BoxStatistic, float] = {}
+    if "mean" in statistics:
+        mean = float(numpy.mean(scaled))
+        results["mean"] = math.ldexp(max(-bound, min(bound, mean)), exponent)
+    if "stdev" in statistics:
+        # Center near the data before computing deviations of tightly clustered values.
+        deviation = float(numpy.std(scaled - scaled[0]))
+        results["stdev"] = math.ldexp(min(deviation, bound), exponent)
+    return results
+
+
 def _summarize_box_pixels(
     valid: NDArray[numpy.float64],
     statistics: tuple[BoxStatistic, ...],
@@ -349,18 +377,7 @@ def _summarize_box_pixels(
     if valid.size:
         if "mean" in statistics or "stdev" in statistics:
             magnitude = max(abs(float(valid.min())), abs(float(valid.max())))
-            # A power of two preserves mantissas while keeping both moments finite.
-            bound, exponent = math.frexp(magnitude)
-            scaled = numpy.ldexp(valid, -exponent)
-            if "mean" in statistics:
-                mean = float(numpy.mean(scaled))
-                results["mean"] = math.ldexp(max(-bound, min(bound, mean)), exponent)
-            if "stdev" in statistics:
-                # Subtract a nearby origin before centering tightly clustered values.
-                deviation = float(numpy.std(scaled - scaled[0]))
-                # Both the mean magnitude and the population deviation are at most
-                # the largest absolute input. Rounding at that bound must stay finite.
-                results["stdev"] = math.ldexp(min(deviation, bound), exponent)
+            results.update(_sample_moments(valid, magnitude, statistics))
         for statistic in dict.fromkeys(statistics):
             if isinstance(statistic, PercentAbove):
                 results[statistic] = 100 * numpy.count_nonzero(valid > statistic.threshold) / valid.size
@@ -607,7 +624,7 @@ def summarize_raster_sample(
     *,
     retain_histogram_sample: bool = True,
 ) -> RasterStatistics:
-    """Calculate counts, percentiles and a histogram from masked raster samples.
+    """Calculate sample moments, counts, percentiles and a histogram from the valid pixels.
 
     Args:
         sample: Band-one values from the neutral raster reader, whose mask
@@ -631,6 +648,7 @@ def summarize_raster_sample(
 
     sample_minimum = float(numpy.min(sample_values))
     sample_maximum = float(numpy.max(sample_values))
+    moments = _sample_moments(sample_values, max(abs(sample_minimum), abs(sample_maximum)), ("mean", "stdev"))
     p05, p50, p95 = (
         float(value)
         for value in numpy.percentile(sample_values, (5, 50, 95))
@@ -688,6 +706,8 @@ def summarize_raster_sample(
         estimated=sampling_method == "sampleGrid",
         sampleMinimum=sample_minimum,
         sampleMaximum=sample_maximum,
+        sampleMean=moments["mean"],
+        sampleStandardDeviation=moments["stdev"],
         percentiles=RasterPercentiles(p05=p05, p50=p50, p95=p95),
         histogram=histogram,
         suggestedRange=suggested_range,

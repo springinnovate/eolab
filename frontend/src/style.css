@@ -4799,7 +4799,7 @@ article.raster-histogram-summary {
 #map-histogram-panel .raster-histogram-summary-name { font-size: 0.88rem; line-height: 1.3; }
 #map-histogram-panel .histogram-bar-height-scale { width: fit-content; gap: 4px; font-size: 0.76rem; }
 #map-histogram-panel { container: histogram-panel / inline-size; }
-#map-histogram-panel :is(.histogram-chart-toolbar, .histogram-navigator, .raster-percentile-controls) {
+#map-histogram-panel :is(.histogram-chart-toolbar, .raster-percentile-controls) {
   box-sizing: border-box;
   inline-size: 100%;
   max-inline-size: 26rem;
@@ -5469,14 +5469,15 @@ article.raster-histogram-summary {
 }
 .histogram-navigator {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, min(60%, 13rem));
-  column-gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  row-gap: 2px;
   align-items: center;
   min-width: 0;
 }
 .histogram-overview {
   position: relative;
-  height: 24px;
+  height: 30px;
   margin-inline: 10px;
   border: 1px solid var(--border-1);
   border-radius: var(--radius);
@@ -5540,21 +5541,18 @@ article.raster-histogram-summary {
 .histogram-overview-ticks {
   grid-column: 1;
   grid-row: 2;
-  container: histogram-ticks / inline-size;
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+  align-items: center;
+  padding-inline: 9px;
   gap: 3px;
   font-size: 10px;
 }
-@container histogram-ticks (max-width: 11rem) {
-  .histogram-overview-ticks span:nth-child(2):not(:last-child) { display: none; }
-}
+.histogram-overview-ticks span:last-child { text-align: end; }
 .histogram-overview-ticks span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .histogram-range-fields {
-  grid-column: 2;
-  grid-row: 1 / 3;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: repeat(2,minmax(0,1fr));
   align-items: end;
   gap: 4px;
   font-size: 0.76rem;
@@ -5576,7 +5574,9 @@ article.raster-histogram-summary {
 }
 .histogram-limit-field input:not(:focus):not([aria-invalid="true"]) { color: transparent; }
 .histogram-limit-field input:is(:focus, [aria-invalid="true"]) + span { visibility: hidden; }
-.histogram-range-fields .secondary-button { margin: 0; min-height: 24px; padding: 2px 5px; white-space: nowrap; }
+.histogram-range-actions { display: flex; justify-content: space-between; gap: 6px; margin-top: 7px; }
+.histogram-range-actions .secondary-button { margin: 0; min-height: 24px; padding: 2px 7px; }
+.histogram-range-popover > strong { display: block; margin-bottom: 5px; }
 .histogram-range-status { grid-column: 1 / -1; margin: 2px 0; font-size: 0.72rem; color: var(--text-2); }
 .histogram-range-status:empty { display: none; }
 .histogram-range-fields input[aria-invalid="true"] { border-color: var(--status-danger); }
@@ -5586,10 +5586,51 @@ article.raster-histogram-summary {
   .histogram-grip::before { content: ""; position: absolute; inset: -11px 0; }
   .histogram-grip-minimum, .histogram-grip-maximum { width: 24px; }
 }
-@container histogram-panel (max-width: 20rem) {
-  .histogram-navigator { grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
-  .histogram-range-fields { grid-column: 1; grid-row: 3; }
-  .histogram-range-fields label { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px; }
+article.raster-histogram-summary:has(> .histogram-statistics-menu) { grid-template-columns: minmax(0,1fr) auto; }
+article.raster-histogram-summary > * { grid-column: 1 / -1; }
+article.raster-histogram-summary > .raster-histogram-summary-name { grid-column: 1; align-self: center; }
+article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; grid-row: 1; }
+#histogram-header-statistics:empty, #raster-histogram-statistics-menu:empty { display: none; }
+#histogram-header-statistics { margin-inline-start: auto; }
+.histogram-text-action {
+  min-height: 24px; margin: 0; padding: 2px 4px; border: 0; border-radius: 2px;
+  background: transparent; color: var(--brand-hover); font: 500 0.8rem/1.25 var(--font-sans);
+  text-decoration: underline; text-underline-offset: 2px; white-space: nowrap;
+}
+.histogram-text-action:is(:hover,:focus-visible) { background: var(--surface-selected); }
+.histogram-popover {
+  width: min(15rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); padding: 9px 11px;
+  border: 1px solid var(--border-1); border-radius: var(--radius); box-shadow: var(--elevation-panel);
+  background: var(--surface-2); color: var(--text-1); font: 0.86rem/1.35 var(--font-sans);
+}
+@supports (position-area: bottom) {
+  .histogram-popover { inset: auto; margin: 4px 0; position-area: bottom span-left; justify-self: end; position-try-fallbacks: flip-block, flip-inline; }
+  .histogram-range-popover { position-area: top center; justify-self: center; }
+}
+.histogram-popover fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.histogram-popover legend { margin-bottom: 3px; padding: 0; font-weight: 600; }
+.histogram-popover fieldset label { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 7px; min-height: 25px; }
+.histogram-popover fieldset input { margin: 0; }
+.histogram-popover label[data-outside="true"]::after {
+  content: "Outside displayed range"; grid-column: 2 / -1; margin-top: -5px; color: var(--text-3); font-size: 0.72rem;
+}
+.histogram-popover fieldset span:last-child, .histogram-popover dd { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.histogram-popover dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--border-2); }
+.histogram-popover dd { margin: 0; text-align: end; }
+.histogram-statistic-guide line { stroke: var(--text-2); stroke-width: 1.25; }
+.histogram-statistic-guide circle, .histogram-statistic-label text { fill: var(--text-1); }
+.histogram-statistic-label { cursor: pointer; font: 500 12px var(--font-sans); font-variant-numeric: tabular-nums; }
+.histogram-statistic-label rect { fill: var(--surface-2); }
+.histogram-statistic-label:is(:hover,:focus-visible) rect { fill: var(--surface-selected); }
+.histogram-statistic-number { text-decoration: underline dotted; text-underline-offset: 2px; }
+.histogram-copy-feedback {
+  position: fixed; inset: auto; margin: 0; padding: 4px 8px; border: 0; border-radius: var(--radius);
+  background: var(--text-1); color: var(--surface-2); box-shadow: var(--elevation-control); font: 0.8rem/1.4 var(--font-sans);
+}
+.histogram-copy-feedback label { display: grid; gap: 4px; }
+@media (pointer: coarse) {
+  .histogram-text-action, .histogram-popover fieldset label, .histogram-range-actions button { min-height: 44px; }
+  .histogram-range-fields input { min-height: 36px; font-size: 16px; }
 }
 .histogram-axis-clipped {
   stroke: var(--text-1);
