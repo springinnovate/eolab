@@ -22,9 +22,11 @@ export class AnnotationController {
      * @param {import("./panel-view.js").AnnotationPanelView} options.panel Annotation editor presentation.
      * @param {(editing:boolean)=>void} options.onEditingChange Composition-owned mode change.
      * @param {()=>void} [options.onHoverInvalidated] Clear composed hover after polygon changes.
+     * @param {(position:{lng:number,lat:number},hits:Array<{name:string,layerName:string,open:()=>void}>)=>void} [options.onInspectedPolygonsChange] Present current drawing hits and their existing details actions through composition.
      * @param {Document} [options.document=globalThis.document] Application document.
      * @param {AnnotationStorage} [options.storage] Device persistence provider.
      * @param {import("./source-api.js").DrawingSourceApi|null} [options.sourceApi=null] Optional reusable drawing-source persistence.
+     * @param {(key:string)=>void} [options.onLayerCreated] Reveal the new named drawing in Map layers.
      * @param {(id:string)=>void} [options.onShare] Composition-owned sharing request.
      * @param {(id:string,color:string)=>void} [options.onColor] Save this contributor's shared polygon color through composition.
      * @param {(id:string)=>void} [options.onRenameContributor] Open contributor-name editing through composition.
@@ -33,7 +35,7 @@ export class AnnotationController {
      * @param {()=>void} [options.onCommittedChange] Notifies composition after successful device persistence.
      * @param {string|null} [options.mapSlug=null] Published-map URL name supplied by composition for download filenames.
      */
-    constructor({ leaflet, map, mapLayers, panel, onEditingChange, onHoverInvalidated = () => {}, document = globalThis.document, storage = new AnnotationStorage(), sourceApi = null, onShare = () => {}, onColor = () => {}, onRenameContributor = () => {}, onCommittedChange = () => {}, onFilter = () => {}, requestEditing = () => true, mapSlug = null }) {
+    constructor({ leaflet, map, mapLayers, panel, onEditingChange, onHoverInvalidated = () => {}, onInspectedPolygonsChange, document = globalThis.document, storage = new AnnotationStorage(), sourceApi = null, onLayerCreated = () => {}, onShare = () => {}, onColor = () => {}, onRenameContributor = () => {}, onCommittedChange = () => {}, onFilter = () => {}, requestEditing = () => true, mapSlug = null }) {
         this.leaflet = leaflet;
         this.map = map;
         this.mapLayers = mapLayers;
@@ -62,9 +64,11 @@ export class AnnotationController {
         this.controls = new Map();
         this.styleEditingEnabled = true;
         this.layers = new Map();
+        this.inspectionPosition = null;
         this.inspectionMatches = [];
         this.inspectedPolygon = null;
         this.onHoverInvalidated = onHoverInvalidated;
+        this.onInspectedPolygonsChange = onInspectedPolygonsChange;
         this.loaded = false;
         this.clearedFilterLayerIds = new Set();
         this.savedSharingLayers = [];
@@ -81,7 +85,28 @@ export class AnnotationController {
         this.retryButton = document.querySelector("#retry-annotation-save");
         this.drawButton = document.querySelector("#draw-private-polygon");
         this.fileStatus = document.querySelector("#annotation-file-status");
-        this.drawButton.addEventListener("click", () => this.drawPrivatePolygon());
+        const newLayer = document.querySelector("#new-drawing-layer");
+        const name = newLayer.elements.layerName;
+        /** Show the naming form or return focus to New drawing layer. @param {boolean} open Form visibility. @return {void} */
+        const showNameForm = open => {
+            newLayer.hidden = !open;
+            this.drawButton.setAttribute("aria-expanded", String(open));
+            (open ? name : this.drawButton).focus();
+        };
+        this.drawButton.addEventListener("click", () => showNameForm(newLayer.hidden));
+        newLayer.querySelector("[data-cancel]").addEventListener("click", () => showNameForm(false));
+        newLayer.addEventListener("submit", event => {
+            event.preventDefault();
+            const label = name.value.trim();
+            if (!label) { name.focus(); return; }
+            this.perform(() => {
+                const layer = this.createPrivateLayer(label);
+                newLayer.reset();
+                showNameForm(false);
+                onLayerCreated(`local:annotation:${layer.id}`);
+                this.revealDrawing(layer.id);
+            });
+        });
         this.undoButton.addEventListener("click", () => this.perform(() => this.undoPolygonDeletion()));
         this.retryButton.addEventListener("click", () => this.retrySaving());
         this.beforeUnload = event => { if (this.hasUnsavedChanges()) { event.preventDefault(); event.returnValue = ""; } };
@@ -161,12 +186,8 @@ export class AnnotationController {
     drawPrivatePolygon(onFinish = null) {
         let started = false;
         this.perform(() => {
-            if (!this.loaded) throw new Error(this.status.textContent || "Wait for saved polygons to open before drawing.");
-            if (this.model.draft) throw new Error("Save or cancel the current polygon before creating another layer.");
-            const layer = this.model.createLayer();
-            this.attachLayer(layer);
+            const layer = this.createPrivateLayer();
             this.panel.showLayer(`local:annotation:${layer.id}`);
-            void this.save();
             this.beginPolygon(layer.id);
             if (onFinish && this.model.draft?.layerId === layer.id) {
                 this.filterDrawing = {id: layer.id, onFinish};
@@ -174,6 +195,21 @@ export class AnnotationController {
             }
         });
         if (onFinish && !started) onFinish(null);
+    }
+
+    /** Create and retain an empty device drawing layer. Tool-driven drawing may use the default name.
+     * @param {string} [name] User-entered layer name.
+     * @return {import("./model.js").AnnotationLayer} Newly retained drawing layer.
+     * @throws {Error} If drawings are loading, a polygon is being edited or the device limit is reached.
+     */
+    createPrivateLayer(name) {
+        if (!this.loaded) throw new Error(this.status.textContent || "Wait for saved polygons to open before drawing.");
+        if (this.model.draft) throw new Error("Save or cancel the current polygon before creating another layer.");
+        const layer = this.model.createLayer();
+        if (name) layer.name = name;
+        this.attachLayer(layer);
+        void this.save();
+        return layer;
     }
 
     /** Restore your server contribution as a local editable layer after joining.
@@ -414,9 +450,9 @@ export class AnnotationController {
             },
             createState: () => layer,
             createLayer: () => rendering,
-            snapshot: () => ({ datasetKind: "annotation", typeLabel: this.shared.has(layer.id) ? "Shared layer" : layer.drawingSource ? "Saved drawing" : "Local layer",
+            snapshot: () => ({ datasetKind: "annotation", typeLabel: this.shared.has(layer.id) ? "Shared drawing" : "Drawing",
                 legend: this.layerLegend(layer),
-                canFilter: true, detailsControl: controls.edit, primaryControl: controls.cardActions, stylePanelId: "annotations-panel",
+                canFilter: true, detailsControl: controls.edit, primaryControl: controls.cardActions,
                 filterActive: layer.filter.enabled && !!layer.filter.rules.length,
                 filterStatus: this.clearedFilterLayerIds.has(layer.id) ? "Saved filter cleared—all polygons included" : (layer.filter.enabled && layer.filter.rules.length)
                     ? `${matchingAnnotationPolygons(this.displayLayer(layer)).length} of ${this.displayLayer(layer).polygons.length} polygons match` : null }),
@@ -782,30 +818,49 @@ export class AnnotationController {
     /**
      * Open annotation details for a map click; composition still handles raster and catalog-vector sampling.
      * @param {{lat:number,lng:number}} position Click location.
+     * @param {{activate?:boolean}} [options] Whether to open and focus polygon controls for this pick.
      * @return {boolean} Whether a visible annotation polygon was selected.
      */
-    inspectAt(position) {
+    inspectAt(position, {activate = true} = {}) {
         this.clearInspection();
         this.inspectionMatches = this.polygonsAt(position);
         if (!this.inspectionMatches.length) return false;
-        this.selectInspectionMatch(0);
+        this.inspectionPosition = {lng: position.lng, lat: position.lat};
+        this.selectInspectionMatch(0, activate);
+        this.publishInspectedPolygons();
         return true;
     }
 
     /**
      * Highlight an overlap choice and reveal its owner-supplied controls in the existing panel.
      * @param {number} index Index in the current click's polygon matches.
+     * @param {boolean} [activate=true] Reveal the panel, or update only its retained result and map highlight.
      * @return {void}
      */
-    selectInspectionMatch(index) {
+    selectInspectionMatch(index, activate = true) {
         const hit = this.inspectionMatches[index];
         if (!hit) return;
         for (const controls of this.controls.values()) controls.clearPolygonInspection();
         for (const [id, rendering] of this.layers) rendering.setInspectedPolygon(id === hit.layerId ? hit.polygon.id : null);
         this.inspectedPolygon = { layerId: hit.layerId, polygonId: hit.polygon.id };
-        this.controls.get(hit.layerId).showPolygonInspection(hit, this.inspectionMatches, choice => this.selectInspectionMatch(choice), true);
+        this.controls.get(hit.layerId).showPolygonInspection(hit, this.inspectionMatches, choice => this.selectInspectionMatch(choice), activate);
+        if (!activate) return;
         this.panel.showLayer(`local:annotation:${hit.layerId}`);
         this.controls.get(hit.layerId).inspection.scrollIntoView({ block: "nearest" });
+    }
+
+    /** Offer the names of drawing hits and actions that reopen the same polygons while they remain available.
+     * @return {void}
+     */
+    publishInspectedPolygons() {
+        if (!this.inspectionPosition) return;
+        this.onInspectedPolygonsChange?.(this.inspectionPosition, this.inspectionMatches.map(({layerId, layerName, polygon}) => ({
+            name: polygon.name, layerName,
+            open: () => {
+                const index = this.inspectionMatches.findIndex(hit => hit.layerId === layerId && hit.polygon.id === polygon.id);
+                if (index >= 0) this.selectInspectionMatch(index);
+            },
+        })));
     }
 
     /** Clear temporary hover, highlight and details without deleting any polygon. @return {void} */
@@ -815,6 +870,8 @@ export class AnnotationController {
         for (const rendering of this.layers.values()) rendering.setInspectedPolygon(null);
         this.inspectionMatches = [];
         this.inspectedPolygon = null;
+        this.publishInspectedPolygons();
+        this.inspectionPosition = null;
     }
 
     /**
@@ -835,16 +892,16 @@ export class AnnotationController {
         const hit = this.inspectionMatches.find(item => item.layerId === this.inspectedPolygon.layerId && item.polygon.id === this.inspectedPolygon.polygonId);
         if (!hit) { this.clearInspection(); return; }
         this.controls.get(hit.layerId).showPolygonInspection(hit, this.inspectionMatches, choice => this.selectInspectionMatch(choice));
+        this.publishInspectedPolygons();
     }
 
     /**
-     * Open an annotation's panel at its Style, Filter or Info controls if it owns the key.
+     * Open an annotation's panel at its Filter or Info controls if it owns the key.
      * @param {string} key Retained map-layer key.
-     * @param {"style"|"filter"|"info"} action Requested control.
+     * @param {"filter"|"info"} action Requested control.
      * @return {boolean} Whether annotations handled this intent.
      */
     openControls(key, action) {
-        if (action === "style" && !this.styleEditingEnabled) return false;
         const record = this.mapLayers.getRecord(key);
         if (record?.entry.item !== null) return false;
         const controls = this.controls.get(record?.state?.id);
@@ -853,6 +910,14 @@ export class AnnotationController {
         this.panel.showLayer(key);
         controls.open(action);
         return true;
+    }
+
+    /** Return the retained appearance form for a drawing, including its contributor permissions.
+     * @param {string} key Retained map-layer identity.
+     * @return {HTMLElement|null} Drawing-owned form, or null for other layer types.
+     */
+    appearanceFor(key) {
+        return this.controls.get(this.mapLayers.getRecord(key)?.state?.id)?.appearance ?? null;
     }
 
     /** Apply the map's style choice to current and subsequently attached drawings.

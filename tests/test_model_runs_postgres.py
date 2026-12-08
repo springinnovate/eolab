@@ -1176,6 +1176,299 @@ def drawing_attachment(collection: dict[str, Any]) -> tuple[dict[str, Any], dict
     return selection, {key: document}
 
 
+def test_monthly_aet_publishes_four_maps_and_records_all_input_bands(
+    model_boundary: Any, boundary: Any
+) -> None:
+    """Submit a monthly raster, download the four maps and verify the run record.
+
+    Args:
+        model_boundary: Model HTTP client, native worker and artifact access.
+        boundary: Original catalog sources and a disposable polygon workspace.
+    """
+    from eolab_app.catalog.geotiff import build_stac_item
+    from eolab_app.processing.native_processes import create_native_process
+    from test_monthly_aet import write_monthly_forcing
+
+    vectors, _, original, _, _ = boundary
+    client, worker, _ = model_boundary
+    forcing = original.with_name("aet-inputs-2024-02.tif")
+    write_monthly_forcing(forcing)
+    item = build_stac_item(original.parent, forcing)
+    vectors.app.state.additional_raster_items[item["id"]] = item
+    polygon = original.with_name("aet-study.gpkg")
+    write_geopackage_layer(
+        polygon, "study", crs="EPSG:4326", geometry=rectangle(0, 1, 2, 2)
+    )
+    request = model_request(
+        client,
+        "monthly-aet",
+        inputs={
+            "raster": {"collectionId": item["collection"], "itemId": item["id"]},
+            "area": {"selection": register_selection(vectors, polygon), "fields": {}},
+        },
+    )
+    assert (
+        post_model_run(
+            client, {**request, "parameters": {"ndvi_change": 2}}
+        ).status_code
+        == 422
+    )
+    run = submit(client, request)
+    worker.native = create_native_process(worker.limits)
+    try:
+        assert client.portal.call(worker.run_once)
+    finally:
+        client.portal.call(worker.native.close)
+    base = f"/api/processing/jobs/{run['jobId']}"
+    ready = client.get(base).json()
+    assert ready["status"] == "ready", ready
+    assert ready["result"]["validPixels"] == 2
+    files = {
+        file["name"]: file for file in client.get(base + "/artifacts").json()["files"]
+    }
+    expected = {
+        "aet": 102.33690124,
+        "transpiration": 0,
+        "soil_evaporation": 49.94217933,
+        "interception": 52.39472191,
+    }
+    for name, mm in expected.items():
+        response = client.get(files[name]["url"])
+        assert response.status_code == 200
+        with rasterio.MemoryFile(response.content) as memory, memory.open() as output:
+            numpy.testing.assert_allclose(
+                output.read(1, masked=True).compressed(), [mm, 0], atol=1e-7
+            )
+            assert output.units == ("mm",)
+            assert output.tags()["AET_MONTH"] == "2024-02"
+    execution = parse_yaml(client.get(base + "/run-yaml").content, run=True)[
+        "execution"
+    ]
+    assert execution["sources"]["raster"]["band"] == "all"
+    assert execution["numericalPolicy"]["days"] == 29
+    assert client.get(files["provenance"]["url"]).json()["validPixels"] == 2
+
+
+@pytest.mark.parametrize("use_forest_polygon", [False, True])
+def test_forest_scenario_uses_fixed_catalog_rasters(
+    boundary: Any,
+    model_boundary: Any,
+    use_forest_polygon: bool,
+) -> None:
+    """Run through HTTP with only the study polygons, event rain and optional forest area.
+
+    Args:
+        boundary: Real catalog selection endpoint and mounted source reader.
+        model_boundary: Session-scoped Processing client, worker and published outputs.
+        use_forest_polygon: Restrict conversion to half the cell through the normal drawing input.
+    """
+    from app_support import mounted_geotiff_item
+    from eolab_app.processing.native_processes import create_native_process
+    from rasterio.transform import from_origin
+
+    vectors, _, original, _, _ = boundary
+    client, worker, _ = model_boundary
+    models = client.get("/api/processing/models").json()["models"]
+    recipe = next(model for model in models if model["id"] == "storm-runoff")
+    assert recipe["version"] == "2.0.0"
+    assert set(recipe["inputs"]) == {"area", "forest_area"}
+    for name, code in (("cover", 130), ("soil", 2)):
+        ref = recipe["steps"][0]["inputs"]["landscape"]["value"][name]
+        path = original.with_name(f"{name}.tif")
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=1,
+            height=1,
+            count=1,
+            dtype="uint8",
+            crs="EPSG:4326",
+            transform=from_origin(0, 0.01, 0.01, 0.01),
+            nodata=255,
+        ) as writer:
+            writer.write(numpy.array([[code]], dtype="uint8"), 1)
+        vectors.app.state.additional_raster_items[ref["itemId"]] = {
+            **mounted_geotiff_item(path.as_uri()),
+            "id": ref["itemId"],
+        }
+    site = original.with_name("study.gpkg")
+    write_geopackage_layer(
+        site, "study", crs="EPSG:4326", geometry=rectangle(0, 0, 0.01, 0.01)
+    )
+    inputs = {
+        "area": {"selection": register_selection(vectors, site), "fields": {}},
+        "forest_area": None,
+    }
+    documents = {}
+    if use_forest_polygon:
+        target, documents = drawing_input(rectangle(0, 0, 0.005, 0.01))
+        inputs["forest_area"] = {"selection": target, "fields": {}}
+    body = model_request(
+        client,
+        "storm-runoff",
+        inputs=inputs,
+        parameters={"rainfall_mm": 50},
+    )
+    run = submit(client, body, documents)
+    url = f"/api/processing/jobs/{run['jobId']}"
+    worker.native = create_native_process(worker.limits)
+    try:
+        assert client.portal.call(worker.run_once)
+    finally:
+        client.portal.call(worker.native.close)
+    ready = client.get(url).json()
+    assert ready["status"] == "ready", ready
+    rows = ready["result"]["rows"]
+
+    def depth(cn: int) -> float:
+        """Calculate the independent reference depth for this 50 mm event.
+
+        Args:
+            cn: Published soil-B curve number for grassland or closed deciduous forest.
+
+        Returns:
+            Direct runoff depth in millimetres.
+        """
+        retention = 25400 / cn - 254
+        return (50 - 0.2 * retention) ** 2 / (50 + 0.8 * retention)
+
+    before, after = depth(71), depth(59)
+    difference = (after - before) * (0.5 if use_forest_polygon else 1.0)
+    assert len(rows) == 5
+    assessed_ha = float(rows[3]["value"])
+    assert [
+        float(row["value"]) / (10 * assessed_ha) for row in rows[:3]
+    ] == pytest.approx([before, before + difference, difference], rel=1e-5)
+    files = {
+        entry["name"]: entry for entry in client.get(url + "/artifacts").json()["files"]
+    }
+    for key, expected in (
+        ("baseline", before),
+        ("forest", before + difference),
+        ("change", difference),
+    ):
+        response = client.get(files[key]["url"])
+        assert response.status_code == 200
+        with rasterio.MemoryFile(response.content) as memory, memory.open() as result:
+            assert result.read(1).item() == pytest.approx(expected, rel=1e-5)
+    assert "local" in ready["result"]["rows"][0]["expression"]
+
+
+def test_outlet_run_publishes_catchment_and_locations(
+    model_boundary: Any, boundary: Any
+) -> None:
+    """Submit one map point, real catalog sources and a drawing through the supervised worker.
+
+    Args:
+        model_boundary: Processing HTTP client, PostgreSQL-backed worker and artifact service.
+        boundary: Fixture catalog for mapped soils, vegetation, drainage and the original point.
+    """
+    from app_support import mounted_geotiff_item
+    from eolab_app.processing.native_processes import create_native_process
+    from rasterio.transform import from_origin
+    import fiona
+    from eolab_app.catalog.geopackage import build_stac_items
+
+    vectors, _, original, _, _ = boundary
+    client, worker, _ = model_boundary
+    recipe = next(
+        m
+        for m in client.get("/api/processing/models").json()["models"]
+        if m["id"] == "outlet-storm-runoff"
+    )
+    assert {k: v["geometry"] for k, v in recipe["inputs"].items()} == {
+        "area": "polygon",
+        "forest_area": "polygon",
+        "outlet": "point",
+    }
+    for role, values, dtype in (
+        ("cover", [130, 130, 130], "uint8"),
+        ("soil", [2, 2, 2], "uint8"),
+        ("direction", [1, 0, 0], "uint8"),
+        ("accumulation", [1, 2, 1], "uint32"),
+    ):
+        family = "landscape" if role in {"cover", "soil"} else "routing"
+        ref = recipe["steps"][0]["inputs"][family]["value"][role]
+        path = original.with_name(f"outlet-{role}.tif")
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=3,
+            height=1,
+            count=1,
+            dtype=dtype,
+            crs="EPSG:4326",
+            transform=from_origin(0, 0.01, 0.01, 0.01),
+            nodata=int(numpy.iinfo(dtype).max),
+        ) as dest:
+            dest.write(numpy.array([values], dtype=dtype), 1)
+        vectors.app.state.additional_raster_items[ref["itemId"]] = {
+            **mounted_geotiff_item(path.as_uri()),
+            "id": ref["itemId"],
+        }
+    gauge = original.with_name("outlet.gpkg")
+    write_geopackage_layer(
+        gauge,
+        "outlet",
+        crs="EPSG:4326",
+        geometry_type="Point",
+        geometry={"type": "Point", "coordinates": [0.021, 0.005]},
+    )
+    (item,) = build_stac_items(gauge.parent, gauge)
+    vectors.app.state.vector_items[item["id"]] = item
+    selection = {
+        "collectionId": item["collection"],
+        "itemId": item["id"],
+        "assetKey": "data",
+        "layerName": "outlet",
+        "filter": {"enabled": True, "match": "all", "rules": []},
+    }
+    study, documents = drawing_input(rectangle(0.005, 0, 0.03, 0.01))
+    body = model_request(
+        client,
+        "outlet-storm-runoff",
+        inputs={
+            "area": {"selection": study, "fields": {}},
+            "forest_area": None,
+            "outlet": {"selection": selection, "fields": {}},
+        },
+        parameters={"rainfall_mm": 50, "radius_km": 1},
+    )
+    job_id = submit(client, body, documents)["jobId"]
+    url = f"/api/processing/jobs/{job_id}"
+    worker.native = create_native_process(worker.limits)
+    try:
+        assert client.portal.call(worker.run_once)
+    finally:
+        client.portal.call(worker.native.close)
+    ready = client.get(url).json()
+    assert ready["status"] == "ready", ready
+    rows = ready["result"]["rows"]
+    assert float(rows[2]["value"]) < 0
+    assert float(rows[4]["value"]) == pytest.approx(
+        0.75 * float(rows[3]["value"]), rel=1e-6
+    )
+    files = {
+        entry["name"]: entry for entry in client.get(url + "/artifacts").json()["files"]
+    }
+    with (
+        rasterio.MemoryFile(client.get(files["catchment"]["url"]).content) as mem,
+        mem.open() as grid,
+    ):
+        numpy.testing.assert_array_equal(grid.read(1), [[1, 1]])
+    points = original.with_name("returned-outlet-locations.gpkg")
+    points.write_bytes(client.get(files["locations"]["url"]).content)
+    with fiona.open(points, layer="outlets") as features:
+        assert [tuple(f.geometry.coordinates) for f in features] == pytest.approx(
+            [(0.021, 0.005), (0.015, 0.005)]
+        )
+    provenance = client.get(files["provenance"]["url"]).json()
+    assert provenance["upstreamCells"] == 2
+    assert provenance["outlet"]["distance_m"] > 600
+
+
 @pytest.mark.parametrize("source_origin", ["catalog", "drawing", "collaborative"])
 def test_polygon_flow_area_publishes_the_selected_direction_as_a_geotiff(
     model_boundary: Any, boundary: Any, source_origin: str

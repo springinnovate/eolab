@@ -66,7 +66,8 @@ export class ModelsController {
      * its selected recipes' unconfirmed submissions in this tab.
      * @param {()=>void} dependencies.onOpen Open the composed Analysis panel.
      * @param {()=>void} dependencies.onClose Hide the panel without cancelling jobs.
-     * @param {(label:string)=>void} [dependencies.onViewLabel] Present the current page, selected model or run name in the workspace.
+     * @param {(page:{key:string|object,label:string,available:()=>boolean,restore:()=>void})=>void}
+     * [dependencies.onPageLocation] Present a return destination for the current library, draft or run.
      * @param {(job:Object,file:Object)=>Promise<void>} [dependencies.showOutput] Show one chosen file through composition.
      * @param {(jobId:string,artifactId:string,file:Object)=>Object} [dependencies.outputState] Display-only map capability, inclusion and feedback.
      * @param {(job:Object)=>void} [dependencies.onRunChange] Notify composition of authoritative run availability and expiry.
@@ -77,7 +78,7 @@ export class ModelsController {
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve the installed setup adapter.
      */
     constructor({api, jobs, view, getContext, getCatalogItem, showAreaOutline, loadTemporalTimes, prepareVector, bindVectorInputs, editVectorFilter, closeVectorFilter, applyMapFilter, storage = null, onOpen, onClose,
-        showOutput = async () => {}, outputState = () => ({}), onRunChange = () => {}, onViewLabel = () => {},
+        showOutput = async () => {}, outputState = () => ({}), onRunChange = () => {}, onPageLocation = () => {},
         captureRunLayers = () => [], restoreRunLayers = async () => {}, clock = globalThis,
         allowedModelIds = null, recoveryScope = "",
         newId = () => globalThis.crypto.randomUUID().replaceAll("-", ""), getSetupIntegration = getModelSetupIntegration}) {
@@ -89,7 +90,7 @@ export class ModelsController {
         this.installedModels = null;
         this.outputState = outputState;
         this.onRunChange = onRunChange;
-        this.onViewLabel = onViewLabel;
+        this.onPageLocation = onPageLocation;
         Object.assign(this, {captureRunLayers, restoreRunLayers, clock});
         this.deletions = new Map();
         this.state = {page: "library", active: false, library: [], missingModels: false, loading: false, libraryError: "", error: "", query: "", draft: null,
@@ -248,6 +249,36 @@ export class ModelsController {
         if (this.state.active) this.view.focusPage();
     }
 
+    /** Find an input that can consume exactly the selected features.
+     * @param {Object} model Installed recipe on this map.
+     * @param {import("./vector-input.js").VectorInputSource} source Captured original vector and field metadata.
+     * @return {[string,Object]|undefined} Input name and declaration for this selection.
+     */
+    selectionInput(model, source) {
+        return Object.entries(model.inputs).find(([, input]) =>
+            getModelInputHandler(input)?.acceptsSelection?.(input, source) ||
+            source.geometryKind === "polygon" && ["summary_area", "clip_area", "explicit_area"].includes(input.type));
+    }
+
+    /** Choose a compatible data tool or open its setup with a fixed map selection.
+     * @param {import("./vector-input.js").VectorInputSource} source Layer identity, captured membership and available fields.
+     * @param {string|null} [recipeId=null] Specific installed recipe to prepare, or null to browse compatible tools.
+     * @return {Promise<void>} Completes when the chooser or the requested setup is ready.
+     */
+    async openForSelection(source, recipeId = null) {
+        const selection = structuredClone(source);
+        this.navigate("library", selection);
+        this.state.query = "";
+        await this.open();
+        if (this.librarySelection !== selection || this.state.page !== "library") return;
+        if (recipeId) {
+            const model = this.state.library.find(item => item.id === recipeId && this.selectionInput(item, selection));
+            if (model) this.chooseModel(model);
+            else this.state.error = "This data tool is unavailable on this map.";
+        }
+        this.render();
+    }
+
     /** Open the retained Models page and refresh its library and history.
      * @return {Promise<void>} Completion of the library and history refresh requested here.
      */
@@ -275,29 +306,32 @@ export class ModelsController {
      */
     async listSetupModels() {
         return (await this.api.discoverModels()).filter(model =>
-            Object.values(model.inputs).every(input => supportsModelInput(input.type)));
+            Object.values(model.inputs).every(supportsModelInput));
     }
 
     /** Load installed recipes whose inputs this setup form can edit.
      * Other recipes remain available through the API and existing run history.
      * @return {Promise<void>}
      */
-    async loadLibrary() {
-        if (this.state.loading) return;
-        this.state.loading = true; this.state.libraryError = ""; this.render();
-        try {
-            this.installedModels = await this.listSetupModels();
+    loadLibrary() {
+        if (this.libraryRead) return this.libraryRead;
+        this.state.loading = true; this.state.libraryError = "";
+        this.libraryRead = this.listSetupModels().then(models => {
+            this.installedModels = models;
             this.#updateSetupLibrary();
-        }
-        catch (error) { this.state.libraryError = `Data tools unavailable: ${error.message}`; }
-        finally { this.state.loading = false; this.render(); }
+        }).catch(error => { this.state.libraryError = "Data tools unavailable: " + error.message; })
+            .finally(() => { this.libraryRead = null; this.state.loading = false; this.render(); });
+        this.render();
+        return this.libraryRead;
     }
 
     /** Switch pages and observe the runs used by the newly visible page.
      * @param {string} page Library, setup, runs or run.
+     * @param {import("./vector-input.js").VectorInputSource|null} [librarySelection=null] Captured features to offer compatible tools for.
      * @return {void}
      */
-    navigate(page) {
+    navigate(page, librarySelection = null) {
+        this.librarySelection = librarySelection;
         if (page === "setup" && !this.state.draft) return;
         if (page !== "setup" && this.state.draft) this.closeVectorFilter();
         this.revision += 1;
@@ -330,7 +364,20 @@ export class ModelsController {
         if (!this.#canSetUp(model)) return;
         this.revision += 1;
         this.#discardSetup();
-        this.state.draft = createModelDraft(model, this.inputContext(), this.newId(), this.getSetupIntegration(model));
+        const context = this.inputContext();
+        const source = this.librarySelection;
+        const input = source && this.selectionInput(model, source);
+        const handler = input && getModelInputHandler(input[1]);
+        this.state.draft = createModelDraft(model, context, this.newId(), this.getSetupIntegration(model));
+        if (input) {
+            const state = this.state.draft.inputs[input[0]];
+            if (handler) handler.useSelection(state, source);
+            else {
+                const area = modelAreaInput({kind: "catalogSelection", catalogSelection: source.selection});
+                Object.assign(state, {area, capturedArea: area, areaMode: "captured", areaDescription: source.label, selectionError: ""});
+            }
+        }
+        this.librarySelection = null;
         this.state.page = "setup"; this.state.error = ""; this.state.yaml = null;
         this.#updateRunTracking();
         this.render(); this.view.focusPage();
@@ -695,7 +742,7 @@ export class ModelsController {
             if (draft.temporal.datasetKey && !draft.temporal.datasets.some(source => modelSourceKey(source) === draft.temporal.datasetKey)) {
                 this.temporalAbort?.abort(); this.temporalRevision += 1;
                 Object.assign(draft.temporal, {datasetKey: "", item: null, choices: null, loading: false,
-                    error: "Add the temporal dataset to Map contents, or choose another dataset."});
+                    error: "Add the temporal dataset to Map layers, or choose another dataset."});
             }
         }
         draft.sources = structuredClone(context.rasters ?? []);
@@ -710,7 +757,7 @@ export class ModelsController {
         }
         for (const [name, input] of Object.entries(draft.inputs)) {
             const definition = draft.model.inputs[name], type = definition.type;
-            const handler = getModelInputHandler(type);
+            const handler = getModelInputHandler(definition);
             if (handler) { handler.refresh(input, definition, context); continue; }
             if (!isModelSpatialInput(type)) continue;
             const previous = input.vectors.find(source => source.key === input.vectorKey);
@@ -724,7 +771,7 @@ export class ModelsController {
                 if (input.filterEditing) this.closeVectorFilter();
                 this.vectorSelectionRequests.get(name)?.abort(); this.vectorSelectionRequests.delete(name);
                 input.vectorKey = ""; input.area = null; input.vectorInfo = null; input.selecting = false;
-                input.selectionError = "Add the vector dataset to Map contents, or choose another dataset.";
+                input.selectionError = "Add the vector dataset to Map layers, or choose another dataset.";
             } else if (input.areaMode === "vector" && selected &&
                 (JSON.stringify(previous?.featureCounts) !== JSON.stringify(selected.featureCounts) ||
                 !vectorAreaInputsEqual(previous, selected) && !vectorAreaInputsEqual(input.area?.selection, selected))) {
@@ -880,7 +927,11 @@ export class ModelsController {
         this.revision += 1;
         this.state.selectedRun = null; this.state.invocation = null; this.state.invocationError = "";
         this.state.yaml = null; this.state.deleteConfirmation = null;
-        if (this.state.page === "run") { this.state.page = "runs"; this.view.focusPage("runs"); }
+        if (this.state.page === "run") {
+            this.state.page = "runs";
+            this.render();
+            if (this.state.active) this.view.focusPage("runs");
+        }
     }
 
     /** Check retained runs missing from a history page before updating their status or removing them.
@@ -1257,7 +1308,7 @@ export class ModelsController {
         Object.assign(draft.parameters, structuredClone(saved.parameters));
         for (const [name, definition] of Object.entries(model.inputs)) {
             const input = draft.inputs[name];
-            const handler = getModelInputHandler(definition.type);
+            const handler = getModelInputHandler(definition);
             if (draft.integration?.restoreInput(draft, name, saved.inputs[name])) continue;
             if (handler) handler.restore(input, saved.inputs[name], definition);
             else if (["raster", "optional_raster"].includes(definition.type)) {
@@ -1303,6 +1354,31 @@ export class ModelsController {
         this.render();
     }
 
+    /** Describe the page the user can return to without recreating a draft or starting a run.
+     * @param {Object|undefined} job Latest display details for the selected run.
+     * @return {{key:string|object,label:string,available:()=>boolean,restore:()=>void}} A location that expires with its draft or run.
+     */
+    #pageLocation(job) {
+        const { page, draft, selectedRun } = this.state;
+        if (page === "setup" && draft) {
+            const id = draft.id;
+            return { key: "setup:" + id, label: draft.model.title,
+                available: () => this.state.draft?.id === id,
+                restore: () => this.navigate("setup") };
+        }
+        if (page === "run" && selectedRun) {
+            return { key: "run:" + selectedRun, label: job?.label ?? "Data tool run",
+                available: () => !this.unavailableRunIds.has(selectedRun) && this.runSnapshots.get(selectedRun)?.status !== "deleted",
+                restore: () => { void this.showRun(selectedRun); } };
+        }
+        if (page === "runs") {
+            return { key: "runs", label: "Runs", available: () => true, restore: () => this.navigate("runs") };
+        }
+        const selection = this.librarySelection;
+        return { key: selection ?? "library", label: selection ? "Tools for " + selection.label : "Data tool library",
+            available: () => true, restore: () => this.navigate("library", selection) };
+    }
+
     /** Present the map's allowed recipes, session-owned runs and the selected run's action feedback.
      * @return {void}
      */
@@ -1310,13 +1386,12 @@ export class ModelsController {
         if (this.destroyed) return;
         if ((!this.state.active || this.state.page !== "runs") && !this.state.clearRunsConfirmation?.deleting) this.state.clearRunsConfirmation = null;
         const job = this.runSnapshots.get(this.state.selectedRun);
-        this.onViewLabel({
-            library: "Choose a tool", setup: this.state.draft?.model.title ?? "Setup",
-            runs: "Runs", run: job?.label ?? "Data tool run",
-        }[this.state.page]);
+        this.onPageLocation(this.#pageLocation(job));
         const runAllowed = this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id);
         const action = this.state.page === "run" ? this.#runActions.get(this.state.selectedRun) : null;
         this.view.render({...this.state,
+            library: this.librarySelection ? this.state.library.filter(model => this.selectionInput(model, this.librarySelection)) : this.state.library,
+            selectionLabel: this.librarySelection?.label,
             actionBusy: Boolean(action?.pending), renamingRun: action?.pending === "rename" ? this.state.selectedRun : null,
             actionMessage: action?.message ?? "", error: this.state.error || action?.error || "",
             setupInputMaps: this.#allowsModel(this.state.draft?.model.id) ? this.habitatInputMaps : null,

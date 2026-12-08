@@ -73,7 +73,7 @@ export function getModelRasterFields(draft) {
 export function getModelRasterSources(draft) {
     const sources = getModelRasterFields(draft).map(({state, field}) => state[field]).filter(Boolean);
     for (const [name, definition] of Object.entries(draft.model.inputs)) {
-        const handler = getModelInputHandler(definition.type);
+        const handler = getModelInputHandler(definition);
         if (handler?.getRasterSources) sources.push(...handler.getRasterSources(draft.inputs[name]));
     }
     return sources;
@@ -85,6 +85,11 @@ export function getModelRasterSources(draft) {
  * @return {string} Readable attribute and spatial conditions in their original order.
  */
 export function describeModelFilter(filter, names) {
+    if (filter?.lasso || filter?.featureIds) {
+        const picked = filter.lasso ? "Features intersecting the lasso" : filter.featureIds.length + " picked features";
+        const conditions = filter.enabled && filter.rules.length && describeVectorFilterRules(filter, (_id, source) => source && savedVectorLayerName(source, names));
+        return conditions ? picked + ", filtered by " + conditions : picked;
+    }
     if (filter?.enabled === false || !filter?.rules?.length) return "All features (no filter)";
     return describeVectorFilterRules(filter, (_id, source) => source && savedVectorLayerName(source, names));
 }
@@ -122,13 +127,13 @@ export function updateClipPolygonGroup(input) {
     input.area = null;
     const group = input.polygonGroups.find(candidate => candidate.id === input.polygonGroupId);
     if (!group) {
-        input.selectionError = "Choose a polygon group from Map contents.";
+        input.selectionError = "Choose a polygon group from Map layers.";
         return;
     }
     const vectors = new Map(input.vectors.map(source => [source.viewId ?? source.key, source]));
     const unavailable = group.members.filter(layer => !vectors.has(layer.key));
     if (unavailable.length) {
-        input.selectionError = `Add these layers to Map contents or edit the group. ${unavailable.map(layer => layer.label).join(", ")}`;
+        input.selectionError = `Add these layers to Map layers or edit the group. ${unavailable.map(layer => layer.label).join(", ")}`;
         return;
     }
     input.selectionError = "";
@@ -162,7 +167,7 @@ export function createModelDraft(model, context, id, integration = getModelSetup
     const statisticType = Object.values(model.inputs).find(input => ["temporal_reduction", "area_statistic"].includes(input.type))?.type;
     const inputs = {};
     for (const [name, input] of Object.entries(model.inputs)) {
-        const handler = getModelInputHandler(input.type);
+        const handler = getModelInputHandler(input);
         const owned = integration?.createInput(input);
         if (owned !== undefined) inputs[name] = owned;
         else if (handler) inputs[name] = handler.createDraft(input, context);
@@ -212,7 +217,7 @@ export function captureModelSubmission(draft, requestId, utcOffsetMinutes = -new
     const inputs = {};
     for (const [name, input] of Object.entries(draft.model.inputs)) {
         const state = draft.inputs[name];
-        const handler = getModelInputHandler(input.type);
+        const handler = getModelInputHandler(input);
         const owned = draft.integration?.captureInput(draft, name, {captureRaster: captureModelRaster});
         if (owned !== undefined) inputs[name] = owned;
         else if (handler) inputs[name] = handler.capture(state, input);
@@ -233,7 +238,7 @@ export function captureModelSubmission(draft, requestId, utcOffsetMinutes = -new
                 if (!modelSupportsArea(input.type, area)) throw new Error("Choose an area supported by this tool.");
                 if (area.kind === "catalogSelection" && state.areaMode === "vector" &&
                     !state.vectors.some(source => source.key === state.vectorKey))
-                    throw new Error("Add the selected vector dataset to Map contents before running this tool.");
+                    throw new Error("Add the selected vector dataset to Map layers before running this tool.");
                 if (["selectedArea", "samplingBox"].includes(area.kind)) modelAreaInput(area);
                 else if (area.kind === "polygonArea") modelAreaInput({kind: area.kind, polygonArea: area.reference});
                 inputs[name] = references && area.kind === "catalogSelection"

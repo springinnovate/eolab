@@ -14,7 +14,7 @@ import { formatCatalogVisualizationReason } from "./catalog.js";
  * @param {HTMLButtonElement} elements.zoom Zoom shortcut.
  * @param {HTMLElement} elements.onMap Retained-membership indicator.
  * @param {HTMLElement} elements.actionStatus Accessible action feedback.
- * @param {HTMLElement} elements.layerStatus Rendering assessment and membership explanation.
+ * @param {HTMLElement} elements.layerStatus Reason for the rendering assessment, when available.
  * @param {Object|null} item Currently selected Catalog Item.
  * @param {import("./catalog-map-actions.js").CatalogMapActionState} state Current per-Item action state.
  * @return {void}
@@ -23,7 +23,8 @@ export function renderCatalogMapAction(elements, item, state) {
     const { visualization, supported, retained, removalTarget, canZoom, canStyle, pendingAction, feedback } = state;
     elements.container.hidden = !supported;
     elements.container.setAttribute("aria-busy", String(pendingAction !== null));
-    elements.toggle.disabled = pendingAction !== null;
+    const access = item?.properties?.["eolab:license-access"];
+    elements.toggle.disabled = pendingAction !== null || (!retained && Boolean(access && !access.allowed?.view));
     elements.toggle.hidden = false;
     elements.style.hidden = !canStyle;
     elements.style.disabled = !canStyle || pendingAction !== null;
@@ -31,6 +32,7 @@ export function renderCatalogMapAction(elements, item, state) {
     elements.zoom.disabled = pendingAction !== null || !canZoom;
     elements.zoom.title = canZoom ? "Zoom to this item's bounding box."
         : "Zoom unavailable: this item has no usable bounding box.";
+    elements.actionStatus.classList.toggle("visually-hidden", pendingAction === null && feedback?.isError !== true);
     const actionStatus = pendingAction?.statusText ?? feedback?.message ?? "";
     if (elements.actionStatus.textContent !== actionStatus) {
         elements.actionStatus.textContent = actionStatus;
@@ -42,8 +44,5 @@ export function renderCatalogMapAction(elements, item, state) {
     elements.toggle.textContent = pendingAction?.buttonText ?? (
         retained ? removalLabel : "Add to map"
     );
-    elements.layerStatus.textContent = [
-        formatCatalogVisualizationReason(item, visualization?.metadata?.reason),
-        retained ? "This dataset is on the map." : "",
-    ].filter((message) => message !== "").join(" ");
+    elements.layerStatus.textContent = formatCatalogVisualizationReason(item, visualization?.metadata?.reason);
 }

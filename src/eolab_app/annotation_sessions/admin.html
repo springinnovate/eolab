@@ -11,6 +11,25 @@
 <main>
   <h1>EOLab administration</h1>
   <p>Administration for this site. <a href="/">Open map</a></p>
+  <section aria-labelledby="catalog-keys-title">
+    <h2 id="catalog-keys-title">Catalog access keys</h2>
+    <form id="catalog-key-issue">
+      <label>Folder group <select id="key-group" required></select></label>
+      <label>Recipient <input id="key-recipient" maxlength="180" required></label>
+      <label>Expires (optional, local time) <input type="datetime-local" id="key-expiry"></label>
+      <button type="submit">Issue key</button>
+    </form>
+    <button type="button" id="refresh-keys">Refresh keys</button>
+    <p id="keys-status" role="status"></p>
+    <ul id="catalog-keys"></ul>
+    <dialog id="issued-key-dialog" aria-labelledby="issued-key-title">
+      <h3 id="issued-key-title">Catalog access key</h3>
+      <p>Copy this key now and send it privately to the recipient. It is shown once.</p>
+      <label>Key block <textarea id="issued-key" rows="6" cols="48" readonly></textarea></label>
+      <button type="button" id="copy-issued-key">Copy key</button>
+      <form method="dialog"><button type="submit">Done</button></form>
+    </dialog>
+  </section>
   <h2>Habitat cached inputs</h2>
   <p><a href="/admin-eolab/habitat">Manage cached inputs</a> to check and prepare
     Earth Engine inputs for named Catalog areas and assessment years.</p>

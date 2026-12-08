@@ -245,7 +245,7 @@ async def bind_intersections(
         asyncio.CancelledError: After an in-flight comparison stops using its files.
     """
     conditions = target.selection.filter.intersections
-    if not conditions:
+    if not target.selection.filter.needs_spatial_read:
         return target
     original = replace(target, where=None, selection=target.selection.model_copy(update={"filter": VectorFilter()}))
     boundaries = {str(rule.layerId): await read_layer(rule.source) for rule in conditions}
@@ -327,6 +327,8 @@ def match_features(
         GeometryValidationError: If original geometries cannot be compared or a read exceeds its budget.
         SelectionUnavailableError: If an authorized original cannot be read.
     """
+    if predicate.lasso is not None:
+        required_area = shape(predicate.lasso.model_dump())
     deadline = monotonic() + limits.seconds if limits else None
     indexes = {}
     try:
@@ -358,6 +360,10 @@ def match_features(
                         total = len(dataset)
                         # The index established that every feature is in the same world.
                         source_lasso = replace(source_lasso, domain=None)
+            if predicate.featureIds is not None and isinstance(target, ResolvedCatalogSelection):
+                feature_ids = tuple(dict.fromkeys(int(value) for value in predicate.featureIds))
+                with _source_collection(target) as dataset:
+                    total = len(dataset)
             features = sources.enter_context(
                 closing(
                     iter_original_features(
@@ -366,6 +372,7 @@ def match_features(
                         deadline,
                         feature_ids=feature_ids,
                         native_coordinates=source_lasso is not None,
+                        read_geometry=required_area is not None or bool(indexes) or predicate.featureIds is None,
                     )
                 )
             )

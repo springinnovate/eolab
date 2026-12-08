@@ -27,12 +27,8 @@ class FakeElement extends EventTarget {
       add: (...names) => names.forEach((name) => this.classes.add(name)),
       remove: (...names) => names.forEach((name) => this.classes.delete(name)),
       contains: (name) => this.classes.has(name),
+      toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name),
     };
-  }
-
-  /** Return select options as the current child list. */
-  get options() {
-    return this.children;
   }
 
   /** Append one or more child elements. */
@@ -43,6 +39,14 @@ class FakeElement extends EventTarget {
   /** Replace every child element. */
   replaceChildren(...children) {
     this.children = children;
+  }
+
+  /** Copy a native option's value and caption for the paired style sheet. @return {FakeElement} Option copy. */
+  cloneNode() {
+    const copy = this.ownerDocument.createElement(this.tagName);
+    copy.value = this.value;
+    copy.textContent = this.textContent;
+    return copy;
   }
 
   /** Check whether this element owns a candidate focus target.
@@ -86,8 +90,9 @@ class FakeBivariateDocument {
       "#raster-bivariate-status",
       "#raster-bivariate-panel",
       "#raster-bivariate-palette",
+      "#paired-style-palette",
+      "#paired-style-label",
       "#swap-raster-bivariate-axes",
-      "#calculate-bivariate-x", "#calculate-bivariate-y",
       "#raster-bivariate-legend",
       "#raster-bivariate-legend-x-range",
       "#raster-bivariate-legend-y-range",
@@ -98,7 +103,6 @@ class FakeBivariateDocument {
       "#raster-bivariate-statistics-y-label",
       "#retry-raster-paired-statistics",
       "#raster-bivariate-histogram",
-      "#raster-bivariate-axis-controls",
       "#raster-bivariate-histogram-summary",
       "#raster-bivariate-style-ranges",
       ...["x", "y"].flatMap((axis) => [
@@ -113,16 +117,10 @@ class FakeBivariateDocument {
       selector,
       new FakeElement(selector.slice(1), this),
     ]));
-    const mode = this.elements.get("#raster-comparison-mode");
     for (const axis of ["x", "y"]) {
       for (const [name, value] of Object.entries({ lower: 5, middle: 50, upper: 95 })) {
         this.elements.get(`#bivariate-${axis}-${name}`).value = String(value);
       }
-    }
-    for (const value of ["overlay", "bivariate"]) {
-      const option = new FakeElement("option", this);
-      option.value = value;
-      mode.append(option);
     }
   }
 
@@ -202,6 +200,8 @@ test("bivariate controls render labeled legend and inspectable ESOS-C histogram"
   view.renderStatistics(pairedStatistics(), PRESENTATION);
 
   assert.equal(view.palette.children.length, 8);
+  assert.deepEqual(view.sheetPalette.children.map(option => [option.value, option.textContent]),
+    view.palette.children.map(option => [option.value, option.textContent]));
   assert.equal(view.panel.hidden, false);
   assert.equal(view.statisticsPanel.hidden, false);
   assert.equal(
@@ -372,6 +372,32 @@ test("bivariate histogram wraps long raster basenames clear of Y ticks", () => {
   );
 });
 
+test("the placement header stages a paired comparison only while two usable rasters are available", () => {
+  const view = new BivariateRasterControlsView(new FakeBivariateDocument());
+  const changes = [];
+  view.bind({onBivariateModeChange: mode => changes.push(mode)});
+  view.renderMode({active: false});
+  view.setBoxPlacement(true);
+  view.setAvailability(false, "Add a second raster.", false);
+  assert.equal(view.root.hidden, true);
+  view.setAvailability(true, "Compare two rasters.", true);
+  assert.equal(view.root.hidden, false);
+  view.mode.checked = true;
+  view.mode.dispatchEvent(new Event("change"));
+  view.renderMode({active: false});
+  assert.equal(view.compareNextBox, true);
+  assert.deepEqual(changes, [], "Choosing 2D before placement must not sample the whole overlap");
+  view.setBoxPlacement(false);
+  assert.equal(view.mode.checked, false);
+  view.setAvailability(false, "Categorical layers cannot be compared.", true);
+  assert.equal(view.root.hidden, false);
+  assert.equal(view.mode.disabled, true);
+  assert.equal(view.status.classList.contains("visually-hidden"), false);
+  view.setAvailability(false, "Add a second raster.", false);
+  assert.equal(view.root.hidden, true);
+  view.unbind();
+});
+
 test("bivariate controls forward native mode, palette, swap, and retry actions", () => {
   const documentContext = new FakeBivariateDocument();
   const view = new BivariateRasterControlsView(documentContext);
@@ -385,21 +411,25 @@ test("bivariate controls forward native mode, palette, swap, and retry actions",
     onRetryPairedStatistics: () => actions.push(["retry"]),
   });
 
-  view.mode.value = "bivariate";
+  view.mode.checked = true;
   view.mode.dispatchEvent(new Event("change"));
   view.palette.value = "steelRose";
   view.palette.dispatchEvent(new Event("change"));
+  view.sheetPalette.value = "greenPurple";
+  view.sheetPalette.dispatchEvent(new Event("change"));
   view.swapButton.dispatchEvent(new Event("click"));
   view.retryButton.dispatchEvent(new Event("click"));
   view.rangeControls.x.inputs.lower.dispatchEvent(new Event("input"));
   view.rangeControls.y.rescale.dispatchEvent(new Event("change"));
   view.unbind();
+  view.sheetPalette.dispatchEvent(new Event("change"));
   view.rangeControls.x.inputs.lower.dispatchEvent(new Event("input"));
   view.rangeControls.y.rescale.dispatchEvent(new Event("change"));
 
   assert.deepEqual(actions, [
     ["mode", "bivariate"],
     ["palette", "steelRose"],
+    ["palette", "greenPurple"],
     ["swap"],
     ["retry"],
     ["percentile", "x"],
@@ -548,10 +578,7 @@ test("range previews preserve histogram interactions and clear on stale or inval
     message: "Estimated", applicable: true, invalid: false,
   };
   view.renderPercentiles("x", candidate);
-  assert.equal(thresholdTargets(view, "x")[1].getAttribute("data-value"), "16");
   thresholdTargets(view, "x")[1].focus();
-  view.styleRanges.open = true;
-  view.styleRanges.dispatchEvent(new Event("toggle"));
   assert.equal(thresholdTargets(view, "x")[1].getAttribute("data-value"), "8");
   assert.equal(thresholdTargets(view, "y")[1].getAttribute("data-value"), "16");
   assert.equal(documentContext.activeElement, thresholdTargets(view, "x")[1]);
@@ -563,23 +590,21 @@ test("range previews preserve histogram interactions and clear on stale or inval
   view.setStatisticsLoading("Loading");
   assert.equal(view.thresholdMarkers.children.length, 0);
   view.renderStatisticsError(new Error("Unavailable"), true);
-  view.styleRanges.dispatchEvent(new Event("toggle"));
   assert.equal(view.thresholdMarkers.children.length, 0);
   view.renderStatistics(pairedStatistics(), { ...PRESENTATION,
     xStyle: PRESENTATION.yStyle, yStyle: PRESENTATION.xStyle });
   assert.equal(thresholdTargets(view, "x")[1].getAttribute("data-value"), "16");
   view.clearStatistics();
-  view.styleRanges.dispatchEvent(new Event("toggle"));
   assert.equal(view.histogram.children.length, 0);
   view.unbind();
 });
 
-test("2D range disclosure lives beside its histogram and markers cannot intercept hover", () => {
+test("2D percentiles stay visible beneath the histogram and markers cannot intercept hover", () => {
   const markup = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
   const section = markup.slice(markup.indexOf('<section class="raster-bivariate-statistics"'))
     .split("</section>")[0];
-  assert.match(section, /<details[^>]*id="raster-bivariate-style-ranges"[^>]*>\s*<summary>Percentiles and colors<\/summary>/);
-  assert.doesNotMatch(section.match(/<details[^>]*>/)[0], /\bopen\b/);
+  assert.match(section, /<section[^>]*id="raster-bivariate-style-ranges"[^>]*aria-label="Percentiles and colors"/);
+  assert.doesNotMatch(section, /<details[^>]*id="raster-bivariate-style-ranges"|calculate-bivariate-|raster-bivariate-axis-controls/);
   assert.ok(section.indexOf('id="raster-bivariate-style-ranges"') > section.indexOf("</svg>"));
   for (const id of ['raster-bivariate-palette', 'swap-raster-bivariate-axes', 'raster-bivariate-legend']) {
     assert.ok(section.includes(`id="${id}"`));
@@ -597,26 +622,24 @@ test("2D range disclosure lives beside its histogram and markers cannot intercep
   }
   const stylesheet = readFileSync(new URL("../../src/style.css", import.meta.url), "utf8");
   assert.match(stylesheet, /\.raster-bivariate-thresholds\s*\{[^}]*pointer-events:\s*none/s);
-  assert.match(stylesheet, /\.raster-bivariate-style-ranges > summary\s*\{[^}]*display:\s*list-item/s);
 });
 
-test('paired style navigation expands the histogram controls and focuses the palette', () => {
+test('the left palette describes the current pair without stealing focus from analysis', () => {
   const documentContext = new FakeBivariateDocument();
   const view = new BivariateRasterControlsView(documentContext);
+  view.mode.focus();
   view.renderMode({ active: true, ...PRESENTATION });
   view.renderStatistics(pairedStatistics(), PRESENTATION);
-  view.openStyle();
-  assert.equal(view.styleRanges.open, true);
-  assert.equal(documentContext.activeElement, view.palette);
+  assert.equal(documentContext.activeElement, view.mode);
+  assert.equal(view.pairLabel.textContent, 'temperature.tif × moisture.tif');
+  assert.equal(view.sheetPalette.value, PRESENTATION.paletteName);
   assert.equal(view.statisticsPanel.hidden, false);
   view.setStyleEditingEnabled(false);
   assert.equal(view.styleRanges.hidden, false, "Percentiles and the chart color key remain accessible");
-  view.styleRanges.open = false;
-  view.openStyle();
-  assert.equal(view.styleRanges.open, false, "A disabled style shortcut cannot reopen the disclosure");
+  assert.equal(documentContext.activeElement, view.mode);
 });
 
-test("2D log axes align cells, marginal hover bands and markers without new analysis", () => {
+test("automatic paired axes align cells, marginal hover bands and markers without new analysis", () => {
   const doc = new FakeBivariateDocument(), view = new BivariateRasterControlsView(doc);
   const statistics = pairedStatistics(), original = structuredClone(statistics);
   view.bind({
@@ -626,18 +649,13 @@ test("2D log axes align cells, marginal hover bands and markers without new anal
   });
   view.renderStatistics(statistics, PRESENTATION);
   view.highlightPair(6.5, 4.5);
-  for (const key of ["x", "y"]) {
-    const input = view.axisControls.rows.get(key).fields.scale.input;
-    input.value = "log";
-    input.dispatchEvent(new Event("change"));
-  }
   const cell = view.cells.get("6:4");
   assert.equal(cell.classList.contains("is-sampled"), true);
   cell.dispatchEvent(new Event("pointerenter"));
   const xGuide = view.histogram.children.find(child => child.getAttribute("data-projection-axis") === "x");
   const yGuide = view.histogram.children.find(child => child.getAttribute("data-projection-axis") === "y");
-  assert.ok(Math.abs(Number(xGuide.getAttribute("x")) - (160 + Math.log(6) / Math.log(32) * 420)) < 1e-10);
-  assert.ok(Math.abs(Number(yGuide.getAttribute("y")) - (74 + (1 - Math.log(5) / Math.log(32)) * 420)) < 1e-10);
+  assert.ok(Math.abs(Number(xGuide.getAttribute("x")) - (160 + 6 / 32 * 420)) < 1e-10);
+  assert.ok(Math.abs(Number(yGuide.getAttribute("y")) - (74 + (1 - 5 / 32) * 420)) < 1e-10);
   const xBars = view.histogram.children.filter(child => child.getAttribute("data-marginal-axis") === "x");
   const hovered = xBars.find(child => child.classList.contains("is-projected"));
   assert.ok(hovered);
@@ -646,34 +664,11 @@ test("2D log axes align cells, marginal hover bands and markers without new anal
   assert.equal(yGuide.getAttribute("hidden"), "");
   const group = view.thresholdMarkers.children.find(child => child.getAttribute("data-threshold-axis") === "x");
   const middle = group.children.find(child => child.getAttribute("data-threshold") === "midpoint").children[0];
-  assert.ok(Math.abs(Number(middle.getAttribute("x1")) - (160 + Math.log(16) / Math.log(32) * 420)) < 1e-10);
+  assert.ok(Math.abs(Number(middle.getAttribute("x1")) - (160 + 16 / 32 * 420)) < 1e-10);
   assert.deepEqual(statistics, original);
 
-  const frequency = view.axisControls.rows.get("yFrequency").fields;
-  frequency.bounds.input.value = "values";
-  frequency.bounds.input.dispatchEvent(new Event("change"));
-  frequency.maximum.input.value = "50";
-  frequency.maximum.input.dispatchEvent(new Event("change"));
-  assert.ok(view.histogram.children.some(child => child.getAttribute("data-marginal-axis") === "y" &&
-    child.classList.contains("histogram-axis-clipped")));
   view.setStatisticsLoading("New sample");
-  assert.equal(frequency.maximum.input.disabled, true);
-  view.clearStatistics();
-  assert.equal(view.axesHost.children.length, 0);
-});
-
-
-test("paired calculation buttons follow each axis source without hiding the comparison", () => {
-  const doc = new FakeBivariateDocument();
-  const view = new BivariateRasterControlsView(doc);
-  const temporal = { capabilities: { calculations: false } };
-  view.renderMode({ active: true, ...PRESENTATION, xItem: temporal });
-  assert.equal(doc.querySelector("#calculate-bivariate-x").hidden, true);
-  assert.equal(doc.querySelector("#calculate-bivariate-y").hidden, false);
-  assert.equal(doc.querySelector("#raster-bivariate-statistics").hidden, false);
-  view.renderMode({ active: true, ...PRESENTATION, yItem: temporal });
-  assert.equal(doc.querySelector("#calculate-bivariate-x").hidden, false);
-  assert.equal(doc.querySelector("#calculate-bivariate-y").hidden, true);
+  assert.equal(view.statisticsIsCurrent, false);
 });
 
 for (const axis of ["x", "y"]) {

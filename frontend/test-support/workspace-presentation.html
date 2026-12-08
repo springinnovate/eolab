@@ -12,6 +12,9 @@
     import L from "leaflet";
     import "leaflet/dist/leaflet.css";
     import { createSingleWorldMap } from "../src/map.js";
+    import { RasterHistogramControlsView } from "../src/raster/histogram-controls-view.js";
+    import { DEFAULT_RASTER_STYLE, DEFAULT_RASTER_PALETTE_NAME } from "../src/raster/style.js";
+    import { RASTER_STATISTICS } from "./raster/fixtures.js";
     import { TemporalScrubber } from "../src/raster/temporal-scrubber.js";
     import { OnMapLegend } from "../src/map-layers/on-map-legend.js";
     import { initializeCatalogPaneControls } from "../src/catalog-pane-controller.js";
@@ -20,6 +23,7 @@
     import { SavedMapViewLocalStorage } from "../src/saved-map-view/local-storage.js";
     import { MapInspectionController } from "../src/map-inspection-controller.js";
     import { MapLayerStackView } from "../src/map-layers/layer-stack-view.js";
+    import { RasterAppearanceControlsView } from "../src/raster/appearance-controls-view.js";
     import { MapLayerStyleEditor } from "../src/map-layers/style-editor.js";
     import { ModelsController } from "../src/models/controller.js";
     import { ModelsView } from "../src/models/view.js";
@@ -81,6 +85,24 @@
         x < innerWidth && y < innerHeight && element.contains(document.elementFromPoint(x, y));
     }
 
+    /** Reveal a directory action and scroll it into view at the current viewport.
+     * @param {string} id Existing task or retained-view button.
+     * @returns {HTMLButtonElement} Reachable button on the task home page.
+     * @throws {Error} If the button cannot receive pointer or keyboard input.
+     */
+    function directoryButton(id) {
+      const home = document.querySelector("#workspace-tool-actions");
+      const showPanel = document.querySelector("#open-map-tools");
+      if (!showPanel.hidden) showPanel.click();
+      if (home.hidden) document.querySelector("#map-tool-chooser").click();
+      const button = document.getElementById(id);
+      const more = button.closest("details");
+      if (more && !more.open) more.querySelector("summary").click();
+      button.scrollIntoView({block: "nearest"});
+      check(button.tabIndex >= 0 && !button.disabled && isReachable(button), `Directory action ${id} is unreachable`);
+      return button;
+    }
+
     /** Verify overflow is contained in a scrollable region, rather than clipping its controls.
      * @param {HTMLElement} element Region with deliberately overflowing fixture content.
      * @param {string} name Region named in failure output.
@@ -99,7 +121,7 @@
     }
 
     /** Check map centering between the panels and keyboard access to the legend's hide and restore controls.
-     * @param {MapInspectionController} inspection Mounted right panel with the Style tool selected.
+     * @param {MapInspectionController} inspection Mounted right panel with a retained histogram.
      * @returns {void}
      * @throws {Error} If the map is off-center or a legend action loses focus or changes the active tool.
      */
@@ -113,7 +135,7 @@
       const command = document.querySelector("#toggle-map-legend");
       const menu = document.querySelector("#workspace-tool-actions");
       const legend = new OnMapLegend(L, map, {
-        toggleButton: command, onRestoreRequested: () => inspection.showToolActions(),
+        toggleButton: command, onRestoreRequested: () => inspection.showToolActions("#toggle-map-legend"),
         onChange() {}, onInclusion() {},
       });
       try {
@@ -129,14 +151,14 @@
         const hide = legend.root.querySelector('button[aria-label="Hide map legend"]');
         check(hide.textContent === "×", "The legend has no local ×");
         hide.click();
-        check(legend.root.hidden && menu.matches(":popover-open") &&
+        check(legend.root.hidden && !menu.hidden &&
           command.textContent === "Show legend" && command === document.activeElement,
           "The legend's × did not hide it and focus its restore command");
         command.click();
-        check(!legend.root.hidden && !menu.matches(":popover-open") && document.activeElement === legend.collapse,
+        check(!legend.root.hidden && inspection.activeTool === "home" && document.activeElement === legend.collapse,
           "Show legend did not restore the legend and its keyboard focus");
-        check(document.querySelector("#map-tool-name").textContent === "Style" &&
-          inspection.activeTool === "style", "The legend command replaced the foreground tool");
+        directoryButton("map-click-histogram").click();
+        check(inspection.activeTool === "histogram", "Restoring the map legend lost the retained histogram");
       } finally {
         legend.remove();
         map.remove();
@@ -164,8 +186,8 @@
      */
     function checkPanelFade(map, legend) {
       const sidebar = document.querySelector("#control-panel");
-      const openers = document.querySelector("#map-tools-toolbar");
-      const panels = [sidebar, openers, legend];
+      const taskPanel = document.querySelector("#map-inspection");
+      const panels = [sidebar, taskPanel, legend];
       const pointer = {bubbles: true, pointerType: "mouse", pointerId: 7};
       /** Finish only the panel opacity transitions to inspect their rendered endpoints.
        * @param {string} opacity Expected opacity of every panel.
@@ -186,7 +208,7 @@
       checkOpacity("0.4");
       if (innerWidth >= 1200) {
         const canvas = map.getBoundingClientRect(), left = sidebar.getBoundingClientRect();
-        check(canvas.left <= left.left && canvas.right >= openers.getBoundingClientRect().right,
+        check(canvas.left <= left.left && canvas.right >= taskPanel.getBoundingClientRect().right,
           "The map does not extend beneath both panels");
         check(legend.getBoundingClientRect().left >= left.right, "The sidebar covers the map legend");
       }
@@ -199,7 +221,6 @@
     function checkFadeSettings() {
       const app = document.querySelector("#app");
       const panel = document.querySelector("#settings-panel");
-      const chooser = document.querySelector("#map-tool-chooser");
       const toggle = panel.querySelector("#enable-panel-fading");
       const fields = [...panel.querySelectorAll('input[type="number"]')];
       const [enterDelay, fadeIn, exitDelay, fadeOut, opacity] = fields;
@@ -220,12 +241,11 @@
         input.dispatchEvent(new Event("change", {bubbles: true}));
       }
       try {
-        chooser.click();
         const menu = document.querySelector("#workspace-tool-actions");
-        const command = menu.querySelector("#open-settings");
+        const command = directoryButton("open-settings");
         check([...menu.querySelectorAll("button")].at(-1) === command, "Settings is not the last Tools command");
         command.click();
-        check(document.activeElement === panel && panel.getClientRects().length && !menu.matches(":popover-open"),
+        check(document.activeElement === panel && panel.getClientRects().length && menu.hidden,
           "Settings did not open in the dock with keyboard focus");
         check(!toggle.checked && fields.map(field => field.value).join(",") === defaults, "Unexpected fade defaults");
         toggle.click();
@@ -256,9 +276,9 @@
         panel.querySelector("#restore-panel-fade-defaults").click();
         check(!toggle.checked && fields.map(field => field.value).join(",") === defaults && storage.read() === null,
           "Restoring defaults left a custom preference");
-        document.querySelector("#close-settings").click();
-        check(document.activeElement === document.querySelector('#map-inspection-tabs [aria-selected="true"]') && panel.hidden,
-          "Closing Settings lost focus on the previous tool");
+        directoryButton("close-settings").click();
+        check(document.activeElement === document.querySelector("#task-directory-heading") && !menu.hidden && panel.hidden,
+          "Closing retained Settings did not restore home heading focus");
       } finally {
         unbind();
         storage.clear();
@@ -271,29 +291,100 @@
      * @throws {Error} If a result changes the header text, layout, selected view or focus.
      */
     function checkHistogramResultNavigation(dock) {
-      const header = document.querySelector(".map-inspection-dock-header");
-      for (const [buttonId, open] of [
-        ["open-raster-series-dock", () => dock.showRasterSeries()],
-        ["map-click-histogram", () => dock.showHistogram()],
+      const header = document.querySelector(".map-tools-header");
+      const chooser = document.querySelector("#map-tool-chooser");
+      for (const [pageId, open] of [
+        ["raster-series", () => dock.showRasterSeries()],
+        ["map-histogram-panel", () => dock.showHistogram()],
       ]) {
         open();
         dock.beginMapClick({ lat: -5, lng: -63 });
-        const button = document.getElementById(buttonId);
-        button.focus();
-        const text = header.innerText;
+        chooser.focus();
+        const title = header.innerText;
         const height = header.offsetHeight;
-        check(height > 0, "Analysis navigation must be visible before results arrive");
+        check(height > 0 && isReachable(chooser), "Choose a tool must be reachable before a result arrives");
         for (const state of ["loading", "ready", "error"]) {
           dock.setClickResult("histogram", { state });
-          check(header.innerText === text && header.offsetHeight === height,
-            `Histogram ${state} changed the shared header with ${button.textContent} open`);
-          check(button.getAttribute("aria-selected") === "true" && document.activeElement === button,
-            `Histogram ${state} changed the selected view or moved keyboard focus`);
+          check(header.innerText === title && header.offsetHeight === height &&
+            document.getElementById(pageId).getAttribute("aria-hidden") === "false" &&
+            document.getElementById(pageId).getClientRects().length > 0 && document.activeElement === chooser,
+            `Histogram ${state} changed the active task, header, or keyboard focus`);
         }
       }
       const featureError = "The selected feature could not be read.";
       dock.setClickResult("feature", { state: "error", message: featureError });
-      check(header.innerText.includes(featureError), "Feature inspection lost its own error feedback");
+      check(document.querySelector("#map-click-feature-status").innerText.includes(featureError),
+        "Feature inspection lost its own error feedback");
+    }
+
+    /** Check that histogram controls leave room for the chart in the open task panel.
+     * @param {MapInspectionController} dock Mounted task panel.
+     * @returns {Promise<void>} Resolves after the sampled chart has been checked at this viewport size.
+     * @throws {Error} If controls occupy extra rows, extend outside the panel or leave too little map visible.
+     */
+    async function checkHistogramControlVisibility(dock) {
+      dock.showHistogram();
+      const view = new RasterHistogramControlsView(document);
+      const widthEditor = document.querySelector("#raster-sampling-editor");
+      const placement = widthEditor.parentElement;
+      document.querySelector("#histogram-result-controls").append(widthEditor);
+      try {
+        view.renderLayerHistograms([{
+          key: "flood", label: "Historical 10-year river flood: projected return period under SSP2-4.5",
+          automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
+          statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE, canRescale: true,
+          percentileSettings: {lower: 5, middle: 50, upper: 95, rescale: false},
+        }], "flood");
+        await settleLayout();
+        const panel = document.querySelector("#map-inspection").getBoundingClientRect();
+        const card = document.querySelector("#raster-histogram-list article");
+        const plot = card.querySelector("svg.raster-histogram-chart").getBoundingClientRect();
+        const count = card.querySelector(".histogram-sample-count").getBoundingClientRect();
+        const scale = card.querySelector(".histogram-bar-height-scale").getBoundingClientRect();
+        const percentiles = card.querySelector(".raster-histogram-percentiles").getBoundingClientRect();
+        const controlHeight = plot.top - Math.min(count.top, scale.top) + percentiles.bottom - plot.bottom;
+        check(controlHeight <= 148, "Histogram controls take " + controlHeight + "px above and below the plot");
+        const box = widthEditor.querySelector("#raster-map-box-controls");
+        check(box.getBoundingClientRect().height <= 38 && box.title.includes("Alt + scroll"),
+          "Box width and its map shortcut must fit on one row");
+        const overview = card.querySelector(".histogram-overview").getBoundingClientRect();
+        const limits = card.querySelector(".histogram-range-fields").getBoundingClientRect();
+        check(overview.right <= limits.left && overview.bottom > limits.top, "Zoom and its limits must share a row");
+        for (const selector of [".histogram-bar-height-scale", ".histogram-navigator", ".raster-histogram-percentiles"]) {
+          const control = card.querySelector(selector).getBoundingClientRect();
+          check(control.left >= panel.left && control.right <= panel.right, selector + " extends outside the panel");
+          check(control.height > 0 && control.top >= panel.top && control.bottom <= panel.bottom,
+            selector + " must fit inside the task panel (" + control.top + "–" + control.bottom + " within " + panel.top + "–" + panel.bottom + ")");
+        }
+        if (innerWidth <= 700) check(panel.top >= 120, "The histogram leaves too little map space to place another square");
+        const paired = document.querySelector("#raster-bivariate-statistics");
+        const pairControls = document.querySelector("#raster-bivariate-panel");
+        paired.hidden = pairControls.hidden = false;
+        try {
+          for (const fieldset of [card.querySelector(".raster-histogram-percentiles"), ...pairControls.querySelectorAll("fieldset")]) {
+            const sliders = [...fieldset.querySelectorAll('input[type="range"]')].map(input => input.getBoundingClientRect());
+            check(sliders.length === 3 && sliders.every(rect => rect.height >= 24 && Math.abs(rect.top - sliders[0].top) <= 1),
+              "Lower, middle and upper percentile sliders must share a row in each histogram");
+          }
+        } finally {
+          paired.hidden = pairControls.hidden = true;
+        }
+        const histogram = document.querySelector("#map-histogram-panel");
+        const { boxSizing, inlineSize } = histogram.style;
+        try {
+          Object.assign(histogram.style, { boxSizing: "content-box", inlineSize: "248px" });
+          await settleLayout();
+          const strip = card.querySelector(".histogram-overview").getBoundingClientRect();
+          const fields = card.querySelector(".histogram-range-fields").getBoundingClientRect();
+          check(fields.top >= strip.bottom && strip.width >= 120,
+            "At a 248px plot width, move the limits below the zoom strip to keep both readable");
+        } finally {
+          Object.assign(histogram.style, { boxSizing, inlineSize });
+        }
+      } finally {
+        placement.append(widthEditor);
+        view.unbind();
+      }
     }
 
     /** Inspect two map points, change tools during loading and check the dock's rendered opacity.
@@ -329,222 +420,133 @@
       check(dock.activeTool === "feature", "A completed histogram changed the foreground tool");
     }
 
-    /** Check context, typography and keyboard navigation in the crowded map tab row.
-     * @param {MapInspectionController} dock Mounted map inspection panel with the Style editor open.
-     * @returns {Promise<void>} Resolves after choosing Style from All tabs and moving to Filter with Left Arrow.
-     * @throws {Error} If the row wraps, hides the active view, loses context or changes focus on new results.
+    /** Check that open views stay accessible in the directory when several tasks are in progress.
+     * @param {MapInspectionController} dock Mounted map inspection panel.
+     * @returns {Promise<void>} Resolves after navigating and closing independent views.
+     * @throws {Error} If labels, focus, active work or reachable directory actions are lost.
      */
     async function checkOpenMapViews(dock) {
+      const home = document.querySelector("#workspace-tool-actions"), title = document.querySelector("#task-directory-heading");
+      const back = document.querySelector("#map-tool-chooser");
       dock.showFilter("Survey plots");
       dock.showPlanning();
       dock.showAnnotations();
       dock.showHistogram();
-      dock.setToolContext("models", { source: "Ecosystem Condition", scope: "" });
+      dock.setToolContext("models", {source: "Ecosystem Condition", scope: ""});
       dock.showModels();
-      await settleLayout();
-      const tabs = [...document.querySelectorAll("#map-inspection-tabs [role=tab]:not([hidden])")];
-      const visible = tabs.filter(tab => tab.checkVisibility({ visibilityProperty: true }));
-      check(new Set(visible.map(tab => tab.getBoundingClientRect().top)).size === 1,
-        "Open right-panel views occupy more than one row");
-      const models = document.querySelector("#map-inspection-tab-models");
-      const histogram = document.querySelector("#map-click-histogram");
-      const index = document.querySelector("#map-inspection-all-tabs");
-      const menu = document.querySelector("#map-inspection-tab-menu");
-      check(isReachable(models) && isReachable(histogram) && isReachable(index),
-        "The active model, previous histogram or All tabs is out of reach");
-      models.focus();
-      dock.beginMapClick({ lat: 43, lng: -93 });
-      dock.setClickResult("feature", { state: "ready", message: "One survey plot" });
-      check(document.activeElement === models && models.getAttribute("aria-selected") === "true",
-        "A background result moved focus away from model setup");
-      index.focus();
-      const modifiedDown = new KeyboardEvent("keydown", { key: "ArrowDown", ctrlKey: true, bubbles: true, cancelable: true });
-      check(index.dispatchEvent(modifiedDown) && document.activeElement === index && !menu.matches(":popover-open"),
-        "Ctrl+Down on All tabs must leave the menu closed and the shortcut available to the browser");
-      index.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-      await settleLayout();
-      const choices = [...menu.querySelectorAll('[role="menuitemradio"]:not([hidden])')];
-      check(menu.matches(":popover-open") && choices.length === tabs.length &&
-        index.textContent.includes(`(${tabs.length})`), "All tabs count and available views disagree");
-      const selected = menu.querySelector('[aria-checked="true"]');
-      check(selected.innerText.includes("Ecosystem Condition") && document.activeElement === selected,
-        "The menu lost the selected model's name or keyboard focus");
-      selected.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-      const planning = choices.find(choice => choice.querySelector("span").textContent === "Planning");
-      check(document.activeElement === planning && dock.activeTool === "models",
-        "Down Arrow from Data tools must focus the next tool row without closing or activating a tool");
-      planning.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-      check(document.activeElement === selected, "Up Arrow must return to the previous tool row");
-      const control = getComputedStyle(document.querySelector(".catalog-search input"));
-      const supporting = getComputedStyle(document.querySelector(".catalog-search"));
-      for (const label of [models, index, selected]) {
-        const style = getComputedStyle(label);
-        check(style.fontFamily === control.fontFamily && style.fontSize === control.fontSize,
-          "Tab labels do not use the app control typography");
-      }
-      check(getComputedStyle(selected.querySelector("small")).fontSize === supporting.fontSize,
-        "Tab context does not use the app supporting-text size");
-      const feature = choices.find(choice => choice.innerText.includes("New results"));
-      check(feature?.innerText.includes("Features"), "The unseen feature result is missing from All tabs");
-      const editor = choices.find(choice => choice.innerText.includes("Land cover"));
-      check(Boolean(editor), "The open Style editor lost its layer name");
-      editor.click();
-      const style = document.querySelector("#map-inspection-tab-style");
-      check(document.activeElement === style && style.getAttribute("aria-selected") === "true" &&
-        isReachable(style) && !menu.matches(":popover-open"), "Selecting Style did not return to its visible tab");
-      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-      const filter = document.querySelector("#map-inspection-tab-filter");
-      check(document.activeElement === filter && filter.getAttribute("aria-selected") === "true" &&
-        document.querySelector("#vector-filter-panel").getAttribute("aria-hidden") === "false",
-        "Left Arrow after choosing Style did not focus Filter and open its panel");
-      document.querySelector("#open-settings").click();
-      dock.showPlanning();
+      back.focus();
+      dock.beginMapClick({lat: 43, lng: -93});
+      dock.showFeatureInspector({activate: false});
+      dock.setClickResult("feature", {state: "ready", message: "One survey plot"});
+      check(dock.activeTool === "models" && home.hidden && document.activeElement === back,
+        "A background result replaced the foreground task or moved focus");
+      back.click();
+      check(!home.hidden && document.activeElement === title, "Choose a tool did not focus the directory heading");
+      check(directoryButton("map-inspection-tab-models").parentElement.innerText.includes("Ecosystem Condition"),
+        "The retained Data tools entry lost its named setup");
+      const feature = directoryButton("map-inspection-tab-feature");
+      check(feature.getAttribute("aria-description") === "New results", "Unseen feature results need an accessible cue");
+      const filter = directoryButton("map-inspection-tab-filter");
+      check(filter.getAttribute("aria-label").includes("Survey plots"), "The retained filter lost its layer name");
+      filter.focus();
+      filter.click();
+      check(dock.activeTool === "filter" && home.hidden && isReachable(back), "Returning to the layer filter left the directory visible");
+      directoryButton("open-settings").click();
       dock.showRasterClips();
-      const clipTab = document.querySelector("#map-inspection-tab-raster-clips");
-      const tabBar = index.parentElement;
-      tabBar.style.inlineSize = `${clipTab.parentElement.offsetWidth + index.offsetWidth + 2}px`;
-      await settleLayout();
-      check(!isReachable(document.querySelector("#close-settings")) && isReachable(clipTab),
-        "Settings must be in overflow while Download raster clip is selected");
-      index.click();
-      await settleLayout();
-      const closeSettings = menu.querySelector('[role="menuitem"][aria-label="Close Settings"]');
-      check(closeSettings && isReachable(closeSettings), "All tabs must offer an independent Close Settings action");
-      const closeHistogram = menu.querySelector('[aria-label="Close raster histograms"]');
-      closeHistogram.focus();
-      for (const key of ["ArrowDown", "ArrowUp"]) {
-        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
-      }
-      check(document.activeElement === closeHistogram,
-        "Passing a tool without a close button must keep keyboard focus in the close column");
-      document.activeElement.click();
-      check(document.querySelector("#map-histogram-panel").hidden && dock.activeTool === "raster-clips",
-        "Closing Histograms after arrow navigation must keep the raster download open");
-      index.click();
-      await settleLayout();
-      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
-      const settingsChoice = [...menu.querySelectorAll('[role="menuitemradio"]')].find(choice =>
-        choice.querySelector("span").textContent === "Settings");
-      check(document.activeElement === settingsChoice, "End must focus Settings in the tool column");
-      settingsChoice.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-      check(document.activeElement === closeSettings, "The last overflow close action must be reachable by keyboard");
-      const browserBack = new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true });
+      const closeSettings = directoryButton("close-settings");
+      closeSettings.focus();
+      const browserBack = new KeyboardEvent("keydown", {key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true});
       check(closeSettings.dispatchEvent(browserBack) && document.activeElement === closeSettings,
-        "All tabs must leave Alt+Left available to the browser and keep focus on the close action");
-      closeSettings.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-      check(document.activeElement === settingsChoice, "Left Arrow on the close button must return to its tool");
-      settingsChoice.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        "The directory consumed the browser Back shortcut");
       closeSettings.click();
-      check(document.querySelector("#settings-panel").hidden && dock.activeTool === "raster-clips" &&
-        document.activeElement === clipTab && !menu.matches(":popover-open"),
-        "Closing Settings from overflow must preserve the selected raster download");
-      tabBar.style.removeProperty("inline-size");
+      check(dock.activeTool === "home" && document.querySelector("#settings-panel").hidden && document.activeElement === title,
+        "Closing a retained task must keep the directory open and restore its keyboard focus");
+      directoryButton("map-inspection-tab-raster-clips").click();
+      check(dock.activeTool === "raster-clips", "Closing Settings lost the separate raster download");
       dock.hideRasterClips();
-      for (const inMenu of [false, true]) {
-        dock.showFeatureInspector();
-        document.querySelector("#open-settings").click();
-        await settleLayout();
-        if (inMenu) { index.click(); await settleLayout(); }
-        const closeFeatures = inMenu ? menu.querySelector('[aria-label="Close feature inspector"]')
-          : document.querySelector("#close-vector-inspector");
-        closeFeatures.focus();
-        check(document.activeElement === closeFeatures, "The pending Features close action must accept focus");
-        dock.hideFeatureInspector();
-        dock.setClickResult("feature", null);
-        await settleLayout();
-        const selectedSettings = inMenu ? menu.querySelector('[aria-checked="true"]') : document.querySelector("#map-inspection-tab-settings");
-        check(document.activeElement === selectedSettings && dock.activeTool === "settings" &&
-          menu.matches(":popover-open") === inMenu,
-          `An empty result must return focus to Settings in the ${inMenu ? "open menu" : "tab row"}`);
-        if (inMenu) menu.hidePopover();
-      }
-      dock.showFeatureInspector();
-      const details = document.querySelector("#toggle-vector-inspector-details");
-      details.focus();
-      check(document.activeElement === details, "The Features details control must have focus before the empty result");
+      const pendingClose = directoryButton("close-vector-inspector");
+      pendingClose.focus();
       dock.hideFeatureInspector();
       dock.setClickResult("feature", null);
-      check(dock.activeTool === "settings" && document.activeElement === document.querySelector("#map-inspection-tab-settings"),
-        "An empty result must return focus from inside Features to the surviving Settings tab");
-      document.querySelector("#close-settings").click();
+      await settleLayout();
+      check(!home.hidden && document.activeElement === title, "Removing an expired retained result lost directory focus");
       dock.hideModels();
       dock.hideAnnotations();
       dock.hidePlanning();
       dock.hideFilter();
+      directoryButton("map-click-histogram").click();
     }
 
     /** Check keyboard navigation and draft retention across Data tools pages and map views.
      * @param {MapInspectionController} dock Mounted map panel.
      * @returns {Promise<void>} Resolves after checking navigation and returning to the map view.
-     * @throws {Error} If the two rows overlap, share selection, or lose access to a page.
+     * @throws {Error} If a Data tools page loses its keyboard navigation or named draft.
      */
-    async function checkDataToolTabs(dock) {
-      const api = { discoverModels: async () => [model], listModelRuns: async () => ({ jobs: [], nextCursor: null }) };
+    async function checkDataToolPages(dock) {
+      const api = {discoverModels: async () => [model], listModelRuns: async () => ({jobs: [], nextCursor: null})};
       const jobs = new ProcessingJobs(api);
       const models = new ModelsController({
-        api, jobs, view: new ModelsView(document), getContext: () => ({ rasters: [raster], area }),
+        api, jobs, view: new ModelsView(document), getContext: () => ({rasters: [raster], area}),
         onOpen: () => dock.showModels(), onClose: () => dock.hideModels(), closeVectorFilter() {},
+        onPageLocation: page => dock.setToolPage("models", page),
       });
       const unsubscribe = dock.subscribeActiveTool(tool => models.setActive(tool === "models"));
-      const row = document.querySelector("#models-tabs").parentElement;
+      const heading = document.querySelector("#models-heading"), back = document.querySelector("#models-back");
       try {
-        document.querySelector("#open-models").click();
+        directoryButton("open-model-runs").click();
         await settleLayout();
-        const upper = document.querySelector("#map-inspection-tab-bar");
-        const mapTab = document.querySelector("#map-inspection-tab-models");
-        const library = document.querySelector("#models-nav-library");
-        const setup = document.querySelector("#models-nav-setup");
-        const runs = document.querySelector("#models-nav-runs");
-        check(Math.abs(upper.getBoundingClientRect().bottom - row.getBoundingClientRect().top) <= 1,
-          "Data tools must start immediately below the map tabs");
-        check(isReachable(library) && setup.disabled && isReachable(runs),
-          "The library or Runs is unreachable, or Setup is enabled before choosing a tool");
-        check(getComputedStyle(mapTab.parentElement).boxShadow === getComputedStyle(library).boxShadow,
-          "The active map view and data page use different selection markers");
-        document.querySelector("#models-library-items button").click();
-        const name = document.querySelector("#models-setup input");
+        check(!document.querySelector("#models-runs").hidden && document.activeElement === heading,
+          "Run history did not open and receive focus from its home command");
+        directoryButton("open-models").click();
+        await settleLayout();
+        check(!document.querySelector("#models-library").hidden && document.activeElement === heading,
+          "Starting a data tool reopened the previous run history");
+        const choose = document.querySelector("#models-library-items button");
+        choose.focus();
+        choose.click();
+        await settleLayout();
+        const name = document.querySelector("#models-setup input"), setupTitle = document.querySelector("#models-setup-heading");
+        check(isReachable(name) && setupTitle.textContent === model.title && !back.hidden, "Opening a tool lost its setup or parent navigation");
         name.value = "Watershed draft";
-        name.dispatchEvent(new Event("input", { bubbles: true }));
-        runs.click();
-        runs.focus();
-        row.style.inlineSize = `${library.offsetWidth + setup.offsetWidth + runs.offsetWidth - 1}px`;
+        name.dispatchEvent(new Event("input", {bubbles: true}));
+        dock.showToolActions();
+        dock.showAnnotations();
+        const previous = document.querySelector("#map-task-back");
+        check(previous && isReachable(previous), "The polygon editor must offer Back to the tool setup");
+        check(previous.textContent.trim() === "Back", "The visible Back label grew to include the previous tool name");
+        const destination = document.getElementById(previous.getAttribute("aria-labelledby"));
+        check(destination?.textContent === "Back to " + model.title, "Back must identify the exact return destination for assistive technology");
+        const chooser = document.querySelector("#map-tool-chooser"), hide = document.querySelector("#toggle-map-inspection-dock");
+        const [chooseBox, backBox, hideBox] = [chooser, previous, hide].map(button => button.getBoundingClientRect());
+        const minTarget = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+        check(chooser.textContent.trim() === "Choose a tool" && chooseBox.right <= backBox.left && backBox.right <= hideBox.left &&
+          Math.min(chooseBox.bottom, backBox.bottom, hideBox.bottom) > Math.max(chooseBox.top, backBox.top, hideBox.top) &&
+          [chooseBox, backBox, hideBox].every(box => box.height >= minTarget && box.width >= minTarget),
+          "Choose a tool, Back and Hide panel must fit in order on one row with usable targets");
+        previous.focus();
         await settleLayout();
-        check(getComputedStyle(library).visibility === "hidden", "Choose a tool must be in overflow before pressing Home");
-        for (const [key, tab, pageId] of [
-          ["Home", library, "models-library"],
-          ["ArrowRight", setup, "models-setup"],
-        ]) {
-          document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
-          check(document.activeElement === tab && tab.getAttribute("aria-selected") === "true" &&
-            !document.getElementById(pageId).hidden,
-            `${key} did not focus ${tab.textContent} and show its page`);
-        }
-        const index = document.querySelector("#models-all-tabs");
-        check(isReachable(index) && isReachable(setup), "Data tools overflow hid the active Setup tab or its menu");
-        const modifiedUp = new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true, cancelable: true });
-        check(index.dispatchEvent(modifiedUp) && !document.querySelector("#models-tab-menu").matches(":popover-open"),
-          "Alt+Up on Data tools All tabs must leave the menu closed");
-        index.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+        check(getComputedStyle(destination).opacity > 0 && isReachable(previous), "Focusing Back must reveal the destination");
+        previous.click();
         await settleLayout();
-        const menu = document.querySelector("#models-tab-menu");
-        const choices = [...menu.querySelectorAll('[role="menuitemradio"]')];
-        check(choices.map(choice => choice.querySelector("span").textContent).join(",") === "Choose a tool,Setup,Runs",
-          "The page menu includes the wrong destinations");
-        check(menu.querySelector('[aria-checked="true"] small').textContent === model.title,
-          "The selected Setup entry lost its tool name");
-        choices.at(-1).click();
-        check(runs === document.activeElement && runs.getAttribute("aria-selected") === "true" &&
-          isReachable(runs) && mapTab.getAttribute("aria-selected") === "true",
-          "Opening Runs from overflow lost focus or changed the active map view");
-        row.style.removeProperty("inline-size");
+        check(isReachable(name) && name.value === "Watershed draft" && document.activeElement === setupTitle,
+          "Going Back from Polygons must restore the original draft, inputs and keyboard focus");
+        dock.showToolActions();
+        directoryButton("open-model-runs").click();
         await settleLayout();
-        document.querySelector("#map-click-histogram").click();
-        check(!isReachable(row), "Data tools navigation remains visible on another map view");
-        mapTab.click();
-        setup.click();
-        check(isReachable(name) && name.value === "Watershed draft", "Returning to Setup lost the edited run name");
+        previous.click();
+        await settleLayout();
+        check(isReachable(name) && name.value === "Watershed draft" && document.activeElement === setupTitle,
+          "Back from run history must return directly to the unfinished setup");
+        back.focus();
+        back.click();
+        check(!document.querySelector("#models-library").hidden && document.activeElement === heading, "The setup Back command did not return to the library heading");
+        dock.showHistogram();
+        check(!isReachable(name), "A hidden setup remains interactive on another task");
+        directoryButton("resume-model-setup").click();
+        await settleLayout();
+        check(document.activeElement === setupTitle && isReachable(name) && name.value === "Watershed draft",
+          "Returning to setup lost the named draft or failed to focus its heading");
       } finally {
-        row.style.removeProperty("inline-size");
         dock.hideModels();
         unsubscribe();
         models.destroy();
@@ -552,175 +554,267 @@
       }
     }
 
-    /** Check panel close icon placement, collapse and restore, then close individual tools from their tabs.
+    /** Check the two panels' Hide and Show controls, then close tasks in the directory.
      * @param {MapInspectionController} inspection Mounted map inspection panel.
-     * @returns {Promise<void>} Resolves with the Style tab selected after its peers close.
-     * @throws {Error} If a close icon is misaligned, a control is unreachable, or the wrong tool or focus returns.
+     * @returns {Promise<void>} Resolves once the filter is restored independently of Settings and the histogram.
+     * @throws {Error} If a control is clipped or unreachable, or the wrong task or focus returns.
      */
     async function checkPanelDisclosures(inspection) {
-      const collapseLeft = document.querySelector("#collapse-panel");
-      const expandLeft = document.querySelector("#open-panel");
-      const collapseRight = document.querySelector("#toggle-map-inspection-dock");
-      const expandRight = document.querySelector("#open-map-tools");
-      const chooser = document.querySelector("#map-tool-chooser");
-      const toolName = chooser.querySelector("#map-tool-name");
-      check(toolName.textContent === "Choose a tool", "The empty panel has no named tool chooser");
-      inspection.showFeatureInspector();
-      document.querySelector("#close-vector-inspector").focus();
-      inspection.hideFeatureInspector();
-      check(document.activeElement === chooser, "When the last focused tool disappears, focus must return to the chooser");
-      const targetSize = matchMedia("(pointer: coarse)").matches ? 44 : 34;
-      const chevron = getComputedStyle(document.querySelector("#toggle-map-layers"), "::after");
-      // The chevron rotates about its center. Include its translation when measuring from the row's inner edge.
-      const chevronCenterInset = parseFloat(chevron.right) + parseFloat(chevron.transformOrigin) -
-        new DOMMatrixReadOnly(chevron.transform).e;
-      for (const button of [collapseLeft, collapseRight]) {
-        const target = button.getBoundingClientRect();
-        const tile = button.querySelector("svg").getBoundingClientRect();
-        const header = button.closest("header");
-        const bounds = header.getBoundingClientRect();
-        const centerX = (tile.left + tile.right) / 2;
-        const inset = button === collapseLeft ? bounds.right - centerX : centerX - bounds.left - header.clientLeft;
-        check(tile.width === 20 && tile.height === 20, `${button.id} close icon is ${tile.width} × ${tile.height}, expected 20 × 20`);
-        check(Math.abs(inset - chevronCenterInset) < 1,
-          `${button.id} center is ${inset}px from its edge, the workspace chevron is ${chevronCenterInset}px`);
-        check(Math.abs((target.top + target.bottom) - (tile.top + tile.bottom)) < 1,
-          `${button.id} close icon should be vertically centered`);
-        check(target.width === targetSize && target.height === targetSize && target.left >= bounds.left && target.right <= bounds.right,
-          `${button.id} must keep its full ${targetSize}px square target inside the header`);
-      }
-      collapseLeft.click();
-      inspection.showStyle("Land cover");
+      const collapseLeft = document.querySelector("#collapse-panel"), expandLeft = document.querySelector("#open-panel");
+      const collapseRight = document.querySelector("#toggle-map-inspection-dock"), expandRight = document.querySelector("#open-map-tools");
+      const chooser = document.querySelector("#map-tool-chooser"), home = document.querySelector("#workspace-tool-actions");
+      const heading = document.querySelector("#task-directory-heading");
+      inspection.showToolActions();
+      check(isReachable(heading) && heading.textContent.trim() === "Choose a tool" &&
+        heading.parentElement === collapseRight.parentElement && chooser.hidden && isReachable(collapseRight),
+        "Home must expose Choose a tool once, as the header heading beside Hide panel");
+      const filterPanel = document.querySelector("#map-tools-toolbar");
+      const indicators = document.querySelector("#map-filter-indicators");
+      const dock = document.querySelector("#map-inspection");
+      check(!document.querySelector("#map-action, #map-interaction-tools"), "A duplicate map action chooser is mounted");
+      check(filterPanel.getClientRects().length === 0, "An empty filter panel occupies map space");
+      const initialTop = dock.getBoundingClientRect().top;
+      indicators.textContent = "Restoration plots · 3 of 12 features match";
+      indicators.hidden = false;
       await settleLayout();
-      check(toolName.textContent === "Style" && isReachable(chooser), "The active tool name cannot open the chooser");
-      if (document.querySelector("#map-inspection-all-tabs").hidden) {
-        check(isReachable(document.querySelector("#map-inspection-tab-style")) &&
-          isReachable(document.querySelector("#close-layer-style")) && isReachable(document.querySelector("#map-click-histogram")),
-          "A lone Style tab lost its close button or the Histograms shortcut");
+      check(isReachable(filterPanel) && filterPanel.getBoundingClientRect().height > 0, "The active filter summary is covered");
+      if (innerWidth >= 1200) {
+        check(dock.getBoundingClientRect().top >= filterPanel.getBoundingClientRect().bottom - 1 &&
+          dock.getBoundingClientRect().top > initialTop, "An active filter covers the task heading");
       }
-      check(isReachable(expandLeft) && isReachable(collapseRight), "One panel covers the other panel's button");
+      indicators.replaceChildren();
+      indicators.hidden = true;
+      await settleLayout();
+      check(filterPanel.getClientRects().length === 0 && Math.abs(dock.getBoundingClientRect().top - initialTop) <= 1,
+        "Clearing the filter leaves an empty strip above the task panel");
+      if (matchMedia("(max-width: 700px)").matches) {
+        const search = document.querySelector("#map-place-search");
+        search.hidden = false;
+        search.showPopover();
+        const sheet = document.querySelector("#map-inspection").getBoundingClientRect();
+        const visibleSearch = search.getBoundingClientRect();
+        check(visibleSearch.top >= 0 && visibleSearch.bottom <= sheet.top,
+          "Find a place covers the task sheet on a phone");
+        collapseRight.click();
+        check(search.getBoundingClientRect().bottom > sheet.top, "Hiding the task sheet left unused space below place search");
+        expandRight.click();
+        check(search.getBoundingClientRect().bottom <= sheet.top, "Restoring the task sheet covered its rows with place search");
+        search.hidePopover();
+        search.hidden = true;
+      }
+      inspection.showPointInspection();
+      check(home.hidden && isReachable(chooser) && !document.querySelector("#point-inspection-page").hidden, "Inspect point did not replace Home");
+      const featureResults = document.querySelector("#point-feature-group");
+      check(featureResults.hidden && getComputedStyle(featureResults).display === "none",
+        "Unavailable vector inspection must not leave an empty section on the point page");
+      chooser.focus();
+      chooser.click();
+      check(document.activeElement === heading && !home.hidden, "Choose a tool did not focus the directory heading");
+      const leftButton = collapseLeft.getBoundingClientRect();
+      const leftHeader = collapseLeft.closest("header").getBoundingClientRect();
+      check(collapseLeft.textContent.trim() === "Hide panel" && isReachable(collapseLeft) &&
+        leftButton.width >= 32 && leftButton.height >= 24 && leftButton.left >= leftHeader.left &&
+        leftButton.right <= leftHeader.right + 1, "The left Hide panel button is clipped or unnamed");
+      const rightButton = collapseRight.getBoundingClientRect(), header = collapseRight.closest("header").getBoundingClientRect();
+      check(collapseRight.textContent.trim() === "Hide panel" && rightButton.width >= 32 && rightButton.height >= 24 &&
+        rightButton.left >= header.left && rightButton.right <= header.right + 1, "The Hide panel button is clipped or unnamed");
+      collapseLeft.click();
+      inspection.showFilter("Land cover");
+      await settleLayout();
+      check(isReachable(expandLeft) && isReachable(collapseRight) && isReachable(chooser), "One panel covers the other panel's controls");
       inspection.showRasterClips();
       await settleLayout();
-      const firstWord = document.createRange();
-      firstWord.setStart(toolName.firstChild, 0);
-      firstWord.setEnd(toolName.firstChild, "Download".length);
+      const clipHeading = document.querySelector("#raster-clips-panel h2"), firstWord = document.createRange();
+      firstWord.setStart(clipHeading.firstChild, 0);
+      firstWord.setEnd(clipHeading.firstChild, "Download".length);
       check(firstWord.getClientRects().length === 1 && isReachable(expandLeft) && isReachable(chooser),
-        "The tool title wraps mid-word or covers the left panel tab");
-      const catalogTab = expandLeft.getBoundingClientRect();
-      const sampleArea = document.querySelector("#raster-sampling-tool").getBoundingClientRect();
-      check(catalogTab.right <= sampleArea.left || catalogTab.bottom <= sampleArea.top,
-        "The sample area overlaps the left panel tab");
+        "The tool heading breaks mid-word or covers the left panel tab");
+      check(!document.querySelector("#map #raster-sample-window-range, #map-tools-toolbar #raster-sample-window-range, #raster-sampling-tool"),
+        "The map still contains a box-width widget");
       inspection.hideRasterClips();
       collapseRight.click();
       await settleLayout();
-      check(document.activeElement === expandRight, "Collapsing Map tools lost focus");
-      check(chooser.getClientRects().length === 0, "The tool chooser still occupies map space");
-      check(isReachable(expandLeft) && isReachable(expandRight), "A collapsed panel tab cannot be reached");
-      const left = expandLeft.getBoundingClientRect();
-      const right = expandRight.getBoundingClientRect();
-      check(left.top === right.top && left.height === right.height && left.left === innerWidth - right.right,
-        "Collapsed panel tabs differ in height or edge placement");
+      check(document.activeElement === expandRight && !isReachable(chooser), "Hiding the task panel left its navigation active or lost focus");
+      check(isReachable(expandLeft) && isReachable(expandRight), "A collapsed panel cannot be reopened");
+      const left = expandLeft.getBoundingClientRect(), right = expandRight.getBoundingClientRect();
+      check(left.right <= right.left && left.left >= 0 && right.right <= innerWidth + 1,
+        "Collapsed panel buttons overlap or extend outside the viewport");
       expandLeft.click();
       await settleLayout();
-      check(document.activeElement === collapseLeft && isReachable(collapseLeft), "The left panel lost keyboard focus");
-      check(isReachable(expandRight), "Opening the left panel covered the Map tools tab");
+      check(document.activeElement === collapseLeft && isReachable(collapseLeft) && isReachable(expandRight),
+        "Opening the left panel lost keyboard focus or covered Show panel");
       expandRight.click();
       await settleLayout();
-      check(document.activeElement === collapseRight && isReachable(chooser), "The tool chooser did not return");
-      check(isReachable(document.querySelector("#close-layer-style")) &&
-        document.querySelector("#map-inspection-tab-style").getAttribute("aria-label") === "Style Land cover",
-        "The style editor did not reopen on Land cover");
-
-      const histogram = document.querySelector("#map-click-histogram");
-      const closeHistogram = document.querySelector("#close-map-histogram");
-      const settings = document.querySelector("#map-inspection-tab-settings");
-      const closeSettings = document.querySelector("#close-settings");
-      check(!isReachable(closeHistogram), "The unopened Histograms shortcut offers a close action");
+      check(document.activeElement === collapseRight && isReachable(collapseRight), "Show panel did not focus Hide panel");
       inspection.showHistogram();
-      chooser.click();
-      document.querySelector("#open-settings").click();
-      await settleLayout();
-      for (const [tab, close] of [[histogram, closeHistogram], [settings, closeSettings]]) {
-        const label = tab.getBoundingClientRect(), button = close.getBoundingClientRect();
-        check(isReachable(close) && Math.abs(button.left - label.right) <= 1 &&
-          button.top === label.top && button.right <= tab.parentElement.getBoundingClientRect().right + 1,
-          `The close button for ${tab.textContent} is outside its tab`);
-      }
-      const row = document.querySelector("#map-inspection-tabs");
-      const stops = [...row.querySelectorAll("button")].filter(button =>
-        button.tabIndex >= 0 && !button.disabled && isReachable(button));
-      check(stops[0] === settings && stops[1] === closeSettings,
-        "Keyboard entry must reach the selected Settings tab before any close button");
-      closeSettings.focus();
-      closeSettings.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-      check(document.activeElement !== closeSettings && document.activeElement.classList.contains("tool-tab-close") &&
-        settings.getAttribute("aria-selected") === "true", "ArrowLeft on × must reach a background close without switching tools");
+      directoryButton("open-settings").click();
+      const closeHistogram = directoryButton("close-map-histogram"), histogram = document.querySelector("#map-click-histogram");
+      const bounds = histogram.parentElement.getBoundingClientRect(), closeBounds = closeHistogram.getBoundingClientRect();
+      check(histogram.nextElementSibling === closeHistogram && closeBounds.left >= bounds.left && closeBounds.right <= bounds.right + 1,
+        "The histogram lost its own adjacent close action");
+      closeHistogram.focus();
       closeHistogram.click();
-      check(!isReachable(closeHistogram) && settings.getAttribute("aria-selected") === "true" &&
-        document.activeElement === settings, "Closing a background tab interrupted Settings");
-      closeSettings.click();
-      check(document.activeElement === document.querySelector("#map-inspection-tab-style") &&
-        inspection.activeTool === "style", "Closing Settings lost the previously open Style tab");
+      check(!closeHistogram.checkVisibility() && !home.hidden && document.activeElement === heading, "Closing the histogram lost home focus");
+      directoryButton("close-settings").click();
+      directoryButton("map-inspection-tab-filter").click();
+      check(inspection.activeTool === "filter" && isReachable(chooser), "Closing a task lost the retained layer filter");
     }
 
-    /** Check where a long catalog filename begins and ends in a rendered Map contents row.
+    /** Check that a compact layer row keeps the complete catalog filename, layer type and horizontal style button aligned.
+     * @param {HTMLElement} row First rendered layer row.
+     * @param {string} filename Expected complete source name.
      * @returns {void}
-     * @throws {Error} If the filename drops below the controls, overflows the row or leaves the pencil on its own line.
+     * @throws {Error} If the row spacing or style controls change, the filename is lost, or the layer commands wrap.
      */
-    function checkMapLayerFilename() {
-      const filename = "avoided_sdwa_health_costs_raster_projected_coged.tif";
-      const view = new MapLayerStackView(document);
-      view.render([{
-        key: "health-costs", label: filename, item: { collection: "rasters", id: "health-costs" },
-        datasetKind: "raster", isCustom: false, visible: true, opacity: 1, legend: null, error: null,
-      }], null);
-      const row = document.querySelector("#raster-layer-list > li");
+    function checkMapLayerFilename(row, filename) {
       const checkbox = row.querySelector('[data-layer-action="visibility"]');
-      const labels = [...checkbox.labels];
-      check(labels.map(label => label.textContent).join("") === filename, "The visibility label lost part of the filename");
-      const lines = labels.flatMap(label => {
-        const range = document.createRange();
-        range.selectNodeContents(label);
-        return [...range.getClientRects()];
-      });
-      const firstLine = lines[0];
-      const lastLine = lines.at(-1);
-      const checkboxBounds = checkbox.getBoundingClientRect();
-      check(firstLine && firstLine.left >= checkboxBounds.right &&
-        firstLine.top < checkboxBounds.bottom && firstLine.bottom > checkboxBounds.top,
-        "The filename must start beside the visibility checkbox");
+      const name = row.querySelector('[data-layer-action="name"]');
+      const swatch = row.querySelector('[data-layer-action="style"]');
+      check(checkbox.getAttribute("aria-label").includes(filename) && name.textContent === filename &&
+        name.getAttribute("aria-label").includes(filename), "The visibility or layer actions lost the complete filename");
+      const zoomButton = row.querySelector('[data-layer-action="zoom"]');
+      const [eye, zoom, title, style] = [checkbox, zoomButton, name, swatch].map(control => control.getBoundingClientRect());
+      check(eye.right <= zoom.left && zoom.right <= title.left && zoom.left - eye.right <= 2 && title.right <= style.left && title.bottom > eye.top && title.top < eye.bottom &&
+        isReachable(swatch), "The filename overlaps its visibility or style control");
+      const key = swatch.querySelector(".map-layer-color-key").getBoundingClientRect();
+      const pencil = swatch.querySelector(":scope > svg").getBoundingClientRect();
+      check(key.width > 0 && pencil.width > 0 && key.right <= pencil.left &&
+        Math.abs((key.top + key.bottom - pencil.top - pencil.bottom) / 2) <= 1,
+        "The layer color and its edit pencil must sit side by side");
+      const [heading, styleHeading, nextRow, kind] = [
+        document.querySelector(".layer-columns"), document.querySelector(".layer-columns > :last-child"),
+        row.nextElementSibling, row.querySelector(".map-layer-kind"),
+      ].map(element => element.getBoundingClientRect());
       const rowBounds = row.getBoundingClientRect();
-      check(lines.every(line => line.left >= rowBounds.left && line.right <= rowBounds.right), "The filename overflows its card");
-      const renameBounds = row.querySelector('[data-layer-action="rename"]').getBoundingClientRect();
-      check(lastLine.top < renameBounds.bottom && lastLine.bottom > renameBounds.top, "Rename must sit on the last line of the filename");
-      view.unbind();
+      check(Math.abs(rowBounds.top - heading.bottom) <= 1 && Math.abs(styleHeading.left + styleHeading.right -
+        style.left - style.right) <= 2, "The layer list has a gap below its heading or a misaligned Style column");
+      check(kind.top >= title.bottom - 1, "The layer type takes space away from the layer name");
+      const pitch = nextRow.top - rowBounds.top;
+      check(matchMedia("(pointer: coarse)").matches ? pitch >= 44 : Math.abs(pitch - 34) <= 1,
+        `Layer rows have an unexpected spacing of ${pitch}px`);
+      const more = row.querySelector('[data-layer-action="details"]');
+      const menu = row.querySelector(".map-layer-details");
+      name.click();
+      check(menu.hidden, "The layer name opened More actions");
+      more.click();
+      const commands = [...menu.querySelectorAll("button")].filter(button => button.offsetWidth);
+      const boxes = commands.map(button => button.getBoundingClientRect());
+      check(commands.every(button => button.textContent.trim() && button.querySelector("svg")) &&
+        boxes.every((box, i) => box.width > menu.clientWidth * .9 && (!i || box.top >= boxes[i - 1].bottom - 1)),
+        "More must present a vertical list of labeled, full-width icon commands");
+      check(commands.at(-1).dataset.layerAction === "remove", "Remove must come last");
+      more.click();
     }
 
-    /** Check that dismissing background Style leaves the layer list at its reading position.
-     * @param {MapInspectionController} inspection Mounted Map tools dock.
-     * @param {HTMLElement} contents Scrollable Map contents with a real layer at the top.
+    /** Check the visible gradient, its scale and editable stop rows in an open raster editor.
+     * @param {HTMLElement} sheet Layer editor showing stops at 100, 700 and 1900.
      * @returns {void}
-     * @throws {Error} If closing Style moves Map contents or loses focus on Settings.
+     * @throws {Error} If the controls leave the card, wrap or misrepresent the scale.
      */
-    function checkBackgroundStyleClose(inspection, contents) {
+    function checkRasterCardLayout(sheet) {
+      const reset = sheet.querySelector("#reset-raster-style");
+      const minimum = sheet.querySelector("#raster-minimum");
+      const stops = minimum.closest("details");
+      const ramp = sheet.querySelector("#raster-legend");
+      check(stops.open && stops.querySelector("summary").textContent === "Color stops" && minimum.checkVisibility(),
+        "Opening Style raster must show the editable color stops");
+      check(getComputedStyle(sheet.querySelector("#raster-appearance-controls")).position === "static" &&
+        sheet.scrollWidth <= sheet.clientWidth, "Raster controls must fit inside the layer editor");
+      /** @param {Element} element Rendered control. @returns {DOMRect} Viewport bounds. */
+      const rect = element => element.getBoundingClientRect();
+      /** @param {Element} element Rendered control. @returns {number} Vertical center. */
+      const center = element => rect(element).y + rect(element).height / 2;
+      check(sheet.querySelector("header").innerText.trim() === "Style raster" &&
+        Math.abs(center(sheet.querySelector("#layer-style-title")) - center(reset)) < 2,
+        "The layer name and Reset style must share the row below Style raster");
+      for (const name of ["minimum", "midpoint", "maximum"]) {
+        const cells = [sheet.querySelector('label[for="raster-' + name + '"]'),
+          ...["", "-color", "-opacity"].map(suffix => sheet.querySelector("#raster-" + name + suffix))];
+        check(cells.every((cell, i) => Math.abs(center(cell) - center(cells[0])) < 2 &&
+          (i === 0 || rect(cell).left >= rect(cells[i - 1]).right)), "A color stop wrapped or lost its column");
+      }
+      const middle = sheet.querySelector("#raster-legend-midpoint");
+      check(Math.abs(rect(middle).left + rect(middle).width / 2 - rect(ramp).left - rect(ramp).width / 3) < 2,
+        "The midpoint label must line up with the corresponding gradient color");
+      stops.querySelector("summary").click();
+      check(!stops.open && ramp.checkVisibility() && middle.checkVisibility(),
+        "Collapsing Color stops must keep the gradient and its scale visible");
+      stops.querySelector("summary").click();
+    }
+
+    /** Exercise the real layer swatch and companion while Settings stays open on the right.
+     * @param {MapInspectionController} inspection Mounted Map tools dock.
+     * @param {MapLayerStackView} view Rendered layer list receiving the editor's open state.
+     * @param {import("../src/map-layers/layer-stack-view.js").MapLayerStackSnapshot[]} layers Ordered retained raster snapshots.
+     * @param {HTMLElement} contents Scrollable Map layers with the editable layer at the top.
+     * @returns {void}
+     * @throws {Error} If the wrong layer opens, a dismissal changes Settings, or background removal moves focus or the layer list.
+     */
+    function checkLayerStyleCompanion(inspection, view, layers, contents) {
       const opener = contents.querySelector('[data-layer-action="style"]');
-      const editor = new MapLayerStyleEditor({ inspection,
-        mapLayers: { snapshots: () => [{ key: opener.dataset.layerKey, label: "Health costs", visible: true, opacity: 1 }] },
-        rasterViewer: { openStyle: () => true, refreshStyle() {}, closeStyle() {} },
+      const appearance = new RasterAppearanceControlsView(document);
+      const style = {...DEFAULT_RASTER_STYLE, minimum: 100, midpoint: 700, maximum: 1900};
+      let retained = layers;
+      const editor = new MapLayerStyleEditor({
+        mapLayers: { snapshots: () => retained },
+        onTargetChange: key => view.setStyleTarget(key), getDrawingAppearance: () => null,
+        rasterViewer: {
+          openStyle() { appearance.setActiveRasterAvailable(true); appearance.setAppearanceMode("continuous"); return true; },
+          refreshStyle() { appearance.setStyle(style, DEFAULT_RASTER_PALETTE_NAME); },
+          closeStyle() { appearance.setActiveRasterAvailable(false); },
+        },
       });
+      view.bind({onStyle: key => editor.toggle(key)});
       try {
+        directoryButton("open-settings").click();
         opener.focus();
-        editor.open(opener.dataset.layerKey);
-        document.querySelector("#open-settings").click();
-        contents.scrollTop = contents.scrollHeight;
-        const position = contents.scrollTop;
-        check(position > 0, "Map contents needs enough layers to scroll the Style opener out of view");
+        opener.click();
+        const sheet = document.querySelector("#layer-style-editor");
+        check(sheet.matches(":popover-open") && document.querySelector("#layer-style-title").textContent === layers[0].label &&
+          opener.getAttribute("aria-expanded") === "true" && isReachable(editor.closeButton) && inspection.activeTool === "settings",
+          "The swatch did not open the named companion and preserve Settings");
+        checkRasterCardLayout(sheet);
+        appearance.setStyle({...style, midpoint: 100.00001}, DEFAULT_RASTER_PALETTE_NAME);
+        const middle = sheet.querySelector("#raster-legend-midpoint");
+        check(middle.getBoundingClientRect().top >= sheet.querySelector("#raster-legend-minimum").getBoundingClientRect().bottom &&
+          middle.textContent === "100.00001", "A midpoint next to an endpoint must remain legible at full precision");
+        appearance.setStyle({...style, valueOverride: {value: 0, color: "#808080", opacity: 0},
+          rangeOverrides: [{minimum: 10, maximum: 20, color: "#ffffff", opacity: 1}]}, DEFAULT_RASTER_PALETTE_NAME);
+        const ruleBounds = sheet.querySelector(".color-rule-actions").getBoundingClientRect();
+        for (const rule of sheet.querySelectorAll(".raster-rule")) {
+          check(Math.abs(rule.querySelector("input").getBoundingClientRect().left - ruleBounds.left) < 2 &&
+            Math.abs(rule.querySelector("button").getBoundingClientRect().right - ruleBounds.right) < 2,
+            "Expanded rule fields must align with the card and Remove must sit at the far edge");
+        }
+        check(sheet.offsetHeight <= 550 && sheet.scrollHeight > sheet.clientHeight,
+          "Expanded rules should scroll inside a compact card");
+        appearance.setAppearanceMode("categorical");
+        appearance.setCategoricalStyle(null);
+        const category = sheet.querySelector("#raster-category-rows fieldset");
+        check(Math.abs(category.querySelector("input").getBoundingClientRect().left - ruleBounds.left) < 2,
+          "Category values should align with the rule fields");
+        editor.refresh();
+        check(!sheet.querySelector("#reset-raster-style").checkVisibility(), "Refreshing the categorical card exposed the continuous ramp reset");
         editor.closeButton.click();
-        check(contents.scrollTop === position && document.activeElement.id === "map-inspection-tab-settings",
-          "Closing background Style moved Map contents or lost focus on Settings");
-        document.querySelector("#close-settings").click();
+        check(sheet.hidden && document.activeElement === opener && inspection.activeTool === "settings",
+          "Closing the style sheet lost its swatch or the active Settings task");
+        opener.click();
+        opener.click();
+        check(sheet.hidden && opener.getAttribute("aria-expanded") === "false", "The same swatch did not close its editor");
+        opener.click();
+        contents.scrollTop = contents.scrollHeight / 2;
+        const rightNavigation = document.querySelector("#map-tool-chooser");
+        rightNavigation.focus({preventScroll: true});
+        retained = layers.slice(1);
+        view.render(retained, null);
+        const position = contents.scrollTop;
+        editor.refresh();
+        check(!opener.isConnected && position > 0 && contents.scrollTop === position && sheet.hidden && document.activeElement === rightNavigation &&
+          inspection.activeTool === "settings", "Removing the styled source moved the layer list or interrupted Settings");
+        directoryButton("close-settings").click();
       } finally {
         editor.destroy();
+        view.unbind();
       }
     }
 
@@ -751,7 +845,17 @@
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
         invalidateMapSize() {},
       });
-      const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange());
+      const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange(), {
+        mapLayersPane: document.querySelector("#eomap-map-layers-region"),
+      });
+      const mapLayers = document.querySelector("#toggle-map-layers"), addData = document.querySelector("#toggle-catalog-workspace");
+      const mapContents = document.querySelector("#eomap-map-layers-body");
+      const catalogPane = document.querySelector("#eomap-catalog-region");
+      check(mapLayers.getAttribute("aria-expanded") === "true" && catalogPane.hidden,
+        "The workspace did not start on Map layers");
+      addData.click();
+      check(addData.getAttribute("aria-expanded") === "true" && !catalogPane.hidden && mapContents.getClientRects().length === 0,
+        "Add data did not replace Map layers");
       const results = document.querySelector("#catalog-results");
       for (let index = 0; index < 80; index++) {
         const row = document.createElement("p");
@@ -778,25 +882,59 @@
       await settleLayout();
       check(document.activeElement === lastResult && isReachable(lastResult), "Closing details does not return to the chosen result");
 
-      layout.showWorkspace("map-layers");
-      const mapContents = document.querySelector("#eomap-map-layers-body");
-      for (let index = 0; index < 80; index++) {
-        const row = document.createElement("p");
-        row.textContent = `Map content ${index + 1}`;
-        mapContents.append(row);
-      }
+      const catalogPosition = resultsScroll.scrollTop;
+      mapLayers.click();
+      check(catalogPane.hidden && !mapContents.hidden, "Selecting Map layers did not replace Add data");
+      const filename = "avoided_sdwa_health_costs_raster_projected_coged.tif";
+      const layers = Array.from({length: 36}, (_, index) => ({
+        key: `observation-${index}`, label: index === 0 ? filename : `Rainfall observation ${index}`,
+        item: {collection: "rasters", id: `observation-${index}`},
+        datasetKind: "raster", isCustom: false, visible: true, opacity: 1, legend: null, error: null,
+      }));
+      layers[0].legend = {
+        kind: "gradient", gradient: "linear-gradient(90deg, #006688, #edcf57)",
+        description: "Observation range", labels: [0, 5, 10],
+      };
+      const layerView = new MapLayerStackView(document);
+      layerView.render(layers, null);
       await settleLayout();
-      checkMapLayerFilename();
       const inspection = new MapInspectionController({
         onLayoutChange: state => layout.setInspectionLayout(state),
       });
-      checkBackgroundStyleClose(inspection, mapContents);
-      const catalogPosition = resultsScroll.scrollTop;
-      checkScrollRegion(mapContents, "Map contents");
-      check(resultsScroll.scrollTop === catalogPosition, "Scrolling Map contents moves Catalog results");
-      check(isReachable(document.querySelector("#toggle-map-layers")), "Map contents disclosure is clipped");
-      document.querySelector("#toggle-map-layers").click();
-      check(mapContents.getClientRects().length === 0, "Collapsed Map contents still occupies visible space");
+      checkMapLayerFilename(document.querySelector("#raster-layer-list > li"), filename);
+      if (innerWidth === 320) {
+        const firstRow = () => document.querySelector("#raster-layer-list > li");
+        const bounds = action => firstRow().querySelector(`[data-layer-action="${action}"]`).getBoundingClientRect();
+        const nameWidth = bounds("name").width;
+        check(bounds("style").right <= bounds("details").left, "Style overlaps More on a small phone");
+        layerView.render([{...layers[0], styleClipboard: {canCopy: true, canPaste: true, pasting: false,
+          sourceLabel: "Source", pasteReason: "Paste style from Source."}}, ...layers.slice(1)], null);
+        const paste = bounds("paste-style");
+        if (matchMedia("(pointer: coarse)").matches) {
+          check(bounds("name").width >= nameWidth - 1 && paste.top >= bounds("style").bottom && paste.height >= 44,
+            "Paste must leave the layer name readable and keep its own touch target");
+        }
+        const pasteButton = firstRow().querySelector('[data-layer-action="paste-style"]');
+        pasteButton.scrollIntoView({block: "center"});
+        check(isReachable(pasteButton), "Paste is unreachable on a small phone");
+        const workspace = document.querySelector("#eomap-map-layers-region");
+        workspace.style.maxHeight = "72px";
+        const metadata = document.createElement("details");
+        const disclosure = document.createElement("summary");
+        disclosure.textContent = "Dataset details";
+        metadata.append(disclosure);
+        document.querySelector("#catalog-inspector-content").append(metadata);
+        catalog.showInspector({fromMapLayers: true, moveFocus: true});
+        disclosure.scrollIntoView({block: "center"});
+        check(isReachable(disclosure), "A short information page must scroll past Back to its dataset details");
+        return;
+      }
+      checkLayerStyleCompanion(inspection, layerView, layers, mapContents);
+      checkScrollRegion(mapContents, "Map layers");
+      check(isReachable(mapLayers) && isReachable(addData), "Scrolling the layer list hid a destination");
+      addData.click();
+      check(mapContents.getClientRects().length === 0 && resultsScroll.scrollTop === catalogPosition,
+        "Returning to Add data lost the Catalog reading position");
 
       document.querySelector("#toggle-operational-status").click();
       const diagnostics = document.querySelector("#system-state");
@@ -813,14 +951,16 @@
       const lastLocation = locations.lastElementChild;
       lastLocation.scrollIntoView({ block: "nearest" });
       check(isReachable(lastLocation), "Last diagnostic location cannot be reached");
+      document.querySelector("#toggle-operational-status").click();
       layout.registerPanelActivitySource(document.querySelector("#map-inspection"),
         listener => inspection.subscribeClickResultActivity(listener));
       await checkPanelDisclosures(inspection);
-      await checkDataToolTabs(inspection);
+      await checkDataToolPages(inspection);
       await checkOpenMapViews(inspection);
       checkLegendControls(inspection);
       checkFadeSettings();
       checkHistogramResultNavigation(inspection);
+      await checkHistogramControlVisibility(inspection);
       checkMapClickFade(inspection);
       inspection.destroy();
       layout.destroy();
@@ -836,7 +976,7 @@
     } else {
       const results = document.querySelector("#results");
       results.textContent = "";
-      for (const [width, height] of [[1280, 720], [390, 844]]) {
+      for (const [width, height] of [[1280, 720], [320, 690], [390, 844]]) {
         const frame = document.createElement("iframe");
         frame.width = width;
         frame.height = height;

@@ -327,9 +327,13 @@ test("controller owns cross-adapter visibility, ordering, and removal", async ()
 
     view.handlers.onVisibility(getCatalogItemKey(first), false);
     assert.equal(controller.visibleCount, 2);
+    assert.equal(view.status, "");
+    view.setStatus("Show the layer on the map before editing its geometry.");
     view.handlers.onVisibility(getCatalogItemKey(first), true);
+    assert.equal(view.status, "", "showing the layer clears the editing instruction");
     assert.equal(controller.visibleCount, 3);
     controller.setOpacity(getCatalogItemKey(third), 0.35);
+    assert.equal(view.status, "");
     view.handlers.onReorder(getCatalogItemKey(first), 1);
 
     assert.equal(controller.getLeafletLayer(getCatalogItemKey(third)).opacity, 0.35);
@@ -341,10 +345,8 @@ test("controller owns cross-adapter visibility, ordering, and removal", async ()
         controller.snapshots().map(({ item }) => item.id),
         ["three", "one", "two"],
     );
-    assert.equal(
-        view.status,
-        "first one moved to position 2 of 3 in the map drawing order.",
-    );
+    assert.equal(view.status, "");
+    assert.match(view.announcement, /position 2 of 3/i);
 
     controller.removeOwned(firstOwner);
 
@@ -386,14 +388,14 @@ test("controller forwards authoritative Items to composition callbacks", async (
         leafletMap: createMap(),
         view,
         onItemZoom: (item) => received.push(["zoom", item]),
-        onItemInfo: (item) => received.push(["info", item]),
+        onLayerInfo: layer => received.push(["info", layer.item]),
     });
     const item = catalogItem("navigation");
     const key = getCatalogItemKey(item);
     await controller.show(item, createAdapter("test"));
 
     view.handlers.onZoom(key);
-    view.handlers.onInfo(key);
+    view.handlers.onInfo(controller.snapshots()[0]);
 
     assert.deepEqual(received, [
         ["zoom", item],
@@ -414,7 +416,7 @@ test("controller rejects invalid Item navigation boundaries", () => {
         () => new MapLayerController({
             leafletMap: createMap(),
             view: createView(),
-            onItemInfo: "details",
+            onLayerInfo: "details",
         }),
         /navigation callbacks must be callable/,
     );
@@ -565,6 +567,8 @@ test("controller copies portable style and layer opacity onto a compatible targe
         false,
     );
     assert.equal(controller.copyStyle(sourceKey), true);
+    assert.equal(view.status, "");
+    assert.equal(view.announcement, "Style copied.");
     controller.getRecord(sourceKey).state.style.color = "green";
     const targetClipboard = controller.snapshots().find(
         ({ key }) => key === targetKey,
@@ -581,14 +585,22 @@ test("controller copies portable style and layer opacity onto a compatible targe
     assert.deepEqual(controller.getRecord(targetKey).state.style, { color: "red" });
     assert.equal(controller.getRecord(targetKey).entry.opacity, 0.37);
     assert.equal(controller.getLeafletLayer(targetKey).opacity, 0.37);
-    assert.equal(
-        view.status,
-        "Style and opacity from raster source pasted onto raster target.",
-    );
+    assert.equal(view.status, "");
+    assert.equal(view.announcement, "Style pasted to raster target.");
 });
 
+/** Mount the Add data Undo notice beside the map layer list.
+ * @return {SummaryControlDocument} Document for controller and layer-list integration tests.
+ */
+function layerStackDocument() {
+    const document = new SummaryControlDocument();
+    const notice = document.querySelector("#data-removal");
+    notice.append(document.createElement("span"), document.createElement("button"));
+    return document;
+}
+
 test("direct pastes retain the current action through concurrent completion and clipboard replacement", async t => {
-    const doc = new SummaryControlDocument(), view = new MapLayerStackView(doc);
+    const doc = layerStackDocument(), view = new MapLayerStackView(doc);
     const controller = new MapLayerController({leafletMap: createMap(), view});
     t.after(() => controller.destroy());
     const pending = new Map(), adapter = createAdapter("raster");
@@ -607,24 +619,30 @@ test("direct pastes retain the current action through concurrent completion and 
     const action = (key, intent) => doc.querySelector("#raster-layer-list").querySelectorAll("button")
         .find(button => button.dataset.layerKey === key && button.dataset.layerAction === intent);
     /** @param {string} key Layer key. @param {string} intent Action name. @return {void} Activate a focused native button. */
-    const click = (key, intent) => { const button = action(key, intent); button.focus(); button.dispatchEvent(new Event("click")); };
+    const click = (key, intent) => {
+        const more = action(key, "details");
+        if (intent === "copy-style" && more.getAttribute("aria-expanded") === "false") more.dispatchEvent(new Event("click"));
+        const button = action(key, intent);
+        button.focus();
+        button.dispatchEvent(new Event("click"));
+    };
     /** @param {string} key Layer key. @param {Error|null} [error=null] Optional service failure. @return {Promise<void>} Complete the pending adapter request and render. */
     const complete = async (key, error = null) => {
         if (error) pending.get(key).reject(error); else pending.get(key).resolve();
         pending.delete(key); await new Promise(resolve => setImmediate(resolve));
     };
 
-    assert.equal(action(first, "paste-style").getAttribute("aria-disabled"), "true");
+    assert.equal(action(first, "paste-style"), undefined);
     controller.setOpacity(source, 0.37);
     click(source, "copy-style");
     assert.equal(doc.activeElement, action(source, "copy-style"));
-    assert.equal(action(incompatible, "paste-style").getAttribute("aria-disabled"), "true");
-    assert.equal(action(first, "paste-style").textContent, "");
+    assert.equal(action(incompatible, "paste-style"), undefined);
+    assert.equal(action(first, "paste-style").textContent, "Paste");
     assert.match(action(first, "paste-style").getAttribute("aria-label"), /^Paste style onto raster first/);
 
     click(first, "paste-style");
     assert.equal(doc.activeElement, action(first, "paste-style"));
-    assert.equal(action(first, "paste-style").textContent, "");
+    assert.equal(action(first, "paste-style").textContent, "Paste");
     assert.equal(action(first, "paste-style").getAttribute("aria-disabled"), "true");
     assert.equal(action(first, "paste-style").getAttribute("aria-busy"), "true");
     assert.equal(action(first, "paste-style").disabled, false);
@@ -632,6 +650,7 @@ test("direct pastes retain the current action through concurrent completion and 
     assert.equal(applyCalls, 1, "a busy button cannot start another paste");
     click(second, "paste-style");
     await complete(second);
+    assert.ok(view.status.classList.contains("visually-hidden"), view.status.textContent);
     assert.equal(doc.activeElement, action(second, "paste-style"));
     assert.equal(action(second, "paste-style").getAttribute("aria-busy"), "false");
     await complete(first);
@@ -663,8 +682,8 @@ test("direct pastes retain the current action through concurrent completion and 
     click(incompatible, "copy-style");
     action(first, "paste-style").focus();
     await complete(first);
-    assert.equal(action(first, "paste-style").getAttribute("aria-disabled"), "true");
-    assert.equal(doc.activeElement, action(first, "paste-style"), "an incompatible finished paste retains its discoverable action and focus");
+    assert.equal(action(first, "paste-style"), undefined);
+    assert.equal(doc.activeElement, action(first, "style"), "focus returns to the same layer when Paste is no longer compatible");
 
     click(source, "copy-style");
     click(first, "paste-style");
@@ -672,10 +691,12 @@ test("direct pastes retain the current action through concurrent completion and 
     assert.equal(doc.activeElement, action(first, "paste-style"));
     assert.equal(action(first, "paste-style").getAttribute("aria-busy"), "false");
     assert.match(view.status.textContent, /Style service unavailable/);
+    assert.equal(view.status.classList.contains("visually-hidden"), false);
     assert.equal(controller.getRecord(first).state.style.color, "green");
     click(first, "paste-style");
     await complete(first);
     assert.equal(controller.getRecord(first).state.style.color, "red");
+    assert.equal(view.status.classList.contains("visually-hidden"), true, "a successful retry clears the visible error");
 });
 
 test("controller rejects incompatible and failed pastes without changing opacity", async () => {
@@ -809,7 +830,8 @@ test("bulk visibility does not change empty stacks or pending additions", async 
 
 test("local layers keep their identity and survive Catalog clearing and restoration", async () => {
     const view = createView(), map = createMap();
-    const controller = new MapLayerController({ leafletMap: map, view });
+    const information = [];
+    const controller = new MapLayerController({leafletMap: map, view, onLayerInfo: layer => information.push([layer.item, layer.key])});
     const local = createAdapter("local");
     local.snapshot = () => ({ datasetKind: "annotation" });
     let zoomed = 0, inspected = 0;
@@ -818,7 +840,10 @@ test("local layers keep their identity and survive Catalog clearing and restorat
     const record = controller.addLocal({key: "local:annotation:one", label: "Workshop"}, local);
     assert.equal(record.entry.item, null);
     view.handlers.onZoom(record.entry.key);
-    view.handlers.onInfo(record.entry.key);
+    view.handlers.onInfo(controller.snapshots()[0]);
+    assert.deepEqual(information, [[null, record.entry.key]]);
+    assert.equal(inspected, 0);
+    view.handlers.onSourceInfo(record.entry.key);
     assert.equal(zoomed, 1);
     assert.equal(inspected, 1);
     const catalog = createAdapter("raster");
@@ -917,7 +942,8 @@ test("name sorts use displayed numeric names, retain ties and preserve layer sta
     assert.equal(controller.presentationActiveKey, activeKey);
     assert.equal(controller.leafletLayers.isAttached(keys[1]), false);
     assert.deepEqual(adapter.events, [["order", keys[3]], ["order", keys[0]]]);
-    assert.match(view.status, /Items at the top draw above/);
+    assert.equal(view.status, "");
+    assert.match(view.announcement, /Name A–Z/);
     view.handlers.onSort("name-ascending");
     assert.equal(changes.length, 1, "already sorted layers do not notify or refresh renderers");
     view.handlers.onSort("name-descending");
@@ -978,7 +1004,7 @@ test("saved ordering applies atomically without user-reorder callbacks or focus 
  */
 function undoFixture() {
     const view = createView();
-    view.showRemovals = (cards, restoring) => { view.cards = cards; view.restoring = restoring; };
+    view.showRemovals = (cards, restoring, latest) => { view.cards = cards; view.restoring = restoring; view.latestRemoval = latest; };
     const adapter = createAdapter("undo");
     adapter.exportSavedState = record => ({ color: record.state.color ?? "red" });
     const fixture = { beforeRestore: async () => {} };
@@ -1031,7 +1057,7 @@ test("Add another view restores copied presentation through its owner without re
 });
 
 test("Catalog and custom layers retain their explicit kind in a mixed stack through removal and Undo", async () => {
-    const {controller, adapter} = undoFixture();
+    const {controller, adapter, view} = undoFixture();
     await controller.show(catalogItem("source"), adapter);
     const originalKey = controller.activeKey;
     await controller.show(catalogItem("other"), adapter);
@@ -1046,6 +1072,7 @@ test("Catalog and custom layers retain their explicit kind in a mixed stack thro
     const expected = [[otherKey, false], [customKey, true], [originalKey, false]];
     assert.deepEqual(controller.snapshots().map(layer => [layer.key, layer.isCustom]), expected);
     controller.removeWithUndo(customKey);
+    assert.equal(view.latestRemoval.snapshot.key, customKey);
     assert.equal(controller.removals[0].snapshot.isCustom, true);
     await controller.undoLayerRemoval();
     assert.deepEqual(controller.snapshots().map(layer => [layer.key, layer.isCustom]), expected);
@@ -1053,6 +1080,7 @@ test("Catalog and custom layers retain their explicit kind in a mixed stack thro
     assert.equal(controller.getRecord(customKey).entry.label, "Comparison");
     assert.equal(controller.getRecord(customKey).filterViewId, "filtered-polygon-view");
     controller.removeWithUndo(originalKey);
+    assert.equal(view.latestRemoval.snapshot.key, originalKey);
     assert.equal(controller.removals[0].snapshot.isCustom, false);
     await controller.undoLayerRemoval();
     assert.deepEqual(controller.snapshots().map(layer => [layer.key, layer.isCustom]), expected);
@@ -1187,6 +1215,22 @@ test("deleting a source cancels its pending Undo without affecting another layer
     h.beforeRestore = async () => {};
     await h.controller.undoLayerRemoval(other);
     assert.deepEqual(h.controller.snapshots().map(layer => layer.item.id), ["c", "b"]);
+});
+
+test("restoring from Add data keeps focus there while a Map layers Undo can focus its restored row", async () => {
+    const {controller, view, adapter} = undoFixture();
+    const item = catalogItem("rainfall"), key = getCatalogItemKey(item);
+    const render = view.render.bind(view), focus = [];
+    view.render = (layers, active, target) => { render(layers, active); if (target) focus.push(target); };
+    await controller.show(item, adapter);
+    controller.removeWithUndo(key);
+    focus.length = 0;
+    await controller.undoLayerRemoval(view.latestRemoval, {focusRestoredLayer: false});
+    assert.equal(controller.getRecord(key).entry.key, key);
+    assert.deepEqual(focus, []);
+    controller.removeWithUndo(key);
+    await controller.undoLayerRemoval(view.latestRemoval);
+    assert.deepEqual(focus.at(-1), {key, action: "remove"});
 });
 
 test("each explicit removal stays undoable, including the final layer, across internal removals", async () => {
@@ -1336,7 +1380,7 @@ test("legend inclusion changes presentation without changing visibility or reque
 
 
 test("opacity updates preserve rows and send rendering, owner persistence and composed consumers the current value", async () => {
-    const doc = new SummaryControlDocument(), view = new MapLayerStackView(doc);
+    const doc = layerStackDocument(), view = new MapLayerStackView(doc);
     const calls = [], plans = [], saved = [], ownerSaves = [], timelineLayers = [];
     const edit = {key: null, close() { calls.push(["geometry-close"]); this.key = null; }};
     let controller;
@@ -1347,8 +1391,8 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         "refreshCatalogMapAction", "annotations", "rasterSeries", "rasterVisualization", "vectorFeatureInspector",
         "vectorFilterControls", "vectorFieldCalculator", "vectorSampling", "summarySampling", "models", "mapInspection",
         "temporalDatasets", "planning", "timeline", "refreshSpatialFilters", "mapInteractionTools", "rasterClips", "polygonGeometryEditor",
-        "polygonGroups", "getPolygonGroupLayers",
-        `let rasterClickSelected = true; return ({${source.slice(start, end)}}).onLayersChange;`)(
+        "polygonGroups", "getPolygonGroupLayers", "uploadsDialog", "annotationSessions",
+        `let rasterClickSelected = true, featureAnalysis = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
         { update: layers => calls.push(["legend", layers]) }, { refresh: () => calls.push(["style"]) },
         { hide: () => calls.push(["hover"]) }, { scheduleRemember: () => { if (controller) saved.push(controller.snapshots()); } },
         () => calls.push(["catalog"]), { observeLayerOrder: () => calls.push(["annotations-order"]) },
@@ -1362,6 +1406,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         () => calls.push(["spatial-filters"]), { refresh: () => calls.push(["map-tools"]) },
         { syncLayerDownloads: () => calls.push(["downloads"]) }, edit,
         { updateLayers: () => calls.push(["polygon-groups"]) }, () => [],
+        { syncMapActions: () => calls.push(["uploads"]) }, { syncLibrary: () => calls.push(["shared-layers"]) },
     );
     const map = createMap();
     controller = new MapLayerController({ leafletMap: map, view, onLayersChange: observer,
@@ -1383,7 +1428,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
     assert.equal(controller.getLeafletLayer(key).opacity, 0.75);
     calls.length = 0;
     controller.setVisible(key, false);
-    for (const name of ["catalog", "annotations-order", "series", "raster-analysis", "vector-analysis", "filter", "fields", "sampling", "summary", "polygon-groups", "models", "planning", "downloads", "spatial-filters", "map-tools"]) {
+    for (const name of ["catalog", "uploads", "shared-layers", "annotations-order", "series", "raster-analysis", "vector-analysis", "filter", "fields", "sampling", "summary", "polygon-groups", "models", "planning", "downloads", "spatial-filters", "map-tools"]) {
         assert.ok(calls.some(([called]) => called === name), `${name} still receives general layer changes`);
     }
     edit.key = key;

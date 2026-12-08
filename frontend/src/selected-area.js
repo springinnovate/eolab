@@ -229,7 +229,7 @@ export function validateVectorSelection(value) {
  * @throws {TypeError} If a condition or referenced source is invalid.
  */
 function validateSelectionFilter(input) {
-    if (!input || Object.keys(input).sort().join() !== "enabled,match,rules" ||
+    if (!input || !["enabled,match,rules", "enabled,lasso,match,rules", "enabled,featureIds,match,rules", "enabled,featureIds,lasso,match,rules"].includes(Object.keys(input).sort().join()) ||
         typeof input.enabled !== "boolean" || !["all", "any"].includes(input.match) ||
         !Array.isArray(input.rules) || input.rules.length > 12) throw new TypeError("Invalid vector selection filter");
     const rules = input.rules.map(rule => {
@@ -251,7 +251,22 @@ function validateSelectionFilter(input) {
               typeof rule.value === "string" && rule.value.length <= 256 && !/[\u0000-\u001f]/.test(rule.value))) throw new TypeError("Invalid vector selection rule");
         return Object.freeze({ field: rule.field, operator: rule.operator, value: rule.value });
     });
-    return Object.freeze({enabled: input.enabled, match: input.match, rules: Object.freeze(rules)});
+    const filter = {enabled: input.enabled, match: input.match, rules: Object.freeze(rules)};
+    if (Object.hasOwn(input, "featureIds")) {
+        if (!Array.isArray(input.featureIds) || !input.featureIds.every(value => typeof value === "string" && /^(0|-?[1-9]\d{0,18})$/.test(value) &&
+            BigInt(value) >= -(2n ** 63n) && BigInt(value) < 2n ** 63n)) throw new TypeError("Invalid selected feature IDs.");
+        filter.featureIds = Object.freeze([...input.featureIds]);
+    }
+    if (Object.hasOwn(input, "lasso")) {
+        const ring = input.lasso?.coordinates?.[0];
+        if (input.lasso?.type !== "Polygon" || input.lasso.coordinates.length !== 1 ||
+            !Array.isArray(ring) || ring.length < 4 || ring.length > 2001 ||
+            !ring.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite) &&
+                Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 85.05112878) ||
+            ring[0][0] !== ring.at(-1)[0] || ring[0][1] !== ring.at(-1)[1]) throw new TypeError("Invalid selection lasso.");
+        filter.lasso = Object.freeze({type: "Polygon", coordinates: Object.freeze([Object.freeze(ring.map(point => Object.freeze([...point])))])});
+    }
+    return Object.freeze(filter);
 }
 
 /** Compare the source, layer, definitions and filter of original-source vector selections.

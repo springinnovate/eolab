@@ -130,7 +130,7 @@ test("RasterControlsView exposes accessible explicit histogram-area choices", ()
     assert.deepEqual(received, ["whole", "box", "vector"]);
     assert.equal(
         documentContext.querySelector("#raster-sampling-area-summary").textContent,
-        "Sample area · AOI · area.gpkg · boundary"
+        "AOI · area.gpkg · boundary"
     );
     view.setClearSampleWindowLabel("Clear selected histogram");
     view.setSamplingAreaMode("none");
@@ -184,7 +184,6 @@ test("RasterControlsView delegates retained histogram summaries", () => {
     view.renderLayerHistograms([
         {
             key: "retained-raster",
-            canCalculate: true,
             label: "retained-raster.tif",
             state: "ready",
             counts: [1, 3, 2],
@@ -202,7 +201,7 @@ test("RasterControlsView delegates retained histogram summaries", () => {
         "Histogram – retained-raster.tif"
     );
     assert.equal(
-        documentContext.querySelector("#raster-appearance-layer").textContent,
+        documentContext.querySelector("#layer-style-title").textContent,
         ""
     );
     assert.equal(documentContext.querySelector("#retry-raster-statistics").disabled, false);
@@ -271,7 +270,9 @@ test("RasterControlsView reveals a successful histogram presentation", () => {
         ).length,
         1
     );
-    assert.equal(chart.getAttribute("viewBox"), "0 0 640 163");
+    const [left, top, width, height] = chart.getAttribute("viewBox").split(" ").map(Number);
+    assert.deepEqual([left, width, top + height], [0, 640, 163]);
+    assert.ok(top < 0, "The statistic labels fit above the plot");
     assert.match(chart.getAttribute("aria-label"), /percentage of valid sampled pixels/);
 
 });

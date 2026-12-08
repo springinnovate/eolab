@@ -1114,9 +1114,8 @@ function samplingComposition(h, drawings = []) {
     document.defaultView.cancelAnimationFrame = () => {};
     document.defaultView.ResizeObserver = class {observe() {}};
     const oldDocument = globalThis.document; globalThis.document = document;
-    const floating = new RasterSamplingAreaControlsView(document);
-    const presentation = new RasterSeriesView(document, {onContextChange: context => floating.setAreaContext(context)});
-    h.view.actions.onOpenArea = () => floating.openAreaEditor();
+    const samplingControls = new RasterSamplingAreaControlsView(document);
+    const presentation = new RasterSeriesView(document, {onContextChange: context => samplingControls.setAreaContext(context)});
     presentation.bind(h.view.actions);
     const originalRender = h.view.render.bind(h.view);
     h.view.render = state => { originalRender(state); presentation.render(state); };
@@ -1145,7 +1144,7 @@ function samplingComposition(h, drawings = []) {
     for (const record of records) record.adapter = adapter;
     const layers = {retainedRecords: records, getRecord: key => records.find(record => record.entry.key === key) ?? null};
     const inspection = {showFilter() {foreground = "filter"; h.controller.updateSamplingForPanelVisibility(false);},
-        hideFilter() {foreground = "raster-series"; h.controller.updateSamplingForPanelVisibility(true);}, updateLayerEditorName() {}};
+        hideFilter() {foreground = "raster-series"; h.controller.updateSamplingForPanelVisibility(true);}, updateFilterName() {}};
     const viewportEvents = new Map(), fits = [];
     const viewport = {
         /** Register the composition root's map listener.
@@ -1207,7 +1206,7 @@ function samplingComposition(h, drawings = []) {
         else composed.summarySampling.invalidate("");
     };
     h.controller.render();
-    return {...composed, document, floating, presentation, records, reads, pendingFilters, pendingReads, viewportEvents, fits,
+    return {...composed, document, samplingControls, presentation, records, reads, pendingFilters, pendingReads, viewportEvents, fits,
         uploaded, released, clipAreas, histogramAreas, refresh,
         get foreground() {return foreground;},
         delayFilters: () => {delayedFilters = true;}, delayReads: () => {delayedReads = true;},
@@ -1274,7 +1273,7 @@ test("statistics-origin filter commits replace captured inputs through both prod
     try {
         await h.open(); await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries"); await h.tick();
         const initial = h.requests.filter(([kind]) => kind === "submit").length;
-        assert.equal(c.floating.samplingAreaSummary.textContent, "Sample area · Countries · 253 of 253 features");
+        assert.equal(c.samplingControls.samplingAreaSummary.textContent, "Countries · 253 of 253 features");
         c.summarySampling.views[0].elements.filter.dispatchEvent(new Event("click"));
         assert.equal(c.foreground, "filter");
         await c.apply("PER");
@@ -1283,7 +1282,7 @@ test("statistics-origin filter commits replace captured inputs through both prod
         assert.equal(c.records[1].filter.rules.length, 0, "another retained view keeps its independent accepted predicate");
         assert.equal(c.vectorSampling.views[0].elements.status.textContent, "Sampling 1 of 253 features.");
         assert.equal(c.summarySampling.views[0].elements.status.textContent, "Sampling 1 of 253 features.");
-        assert.equal(c.floating.samplingAreaSummary.textContent, "Sample area · Countries · 1 of 253 features");
+        assert.equal(c.samplingControls.samplingAreaSummary.textContent, "Countries · 1 of 253 features");
         assert.equal(h.view.state.area.area.catalogSelection.filter.rules[0].value, "PER");
         assert.equal(h.requests.filter(([kind]) => kind === "submit").length, initial, "hidden editing schedules no replacement jobs");
         assert.ok(h.requests.some(([kind]) => kind === "cancel"), "committed explicit intent cancels the superseded calculation");
@@ -1309,7 +1308,7 @@ test("map-origin edits retain captured counts and explain different predicates e
         assert.equal(h.requests.length, count, "outside filter changes neither cancel nor submit captured calculations");
         assert.match(h.view.state.message, /These statistics use the previous filter/);
         assert.match(h.view.state.message, /Use current polygon filter/);
-        assert.equal(c.floating.samplingAreaSummary.textContent, "Sample area · Countries · 1 of 253 features");
+        assert.equal(c.samplingControls.samplingAreaSummary.textContent, "Countries · 1 of 253 features");
         c.vectorFilterControls.close(); await h.tick();
         assert.deepEqual(h.view.state.area.area, captured, "reopening preserves the captured predicate");
         c.records[0].entry.label = "Renamed countries"; c.vectorSampling.refresh(); c.summarySampling.refresh();
@@ -1358,7 +1357,7 @@ test("closing an in-flight statistics filter respects subsequent explicit area c
             } else {
                 assert.equal(h.view.state.area.area.catalogSelection.filter.rules[0].value, "PER",
                     "the foreground workflow follows the accepted filter through its ordinary selection lifecycle");
-                assert.equal(c.floating.samplingAreaSummary.textContent, "Sample area · Countries · 1 of 253 features");
+                assert.equal(c.samplingControls.samplingAreaSummary.textContent, "Countries · 1 of 253 features");
             }
         } finally {c.close(); h.close();}
     }
@@ -1373,7 +1372,7 @@ test("passive polygon reads preserve their captured area when statistics reopens
             if (areaChoice === "selection") h.controller.selectSource({collectionId: "catalog", itemId: "1"}, h.view.state.area.area);
             await h.open();
             const captured = h.view.state.area.area, count = h.requests.length;
-            const scope = c.floating.samplingAreaSummary.textContent;
+            const scope = c.samplingControls.samplingAreaSummary.textContent;
             c.delayReads(); c.vectorFilterControls.open("countries"); await c.apply("PER");
             assert.equal(c.pendingReads.length, 2);
             c.vectorFilterControls.close();
@@ -1382,7 +1381,7 @@ test("passive polygon reads preserve their captured area when statistics reopens
             assert.deepEqual(h.view.state.area.area, captured, "both preceding map-area publication and vector adoption preserve the captured descriptor");
             assert.equal(h.requests.length, count, "reopening during passive preparation never cancels or resubmits work");
             assert.equal(h.view.state.area.hasPendingVectorArea, true);
-            assert.equal(c.floating.samplingAreaSummary.textContent, scope);
+            assert.equal(c.samplingControls.samplingAreaSummary.textContent, scope);
         } finally {c.close(); h.close();}
     }
 });
@@ -1486,12 +1485,12 @@ test("a histogram-owned pending area opens choices without adopting another stat
         button.dispatchEvent(new Event("click")); await flush();
         assert.deepEqual(h.view.state.area.area, captured, "opening choices cannot silently substitute statistics layer A/PER for pending map layer B/MEX");
         assert.equal(h.requests.length, count);
-        assert.equal(c.floating.disclosure.open, true);
+        assert.equal(c.document.querySelector("#raster-series-area-picker").hidden, false);
+        assert.equal(c.document.activeElement, c.document.querySelector("#raster-series-pick-vector"));
         assert.equal(button.textContent, "Choose polygon layer");
         assert.match(h.view.state.message, /Choose polygon layer/);
         assert.equal(c.summarySampling.views[0].elements.layer.value, "countries");
-        const radio = c.document.querySelector("#raster-series-area-vector");
-        radio.checked = true; radio.dispatchEvent(new Event("change")); await flush();
+        c.document.querySelector("#raster-series-pick-vector").dispatchEvent(new Event("click")); await flush();
         const layer = c.summarySampling.views[0].elements.layer;
         layer.value = "copy"; layer.dispatchEvent(new Event("change")); await flush();
         assert.equal(h.view.state.area.area.catalogSelection.filter.rules[0].value, "MEX");

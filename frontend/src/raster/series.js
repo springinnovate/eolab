@@ -116,11 +116,10 @@ export class RasterSeriesController {
      * @param {import("./series-view.js").RasterSeriesView} options.view Plot controls.
      * @param {import("../processing/raster-series-calculations.js").RasterSeriesCalculations} options.areaStatistics Area formulas and Processing client.
      * @param {()=>void} options.onClose Request that composition close this tool.
-     * @param {()=>void} [options.onOpenArea] Open the composed floating area controls.
      * @param {(choice:"selection"|"vector"|"whole")=>void} [options.onAreaChoice] Start or cancel polygon selection after an explicit area choice.
      * @param {(source:Object)=>Promise<Object>} options.getTemporalItem Read Catalog metadata for a selected dataset.
      */
-    constructor({ view, onClose, areaStatistics, onAreaChoice = () => {}, onOpenArea = () => {}, getTemporalItem, canEditStyle = () => true }) {
+    constructor({ view, onClose, areaStatistics, onAreaChoice = () => {}, getTemporalItem, canEditStyle = () => true }) {
         this.view = view;
         this.canEditStyle = canEditStyle;
         this.getTemporalItem = getTemporalItem;
@@ -161,7 +160,6 @@ export class RasterSeriesController {
             startTime: "", endTime: "", loading: false, error: ""};
         view.bind({
             onClose,
-            onOpenArea,
             onArea: choice => this.chooseArea(choice),
             onAddFormula: preset => this.addFormula(preset),
             onEditFormula: (id, change) => this.editFormula(id, change),
@@ -480,7 +478,7 @@ export class RasterSeriesController {
      */
     temporalSelectionError() {
         const temporal = this.temporal;
-        if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a temporal dataset." : "Add a temporal dataset from Catalog to Map contents.";
+        if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a temporal dataset." : "Add a temporal dataset from Catalog to Map layers.";
         if (temporal.loading) return "Loading dataset variables…";
         if (temporal.error) return temporal.error;
         if (!temporal.item?.properties["cube:variables"][temporal.variable]) return "Choose a variable.";

@@ -349,7 +349,7 @@ class VectorSamplingService:
             raise VectorConflictError("The parcel reader is unavailable")
         resolved = await resolve_selection(self.catalog, self.resolver, request)
         focus_options = {} if request.locate is None else {"locate": request.locate}
-        if request.filter.intersections:
+        if request.filter.needs_spatial_read:
             async with self.open_selection(resolved.selection, source_owner) as target:
                 with self.spatial_reads.hold(target.matches.model_dump(mode="json")) as (token, _):
                     page = await self._parcel_executor.read_rows(resolved.selection, request.idField, request.fields,
@@ -541,9 +541,9 @@ class VectorSamplingService:
         from eolab_app.vector.feature_attributes import read_feature_attributes
 
         async with self.open_selection(request.selection, source_owner) as target:
-            native_ids = tuple(int(feature_id) for feature_id in request.featureIds)
+            native_ids = None if request.featureIds == "allMatching" else tuple(int(feature_id) for feature_id in request.featureIds)
             return await read_feature_attributes(
-                target, native_ids, self._attribute_slots
+                target, native_ids, self._attribute_slots, map_ids=request.idSource == "map"
             )
 
     @asynccontextmanager
@@ -598,7 +598,7 @@ class VectorSamplingService:
             SelectionUnavailableError: If private source access is not configured.
             SourceFileError: If result authorization or lease renewal fails.
         """
-        if selection.filter.intersections:
+        if selection.filter.needs_spatial_read:
             async with self.open_selection(selection, source_owner) as resolved:
                 with self.spatial_reads.hold(resolved.matches.model_dump(mode="json")) as (token, _):
                     return await executor(selection, resolved.upload_owner, resolved.read_lease, token)
@@ -743,7 +743,7 @@ class VectorSamplingService:
             asyncio.CancelledError: After the Jobs client cancels abandoned work.
         """
         resolved = await self._resolve_request_source(request, source_owner)
-        if request.filter.intersections:
+        if request.filter.needs_spatial_read:
             async with self.open_selection(resolved.selection, source_owner) as target:
                 result = target.matches.counts
                 if not result["matched"]:
@@ -821,7 +821,7 @@ class VectorSamplingService:
         """
         if self._outline_executor is None:
             raise VectorConflictError("The map outline executor is unavailable")
-        if selection.filter.intersections:
+        if selection.filter.needs_spatial_read:
             return await self._execute_selection(selection, source_owner, self._outline_executor)
         resolved = await self.resolve_for_sampling(selection, source_owner)
         if isinstance(selection, UploadedSelection):

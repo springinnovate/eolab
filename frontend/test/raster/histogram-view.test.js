@@ -251,27 +251,24 @@ test("raster histogram hover styles emphasize only the active bar", () => {
   assert.match(stylesheet, /\.raster-histogram-threshold-target\s*\{[^}]*pointer-events:\s*all/s);
 });
 
-test("log and clipped 1D axes preserve bin identity, hover counts and style marker coordinates", () => {
+test("log bar heights preserve signed bin positions, hover counts and style marker coordinates", () => {
   const {chart, documentContext} = createChart();
   const statistics = { ...RASTER_STATISTICS, validSampleCount: 10,
     histogram: { edges: [-1, 1, 10, 100], counts: [3, 5, 2] } };
   const original = structuredClone(statistics);
   const distribution = { ...statistics.histogram, total: 10 };
-  const x = createHistogramAxis(distribution, { scale: "log", bounds: "auto", minimum: "", maximum: "" });
-  const y = createHistogramAxis({ ...distribution, frequency: true },
-    { scale: "linear", bounds: "values", minimum: "0", maximum: "40" });
+  const x = createHistogramAxis(distribution);
+  const y = createHistogramAxis({ ...distribution, frequency: true }, "log");
   renderRasterHistogramChart(chart, statistics, DEFAULT_RASTER_STYLE, documentContext,
     "Raster value", [{ label: "Middle", value: 10, color: "#123456" }], { x, y });
   const bars = chart.children.filter(child => child.classNames.includes("raster-histogram-bar"));
-  assert.equal(bars.length, 2, "The crossing-zero bin is omitted whole");
-  assert.equal(Number(bars[0].attributes.get("height")), 116);
-  assert.ok(bars[0].classNames.includes("histogram-axis-clipped"));
-  assert.equal(Number(bars[1].attributes.get("x")), 335);
-  bars[0].dispatchEvent(new Event("pointermove"));
+  assert.equal(bars.length, 3, "The bin spanning zero remains visible on the raster-value axis");
+  assert.ok(Number(bars[1].attributes.get("height")) > Number(bars[0].attributes.get("height")));
+  bars[1].dispatchEvent(new Event("pointermove"));
   const tooltip = chart.children.find(child => child.classNames.includes("chart-tooltip"));
   assert.equal(tooltip.children[1].textContent, "1–10");
   assert.match(tooltip.children[2].textContent, /5 pixels · 50.00%/);
   const markers = chart.children.find(child => child.classNames.includes("raster-histogram-thresholds"));
-  assert.equal(Number(markers.children[0].children[0].attributes.get("x1")), 335);
+  assert.equal(Number(markers.children[0].children[0].attributes.get("x1")), Number(bars[2].attributes.get("x")));
   assert.deepEqual(statistics, original);
 });

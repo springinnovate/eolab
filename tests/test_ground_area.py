@@ -272,6 +272,48 @@ def test_polar_catalog_hectares_include_the_pole(
     )
 
 
+@pytest.mark.parametrize(
+    ("west", "east", "expected_ha"), [(250, 1000, 25), (500, 1000, 0), (600, 1000, 0)]
+)
+def test_measure_ground_shared_by_two_polygon_selections(
+    tmp_path: Path, west: int, east: int, expected_ha: int
+) -> None:
+    """Measure actual overlap within a cell, including selections that only touch.
+
+    Args:
+        tmp_path: Directory for a one-square-kilometre cell and two polygon layers.
+        west: Western edge in metres of the second selection.
+        east: Eastern edge in metres of the second selection.
+        expected_ha: Independent rectangular intersection in hectares.
+    """
+    crs = "EPSG:6933"
+    path = write_source(
+        tmp_path / "cell.tif",
+        np.ones((1, 1), dtype=np.uint8),
+        transform=from_origin(0, 1000, 1000, 1000),
+        crs=crs,
+    )
+    area = write_selection(
+        tmp_path / "study.gpkg", [mapping(box(0, 0, 500, 1000))], crs=crs
+    )
+    target = write_selection(
+        tmp_path / "target.gpkg", [mapping(box(west, 0, east, 1000))], crs=crs
+    )
+    selection = AggregateArea(
+        kind="catalogSelection",
+        bounds=selection_summary(area)["bbox"],
+        catalogSelection=area.selection,
+        resolved=area,
+    )
+    with rasterio.open(path) as dataset:
+        weights = PixelAreaCalculator(
+            dataset, selection, LIMITS, intersect_selection=target
+        )
+        assert weights.calculate_hectares(weights.window).item() == pytest.approx(
+            expected_ha, abs=1e-5
+        )
+
+
 def test_polygon_union_holes_and_fractional_edges(tmp_path: Path) -> None:
     """Overlapping polygons count once and holes retain fractional exclusions.
 

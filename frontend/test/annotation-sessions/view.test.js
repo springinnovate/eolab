@@ -50,7 +50,7 @@ function setup() {
     const document = createDocument();
     const calls = [];
     const view = new AnnotationSessionsView(document, { connect: (...args) => calls.push(args), rename: (...args) => calls.push(["rename", ...args]),
-        listLayers: () => calls.push(["list"]), addLayer: layer => calls.push(["add", layer]) });
+        listLayers: () => calls.push(["list"]), remove: id => calls.push(["remove", id]), reveal: id => calls.push(["reveal", id]), addLayer: layer => calls.push(["add", layer]) });
     return { view, document, calls };
 }
 
@@ -80,47 +80,25 @@ function finishList(request, outcome) {
     else request.reject(new Error("Old list unavailable"));
 }
 
-for (const dismissal of ["Close", "Escape"]) {
-    for (const outcome of ["success", "failure"]) {
-        test(`${dismissal} dismisses a held membership read and ignores its late ${outcome}`, async t => {
-            const { controller, view, requests, added } = setupController(); t.after(() => controller.destroy());
-            const pending = controller.showYourLayers();
-            assert.equal(view.cancel.disabled, false);
-            assert.equal(view.status.textContent, "Loading your layers…");
-            if (dismissal === "Close") view.cancel.dispatchEvent(new Event("click"));
-            else view.dialog.requestClose();
-            assert.equal(view.dialog.open, false);
-            finishList(requests[0], outcome); await pending;
-            assert.equal(view.dialog.open, false);
-            assert.equal(view.status.textContent, "Loading your layers…");
-            assert.equal(view.library.children.length, 0);
-            assert.deepEqual(requests.map(({ path, method }) => [path, method]), [["", "GET"]]);
-            assert.deepEqual(added, []);
-        });
-    }
-}
-
 for (const outcome of ["success", "failure"]) {
     for (const oldFinishesFirst of [true, false]) {
-        test(`reopening ignores old ${outcome} ${oldFinishesFirst ? "before" : "after"} the current list finishes`, async t => {
-            const { controller, view, document, requests } = setupController(); t.after(() => controller.destroy());
+        test(`reloading the source ignores old ${outcome} ${oldFinishesFirst ? "before" : "after"} the current list finishes`, async t => {
+            const { controller, view, requests } = setupController(); t.after(() => controller.destroy());
             const old = controller.showYourLayers();
-            view.cancel.dispatchEvent(new Event("click"));
             const current = controller.showYourLayers();
-            for (const deliverClose of document.closeEvents.splice(0)) deliverClose();
-            assert.equal(view.dialog.open, true, "the queued close event belongs to the previous opening");
+            assert.equal(view.dialog.open, false);
             if (oldFinishesFirst) {
                 finishList(requests[0], outcome); await old;
-                assert.equal(view.status.textContent, "Loading your layers…");
+                assert.equal(view.libraryStatus.textContent, "Loading your layers…");
                 assert.equal(view.library.children.length, 0);
             }
             requests[1].resolve([{ ...MEMBERSHIP, name: "Current list" }]); await current;
             if (!oldFinishesFirst) { finishList(requests[0], outcome); await old; }
             assert.equal(view.library.children[0].children[0].textContent, "Current list");
-            assert.match(view.status.textContent, /Add a layer without joining again/);
-            assert.equal(view.layerButtons[0].button.disabled, false);
+            assert.equal(view.libraryStatus.textContent, "");
+            assert.equal(view.layerButtons[0].add.disabled, false);
             assert.equal(view.cancel.disabled, false);
-            assert.equal(view.dialog.open, true);
+            assert.equal(view.dialog.open, false);
         });
     }
 }
@@ -130,7 +108,6 @@ for (const mode of ["create", "join", "contribute", "rename"]) {
         test(`opening ${mode} ignores the old membership read's ${outcome}`, async t => {
             const { controller, view, document, requests } = setupController(); t.after(() => controller.destroy());
             const old = controller.showYourLayers();
-            if (outcome === "failure") view.dialog.requestClose();
             view.open(mode, "local", mode === "rename" ? "Rich" : "ABCDEFGH");
             view.name.input.value = "Entered name";
             const heading = view.heading.textContent;
@@ -140,22 +117,20 @@ for (const mode of ["create", "join", "contribute", "rename"]) {
             assert.equal(view.heading.textContent, heading);
             assert.equal(view.status.textContent, "");
             assert.equal(view.name.input.value, "Entered name");
-            assert.equal(view.library.hidden, true);
-            assert.equal(view.library.children.length, 0);
+            assert.equal(view.library.children.length, outcome === "success" ? 1 : 0);
             assert.equal(view.cancel.disabled, false);
         });
     }
 }
 
-test("a current list failure stays dismissible and a reopened list can recover", async t => {
+test("a membership list can recover inline after a failed request", async t => {
     const { controller, view, requests, added } = setupController(); t.after(() => controller.destroy());
     const failed = controller.showYourLayers(); requests[0].reject(new Error("Offline")); await failed;
-    assert.equal(view.dialog.open, true);
-    assert.match(view.status.textContent, /Could not load your layers: Offline/);
+    assert.equal(view.dialog.open, false);
+    assert.match(view.libraryStatus.textContent, /Could not load shared layers\. Offline/);
     assert.equal(view.cancel.disabled, false);
-    view.dialog.requestClose(); assert.equal(view.dialog.open, false);
     const retry = controller.showYourLayers(); requests[1].resolve([]); await retry;
-    assert.match(view.status.textContent, /not created or joined/);
+    assert.match(view.libraryStatus.textContent, /No shared layers joined/);
     assert.equal(view.library.children.length, 0);
     assert.deepEqual(added, []);
 });
@@ -165,7 +140,7 @@ for (const outcome of ["success", "failure"]) {
         const { controller, view, requests } = setupController();
         const pending = controller.showYourLayers(); controller.destroy();
         finishList(requests[0], outcome); await pending;
-        assert.equal(view.status.textContent, "Loading your layers…");
+        assert.equal(view.libraryStatus.textContent, "Loading your layers…");
         assert.equal(view.library.children.length, 0);
     });
 }
@@ -180,10 +155,9 @@ for (const mutation of ["create", "join", "rename", "add"]) {
                 await attaching;
             }
             const old = controller.showYourLayers();
-            view.cancel.dispatchEvent(new Event("click"));
             if (mutation === "add") {
                 const current = controller.showYourLayers(); requests[1].resolve([MEMBERSHIP]); await current;
-                view.layerButtons[0].button.dispatchEvent(new Event("click"));
+                view.layerButtons[0].add.dispatchEvent(new Event("click"));
             } else {
                 if (mutation === "rename") controller.editContributorName("local");
                 else document.querySelector(`#${mutation}-shared-annotation-layer`).dispatchEvent(new Event("click"));
@@ -195,51 +169,69 @@ for (const mutation of ["create", "join", "rename", "add"]) {
             assert.notEqual(heldMutation, requests[0]);
             assert.equal(heldMutation.method, mutation === "rename" ? "PATCH" : mutation === "add" ? "GET" : "POST");
             assert.equal(view.cancel.disabled, true);
-            const status = view.status.textContent;
+            const feedback = mutation === "add" ? view.libraryStatus : view.status;
+            const status = feedback.textContent;
             for (const deliverClose of document.closeEvents.splice(0)) deliverClose();
             finishList(requests[0], outcome); await old;
-            assert.equal(view.status.textContent, status);
+            assert.equal(feedback.textContent, status);
             assert.equal(view.cancel.disabled, true);
             assert.equal(view.submit.disabled, true);
-            if (mutation === "add") assert.equal(view.layerButtons[0].button.disabled, true);
-            view.dialog.requestClose(); assert.equal(view.dialog.open, true);
+            if (mutation === "add") assert.equal(view.layerButtons[0].add.disabled, true);
+            if (mutation !== "add") view.dialog.requestClose();
+            assert.equal(view.dialog.open, mutation !== "add");
             const count = requests.length;
             await Promise.all([controller.showYourLayers(), controller.connect("join", "ABCDEFGH", "Other"),
                 controller.renameContributor("local", "Other"), controller.addJoinedLayer(MEMBERSHIP)]);
             assert.equal(requests.length, count, "the active mutation still excludes every other mutation and list opening");
             heldMutation.reject(new Error("Mutation unavailable"));
             await new Promise(resolve => setImmediate(resolve));
-            assert.equal(view.status.textContent, "Mutation unavailable");
+            assert.equal(feedback.textContent, "Mutation unavailable");
             assert.equal(view.cancel.disabled, false);
-            assert.equal(view.dialog.open, true);
+            assert.equal(view.dialog.open, mutation !== "add");
             assert.equal(added.length, mutation === "rename" ? 1 : 0);
         });
     }
 }
 
-test("Your layers lists explicit Add actions with busy and already-on-map states", () => {
+test("refreshing the shared source cannot clear progress on a later Add to map", async t => {
+    const { controller, view, requests } = setupController();
+    t.after(() => controller.destroy());
+    const first = controller.showYourLayers();
+    requests[0].resolve([MEMBERSHIP]); await first;
+    const refresh = controller.showYourLayers();
+    const add = controller.addJoinedLayer(MEMBERSHIP);
+    requests[1].resolve([MEMBERSHIP]); await refresh;
+    assert.equal(view.libraryStatus.textContent, "Adding layer…");
+    assert.equal(view.layerButtons[0].add.disabled, true);
+    requests[2].reject(new Error("Offline")); await add;
+    assert.equal(view.libraryStatus.textContent, "Offline");
+    assert.equal(view.layerButtons[0].add.disabled, false);
+});
+
+test("shared source keeps search and offers exact map actions for retained memberships", () => {
     const { view, document, calls } = setup();
-    document.querySelector("#open-joined-annotation-layers").dispatchEvent(new Event("click"));
+    document.querySelector("#reload-joined-layers").dispatchEvent(new Event("click"));
     assert.deepEqual(calls, [["list"]]);
-    view.open("library");
-    assert.equal(view.name.hidden, true);
-    assert.equal(view.submit.hidden, true);
-    assert.equal(view.code.input.disabled, true);
-    assert.equal(view.cancel.textContent, "Close");
-    view.showLayers([{ id: "one", name: "<Layer>", joinCode: "ABCDEFGH", onMap: false },
-        { id: "two", name: "Already here", joinCode: "BCDEFGHJ", onMap: true }]);
-    assert.equal(view.library.children[0].children[0].textContent, "<Layer>");
+    view.showLayers([{ id: "one", name: "<Layer>", joinCode: "ABCDEFGH" },
+        { id: "two", name: "Already here", joinCode: "BCDEFGHJ" }]);
+    view.syncMapActions(new Map([["two", "my-local-drawing"]]));
+    const [available, retained] = view.layerButtons;
+    assert.equal(available.row.children[0].textContent, "<Layer>");
+    assert.equal(available.reveal.hidden, true);
+    assert.equal(retained.add.textContent, "Remove from map");
     view.busy(true);
-    assert.equal(view.layerButtons.every(({ button }) => button.disabled), true);
+    assert.ok(view.layerButtons.every(({add, reveal}) => add.disabled && reveal.disabled));
     view.busy(false);
-    assert.equal(view.layerButtons[0].button.disabled, false);
-    assert.equal(view.layerButtons[1].button.disabled, true);
-    view.layerButtons[0].button.dispatchEvent(new Event("click"));
-    assert.deepEqual(calls.at(-1), ["add", { id: "one", joinCode: "ABCDEFGH" }]);
-    view.open("join");
-    assert.equal(view.library.hidden, true);
-    assert.equal(view.name.input.disabled, false);
-    assert.equal(view.submit.hidden, false);
+    available.add.dispatchEvent(new Event("click"));
+    retained.reveal.dispatchEvent(new Event("click"));
+    retained.add.dispatchEvent(new Event("click"));
+    assert.deepEqual(calls.slice(1), [["add", { id: "one", joinCode: "ABCDEFGH" }], ["reveal", "my-local-drawing"], ["remove", "my-local-drawing"]]);
+    view.search.value = "already"; view.search.dispatchEvent(new Event("input"));
+    view.syncMapActions(new Map());
+    assert.equal(available.row.hidden, true);
+    assert.equal(retained.row.hidden, false);
+    assert.equal(retained.add.textContent, "Add to map");
+    assert.equal(view.dialog.open, false);
 });
 
 test("first drawing asks only for a name and submits the map's fixed invitation", () => {

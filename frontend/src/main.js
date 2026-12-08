@@ -1,7 +1,8 @@
+import { createLayerActionIcon } from "./map-layers/action-icon.js";
 import { numericInspectorFields } from "./feature-field-formats.js";
 import {
     createCuratedMetadataView, catalogAssetReference, createCatalogReferenceLink,
-    catalogReferenceIdentity, createCatalogDisclosure,
+    catalogReferenceIdentity, createCatalogDisclosure, safeCatalogHttpReference,
 } from "./catalog-curated-metadata.js";
 import { captureMapViewportArea, rasterSamplingAreaBounds, viewFilter, waitingForPolygonLayer } from "./selected-area.js";
 import { MapFeatureHover } from "./map-feature-hover.js";
@@ -11,6 +12,7 @@ import { annotationSummaryPolygons, filterAnnotationPolygons } from "./annotatio
 import { SpatialFilterViews } from "./vector/spatial-filter.js";
 import { VectorSelectionOverlay } from "./vector/selection-overlay.js";
 import { MapInteractionTools } from "./map-interaction-tools.js";
+import { PointInspectionView } from "./point-inspection-view.js";
 import { resolveVisitorControls, visitorInitialPanels, VISITOR_CONTROLS_VERSION } from "./visitor-controls.js";
 /**
  * Browser entry point and application composition root for EOLab.
@@ -47,13 +49,14 @@ import "./annotations/style.css";
 import { AnnotationSessionsController } from "./annotation-sessions/controller.js";
 import "./annotation-sessions/style.css";
 import { CatalogVisualizationCoordinator } from "./catalog-visualization.js";
-import { initializeCatalogPaneControls } from "./catalog-pane-controller.js";
+import { initializeCatalogKeyForm } from "./catalog-key-form.js";
 import { CatalogScanControls } from "./catalog-scan-controls.js";
 import { getCatalogItemKey } from "./catalog-item-identity.js";
 import {
     buildCatalogResultPresentation,
     formatCatalogResultCount,
 } from "./catalog-result-presentation.js";
+import { initializeCatalogPaneControls, initializeDataSources } from "./catalog-pane-controller.js";
 import { createCatalogResultView } from "./catalog-result-view.js";
 import { EomapLayoutController } from "./eomap-layout-controller.js";
 import { bindPanelFadeSettings } from "./panel-fade-settings.js";
@@ -111,6 +114,7 @@ import { showFeatureLocation } from "./vector/leaflet.js";
 import { readCatalogParcels } from "./vector/api.js";
 import { PlanningApiClient } from "./planning/api.js";
 import "./planning/style.css";
+import { FeatureSelectionAnalysis } from "./vector/selection-analysis.js";
 import { VectorFeatureInspectorController } from "./vector/feature-inspector.js";
 import { VectorFeatureProfileController } from "./vector/feature-profile.js";
 import {
@@ -125,6 +129,7 @@ import "./vector/geometry-editor.css";
 import { UploadsDialog } from "./uploads/dialog.js";
 import { getUpload, getRasterUpload } from "./uploads/api.js";
 import { VectorStyleControls } from "./vector/style-controls.js";
+import { describeVectorLabels } from "./vector/style.js";
 import { VectorTimeSeriesController } from "./vector/time-series.js";
 import { VectorSamplingController, createVectorSamplingArea } from "./vector/sampling.js";
 import { VectorSamplingView } from "./vector/sampling-view.js";
@@ -233,60 +238,6 @@ async function loadAppGlobalConfiguration() {
 }
 
 /**
- * Keep the first-sample instruction in the map's available space. With the sidebar open,
- * the existing sample-area control reserves room at the desktop map edge or in the compact toolbar.
- * @param {L.Map} map Map containing the unobstructed placement for a collapsed sidebar.
- * @return {void}
- */
-function placeFirstSampleHint(map) {
-    const hint = document.querySelector("#raster-first-sample-hint");
-    const tool = document.querySelector("#raster-sampling-tool");
-    const sidebarOpen = !document.querySelector("#control-panel").inert;
-    const chooserVisible = !tool.closest("[hidden]");
-    const host = sidebarOpen && chooserVisible ? tool : map.getContainer();
-    if (hint.parentElement !== host) host.append(hint);
-}
-
-/**
- * Float the sample-area chooser with the desktop map navigation controls. On smaller
- * screens the workspace drawers cover the map, so keep it in their measured toolbar.
- * @param {L.Map} map Map whose controls share the visible viewport.
- * @return {void}
- */
-function placeSamplingTool(map) {
-    const tool = document.querySelector("#raster-sampling-tool");
-    const toolbar = tool.parentElement;
-    const desktop = window.matchMedia("(min-width: 1200px)");
-    const control = L.control({position: "bottomleft"});
-    /** @return {HTMLElement} Map control containing the existing chooser and its inputs. */
-    control.onAdd = () => {
-        const slot = L.DomUtil.create("div", "map-sampling-control");
-        L.DomEvent.disableClickPropagation(slot);
-        L.DomEvent.disableScrollPropagation(slot);
-        L.DomEvent.on(slot, "mousemove keydown", L.DomEvent.stopPropagation);
-        slot.append(tool);
-        return slot;
-    };
-    /** Return the chooser to the toolbar when the map releases its control. @return {void} */
-    control.onRemove = () => {
-        L.DomEvent.off(control.getContainer());
-        toolbar.prepend(tool);
-    };
-
-    /** Move the chooser between layouts and retain focus on its active control. @return {void} */
-    function updatePlacement() {
-        const focused = tool.contains(document.activeElement) ? document.activeElement : null;
-        if (desktop.matches) control.addTo(map);
-        else control.remove();
-        placeFirstSampleHint(map);
-        focused?.focus({preventScroll: true});
-    }
-    updatePlacement();
-    desktop.addEventListener("change", updatePlacement);
-    map.once("unload", () => desktop.removeEventListener("change", updatePlacement));
-}
-
-/**
  * Create the map and supply the floating panels that cover its canvas.
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
@@ -307,7 +258,6 @@ function initializeMap(appGlobalConfiguration) {
     };
     recoveryControl.addTo(leafletMap);
     addMapCoordinateGuide(L, leafletMap);
-    placeSamplingTool(leafletMap);
 
     const mapPositionElement = document.querySelector("#map-position");
     leafletMap.getContainer().append(mapPositionElement);
@@ -514,6 +464,45 @@ function createCatalogMetadataList(metadata) {
     return metadataList;
 }
 
+/** Show a retained view's identity, active filter and available editing actions above source metadata.
+ * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} layer Selected map view.
+ * @param {string|null} description Catalog description when available.
+ * @param {Array<{label:string,run:()=>void,kind?:string}>} actions Commands scoped to this retained view.
+ * @return {HTMLElement} Two-column overview of this layer on the map.
+ */
+function createLayerOverview(layer, description, actions) {
+    const overview = document.createElement("section");
+    overview.className = "retained-layer-overview";
+    const source = layer.sourceOrigin === "upload" ? "Your uploads" : layer.sourceOrigin === "runArtifact" || layer.group
+        ? "Tool result" : layer.datasetKind === "annotation" ? layer.typeLabel : "Catalog";
+    const rows = [
+        {label: "Source", value: source},
+        {label: "Type", value: layer.typeLabel ?? ({raster: "Raster", vector: "Vector"}[layer.datasetKind] ?? "Layer")},
+        {label: "Source layer", value: layer.sourceName !== layer.label ? layer.sourceName : null},
+        {label: "Group", value: layer.group?.label},
+        {label: "Description", value: description},
+        {label: "Active filter", value: layer.canFilter ? layer.filterStatus || "None" : null},
+        {label: "Time", value: layer.timeline?.time},
+        {label: "Attribution", value: layer.attribution},
+    ];
+    overview.append(createCatalogMetadataList(rows.filter(row => row.value)));
+    if (actions.length) {
+        const controls = document.createElement("div");
+        controls.className = "retained-layer-commands";
+        for (const action of actions) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = action.label;
+            if (action.kind === "style") button.prepend(createLayerActionIcon(document, "style"));
+            if (action.kind === "remove") button.className = "layer-remove-action";
+            button.addEventListener("click", action.run);
+            controls.append(button);
+        }
+        overview.append(controls);
+    }
+    return overview;
+}
+
 /**
  * Display curated study evidence, supporting files and technical details for the selected Item.
  * The same pane serves Catalog results and retained/shared map layers; supplied
@@ -522,24 +511,37 @@ function createCatalogMetadataList(metadata) {
  * @param {Object|null} item Selected STAC Item, or null for the empty state.
  * @param {Object[]} collections STAC Collections available to the Catalog.
  * @param {string} scanDisplayPathPrefix User-facing root for mounted files.
+ * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot|null} [layer=null] Retained view when opened from Map layers.
+ * @param {Array<{label:string,run:()=>void,kind?:string}>} [actions=[]] Commands for that exact view.
  * @return {void}
  */
 function renderCatalogItemInspector(
     item,
     collections,
-    scanDisplayPathPrefix
+    scanDisplayPathPrefix,
+    layer = null,
+    actions = []
 ) {
     const inspectorHeading = document.querySelector(
         "#catalog-inspector-heading"
     );
-    const inspectorContent = document.querySelector(
-        "#catalog-inspector-content"
-    );
+    const content = document.querySelector("#catalog-inspector-content");
     const inspectorStatus = document.querySelector(
         "#catalog-inspector-status"
     );
     const inspectorContext = document.querySelector("#catalog-item-context");
-    inspectorContent.replaceChildren();
+    content.replaceChildren();
+    let inspectorContent = content;
+    if (layer) {
+        inspectorHeading.textContent = layer.label;
+        inspectorHeading.title = layer.label;
+        inspectorContext.textContent = "";
+        inspectorStatus.textContent = `Layer information for ${layer.label}.`;
+        if (item === null) {
+            content.append(createLayerOverview(layer, null, actions));
+            return;
+        }
+    }
 
     // Render the empty state when no Item is selected.
     if (item === null) {
@@ -569,12 +571,40 @@ function renderCatalogItemInspector(
         item,
         MOUNTED_DATASET_TYPES.get(item.collection)
     );
-    inspectorHeading.textContent = presentation.filename;
-    inspectorHeading.title = presentation.fullTitle;
-    inspectorContext.textContent = [presentation.datasetType, presentation.context]
-        .filter((label) => label !== null)
-        .join(" · ");
-    if (inspector.description !== null) {
+    if (layer) {
+        inspectorContent = createCatalogDisclosure(document, "Dataset details");
+        content.append(createLayerOverview(layer, inspector.description, actions), inspectorContent);
+    } else {
+        inspectorHeading.textContent = presentation.filename;
+        inspectorHeading.title = presentation.fullTitle;
+        inspectorContext.textContent = [presentation.datasetType, presentation.context].filter(Boolean).join(" · ");
+    }
+    const licenseAccess = item.properties?.["eolab:license-access"];
+    if (licenseAccess) {
+        const accessSection = document.createElement("section");
+        const heading = document.createElement("h3");
+        heading.textContent = "Access and license";
+        accessSection.append(heading);
+        for (const terms of licenseAccess.terms ?? []) {
+            const paragraph = document.createElement("p");
+            paragraph.textContent = [terms.provider, terms.license?.summary].filter(Boolean).join(" · ");
+            const url = safeCatalogHttpReference(terms.license?.url ?? "");
+            if (url) {
+                const anchor = document.createElement("a");
+                anchor.href = url;
+                anchor.textContent = terms.license.name ?? "Full license";
+                paragraph.append(" ", anchor);
+            }
+            accessSection.append(paragraph);
+        }
+        if (!licenseAccess.allowed?.view) {
+            const message = document.createElement("p");
+            message.textContent = licenseAccess.view === "disabled" ? "Viewing is unavailable." : "Enter a catalog access key to open this dataset.";
+            accessSection.append(message);
+        }
+        inspectorContent.append(accessSection);
+    }
+    if (!layer && inspector.description !== null) {
         const description = document.createElement("p");
         description.className = "catalog-inspector-description";
         description.textContent = inspector.description;
@@ -614,7 +644,7 @@ function renderCatalogItemInspector(
     if (!curated) inspectorContent.append(technicalDetails);
 
     // Announce selection without changing the independent map or analysis actions.
-    inspectorStatus.textContent = `Selected item: ${inspector.title}.`;
+    if (!layer) inspectorStatus.textContent = `Selected item: ${inspector.title}.`;
     if (inspector.assets !== null) {
         const assetsHeading = document.createElement("h4");
         assetsHeading.textContent = "Data and supporting files";
@@ -707,7 +737,7 @@ function renderCatalogItemInspector(
  * catalogPaneControls Catalog-owned progressive inspector presentation.
  * @param {MapInspectionController} mapInspection Shared map-side tools.
  * @param {() => void} [onRenderingWorkspaceRequested=() => {}] Reveals Map
- * layers after a successful catalog addition or an explicit shared-layer request.
+ * layers for an explicit layer action.
  * @param {() => void} [onCatalogWorkspaceRequested=() => {}] Reveals Catalog
  * when retained-layer details are requested.
  * @param {() => void} [onLayoutChange=() => {}] Updates map size after editing-mode layout changes.
@@ -819,10 +849,10 @@ async function initializeCatalog(
         show: item => catalogVisualization.show(item),
         remove: item => catalogVisualization.remove(item, true),
         getBounds: getCatalogItemMapBounds,
-        openStyle: (_key, item) => layerStyleEditor.open(rasterVisualization.temporalLayerKey(item) ?? mapLayerController.findLayerKey(item)),
+        openStyle: (_key, item) => layerStyleEditor.open(catalogVisualization.removalTarget(item).key),
         zoomToBounds: bounds => leafletMap.fitBounds(bounds, { padding: [24, 24], maxZoom: 9 }),
         onPrepared: (item, visualization) => {
-            if (!catalogItemsMatch(catalogState.selectedItem, item)) return;
+            if (!catalogItemsMatch(catalogState.selectedItem, item) || catalogPaneControls.isShowingMapLayer()) return;
             catalogMapActions.applyAssessment(catalogState.selectedItem);
             if (visualization?.kind === "raster" && !visualization.metadata.temporal) {
                 rasterVisualization.activateAnalysis(catalogState.selectedItem);
@@ -838,7 +868,6 @@ async function initializeCatalog(
                 rasterVisualization.activateAnalysis(item);
             }
         },
-        onAdded: onRenderingWorkspaceRequested,
         onChange: () => { refreshCatalogMapAction(); models?.render(); },
     });
     const catalogMapActionElements = {
@@ -872,11 +901,12 @@ async function initializeCatalog(
      */
     function refreshCatalogMapAction() {
         for (const view of catalogState.resultViews.values()) {
-            view.update(catalogMapActions.state(view.item));
+            view.update(catalogMapActions.state(view.item), visitorAvailability.mapContents);
         }
         updateCatalogMapAction(catalogState.selectedItem);
     }
 
+    let uploadsDialog = null;
     let annotations = null;
     let annotationSessions = null;
     /** @type {Promise<void>} Device polygons ready before saved layers are restored. */
@@ -914,6 +944,13 @@ async function initializeCatalog(
     let savedMapViewController = null;
     let planning = null;
     let vectorFeatureInspector = null;
+    let featureAnalysis = null;
+    const pointInspection = new PointInspectionView(document, (sourceId, position) => {
+        if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position)) return false;
+        mapInspection.showFeatureInspector();
+        return true;
+    });
+    pointInspection.setAvailability(visitorAvailability);
     let mapFeatureHover = null;
     let mapInteractionTools = null;
     let vectorFilterControls = null;
@@ -931,7 +968,7 @@ async function initializeCatalog(
     let rasterClips = null;
     const mapLegend = new OnMapLegend(L, leafletMap, {
         toggleButton: document.querySelector("#toggle-map-legend"),
-        onRestoreRequested: () => mapInspection.showToolActions(),
+        onRestoreRequested: () => mapInspection.showToolActions("#toggle-map-legend"),
         onInclusion: (key, included) => mapLayerController.setLegendIncluded(key, included),
         onChange: () => savedMapViewController?.scheduleRemember(),
     });
@@ -997,7 +1034,10 @@ async function initializeCatalog(
             const calculationLayers = layers.filter(layer => layer.capabilities?.calculations);
             rasterClips?.syncLayerDownloads(calculationLayers);
             refreshCatalogMapAction();
+            uploadsDialog?.syncMapActions();
+            annotationSessions?.syncLibrary();
             mapInteractionTools?.refresh();
+            if (featureAnalysis) featureAnalysis.setTargets(getModelVectorSources().filter(source => source.selection.kind !== "localVector"));
             if (polygonGeometryEditor?.key && !layers.some(layer => layer.key === polygonGeometryEditor.key)) {
                 polygonGeometryEditor.close();
             }
@@ -1025,12 +1065,11 @@ async function initializeCatalog(
         },
         onOrderChange: layers => { annotations?.observeLayerOrder(layers, true); mapFeatureHover?.hide(); },
         onItemZoom: zoomRetainedMapLayer,
-        onItemInfo: inspectRetainedMapLayer,
+        onLayerInfo: inspectRetainedMapLayer,
         restoreRemovedLayer: async (snapshot, isCurrent) => snapshot.local?.kind === "model-output-preview"
             ? outputLayers.restore(snapshot, isCurrent).then(() => {
                 if (isCurrent()) {
                     mapLayerController.reorder(snapshot.key, Math.min(snapshot.index, mapLayerController.snapshots().length - 1));
-                    if (snapshot.local.layerName && mapLayerController.getRecord(snapshot.key)) onRenderingWorkspaceRequested();
                 }
             }) : snapshot.local?.kind === "temporal" ? restoreRemovedTemporal(snapshot, isCurrent)
             : snapshot.local?.kind === "uploaded-vector" ? restoreUploadedVector(snapshot, isCurrent)
@@ -1098,15 +1137,27 @@ async function initializeCatalog(
     const rasterControls = new RasterControlsView(document);
     let activeSamplingTool = null;
     let statisticsSamplingContext = null;
-    /** Present the appropriate area choices without changing widget visibility or the selected area. @return {void} */
+    const samplingEditor = document.querySelector("#raster-sampling-editor");
+    const samplingSlots = new Map([
+        ["histogram-placement", document.querySelector("#histogram-placement-controls")],
+        ["histogram", document.querySelector("#histogram-result-controls")],
+        ["raster-series", document.querySelector("#raster-series-box-controls")],
+        ["raster-clips", document.querySelector("#raster-clips-box-controls")],
+    ]);
+    const histogramMode = document.querySelector("#raster-bivariate-controls");
+    const histogramHeaders = new Map([
+        ["histogram-placement", document.querySelector("#histogram-placement-header")],
+        ["histogram", document.querySelector("#histogram-result-header")],
+    ]);
+    /** Show the box editor and comparison choice on the active task, preserving the sample. @return {void} */
     const updateSamplingControls = () => {
+        const slot = samplingSlots.get(activeSamplingTool);
+        if (slot && samplingEditor.parentElement !== slot) slot.append(samplingEditor);
+        const header = histogramHeaders.get(activeSamplingTool);
+        if (header && histogramMode.parentElement !== header) header.append(histogramMode);
         const statistics = activeSamplingTool === "raster-series";
-        document.querySelector("#raster-sampling-area-controls").hidden = statistics;
-        document.querySelector("#raster-series-area-controls").hidden = !statistics;
-        const slot = document.querySelector(statistics ? "#raster-series-box-controls" : "#raster-histogram-box-controls");
-        const boxControls = document.querySelector("#raster-map-box-controls");
-        if (boxControls.parentElement !== slot) slot.append(boxControls);
-        rasterControls.setSamplingAreaContext(statistics ? statisticsSamplingContext : null);
+        const placingBox = activeSamplingTool === "histogram-placement";
+        rasterControls.setSamplingAreaContext(statistics ? statisticsSamplingContext : null, placingBox);
     };
     /** Reflect tool-owned scope in the shared controls without changing calculation inputs.
      * @param {string} tool Sampling workflow name.
@@ -1122,10 +1173,6 @@ async function initializeCatalog(
         activeSamplingTool = tool;
         updateSamplingControls();
     });
-    /** Focus shared area choices without switching tools or starting calculations. @return {void} */
-    const editProcessingArea = () => {
-        rasterControls.openSamplingControls();
-    };
     const calculationRequests = new CalculationRequests({
         api: processingApi, jobs: processingJobs, storage: new CalculationSessionStorage(browserSessionStorage()),
         onActivity: area => rasterVisualization?.setSamplingActivity(area),
@@ -1136,7 +1183,6 @@ async function initializeCatalog(
         canEditStyle,
         areaStatistics: rasterAreaSeries,
         getTemporalItem: source => catalogItemClient.get({collection: source.collectionId, id: source.itemId}),
-        onOpenArea: editProcessingArea,
         onAreaChoice: choice => {
             if (choice === "vector") void summarySampling.use();
             else {
@@ -1168,7 +1214,6 @@ async function initializeCatalog(
             mapInspection.highlightActiveTool();
         },
         onClose: () => mapInspection.hideRasterClips(),
-        onEditArea: editProcessingArea,
     });
     mapInspection.subscribeActiveTool(tool => rasterClips.setActive(tool === "raster-clips"));
     mapLayerController.onDownload = (key) => {
@@ -1199,11 +1244,9 @@ async function initializeCatalog(
         onTileError: reportMapTileError,
         inspectionInitiallyEnabled: !isSharedViewer,
         styleEditingEnabled: canEditStyle(),
-        onCalculateRequested: (item, area, label, key) => {
-            rasterSeries.selectSource(describeCalculationSource(item, label), area, key);
-            mapInspection.showRasterSeries();
-        },
         onSamplingAreaChange: (area, {waitingForPolygons, invalidatedArea}) => {
+            document.querySelector("#histogram-result-title").textContent = ["catalogSelection", "polygonArea"].includes(area?.kind)
+                ? "Selected polygon histogram" : "Area histogram";
             // A drawing reference belongs to this histogram selection and is released with it.
             if (area?.kind === "polygonArea" || invalidatedArea?.kind === "polygonArea" ||
                 (waitingForPolygons && vectorSampling?.getSelectedTarget()?.item === null)) return;
@@ -1217,13 +1260,15 @@ async function initializeCatalog(
         onHistogramRequested: () => mapInspection.showHistogram(null, {
             activate: !selectingMapClick && !["raster-series", "raster-clips", "models"].includes(mapInspection.activeTool),
         }),
+        onPointInspection: snapshot => pointInspection.setRasterSample(snapshot),
         onHistogramChange: snapshot => {
             latestHistogramPresentation = snapshot;
+            document.querySelector("#histogram-placement-hint").textContent = snapshot
+                ? "Move the square over the map. Click to sample the pixels inside."
+                : "Add a raster layer, then click the map to sample it.";
             mapInspection.setToolContext("histogram", snapshot === null ? null : { source: snapshot.source, scope: snapshot.scope });
             if (rasterClickSelected) mapInspection.setClickResult("histogram", snapshot);
         },
-        onStyleRequested: (key) => layerStyleEditor?.open(key),
-        onTemporalInfo: inspectRetainedMapLayer,
         onBivariateRenderingChange: (selectedKeys) =>
             mapLayerController.setIndividualRendering(selectedKeys),
     }, {
@@ -1344,7 +1389,6 @@ async function initializeCatalog(
             key: `local:upload:${upload.id}`, label: upload.name, sourceName: upload.name,
             upload: source, publication, canAddView: true, isCustom: true,
         }, vectorMapLayerAdapter);
-        onRenderingWorkspaceRequested();
         vectorMapLayerAdapter.added(record);
         mapLayerStackView.announceStatus(`${upload.name} added to map.`);
     }
@@ -1366,7 +1410,7 @@ async function initializeCatalog(
                 calculations: true, modelInput: true}};
         const record = await rasterVisualization.showSource(raster, {
             /** Open the file manager for this private source. @return {void} */
-            info: uploadsDialog === null ? undefined : () => { void uploadsDialog.open(); },
+            info: uploadsDialog === null ? undefined : () => { onCatalogWorkspaceRequested(); showDataSource("uploads"); },
             /** Capture the original upload identity and ordinary raster style for Undo.
              * @param {Object} appearance Current raster style.
              * @return {Object} Private restoration descriptor without bytes or credentials.
@@ -1393,7 +1437,6 @@ async function initializeCatalog(
             isCustom: snapshot.isCustom, appearance: snapshot.local.appearance, isCurrent});
         if (record) {
             mapLayerController.reorder(snapshot.key, Math.min(snapshot.index, mapLayerController.snapshots().length - 1));
-            onRenderingWorkspaceRequested();
         }
     }
     /** Display a generated vector through the same adapter as catalog layers and uploads.
@@ -1499,7 +1542,10 @@ async function initializeCatalog(
             snapshot.local?.kind === "uploaded-raster" && snapshot.local.uploadId === uploadId);
         for (const key of getUploadedLayerKeys(uploadId)) mapLayerController.removeKey(key);
     }
-    let uploadsDialog = null;
+    const showDataSource = initializeDataSources(document, isSharedViewer, name => {
+        if (name === "uploads") void uploadsDialog.loadUploads();
+        if (name === "shared") void annotationSessions.showYourLayers();
+    });
     if (!isSharedViewer) {
         uploadsDialog = new UploadsDialog({
             document, appTitle: appGlobalConfiguration.appTitle,
@@ -1511,11 +1557,12 @@ async function initializeCatalog(
             addToMap: async upload => {
                 if (getUploadedLayerKeys(upload.id).length) return;
                 if (upload.kind === "raster") {
-                    if (await addUploadedRaster(await getRasterUpload(upload.id))) onRenderingWorkspaceRequested();
+                    await addUploadedRaster(await getRasterUpload(upload.id));
                 } else await addUploadedVector(await getUpload(upload.id));
             },
             isOnMap: id => getUploadedLayerKeys(id).length > 0,
-            removeFromMap: id => { for (const key of getUploadedLayerKeys(id)) mapLayerController.removeKey(key); },
+            revealOnMap: id => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(getUploadedLayerKeys(id)[0]); },
+            removeFromMap: id => mapLayerController.removeWithUndo(getUploadedLayerKeys(id)[0]),
             onDeleted: removeDeletedUpload,
         });
         void uploadsDialog.refreshUsage();
@@ -1830,12 +1877,12 @@ async function initializeCatalog(
          */
         applyMapFilter: (source, area) => {
             const record = mapLayerController.getRecord(source.key);
-            if (!record || record.adapter !== vectorMapLayerAdapter) throw new Error("The vector dataset is no longer in Map contents.");
+            if (!record || record.adapter !== vectorMapLayerAdapter) throw new Error("The vector dataset is no longer in Map layers.");
             return record.adapter.applyCheckedFilter(record, area.selection.filter,
                 {matched: area.matched, total: area.total, complete: true});
         },
         onOpen: () => mapInspection.showModels(),
-        onViewLabel: label => mapInspection.setToolContext("models", { source: label, scope: "" }),
+        onPageLocation: page => mapInspection.setToolPage("models", page),
         onClose: () => { mapInspection.hideModels(); leafletMap.getContainer().focus(); },
     });
     if (!isSharedViewer && editableMapSlug === null) {
@@ -1947,7 +1994,9 @@ async function initializeCatalog(
     layerStyleEditor = new MapLayerStyleEditor({
         canEditStyle,
         mapLayers: mapLayerController, rasterViewer: rasterVisualization,
-        inspection: mapInspection,
+        onTargetChange: key => mapLayerStackView.setStyleTarget(key),
+        getDrawingAppearance: key => annotations?.appearanceFor(key) ?? null,
+        describeVectorLabels,
         vectorStyleControls,
         onFilterRequested: (key) => vectorFilterControls.open(key),
         getVectorStyleTarget: (key) => {
@@ -1975,10 +2024,7 @@ async function initializeCatalog(
             };
         },
     });
-    mapLayerController.onStyle = key => {
-        if (!annotations?.openControls(key, "style")) layerStyleEditor.open(key);
-        mapInspection.highlightActiveTool();
-    };
+    mapLayerController.onStyle = key => layerStyleEditor.toggle(key);
     rasterVisualization.syncVisibleLayers();
     const catalogVisualization = new CatalogVisualizationCoordinator(
         rasterVisualization,
@@ -2021,6 +2067,7 @@ async function initializeCatalog(
         applyMapHeading,
         applyVisitorControls: settings => {
             visitorAvailability = resolveVisitorControls(settings);
+            pointInspection.setAvailability(visitorAvailability);
             const { styleEditing } = visitorAvailability;
             rasterVisualization.setStyleEditingEnabled(styleEditing);
             vectorFeatureInspector.setStyleEditingEnabled(styleEditing);
@@ -2035,6 +2082,7 @@ async function initializeCatalog(
             rasterVisualization.setMapInspectionAvailability({ rasterValues, histogramBox });
             rasterSeries.setMapSamplingBoxAvailable(histogramBox);
             mapInteractionTools?.setAvailability(visitorAvailability);
+            featureAnalysis?.refresh();
         },
         basemap: basemapControl,
         mapLegend,
@@ -2050,6 +2098,7 @@ async function initializeCatalog(
          * @return {Promise<void>} Completion after current-view cleanup, or supersession.
          */
         beforeRestore: async isCurrent => {
+            pointInspection.clear();
             await annotationsReady;
             await annotations.prepareDrawingMapRestore(isCurrent);
             if (!isCurrent()) return;
@@ -2305,8 +2354,10 @@ async function initializeCatalog(
         return mapLayerController.retainedRecords.flatMap(record => {
             if (record.adapter !== vectorMapLayerAdapter) return [];
             const source = record.adapter.describeSource(record);
-            return source.selection ? [{key: record.entry.key, label: record.entry.label,
-                selection: {...source.selection, filter: record.adapter.exportFilterState(record)}}] : [];
+            if (!source.selection) return [];
+            const filter = record.adapter.exportFilterState(record);
+            return [{key: record.entry.key, label: record.entry.label, filterSummary: vectorFilterSummary(filter),
+                selection: {...source.selection, filter}}];
         });
     }
     /**
@@ -2347,6 +2398,8 @@ async function initializeCatalog(
             }
         },
         onSampleChange: (sample, update) => {
+            featureAnalysis?.setSample(sample);
+            if (update === "labels") pointInspection.setFeatureSample(sample);
             if (update !== "labels") {
                 const returned = sample.observations.length;
                 let message = sample.message;
@@ -2374,6 +2427,26 @@ async function initializeCatalog(
         onFilterRequested: (sourceId) => vectorFilterControls.open(sourceId),
         onFeatureZoomRequested: zoomInspectedVectorFeature,
     });
+    featureAnalysis = new FeatureSelectionAnalysis({
+        documentContext: document, getAvailability: () => visitorAvailability,
+        selectPointLayer: (key, position) => vectorFeatureInspector.selectPointLayer(key, position),
+        selectFiltered: async (source, signal) => {
+            await vectorFeatureInspector.inspectSelection(source, null, signal);
+            if (mapInspection.activeTool === "vector-statistics" && !mapInspection.minimized) mapInspection.showFeatureInspector();
+        },
+        openAnalysis: (source, action) => {
+            if (action === "histogram") {
+                rasterVisualization.setVectorSelection({selection: source.selection, label: source.label}, {fromSelectedFeatures: true});
+                mapInspection.showHistogram();
+                return;
+            }
+            return models.openForSelection(source, action === "means" ? "polygon-raster-statistics" : null);
+        },
+    });
+    featureAnalysis.setTargets(getModelVectorSources().filter(source => source.selection.kind !== "localVector"));
+    mapInspection.subscribeActiveTool(page => featureAnalysis.setActivePage(page));
+    document.querySelector("#show-lasso-selection").addEventListener("click", () => mapInspection.showFeatureInspector());
+    leafletMap.on("unload", () => featureAnalysis.destroy());
     /**
      * Dispatch a completed Leaflet map click to the active inspection actions.
      *
@@ -2385,26 +2458,33 @@ async function initializeCatalog(
         if (!mapLayerEditing && !drawingEditing && planning?.selectAt([event.latlng.lng, event.latlng.lat])) return;
         const { rasterValues, featurePicking, histogramBox } = mapPointerActions;
         if (!rasterValues && !featurePicking && !histogramBox) return;
+        const point = {longitude: event.latlng.lng, latitude: event.latlng.lat};
+        const validPosition = isCanonicalWgs84Position(point);
+        if ((rasterValues || featurePicking) && validPosition) {
+            pointInspection.begin(event.latlng, featurePicking && visibleVectorInspectionTargets().length > 0);
+            if (!mapInspection.minimized && ["home", "point"].includes(mapInspection.activeTool)) mapInspection.showPointInspection();
+        }
         mapInspection.beginMapClick(event.latlng);
         rasterClickSelected = false;
         selectingMapClick = true;
         try {
             if (rasterValues || histogramBox) {
-                const position = { longitude: event.latlng.lng, latitude: event.latlng.lat };
-                const validPosition = isCanonicalWgs84Position(position);
                 if (visitorAvailability.rasterValues) {
-                    pixelPoint = validPosition ? Object.freeze(position) : null;
+                    pixelPoint = validPosition ? Object.freeze(point) : null;
                     rasterSeries.setPosition(pixelPoint);
                 }
                 rasterClickSelected = rasterVisualization.exploreAt(event.latlng, {
                     histogram: histogramBox,
+                    inspectPoint: rasterValues,
                     onSelected: area => {
                         if (area?.kind === "polygonArea") return;
                         updateRasterSeriesArea(area, area?.kind === "catalogSelection" ? "Selected polygons" : ["selectedArea", "samplingBox"].includes(area?.kind) ? "Sampling box" : "Sample area");
                     },
                 });
+                if (rasterClickSelected && histogramBox && !mapInspection.minimized &&
+                    ["home", "histogram-placement"].includes(mapInspection.activeTool)) mapInspection.showHistogram();
                 if (!rasterClickSelected) {
-                    mapInspection.closeHistogram(false);
+                    if (histogramBox) mapInspection.closeHistogram(false);
                     if (histogramBox) {
                         const box = validPosition && mapInspection.activeTool === "raster-series" && rasterSeries.usesMapSamplingBox
                             ? rasterVisualization.selectSamplingBox(event.latlng) : null;
@@ -2414,8 +2494,11 @@ async function initializeCatalog(
                 mapInspection.setClickResult("histogram", rasterClickSelected ? latestHistogramPresentation : null);
             }
             if (featurePicking) {
-                void vectorFeatureInspector.inspect(event);
-                annotations?.inspectAt(event.latlng);
+                void vectorFeatureInspector.inspect(event, {
+                    keepSelection: mapInspection.minimized || mapInspection.activeTool !== "point",
+                    onPointSample: sample => pointInspection.setFeatureSample(sample),
+                });
+                annotations?.inspectAt(event.latlng, {activate: mapInspection.activeTool === "annotations"});
             }
             mapInspection.keepVisibleClickResultReadable();
         } finally {
@@ -2433,6 +2516,7 @@ async function initializeCatalog(
             leaflet: L,
             map: leafletMap,
             mapLayers: mapLayerController,
+            onLayerCreated: key => mapLayerStackView.revealLayer(key, true),
             onShare: id => annotationSessions.shareLayer(id),
             onColor: (id, color) => annotationSessions.setContributorColor(id, color),
             onRenameContributor: id => annotationSessions.editContributorName(id),
@@ -2446,6 +2530,7 @@ async function initializeCatalog(
             onCommittedChange: () => { planning?.refreshMapLayers(); annotationSessions?.committedLayersChanged(); refreshSpatialFilters?.(); vectorSampling.refresh(); summarySampling.refresh(); vectorFilterControls.refresh(); savedMapViewController?.scheduleRemember(); },
             onFilter: key => vectorFilterControls.open(key),
             onHoverInvalidated: () => mapFeatureHover?.hide(),
+            onInspectedPolygonsChange: (position, hits) => pointInspection.setDrawingHits(position, hits),
             onEditingChange: editing => {
                 drawingEditing = editing;
                 setLayerEditingMode(editing);
@@ -2455,7 +2540,8 @@ async function initializeCatalog(
             document,
             saveLocalLayers: () => annotations.saveForSharing(),
             createLayer: (name, collection, options) => annotations.restoreSharedContribution(name, collection, options),
-            revealLayer: id => { onRenderingWorkspaceRequested(); annotations.revealDrawing(id); },
+            revealLayer: id => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(`local:annotation:${id}`, true); annotations.revealDrawing(id); },
+            removeLayer: id => mapLayerController.removeWithUndo(`local:annotation:${id}`),
             drawAfterJoining: id => annotations.beginPolygon(id),
             getLayers: () => annotations.sharableLayers(),
             isLayerOnMap: id => annotations.isLayerOnMap(id),
@@ -2500,16 +2586,38 @@ async function initializeCatalog(
         availability: visitorAvailability,
         editing: mapLayerEditing,
         getTargets: retainedVectorInspectionTargets,
-        selectFeatures: (target, polygon, signal) => vectorFeatureInspector.inspectLasso(target, polygon, signal),
+        onModeRequested: (mode, fromShortcut) => {
+            if (fromShortcut && !["home", "pan", "point", "histogram", "histogram-placement", "lasso"].includes(mapInspection.activeTool)) {
+                if (mapInteractionTools.mode !== mode) mapInspection.rememberPointerChange();
+                return;
+            }
+            if (mode === "pan") mapInspection.showPanMap();
+            else if (mode === "box") {
+                const hasSampledSquare = latestHistogramPresentation !== null &&
+                    rasterVisualization.getSelectedArea()?.kind === "samplingBox";
+                mapInspection.inspectAreaHistogram(hasSampledSquare);
+            } else if (mode === "pixel") mapInspection.showPointInspection();
+            else mapInspection.showLasso();
+        },
+        selectFeatures: async (target, polygon, signal) => {
+            await vectorFeatureInspector.inspectSelection(target, polygon, signal);
+            if (mapInspection.activeTool === "lasso" && !mapInspection.minimized) mapInspection.showFeatureInspector();
+        },
         onClearSelection: () => vectorFeatureInspector.clearSelection(),
         onActionsChange: actions => {
             mapPointerActions = actions;
+            mapInspection.refreshBackButton();
             mapFeatureHover.setEnabled(actions.featurePicking);
             vectorFeatureInspector.setPickingEnabled(actions.featurePicking);
             rasterVisualization.setPixelPickingEnabled(actions.rasterValues);
-            rasterVisualization.setSamplingBoxPointerEnabled(actions.histogramBox);
+            rasterVisualization.setSamplingBoxPointerEnabled(actions.histogramBox, {explicit: actions.histogramBox});
             rasterVisualization.setPointerInspectionEnabled(actions.rasterValues || actions.histogramBox);
         },
+    });
+    mapInspection.bindMapModeHistory({
+        current: () => mapInteractionTools.mode,
+        available: mode => mapInteractionTools.isModeAvailable(mode),
+        restore: mode => mapInteractionTools.restoreMode(mode),
     });
     leafletMap.on("unload", () => mapInteractionTools.dispose());
     leafletMap.on("click", exploreMap);
@@ -2542,6 +2650,7 @@ async function initializeCatalog(
         catalogState.selectedItem = null;
         catalogMapActionStatus.textContent = "";
         updateCatalogMapAction(null);
+        if (catalogPaneControls.isShowingMapLayer()) return;
         renderCatalogItemInspector(
             null,
             catalogState.collectionsDocument?.collections ?? [],
@@ -2631,6 +2740,10 @@ async function initializeCatalog(
                 onMapAction: item => catalogMapActions.toggle(item),
                 onStyle: item => catalogMapActions.style(item),
                 onZoom: item => catalogMapActions.zoom(item),
+                onReveal: key => {
+                    onRenderingWorkspaceRequested();
+                    mapLayerStackView.revealLayer(key);
+                },
                 onPreview: (previewItem) => footprintController.preview(previewItem),
                 onClearPreview: () => footprintController.clearPreview(),
             });
@@ -2645,7 +2758,7 @@ async function initializeCatalog(
                 itemButton.classList.add("is-selected");
                 itemButton.setAttribute("aria-pressed", "true");
             }
-            view.update(catalogMapActions.state(item));
+            view.update(catalogMapActions.state(item), visitorAvailability.mapContents);
             catalogResultsElement.append(view.element);
         }
         updateCatalogMapAction(catalogState.selectedItem);
@@ -2942,18 +3055,41 @@ async function initializeCatalog(
         return true;
     }
 
-    /**
-     * Open Catalog details for one retained layer without coupling its view to
-     * Catalog presentation or navigation.
-     *
-     * @param {Object|null} item Authoritative retained Catalog Item.
+    /** Open information and editing commands for the chosen view in its own layer workspace.
+     * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} layer The same retained view shown in the row.
      * @return {void}
      */
-    function inspectRetainedMapLayer(item) {
-        if (item === null) return;
-        const returnFocusTarget = document.activeElement;
-        if (!isSharedViewer) onCatalogWorkspaceRequested();
-        selectCatalogItem(item, null, returnFocusTarget);
+    function inspectRetainedMapLayer(layer) {
+        const {key} = layer;
+        const actions = [];
+        /** Return to the originating view before opening another editor or removing the layer.
+         * @param {string} label Visible command.
+         * @param {()=>void} action Existing action scoped to the retained key.
+         * @param {"style"|"remove"} [kind] Distinguishes appearance and removal commands.
+         * @return {void}
+         */
+        function addAction(label, action, kind) {
+            actions.push({label, kind, run: () => {
+                catalogPaneControls.showResults({moveFocus: true});
+                action();
+            }});
+        }
+        if (layer.styleEditingEnabled) addAction("Edit style", () => layerStyleEditor.open(key), "style");
+        if (layer.canFilter) addAction("Filter features", () => vectorFilterControls.open(key));
+        if (layer.isCustom && layer.canCalculateFields && !isSharedViewer) {
+            addAction("Field calculator", () => vectorFieldCalculator.open(key));
+        }
+        if (layer.styleEditingEnabled && layer.canEditFieldDisplay) {
+            addAction("Edit units and field names", () => vectorFeatureInspector.openFieldEditor(key));
+        }
+        if (!isSharedViewer) addAction("Remove from map", () => mapLayerController.removeWithUndo(key), "remove");
+        renderCatalogItemInspector(layer.item ?? layer.informationItem ?? null, catalogState.collectionsDocument?.collections ?? [],
+            appGlobalConfiguration.scanDisplayPathPrefix, layer, actions);
+        catalogPaneControls.showInspector({
+            fromMapLayers: true, moveFocus: true,
+            getLayerOpener: () => mapLayerStackView.list.querySelector(
+                `[data-layer-key="${CSS.escape(key)}"][data-layer-action="name"]`),
+        });
     }
 
     catalogLayerZoom.addEventListener("click", () => {
@@ -3116,7 +3252,8 @@ async function startApplication() {
     const catalogPaneControls = initializeCatalogPaneControls(
         document,
         () => layoutController?.notifyLayoutChange(),
-        { detailsDialog: isSharedViewer ? document.querySelector("#shared-layer-details") : null }
+        { detailsDialog: isSharedViewer ? document.querySelector("#shared-layer-details") : null,
+            mapLayersPane: document.querySelector("#eomap-map-layers-region") }
     );
     document.querySelector(".map-layer-source-actions").hidden = isSharedViewer;
     if (isSharedViewer || editableMapSlug !== null) {
@@ -3159,10 +3296,7 @@ async function startApplication() {
     layoutController = new EomapLayoutController({
         documentContext: document,
         schedule: window.setTimeout.bind(window),
-        invalidateMapSize: () => {
-            leafletMap.invalidateSize();
-            placeFirstSampleHint(leafletMap);
-        },
+        invalidateMapSize: () => leafletMap.invalidateSize(),
         allowCatalog: !isSharedViewer,
         allowMapContents: !isSharedViewer,
         allowOperationalStatus: !isSharedViewer,
@@ -3180,7 +3314,7 @@ async function startApplication() {
             apiKey: appGlobalConfiguration.placeSearch.apiKey,
             storage: new SavedMapViewLocalStorage(undefined, "eolab.place-search-visibility.v1"),
             toMapBounds: getSingleWorldMapBounds,
-            onRestoreRequested: () => mapInspection.showToolActions(),
+            onRestoreRequested: () => mapInspection.showToolActions("#toggle-place-search"),
         });
     }
     layoutController.registerPanelActivitySource(document.querySelector("#map-inspection"),
@@ -3200,3 +3334,4 @@ async function startApplication() {
 }
 
 startApplication();
+initializeCatalogKeyForm(document);

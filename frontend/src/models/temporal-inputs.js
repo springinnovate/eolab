@@ -61,8 +61,8 @@ export function createTemporalDraft(datasets, statisticType, precipitation) {
  * @return {string} User-facing problem, or an empty string when the choices are complete.
  */
 export function temporalSelectionError(temporal, reducer) {
-    if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a temporal dataset from Map contents." :
-        "Add a temporal dataset from Catalog to Map contents, then choose it here.";
+    if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a temporal dataset from Map layers." :
+        "Add a temporal dataset from Catalog to Map layers, then choose it here.";
     if (temporal.loading) return "Loading available variables and dates…";
     if (temporal.error) return temporal.error;
     if (!temporal.item) return "Load the dataset's variables before running the analysis.";

@@ -14,7 +14,7 @@ from eolab_app.catalog.asset_access import (
     CatalogAttachmentNotFound,
     CatalogAttachmentUnavailable,
 )
-from eolab_app.catalog.public_metadata import copy_public_catalog_metadata
+from eolab_app.catalog.public_metadata import public_catalog_result
 from eolab_app.raster.errors import RasterFeatureError
 from eolab_app.raster.source_models import TemporalTimeChoices, TemporalTimeQuery
 from eolab_app.routes.http_disconnect import (
@@ -213,7 +213,7 @@ def create_catalog_router(
                 status_code=404,
                 detail="No Catalog Items match the active filters",
             )
-        return {"item": copy_public_catalog_metadata(item)}
+        return {"item": await public_catalog_result(item)}
 
     @router.post(
         "/temporal-times",

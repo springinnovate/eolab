@@ -33,7 +33,7 @@ function fixture(overrides = {}, viewOverride = null, visitorOptions = {}) {
     const storage = {getItem: key => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)};
     const tabContext = { label: "" };
     const controller = new ModelsController({api, jobs, view, storage, clock, ...visitorOptions, getContext: () => ({...context, vectors: context.vectors?.map(value => ({geometryKind: "polygon", ...value}))}),
-        onViewLabel: label => { tabContext.label = label; },
+        onPageLocation: page => { tabContext.label = page.label; tabContext.page = page; },
         getCatalogItem: source => api.getCatalogItem(source),
         loadTemporalTimes: (...args) => api.loadTemporalTimes(...args),
         prepareVector: async source => ({selection: {...selection, filter: source.filter}, matched: 3, total: 8}), editVectorFilter: async request => { filterRequests.push(request); },
@@ -104,8 +104,13 @@ test("published model choices govern search, retained setup and duplication whil
     assert.equal(view.run.duplicate.disabled, false);
     h.controller.navigate("library");
     h.api.discoverModels = async () => recipes;
-    const libraryTitles = () => view.elements["library-items"].children.map(button => button.textContent);
+    const libraryTitles = () => view.elements["library-items"].children.map(button => button.children[0].children[0].textContent);
     assert.deepEqual(libraryTitles(), [model.title, newer.title]);
+    const startTool = view.document.querySelector("#open-models");
+    const resumeSetup = view.document.querySelector("#resume-model-setup");
+    const viewRuns = view.document.querySelector("#open-model-runs");
+    assert.equal(startTool.hidden, false);
+    assert.equal(resumeSetup.hidden, true);
     recipes.push(seriesModel);
     await h.controller.loadLibrary();
     view.elements.query.value = clipModel.title;
@@ -116,11 +121,18 @@ test("published model choices govern search, retained setup and duplication whil
     assert.deepEqual(libraryTitles(), [model.title, newer.title]);
     view.elements["library-items"].children[1].dispatchEvent(new Event("click"));
     const previousRunButton = view.setup.run;
+    assert.equal(resumeSetup.hidden, false);
+    assert.match(view.resumeLabel.textContent, /New summary/);
     h.controller.setAllowedModelIds([]);
     assert.equal(h.controller.state.page, "library");
-    assert.equal(view.navigation.setup.disabled, true);
-    assert.equal(view.document.activeElement, view.navigation.library);
+    assert.equal(resumeSetup.hidden, true);
+    assert.equal(view.document.activeElement, view.elements.heading);
     assert.match(view.elements["library-status"].textContent, /no models for new runs/);
+    assert.equal(startTool.hidden, true);
+    assert.equal(resumeSetup.hidden, true);
+    assert.equal(viewRuns.hidden, false);
+    viewRuns.dispatchEvent(new Event("click"));
+    assert.equal(h.controller.state.page, "runs");
     previousRunButton.dispatchEvent(new Event("click"));
     h.controller.chooseModel(newer);
     h.controller.navigate("setup");
@@ -129,7 +141,7 @@ test("published model choices govern search, retained setup and duplication whil
     const openingRun = h.controller.showRun(job().jobId);
     assert.equal(view.run.duplicate.hidden, true, "a restricted map waits for the run's identity before offering duplication");
     await openingRun;
-    assert.equal(view.run.title.textContent, job().label);
+    assert.equal(view.run.title.textContent, job().name);
     assert.equal(view.run.duplicate.hidden, true);
     await h.controller.duplicateRun();
     assert.equal(h.controller.state.page, "run");
@@ -153,7 +165,7 @@ test("published model choices govern search, retained setup and duplication whil
     assert.match(view.elements.error.textContent, /no longer available/i);
     previousVersionButton.dispatchEvent(new Event("click"));
     await h.controller.submit();
-    assert.equal(view.navigation.setup.disabled, true);
+    assert.equal(resumeSetup.hidden, true);
     assert.equal(h.submitted.length, 1);
 });
 
@@ -167,7 +179,7 @@ test("reopening Data tools clears recovered discovery and history errors on thei
     h.controller.setActive(false);
     h.api.discoverModels = async () => [model];
     await h.controller.open();
-    assert.equal(view.elements["library-items"].children[0].textContent, model.title);
+    assert.equal(view.elements["library-items"].children[0].children[0].children[0].textContent, model.title);
     assert.equal(view.elements.error.textContent, "");
     h.controller.navigate("runs");
     await new Promise(resolve => setImmediate(resolve));
@@ -260,15 +272,15 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     const h = fixture({listModelRuns: async () => ({jobs: [saved], nextCursor: null}), getJob: async () => saved}, view);
     t.after(() => h.controller.destroy());
     await h.controller.open();
-    assert.equal(view.navigation.setup.disabled, true);
-    const nextPage = new Event("keydown", {cancelable: true});
-    Object.defineProperty(nextPage, "key", {value: "ArrowRight"});
-    view.navigation.library.dispatchEvent(nextPage);
-    assert.equal(h.controller.state.page, "runs", "the next available tab skips disabled Setup");
-    assert.equal(doc.activeElement, view.navigation.runs);
-    view.navigation.library.dispatchEvent(new Event("click"));
+    const openers = {library: doc.querySelector("#open-models"), setup: doc.querySelector("#resume-model-setup"),
+        runs: doc.querySelector("#open-model-runs")};
+    assert.equal(openers.setup.hidden, true);
+    openers.runs.click();
+    assert.equal(h.controller.state.page, "runs");
+    assert.equal(doc.activeElement, view.elements.heading);
+    openers.library.click();
     view.elements["library-items"].children[0].dispatchEvent(new Event("click"));
-    const draft = h.controller.state.draft, setup = view.setup;
+    const draft = h.controller.state.draft, setup = view.setup, setupVisit = h.tabContext.page;
     assert.equal(view.elements["setup-heading"].textContent, model.title);
     assert.equal(h.tabContext.label, model.title);
     assert.equal(doc.activeElement, view.elements["setup-heading"]);
@@ -276,35 +288,41 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     setup.label.value = "My unfinished analysis"; setup.label.dispatchEvent(new Event("input"));
     setup.parameters.summary.value = "mean(a)"; setup.parameters.summary.dispatchEvent(new Event("input"));
     for (const page of ["runs", "library", "setup"]) {
-        view.navigation[page].focus(); view.navigation[page].dispatchEvent(new Event("click"));
+        openers[page].click();
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(h.controller.state.page, page);
-        assert.equal(h.tabContext.label, { library: "Choose a tool", setup: model.title, runs: "Runs" }[page]);
-        assert.equal(doc.activeElement, view.navigation[page], "navigation keeps its native button focus");
-        for (const [name, button] of Object.entries(view.navigation)) assert.equal(button.getAttribute("aria-selected"), String(name === page));
-        assert.equal(view.navigation.setup.disabled, false);
+        assert.equal(h.tabContext.label, { library: "Data tool library", setup: model.title, runs: "Runs" }[page]);
+        assert.equal(doc.activeElement, page === "setup" ? view.elements["setup-heading"] : view.elements.heading);
+        assert.equal(openers.setup.hidden, false);
         assert.equal(h.controller.state.draft, draft);
         assert.equal(view.setup, setup);
         assert.equal(setup.label.value, "My unfinished analysis");
         assert.equal(setup.parameters.summary.value, "mean(a)");
     }
-    view.navigation.runs.dispatchEvent(new Event("click"));
+    view.document.querySelector("#open-model-runs").click();
     await new Promise(resolve => setImmediate(resolve));
     view.runCards.get(saved.jobId).button.dispatchEvent(new Event("click"));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(h.controller.state.page, "run");
-    assert.equal(view.elements.page.getAttribute("aria-labelledby"), view.navigation.runs.id);
-    assert.equal(view.navigation.runs.getAttribute("aria-selected"), "true");
-    assert.equal(view.navigation.setup.getAttribute("aria-selected"), "false");
+    assert.equal(view.elements.page.getAttribute("aria-label"), "Run details");
+    assert.equal(view.elements.back.hidden, false);
     assert.equal(doc.activeElement, view.run.title);
-    assert.equal(view.run.title.textContent, saved.label);
+    assert.equal(view.run.title.textContent, saved.name);
     assert.equal(h.tabContext.label, saved.label);
     assert.equal(view.run.title.tabIndex, -1);
-    view.navigation.setup.dispatchEvent(new Event("click"));
+    const runVisit = h.tabContext.page;
+    setupVisit.restore();
     assert.equal(h.controller.state.draft, draft);
     assert.equal(view.setup, setup);
     assert.equal(draft.label, "My unfinished analysis");
     assert.equal(draft.parameters.summary, "mean(a)");
+    runVisit.restore();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.controller.state.selectedRun, saved.jobId);
+    assert.equal(view.run.title.textContent, saved.name);
+    h.controller.chooseModel(model);
+    assert.equal(setupVisit.available(), false, "Choosing a new setup must retire the earlier draft");
+    assert.equal(runVisit.available(), true);
     assert.equal(h.submitted.length, 0);
 });
 
@@ -988,9 +1006,10 @@ test("model setup supports temporal input types and omits unknown controls while
         reduction: {type: "temporal_reduction", label: "Statistic"},
     }};
     const unknown = {...model, id: "future-recipe", inputs: {unknown: {type: "unknown_input", label: "Unknown"}}};
+    const customVector = {...model, id: "raw-vector", inputs: {sites: {type: "optional_vector", label: "Reference sites"}}};
     const run = job({model: unknown, status: "ready", expiresAt: "2099-01-01T00:00:00Z", result: timeSeriesResult});
     const saved = {...invocation, model: {...unknown, definition: unknown}, parameters: {}, inputs: {unknown: "Original input"}};
-    const h = fixture({discoverModels: async () => [model, temporal, clipModel, seriesModel, unknown],
+    const h = fixture({discoverModels: async () => [model, temporal, clipModel, seriesModel, unknown, customVector],
         getJob: async () => run, readModelInvocation: async () => saved,
         listModelRuns: async () => ({jobs: [run], nextCursor: null})});
     await h.controller.loadLibrary();
@@ -1205,6 +1224,7 @@ test("inline deletion returns focus on Keep or Escape and keeps a failed confirm
     const h = fixture({getJob: async () => ready, deleteModelRun: () => {
         calls++; return new Promise((_resolve, reject) => { rejectDeletion = reject; });
     }}, view);
+    h.controller.setActive(true);
     await h.controller.showRun(ready.jobId);
     const remove = view.run.remove;
     remove.focus(); remove.dispatchEvent(new Event("click"));
@@ -1238,9 +1258,9 @@ test("inline deletion returns focus on Keep or Escape and keeps a failed confirm
     h.api.deleteModelRun = async () => ({...ready, status: "deleted", updatedAt: "2026-10-10T00:00:00Z"});
     await h.controller.deleteRun();
     assert.equal(h.controller.state.page, "runs"); assert.deepEqual(h.controller.state.runs, []);
-    assert.equal(doc.activeElement, view.navigation.runs);
-    assert.equal(view.navigation.runs.disabled, false);
-    assert.equal(view.navigation.runs.getAttribute("aria-selected"), "true");
+    assert.ok(doc.activeElement === view.elements.heading, "deleting the open run focuses the runs heading");
+    assert.equal(view.elements.heading.hidden, false);
+    assert.equal(view.elements.heading.textContent, "View runs");
     assert.equal(view.elements.run.hidden, true);
 });
 
@@ -1262,11 +1282,11 @@ test("expired focused Undo notices return to visible list navigation", async t =
         expireNotice();
         assert.equal(view.deletionNotices.size, 0);
         assert.equal(h.controller.state.page, page);
-        assert.equal(doc.activeElement, view.navigation[page]);
-        assert.equal(view.navigation[page].disabled, false);
-        assert.equal(view.navigation[page].getAttribute("aria-selected"), "true");
+        assert.equal(doc.activeElement, view.elements.heading);
+        assert.equal(view.elements.heading.hidden, false);
+        assert.equal(view.elements.heading.textContent, page === "runs" ? "View runs" : "Start a data tool");
         h.controller.render();
-        assert.equal(doc.activeElement, view.navigation[page], "subsequent rendering retains visible focus");
+        assert.equal(doc.activeElement, view.elements.heading, "subsequent rendering retains visible focus");
     }
 });
 
@@ -1461,7 +1481,7 @@ test("each named raster input offers the same sources and keeps its own selectio
     assert.equal(controls.original.source.children[0].value, "");
     assert.deepEqual(controls.original.source.children[1].children.map(option => option.value), [modelSourceKey(raster)]);
     for (const field of [controls.original, controls.processed]) {
-        assert.deepEqual(field.source.children.slice(1).map(group => group.label), ["Map contents", "Your uploads", "Completed runs"]);
+        assert.deepEqual(field.source.children.slice(1).map(group => group.label), ["Map layers", "Your uploads", "Completed runs"]);
     }
     const source = draft.sources.find(value => value.kind === "runArtifact");
     controls.processed.source.value = modelSourceKey(source); controls.processed.source.dispatchEvent(new Event("change"));
@@ -1647,10 +1667,10 @@ test("Runs history controls load result inputs while preserving unfinished setup
     h.controller.chooseModel(model);
     const draft = h.controller.state.draft;
     h.controller.editDraft({label: "Unfinished summary", parameters: {summary: "mean(a)"}});
-    view.navigation.runs.dispatchEvent(new Event("click")); await new Promise(resolve => setImmediate(resolve));
+    h.controller.navigate("runs"); await new Promise(resolve => setImmediate(resolve));
     view.elements.more.dispatchEvent(new Event("click")); await new Promise(resolve => setImmediate(resolve));
     view.elements["refresh-runs"].dispatchEvent(new Event("click")); await new Promise(resolve => setImmediate(resolve));
-    view.navigation.setup.dispatchEvent(new Event("click"));
+    h.controller.navigate("setup");
     assert.deepEqual(cursors, [null, "older", null]);
     assert.deepEqual(statusReads.map(ids => ids.sort()), [[result.jobId, older.jobId].sort()],
         "only the explicit refresh checks the older rows absent from the first page");
@@ -1677,9 +1697,9 @@ test("Runs history controls load result inputs while preserving unfinished setup
     assert.deepEqual(captureModelSubmission(draft, "older-result-input").inputs.raster,
         {kind: "runArtifact", jobId: result.jobId, artifactId: artifacts.files[0].artifactId});
     assert.equal(h.jobs.tracked.has(result.jobId), true);
-    view.navigation.library.dispatchEvent(new Event("click"));
+    h.controller.navigate("library");
     assert.equal(h.jobs.tracked.has(result.jobId), false);
-    view.navigation.setup.dispatchEvent(new Event("click"));
+    h.controller.navigate("setup");
     assert.equal(h.jobs.tracked.has(result.jobId), true);
     view.setup.inputs.raster.source.value = modelSourceKey(h.context.rasters[0]);
     view.setup.inputs.raster.source.dispatchEvent(new Event("change"));
@@ -1695,12 +1715,12 @@ test("Runs history controls load result inputs while preserving unfinished setup
     assert.equal(h.controller.state.runs.find(run => run.jobId === recent.jobId).status, "cancelled");
     assert.equal(h.controller.state.draft, draft);
     assert.equal(view.setup.label.value, "Updated summary");
-    view.navigation.runs.dispatchEvent(new Event("click"));
+    h.controller.navigate("runs");
     assert.equal(view.elements.runs.hidden, false);
     assert.match(view.runCards.get(recent.jobId).status.textContent, /^Cancelled/);
     assert.deepEqual(Array.from(view.elements["runs-list"].querySelectorAll("button"), button => button.textContent),
-        [recent.label, older.label, result.label]);
-    view.navigation.setup.dispatchEvent(new Event("click"));
+        [recent.name, older.name, result.name]);
+    h.controller.navigate("setup");
     view.setup.inputs.raster.source.value = modelSourceKey(source);
     view.setup.inputs.raster.source.dispatchEvent(new Event("change"));
     assert.equal(h.jobs.tracked.has(result.jobId), true);
@@ -1849,6 +1869,39 @@ test("map changes preserve duplicate areas, model vector filters and recoverable
     assert.deepEqual(draft.inputs.area.area, pending.inputs.area);
 });
 
+test("a raster summary opened for picked polygons submits the same original IDs after another map selection", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const h = fixture({}, view);
+    t.after(() => h.controller.destroy());
+    const selected = {...selection, filter: {...selection.filter, featureIds: ["17", "9007199254740993"]}};
+    const source = {key: "view:basins", label: "Basins · Point pick · 2 features", geometryKind: "polygon",
+        selection: structuredClone(selected), allSelection: structuredClone(selected), filter: selection.filter,
+        scalarFields: [], numericFields: [], featureCounts: {matched: 2, total: 2}};
+    await h.controller.openForSelection(source);
+    const chooserVisit = h.tabContext.page;
+    h.controller.chooseModel(model);
+    const setupVisit = h.tabContext.page;
+    chooserVisit.restore();
+    assert.equal(view.selectionSource.textContent, source.label);
+    assert.equal(h.tabContext.page.key, chooserVisit.key);
+    setupVisit.restore();
+    assert.equal(h.controller.state.page, "setup");
+    await h.controller.openForSelection(source, model.id);
+    assert.equal(h.controller.state.page, "setup");
+    assert.match(view.setup.inputs.area.areaDescription.textContent, /Basins · Point pick · 2 features/);
+
+    const replacement = {...selection, filter: {...selection.filter, featureIds: ["42"]}};
+    source.selection.filter.featureIds = ["42"];
+    h.context.area = {kind: "catalogSelection", catalogSelection: replacement};
+    h.context.vectors = [{...source, selection: replacement, allSelection: replacement}];
+    h.controller.refreshMapLayers();
+    h.controller.refreshMapArea();
+    assert.equal(h.controller.state.page, "setup");
+    assert.equal(view.setup.run.disabled, false);
+    await h.controller.submit();
+    assert.deepEqual(h.submitted.map(request => request.inputs.area), [{kind: "catalogSelection", selection: selected}]);
+});
+
 test("map-linked setup refreshes after navigation and an invalid viewport clears its old bounds", () => {
     const h = fixture(); h.controller.chooseModel(model);
     h.controller.navigate("library"); h.context.area.selectedBounds.west = -5;
@@ -1882,7 +1935,7 @@ test("model filtering checks features then updates the map through composition w
     const controls = new VectorFilterControls({documentContext: doc,
         getTarget: () => ({label: "Basins", fields: [{name: "BASIN", type: "str"}], filter: selection.filter,
             apply: () => assert.fail("Composition must own the map update"), cancelPending: () => assert.fail("Model filter must not cancel map work")}),
-        inspection: {showFilter() {}, hideFilter() {}, updateLayerEditorName() {}},
+        inspection: {showFilter() {}, hideFilter() {}, updateFilterName() {}},
         setTimer: () => assert.fail("Model filter must require explicit application"), clearTimer() {},
     });
     h.controller.editVectorFilter = value => { controls.open(value.source.key, {...value, applyLabel: "Apply filter", filterLabel: "Selected features", onClose: value.close, help: "Choose features for this model."}); };
@@ -2222,7 +2275,7 @@ test("removed raster and vector inputs must be added to Map contents again befor
     const h = fixture(); h.controller.chooseModel(model);
     h.context.rasters = []; h.controller.refreshMapLayers();
     assert.equal(h.controller.state.draft.inputs.raster.raster, null);
-    await h.controller.submit(); assert.equal(h.submitted.length, 0); assert.match(h.controller.state.error, /Map contents/);
+    await h.controller.submit(); assert.equal(h.submitted.length, 0); assert.match(h.controller.state.error, /Map layers/);
     h.context.rasters = [raster]; h.controller.refreshMapLayers(); h.controller.editInput("raster", {raster});
     h.context.vectors = [{key: modelSourceKey(selection), collectionId: selection.collectionId, itemId: selection.itemId, filter: selection.filter}];
     h.controller.refreshMapLayers(); h.controller.chooseArea("area", "vector");

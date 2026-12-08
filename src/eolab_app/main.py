@@ -52,12 +52,18 @@ from eolab_app.routes.vector_calculations import create_vector_calculation_route
 from eolab_app.vector.field_calculation import FieldCalculationJobs
 from eolab_app.routes.shared_layer_admin import create_shared_layer_admin_router
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
+from eolab_app.catalog_keys import CatalogKeyStore
+from eolab_app.vector_field_values import CatalogVectorFieldValueQuery, VectorFieldValuePage
+from eolab_app.catalog.data_permissions import CatalogPermissionDenied, require_catalog_use
+from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware
+from eolab_app.routes.shared_map_access import SharedMapAccess
+from eolab_app.routes.catalog_keys import create_catalog_keys_router
 from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
 from eolab_app.catalog.reconciliation import MissingItemReconciler
 from eolab_app.catalog.scanner import ScanManager
 from eolab_app.catalog.search_counts import number_matched_is_estimated
 from eolab_app.catalog.asset_access import CatalogAttachment, resolve_catalog_attachment
-from eolab_app.catalog.stac_api import StacApiWriter
+from eolab_app.catalog.stac_api import StacApiWriter, read_access_item
 from eolab_app.diagnostics.service import RenderingDiagnosticsService
 from eolab_app.diagnostics.tracker import GetMapRequestTracker
 from eolab_app.polygon_areas import (
@@ -504,6 +510,17 @@ def create_app(
             drawings = {drawing for inputs in vector_inputs for drawing in inputs.drawings}
             has_raster_uploads = any(uploaded_raster_source(name) for name in layer_names)
             private = bool(upload_ids or drawings) or has_raster_uploads
+            catalog_items = {identity for inputs in vector_inputs for identity in inputs.catalog_items}
+            catalog_items.update(identity for name in layer_names if (identity := published_rasters.catalog_item(name)))
+            for collection, item_id in catalog_items:
+                try:
+                    item = await read_access_item(catalog_client, app_global_configuration.catalog_internal_url, collection, item_id)
+                except (httpx2.HTTPError, ValueError) as error:
+                    raise HTTPException(503, "Catalog access is temporarily unavailable.") from error
+                if item is None:
+                    raise CatalogPermissionDenied("This dataset is no longer available.")
+                guarded = await require_catalog_use(item, getattr(request.state, "catalog_map_operation", "view"))
+                private = private or guarded
             upload_owner = None
             if upload_ids or has_raster_uploads:
                 upload_owner = get_browser_owner_hash(
@@ -835,14 +852,23 @@ def create_app(
             CatalogAttachmentUnavailable: If its source cannot be accessed.
             psycopg.Error: If the catalog lookup fails.
         """
-        asset = await catalog_database.get_catalog_asset(
-            collection_id, item_id, asset_key
-        )
+        item = await catalog_database.get_catalog_item(collection_id, item_id)
+        asset = item["assets"].get(asset_key) if item else None
+        guarded = bool(asset and await require_catalog_use(item, "downloads", asset_key))
         return await asyncio.to_thread(
-            resolve_catalog_attachment, asset, app_global_configuration.scan_mount_path
+            resolve_catalog_attachment, asset, app_global_configuration.scan_mount_path,
+            guarded_download=guarded,
         )
 
     saved_maps = SavedMapStore(capacity=app_global_configuration.saved_map_capacity)
+
+    async def get_field_values(query: CatalogVectorFieldValueQuery) -> VectorFieldValuePage | None:
+        """Check analysis permission before returning any admitted attribute values."""
+        item = await catalog_database.get_catalog_item(query.collection_id, query.item_id)
+        if item is None:
+            return None
+        await require_catalog_use(item, "analyze")
+        return await catalog_database.get_vector_field_values(query)
 
     async def authorize_planning_layer(
         request: CatalogVectorFilterRequest,
@@ -911,15 +937,24 @@ def create_app(
         read_drawing=read_drawing_source,
     )
     application.include_router(create_planning_scenarios_router(planning_scenarios))
-    application.include_router(create_saved_maps_router(saved_maps))
+    catalog_keys = CatalogKeyStore()
+    map_access = SharedMapAccess(
+        saved_maps, catalog_keys,
+        partial(read_access_item, catalog_client, app_global_configuration.catalog_internal_url),
+    )
+    application.include_router(create_saved_maps_router(saved_maps, map_access))
+    application.add_middleware(
+        CatalogPermissionMiddleware, keys=catalog_keys, shared_map_allows=map_access.allows
+    )
+    application.include_router(create_catalog_keys_router(catalog_keys, app_global_configuration.admin_password))
     application.include_router(
-        create_saved_maps_admin_router(saved_maps, app_global_configuration.admin_password)
+        create_saved_maps_admin_router(saved_maps, app_global_configuration.admin_password, map_access)
     )
     application.include_router(
         create_catalog_router(
             catalog_database.random_matching_item,
             raster_source_authorizer.get_time_choices,
-            catalog_database.get_vector_field_values,
+            get_field_values,
             get_catalog_attachment,
         )
     )
@@ -1133,7 +1168,8 @@ def create_app(
             The application HTML. Missing or invalid map names are reported by its viewer.
         """
         return FileResponse(
-            static_directory / "index.html", headers={"Cache-Control": "no-cache"}
+            static_directory / "index.html",
+            headers={"Cache-Control": "no-cache", "Referrer-Policy": "same-origin"},
         )
 
     application.mount(

@@ -101,72 +101,15 @@
           </div>
           <div class="panel-header-actions">
             <button
-              class="secondary-button saved-map-view-action"
-              id="reset-map-view"
-              type="button"
-              title="Return to the configured initial map"
-            >
-              <svg class="panel-header-action-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 11a9 9 0 1 1 3 8M3 4v7h7"></path>
-              </svg>
-              <span class="panel-header-action-label">Reset view</span>
-            </button>
-            <button
-              class="secondary-button saved-map-view-action"
-              id="undo-reset-map-view"
-              type="button"
-              title="Restore the map from immediately before reset"
-              hidden
-            >
-              <svg class="panel-header-action-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="m9 4-6 6 6 6M3 10h12a6 6 0 0 1 0 12"></path>
-              </svg>
-              <span class="panel-header-action-label">Undo reset</span>
-            </button>
-            <button
-              class="secondary-button saved-map-view-action"
-              id="copy-map-link"
-              type="button"
-              title="Copy a link to this map view"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-              </svg>
-              <span class="panel-header-action-label" id="copy-map-link-label">Copy map link</span>
-            </button>
-            <button
-              class="secondary-button"
-              id="toggle-operational-status"
-              type="button"
-              aria-label="Show status details"
-              title="Toggle status details"
-              aria-controls="eomap-operational-status-body"
-              aria-expanded="false"
-            >
-              <svg class="panel-header-action-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="9"></circle>
-                <path d="M12 11v6M12 7h.01"></path>
-              </svg>
-              <span class="panel-header-action-label">Status</span>
-            </button>
-            <button
               class="map-panel-close"
               id="collapse-panel"
               type="button"
-              aria-label="Collapse Catalog and map contents"
+              aria-label="Hide map panel"
               aria-controls="control-panel"
               aria-expanded="true"
             >
-              <svg aria-hidden="true" viewBox="0 0 26 26"><path d="M8 8l10 10m0-10L8 18"/></svg>
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18m7-6-3-3 3-3"/></svg>
+              <span>Hide panel</span>
             </button>
           </div>
         </header>
@@ -256,14 +199,6 @@
           >
             <dl class="rendering-diagnostics-grid">
               <div>
-                <dt>Java heap</dt>
-                <dd id="rendering-heap">Not available</dd>
-              </div>
-              <div>
-                <dt>GeoServer process CPU</dt>
-                <dd id="rendering-cpu">Not available</dd>
-              </div>
-              <div>
                 <dt>WMS GetMap requests</dt>
                 <dd id="rendering-requests">Not available</dd>
               </div>
@@ -274,6 +209,17 @@
               <div>
                 <dt>Recent GetMap failures</dt>
                 <dd id="rendering-failures">Not available</dd>
+              </div>
+            </dl>
+            <details class="rendering-resources"><summary>Server resources</summary>
+            <dl class="rendering-diagnostics-grid">
+              <div>
+                <dt>Java heap</dt>
+                <dd id="rendering-heap">Not available</dd>
+              </div>
+              <div>
+                <dt>GeoServer process CPU</dt>
+                <dd id="rendering-cpu">Not available</dd>
               </div>
               <div>
                 <dt>Garbage collection</dt>
@@ -288,6 +234,7 @@
                 <dd id="rendering-uptime">Not available</dd>
               </div>
             </dl>
+            </details>
             <p id="rendering-observed" class="rendering-observed" hidden>
               <span id="rendering-observed-verb">Sampled</span>
               <time id="rendering-observed-at"></time>
@@ -302,22 +249,45 @@
           id="eomap-tools-workbench"
           aria-label="EOMap workspaces"
         >
-          <button
-            class="workspace-disclosure"
-            id="toggle-catalog-workspace"
-            type="button"
-            aria-controls="eomap-catalog-region"
-            aria-expanded="true"
-          >
-            Catalog
-          </button>
-          <section
+          <nav class="workspace-destinations" aria-label="Map panel">
+            <button id="toggle-map-layers" class="workspace-disclosure" type="button" aria-controls="eomap-map-layers-region" aria-expanded="true">
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>
+              Map layers <span id="map-layer-counts">0</span>
+            </button>
+            <button id="toggle-catalog-workspace" class="workspace-disclosure" type="button" aria-controls="eomap-catalog-region" aria-expanded="false">
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg> Add data
+            </button>
+          </nav>
+          <section hidden
             class="catalog-panel eomap-workspace-region"
             id="eomap-catalog-region"
             role="region"
             aria-labelledby="toggle-catalog-workspace"
           >
             <p class="visually-hidden" id="catalog-message">Checking catalog configuration.</p>
+            <div id="data-removal" class="data-removal" hidden>
+              <span role="status"></span><button type="button" class="sheet-action">Undo</button>
+            </div>
+            <label class="data-sources" for="add-data-source">Source
+              <select id="add-data-source"><option value="catalog">Catalog</option>
+                <option value="uploads">Your uploads</option><option value="shared">Shared layers</option></select>
+            </label>
+            <section class="data-source-pane" id="source-uploads" hidden>
+              <h2>Your uploads</h2>
+              <label class="source-search">Find an upload <input type="search" id="find-upload"></label>
+              <button class="secondary-button" id="upload-polygons" type="button">Upload a file</button>
+            </section>
+            <section class="data-source-pane" id="source-shared" hidden>
+              <h2>Shared layers</h2>
+              <label class="source-search">Find a shared layer <input type="search" id="find-shared-layer"></label>
+              <div id="joined-layer-list"></div>
+              <p id="joined-layer-status" role="status"></p>
+                      <div class="annotation-layer-actions" role="group" aria-label="Shared layers">
+                      <button class="secondary-button" id="create-shared-annotation-layer" type="button">Create shared layer…</button>
+                      <button class="secondary-button" id="join-shared-annotation-layer" type="button">Join shared layer…</button>
+                      <button class="sheet-action" id="reload-joined-layers" type="button">Refresh list</button>
+                      </div>
+            </section>
             <div class="catalog-layout" id="catalog-layout">
               <section
                 class="catalog-browser catalog-pane"
@@ -382,6 +352,7 @@
                       </summary>
                       <div class="catalog-actions-menu">
                         <button id="refresh-catalog" type="button">Refresh results</button>
+                        <button id="catalog-key-open" type="button">Enter access key</button>
                         <button
                           id="surprise-catalog"
                           type="button"
@@ -422,11 +393,9 @@
                     class="secondary-button catalog-inspector-close"
                     id="close-catalog-item-details"
                     type="button"
-                    aria-label="Close item details"
-                    title="Close item details"
-                  >
-                    <span aria-hidden="true">&#10005;</span>
-                  </button>
+                    aria-label="Back to catalog results"
+                    title="Back to catalog results"
+                  ><span aria-hidden="true">←</span> Back</button>
                   <h3 id="catalog-inspector-heading" tabindex="-1">Selected item</h3>
                   <p class="catalog-item-context" id="catalog-item-context"></p>
                 </div>
@@ -486,23 +455,13 @@
               </aside>
             </div>
           </section>
-          <button
-            class="workspace-disclosure"
-            id="toggle-map-layers"
-            type="button"
-            aria-controls="eomap-map-layers-region"
-            aria-expanded="false"
-          >
-            <span class="map-layers-heading">Map contents <span id="map-layer-counts">· Empty</span></span>
-          </button>
           <section
             class="eomap-workspace-region map-layers-region"
             id="eomap-map-layers-region"
             role="region"
             aria-labelledby="toggle-map-layers"
             aria-controls="map"
-            aria-hidden="true"
-            hidden
+            aria-hidden="false"
           >
                     <div
                       class="workspace-region-body map-layers-body"
@@ -510,49 +469,7 @@
                       aria-hidden="false"
                     >
                     <p class="models-help" data-private-result-notice hidden>Result previews are temporary and private. Reopen them from Data tools → Runs.</p>
-                    <div class="map-layer-source-actions" role="group" aria-label="Add or manage your layers">
-                    <button class="secondary-button" id="upload-polygons" type="button">Your uploads</button>
-                    <button class="secondary-button" id="draw-private-polygon" type="button" title="Draw a private polygon saved on this device" disabled>Draw polygon</button>
-                    <details class="annotation-layer-tools">
-                      <summary>Shared layers</summary>
-                      <div class="annotation-layer-actions" role="group" aria-label="Shared layers">
-                      <button class="secondary-button" id="create-shared-annotation-layer" type="button">Create shared layer…</button>
-                      <button class="secondary-button" id="join-shared-annotation-layer" type="button">Join shared layer…</button>
-                      <button class="secondary-button" id="open-joined-annotation-layers" type="button">Your shared layers…</button>
-                      </div>
-                    </details>
-                    </div>
                     <p id="annotation-storage-status" class="map-layer-action-status" role="status" hidden></p>
-                    <details id="map-polygon-groups" class="annotation-layer-tools map-polygon-groups" hidden>
-                      <summary>Polygon groups</summary>
-                      <button type="button" class="secondary-button" data-new-group>New polygon group</button>
-                      <div data-group-list></div>
-                      <form class="polygon-group-editor" data-group-editor aria-labelledby="polygon-group-editor-title" hidden>
-                        <p id="polygon-group-editor-title">New polygon group</p>
-                        <label>Group name <input name="groupName" required maxlength="80"></label>
-                        <fieldset>
-                          <legend>Layers in this group</legend>
-                          <div data-member-choices></div>
-                        </fieldset>
-                        <p data-group-error role="alert" hidden></p>
-                        <div class="polygon-group-actions">
-                          <button type="button" class="secondary-button" data-cancel-group>Cancel</button>
-                          <button type="submit" class="secondary-button">Save group</button>
-                        </div>
-                      </form>
-                      <p class="map-layer-action-status" data-group-status role="status"></p>
-                    </details>
-                    <div class="map-layer-visibility-actions" role="group" aria-label="Map contents controls">
-                      <button class="secondary-button" id="map-layers-show-all" type="button" aria-label="Show all map contents" disabled>Show all</button>
-                      <button class="secondary-button" id="map-layers-hide-all" type="button" aria-label="Hide all map contents" disabled>Hide all</button>
-                      <select id="map-layers-sort" aria-label="Sort map contents" title="Sort once. Items at the top draw above items below." disabled>
-                        <option value="" selected disabled>Sort…</option>
-                        <option value="name-ascending">Name A–Z</option>
-                        <option value="name-descending">Name Z–A</option>
-                        <option value="visible-first">Visible first</option>
-                        <option value="layer-type">Group by data type</option>
-                      </select>
-                    </div>
                     <section class="rendering-availability">
                     <p
                       class="map-layer-action-status"
@@ -567,7 +484,7 @@
                     ></p>
                     </section>
                     <p class="map-layers-empty-state">
-                      Nothing on the map yet. Add a dataset from Catalog, upload polygons, or draw your own polygon.
+                      Your map has no layers. Choose Add data or draw a polygon.
                     </p>
                     <div
                       class="raster-layer-stack"
@@ -575,7 +492,8 @@
                       data-eomap-region="map-layers"
                       hidden
                     >
-                      <ol class="raster-layer-list" id="raster-layer-list" aria-label="Map contents"></ol>
+                      <div class="layer-columns" aria-hidden="true"><span>Drawing order · top layer is in front</span><span>Style</span></div>
+                      <ol class="raster-layer-list" id="raster-layer-list" aria-label="Map layers"></ol>
                       <p
                         class="raster-layer-stack-status"
                         id="raster-layer-stack-status"
@@ -585,17 +503,113 @@
                         tabindex="-1"
                       ></p>
                     </div>
-
-
-
-
+                    <div class="map-layer-management">
+                      <div class="map-layer-source-actions" role="group" aria-label="Add or manage your layers">
+                        <button class="sheet-action" id="draw-private-polygon" type="button" aria-controls="new-drawing-layer" aria-expanded="false" disabled>
+                          <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854zM15 5l3 3"/></svg>
+                          New drawing layer
+                        </button>
+                        <form id="new-drawing-layer" hidden>
+                          <label>Layer name <input name="layerName" required maxlength="160" placeholder="e.g. Field sites"></label>
+                          <button type="submit">Create drawing layer</button>
+                          <button type="button" class="sheet-action" data-cancel>Cancel</button>
+                        </form>
+                      </div>
+                      <details id="map-polygon-groups" class="annotation-layer-tools map-polygon-groups" hidden>
+                        <summary>Polygon groups</summary>
+                        <button type="button" class="secondary-button" data-new-group>New polygon group</button>
+                        <div data-group-list></div>
+                        <form class="polygon-group-editor" data-group-editor aria-labelledby="polygon-group-editor-title" hidden>
+                          <p id="polygon-group-editor-title">New polygon group</p>
+                          <label>Group name <input name="groupName" required maxlength="80"></label>
+                          <fieldset>
+                            <legend>Layers in this group</legend>
+                            <div data-member-choices></div>
+                          </fieldset>
+                          <p data-group-error role="alert" hidden></p>
+                          <div class="polygon-group-actions">
+                            <button type="button" class="secondary-button" data-cancel-group>Cancel</button>
+                            <button type="submit" class="secondary-button">Save group</button>
+                          </div>
+                        </form>
+                        <p class="map-layer-action-status" data-group-status role="status"></p>
+                      </details>
+                    </div>
                     </div>
           </section>
         </div>
 
         <footer class="panel-footer">
-          <span>Runtime configured</span>
-          <span id="app-version"></span>
+          <details id="map-options" class="map-options">
+            <summary title="Options for this map">
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7h-9m3 10H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
+              Map options
+            </summary>
+            <div class="map-options-menu">
+                    <div class="map-layer-visibility-actions" role="group" aria-label="Map layers controls">
+                      <button class="secondary-button" id="map-layers-show-all" type="button" aria-label="Show all map layers" disabled>Show all</button>
+                      <button class="secondary-button" id="map-layers-hide-all" type="button" aria-label="Hide all map layers" disabled>Hide all</button>
+                      <select id="map-layers-sort" aria-label="Sort map layers" title="Sort once. Items at the top draw above items below." disabled>
+                        <option value="" selected disabled>Sort…</option>
+                        <option value="name-ascending">Name A–Z</option>
+                        <option value="name-descending">Name Z–A</option>
+                        <option value="visible-first">Visible first</option>
+                        <option value="layer-type">Group by data type</option>
+                      </select>
+                    </div>
+
+            <button
+              class="secondary-button saved-map-view-action"
+              id="reset-map-view"
+              type="button"
+              title="Return to the configured initial map"
+            >
+              Reset view
+            </button>
+            <button
+              class="secondary-button saved-map-view-action"
+              id="undo-reset-map-view"
+              type="button"
+              title="Restore the map from immediately before reset"
+              hidden
+            >
+              Undo reset
+            </button>
+            <button
+              class="secondary-button saved-map-view-action"
+              id="copy-map-link"
+              type="button"
+              title="Copy a link to this map view"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+              </svg>
+              <span id="copy-map-link-label">Copy map link</span>
+            </button>
+              <span id="app-version"></span>
+            </div>
+          </details>
+            <button
+              class="secondary-button"
+              id="toggle-operational-status"
+              type="button"
+              aria-label="Catalog &amp; rendering"
+              title="Scan the catalog and check map rendering"
+              aria-controls="eomap-operational-status-body"
+              aria-expanded="false"
+            >
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+              Catalog &amp; rendering
+            </button>
         </footer>
       </section>
 
@@ -607,7 +621,7 @@
         aria-controls="control-panel"
         aria-expanded="false"
         hidden
-      >Catalog &amp; map contents</button>
+      >Show map panel</button>
       <div class="map-position" id="map-position" data-map-panel>0.000, 0.000</div>
       <div id="raster-cursor-marker" class="raster-cursor-marker"
         aria-hidden="true" hidden></div>
@@ -642,222 +656,154 @@
       >Pixel picker hidden · Press P to show</button>
       <button id="open-map-tools" class="map-panel-toggle map-panel-toggle--right map-panel-opener" data-map-panel data-pixel-picker-obstacle
         type="button" aria-controls="map-tools-toolbar map-inspection" aria-expanded="false"
-        aria-label="Expand map tools" title="Expand map tools" hidden>Map tools</button>
-      <div id="map-tools-toolbar" class="map-tool-openers" data-map-panel role="region" aria-label="Map tools">
-        <section id="map-interaction-tools" data-pixel-picker-obstacle aria-label="Map interaction tools" hidden>
-          <div class="map-interaction-strip" role="group" aria-label="Map interaction mode">
-            <button type="button" data-map-mode="pan" aria-pressed="false">Pan</button>
-            <button type="button" data-map-mode="pixel" aria-pressed="true">Picker</button>
-            <button type="button" data-map-mode="box" aria-pressed="false">Histogram box</button>
-            <button type="button" data-map-mode="lasso" aria-pressed="false">Lasso</button>
-          </div>
-          <div id="lasso-controls" hidden>
-            <label for="lasso-layer">Select features from</label>
-            <select id="lasso-layer"></select>
-            <button id="clear-lasso-selection" type="button" class="secondary-button" hidden>Clear selection</button>
-          </div>
-          <p id="map-interaction-status" role="status" aria-live="polite"></p>
-        </section>
-        <section id="raster-sampling-tool" data-pixel-picker-obstacle aria-label="Sample area controls">
-            <details class="raster-sampling-disclosure" id="raster-sampling-disclosure">
-              <summary aria-controls="raster-sampling-disclosure-body">
-                <span id="raster-sampling-area-summary">No raster selected</span>
-                <span class="raster-disclosure-chevron" aria-hidden="true"></span>
-              </summary>
-              <div class="raster-sampling-disclosure-body"
-                id="raster-sampling-disclosure-body">
-                <div id="raster-series-area-controls" class="raster-sampling-area-options" role="radiogroup" aria-label="Sample area" hidden>
-                  <label class="raster-sampling-area-option"><input id="raster-series-area-selection" type="radio" name="raster-series-area" value="selection" /><span>Sampling box</span></label>
-                  <div id="raster-series-box-controls"></div>
-                  <label class="raster-sampling-area-option"><input id="raster-series-area-whole" type="radio" name="raster-series-area" value="whole" /><span>Whole raster</span></label>
-                  <label class="raster-sampling-area-option"><input id="raster-series-area-vector" type="radio" name="raster-series-area" value="vector" /><span>Polygon layer</span></label>
-            <section id="raster-series-vector-area" class="vector-selection-card summary-vector-area" aria-label="Polygon sample area for raster statistics" hidden>
-              <label>Polygon layer <select data-vector-sampling="layer" aria-label="Sample polygon layer"></select></label>
-              <small data-vector-sampling="predicate"></small>
-              <div class="downloads-actions">
-                <button type="button" class="secondary-button" data-vector-sampling="filter">Edit filter</button>
-                <button type="button" class="secondary-button" data-vector-sampling="retry" hidden>Retry</button>
-                <button type="button" class="secondary-button" data-vector-sampling="remove" hidden>Clear selection</button>
-              </div>
-              <p data-vector-sampling="status" role="status"></p>
-            </section>
-                </div>
-                <div class="raster-sampling-area-options" id="raster-sampling-area-controls"
-                  role="radiogroup" aria-label="Sample area">
-                  <label class="raster-sampling-area-option" for="use-map-window-for-raster">
-                    <input id="use-map-window-for-raster" type="radio"
-                      name="raster-sampling-area" value="selectedArea" disabled />
-                    <span>Sampling box</span>
-                  </label>
-                  <div id="raster-histogram-box-controls"><div class="raster-map-box-controls" id="raster-map-box-controls" hidden>
-                    <output id="raster-sample-window-dimensions" for="raster-sample-window-range raster-sample-window-number">600 × 600 km</output>
-                    <div class="raster-sample-window-size" id="raster-sample-window-size">
-                      <label for="raster-sample-window-range">
-                        <span class="visually-hidden">Box size in kilometers</span>
-                        <input id="raster-sample-window-range" type="range"
-                          min="0" max="1000" step="any"
-                          aria-describedby="raster-box-scroll-hint raster-sample-window-status" />
-                      </label>
-                      <label for="raster-sample-window-number">
-                        <span class="visually-hidden">Box size in kilometers</span>
-                        <input id="raster-sample-window-number" type="number"
-                          min="1" step="1" value="600" inputmode="numeric"
-                          aria-describedby="raster-sample-window-status" />
-                      </label>
-                    </div>
-                  </div>
-                  </div>
-                  <label class="raster-sampling-area-option" for="clear-raster-sample-window">
-                    <input id="clear-raster-sample-window" type="radio"
-                      name="raster-sampling-area" value="wholeRaster" disabled />
-                    <span id="raster-sampling-area-whole-label">Whole raster</span>
-                  </label>
-                  <label class="raster-sampling-area-option" for="use-vector-for-raster">
-                    <input id="use-vector-for-raster" type="radio" name="raster-sampling-area" value="vector" />
-                    <span>Polygon layer</span>
-                  </label>
-                  <section class="vector-selection-card" id="vector-sampling" aria-label="Polygon sample area" hidden>
-                    <label>Polygon layer <select data-vector-sampling="layer" aria-label="Sample polygon layer"></select></label>
-                    <small data-vector-sampling="predicate"></small>
-                    <div class="downloads-actions">
-                      <button type="button" class="secondary-button" data-vector-sampling="filter">Edit filter</button>
-                      <button type="button" class="secondary-button" data-vector-sampling="retry" hidden>Retry</button>
-                      <button type="button" class="secondary-button" data-vector-sampling="remove" hidden>Clear selection</button>
-                    </div>
-                    <p data-vector-sampling="status" role="status"></p>
-                  </section>
-                </div>
-              </div>
-            </details>
-            <div id="raster-compact-box-size" hidden></div>
-            <p id="raster-box-scroll-hint" hidden>Alt + scroll on the map to resize.</p>
-            <p class="raster-sample-window-status visually-hidden"
-              id="raster-sample-window-status" role="status"
-              aria-live="polite" aria-atomic="true">
-              Select a raster to choose its sample area.
-            </p>
-        </section>
-        <header class="map-panel-header map-tools-header" data-pixel-picker-obstacle>
-          <button id="toggle-map-inspection-dock" class="map-panel-close"
-            type="button" aria-controls="map-tools-toolbar map-inspection" aria-expanded="true"
-            aria-label="Collapse map tools" title="Collapse map tools">
-            <svg aria-hidden="true" viewBox="0 0 26 26"><path d="M8 8l10 10m0-10L8 18"/></svg>
+        aria-label="Show task panel" title="Show task panel" hidden>Show panel</button>
+      <p id="map-interaction-status" class="visually-hidden" role="status" aria-live="polite"></p>
+      <div id="map-tools-toolbar" class="map-filter-summary-group" data-map-panel
+        data-pixel-picker-obstacle role="region" aria-labelledby="map-filter-summary-heading">
+        <strong id="map-filter-summary-heading" class="map-filter-summary-heading">Currently filtered vector layers</strong>
+        <div id="map-filter-indicators" class="map-filter-indicators" hidden></div>
+      </div>
+
+      <aside id="map-inspection" data-pixel-picker-obstacle popover="manual" aria-label="Choose a tool" aria-describedby="map-inspection-context">
+        <header class="map-tools-header map-inspection-dock-header">
+          <h2 id="task-directory-heading" tabindex="-1">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>
+            Choose a tool
+          </h2>
+          <button id="map-tool-chooser" type="button" aria-controls="workspace-tool-actions" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>
+            Choose a tool
           </button>
-          <button id="map-tool-chooser" class="map-tool-chooser" type="button"
-            popovertarget="workspace-tool-actions" aria-controls="workspace-tool-actions"
-            title="Choose a map tool"><span id="map-tool-name">Choose a tool</span><span aria-hidden="true">▾</span></button>
-          <span class="queue-activity" data-queue-activity title="Jobs across all users"></span>
+          <span class="immediate-action-help">
+            <button id="map-task-back" type="button" aria-labelledby="map-task-back-to" hidden>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
+              Back
+            </button>
+            <span id="map-task-back-to" class="immediate-action-tooltip" role="tooltip"></span>
+          </span>
+          <button id="toggle-map-inspection-dock" type="button" class="task-hide" aria-controls="map-inspection" aria-expanded="true">Hide panel</button>
         </header>
-        <div class="map-filter-summary-group" data-pixel-picker-obstacle role="group" aria-labelledby="map-filter-summary-heading">
-          <strong id="map-filter-summary-heading" class="map-filter-summary-heading">Currently filtered vector layers</strong>
-          <div id="map-filter-indicators" class="map-filter-indicators" hidden></div>
-        </div>
-      </div>
-      <div id="workspace-tool-actions" data-pixel-picker-obstacle popover="auto" role="group" aria-label="Map and analysis tools">
-        <div class="workspace-tool-actions-group">
-          <strong class="workspace-tool-actions-label">Planning</strong>
-          <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning tools</button>
-        </div>
-        <div class="workspace-tool-actions-group">
-          <strong class="workspace-tool-actions-label">Analysis</strong>
-          <div class="data-tools-action">
-            <button id="open-models" class="workspace-tool-action" type="button" aria-controls="models-panel" aria-describedby="data-tools-queue">Data tools</button>
-            <span id="data-tools-queue" class="queue-activity" data-queue-activity title="Jobs across all users"></span>
-          </div>
-          <button id="open-model-runs" class="workspace-tool-action" type="button" aria-controls="models-panel">Data tool runs</button>
-          <button id="open-raster-series" class="workspace-tool-action" type="button"
-            aria-controls="raster-series">Raster statistics</button>
-          <button id="open-features" class="workspace-tool-action" type="button" aria-controls="vector-feature-inspector">Features</button>
-        </div>
-        <div class="workspace-tool-actions-group">
-          <strong class="workspace-tool-actions-label">Export</strong>
-          <button id="open-raster-clips" class="workspace-tool-action" type="button"
-            aria-controls="raster-clips-panel">Download raster clip</button>
-        </div>
-        <div class="workspace-tool-actions-group">
-          <strong class="workspace-tool-actions-label">Map display</strong>
-          <button id="toggle-place-search" class="workspace-tool-action" type="button"
-            aria-controls="map-place-search" aria-expanded="false" hidden>Show place search</button>
-          <button id="toggle-map-legend" class="workspace-tool-action" type="button" aria-pressed="true">Hide legend</button>
-          <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Settings</button>
-        </div>
-      </div>
-      <aside id="map-inspection" data-pixel-picker-obstacle popover="manual" aria-labelledby="map-tool-name" aria-describedby="map-inspection-context">
-        <header class="map-inspection-dock-header">
+        <div class="map-inspection-feedback">
           <p id="map-inspection-context" class="map-inspection-context" hidden></p>
           <p id="map-click-feature-status" class="map-inspection-raster-feedback" role="status" hidden></p>
-          <div id="map-inspection-tab-bar" class="tool-tab-bar">
-            <div id="map-inspection-tabs" class="tool-tab-list" role="tablist" aria-label="Map views">
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-click-histogram" class="tool-tab" type="button" role="tab" aria-controls="map-histogram-panel"
-                  aria-selected="false" tabindex="0">Histograms</button>
-                <button id="close-map-histogram" class="tool-tab-close" type="button" aria-label="Close raster histograms">×</button>
+        </div>
+        <nav id="workspace-tool-actions" class="task-page" aria-labelledby="task-directory-heading">
+          <section class="task-section" aria-labelledby="inspect-map-heading">
+            <h3 id="inspect-map-heading">Inspect the map</h3>
+            <div class="task-list">
+              <button id="task-inspect-point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><strong>Inspect point</strong><small>Read a pixel and the features at that location.</small></span>
+              </button>
+              <button id="task-inspect-histogram" class="task-row workspace-tool-action" type="button" data-task-mode="box">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Inspect area histogram</strong><small>Place a sampling box to see the distribution of its pixel values.</small></span>
+              </button>
+              <button id="task-lasso-features" class="task-row workspace-tool-action" type="button" data-task-mode="lasso">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17c-5-3-3-11 5-12 7-1 12 4 9 9-2 4-8 5-12 3-3-2-5 0-4 2 1 3 6 2 6-1"/></svg><span><strong>Lasso features</strong><small>Draw around features in one vector layer.</small></span>
+              </button>
+            </div>
+          </section>
+          <section class="task-section" aria-labelledby="continue-tasks-heading">
+            <h3 id="continue-tasks-heading">Continue</h3>
+            <div class="task-list">
+              <button id="open-features" class="task-row workspace-tool-action" type="button" aria-controls="vector-feature-inspector" hidden>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Analyze selected features</strong><small id="selected-feature-context"></small></span>
+              </button>
+              <button id="resume-model-setup" class="task-row workspace-tool-action" type="button" aria-controls="models-panel" hidden>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 17-1 4 4-1L20 7l-3-3z"/></svg><span><strong>Resume tool setup</strong><small id="resume-model-label"></small></span>
+              </button>
+            </div>
+          </section>
+          <section class="task-section" aria-labelledby="analysis-tasks-heading">
+            <h3 id="analysis-tasks-heading">Analysis and runs</h3>
+            <div class="task-list">
+              <button id="open-raster-series" class="task-row workspace-tool-action" type="button" aria-controls="raster-series">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5zm3 4h8m-7 5h1m4 0h1m-6 4h1m4 0h1"/></svg><span><strong>Raster statistics</strong><small>Choose the raster area to summarize.</small></span>
+              </button>
+              <button id="open-vector-statistics" class="task-row workspace-tool-action" type="button" aria-controls="vector-statistics-page">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Vector layer statistics</strong><small>Summarize a whole layer or work with its filtered features.</small></span>
+              </button>
+              <button id="open-models" class="task-row workspace-tool-action" type="button" aria-controls="models-panel">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 5a5 5 0 0 0-6 7l-5 6a2 2 0 0 0 3 3l6-6a5 5 0 0 0 7-7l-4 4-3-3z"/></svg><span><strong>Start a data tool</strong><small>Choose a calculation and set its inputs.</small></span>
+              </button>
+              <button id="open-model-runs" class="task-row workspace-tool-action" type="button" aria-controls="models-panel">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 6M3 6v5h5m4-4v5l3 2"/></svg><span><strong>View runs</strong><small>Progress and results from this browser.</small></span>
+              </button>
+            </div>
+          </section>
+        <details id="retained-map-tasks" class="workspace-tool-actions-group" hidden>
+          <summary>Open views</summary>
+            <div id="map-inspection-tabs" class="task-history" role="group" aria-label="Open views">
+              <span class="open-view-row">
+                <button id="map-click-histogram" class="open-view-button" type="button" aria-controls="map-histogram-panel"
+                 >Histograms</button>
+                <button id="close-map-histogram" class="open-view-close" type="button" aria-label="Close raster histograms">×</button>
               </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="open-raster-series-dock" class="tool-tab" type="button" role="tab"
-                  aria-controls="raster-series" aria-selected="false" tabindex="-1">Raster statistics</button>
-                <button id="close-raster-series" class="tool-tab-close" type="button" aria-label="Close raster statistics">×</button>
+              <span class="open-view-row">
+                <button id="open-raster-series-dock" class="open-view-button" type="button"
+                  aria-controls="raster-series">Raster statistics</button>
+                <button id="close-raster-series" class="open-view-close" type="button" aria-label="Close raster statistics">×</button>
               </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-feature" class="tool-tab" type="button" role="tab"
-                  aria-controls="vector-feature-inspector" aria-describedby="map-click-feature-status" aria-selected="false" tabindex="-1">Features</button>
-                <button id="close-vector-inspector" class="tool-tab-close" type="button" aria-label="Close feature inspector">×</button>
+              <span class="open-view-row">
+                <button id="map-inspection-tab-feature" class="open-view-button" type="button"
+                  aria-controls="vector-feature-inspector" aria-describedby="map-click-feature-status">Features</button>
+                <button id="close-vector-inspector" class="open-view-close" type="button" aria-label="Close feature inspector">×</button>
               </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-models" class="tool-tab" type="button" role="tab" aria-controls="models-panel" aria-selected="false" tabindex="-1" hidden>Data tools</button>
-                <button id="models-close" class="tool-tab-close" type="button" aria-label="Close Data tools">×</button>
+              <span class="open-view-row">
+                <button id="map-inspection-tab-models" class="open-view-button" type="button" aria-controls="models-panel" hidden>Data tools</button>
+                <button id="models-close" class="open-view-close" type="button" aria-label="Close Data tools">×</button>
               </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-planning" class="tool-tab" type="button" role="tab" aria-controls="planning-panel" aria-selected="false" tabindex="-1" hidden>Planning</button>
-                <button id="close-planning" class="tool-tab-close" type="button" aria-label="Close Planning tools">×</button>
+              <span class="open-view-row">
+                <button id="map-inspection-tab-planning" class="open-view-button" type="button" aria-controls="planning-panel" hidden>Planning</button>
+                <button id="close-planning" class="open-view-close" type="button" aria-label="Close Planning tools">×</button>
               </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-annotations" class="tool-tab" type="button" role="tab" aria-controls="annotations-panel" aria-selected="false" tabindex="-1" hidden>Polygons</button>
-                <button id="close-annotations" class="tool-tab-close" type="button" aria-label="Close polygon editor">×</button>
+              <span class="open-view-row">
+                <button id="map-inspection-tab-annotations" class="open-view-button" type="button" aria-controls="annotations-panel" hidden>Polygons</button>
+                <button id="close-annotations" class="open-view-close" type="button" aria-label="Close polygon editor">×</button>
               </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-raster-clips" class="tool-tab"
-                  type="button" role="tab" aria-controls="raster-clips-panel"
-                  aria-selected="false" tabindex="-1" hidden>Download raster clip</button>
-                <button id="raster-clips-close" class="tool-tab-close" type="button" aria-label="Close raster download">×</button>
+              <span class="open-view-row">
+                <button id="map-inspection-tab-raster-clips" class="open-view-button"
+                  type="button"  aria-controls="raster-clips-panel"
+                  hidden>Download raster clip</button>
+                <button id="raster-clips-close" class="open-view-close" type="button" aria-label="Close raster download">×</button>
               </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-time-series" class="tool-tab"
-                  type="button" role="tab" aria-controls="vector-time-series"
-                  aria-selected="false" tabindex="-1" hidden>Compare features</button>
-                <button id="close-vector-time-series" class="tool-tab-close" type="button" aria-label="Close feature comparison">×</button>
+              <span class="open-view-row">
+                <button id="map-inspection-tab-time-series" class="open-view-button"
+                  type="button"  aria-controls="vector-time-series"
+                  hidden>Compare features</button>
+                <button id="close-vector-time-series" class="open-view-close" type="button" aria-label="Close feature comparison">×</button>
               </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-feature-profile" class="tool-tab"
-                  type="button" role="tab" aria-controls="vector-feature-profile"
-                  aria-selected="false" tabindex="-1" hidden>One feature</button>
-                <button id="close-vector-feature-profile" class="tool-tab-close" type="button" aria-label="Close feature plot">×</button>
+              <span class="open-view-row">
+                <button id="map-inspection-tab-feature-profile" class="open-view-button"
+                  type="button"  aria-controls="vector-feature-profile"
+                  hidden>One feature</button>
+                <button id="close-vector-feature-profile" class="open-view-close" type="button" aria-label="Close feature plot">×</button>
               </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-filter" class="tool-tab"
-                  type="button" role="tab" aria-controls="vector-filter-panel"
-                  aria-selected="false" tabindex="-1" hidden>Filter</button>
-                <button id="close-map-vector-filter" class="tool-tab-close" type="button" aria-label="Close filter editor">×</button>
+              <span class="open-view-row">
+                <button id="map-inspection-tab-filter" class="open-view-button"
+                  type="button"  aria-controls="vector-filter-panel"
+                  hidden>Filter</button>
+                <button id="close-map-vector-filter" class="open-view-close" type="button" aria-label="Close filter editor">×</button>
               </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-style" class="tool-tab"
-                  type="button" role="tab" aria-controls="layer-style-editor"
-                  aria-selected="false" tabindex="-1" hidden>Style</button>
-                <button id="close-layer-style" class="tool-tab-close" type="button" aria-label="Close style editor">×</button>
-              </span>
-              <span class="tool-tab-item" role="presentation">
-                <button id="map-inspection-tab-settings" class="tool-tab" type="button" role="tab" aria-controls="settings-panel"
-                  aria-selected="false" tabindex="-1" hidden>Settings</button>
-                <button id="close-settings" class="tool-tab-close" type="button" aria-label="Close Settings">×</button>
+              <span class="open-view-row">
+                <button id="map-inspection-tab-settings" class="open-view-button" type="button" aria-controls="settings-panel"
+                  hidden>Settings</button>
+                <button id="close-settings" class="open-view-close" type="button" aria-label="Close Settings">×</button>
               </span>
             </div>
-            <button id="map-inspection-all-tabs" class="tool-tab-index" type="button" aria-haspopup="menu" popovertarget="map-inspection-tab-menu"
-              aria-controls="map-inspection-tab-menu" hidden>All tabs (<span id="map-inspection-tab-count">0</span>) <span aria-hidden="true">▾</span></button>
-            <div id="map-inspection-tab-menu" class="tool-tab-menu" popover="auto" role="menu" aria-label="All tabs"></div>
-          </div>
-        </header>
+        </details>
+        <details class="workspace-tool-actions-group task-more">
+          <summary>More map tools</summary>
+          <button id="task-pan-map" class="workspace-tool-action" type="button" data-task-mode="pan" aria-controls="map">Pan map</button>
+          <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning tools</button>
+          <button id="open-raster-clips" class="workspace-tool-action" type="button" aria-controls="raster-clips-panel">Download raster clip</button>
+          <button id="toggle-place-search" class="workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>Show place search</button>
+          <button id="toggle-map-legend" class="workspace-tool-action" type="button" aria-pressed="true">Hide legend</button>
+          <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Settings</button>
+        </details>
+      </nav>
         <div id="map-inspection-panels" class="map-inspection-panels">
-          <section id="settings-panel" role="tabpanel" aria-labelledby="map-inspection-tab-settings" tabindex="-1" hidden>
+          <button id="task-parent" class="task-back task-parent" type="button" hidden>Selected features</button>
+          <section id="settings-panel" role="region" aria-labelledby="map-inspection-tab-settings" tabindex="-1" hidden>
             <header class="map-histogram-toolbar">
               <h2>Panel fading</h2>
             </header>
@@ -893,21 +839,13 @@
             </fieldset>
             <button id="restore-panel-fade-defaults" class="secondary-button" type="button">Restore fade defaults</button>
           </section>
-          <section id="planning-panel" role="tabpanel" aria-labelledby="map-inspection-tab-planning" hidden></section>
-          <section id="models-panel" role="tabpanel" aria-labelledby="map-inspection-tab-models" hidden>
-            <header class="tool-tab-bar models-header">
-              <h2 id="models-heading" class="visually-hidden" tabindex="-1">Data tools</h2>
-              <div id="models-tabs" class="tool-tab-list" role="tablist" aria-label="Data tools pages">
-                <button id="models-nav-library" class="tool-tab" type="button" role="tab" aria-controls="models-page" aria-selected="true">Choose a tool</button>
-                <button id="models-nav-setup" class="tool-tab" type="button" role="tab" aria-controls="models-page" aria-selected="false" tabindex="-1" disabled>Setup</button>
-                <button id="models-nav-runs" class="tool-tab" type="button" role="tab" aria-controls="models-page" aria-selected="false" tabindex="-1">Runs</button>
-              </div>
-              <button id="models-all-tabs" class="tool-tab-index" type="button" aria-haspopup="menu" popovertarget="models-tab-menu"
-                aria-controls="models-tab-menu" aria-describedby="models-heading" hidden>All tabs (<span id="models-tab-count">0</span>) <span aria-hidden="true">▾</span></button>
-              <div id="models-tab-menu" class="tool-tab-menu" popover="auto" role="menu" aria-label="Data tools pages"></div>
-            </header>
-            <div id="models-page" role="tabpanel" aria-labelledby="models-nav-library">
-              <h3 id="models-setup-heading" class="models-name" tabindex="-1" hidden></h3>
+          <section id="planning-panel" role="region" aria-labelledby="map-inspection-tab-planning" hidden></section>
+          <section id="models-panel" role="region" aria-labelledby="map-inspection-tab-models" hidden>
+            <button id="models-back" class="task-back" type="button" hidden></button>
+            <h2 id="models-heading" class="task-heading" tabindex="-1">Start a data tool</h2>
+            <p id="models-selected-source" class="models-help" hidden></p>
+            <div id="models-page" role="region" aria-label="Start a data tool">
+              <h2 id="models-setup-heading" class="task-heading models-name" tabindex="-1" hidden></h2>
               <p id="models-error" class="models-error" role="alert" hidden></p>
               <div id="models-deletions"></div>
               <div id="models-feedback-home">
@@ -928,19 +866,23 @@
               <div id="models-run" hidden></div>
               <div id="models-runs" hidden>
                 <p id="models-runs-status" class="models-help" role="status"></p>
-                <div class="models-actions">
-                  <button id="models-refresh-runs" class="models-action" type="button">Refresh runs</button>
-                  <button id="models-clear-runs" class="models-action models-action-danger" type="button" aria-haspopup="dialog" disabled>Delete all finished runs</button>
-                </div>
                 <div id="models-runs-list"></div>
                 <button id="models-more" class="models-action" type="button" hidden>Load older runs</button>
+                <details class="task-options">
+                  <summary>Manage runs</summary>
+                  <p class="models-help">Jobs across all users · <span id="data-tools-queue" data-queue-activity></span></p>
+                  <div class="models-actions">
+                    <button id="models-refresh-runs" class="models-action" type="button">Refresh runs</button>
+                    <button id="models-clear-runs" class="models-action models-action-danger" type="button" aria-haspopup="dialog" disabled>Delete all finished runs</button>
+                  </div>
+                </details>
               </div>
               <pre id="models-yaml" aria-label="Tool definition (YAML)" tabindex="0" hidden></pre>
             </div>
           </section>
-          <section id="raster-series" role="tabpanel" aria-labelledby="open-raster-series-dock" hidden>
+          <section id="raster-series" role="region" aria-labelledby="open-raster-series-dock" hidden>
             <header class="raster-series-bar">
-              <h2>Raster statistics</h2>
+              <h2 class="task-heading" tabindex="-1">Raster statistics</h2>
               <div class="raster-series-switch" role="group" aria-label="Result view">
                 <button id="raster-series-result-button" class="secondary-button" type="button" aria-pressed="true">Result</button>
                 <button id="raster-series-values-button" class="secondary-button" type="button" aria-pressed="false">Values</button>
@@ -968,7 +910,18 @@
                 <button id="raster-series-pick-selection" class="secondary-button" type="button">Sampling box</button>
                 <button id="raster-series-pick-vector" class="secondary-button" type="button">Selected polygons</button>
                 <button id="raster-series-pick-whole" class="secondary-button" type="button">Whole raster</button>
-                <button id="raster-series-adjust-area" class="summary-text-button" type="button" aria-controls="raster-sampling-tool">Adjust area on map…</button>
+                <div id="raster-series-box-controls"></div>
+                <section id="raster-series-vector-area" class="vector-selection-card summary-vector-area" aria-label="Polygon sample area for raster statistics" hidden>
+                  <label>Polygon layer <select data-vector-sampling="layer" aria-label="Sample polygon layer"></select></label>
+                  <small data-vector-sampling="predicate"></small>
+                  <div class="downloads-actions">
+                    <button type="button" class="secondary-button" data-vector-sampling="filter">Edit filter</button>
+                    <button type="button" class="secondary-button" data-vector-sampling="retry" hidden>Retry</button>
+                    <button type="button" class="secondary-button" data-vector-sampling="remove" hidden>Clear selection</button>
+                  </div>
+                  <p data-vector-sampling="status" role="status"></p>
+                </section>
+                <button id="raster-series-area-done" class="summary-text-button" type="button">Done</button>
               </div>
               <button id="raster-series-use-current-filter" class="secondary-button" type="button" hidden>Use current polygon filter</button>
               <p id="raster-series-chart-note" hidden></p>
@@ -1028,7 +981,7 @@
                   <button id="raster-series-add-plot" class="summary-text-button" type="button">+ Add plot</button>
                 </div>
                 <div class="raster-series-controls">
-                  <label>Order by <select id="raster-series-order"><option value="map">Map contents order</option><option value="name">Layer name</option></select></label>
+                  <label>Order by <select id="raster-series-order"><option value="map">Map layers order</option><option value="name">Layer name</option></select></label>
                   <label>Direction <select id="raster-series-direction"><option value="forward">Forward</option><option value="reverse">Reverse</option></select></label>
                 </div>
                 <div id="raster-series-plot-options"></div>
@@ -1051,7 +1004,7 @@
               </details>
             </template>
           </section>
-          <section id="annotations-panel" role="tabpanel" aria-labelledby="map-inspection-tab-annotations" hidden>
+          <section id="annotations-panel" role="region" aria-labelledby="map-inspection-tab-annotations" hidden>
             <header class="map-histogram-toolbar"><h2 id="annotation-panel-title" tabindex="-1">Polygons</h2></header>
             <div class="annotation-layer-actions">
               <button class="secondary-button" id="undo-annotation-delete" type="button" hidden>Undo deletion</button>
@@ -1059,14 +1012,14 @@
             </div>
             <p id="annotation-save-status" role="status" aria-live="polite">Opening local polygons…</p>
             <p id="annotation-file-status" role="status" aria-live="polite"></p>
-            <p id="annotation-panel-empty">Choose a local or shared polygon layer in Map contents to edit its polygons, names and notes.</p>
+            <p id="annotation-panel-empty">Choose a local or shared polygon layer in Map layers to edit its polygons, names and notes.</p>
             <label id="annotation-panel-layer-field" class="annotation-field" hidden><span>Layer</span><select id="annotation-panel-layer"></select></label>
             <div id="annotation-panel-content"></div>
             <details class="annotation-help"><summary>Help</summary>
               <p>Local layers stay on this device until you save them through Planning. Those linked drawings and live shared layers are included in map links; other local drawings are not. Anyone with the link can read the latest saved polygons, but the link does not grant editing permission. Shared layers show everyone’s polygons; you can edit only your own. Share copies the joining code. Removing a layer from your map does not delete its saved polygons. Choose Download on the layer card to keep a GeoJSON copy.</p>
             </details>
           </section>
-          <section id="raster-clips-panel" role="tabpanel" aria-labelledby="map-inspection-tab-raster-clips" hidden>
+          <section id="raster-clips-panel" role="region" aria-labelledby="map-inspection-tab-raster-clips" hidden>
             <header class="map-histogram-toolbar">
               <h2>Download raster clip</h2>
             </header>
@@ -1077,11 +1030,42 @@
                 <summary>Change</summary>
                 <label for="raster-clips-source">Raster</label>
                 <select id="raster-clips-source"></select>
-                <button id="raster-clips-edit-area" class="secondary-button" type="button">Change sampling area</button>
+                <button id="raster-clips-edit-area" class="secondary-button" type="button" aria-expanded="false" aria-controls="raster-clips-sampling-controls">Change sampling area</button>
               </details>
               <p class="raster-clip-availability">Temporary download; expiry is shown when it is ready.</p>
               <button id="raster-clips-create" class="primary-button" type="submit" disabled>Prepare download</button>
             </form>
+            <div id="raster-clips-sampling-controls" hidden>
+              <div id="raster-clips-box-controls"></div>
+              <span id="raster-sampling-area-summary" class="visually-hidden"></span>
+              <div class="raster-sampling-area-options" id="raster-sampling-area-controls"
+                role="radiogroup" aria-label="Clip area" aria-describedby="raster-sampling-area-summary">
+                <label class="raster-sampling-area-option" for="use-map-window-for-raster">
+                  <input id="use-map-window-for-raster" type="radio"
+                    name="raster-sampling-area" value="selectedArea" disabled />
+                  <span>Sampling box</span>
+                </label>
+                <label class="raster-sampling-area-option" for="clear-raster-sample-window">
+                  <input id="clear-raster-sample-window" type="radio"
+                    name="raster-sampling-area" value="wholeRaster" disabled />
+                  <span id="raster-sampling-area-whole-label">Whole raster</span>
+                </label>
+                <label class="raster-sampling-area-option" for="use-vector-for-raster">
+                  <input id="use-vector-for-raster" type="radio" name="raster-sampling-area" value="vector" />
+                  <span>Polygon layer</span>
+                </label>
+                <section class="vector-selection-card" id="vector-sampling" aria-label="Polygon sample area" hidden>
+                  <label>Polygon layer <select data-vector-sampling="layer" aria-label="Sample polygon layer"></select></label>
+                  <small data-vector-sampling="predicate"></small>
+                  <div class="downloads-actions">
+                    <button type="button" class="secondary-button" data-vector-sampling="filter">Edit filter</button>
+                    <button type="button" class="secondary-button" data-vector-sampling="retry" hidden>Retry</button>
+                    <button type="button" class="secondary-button" data-vector-sampling="remove" hidden>Clear selection</button>
+                  </div>
+                  <p data-vector-sampling="status" role="status"></p>
+                </section>
+              </div>
+            </div>
             <p id="raster-clips-message" role="status" aria-live="polite"></p>
             <p id="raster-clips-pending" role="status" hidden></p>
             <button id="raster-clips-retry-submission" class="secondary-button" type="button" hidden>Retry download</button>
@@ -1093,26 +1077,88 @@
               <div id="raster-clips-jobs"></div>
             </details>
           </section>
-          <section id="vector-feature-inspector" role="tabpanel"
-            aria-labelledby="map-inspection-tab-feature" hidden>
-            <header class="vector-feature-inspector-header">
-              <h2 id="vector-feature-inspector-heading">Feature inspector</h2>
-              <div class="vector-feature-inspector-actions">
-                <button id="clear-vector-selection" class="secondary-button" type="button" disabled>Clear selection</button>
-                <button id="toggle-vector-inspector-details"
-                  class="analysis-panel-action vector-feature-inspector-toggle"
-                  type="button" aria-controls="vector-feature-inspector-details"
-                  aria-expanded="true">Collapse</button>
+          <section id="point-inspection-page" class="task-page" aria-labelledby="point-inspection-heading" hidden>
+            <h2 id="point-inspection-heading" class="task-heading" tabindex="-1">Inspect point</h2>
+            <p id="point-inspection-instructions" class="task-description">Click a location on the map.</p>
+            <p id="point-inspection-position" class="task-metric" hidden></p>
+            <section id="point-raster-group" class="task-group" aria-labelledby="point-raster-heading" hidden>
+              <h3 id="point-raster-heading">Raster values</h3>
+              <p id="point-raster-status" role="status"></p>
+              <ul id="point-raster-results" class="point-result-list"></ul>
+            </section>
+            <section id="point-feature-group" class="task-group" aria-labelledby="point-feature-heading" hidden>
+              <h3 id="point-feature-heading">Features at this point</h3>
+              <p id="point-feature-status" role="status"></p>
+              <ul id="point-drawing-results" class="point-result-list" aria-label="Drawn polygons" hidden></ul>
+              <ul id="point-feature-results" class="point-result-list"></ul>
+            </section>
+          </section>
+          <section id="vector-feature-inspector" class="task-page" aria-labelledby="selected-feature-heading" hidden>
+            <h2 id="selected-feature-heading" tabindex="-1">Analyze selected features</h2>
+            <p id="feature-selection-source" class="task-scope" aria-live="polite"></p>
+            <label id="feature-analysis-layer-choice" hidden>Choose a layer
+              <select id="feature-analysis-layer"></select>
+            </label>
+            <section id="feature-attribute-actions" class="task-section" aria-labelledby="feature-attributes-title" hidden>
+              <h3 id="feature-attributes-title">Feature attributes</h3>
+              <div class="task-list">
+                <button id="open-selected-feature-details" class="task-row" type="button" aria-controls="vector-feature-details-page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5h4m8 0h4v4M4 15v4h4m8 0h4v-4M8 12h8"/></svg><span><strong>Inspect one feature</strong><small>Read its attributes or plot its numeric fields.</small></span></button>
+                <button id="open-vector-time-series" class="task-row" type="button" aria-controls="vector-time-series" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Compare features</strong><small id="vector-time-series-action-help">Compare numeric fields across the selected features.</small></span></button>
+                <button id="open-selected-field-summary" class="task-row" type="button" aria-controls="vector-feature-summary-page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5zm3 4h8m-7 5h1m4 0h1m-6 4h1m4 0h1"/></svg><span><strong>Summarize a field</strong><small>Calculate statistics from the selected features’ values.</small></span></button>
               </div>
-            </header>
-            <p id="map-click-context" class="map-inspection-context"></p>
+            </section>
+            <section id="feature-area-actions" class="task-section" aria-labelledby="feature-area-title" hidden>
+              <h3 id="feature-area-title">Use these features</h3>
+              <div class="task-list">
+                <button id="feature-selection-histogram" class="task-row" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10V4h6m6 0h6v6M3 14v6h6m6 0h6v-6M8 15l3-4 3 2 3-5"/></svg><span><strong>Inspect raster inside polygons</strong><small>See a histogram across the selected area.</small></span></button>
+                <button id="feature-polygon-means" class="task-row" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Compare raster means by polygon</strong><small>Calculate a separate result for each selected polygon.</small></span></button>
+                <button id="feature-selection-tools" class="task-row" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 5a5 5 0 0 0-6 7l-5 6a2 2 0 0 0 3 3l6-6a5 5 0 0 0 7-7l-4 4-3-3z"/></svg><span><strong>Use in a data tool</strong><small>Choose a tool for these features.</small></span></button>
+              </div>
+            </section>
+            <p id="feature-selection-feedback" role="status" hidden></p>
+            <button id="draw-another-lasso" class="secondary-button" type="button" hidden>Draw another lasso</button>
             <div class="vector-selection-history" role="group" aria-label="Selection history">
               <button id="previous-vector-selection" class="secondary-button" type="button"
                 aria-controls="vector-feature-inspector-details" disabled><span aria-hidden="true">←</span> Previous selection</button>
               <button id="next-vector-selection" class="secondary-button" type="button"
                 aria-controls="vector-feature-inspector-details" disabled>Next selection <span aria-hidden="true">→</span></button>
+              <button id="clear-vector-selection" class="summary-text-button" type="button" disabled>Clear selection</button>
             </div>
+          </section>
+          <section id="lasso-task-page" class="task-page" aria-labelledby="lasso-task-title" hidden>
+            <h2 id="lasso-task-title" tabindex="-1">Lasso features</h2>
+            <p>Choose a layer, then drag around the features you want.</p>
+            <label for="lasso-layer">Vector layer</label>
+            <select id="lasso-layer"></select>
+            <p id="lasso-filter-context" class="task-scope"></p>
+            <p id="lasso-selection-status" role="status" aria-live="polite"></p>
+            <button id="resume-lasso-mode" class="secondary-button" type="button" hidden>Activate lasso</button>
+            <button id="show-lasso-selection" class="secondary-button" type="button" hidden>Return to selected features</button>
+            <button id="clear-lasso-selection" class="summary-text-button" type="button" hidden>Clear selection</button>
+          </section>
+          <section id="vector-statistics-page" class="task-page" aria-labelledby="vector-statistics-title" hidden>
+            <h2 id="vector-statistics-title" tabindex="-1">Vector layer statistics</h2>
+            <label for="vector-statistics-layer">Vector layer</label><select id="vector-statistics-layer"></select>
+            <label for="vector-statistics-field">Numeric field</label><select id="vector-statistics-field"></select>
+            <p id="vector-statistics-scope" class="task-scope"></p>
+            <output id="vector-statistics-result" aria-live="polite"></output>
+            <section id="vector-filter-analysis" class="task-section" aria-labelledby="vector-filter-analysis-title" hidden>
+              <h3 id="vector-filter-analysis-title">Features matching the map filter</h3>
+              <p id="vector-filter-description"></p>
+              <button id="select-filtered-features" type="button" class="secondary-button">Analyze matching features</button>
+              <p id="vector-filter-analysis-status" role="status" hidden></p>
+            </section>
+          </section>
+          <section id="vector-feature-summary-page" class="task-page" aria-labelledby="feature-summary-title" hidden>
+            <h2 id="feature-summary-title" tabindex="-1">Summarize a field</h2>
+            <p id="feature-summary-source" class="task-scope"></p>
+            <label for="feature-statistic-field">Numeric field</label><select id="feature-statistic-field"></select>
+            <output id="feature-statistic-result" aria-live="polite"></output>
+          </section>
+          <section id="vector-feature-details-page" class="task-page" aria-labelledby="feature-details-title" hidden>
+            <h2 id="feature-details-title" tabindex="-1">Inspect one feature</h2>
             <div id="vector-feature-inspector-details">
+              <h3 id="vector-feature-inspector-heading">Feature attributes</h3>
               <div class="vector-feature-inspector-plots">
                 <span class="immediate-action-help">
                   <button id="open-vector-feature-profile" class="secondary-button"
@@ -1121,16 +1167,9 @@
                   <span id="vector-feature-profile-action-help" class="immediate-action-tooltip"
                     role="tooltip">Plot the numeric fields on this feature.</span>
                 </span>
-                <span class="immediate-action-help">
-                  <button id="open-vector-time-series" class="secondary-button"
-                    type="button" aria-controls="vector-time-series"
-                    aria-describedby="vector-time-series-action-help" disabled>Compare features</button>
-                  <span id="vector-time-series-action-help" class="immediate-action-tooltip"
-                    role="tooltip">Select at least two features with Picker or Lasso to compare their fields.</span>
-                </span>
               </div>
               <p id="vector-feature-status" class="vector-feature-status" role="status">
-                Use Picker or Lasso to select features, then inspect their attributes or plot their fields.
+                Select a feature to see its attributes or plot its numeric fields.
               </p>
               <article id="vector-feature-result" hidden>
                 <div class="vector-feature-result-heading">
@@ -1156,7 +1195,7 @@
               </article>
             </div>
           </section>
-          <section id="vector-time-series" role="tabpanel"
+          <section id="vector-time-series" role="region"
             aria-labelledby="map-inspection-tab-time-series" hidden>
             <header class="vector-time-series-header">
               <div class="vector-plot-modes" role="group" aria-label="What to plot">
@@ -1263,7 +1302,7 @@
                 aria-controls="map" disabled>Zoom to feature</button>
             </div>
           </section>
-          <section id="vector-feature-profile" role="tabpanel"
+          <section id="vector-feature-profile" role="region"
             aria-labelledby="map-inspection-tab-feature-profile" hidden>
             <header class="vector-time-series-header">
               <div class="vector-plot-modes" role="group" aria-label="What to plot">
@@ -1365,8 +1404,44 @@
                 aria-controls="map" disabled>Zoom to feature</button>
             </div>
           </section>
-          <section id="map-histogram-panel" role="tabpanel"
+          <section id="histogram-placement-page" class="task-page" aria-labelledby="histogram-placement-title" hidden>
+            <div class="histogram-task-header" id="histogram-placement-header">
+              <h2 id="histogram-placement-title" class="task-heading" tabindex="-1">Inspect area histogram</h2>
+            </div>
+            <p id="histogram-placement-hint" class="task-description">Add a raster layer, then click the map to sample it.</p>
+            <div id="histogram-placement-controls">
+              <div id="raster-sampling-editor">
+                <div id="raster-map-box-controls" title="Alt + scroll over the map to resize the box.">
+                  <label class="sampling-width-title" for="raster-sample-window-range">Box width</label>
+                  <div class="raster-sample-window-size">
+                    <input id="raster-sample-window-range" type="range" min="0" max="1000" step="any"
+                      aria-describedby="raster-box-scroll-hint raster-sample-window-status" />
+                    <label class="sampling-width-number">
+                      <span class="visually-hidden">Exact box width in kilometers</span>
+                      <input id="raster-sample-window-number" type="number" min="1" step="1" value="600"
+                        inputmode="numeric" aria-describedby="raster-box-scroll-hint raster-sample-window-status" />
+                      <span aria-hidden="true">km</span>
+                    </label>
+                  </div>
+                  <span id="raster-box-scroll-hint" class="visually-hidden">Alt + scroll over the map to resize the box.</span>
+                </div>
+                <p id="raster-sample-window-status" class="raster-sample-window-status visually-hidden"
+                  role="status" aria-live="polite" aria-atomic="true"></p>
+              </div>
+            </div>
+          </section>
+          <section id="map-histogram-panel" role="region"
             aria-labelledby="map-click-histogram" hidden>
+            <div class="histogram-task-header" id="histogram-result-header">
+              <h2 id="histogram-result-title" class="task-heading" tabindex="-1">Area histogram</h2>
+              <div id="histogram-header-statistics"></div>
+              <section class="raster-bivariate-controls" id="raster-bivariate-controls"
+                data-eomap-region="raster-interpretation" aria-label="Histogram mode" hidden>
+                <label><input type="checkbox" id="raster-comparison-mode" aria-describedby="raster-bivariate-status"> Compare in 2D</label>
+                <p class="raster-bivariate-status" id="raster-bivariate-status" role="status"></p>
+              </section>
+            </div>
+            <div id="histogram-result-controls"></div>
             <section id="map-histogram-overview" class="raster-histogram-overview"
               aria-label="Visible raster histograms">
               <p class="raster-histogram-empty" id="raster-histogram-empty">
@@ -1386,13 +1461,7 @@
               <svg class="raster-bivariate-histogram" id="raster-bivariate-histogram"
                 viewBox="0 0 660 620" preserveAspectRatio="xMinYMin meet"
                 role="group" tabindex="-1" hidden></svg>
-              <div id="raster-bivariate-axis-controls"></div>
-              <div class="downloads-actions">
-                <button id="calculate-bivariate-x" class="secondary-button" type="button">Analyze X</button>
-                <button id="calculate-bivariate-y" class="secondary-button" type="button">Analyze Y</button>
-              </div>
-              <details class="raster-bivariate-style-ranges" id="raster-bivariate-style-ranges">
-                <summary>Percentiles and colors</summary>
+              <section class="raster-bivariate-style-ranges" id="raster-bivariate-style-ranges" aria-label="Percentiles and colors">
                 <div id="raster-bivariate-panel" hidden>
                   <div class="raster-bivariate-palette-controls">
                     <label for="raster-bivariate-palette">
@@ -1401,7 +1470,7 @@
                     </label>
                     <button class="secondary-button" id="swap-raster-bivariate-axes" type="button">Swap X/Y</button>
                   </div>
-                  <p class="raster-bivariate-range-help">Use the sliders to read percentiles for each raster in the paired sample. <span class="raster-bivariate-style-help">Turn on matching to update its map colors as the percentiles change.</span></p>
+
                   <fieldset class="raster-percentile-controls raster-bivariate-range">
                     <legend>Horizontal (X) · <span id="bivariate-x-range-label"></span></legend>
                     <label for="bivariate-x-lower">
@@ -1423,7 +1492,7 @@
                       <output id="bivariate-x-upper-value" for="bivariate-x-upper"></output>
                     </label>
                     <p id="bivariate-x-range-status" role="status"></p>
-                    <label class="raster-bivariate-rescale"><input id="match-bivariate-x-percentiles" type="checkbox" disabled /><span>Match the map color scale to these percentiles</span></label>
+                    <label class="raster-bivariate-rescale"><input id="match-bivariate-x-percentiles" type="checkbox" disabled /><span>Match map colors to percentiles</span></label>
                   </fieldset>
                   <fieldset class="raster-percentile-controls raster-bivariate-range">
                     <legend>Vertical (Y) · <span id="bivariate-y-range-label"></span></legend>
@@ -1446,7 +1515,7 @@
                       <output id="bivariate-y-upper-value" for="bivariate-y-upper"></output>
                     </label>
                     <p id="bivariate-y-range-status" role="status"></p>
-                    <label class="raster-bivariate-rescale"><input id="match-bivariate-y-percentiles" type="checkbox" disabled /><span>Match the map color scale to these percentiles</span></label>
+                    <label class="raster-bivariate-rescale"><input id="match-bivariate-y-percentiles" type="checkbox" disabled /><span>Match map colors to percentiles</span></label>
                   </fieldset>
                   <details class="raster-bivariate-color-key">
                     <summary>Color key</summary>
@@ -1461,7 +1530,7 @@
                     <p class="raster-bivariate-explanation">The histogram color key shows how a pair of X and Y values determines each bin’s color.</p>
                   </details>
                 </div>
-              </details>
+              </section>
               <p class="raster-histogram-status" id="raster-bivariate-statistics-status"
                 role="status" aria-live="polite" aria-atomic="true"></p>
               <dl class="raster-bivariate-axis-key" aria-label="Raster axes">
@@ -1483,6 +1552,7 @@
                   <p class="raster-histogram-detail-layer" id="raster-histogram-detail-layer"></p>
                 </div>
                 <div class="raster-histogram-actions">
+                  <div id="raster-histogram-statistics-menu"></div>
                   <button class="secondary-button" id="retry-raster-statistics"
                     type="button" hidden>Retry</button>
                 </div>
@@ -1495,20 +1565,8 @@
                   role="status" aria-live="polite" aria-atomic="true"></p>
               </div>
             </section>
-            <section class="raster-bivariate-controls" id="raster-bivariate-controls"
-              data-eomap-region="raster-interpretation" aria-label="Histogram mode">
-              <label for="raster-comparison-mode">
-                <span class="visually-hidden">Histogram mode</span>
-                <select id="raster-comparison-mode" aria-describedby="raster-bivariate-status">
-                  <option value="overlay">1D – visible rasters</option>
-                  <option value="bivariate">2D – compare rasters</option>
-                </select>
-              </label>
-              <p class="raster-bivariate-status" id="raster-bivariate-status"
-                role="status" aria-live="polite" aria-atomic="true"></p>
-            </section>
           </section>
-<section id="vector-filter-panel" hidden role="tabpanel"
+<section id="vector-filter-panel" hidden role="region"
   aria-labelledby="map-inspection-tab-filter vector-filter-title">
   <header class="layer-style-header">
     <h2>Filter features</h2>
@@ -1540,13 +1598,24 @@
   <p id="vector-filter-help" class="vector-filter-help">Counts cover the whole layer. Filtering also applies to labels,
     feature inspection, and new feature plots. Colors and class ranges stay the same.</p>
 </section>
-<section id="layer-style-editor" hidden role="tabpanel"
-      aria-labelledby="map-inspection-tab-style layer-style-title">
-      <header class="layer-style-header">
-        <h2 id="layer-style-heading">Style layer</h2>
-      </header>
-      <p id="layer-style-title"></p>
-      <button id="filter-styled-vector-layer" class="secondary-button" type="button" hidden>Filter features…</button>
+        </div>
+      </aside>
+      <section id="layer-style-editor" class="layer-style-sheet" popover="manual" data-map-panel data-pixel-picker-obstacle="left" hidden aria-labelledby="layer-style-title">
+        <header class="layer-style-header">
+          <strong id="layer-style-heading">Layer style</strong>
+          <button type="button" id="close-layer-style" class="sheet-action" aria-label="Close style editor" title="Close style editor">
+            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </header>
+        <div class="layer-style-target">
+          <h2 id="layer-style-title"></h2>
+          <button type="button" id="reset-raster-style" class="sheet-action" hidden>Reset style</button>
+        </div>
+        <div id="drawing-style-host"></div>
+        <div id="paired-style-host" hidden>
+          <h3>Paired raster colors</h3><p id="paired-style-label"></p>
+          <label>Coordinated palette <select id="paired-style-palette"></select></label>
+        </div>
       <div class="layer-style-body">
         <label class="layer-style-opacity" for="layer-style-opacity">
           <span>Layer opacity</span>
@@ -1554,23 +1623,87 @@
           <output id="layer-style-opacity-value" for="layer-style-opacity"></output>
         </label>
         <p id="layer-style-note"></p>
+        <button id="filter-styled-vector-layer" class="secondary-button" type="button" hidden>Filter features…</button>
         <section id="layer-vector-style" class="vector-style-controls"
           aria-labelledby="vector-style-heading" hidden>
           <h3 id="vector-style-heading">Vector symbol</h3>
-          <label class="vector-style-mode" for="vector-style-mode">
-            <span>Color features by</span>
-            <select id="vector-style-mode">
-              <option value="single">Single color</option>
-              <option value="categories">Categories</option>
-              <option value="graduated">Numeric ranges</option>
-            </select>
-          </label>
-          <fieldset id="vector-category-fields" class="vector-category-controls" hidden>
-            <legend>Categories</legend>
+          <fieldset id="vector-style-mode" class="vector-color-modes">
+            <legend>Feature colors</legend>
+            <div class="style-segments">
+              <label><input type="radio" name="feature-color-mode" value="single" checked><span>Single color</span></label>
+              <label><input type="radio" name="feature-color-mode" value="categories"><span>Categories</span></label>
+              <label><input type="radio" name="feature-color-mode" value="graduated"><span>Numeric ranges</span></label>
+            </div>
             <label class="vector-style-attribute" for="vector-category-field">
-              <span>Attribute field</span>
+              <span>Color field</span>
               <select id="vector-category-field"></select>
             </label>
+            <label class="vector-style-attribute" for="vector-graduated-field">
+              <span>Color field</span>
+              <select id="vector-graduated-field"></select>
+            </label>
+          </fieldset>
+          <fieldset class="vector-label-controls">
+            <legend>Map labels</legend>
+            <label class="vector-label-toggle" for="vector-label-enabled">
+              <input id="vector-label-enabled" type="checkbox" aria-controls="vector-label-fields" />
+              <span>Show labels</span>
+            </label>
+            <div id="vector-label-fields" class="vector-style-group vector-label-fields" hidden>
+              <label for="vector-label-field">
+                <span>Label by</span>
+                <select id="vector-label-field"></select>
+              </label>
+              <details class="vector-label-options"><summary>Label appearance</summary><div class="vector-style-group">
+              <label for="vector-label-placement">
+                <span>Placement</span>
+                <select id="vector-label-placement"></select>
+              </label>
+              <label for="vector-label-font-family">
+                <span>Font</span>
+                <select id="vector-label-font-family">
+                  <option value="SansSerif">Sans serif</option>
+                  <option value="Serif">Serif</option>
+                  <option value="Monospaced">Monospaced</option>
+                </select>
+              </label>
+              <label for="vector-label-font-weight">
+                <span>Weight</span>
+                <select id="vector-label-font-weight">
+                  <option value="normal">Normal</option>
+                  <option value="bold">Bold</option>
+                </select>
+              </label>
+              <label for="vector-label-font-size">
+                <span>Font size</span>
+                <input id="vector-label-font-size" type="number"
+                  min="6" max="72" step="1" />
+              </label>
+              <label for="vector-label-minimum-zoom">
+                <span>Minimum zoom</span>
+                <input id="vector-label-minimum-zoom" type="number"
+                  min="0" max="22" step="1" />
+              </label>
+              <label for="vector-label-font-color">
+                <span>Font color</span>
+                <input id="vector-label-font-color" type="color" />
+              </label>
+              <label for="vector-label-halo-color">
+                <span>Halo color</span>
+                <input id="vector-label-halo-color" type="color" />
+              </label>
+              <label for="vector-label-halo-width">
+                <span>Halo width</span>
+                <input id="vector-label-halo-width" type="number"
+                  min="0" max="10" step="0.5" />
+              </label>
+              </div></details>
+            </div>
+            <p id="vector-label-note" class="vector-label-note"></p>
+          </fieldset>
+          <figure id="vector-style-preview" class="style-preview" hidden><figcaption>Style preview</figcaption><div></div></figure>
+          <fieldset id="vector-category-fields" class="vector-category-controls" hidden>
+            <legend>Categories</legend>
             <div id="vector-category-no-value-slot" hidden>
               <div id="vector-no-value-style" class="vector-no-value-style"
                 role="group" aria-labelledby="vector-no-value-heading">
@@ -1619,10 +1752,6 @@
           </fieldset>
           <fieldset id="vector-graduated-fields" class="vector-graduated-controls" hidden>
             <legend>Numeric ranges</legend>
-            <label class="vector-style-attribute" for="vector-graduated-field">
-              <span>Attribute field</span>
-              <select id="vector-graduated-field"></select>
-            </label>
             <div id="vector-graduated-no-value-slot" hidden></div>
             <div class="vector-graduated-options">
               <label for="vector-graduated-method">
@@ -1696,78 +1825,16 @@
                 min="1" max="64" step="1" />
             </label>
           </div>
-          <fieldset class="vector-label-controls">
-            <legend>Labels</legend>
-            <label class="vector-label-toggle" for="vector-label-enabled">
-              <input id="vector-label-enabled" type="checkbox" aria-controls="vector-label-fields" />
-              <span>Show labels</span>
-            </label>
-            <div id="vector-label-fields" class="vector-style-group vector-label-fields" hidden>
-              <label for="vector-label-field">
-                <span>Label by</span>
-                <select id="vector-label-field"></select>
-              </label>
-              <label for="vector-label-placement">
-                <span>Placement</span>
-                <select id="vector-label-placement"></select>
-              </label>
-              <label for="vector-label-font-family">
-                <span>Font</span>
-                <select id="vector-label-font-family">
-                  <option value="SansSerif">Sans serif</option>
-                  <option value="Serif">Serif</option>
-                  <option value="Monospaced">Monospaced</option>
-                </select>
-              </label>
-              <label for="vector-label-font-weight">
-                <span>Weight</span>
-                <select id="vector-label-font-weight">
-                  <option value="normal">Normal</option>
-                  <option value="bold">Bold</option>
-                </select>
-              </label>
-              <label for="vector-label-font-size">
-                <span>Font size</span>
-                <input id="vector-label-font-size" type="number"
-                  min="6" max="72" step="1" />
-              </label>
-              <label for="vector-label-minimum-zoom">
-                <span>Minimum zoom</span>
-                <input id="vector-label-minimum-zoom" type="number"
-                  min="0" max="22" step="1" />
-              </label>
-              <label for="vector-label-font-color">
-                <span>Font color</span>
-                <input id="vector-label-font-color" type="color" />
-              </label>
-              <label for="vector-label-halo-color">
-                <span>Halo color</span>
-                <input id="vector-label-halo-color" type="color" />
-              </label>
-              <label for="vector-label-halo-width">
-                <span>Halo width</span>
-                <input id="vector-label-halo-width" type="number"
-                  min="0" max="10" step="0.5" />
-              </label>
-            </div>
-            <p id="vector-label-note" class="vector-label-note"></p>
-          </fieldset>
           <p id="vector-style-status" class="vector-style-status"
             role="status" aria-live="polite" aria-atomic="true"></p>
         </section>
         <div id="layer-raster-style"><section
                         class="raster-appearance-controls"
                         id="raster-appearance-controls"
-                        aria-labelledby="raster-appearance-heading"
+                        aria-label="Raster colors"
                         aria-hidden="true"
                         hidden
                       >
-                        <div class="raster-appearance-heading">
-                          <div>
-                            <h3 id="raster-appearance-heading">Raster appearance</h3>
-                            <p class="raster-appearance-layer" id="raster-appearance-layer" hidden></p>
-                          </div>
-                        </div>
                         <div class="raster-appearance-body">
                           <label class="raster-appearance-mode" for="raster-appearance-mode">
                             <span>Style mode</span>
@@ -1803,75 +1870,70 @@
                             </label>
                             <button id="reverse-raster-colors" class="secondary-button" type="button">Reverse colors</button>
                           </div>
-                          <details class="raster-style-exact-controls">
-                            <summary>Exact values, colors and opacity</summary>
-                            <div class="raster-style-exact-controls-body">
-                              <div class="raster-style-stops">
-                                <label for="raster-minimum">
-                                  <span>Display minimum</span>
-                                  <input id="raster-minimum" type="number" step="any" aria-describedby="raster-style-error" />
-                                </label>
-                                <input id="raster-minimum-color" type="color" aria-label="Minimum color" aria-describedby="raster-style-error" />
-                                <label for="raster-minimum-opacity">
-                                  <span>Opacity %</span>
-                                  <input id="raster-minimum-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Minimum color opacity (%)" aria-describedby="raster-style-error" />
-                                </label>
-                                <label for="raster-midpoint">
-                                  <span>Display midpoint</span>
-                                  <input id="raster-midpoint" type="number" step="any" aria-describedby="raster-style-error" />
-                                </label>
-                                <input id="raster-midpoint-color" type="color" aria-label="Midpoint color" aria-describedby="raster-style-error" />
-                                <label for="raster-midpoint-opacity">
-                                  <span>Opacity %</span>
-                                  <input id="raster-midpoint-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Midpoint color opacity (%)" aria-describedby="raster-style-error" />
-                                </label>
-                                <label for="raster-maximum">
-                                  <span>Display maximum</span>
-                                  <input id="raster-maximum" type="number" step="any" aria-describedby="raster-style-error" />
-                                </label>
-                                <input id="raster-maximum-color" type="color" aria-label="Maximum color" aria-describedby="raster-style-error" />
-                                <label for="raster-maximum-opacity">
-                                  <span>Opacity %</span>
-                                  <input id="raster-maximum-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Maximum color opacity (%)" aria-describedby="raster-style-error" />
-                                </label>
-                              </div>
-                              <div class="raster-legend" id="raster-legend" role="img"></div>
-                              <div class="raster-legend-labels" aria-hidden="true">
-                                <span><small>Minimum</small><span id="raster-legend-minimum"></span></span>
-                                <span><small>Midpoint</small><span id="raster-legend-midpoint"></span></span>
-                                <span><small>Maximum</small><span id="raster-legend-maximum"></span></span>
-                              </div>
-                              <ul id="raster-override-legend" class="map-layer-legend-list" hidden></ul>
-                              <p class="raster-style-error" id="raster-style-error" role="status"></p>
+                          <div class="raster-scale">
+                            <div class="raster-legend" id="raster-legend" role="img"></div>
+                            <div class="raster-legend-labels" aria-hidden="true">
+                              <span id="raster-legend-minimum"></span>
+                              <span id="raster-legend-midpoint"></span>
+                              <span id="raster-legend-maximum"></span>
                             </div>
+                          </div>
+                          <ul id="raster-override-legend" class="map-layer-legend-list" hidden></ul>
+                          <details class="raster-style-exact-controls" open>
+                            <summary>Color stops</summary>
+                            <table class="raster-stop-table" aria-label="Color stops">
+                              <thead>
+                                <tr><th scope="col">Stop</th><th scope="col">Value</th><th scope="col">Color</th><th scope="col">Opacity %</th></tr>
+                              </thead>
+                              <tbody>
+                                <tr>
+                                  <th scope="row"><label for="raster-minimum">Minimum</label></th>
+                                  <td><input id="raster-minimum" type="number" step="any" aria-label="Minimum value" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-minimum-color" type="color" aria-label="Minimum color" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-minimum-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Minimum color opacity (%)" aria-describedby="raster-style-error" /></td>
+                                </tr>
+                                <tr>
+                                  <th scope="row"><label for="raster-midpoint">Midpoint</label></th>
+                                  <td><input id="raster-midpoint" type="number" step="any" aria-label="Midpoint value" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-midpoint-color" type="color" aria-label="Midpoint color" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-midpoint-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Midpoint color opacity (%)" aria-describedby="raster-style-error" /></td>
+                                </tr>
+                                <tr>
+                                  <th scope="row"><label for="raster-maximum">Maximum</label></th>
+                                  <td><input id="raster-maximum" type="number" step="any" aria-label="Maximum value" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-maximum-color" type="color" aria-label="Maximum color" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-maximum-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Maximum color opacity (%)" aria-describedby="raster-style-error" /></td>
+                                </tr>
+                              </tbody>
+                            </table>
                           </details>
-                          <div class="raster-value-override">
-                            <label class="raster-value-toggle">
-                              <input id="raster-value-override-enabled" type="checkbox" aria-controls="raster-value-override-fields" />
-                              Style one value separately
-                            </label>
-                            <div id="raster-value-override-fields" class="raster-style-stops" hidden>
-                              <label>Pixel value<input id="raster-override-value" type="number" step="any" value="0" aria-describedby="raster-override-error" /></label>
-                              <label>Color<input id="raster-override-color" type="color" value="#e57149" aria-label="Color for matching pixels" /></label>
-                              <label>Opacity %<input id="raster-override-opacity" type="number" min="0" max="100" step="any" value="0" aria-label="Opacity for matching pixels (%)" aria-describedby="raster-override-error" /></label>
-                              <p class="raster-category-guidance">0% opacity hides pixels with this exact value.</p>
+                          <p class="raster-style-error" id="raster-style-error" role="status"></p>
+                          <section class="raster-color-rules" aria-labelledby="raster-color-rules-heading">
+                            <div class="color-rule-actions">
+                              <h4 id="raster-color-rules-heading">Color rules</h4>
+                              <button id="add-raster-exact-value" class="sheet-action" type="button" aria-controls="raster-value-override-fields">+ Exact value</button>
+                              <button id="add-raster-color-range" class="sheet-action" type="button" aria-controls="raster-color-ranges">+ Range</button>
+                            </div>
+                            <fieldset id="raster-value-override-fields" class="raster-rule" hidden>
+                              <legend>Exact value <button id="remove-raster-exact-value" class="sheet-action" type="button" aria-label="Remove exact value">Remove</button></legend>
+                              <div class="raster-category-fields">
+                                <label>Pixel value<input id="raster-override-value" type="number" step="any" value="0" aria-describedby="raster-override-error" /></label>
+                                <label>Color<input id="raster-override-color" type="color" value="#e57149" aria-label="Color for matching pixels" /></label>
+                                <label>Opacity %<input id="raster-override-opacity" type="number" min="0" max="100" step="any" value="0" aria-label="Opacity for matching pixels (%)" aria-describedby="raster-override-error" /></label>
+                              </div>
                               <p id="raster-override-error" class="raster-style-error" role="status"></p>
-                            </div>
-                          </div>
-                          <div class="raster-value-override">
-                            <p id="raster-range-guidance" class="raster-category-guidance" hidden>Leave either bound blank for an open-ended range. Add up to 16 ranges. The exact value takes priority, then the first matching range. Other values use the color gradient.</p>
+                            </fieldset>
                             <div id="raster-color-ranges" class="raster-category-rows"></div>
-                            <div class="raster-style-actions">
-                              <button id="add-raster-color-range" class="secondary-button" type="button">Add color range</button>
-                            </div>
+                            <p id="raster-range-guidance" class="raster-category-guidance" hidden>Both ends are inclusive. Leave either end blank for an open range. The exact value takes priority, then the first matching range.</p>
                             <p id="raster-range-error" class="raster-style-error" role="status"></p>
-                          </div>
+                          </section>
                           </div>
                           <section id="raster-categorical-editor" class="raster-categorical-editor" aria-labelledby="raster-category-heading" hidden>
                             <h4 id="raster-category-heading">Categories</h4>
                             <p class="raster-category-guidance">Match exact whole-number values. Add at least one category to apply categorical styling. Incomplete edits keep the last valid style on the map.</p>
-                            <div id="raster-category-csv-import" class="raster-category-csv-import" aria-busy="false">
-                              <label for="raster-category-csv-file">Import categories from CSV</label>
+                            <details id="raster-category-csv-import" class="raster-category-csv-import" aria-busy="false">
+                              <summary>Import categories from CSV</summary>
+                              <label for="raster-category-csv-file">Category CSV file</label>
                               <input id="raster-category-csv-file" type="file" accept=".csv,text/csv" aria-describedby="raster-category-csv-guidance raster-category-csv-status" />
                               <p id="raster-category-csv-guidance" class="raster-category-guidance">Required headers: value, label, color. Optional header: opacity. Opacity values range from 0 to 1; omitted or blank values default to 1. Use #RRGGBB colors. Up to 256 categories and 128 KiB. Preview before replacing the current table; unmapped settings are preserved.</p>
                               <p id="raster-category-csv-status" class="raster-category-guidance" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -1889,7 +1951,7 @@
                                   <button id="cancel-raster-category-csv" class="secondary-button" type="button" disabled>Cancel import</button>
                                 </div>
                               </div>
-                            </div>
+                            </details>
                             <div id="raster-category-rows" class="raster-category-rows"></div>
                             <div class="raster-category-add">
                               <button id="add-raster-category" class="secondary-button" type="button">Add category</button>
@@ -1921,20 +1983,12 @@
                             aria-live="polite"
                             aria-atomic="true"
                           ></p>
-                          <div class="raster-style-actions">
-                            <button class="secondary-button" id="reset-raster-style" type="button">
-                              Reset style
-                            </button>
-                            <button class="secondary-button" id="open-raster-histogram-analysis" type="button">
-                              Open histograms
-                            </button>
-                          </div>
+
                         </div>
                       </section></div>
       </div>
     </section>
-        </div>
-      </aside>
+
     </main>
 
     <dialog id="models-clear-dialog" class="models-clear-dialog" aria-labelledby="models-clear-title" aria-describedby="models-clear-warning models-clear-progress">
@@ -2009,13 +2063,35 @@
       </form>
     </dialog>
 
+    <dialog id="shared-map-review" class="saved-map-view-dialog" aria-labelledby="shared-map-review-heading">
+      <form>
+        <h2 id="shared-map-review-heading">Review datasets shared by this map</h2>
+        <ul data-datasets></ul>
+        <div data-restricted>
+          <label><input name="confirmed" type="checkbox"> I have permission to share the listed datasets with anyone who has the map link and password.</label>
+          <label data-password-label for="shared-map-new-password">Map password</label>
+          <input id="shared-map-new-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256">
+        </div>
+        <div class="saved-map-view-dialog-actions"><button type="button" data-cancel>Back</button><button type="submit">Publish map</button></div>
+      </form>
+    </dialog>
+    <dialog id="shared-map-unlock" class="saved-map-view-dialog" aria-labelledby="shared-map-unlock-heading">
+      <form>
+        <h2 id="shared-map-unlock-heading">Open shared map</h2>
+        <label for="shared-map-password">Map password</label>
+        <input id="shared-map-password" name="password" type="password" autocomplete="current-password" maxlength="256" aria-describedby="shared-map-password-help" required>
+        <p id="shared-map-password-help">Ask the person who shared this map for its password.</p>
+        <p role="status"></p>
+        <div class="saved-map-view-dialog-actions"><button type="button" data-cancel>Cancel</button><button type="submit">Open map</button></div>
+      </form>
+    </dialog>
     <dialog id="publish-map-dialog" class="saved-map-view-dialog" aria-labelledby="publish-map-heading">
       <form id="publish-map-form">
         <h2 id="publish-map-heading">Publish map</h2>
         <p class="models-help" data-private-result-notice hidden>Private result previews will not be published. The shared map includes only its other saved layers.</p>
         <p>Create a named map with your selected layers, styling, and starting view. Viewers can explore it without the catalog.</p>
         <p>Uploaded polygons stay private to this browser. Other browsers can open the map, but cannot open your uploaded layers.</p>
-        <p>Drawings saved through Planning are included as linked layers. Anyone with this map link can read their latest saved polygons; only the browser that created a drawing can edit it.</p>
+        <p>Drawings saved through Planning are included as linked layers. People who can open this map can read the latest saved polygons. Only the browser that created a drawing can edit it.</p>
         <fieldset id="publish-map-fields">
           <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off"></label>
           <label>Map subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
@@ -2025,10 +2101,10 @@
           <p>Shared layers stay live. You'll get a private link to edit this map later.</p>
         </fieldset>
         <div id="publish-map-result" hidden>
-          <label>Public map link<input id="publish-map-url" readonly></label>
+          <label>Shared map link<input id="publish-map-url" readonly></label>
           <div class="saved-map-view-dialog-actions">
             <a id="publish-map-open" target="_blank" rel="noopener">Open shared map</a>
-            <button id="publish-map-copy" type="button" class="secondary-button">Copy public link</button>
+            <button id="publish-map-copy" type="button" class="secondary-button">Copy shared map link</button>
           </div>
           <label>Private edit link<input id="publish-map-edit-link" readonly spellcheck="false" aria-describedby="publish-map-edit-help"></label>
           <p id="publish-map-edit-help">Save this link somewhere private. Anyone with it can edit this map.</p>
@@ -2039,7 +2115,7 @@
         </div>
         <p id="publish-map-status" role="status" aria-live="polite"></p>
         <div class="saved-map-view-dialog-actions">
-          <button id="publish-map-submit" type="submit">Create map link</button>
+          <button id="publish-map-submit" type="submit">Review and publish</button>
           <button id="publish-map-close" type="button" class="secondary-button">Cancel</button>
         </div>
       </form>
@@ -2051,8 +2127,8 @@
         <legend class="visually-hidden">Workspace panels</legend>
         <label><input type="checkbox" data-visitor-control="catalog"> Catalog</label>
         <label class="visitor-panel-initial"><input type="checkbox" data-visitor-panel-open="catalog"> Open Catalog when the map loads</label>
-        <label><input type="checkbox" data-visitor-control="mapContents"> Map contents</label>
-        <label class="visitor-panel-initial"><input type="checkbox" data-visitor-panel-open="mapContents"> Open Map contents when the map loads</label>
+        <label><input type="checkbox" data-visitor-control="mapContents"> Map layers</label>
+        <label class="visitor-panel-initial"><input type="checkbox" data-visitor-panel-open="mapContents"> Open Map layers when the map loads</label>
       </fieldset>
       <label><input type="checkbox" data-visitor-control="inspectAndSelect"> Inspect and select</label>
       <fieldset data-visitor-inspection-children>
@@ -2093,6 +2169,18 @@
         <a id="raster-download-file-link" class="primary-button" download hidden>Download GeoTIFF</a>
       </footer>
     </section>
+    <dialog id="catalog-key-dialog" aria-labelledby="catalog-key-title">
+      <form id="catalog-key-form">
+        <h2 id="catalog-key-title">Catalog access</h2>
+        <p id="catalog-key-groups"></p>
+        <label for="catalog-key-value">Paste your complete access key</label>
+        <textarea id="catalog-key-value" rows="6" cols="42" spellcheck="false" autocomplete="off" maxlength="4096" required></textarea>
+        <p id="catalog-key-status" role="status"></p>
+        <button type="submit">Use key</button>
+        <button type="button" id="catalog-key-forget" hidden>End catalog access</button>
+        <button type="button" id="catalog-key-close">Close</button>
+      </form>
+    </dialog>
     <script type="module" src="/src/main.js"></script>
 
   </body>

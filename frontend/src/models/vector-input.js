@@ -22,9 +22,10 @@
 
 /** Recipe-declared vector selection and its required attribute selectors.
  * @typedef {Object} VectorInputDefinition
- * @property {"vector"} type Input family.
+ * @property {"vector"|"optional_vector"} type Input family.
  * @property {string} label User-facing layer selector label.
- * @property {"polygon"} [geometry] Restrict the input to polygon layers when specified.
+ * @property {"point"|"polygon"} [geometry] Restrict the chooser to layers of this geometry family.
+ * @property {string} [emptyChoiceLabel] Meaning of running the tool without choosing this layer.
  * @property {Object<string,VectorFieldDefinition>} [fields] Named field selectors; absent or empty for a source-only input.
  * @property {VectorInputRowsDefinition} [rows] Optional repeated controls, with at least one row and no maximum count.
  */
@@ -52,6 +53,7 @@
  * @property {Object<string,string>} fields Chosen attribute name for each configured role.
  * @property {VectorInputRowValue[]} [rows] Ordered row values when the recipe declares repeated controls.
  * @property {Object<string,string[]>} [capturedRowFields] Saved field names available for each row role without reading the original source.
+ * @property {VectorInputSource} [capturedSource] Original fields and labeled selection captured from the map.
  * @property {Object|null} capturedSelection Original run's source/layer and predicate, or null for live input.
  * @property {string} selectionError User-facing reason a live layer is unavailable, or an empty string.
  */
@@ -144,12 +146,15 @@ function captureVectorFields(values, definitions, source, context = "") {
  * are scanned here. Captured run inputs are reauthorized by Processing.
  * @param {VectorInputState} state Editable source and field choices.
  * @param {VectorInputDefinition} definition Required field labels and kinds.
- * @return {VectorInputValue} Detached invocation value for one Processing submission.
+ * @return {VectorInputValue|null} Detached invocation value, or null for a declared empty choice.
  * @throws {Error} If the source, a required field or a row choice is unavailable, or no configured rows remain.
  */
 function captureVectorInput(state, definition) {
-    const source = state.vectors.find(value => value.key === state.vectorKey);
-    if (!source && !state.capturedSelection) throw new Error(`Choose a layer for ${definition.label}.`);
+    const source = state.vectors.find(value => value.key === state.vectorKey) ?? state.capturedSource;
+    if (!source && !state.capturedSelection) {
+        if (definition.emptyChoiceLabel && !state.selectionError) return null;
+        throw new Error(state.selectionError || `Choose a layer for ${definition.label}.`);
+    }
     const count = state.featureScope === "all" ? source?.featureCounts?.total : source?.featureCounts?.matched;
     if (count === 0) throw new Error("No features match. Add a feature or change the layer filter.");
     const fields = captureVectorFields(state.fields, definition.fields ?? {}, source);
@@ -183,17 +188,18 @@ function refreshVectorInput(state, definition, context) {
     if (state.vectorKey && !state.vectors.some(source => source.key === state.vectorKey)) {
         state.vectorKey = "";
         Object.assign(state, createClearedVectorFields(state, definition));
-        state.selectionError = "Add the vector dataset to Map contents, or choose another dataset.";
+        state.selectionError = "Add the vector dataset to Map layers, or choose another dataset.";
     }
 }
 
 /** Restore the original run's fields and rows without guessing a matching map view.
  * @param {VectorInputState} state Newly created editable input.
- * @param {VectorInputValue} value Validated saved invocation input.
+ * @param {VectorInputValue|null} value Validated saved invocation input or its declared empty choice.
  * @param {VectorInputDefinition} definition Installed declaration for the saved recipe version.
  * @return {void}
  */
 function restoreVectorInput(state, value, definition) {
+    if (value === null) return;
     Object.assign(state, {vectorKey: "", capturedSelection: structuredClone(value.selection), fields: structuredClone(value.fields)});
     if (definition.rows) Object.assign(state, {rows: structuredClone(value.rows),
         capturedRowFields: Object.fromEntries(Object.keys(definition.rows.fields).map(role => [role, [...new Set(value.rows.map(row => row.fields[role]))]]))});
@@ -210,12 +216,13 @@ export function savedVectorLayerName(selection, names, label = selection.layerNa
 }
 
 /** Describe a saved vector input using configured field labels and its captured filter.
- * @param {VectorInputValue} value Validated saved invocation input.
+ * @param {VectorInputValue|null} value Saved vector selection or the declared empty choice.
  * @param {VectorInputDefinition} definition Installed field labels.
  * @param {{describeFilter:(filter:Object,names?:Object<string,string>)=>string,vectorInputNames?:Object<string,string>}} formatters Predicate formatter and saved layer names.
  * @return {string} Readable fields and numbered rows followed by the feature selection.
  */
 function describeVectorInput(value, definition, formatters) {
+    if (value === null) return definition.emptyChoiceLabel;
     return [savedVectorLayerName(value.selection, formatters.vectorInputNames),
         ...Object.entries(definition.fields ?? {}).map(([role, field]) => `${field.label}: ${value.fields[role]}`),
         ...(definition.rows ? value.rows.map((row, index) => `${definition.rows.itemLabel} ${index + 1}: ${[
@@ -250,7 +257,7 @@ class VectorInputView {
         this.root = ui.element("div", "", "models-spatial-input");
         this.source = ui.element("select"); this.source.required = true;
         this.source.addEventListener("change", () => callbacks.onInput(name, {
-            vectorKey: this.source.value, capturedSelection: null,
+            vectorKey: this.source.value === "empty-choice" ? "" : this.source.value, capturedSelection: null, capturedSource: undefined,
             ...createClearedVectorFields(this.state, definition), ...(definition.rows ? {capturedRowFields: {}} : {}), selectionError: "",
         }));
         this.scope = ui.element("select");
@@ -361,12 +368,20 @@ class VectorInputView {
      */
     render(state) {
         this.state = state;
-        const source = state.vectors.find(value => value.key === state.vectorKey);
-        const captured = !source && state.capturedSelection;
-        this.ui.options(this.source, [{value: "", label: captured ? "Layer and filter from original run" : "Choose a vector layer…"},
-            ...state.vectors.map(value => ({value: value.key, label: value.label}))], state.vectorKey);
-        this.source.required = !captured;
-        this.scope.value = state.featureScope; this.scope.disabled = Boolean(captured);
+        const source = state.vectors.find(value => value.key === state.vectorKey) ?? state.capturedSource;
+        const captured = !state.vectorKey && state.capturedSelection;
+        const emptyLabel = this.definition.emptyChoiceLabel;
+        const options = [];
+        if (!emptyLabel || captured || state.selectionError) {
+            options.push({value: "", label: state.capturedSource?.label ?? (captured ? "Layer and filter from original run" : "Choose a vector layer…")});
+        }
+        if (emptyLabel) options.push({value: "empty-choice", label: emptyLabel});
+        const selection = emptyLabel && !state.vectorKey && !captured && !state.selectionError ? "empty-choice" : state.vectorKey;
+        this.ui.options(this.source, [...options, ...state.vectors.map(value => ({value: value.key, label: value.label}))], selection);
+        this.source.required = !captured && !emptyLabel;
+        this.scope.value = state.featureScope;
+        this.scope.disabled = Boolean(captured || (emptyLabel && !source));
+        this.scope.parentElement.hidden = Boolean(captured);
         const unavailableFields = [];
         for (const [role, field] of Object.entries(this.definition.fields ?? {})) {
             if (this.renderField(this.fields[role], field, state.fields[role], source, captured ? [state.fields[role]] : null)) unavailableFields.push(field.label);
@@ -380,16 +395,16 @@ class VectorInputView {
                 controls.remove.setAttribute("aria-label", `Remove ${label.toLowerCase()}`);
                 controls.remove.disabled = state.rows.length === 1;
                 for (const [role, field] of Object.entries(this.definition.rows.fields)) {
-                    if (this.renderField(controls.fields[role], field, row.fields[role], source, captured ? state.capturedRowFields[role] : null))
+                    if (this.renderField(controls.fields[role], field, row.fields[role], source, captured ? state.capturedRowFields?.[role] : null))
                         unavailableFields.push(`${label}: ${field.label}`);
                 }
                 for (const name of Object.keys(this.definition.rows.parameters)) controls.parameters[name].value = row.parameters[name];
             });
             this.add.disabled = !source && !captured;
         }
-        this.description.textContent = captured ? `Uses the original run's selection. ${this.ui.describeFilter(captured.filter)}` :
+        this.description.textContent = state.capturedSource ? "Uses the selected features captured when this setup opened." : captured ? `Uses the original run's selection. ${this.ui.describeFilter(captured.filter)}` :
             source ? state.featureScope === "all" ? "All features are included, regardless of the layer's map filter or visibility."
-                : `Uses the layer's filter when you run the tool. ${this.ui.describeFilter(source.filter)}` : "Add a vector dataset to Map contents to choose it here.";
+                : `Uses the layer's filter when you run the tool. ${this.ui.describeFilter(source.filter)}` : emptyLabel ? "" : "Add a vector dataset to Map layers to choose it here.";
         this.status.textContent = state.selectionError || (unavailableFields.length ? `No eligible fields are available for: ${unavailableFields.join(", ")}.` : "");
         try { captureVectorInput(state, this.definition); return true; } catch { return false; }
     }
@@ -404,8 +419,25 @@ class VectorInputView {
  */
 function buildVectorInputView(ui, callbacks, name, definition) { return new VectorInputView(ui, callbacks, name, definition); }
 
+/** Report whether this recipe input can take the captured geometry and fields.
+ * @param {VectorInputDefinition} definition Recipe declaration.
+ * @param {VectorInputSource} source Captured vector metadata.
+ * @return {boolean} Whether the fields and geometry satisfy the declared roles.
+ */
+function acceptsSelection(definition, source) { return eligibleVectorSources(definition, [source]).length > 0; }
+
+/** Freeze the selected features and preserve their fields for a fresh editable setup.
+ * @param {VectorInputState} state New draft input.
+ * @param {VectorInputSource} source Detached original selection and field metadata.
+ * @return {void}
+ */
+function useSelection(state, source) {
+    state.capturedSource = source;
+    state.capturedSelection = source.selection;
+}
+
 /** Registered vector-selection behavior, reusable by recipes with different field roles.
  * @type {import("./input-handlers.js").ModelInputHandler}
  */
-export const vectorInputHandler = Object.freeze({createDraft: createVectorInputDraft, refresh: refreshVectorInput,
+export const vectorInputHandler = Object.freeze({acceptsSelection, useSelection, createDraft: createVectorInputDraft, refresh: refreshVectorInput,
     capture: captureVectorInput, restore: restoreVectorInput, describe: describeVectorInput, buildView: buildVectorInputView});

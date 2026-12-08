@@ -147,6 +147,10 @@ export function validateRasterStatistics(statistics) {
     if (!sampleValues.every(Number.isFinite)) {
         throw rasterStatisticsContractError("sample values");
     }
+    if (!Number.isFinite(statistics.sampleMean) || !Number.isFinite(statistics.sampleStandardDeviation) ||
+        statistics.sampleStandardDeviation < 0) {
+        throw rasterStatisticsContractError("sample mean or standard deviation");
+    }
     const [sampleMinimum, sampleMaximum, p05, p50, p95] = sampleValues;
     if (!(
         sampleMinimum <= p05 &&

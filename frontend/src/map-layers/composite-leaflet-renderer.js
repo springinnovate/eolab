@@ -85,7 +85,7 @@ export class CompositeLeafletRenderer {
             error => {
                 if (frame !== this.selected) return;
                 frame.status = {...frame.status, phase: "error",
-                    message: error instanceof Error ? error.message : "Map contents could not be prepared."};
+                    message: error instanceof Error ? error.message : "Map layers could not be prepared."};
                 this.#report();
             },
         );

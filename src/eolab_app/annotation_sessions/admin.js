@@ -12,14 +12,16 @@ document.querySelector('#accept-delete').addEventListener('click', () => confirm
  * Call the administrator API without storing credentials in JavaScript.
  * @param {string} path API path.
  * @param {string} [method='GET'] HTTP method.
- * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|{editToken:string}|null>}
+ * @param {object} [payload] JSON input for key issuance.
+ * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|CatalogKey[]|string[]|{block:string}|{editToken:string}|null>}
  * Admin list, newly issued edit token, or empty mutation result.
  * @throws {Error} When authentication, storage or transport fails.
  */
-async function request(path, method = 'GET') {
+async function request(path, method = 'GET', payload) {
   const response = await fetch(path, {
     method, credentials: 'same-origin', cache: 'no-store',
-    headers: { 'X-EOLab-Admin': '1' },
+    headers: { 'X-EOLab-Admin': '1', ...(payload && { 'Content-Type': 'application/json' }) },
+    body: payload && JSON.stringify(payload),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -306,3 +308,80 @@ async function changeMapDeletion(map) {
 
 document.querySelector('#refresh-maps').addEventListener('click', loadPublishedMaps);
 loadPublishedMaps();
+
+/** @typedef {{id:string, group_name:string, recipient:string, expires_at:string|null, revoked_at:string|null, active:boolean}} CatalogKey */
+const keyPath = '/api/admin/catalog-keys';
+const keyList = document.querySelector('#catalog-keys');
+const keyGroup = document.querySelector('#key-group');
+const keyStatus = document.querySelector('#keys-status');
+const issuedDialog = document.querySelector('#issued-key-dialog');
+const issuedValue = document.querySelector('#issued-key');
+
+/** Display a fresh key until the administrator closes the dialog.
+ * @param {{block:string}} result Newly issued credential.
+ * @returns {void}
+ */
+function showIssuedKey(result) {
+  issuedValue.value = result.block;
+  issuedDialog.showModal();
+  issuedValue.select();
+}
+issuedDialog.addEventListener('close', () => { issuedValue.value = ''; });
+document.querySelector('#copy-issued-key').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(issuedValue.value); }
+  catch { issuedValue.focus(); issuedValue.select(); }
+});
+
+/** Display the scanned group names and current key inventory.
+ * @returns {Promise<void>}
+ */
+async function loadCatalogKeys() {
+  try {
+    const [keys, groups] = await Promise.all([request(keyPath), request(keyPath + '/groups')]);
+    keyGroup.replaceChildren(...groups.map(name => new Option(name, name)));
+    keyList.replaceChildren();
+    for (const key of keys) {
+      const row = document.createElement('li');
+      const state = key.active ? 'Active' : (key.revoked_at ? 'Revoked' : 'Expired');
+      const until = key.expires_at ? 'Expires ' + new Date(key.expires_at).toLocaleString() : 'No expiration';
+      row.append(document.createTextNode([key.recipient, key.group_name, state, until].join(' · ') + ' '));
+      if (key.active) {
+        for (const action of ['Replace', 'Revoke']) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = action;
+          button.addEventListener('click', async () => {
+            if (!window.confirm(action + ' the key for ' + key.recipient + '? Their current access from this key will end.')) return;
+            button.disabled = true;
+            try {
+              const url = keyPath + '/' + key.id;
+              if (action === 'Replace') showIssuedKey(await request(url + '/replace', 'POST'));
+              else await request(url, 'DELETE');
+              await loadCatalogKeys();
+            } catch (error) { keyStatus.textContent = error.message; }
+            finally { button.disabled = false; }
+          });
+          row.append(button);
+        }
+      }
+      keyList.append(row);
+    }
+    keyStatus.textContent = !groups.length ? 'Scan a folder with a catalog guard to issue a key.' : (!keys.length ? 'No keys issued.' : '');
+  } catch (error) { keyStatus.textContent = error.message; }
+}
+document.querySelector('#refresh-keys').addEventListener('click', loadCatalogKeys);
+document.querySelector('#catalog-key-issue').addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = event.target.querySelector('button');
+  submit.disabled = true;
+  const expires = document.querySelector('#key-expiry').value;
+  try {
+    showIssuedKey(await request(keyPath, 'POST', {
+      group_name: keyGroup.value, recipient: document.querySelector('#key-recipient').value,
+      expires_at: expires ? new Date(expires).toISOString() : null,
+    }));
+    await loadCatalogKeys();
+  } catch (error) { keyStatus.textContent = error.message; }
+  finally { submit.disabled = false; }
+});
+loadCatalogKeys();

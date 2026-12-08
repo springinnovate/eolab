@@ -85,6 +85,9 @@ from eolab_app.processing.downstream_models import (
 )
 from eolab_app.processing.prepared_hydrology import HydrologySources
 from eolab_app.processing import flow_area, flow_area_operation as flow
+from eolab_app.processing import monthly_aet as aet
+from eolab_app.processing import forest_runoff
+from eolab_app.processing import outlet_runoff
 from eolab_app.processing.habitat_runtime import estimate_habitat_completion
 from eolab_app.processing import habitat_input_map as input_map
 from eolab_app.processing import habitat_operation as habitat
@@ -223,6 +226,8 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
         reusable: Optional cache-value extractor; None disables result-cache writes.
         primary_input: Argument bound to the primary raster or temporal source,
             or None when source is None.
+        primary_raster_band: Whether the calculation reads band one or all
+            bands of the primary GeoTIFF, as recorded in Run YAML.
         extra_sources: Additional raster references to authorize and retain with the run.
         execution_inputs: Resolve ephemeral native arguments from the stored plan.
             Operations without a primary source supply a callback accepting None;
@@ -288,6 +293,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
     additional_outputs: tuple[OperationOutput, ...] = ()
     retired_outputs: tuple[str, ...] = ()
     primary_input: str | None = "raster"
+    primary_raster_band: Literal[1, "all"] = 1
     requires_raster_grid: bool = True
     extra_sources: (
         Callable[[Request | Queued | Prepared], dict[str, RasterSourceReference]] | None
@@ -981,6 +987,209 @@ OPERATIONS = MappingProxyType(
                 primary_input="dem",
                 execution_inputs=flow.resolve_flow_sources,
                 progress_descriptions=flow.PROGRESS_DESCRIPTIONS,
+            ),
+            ModelOperation[
+                aet.MonthlyAetInputs, aet.QueuedMonthlyAet, aet.MonthlyAetPlan
+            ](
+                id=aet.OPERATION,
+                primary_raster_band="all",
+                inputs=(("raster", "raster"), ("area", "vector")),
+                parameters=(("ndvi_change", "number"),),
+                output=OperationOutput(
+                    "aet",
+                    "raster",
+                    "map",
+                    "image/tiff",
+                    "Actual evapotranspiration (mm)",
+                ),
+                additional_outputs=tuple(
+                    OperationOutput(
+                        name, "raster", "map", "image/tiff", f"{label} (mm)"
+                    )
+                    for name, label in aet.OUTPUT_LABELS.items()
+                    if name != "aet"
+                ),
+                execution_profile="monthly-aet",
+                queued_type=aet.QueuedMonthlyAet,
+                prepared_type=aet.MonthlyAetPlan,
+                policy_type=aet.MonthlyAetPolicy,
+                bind=lambda inputs, parameters, request_id, label: aet.MonthlyAetInputs(
+                    raster=inputs["raster"],
+                    area=inputs["area"]["selection"],
+                    ndvi_change=parameters["ndvi_change"],
+                ),
+                source=lambda value: (
+                    value.request if isinstance(value, aet.QueuedMonthlyAet) else value
+                ).raster,
+                polygon_inputs=lambda request: {},
+                vector_selections=lambda request: {"area": request.area},
+                queue=lambda request, polygons: PreparedJobPlan(
+                    operation=aet.OPERATION,
+                    specification=aet.QueuedMonthlyAet(request=request).model_dump(
+                        mode="json", by_alias=True
+                    ),
+                    summary={},
+                ),
+                prepare=aet.prepare_aet,
+                execution_inputs=aet.resolve_aet_sources,
+                execution=lambda spec, context: (
+                    aet.monthly_aet_target,
+                    "calculate",
+                    context.aggregate_limits,
+                ),
+                policy=aet.numerical_policy,
+                result=raster.describe_raster_result,
+                outcome=raster.describe_raster_outcome,
+                progress_descriptions=(
+                    ("monthly_aet", "Estimating water loss from plants and soil"),
+                    ("creating_cog", "Writing monthly water-depth maps"),
+                ),
+            ),
+            ModelOperation[
+                forest_runoff.ForestStormInputs,
+                forest_runoff.QueuedForestStorm,
+                forest_runoff.ForestStormPlan,
+            ](
+                id=forest_runoff.OPERATION,
+                inputs=(
+                    ("area", "vector"),
+                    ("forest_area", "optional_vector"),
+                    ("landscape", "landscape_rasters"),
+                ),
+                parameters=(("rainfall_mm", "number"),),
+                output=OperationOutput(
+                    "statistics",
+                    "statistics",
+                    "table",
+                    "text/csv",
+                    "Storm runoff comparison",
+                ),
+                additional_outputs=tuple(
+                    OperationOutput(name, "raster", "map", "image/tiff", label)
+                    for name, label in forest_runoff.DEPTH_MAPS.items()
+                ),
+                execution_profile="storm-runoff",
+                queued_type=forest_runoff.QueuedForestStorm,
+                prepared_type=forest_runoff.ForestStormPlan,
+                policy_type=forest_runoff.ForestRunoffPolicy,
+                bind=forest_runoff.bind_forest_storm,
+                source=None,
+                primary_input=None,
+                polygon_inputs=lambda request: {},
+                vector_selections=lambda request: {
+                    "area": request.area,
+                    **(
+                        {"forest_area": request.forest_area}
+                        if request.forest_area is not None
+                        else {}
+                    ),
+                },
+                extra_sources=forest_runoff.landscape_sources,
+                fixed_input_models=(("landscape", forest_runoff.LandscapeRasters),),
+                queue=lambda request, polygons: PreparedJobPlan(
+                    operation=forest_runoff.OPERATION,
+                    specification=forest_runoff.QueuedForestStorm(
+                        request=request
+                    ).model_dump(mode="json", by_alias=True),
+                    summary={},
+                ),
+                prepare=forest_runoff.prepare_forest_storm,
+                execution_inputs=forest_runoff.resolve_forest_sources,
+                execution=lambda spec, context: (
+                    forest_runoff.forest_storm_target,
+                    "calculate",
+                    context.aggregate_limits,
+                ),
+                policy=lambda spec: forest_runoff.ForestRunoffPolicy(),
+                result=raster.describe_summary_result,
+                outcome=raster.describe_summary_outcome,
+                progress_descriptions=(
+                    (
+                        "forest_runoff",
+                        "Comparing runoff under 2022 cover and the forest scenario",
+                    ),
+                    ("creating_cog", "Writing runoff maps"),
+                ),
+            ),
+            ModelOperation[
+                outlet_runoff.OutletStormInputs,
+                outlet_runoff.QueuedOutletStorm,
+                outlet_runoff.OutletStormPlan,
+            ](
+                id=outlet_runoff.OPERATION,
+                inputs=(
+                    ("area", "vector"),
+                    ("forest_area", "optional_vector"),
+                    ("outlet", "vector"),
+                    ("landscape", "landscape_rasters"),
+                    ("routing", "routing_rasters"),
+                ),
+                parameters=(("rainfall_mm", "number"), ("radius_km", "number")),
+                output=OperationOutput(
+                    "statistics",
+                    "statistics",
+                    "table",
+                    "text/csv",
+                    "Upstream storm runoff",
+                ),
+                additional_outputs=(
+                    OperationOutput(
+                        "catchment", "raster", "map", "image/tiff", "Upstream catchment"
+                    ),
+                    OperationOutput(
+                        "locations",
+                        "vector",
+                        "map",
+                        "application/geopackage+sqlite3",
+                        "Requested and snapped outlet",
+                    ),
+                ),
+                execution_profile="storm-runoff",
+                queued_type=outlet_runoff.QueuedOutletStorm,
+                prepared_type=outlet_runoff.OutletStormPlan,
+                policy_type=outlet_runoff.OutletRunoffPolicy,
+                bind=outlet_runoff.bind_outlet_runoff,
+                primary_input=None,
+                source=None,
+                requires_raster_grid=False,
+                polygon_inputs=lambda request: {},
+                vector_selections=lambda request: {
+                    "area": request.area,
+                    "outlet": request.outlet,
+                    **(
+                        {"forest_area": request.forest_area}
+                        if request.forest_area is not None
+                        else {}
+                    ),
+                },
+                extra_sources=outlet_runoff.outlet_raster_sources,
+                fixed_input_models=(
+                    ("landscape", forest_runoff.LandscapeRasters),
+                    ("routing", outlet_runoff.RoutingRasters),
+                ),
+                queue=lambda request, polygons: PreparedJobPlan(
+                    operation=outlet_runoff.OPERATION,
+                    specification=outlet_runoff.QueuedOutletStorm(
+                        request=request
+                    ).model_dump(mode="json", by_alias=True),
+                    summary={},
+                ),
+                prepare=outlet_runoff.prepare_outlet_storm,
+                execution_inputs=outlet_runoff.resolve_outlet_sources,
+                execution=lambda spec, context: (
+                    outlet_runoff.outlet_runoff_target,
+                    "calculate",
+                    context.aggregate_limits,
+                ),
+                policy=lambda spec: outlet_runoff.OutletRunoffPolicy(),
+                result=raster.describe_summary_result,
+                outcome=raster.describe_summary_outcome,
+                progress_descriptions=(
+                    ("outlet_snap", "Locating the outlet on the river network"),
+                    ("outlet_catchment", "Tracing all land upstream of the outlet"),
+                    ("outlet_runoff", "Comparing storm runoff across the catchment"),
+                    ("outlet_maps", "Writing the catchment and outlet locations"),
+                ),
             ),
             ModelOperation[AggregateJobRequest, UnpreparedCalculation, AggregateSpec](
                 id="raster.aggregate.v1",

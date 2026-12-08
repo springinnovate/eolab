@@ -1,0 +1,151 @@
+"""Authorize use of an authoritative catalog item or attachment before serving its contents."""
+
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from pydantic import TypeAdapter, ValidationError
+
+from eolab_app.catalog.asset_access import get_asset_source_href
+from eolab_app.catalog.folder_access import (
+    Action,
+    CLOSED,
+    FolderRule,
+    PUBLIC_ACCESS_KEY,
+    RESTRICTED_DIRECTORY,
+    RULES_KEY,
+    permits,
+)
+
+RULES = TypeAdapter(tuple[FolderRule, ...])
+CatalogIdentity = tuple[str, str]
+GrantLookup = Callable[
+    [CatalogIdentity, Action, tuple[FolderRule, ...], str | None], Awaitable[bool]
+]
+
+
+class CatalogPermissionDenied(Exception):
+    """This access context cannot use the selected catalog dataset in the requested way."""
+
+
+@dataclass(frozen=True)
+class CatalogDataRequest:
+    """Carry an application's requested use and its current authorization lookup."""
+
+    action: Action | None
+    allows: GrantLookup
+
+
+current_catalog_request: ContextVar[CatalogDataRequest | None] = ContextVar(
+    "current_catalog_request", default=None
+)
+
+
+def reserved_source(href: str | None) -> bool:
+    """Recognize a private mounted URI in catalog records predating admission of guards."""
+    if not href:
+        return False
+    location = urlsplit(href)
+    return location.scheme == "file" and RESTRICTED_DIRECTORY in unquote(
+        location.path
+    ).split("/")
+
+
+def catalog_rules(
+    item: dict[str, Any], asset_key: str | None = None
+) -> tuple[FolderRule, ...]:
+    """Read admitted permissions, including fail-closed handling for legacy sources.
+
+    Args:
+        item: Authoritative internal STAC item, never a browser-submitted document.
+        asset_key: Optional supporting asset; otherwise use the primary dataset's policy.
+
+    Returns:
+        Rules that must all permit access. An empty tuple means ordinary public data.
+        An invalid policy or an unscanned source in the restricted tree is fully locked.
+    """
+    assets = item.get("assets", {})
+    descriptor = assets.get("eolab:descriptor-source", {})
+    target = item.get("properties") or {}
+    if asset_key is not None:
+        target = assets.get(asset_key, {})
+    if RULES_KEY in target:
+        try:
+            rules = RULES.validate_python(target[RULES_KEY], strict=False)
+            return rules or (CLOSED,)
+        except ValidationError:
+            return (CLOSED,)
+    if (
+        PUBLIC_ACCESS_KEY in target
+        or target.get("eolab:access", {}).get("kind") == "guarded"
+    ):
+        return (CLOSED,)
+    if asset_key is not None:
+        if reserved_source(get_asset_source_href(target)):
+            return (CLOSED,)
+        return catalog_rules(item)
+    if reserved_source(descriptor.get("href")) or reserved_source(
+        descriptor.get("primary_href")
+    ):
+        return (CLOSED,)
+    # Recognize private ordinary sources and legacy multipart records. A guarded
+    # attachment on a freshly admitted public primary carries its own policy.
+    if any(
+        RULES_KEY not in asset and reserved_source(get_asset_source_href(asset))
+        for key, asset in assets.items()
+        if key != "eolab:descriptor-source"
+    ):
+        return (CLOSED,)
+    return ()
+
+
+async def require_catalog_use(
+    item: dict[str, Any], action: Action | None = None, asset_key: str | None = None
+) -> bool:
+    """Authorize a source before reading, publishing or delivering cached data.
+
+    Args:
+        item: Catalog-owned item, with the collection and item identifiers.
+        action: Explicit operation, or the operation supplied at the request boundary.
+        asset_key: Selected attachment, when serving original bytes.
+
+    Returns:
+        True if a guarded source participated, so the response can be kept private.
+
+    Raises:
+        CatalogPermissionDenied: If policy, credentials or the action cannot grant access.
+    """
+    rules = catalog_rules(item, asset_key)
+    if not rules:
+        return False
+    request = current_catalog_request.get()
+    use = action or (request.action if request else None)
+    if use is not None:
+        if permits(rules, use, frozenset()):
+            return True
+        if request and await request.allows(
+            (item["collection"], item["id"]), use, rules, asset_key
+        ):
+            return True
+    raise CatalogPermissionDenied(
+        "Your current access does not allow this use of the dataset."
+    )
+
+
+async def catalog_action_choices(
+    item: dict[str, Any], rules: tuple[FolderRule, ...], asset_key: str | None = None
+) -> dict[str, bool]:
+    """Return the four choices available to this browser for these admitted folder rules."""
+    request = current_catalog_request.get()
+    allowed: dict[str, bool] = {}
+    actions: tuple[Action, ...] = ("view", "analyze", "downloads", "shared_maps")
+    for action in actions:
+        allowed[action] = permits(rules, action, frozenset()) or bool(
+            request
+            and await request.allows(
+                (item["collection"], item["id"]), action, rules, asset_key
+            )
+        )
+    return allowed

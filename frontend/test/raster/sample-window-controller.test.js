@@ -50,6 +50,18 @@ test("sample window previews and commits composition-owned positions", () => {
   assert.equal(map.layers.length, 1);
   assert.equal(controller.previewAt({ lng: -121, lat: 47 }), true);
   assert.equal(layers[0].boundsHistory.length, 2);
+  const originalOutline = layers[0].boundsHistory.at(-1);
+  controller.setWindowSize(100);
+  assert.notDeepEqual(layers[0].boundsHistory.at(-1), originalOutline);
+  assert.equal(controller.selectedArea, null, "resizing a ghost does not commit it");
+  assert.equal(selections.length, 0);
+  assert.equal(controller.previewAt({lng: 179.8, lat: 0}), false);
+  controller.setWindowSize(1);
+  assert.equal(map.layers.length, 1, "a smaller box fits at the same date-line pointer");
+  controller.clearPreview();
+  controller.setWindowSize(50);
+  assert.equal(map.layers.length, 0, "leaving the map releases the pointer position");
+
 
   const bounds = controller.selectAt({ lng: -122, lat: 48 });
   assert.equal(selections.length, 1);

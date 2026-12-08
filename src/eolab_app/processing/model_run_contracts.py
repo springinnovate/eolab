@@ -225,6 +225,9 @@ class ModelInvocation(ModelSchema):
     def check_bindings(self) -> "ModelInvocation":
         """Check the saved inputs and parameters against the saved model definition.
 
+        Validate standard vector picker fields and rows against the recipe.
+        An optional vector without a named picker uses its operation's input adapter.
+
         Returns:
             This invocation after validating inputs, configured vector rows,
             parameter choices and formulas against the captured recipe.
@@ -248,7 +251,9 @@ class ModelInvocation(ModelSchema):
             **dict(operation.input_adapters),
         }
         for name, role in definition.inputs.items():
-            if role.type == "vector":
+            if role.type == "vector" or role.emptyChoiceLabel is not None:
+                if self.inputs[name] is None and role.emptyChoiceLabel is not None:
+                    continue
                 selection = VectorFieldSelection.model_validate(self.inputs[name])
                 if set(selection.fields) != set(role.fields):
                     raise ValueError("Selected vector fields do not match the recipe")
@@ -582,6 +587,13 @@ class RunDocument(ModelSchema):
                 raise ValueError(
                     "Execution source metadata does not match its input type"
                 )
+            if (
+                isinstance(recorded, ResolvedModelSource)
+                and recorded.band != operation.primary_raster_band
+            ):
+                raise ValueError(
+                    "The recorded raster bands do not match the model operation"
+                )
         return self
 
 
@@ -603,7 +615,7 @@ class ResolvedModelSource(ModelSchema):
     sourceSignature: Digest
     sha256: Digest | None = None
     bytes: Annotated[int, Field(gt=0)] | None = None
-    band: Literal[1]
+    band: Literal[1, "all"]
 
 
 class ResolvedTemporalModelSource(ModelSchema):

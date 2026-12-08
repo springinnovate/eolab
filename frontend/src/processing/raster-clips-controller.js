@@ -49,13 +49,12 @@ export class RasterClipsController {
      * @param {((area:Object|null)=>Object[])|null} [dependencies.getQuerySources=null] Composed default candidates; explicit raster choices remain available.
      * @param {()=>void} dependencies.onOpen Opens the dock's raster clip tool.
      * @param {()=>void} dependencies.onClose Closes that tool.
-     * @param {()=>void} dependencies.onEditArea Opens existing sampling controls.
      * @param {Object} [dependencies.clock=globalThis] Timer provider.
      * @param {()=>string} [dependencies.requestId] Generates a unique idempotency key.
      */
-    constructor({ api, jobs, view, layerView = null, storage, getContext, getQuerySources = null, onOpen, onClose, onEditArea,
+    constructor({ api, jobs, view, layerView = null, storage, getContext, getQuerySources = null, onOpen, onClose,
         clock = globalThis, requestId = () => globalThis.crypto.randomUUID() }) {
-        Object.assign(this, { api, view, layerView, storage, getContext, getQuerySources, onOpen, onEditArea, clock, requestId });
+        Object.assign(this, { api, view, layerView, storage, getContext, getQuerySources, onOpen, clock, requestId });
         this.layerDrafts = new Map();
         this.layerKey = null;
         this.pendingDraft = null;
@@ -213,7 +212,6 @@ export class RasterClipsController {
     editArea() {
         if (this.state.pending || this.state.submitting) return;
         this.editingArea = true;
-        this.onEditArea();
     }
 
     /** Update the open map choices and Tools form after a shared sampling-area edit.
