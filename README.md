@@ -29,7 +29,7 @@ Search the **Catalog** by place name, filename, keyword, author, paper title, or
 
 </details>
 
-Click **+ Add data** to jump straight to catalog search. Use the source name and arrow beside it to switch between **Catalog**, **Your uploads**, and **Shared layers**. After adding a result, **Show in Map layers** takes you to its row. In **Map layers**, drag the grip to change the drawing order, or click it to choose a position. The first layer draws on top. Click a color swatch to open or close that layer’s style. Open **Catalog & rendering** at the foot of either panel to scan the Catalog or check GeoServer. Duplicate a layer to try a second style or filter and keep both views. Copy a style between compatible layers, and use the legend to show readers what the colors mean.
+Click **+ Add data** to jump straight to catalog search. Use the source name and arrow beside it to switch between **Catalog**, **Your uploads**, and **Shared layers**. In a Catalog result, **On map →** takes you to the layer. Open **Layer actions** to zoom to it, change its style, or remove it. In **Map layers**, drag the grip to change the drawing order, or click it to choose a position. The first layer draws on top. Click a color swatch to open or close that layer’s style. Open **Catalog & rendering** at the foot of either panel to scan the Catalog or check GeoServer. Duplicate a layer to try a second style or filter and keep both views. Copy a style between compatible layers, and use the legend to show readers what the colors mean.
 
 Click **×** at the right end of a map layer’s row to remove it from the map. Choose **Undo** in the same spot to restore its drawing position, or **Dismiss** to clear the row.
 
