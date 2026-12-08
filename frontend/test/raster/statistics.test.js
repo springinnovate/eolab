@@ -27,6 +27,9 @@ test("raster statistics validate their fixed bounded response contract", () => {
     validateRasterStatistics(CATALOG_SELECTION_RASTER_STATISTICS),
     CATALOG_SELECTION_RASTER_STATISTICS,
   );
+  for (const invalid of [{sampleMean: NaN}, {sampleStandardDeviation: -1}]) {
+    assert.throws(() => validateRasterStatistics({...RASTER_STATISTICS, ...invalid}), /sample mean or standard deviation/);
+  }
 
   assert.throws(
     () => validateRasterStatistics({

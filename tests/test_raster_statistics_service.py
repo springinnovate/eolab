@@ -54,6 +54,8 @@ def _statistics(value: float) -> RasterStatistics:
         estimated=False,
         sampleMinimum=value,
         sampleMaximum=value,
+        sampleMean=value,
+        sampleStandardDeviation=0,
         percentiles=RasterPercentiles(p05=value, p50=value, p95=value),
         histogram=RasterHistogram(
             counts=[1, *([0] * 63)],

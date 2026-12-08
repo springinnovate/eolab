@@ -13,6 +13,7 @@ import { scaleLinear } from "d3";
 import { bindChartInspection, createChartTooltip, drawChartAxes } from "../charts/chart-presentation.js";
 import { formatHistogramTick, histogramScales } from "./histogram-axes.js";
 import { appendHistogramThresholdMarkers } from "./histogram-threshold-markers.js";
+import { drawHistogramStatisticMarkers } from "./histogram-statistic-markers.js";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const HISTOGRAM_CHART_WIDTH = 640;
@@ -90,6 +91,7 @@ function drawHistogramThresholdMarkers(
  * @param {Array<{label:string,value:number,color:string}>} markers Candidate
  * style thresholds.
  * @param {Object|null} axes Optional resolved x/y display transforms.
+ * @param {import("./histogram-statistic-markers.js").HistogramAnnotationOptions|null} annotations Selected sample values and copy action.
  * @return {void}
  */
 function drawRasterHistogramChart(
@@ -100,11 +102,13 @@ function drawRasterHistogramChart(
     width,
     valueLabel,
     markers,
-    axes
+    axes,
+    annotations
 ) {
     const focusedElement = chart.contains(documentContext.activeElement) ? documentContext.activeElement : null;
     const focusedBin = focusedElement?.getAttribute("data-bin-index");
     const focusedMarker = focusedElement?.getAttribute("data-threshold-id");
+    const focusedStatistic = focusedElement?.getAttribute("data-statistic-label");
     const { counts, edges } = statistics.histogram;
     const plot = {left: 36, top: 28, width: width - 42, height: HISTOGRAM_PLOT_HEIGHT, bottom: 28 + HISTOGRAM_PLOT_HEIGHT};
     const scales = histogramScales(statistics, plot.width, axes);
@@ -117,8 +121,6 @@ function drawRasterHistogramChart(
         scales.xAxis.scale === "log" ? "log" : "",
     ].filter(Boolean).join(" · ");
     const height = plot.bottom + (caption ? 33 : 19);
-    chart.style.height = `${height}px`;
-    chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
     chart.setAttribute("preserveAspectRatio", "none");
     chart.setAttribute("role", "group");
     chart.setAttribute("tabindex", "-1");
@@ -194,6 +196,10 @@ function drawRasterHistogramChart(
         chart.append(bar);
         bars.push({ binIndex, bar, center: x + barWidth * 0.45 });
     }
+    const {padding, targets} = annotations ? drawHistogramStatisticMarkers(chart, plot, scales.xAxis.position, annotations)
+        : {padding:0, targets:[]};
+    chart.style.height = `${height + padding}px`;
+    chart.setAttribute("viewBox", `0 ${-padding} ${width} ${height + padding}`);
     const thresholdTargets = drawHistogramThresholdMarkers(
         chart,
         plot,
@@ -223,7 +229,9 @@ function drawRasterHistogramChart(
     }
     chart.setAttribute("aria-label", title.textContent);
     chart.removeAttribute("hidden");
-    if (focusedMarker != null) {
+    if (focusedStatistic != null) {
+        (targets.find(target => target.getAttribute("data-statistic-label") === focusedStatistic) ?? chart).focus({preventScroll:true});
+    } else if (focusedMarker != null) {
         (thresholdTargets.find(marker => marker.getAttribute("data-threshold-id") === focusedMarker) ?? chart)
             .focus({preventScroll: true});
     } else if (focusedBin != null) {
@@ -244,6 +252,7 @@ function drawRasterHistogramChart(
  * @param {Array<{label:string,value:number,color:string}>} [markers=[]]
  * Candidate style thresholds drawn over the distribution.
  * @param {Object|null} [axes=null] Optional resolved x/y display transforms.
+ * @param {import("./histogram-statistic-markers.js").HistogramAnnotationOptions|null} [annotations=null] Sample values annotated on this histogram.
  * @return {void}
  * @throws {TypeError} If marker identity, value, or color is invalid.
  */
@@ -254,7 +263,8 @@ export function renderRasterHistogramChart(
     documentContext = globalThis.document,
     valueLabel = "Raster value",
     markers = [],
-    axes = null
+    axes = null,
+    annotations = null
 ) {
     if (
         !Array.isArray(markers) ||
@@ -280,7 +290,8 @@ export function renderRasterHistogramChart(
         width,
         valueLabel,
         markers,
-        axes
+        axes,
+        annotations
     );
     const Observer = documentContext.defaultView?.ResizeObserver;
     if (!Observer) return;
@@ -299,7 +310,8 @@ export function renderRasterHistogramChart(
             width,
             valueLabel,
             markers,
-            axes
+            axes,
+            annotations
         );
     });
     chartObservers.set(chart, observer);

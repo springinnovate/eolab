@@ -660,6 +660,8 @@ class RasterStatistics(BaseModel):
         estimated: Whether distribution values come from the sample grid.
         sample_minimum: Minimum valid sampled value.
         sample_maximum: Maximum valid sampled value.
+        sample_mean: Arithmetic mean of the valid values used for the histogram.
+        sample_standard_deviation: Population standard deviation of those values, in band units.
         percentiles: Fixed percentiles of valid sampled values.
         histogram: Fixed 64-bin distribution of valid sampled values.
         window_histogram: Counts of valid values within the requested limits.
@@ -695,6 +697,8 @@ class RasterStatistics(BaseModel):
     estimated: bool
     sample_minimum: FiniteFloat = Field(alias="sampleMinimum")
     sample_maximum: FiniteFloat = Field(alias="sampleMaximum")
+    sample_mean: FiniteFloat = Field(alias="sampleMean")
+    sample_standard_deviation: FiniteFloat = Field(alias="sampleStandardDeviation", ge=0)
     percentiles: RasterPercentiles
     histogram: RasterHistogram
     window_histogram: RasterHistogram | None = Field(

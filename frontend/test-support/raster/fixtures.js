@@ -25,6 +25,8 @@ export const RASTER_STATISTICS = Object.freeze({
   estimated: true,
   sampleMinimum: -10,
   sampleMaximum: 30,
+  sampleMean: 5.432109876,
+  sampleStandardDeviation: 9.807,
   percentiles: { p05: -4, p50: 3, p95: 20 },
   histogram: {
     counts: new Array(64).fill(125),
@@ -86,6 +88,8 @@ export const CONSTANT_RASTER_STATISTICS = Object.freeze({
   ...RASTER_STATISTICS,
   sampleMinimum: 7,
   sampleMaximum: 7,
+  sampleMean: 7,
+  sampleStandardDeviation: 0,
   percentiles: { p05: 7, p50: 7, p95: 7 },
   suggestedRange: { minimum: 6.999993, midpoint: 7, maximum: 7.000007 },
 });
@@ -95,6 +99,8 @@ export const TINY_RASTER_STATISTICS = Object.freeze({
   ...RASTER_STATISTICS,
   sampleMinimum: -0.0000002,
   sampleMaximum: 0.0000003,
+  sampleMean: 1e-8,
+  sampleStandardDeviation: 8e-8,
   percentiles: { p05: -0.0000001, p50: 0, p95: 0.0000001 },
   suggestedRange: {
     minimum: -0.0000001,

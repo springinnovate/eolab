@@ -12,6 +12,7 @@ import {
 } from "./histogram-view.js";
 import { createCategoricalRasterHistogram } from "./categorical-histogram-view.js";
 import { ContinuousHistogramControls } from "./continuous-histogram-controls.js";
+import { HistogramStatisticsMenu } from "./histogram-statistics-menu.js";
 import { RasterPercentileControlsView } from "./percentile-controls-view.js";
 import { requireRasterControl } from "./required-control.js";
 
@@ -55,6 +56,7 @@ import { requireRasterControl } from "./required-control.js";
  * @property {HTMLButtonElement|null} button Optional detailed-histogram selection button.
  * @property {SVGSVGElement|null} chart Continuous chart with a resize observer.
  * @property {ContinuousHistogramControls|null} axisControls Continuous chart’s bar-height scale and zoom range.
+ * @property {HistogramStatisticsMenu|null} statisticsMenu Sample measures and their chart annotation choices.
  * @property {RasterPercentileControlsView|null} percentileControls Continuous histogram's percentile controls.
  * @property {import("./style.js").RasterStyle|undefined} style Current continuous colors and thresholds.
  * @property {(()=>void)|null} redraw Redraw the chart without replacing its controls.
@@ -85,6 +87,8 @@ export class RasterHistogramControlsView {
             "#raster-histogram-chart"
         );
         this.detailBarHeightHost = requireRasterControl(documentContext, "#raster-histogram-bar-height");
+        this.headerStatistics = requireRasterControl(documentContext, "#histogram-header-statistics");
+        this.detailStatisticsHost = requireRasterControl(documentContext, "#raster-histogram-statistics-menu");
         this.retryStatisticsButton = requireRasterControl(
             documentContext,
             "#retry-raster-statistics"
@@ -107,6 +111,7 @@ export class RasterHistogramControlsView {
         this.axisStates = new Map();
         this.categoryExpansions = new Map();
         this.detailAxisControls = null;
+        this.detailStatisticsMenu = null;
         this.detailPercentileControls = null;
         this.detailPresentation = null;
         this.detailAxesHost = documentContext.createElement("div");
@@ -203,6 +208,13 @@ export class RasterHistogramControlsView {
             const current = this.histogramList.children[index] ?? null;
             if (current !== card.root) this.histogramList.insertBefore(card.root, current);
         }
+        for (const card of this.summaryCards.values()) {
+            if (!card.statisticsMenu) continue;
+            const host = summaries.length === 1 ? this.headerStatistics : card.root;
+            if (card.statisticsMenu.root.parentElement !== host) {
+                host.insertBefore(card.statisticsMenu.root, host === card.root ? host.children[1] : null);
+            }
+        }
         this.#updateEmptyMessage();
         this.setActiveRasterAvailable(this.isAvailable);
         if (focusedCard) {
@@ -263,6 +275,7 @@ export class RasterHistogramControlsView {
      */
     setModeCompatible(isCompatible) {
         this.modeIsCompatible = isCompatible;
+        this.headerStatistics.hidden = !isCompatible;
         this.histogramList.hidden = !isCompatible;
         this.#updateEmptyMessage();
         const isVisible = isCompatible && this.isAvailable && !this.automatic;
@@ -349,6 +362,7 @@ export class RasterHistogramControlsView {
      */
     setStatisticsBusy(isBusy) {
         this.detailAxisControls?.setEnabled(!isBusy);
+        if (this.detailStatisticsMenu) this.detailStatisticsMenu.trigger.disabled = isBusy;
         this.histogram.setAttribute("aria-busy", String(isBusy));
     }
 
@@ -386,6 +400,7 @@ export class RasterHistogramControlsView {
             return;
         }
         this.detailAxisControls?.dispose();
+        this.detailStatisticsMenu?.dispose();
         this.detailPercentileControls?.dispose();
         const presentation = { key, statistics, style, valueLabel, redraw: null };
         this.detailPresentation = presentation;
@@ -397,11 +412,13 @@ export class RasterHistogramControlsView {
         this.detailPercentileControls?.setStyleEditingEnabled(this.styleEditingEnabled);
         this.detailPercentileControls?.render(statistics, style, percentileContext.settings,
             percentileContext.canRescale, percentileContext.message);
-        const { controls, redraw } = this.#createAxisControls(key, this.histogramChart, statistics,
+        const { controls, redraw, statisticsMenu } = this.#createAxisControls(key, this.histogramChart, statistics,
             () => presentation.style, valueLabel, () => this.detailPercentileControls?.markers ?? []);
+        this.detailStatisticsMenu = statisticsMenu;
+        this.detailStatisticsHost.append(statisticsMenu.root);
         this.detailAxisControls = controls;
         this.detailBarHeightHost.replaceChildren(controls.createChartToolbar());
-        controls.setEnabled(this.histogram.getAttribute("aria-busy") !== "true");
+        this.setStatisticsBusy(this.histogram.getAttribute("aria-busy") === "true");
         presentation.redraw = redraw;
         this.detailAxesHost.replaceChildren(
             controls.navigator.root, ...(this.detailPercentileControls ? [this.detailPercentileControls.root] : []));
@@ -422,6 +439,8 @@ export class RasterHistogramControlsView {
     clearHistogram() {
         this.detailAxisControls?.dispose();
         this.detailAxisControls = null;
+        this.detailStatisticsMenu?.dispose();
+        this.detailStatisticsMenu = null;
         this.detailPercentileControls?.dispose();
         this.detailPercentileControls = null;
         this.detailPresentation = null;
@@ -498,7 +517,7 @@ export class RasterHistogramControlsView {
         container.setAttribute("aria-label", `Histogram — ${summary.label}`);
         container.setAttribute("tabindex", "-1");
         const card = { key: summary.key, signature, root: container,
-            button: null, chart: null, axisControls: null, percentileControls: null, listeners: [],
+            button: null, chart: null, axisControls: null, statisticsMenu: null, percentileControls: null, listeners: [],
             style: summary.style, redraw: null };
         const content = summary.automatic
             ? container
@@ -556,13 +575,14 @@ export class RasterHistogramControlsView {
                 "http://www.w3.org/2000/svg", "svg"
             );
             chart.classList.add("raster-histogram-chart");
-            const { controls, redraw } = this.#createAxisControls(
+            const { controls, redraw, statisticsMenu } = this.#createAxisControls(
                 summary.key, chart, summary.statistics, () => card.style, summary.valueLabel,
                 () => card.percentileControls?.markers ?? []
             );
             card.axisControls = controls;
             card.chart = chart;
             card.redraw = redraw;
+            card.statisticsMenu = statisticsMenu;
             content.append(controls.createChartToolbar(), chart, controls.navigator.root);
             if (card.percentileControls) content.append(card.percentileControls.root);
         } else if (!presentationUnavailable && summary.state === "ready" && summary.counts !== null && summary.counts.length > 0) {
@@ -624,17 +644,22 @@ export class RasterHistogramControlsView {
      * @param {()=>import("./style.js").RasterStyle} getStyle Return the current committed raster style.
      * @param {string} valueLabel Value-axis units.
      * @param {()=>Array<{label:string,value:number,color:string}>} [getMarkers] Current percentile inspection markers.
-     * @return {{controls:ContinuousHistogramControls,redraw:()=>void}} Chart controls and a repaint using current style.
+     * @return {{controls:ContinuousHistogramControls,redraw:()=>void,statisticsMenu:HistogramStatisticsMenu}} Chart controls, sample measures and a repaint using the current style.
      */
     #createAxisControls(key, chart, statistics, getStyle, valueLabel = "Raster value", getMarkers = () => []) {
-        if (!this.axisStates.has(key)) this.axisStates.set(key, {});
+        if (!this.axisStates.has(key)) this.axisStates.set(key, {measures:new Set(["minimum","mean","median","maximum"])});
+        const state = this.axisStates.get(key);
+        const statisticsMenu = new HistogramStatisticsMenu(this.documentContext, statistics, valueLabel, state.measures, () => controls.redraw());
         const controls = new ContinuousHistogramControls(
-            this.documentContext, statistics, this.axisStates.get(key),
+            this.documentContext, statistics, state,
             (range, signal) => this.handlers.onLoadHistogramRange(statistics, range, signal),
             (histogram, axes) => renderRasterHistogramChart(chart, {...statistics, histogram},
-                getStyle(), this.documentContext, valueLabel, getMarkers(), axes),
+                getStyle(), this.documentContext, valueLabel, getMarkers(), axes, {
+                    measures: statisticsMenu.visibleMeasures(axes.x.minimum, axes.x.maximum),
+                    copy: (value, target) => statisticsMenu.copy(value, target),
+                }),
         );
-        return {controls, redraw: () => controls.redraw()};
+        return {controls, redraw: () => controls.redraw(), statisticsMenu};
     }
 
     /**
@@ -658,6 +683,7 @@ export class RasterHistogramControlsView {
      */
     #disposeSummaryCard(card) {
         card.axisControls?.dispose();
+        card.statisticsMenu?.dispose();
         card.percentileControls?.dispose();
         if (card.chart) clearRasterHistogramChart(card.chart);
         for (const { button, handleClick } of card.listeners) {
