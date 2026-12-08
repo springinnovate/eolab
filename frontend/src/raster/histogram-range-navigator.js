@@ -1,5 +1,6 @@
 /** Full-sample overview, draggable value window, and its numeric inputs. */
 import { formatHistogramMagnitude } from "./histogram-axes.js";
+import { createHistogramPopover } from "./histogram-popover.js";
 
 /** Format a raster limit for compact, editable display without dropping precision.
  * @param {number} value Finite raster value.
@@ -81,11 +82,15 @@ export class HistogramRangeNavigator {
         }
         const ticks = doc.createElement("div");
         ticks.className = "histogram-overview-ticks";
-        const limits = [this.low, this.low / 2 + this.high / 2, this.high];
+        const limits = [this.low, this.high];
         const labels = limits.map(value => formatHistogramMagnitude(value, 6));
         const distinct = new Set(labels).size === limits.length;
+        const {trigger, panel} = createHistogramPopover(doc, "Set range…", "Display range");
+        this.rangeTrigger = trigger;
+        this.rangePanel = panel;
+        panel.classList.add("histogram-range-popover");
         for (const [index, value] of limits.entries()) {
-            if (!distinct && index === 1) continue;
+            if (index === 1) ticks.append(trigger);
             const tick = doc.createElement("span");
             tick.textContent = distinct ? labels[index] : String(value);
             tick.title = formatLimit(value);
@@ -119,14 +124,48 @@ export class HistogramRangeNavigator {
         this.reset = doc.createElement("button");
         this.reset.type = "button";
         this.reset.className = "secondary-button";
-        this.reset.textContent = "Reset";
+        this.reset.textContent = "Reset to full range";
         this.reset.setAttribute("aria-label", "Reset to full range");
         this.reset.addEventListener("click", () => this.onChange(null));
-        fields.append(this.reset);
+        const heading = doc.createElement("strong");
+        heading.textContent = "Display range";
+        const actions = doc.createElement("div");
+        actions.className = "histogram-range-actions";
+        const done = doc.createElement("button");
+        done.type = "button";
+        done.className = "secondary-button";
+        done.textContent = "Done";
+        /** Commit a valid window and return focus to the overview.
+         * @return {void}
+         */
+        const finish = () => {
+            const invalid = this.inputs.find(input => input.getAttribute("aria-invalid") === "true");
+            if (invalid) { invalid.focus(); return; }
+            this.rangePanel.hidePopover();
+            this.rangeTrigger.focus({preventScroll:true});
+        };
+        done.addEventListener("click", finish);
+        this.rangePanel.addEventListener("keydown", event => {
+            if (event.key === "Enter" && this.inputs.includes(event.target)) { event.preventDefault(); finish(); }
+        });
+        actions.append(this.reset, done);
+        this.rangePanel.append(heading, fields, actions);
         this.status = doc.createElement("p");
         this.status.className = "histogram-range-status";
         this.status.setAttribute("role", "status");
-        this.root.append(this.track, ticks, fields, this.status);
+        this.root.append(this.track, ticks, this.rangePanel, this.status);
+        this.inputs[0].autofocus = true;
+        this.rangePanel.addEventListener("beforetoggle", event => {
+            if (event.newState === "open") this.rangePanel.insertBefore(this.status, actions);
+            else {
+                this.root.append(this.status);
+                if (this.inputs.some(input => input.getAttribute("aria-invalid") === "true")) {
+                    this.status.textContent = "";
+                    this.show(this.range);
+                    this.onChange(this.range);
+                }
+            }
+        });
         this.show(this.range);
     }
 
@@ -224,7 +263,7 @@ export class HistogramRangeNavigator {
      * @return {void}
      */
     setEnabled(enabled) {
-        for (const control of [...this.inputs, ...this.grips.values(), this.reset]) control.disabled = !enabled;
+        for (const control of [...this.inputs, ...this.grips.values(), this.reset, this.rangeTrigger]) control.disabled = !enabled;
         if (!enabled) this.drag = null;
     }
 }

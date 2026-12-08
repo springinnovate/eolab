@@ -166,7 +166,9 @@ test("pending and failed summaries do not present cached charts as the current s
         assert.equal(row.children[1].hidden, state === "ready");
         if (state === "ready") {
             const chart = row.children.find(child => child.classList.contains("raster-histogram-chart"));
-            assert.equal(chart.getAttribute("viewBox"), "0 0 640 177");
+            const [left, top, width, height] = chart.getAttribute("viewBox").split(" ").map(Number);
+            assert.deepEqual([left, width, top + height], [0, 640, 177]);
+            assert.ok(top < 0, "Reserve space above the plot for the selected statistic labels");
             assert.match(chart.getAttribute("aria-label"), /Horizontal axis: Raster value \(%\)/);
         }
     }
@@ -330,6 +332,44 @@ test("bar scale changes redraw only the local chart and persist through a new sa
     view.unbind();
 });
 
+test("the Statistics menu follows each raster, groups equal values, and copies the selected sample value", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);
+    const writes = [];
+    doc.defaultView.navigator = {clipboard:{writeText:async value => writes.push(value)}};
+    const first = {key:"first", label:"Rain", automatic:true, state:"ready", counts:RASTER_STATISTICS.histogram.counts,
+        statistics:RASTER_STATISTICS, style:DEFAULT_RASTER_STYLE, valueLabel:"Raster value (mm)"};
+    const second = {...first, key:"second", label:"Other rain", statistics:{...RASTER_STATISTICS, sampleMean:3}};
+    view.renderLayerHistograms([first], first.key);
+    const card = view.summaryCards.get(first.key), menu = card.statisticsMenu;
+    assert.equal(menu.root.parentElement, doc.querySelector("#histogram-header-statistics"));
+    const targets = () => card.chart.querySelectorAll(".histogram-statistic-label");
+    const mean = targets().find(target => target.getAttribute("data-statistic-label") === "mean");
+    assert.match(mean.getAttribute("aria-label"), /5.4321 mm/);
+    mean.isConnected = true;
+    mean.getBoundingClientRect = () => ({left:20,top:22,bottom:42});
+    mean.click();
+    await Promise.resolve();
+    assert.deepEqual(writes, ["5.432109876"]);
+    assert.equal(menu.feedback.textContent, "Copied to clipboard");
+    t.mock.timers.tick(1600);
+    assert.equal(menu.feedback.popoverOpen, false);
+    const check = menu.inputs.get("mean");
+    check.checked = false;
+    check.dispatchEvent(new Event("change"));
+    assert.deepEqual(targets().map(target => target.getAttribute("data-statistic-label")), ["minimum","median","maximum"]);
+    view.renderLayerHistograms([first,second], first.key);
+    assert.equal(menu.root.parentElement, card.root);
+    const other = view.summaryCards.get("second");
+    assert.equal(other.statisticsMenu.inputs.get("mean").checked, true);
+    assert.equal(other.chart.querySelectorAll(".histogram-statistic-label").length, 3);
+    assert.ok(other.chart.querySelectorAll(".histogram-statistic-label").some(target => target.getAttribute("data-statistic-label") === "mean+median"));
+    view.renderLayerHistograms([first], first.key);
+    assert.equal(menu.root.parentElement, doc.querySelector("#histogram-header-statistics"));
+    view.unbind();
+    assert.equal(menu.root.parentElement, null);
+});
+
 test("zoom inputs debounce, repaint counted bins, and reject stale windows", async t => {
     t.mock.timers.enable({apis: ["setTimeout"]});
     const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);
@@ -366,6 +406,9 @@ test("zoom inputs debounce, repaint counted bins, and reject stale windows", asy
     assert.equal(bars[32].style.fill, getRasterStyleColor(DEFAULT_RASTER_STYLE, 4 + 1 / 32));
     assert.equal(editor.binWidth.textContent, "64 bins · width 0.0625");
     assert.equal(editor.heightAxis.maximum, 0.05);
+    assert.deepEqual(view.histogramChart.querySelectorAll(".histogram-statistic-label").map(target => target.getAttribute("data-statistic-label")),
+        ["median","mean"]);
+    assert.match(view.detailStatisticsMenu.inputs.get("maximum").getAttribute("aria-label"), /outside displayed range/);
     const key = new Event("keydown", {cancelable: true});
     Object.defineProperty(key, "key", {value: "End"});
     nav.grips.get("pan").dispatchEvent(key);
@@ -391,9 +434,9 @@ test("zoom inputs debounce, repaint counted bins, and reject stale windows", asy
 test("overview labels fit compact panels and keep close full-range endpoints distinguishable", () => {
     const view = new RasterHistogramControlsView(new FakeRasterControlDocument());
     for (const [low, high, labels, shortLimits] of [
-        [-0.0015827168247178197, 0.009182731493204832, ["-0.00158272", "0.00380001", "0.00918273"], ["-0.001583", "0.009183"]],
-        [1e20, 2e20, ["1E20", "1.5E20", "2E20"], ["1E20", "2E20"]],
-        [1.35468391234701, 1.35468391234912, ["1.35468391234701", "1.35468391234912"], ["1.35468391234701", "1.35468391234912"]],
+        [-0.0015827168247178197, 0.009182731493204832, ["-0.00158272", "Set range…", "0.00918273"], ["-0.001583", "0.009183"]],
+        [1e20, 2e20, ["1E20", "Set range…", "2E20"], ["1E20", "2E20"]],
+        [1.35468391234701, 1.35468391234912, ["1.35468391234701", "Set range…", "1.35468391234912"], ["1.35468391234701", "1.35468391234912"]],
     ]) {
         const edges = Array.from({length: 65}, (_, i) => low + (high - low) * i / 64);
         view.renderHistogram({...RASTER_STATISTICS, histogram: {edges, counts: RASTER_STATISTICS.histogram.counts}}, DEFAULT_RASTER_STYLE);
@@ -402,6 +445,7 @@ test("overview labels fit compact panels and keep close full-range endpoints dis
         assert.deepEqual(limitReadouts.map(node => node.textContent), shortLimits);
         assert.deepEqual(inputs.map(input => Number(input.value.replaceAll(",", ""))), [low, high]);
         assert.deepEqual(ticks.map(tick => tick.textContent), labels);
+        assert.ok(ticks[1].popoverTargetElement.contains(inputs[0]));
         assert.equal(Number(ticks[0].title.replaceAll(",", "")), low);
     }
     view.unbind();
