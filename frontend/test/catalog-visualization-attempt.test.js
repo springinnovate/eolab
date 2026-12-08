@@ -78,6 +78,10 @@ class ActionElement extends EventTarget {
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   /** Attach child controls. @param {...ActionElement} children Nodes to append. @return {void} */
   append(...children) { this.children.push(...children); }
+  /** No popover is opened by this action-owner fixture. @return {boolean} Whether a selector matches. */
+  matches() { return false; }
+  /** The real browser closes the layer-actions disclosure before dispatching the command. @return {void} */
+  hidePopover() {}
   /** Check control ancestry. @param {ActionElement|null} node Candidate descendant. @return {boolean} Whether it belongs to this node. */
   contains(node) { return node === this || this.children.some(child => child.contains(node)); }
 }
@@ -171,12 +175,13 @@ function harness({ selectedItem = null, prepare = async (item) => item,
       onDetails: () => {}, onPreview: () => {}, onClearPreview: () => {},
     });
     const actionRow = view.element.children.find(child => child.className === "catalog-result-actions");
-    const controls = actionRow.children.find(child => child.className === "catalog-result-controls");
-    const mapButton = controls.children.find(child => child.classList.contains("catalog-result-map-action"));
-    const rowZoomButton = controls.children.find(child => child.classList.contains("catalog-result-zoom"));
-    const rowStyleButton = controls.children.find(child => child.classList.contains("catalog-result-style"));
-    const reveal = controls.children.find(child => child.classList.contains("catalog-result-reveal"));
-    const row = { ...view, mapButton, reveal, zoomButton: rowZoomButton, styleButton: rowStyleButton,
+    const menu = actionRow.children.find(child => child.className === "catalog-result-layer-menu");
+    const addButton = actionRow.children.find(child => child.className === "catalog-result-add");
+    const removeButton = menu.children.find(child => child.className === "catalog-result-remove");
+    const rowZoomButton = menu.children.find(child => child.className === "catalog-result-zoom");
+    const rowStyleButton = menu.children.find(child => child.className === "catalog-result-style");
+    const reveal = actionRow.children.find(child => child.className === "catalog-result-reveal");
+    const row = { ...view, addButton, removeButton, reveal, zoomButton: rowZoomButton, styleButton: rowStyleButton,
       /** Record and render row state. @param {Object} value Current action state. @return {void} */
       update(value) { this.state = value; view.update(value, true); } };
     state.resultViews.set(getCatalogItemKey(item), row);
@@ -367,7 +372,7 @@ test("inspector and row Add retain Catalog until Show in Map layers is chosen", 
   await h.lastAction;
   assert.equal(h.calls.some(([call]) => call === "reveal"), false);
   const row = h.addRow(raster("row"));
-  row.mapButton.dispatchEvent(new Event("click"));
+  row.addButton.dispatchEvent(new Event("click"));
   await h.lastAction;
   assert.equal(row.state.retained, true);
   assert.equal(h.state.selectedItem.id, "inspector");
@@ -411,26 +416,26 @@ test("row and inspector name the current topmost view and report its pre-removal
   h.row.reveal.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["reveal", copyKey]);
   assert.equal(h.layerButton.textContent, "Remove topmost: “Dry season”");
-  assert.equal(h.row.mapButton.textContent, h.layerButton.textContent);
-  assert.equal(h.row.mapButton.getAttribute("aria-label"), "Remove topmost: “Dry season”: rain");
+  assert.equal(h.row.removeButton.textContent, h.layerButton.textContent);
+  assert.equal(h.row.removeButton.getAttribute("aria-label"), "Remove topmost: “Dry season”: rain");
   h.stack.get(originalKey).label = "Wet season";
   h.stack.moveTo(originalKey, 0);
   h.refresh();
   assert.equal(h.layerButton.textContent, "Remove topmost: “Wet season”");
-  assert.equal(h.row.mapButton.textContent, h.layerButton.textContent);
+  assert.equal(h.row.removeButton.textContent, h.layerButton.textContent);
   h.stack.get(copyKey).label = "Wet season";
   h.refresh();
   assert.equal(h.layerButton.textContent, "Remove topmost: “Wet season”", "identical names still identify stack position");
   h.row.reveal.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["reveal", originalKey]);
-  h.row.mapButton.dispatchEvent(new Event("click"));
+  h.row.removeButton.dispatchEvent(new Event("click"));
   await h.lastAction;
   assert.equal(h.stack.get(originalKey), null);
   assert.ok(h.stack.get(copyKey));
   h.row.reveal.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["reveal", copyKey]);
   assert.equal(h.layerButton.textContent, "Remove from map");
-  assert.equal(h.row.mapButton.textContent, "Remove from map");
+  assert.equal(h.row.removeButton.textContent, "Remove from map");
   assert.equal(h.actionStatus.textContent, "“Wet season” was removed from the map.");
   h.layerButton.dispatchEvent(new Event("click"));
   await h.lastAction;
@@ -620,15 +625,15 @@ test("temporal Catalog controls explain which view they remove and pass the data
   completion.resolve({ layerName: "eolab:observation" });
   await attempt;
   assert.equal(h.layerButton.textContent, "Remove from map");
-  assert.equal(h.row.mapButton.textContent, "Remove from map");
-  assert.match(h.row.mapButton.getAttribute("aria-label"), /^Remove from map:/);
+  assert.equal(h.row.removeButton.textContent, "Remove from map");
+  assert.match(h.row.removeButton.getAttribute("aria-label"), /^Remove from map:/);
   assert.equal(h.onMap.hidden, false);
   assert.doesNotMatch(h.status.textContent, /on the map/);
   h.row.reveal.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["reveal", h.row.state.removalTarget.key]);
   h.styleButton.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["style", getCatalogItemKey(item), item]);
-  h.row.mapButton.dispatchEvent(new Event("click"));
+  h.row.removeButton.dispatchEvent(new Event("click"));
   await h.lastAction;
   assert.equal(h.actionStatus.textContent, "“ERA5” was removed from the map.");
 });
