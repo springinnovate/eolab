@@ -99,10 +99,15 @@ def test_search_and_direct_download_use_distinct_rights(
         ]["eolab:license-access"]["allowed"]["view"]
 
 
-def test_pre_guard_catalog_sources_stay_locked() -> None:
-    """A legacy mounted URI cannot turn into public data while its catalog awaits a rescan."""
+@pytest.mark.parametrize("properties", [{}, None])
+def test_pre_guard_catalog_sources_stay_locked(properties: dict[str, Any] | None) -> None:
+    """Keep the legacy source locked even when its stored GeoJSON properties are null.
+
+    Args:
+        properties: Existing catalog metadata before folder guards were admitted.
+    """
     item = {
-        "properties": {},
+        "properties": properties,
         "assets": {
             "data": {"href": "file:///scan-source/restricted_by_license/test.tif"}
         },
