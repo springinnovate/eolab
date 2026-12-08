@@ -742,7 +742,7 @@ export class ModelsController {
             if (draft.temporal.datasetKey && !draft.temporal.datasets.some(source => modelSourceKey(source) === draft.temporal.datasetKey)) {
                 this.temporalAbort?.abort(); this.temporalRevision += 1;
                 Object.assign(draft.temporal, {datasetKey: "", item: null, choices: null, loading: false,
-                    error: "Add the temporal dataset to Map contents, or choose another dataset."});
+                    error: "Add the temporal dataset to Map layers, or choose another dataset."});
             }
         }
         draft.sources = structuredClone(context.rasters ?? []);
@@ -771,7 +771,7 @@ export class ModelsController {
                 if (input.filterEditing) this.closeVectorFilter();
                 this.vectorSelectionRequests.get(name)?.abort(); this.vectorSelectionRequests.delete(name);
                 input.vectorKey = ""; input.area = null; input.vectorInfo = null; input.selecting = false;
-                input.selectionError = "Add the vector dataset to Map contents, or choose another dataset.";
+                input.selectionError = "Add the vector dataset to Map layers, or choose another dataset.";
             } else if (input.areaMode === "vector" && selected &&
                 (JSON.stringify(previous?.featureCounts) !== JSON.stringify(selected.featureCounts) ||
                 !vectorAreaInputsEqual(previous, selected) && !vectorAreaInputsEqual(input.area?.selection, selected))) {

@@ -85,7 +85,6 @@ export class MapInspectionController {
         this.collapseButton = documentContext.querySelector("#toggle-map-inspection-dock");
         this.expandButton = documentContext.querySelector("#open-map-tools");
         this.histogram = documentContext.querySelector("#map-histogram-panel");
-        this.style = documentContext.querySelector("#layer-style-editor");
         this.filter = documentContext.querySelector("#vector-filter-panel");
         this.rasterClips = documentContext.querySelector("#raster-clips-panel");
         this.annotations = documentContext.querySelector("#annotations-panel");
@@ -150,12 +149,6 @@ export class MapInspectionController {
                 label: "Filter",
                 panel: this.filter,
                 tab: documentContext.querySelector("#map-inspection-tab-filter"),
-            },
-            {
-                name: "style",
-                label: "Style",
-                panel: this.style,
-                tab: documentContext.querySelector("#map-inspection-tab-style"),
             },
         ];
         for (const tool of this.tools) {
@@ -475,42 +468,13 @@ export class MapInspectionController {
         if (moveFocus) this.map.focus();
     }
 
-    /**
-     * Reveal styling alongside retained inspection results.
-     *
-     * @param {string|null} [layerLabel=null] User-facing style target label.
+    /** Update the filter editor's accessible target after a rename without navigating.
+     * @param {string} layerLabel Current display name of the filtered layer.
      * @return {void}
-     * @throws {TypeError} When a supplied layer label is empty or not a string.
      */
-    showStyle(layerLabel = null) {
-        if (layerLabel !== null && (
-            typeof layerLabel !== "string" || layerLabel.trim().length === 0
-        )) {
-            throw new TypeError("Style layer label must be a non-empty string.");
-        }
-        this.#setToolLabel(
-            "style",
-            "Style",
-            layerLabel === null ? "" : `Style ${layerLabel}`
-        );
-        this.setToolContext("style", { source: layerLabel ?? "Selected layer", scope: "" });
-        this.#showTool("style");
-    }
-
-    /**
-     * Update a layer editor's full accessible target without opening it or changing focus.
-     * @param {"style"|"filter"} editor Layer editor whose target was renamed.
-     * @param {string} layerLabel Current map-layer display name.
-     * @return {void}
-     * @throws {TypeError} If the editor or display name is invalid.
-     */
-    updateLayerEditorName(editor, layerLabel) {
-        if (!["style", "filter"].includes(editor) || typeof layerLabel !== "string" || !layerLabel.trim()) {
-            throw new TypeError("A style or filter editor and a non-empty layer name are required.");
-        }
-        const action = editor === "style" ? "Style" : "Filter";
-        this.#setToolLabel(editor, action, `${action} ${layerLabel}`);
-        this.setToolContext(editor, { source: layerLabel, scope: "" });
+    updateFilterName(layerLabel) {
+        this.#setToolLabel("filter", "Filter", `Filter ${layerLabel}`);
+        this.setToolContext("filter", { source: layerLabel, scope: "" });
     }
 
     /**
@@ -520,8 +484,7 @@ export class MapInspectionController {
      * @throws {TypeError} When the layer label is not a string.
      */
     showFilter(layerLabel) {
-        this.#setToolLabel("filter", "Filter", `Filter ${layerLabel}`);
-        this.setToolContext("filter", { source: layerLabel, scope: "" });
+        this.updateFilterName(layerLabel);
         this.#showTool("filter");
     }
 
@@ -603,12 +566,6 @@ export class MapInspectionController {
     hideFilter() {
         this.#hideTool("filter");
         this.#resetToolLabel("filter");
-    }
-
-    /** Hide styling without closing an open histogram or changing its sample. @return {void} */
-    hideStyle() {
-        this.#hideTool("style");
-        this.#resetToolLabel("style");
     }
 
     /**
@@ -946,7 +903,7 @@ export class MapInspectionController {
         const { tab, raster } = this.#tool(name);
         if (!raster) tab.textContent = label;
         tab.title = title;
-        if (name === "style" || name === "filter") tab.setAttribute("aria-label", title || label);
+        if (name === "filter") tab.setAttribute("aria-label", title || label);
     }
 
     /**
@@ -1138,7 +1095,6 @@ export class MapInspectionController {
         this.document.removeEventListener("keydown", this.onKeydown);
         this.histogram.hidden = true;
         this.settingsPanel.hidden = true;
-        this.style.hidden = true;
         this.filter.hidden = true;
         this.rasterClips.hidden = true;
         this.annotations.hidden = true;

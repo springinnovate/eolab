@@ -189,7 +189,7 @@ export class MapLayerController {
             onSort: (order) => this.sortLayers(order),
             onRename: (key, name) => this.renameLayer(key, name),
             onRemove: (key) => this.removeWithUndo(key),
-            onUndoRemove: removal => void this.undoLayerRemoval(removal),
+            onUndoRemove: (removal, options) => void this.undoLayerRemoval(removal, options),
             onDismissRemoval: removal => this.dismissLayerRemoval(removal),
         });
         this.render();
@@ -1025,7 +1025,7 @@ export class MapLayerController {
      */
     #showRemovalCards() {
         const ordered = this.#positionRemovalCards();
-        this.view.showRemovals?.(ordered, this.restoringLayer);
+        this.view.showRemovals?.(ordered, this.restoringLayer, this.removals.at(-1));
     }
 
     /**
@@ -1059,9 +1059,10 @@ export class MapLayerController {
      * Restore the selected layer into its card's position, retaining that card if a retry is needed.
      * Dismissal, source deletion and map or owner reset invalidate an unfinished attachment.
      * @param {LayerRemoval} [removal] Selected card, or the most recent removal when omitted.
+     * @param {{focusRestoredLayer?:boolean}} [options] Focus the restored row by default. A caller with its own Undo control can keep focus there.
      * @return {Promise<void>} Completion with success or a visible retryable error.
      */
-    async undoLayerRemoval(removal = this.removals.at(-1)) {
+    async undoLayerRemoval(removal = this.removals.at(-1), {focusRestoredLayer = true} = {}) {
         if (!this.removals.includes(removal) || this.restoringLayer || this.destroyed) return;
         const { snapshot } = removal;
         const generation = this.removalGeneration;
@@ -1074,7 +1075,7 @@ export class MapLayerController {
             if (isCurrent()) {
                 this.removals.splice(this.removals.indexOf(removal), 1);
                 this.#showRemovalCards();
-                this.render({ key: snapshot.key, action: "remove" });
+                this.render(focusRestoredLayer ? { key: snapshot.key, action: "remove" } : null);
                 this.view.setStatus(`Restored ${snapshot.label}.`);
             }
         } catch (error) {

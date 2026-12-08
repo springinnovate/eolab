@@ -91,7 +91,8 @@ export class RasterAppearanceControlsView {
         this.appearanceMode = requireRasterControl(documentContext, "#raster-appearance-mode");
         this.continuousControls = requireRasterControl(documentContext, "#raster-continuous-controls");
         this.categoricalEditor = new CategoricalRasterEditorView(documentContext);
-        this.overrideEnabled = requireRasterControl(documentContext, "#raster-value-override-enabled");
+        this.addExact = requireRasterControl(documentContext, "#add-raster-exact-value");
+        this.removeExact = requireRasterControl(documentContext, "#remove-raster-exact-value");
         this.overrideFields = requireRasterControl(documentContext, "#raster-value-override-fields");
         this.overrideError = requireRasterControl(documentContext, "#raster-override-error");
         this.rangeList = requireRasterControl(documentContext, "#raster-color-ranges");
@@ -157,8 +158,14 @@ export class RasterAppearanceControlsView {
         this.boundStyleInput = this.#handleStyleInput.bind(this);
         this.boundStyleChange = this.#handleStyleChange.bind(this);
         this.boundOverrideInput = () => {
-            this.overrideFields.hidden = !this.overrideEnabled.checked;
             this.handlers.onValueOverrideInput();
+        };
+        this.boundExactChange = event => {
+            const adding = event.currentTarget === this.addExact;
+            this.overrideFields.hidden = !adding;
+            this.#refreshRangeControls();
+            (adding ? this.overrideInputs.overrideValue : this.addExact).focus();
+            this.handlers.onStyleChange();
         };
         this.boundAddRange = () => {
             const row = this.#appendRange();
@@ -217,10 +224,11 @@ export class RasterAppearanceControlsView {
         }
         this.palette.addEventListener("change", this.boundPaletteChange);
         this.addRange.addEventListener("click", this.boundAddRange);
+        for (const button of [this.addExact, this.removeExact]) button.addEventListener("click", this.boundExactChange);
         this.rangeList.addEventListener("click", this.boundRemoveRange);
         this.rangeList.addEventListener("input", this.boundOverrideInput);
         this.rangeList.addEventListener("change", this.boundStyleChange);
-        for (const input of [this.overrideEnabled, ...Object.values(this.overrideInputs)]) {
+        for (const input of Object.values(this.overrideInputs)) {
             input.addEventListener("input", this.boundOverrideInput);
             input.addEventListener("change", this.boundStyleChange);
         }
@@ -242,10 +250,11 @@ export class RasterAppearanceControlsView {
         }
         this.palette.removeEventListener("change", this.boundPaletteChange);
         this.addRange.removeEventListener("click", this.boundAddRange);
+        for (const button of [this.addExact, this.removeExact]) button.removeEventListener("click", this.boundExactChange);
         this.rangeList.removeEventListener("click", this.boundRemoveRange);
         this.rangeList.removeEventListener("input", this.boundOverrideInput);
         this.rangeList.removeEventListener("change", this.boundStyleChange);
-        for (const input of [this.overrideEnabled, ...Object.values(this.overrideInputs)]) {
+        for (const input of Object.values(this.overrideInputs)) {
             input.removeEventListener("input", this.boundOverrideInput);
             input.removeEventListener("change", this.boundStyleChange);
         }
@@ -298,7 +307,7 @@ export class RasterAppearanceControlsView {
                 color: inputs.color.value,
                 opacity: readOpacityPercent(inputs.opacity),
             }))} : {}),
-            ...(this.overrideEnabled.checked ? {valueOverride: {
+            ...(!this.overrideFields.hidden ? {valueOverride: {
                 value: overrideValue.value === "" ? NaN : Number(overrideValue.value),
                 color: overrideColor.value,
                 opacity: readOpacityPercent(overrideOpacity),
@@ -331,7 +340,6 @@ export class RasterAppearanceControlsView {
      */
     setStyle(style, paletteName) {
         const override = style.valueOverride;
-        this.overrideEnabled.checked = Boolean(override);
         this.overrideFields.hidden = !override;
         this.overrideInputs.overrideValue.value = override?.value ?? 0;
         this.overrideInputs.overrideColor.value = override?.color ?? "#e57149";
@@ -402,12 +410,13 @@ export class RasterAppearanceControlsView {
 
     /** Update row numbering and availability after a range or editing target changes. @return {void} */
     #refreshRangeControls() {
+        this.addExact.disabled = this.removeExact.disabled || !this.overrideFields.hidden;
         this.rangeGuidance.hidden = this.rangeRows.length === 0;
-        this.addRange.disabled = this.overrideEnabled.disabled || this.rangeRows.length >= MAX_RASTER_COLOR_RANGES;
+        this.addRange.disabled = this.removeExact.disabled || this.rangeRows.length >= MAX_RASTER_COLOR_RANGES;
         for (const [index, row] of this.rangeRows.entries()) {
             row.legend.textContent = `Range ${index + 1}`;
             row.remove.setAttribute("aria-label", `Remove range ${index + 1}`);
-            row.root.disabled = this.overrideEnabled.disabled;
+            row.root.disabled = this.removeExact.disabled;
         }
     }
 
@@ -566,7 +575,7 @@ export class RasterAppearanceControlsView {
      * @return {void}
      */
     setEnabled(isEnabled) {
-        for (const input of [this.overrideEnabled, ...Object.values(this.overrideInputs), ...Object.values(this.styleInputs)]) {
+        for (const input of [this.removeExact, ...Object.values(this.overrideInputs), ...Object.values(this.styleInputs)]) {
             input.disabled = !isEnabled;
         }
         this.palette.disabled = !isEnabled;

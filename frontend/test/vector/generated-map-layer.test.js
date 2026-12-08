@@ -53,7 +53,7 @@ test("generated vectors retain ordinary styling, filters and run ownership acros
     const showOutput = new Function("outputLayers", "onRenderingWorkspaceRequested",
         `return ({${showAction}}).showOutput;`)(outputs, reveal);
     await showOutput(run, file);
-    assert.equal(reveals, 1, "The explicit result action reveals Map contents");
+    assert.equal(reveals, 1, "The explicit result action reveals Map layers");
     await showOutput(run, file);
     assert.equal(reveals, 1, "An already displayed result does not reopen a panel");
     const key = artifactLayerKey(run.jobId, file.artifactId), record = layers.getRecord(key);

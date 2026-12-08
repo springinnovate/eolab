@@ -1,11 +1,34 @@
+import { buildLegendSymbol } from "./legend-view.js";
+
+const LABEL_FONTS = {SansSerif: "Arial, sans-serif", Serif: "Georgia, serif", Monospaced: "monospace"};
+
+/** Choose truthful example text from a classified vector style without reading a map feature.
+ * @param {ReturnType<typeof import("../vector/style.js").normalizeVectorStyle>} style Normalized map appearance.
+ * @param {number} index Sample's position in the legend.
+ * @return {{text:string,fieldName:boolean}|null} Known category value, field-name placeholder, or no label for null data.
+ */
+function previewLabel(style, index) {
+    const {categorical, graduated, label} = style;
+    if (!label) return null;
+    const classification = categorical ?? graduated;
+    if (classification?.field === label.field) {
+        const rule = categorical?.rules[index];
+        if (rule) return {text: String(rule.value.value), fieldName: false};
+        const missingIndex = classification.rules.length + Number(categorical?.otherColor != null);
+        if (classification.missingColor !== null && index === missingIndex) return null;
+    }
+    return {text: label.field, fieldName: true};
+}
+
 /** One non-modal editor, keyed independently from histogram selection. */
 export class MapLayerStyleEditor {
     /**
-     * Bind layer editing within the shared non-modal map inspector.
+     * Bind layer editing in the left map panel.
      * @param {Object} dependencies Layer, raster, and presentation adapters.
      * @param {Object} dependencies.mapLayers Retained layer controller.
      * @param {Object} dependencies.rasterViewer Raster styling boundary.
-     * @param {Object} dependencies.inspection Shared map-side presentation.
+     * @param {(key:string|null)=>void} dependencies.onTargetChange Update the open swatch in the layer list.
+     * @param {(key:string)=>HTMLElement|null} dependencies.getDrawingAppearance Get the drawing owner's live form.
      * @param {()=>boolean} [dependencies.canEditStyle] Whether this map allows the user to change appearance.
      * @param {Object} [dependencies.vectorStyleControls] Vector-owned controls.
      * @param {(key:string)=>Object|null} [dependencies.getVectorStyleTarget]
@@ -16,7 +39,7 @@ export class MapLayerStyleEditor {
     constructor({
         mapLayers,
         rasterViewer,
-        inspection,
+        onTargetChange, getDrawingAppearance,
         canEditStyle = () => true,
         vectorStyleControls = { show() {}, hide() {} },
         getVectorStyleTarget = () => null,
@@ -25,7 +48,8 @@ export class MapLayerStyleEditor {
     }) {
         this.mapLayers = mapLayers;
         this.rasterViewer = rasterViewer;
-        this.inspection = inspection;
+        this.onTargetChange = onTargetChange;
+        this.getDrawingAppearance = getDrawingAppearance;
         this.canEditStyle = canEditStyle;
         this.vectorStyleControls = vectorStyleControls;
         this.getVectorStyleTarget = getVectorStyleTarget;
@@ -37,11 +61,18 @@ export class MapLayerStyleEditor {
         this.note = documentContext.querySelector("#layer-style-note");
         this.rasterControls = documentContext.querySelector("#layer-raster-style");
         this.closeButton = documentContext.querySelector("#close-layer-style");
+        this.drawingHost = documentContext.querySelector("#drawing-style-host");
+        this.pairedHost = documentContext.querySelector("#paired-style-host");
+        this.reset = documentContext.querySelector("#reset-raster-style");
+        this.preview = documentContext.querySelector("#vector-style-preview");
+        this.hidePanel = documentContext.querySelector("#collapse-panel");
         this.key = null;
         this.filterButton = documentContext.querySelector("#filter-styled-vector-layer");
         this.onFilter = () => { if (this.key !== null) onFilterRequested(this.key); };
         this.filterButton?.addEventListener("click", this.onFilter);
-        this.onClose = () => this.close({ focusOpener: false });
+        this.onClose = () => this.close();
+        this.onHidePanel = () => this.close({focusOpener: false});
+        this.hidePanel.addEventListener("click", this.onHidePanel);
         this.onKeydown = (event) => {
             if (event.key !== "Escape" || this.key === null ||
                 !this.root.contains(this.document.activeElement)) return;
@@ -59,83 +90,145 @@ export class MapLayerStyleEditor {
         documentContext.addEventListener("keydown", this.onKeydown, true);
     }
 
-    /**
-     * Open ordinary controls or navigate to the active pair's histogram styles.
-     * Neither path changes the histogram's sampling target.
+    /** Toggle appearance from a layer swatch.
+     * @param {string} key Retained layer identity.
+     * @return {void}
+     */
+    toggle(key) {
+        if (!this.root.hidden && this.key === key) this.close();
+        else this.open(key);
+    }
+
+    /** Show the retained layer's appearance beside the map panel.
      * @param {string} key Retained layer identity.
      * @return {void}
      */
     open(key) {
         if (!this.canEditStyle()) return;
-        if (this.key !== null) this.rasterViewer.closeStyle();
-        this.key = key;
         this.opener = this.document.activeElement;
-        this.isRaster = this.rasterViewer.openStyle(key);
+        if (this.key !== key) {
+            this.#releaseTarget(true);
+            this.isRaster = this.rasterViewer.openStyle(key);
+            this.key = key;
+        }
+        this.root.hidden = false;
+        this.root.showPopover();
         this.refresh();
         if (this.key === null) return;
-        this.inspection.showStyle(this.title.textContent);
-        this.closeButton.focus();
+        this.onTargetChange(key);
+        this.closeButton.focus({preventScroll: true});
     }
 
-    /** Refresh the target and its displayed name without activating its tab; redirect active pairs to 2D styles. @return {void} */
+    /** Refresh the displayed style from its owner after appearance, membership or permissions change.
+     * @return {void}
+     */
     refresh() {
         if (this.key === null) return;
-        if (!this.canEditStyle()) {
-            this.close();
+        const layer = this.mapLayers.snapshots().find(layer => layer.key === this.key);
+        if (!layer || !this.canEditStyle()) {
+            this.close({focusOpener: this.root.contains(this.document.activeElement)});
+            this.#releaseTarget();
             return;
         }
-        const layer = this.mapLayers.snapshots().find(
-            ({ key }) => key === this.key
-        );
-        if (!layer) {
-            this.close();
-            return;
-        }
+        if (this.root.hidden) return;
         this.title.textContent = layer.label;
-        this.inspection.updateLayerEditorName("style", layer.label);
+        const drawing = this.getDrawingAppearance(this.key);
+        if (drawing && this.drawingHost.firstElementChild !== drawing) this.drawingHost.replaceChildren(drawing);
         const locked = layer.opacityLocked === true;
-        if (locked && this.isRaster) {
-            const key = this.key;
-            this.close();
-            this.rasterViewer.openPairedStyle(key);
-            return;
-        }
-        this.opacity.closest?.("label").removeAttribute("hidden");
+        this.pairedHost.hidden = !this.isRaster || !locked;
+        this.opacity.closest("label").hidden = Boolean(drawing) || locked;
         this.opacity.value = String(Math.round((layer.effectiveOpacity ?? layer.opacity ?? 1) * 100));
         this.opacity.disabled = locked;
         this.opacityValue.textContent = `${this.opacity.value}%`;
         this.opacity.setAttribute("aria-valuetext", `${this.opacity.value} percent`);
-        this.note.textContent = !this.isRaster
-                ? "Layer opacity scales the complete symbol. Customize its geometry-specific colors and size below."
-                : layer.visible ? "Changes apply immediately." : "This layer is hidden. Styling it will not make it visible.";
-        const vectorTarget = this.isRaster
-            ? null : this.getVectorStyleTarget(this.key);
-        if (this.filterButton) this.filterButton.hidden = vectorTarget === null || vectorTarget.canFilter === false;
-        if (vectorTarget === null) this.vectorStyleControls.hide();
-        else this.vectorStyleControls.show(vectorTarget);
+        this.note.textContent = layer.visible ? "" : "Hidden on the map";
+        this.note.hidden = layer.visible;
+        const vectorTarget = this.isRaster || drawing ? null : this.getVectorStyleTarget(this.key);
+        this.filterButton.hidden = !vectorTarget || vectorTarget.canFilter === false;
+        if (vectorTarget) this.vectorStyleControls.show(vectorTarget);
+        this.#renderPreview(layer, vectorTarget);
         this.rasterControls.hidden = !this.isRaster || locked;
-        this.rasterViewer.refreshStyle();
+        this.reset.hidden = this.rasterControls.hidden;
+        if (this.isRaster) this.rasterViewer.refreshStyle();
     }
 
-    /** Commit pending style edits and hide this editor without closing histograms.
+    /** Draw schematic samples with the layer's classes, map labels and zoom guidance.
+     * @param {import("./layer-stack-view.js").MapLayerStackSnapshot} layer Retained layer snapshot.
+     * @param {Object|null} target Current vector appearance target.
+     * @return {void}
+     */
+    #renderPreview(layer, target) {
+        this.preview.hidden = !target || !layer.legend;
+        if (this.preview.hidden) return;
+        const legend = layer.legend;
+        const samples = legend.symbol ? [legend] : legend.entries.slice(0, 2);
+        const host = this.preview.querySelector("div");
+        host.replaceChildren();
+        this.preview.hidden = samples.length === 0;
+        const label = target.style.label;
+        let showsFieldName = false;
+        for (const [index, sample] of samples.entries()) {
+            const entry = this.document.createElement("figure");
+            const mark = this.document.createElement("div");
+            mark.className = "style-sample-mark";
+            mark.style.opacity = String(layer.effectiveOpacity ?? layer.opacity ?? 1);
+            if (sample.symbol.shape === "point") mark.style.minHeight = `${Math.max(44, sample.symbol.pointSize + sample.symbol.strokeWidth + 8)}px`;
+            mark.append(buildLegendSymbol(this.document, sample.symbol, 1, index));
+            const example = previewLabel(target.style, index);
+            if (example) {
+                const text = this.document.createElement("span");
+                text.className = "style-sample-label";
+                text.textContent = example.text;
+                mark.dataset.placement = label.placement;
+                Object.assign(text.style, {
+                    fontFamily: LABEL_FONTS[label.fontFamily], fontSize: `${label.fontSize}px`, fontWeight: label.fontWeight,
+                    color: label.fontColor, webkitTextStroke: `${2 * label.haloWidth}px ${label.haloColor}`,
+                });
+                mark.append(text);
+                showsFieldName ||= example.fieldName;
+            }
+            const caption = this.document.createElement("figcaption");
+            caption.textContent = sample.label;
+            entry.append(mark, caption);
+            host.append(entry);
+        }
+        if (label) {
+            const field = this.document.createElement("small");
+            const fieldText = showsFieldName ? `Field name “${label.field}” shown as sample text` : `Labels from “${label.field}”`;
+            field.textContent = label.minimumZoom > 0 ? `${fieldText} · Zoom ${label.minimumZoom} and closer` : fieldText;
+            host.append(field);
+        }
+    }
+
+    /** Release removed or superseded controls. Clear the key before flushing a raster can trigger a new render.
+     * @param {boolean} [switching=false] Flush valid edits before switching to a different layer.
+     * @return {void}
+     */
+    #releaseTarget(switching = false) {
+        if (this.key === null) return;
+        this.key = null;
+        this.rasterViewer.closeStyle();
+        this.vectorStyleControls.hide(switching);
+        this.drawingHost.replaceChildren();
+    }
+
+    /** Hide the sheet while retaining edits and pending work for the same layer.
      * @param {Object} [options] Focus after dismissal.
-     * @param {boolean} [options.focusOpener=true] Return focus to the layer action. The tab row focuses the surviving tool itself.
+     * @param {boolean} [options.focusOpener=true] Return focus to the originating control or the surviving layer list.
      * @return {void}
      */
     close({ focusOpener = true } = {}) {
-        if (this.key === null) return;
+        if (this.root.hidden) return;
         const key = this.key;
-        // Clear first: flushing a valid style can trigger a retained-layer render.
-        this.key = null;
-        this.rasterViewer.closeStyle();
-        this.vectorStyleControls.hide();
-        this.inspection.hideStyle();
+        this.root.hidePopover();
+        this.root.hidden = true;
+        this.onTargetChange(null);
         if (!focusOpener) return;
         const replacement = [...this.document.querySelectorAll('[data-layer-action="style"]')]
             .find((element) => element.dataset.layerKey === key);
         // Prefer the originating shortcut; removed or hidden controls cannot
         // receive focus, so try the retained-layer action and disclosure next.
-        for (const target of [this.opener, replacement, this.document.querySelector("#toggle-map-layers")]) {
+        for (const target of [this.opener, replacement, this.document.querySelector("#toggle-map-layers"), this.document.querySelector("#toggle-catalog-workspace"), this.document.querySelector("#open-panel")]) {
             if (!target || target.isConnected === false || target.hidden || target.disabled) continue;
             target.focus();
             if (this.document.activeElement === target) break;
@@ -145,6 +238,8 @@ export class MapLayerStyleEditor {
     /** Close this editor and detach its input/keyboard listeners. @return {void} */
     destroy() {
         this.close();
+        this.#releaseTarget();
+        this.hidePanel.removeEventListener("click", this.onHidePanel);
         this.closeButton.removeEventListener("click", this.onClose);
         this.filterButton?.removeEventListener("click", this.onFilter);
         this.opacity.removeEventListener("input", this.onOpacity);

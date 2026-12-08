@@ -10,18 +10,20 @@ export class UploadsDialog {
      * @param {string} options.appTitle Configured application name used in the upload policy.
      * @param {(upload:import('./api.js').UploadSummary)=>Promise<void>} options.addToMap Add an authorized upload through ordinary rendering.
      * @param {(uploadId:string)=>boolean} options.isOnMap Whether an upload already has a map layer.
+     * @param {(uploadId:string)=>void} options.revealOnMap Focus the topmost retained view of this upload.
      * @param {(uploadId:string)=>void} options.removeFromMap Remove map views while keeping the uploaded file.
      * @param {(uploadId:string)=>void} options.onDeleted Remove deleted upload references from the map and its Undo.
      * @param {typeof uploadFile} [options.upload=uploadFile] Upload transport.
      * @param {typeof getUploadStorageSummary} [options.list=getUploadStorageSummary] Browser-owned files and shared allowance.
      * @param {typeof deleteUploadedFile} [options.deleteFile=deleteUploadedFile] Server-side deletion transport.
      */
-    constructor({ document, appTitle, addToMap, isOnMap, removeFromMap, onDeleted,
+    constructor({ document, appTitle, addToMap, isOnMap, revealOnMap, removeFromMap, onDeleted,
         upload = uploadFile, list = getUploadStorageSummary, deleteFile = deleteUploadedFile }) {
         this.document = document;
         this.addToMap = addToMap;
         this.isOnMap = isOnMap;
         this.removeFromMap = removeFromMap;
+        this.revealOnMap = revealOnMap;
         this.onDeleted = onDeleted;
         this.upload = upload;
         this.list = list;
@@ -38,12 +40,15 @@ export class UploadsDialog {
         /** @type {symbol|null} Identity of the list request allowed to update this dialog. */
         this.listRequest = null;
         this.trigger = document.querySelector("#upload-polygons");
+        this.library = document.querySelector("#source-uploads");
+        this.search = document.querySelector("#find-upload");
+        this.search.addEventListener("input", () => this.filterUploads());
         this.dialog = document.createElement("dialog");
         this.dialog.className = "upload-polygons-dialog";
         this.dialog.setAttribute("aria-labelledby", "upload-polygons-heading");
         const heading = document.createElement("h2");
         heading.id = "upload-polygons-heading";
-        heading.textContent = "Your uploads";
+        heading.textContent = "Upload a file";
         const privacy = document.createElement("p");
         privacy.textContent = `Other users cannot access your uploads. ${appTitle} stores and processes them on its servers. Files are deleted after 7 days, or when you delete them. Files in use are kept until the calculation stops.`;
         this.usage = document.createElement("p");
@@ -124,8 +129,10 @@ export class UploadsDialog {
         this.cancel.textContent = "Close";
         actions.append(this.submit, this.cancel);
         this.form.append(newHeading, fileLabel, this.fileHelp, nameLabel, this.quotaHelp, actions);
-        this.dialog.append(heading, privacy, this.usage, this.retention, removalHelp, this.uploadList, this.empty,
-            this.retry, this.confirmation, this.form, this.progress, this.status);
+        this.libraryStatus = document.createElement("p");
+        this.libraryStatus.setAttribute("role", "status");
+        this.library.append(this.usage, this.retention, this.uploadList, this.empty, this.retry, this.confirmation, this.libraryStatus);
+        this.dialog.append(heading, privacy, removalHelp, this.form, this.progress, this.status);
         document.body.append(this.dialog);
         this.trigger.addEventListener("click", () => void this.open());
         this.file.addEventListener("change", () => {
@@ -141,7 +148,6 @@ export class UploadsDialog {
         this.dialog.addEventListener("close", () => {
             // Native close events can arrive after the dialog has reopened.
             if (this.dialog.open) return;
-            this.listRequest = null;
             this.trigger.focus();
         });
     }
@@ -156,15 +162,16 @@ export class UploadsDialog {
         this.message("");
         this.setBusy(false);
         this.dialog.showModal();
-        this.cancel.focus();
-        await this.loadUploads();
+        (this.file.disabled ? this.cancel : this.file).focus();
+        if (!this.summary) await this.loadUploads();
     }
 
     /**
-     * Refresh uploads while allowing dismissal; obsolete responses leave the dialog untouched.
+     * Refresh the inline file list unless a file action or its confirmation is in progress.
      * @return {Promise<void>} Completion with current list errors available for retry.
      */
     async loadUploads() {
+        if (this.pending || this.confirming !== null) return;
         this.usageRequest = null;
         const request = Symbol("upload-list");
         this.listRequest = request;
@@ -174,18 +181,17 @@ export class UploadsDialog {
         this.message("Loading your uploads…");
         try {
             const summary = await this.list();
-            if (this.listRequest !== request || !this.dialog.open) return;
+            if (this.listRequest !== request) return;
             this.applySummary(summary);
-            this.renderUploads();
             this.message("");
         } catch (error) {
-            if (this.listRequest !== request || !this.dialog.open) return;
+            if (this.listRequest !== request) return;
             this.summary = null;
-            this.trigger.textContent = "Your uploads";
+            this.trigger.textContent = "Upload a file";
             this.message(error.message, true);
             this.retry.hidden = false;
         } finally {
-            if (this.listRequest === request && this.dialog.open) {
+            if (this.listRequest === request) {
                 this.listRequest = null;
                 this.setBusy(false);
             }
@@ -208,13 +214,13 @@ export class UploadsDialog {
         } catch {
             if (this.usageRequest !== request) return false;
             this.summary = null;
-            this.trigger.textContent = "Your uploads";
+            this.trigger.textContent = "Upload a file";
             this.usage.textContent = "Storage usage is unavailable. Reopen Your uploads to refresh it.";
             return false;
         } finally {
             if (this.usageRequest === request) {
                 this.usageRequest = null;
-                if (this.dialog.open) this.setBusy(this.pending);
+                this.setBusy(this.pending);
             }
         }
     }
@@ -227,7 +233,8 @@ export class UploadsDialog {
     applySummary(summary) {
         this.summary = summary;
         this.uploads = summary.uploads;
-        this.trigger.textContent = `Your uploads · ${summary.used_files} of ${summary.max_files}`;
+        this.renderUploads();
+        this.trigger.textContent = `Upload a file · ${summary.used_files} of ${summary.max_files}`;
         this.usage.textContent = `${summary.used_files} of ${summary.max_files} files used · ${formatUploadBytes(summary.used_bytes)} of ${formatUploadBytes(summary.max_bytes)}`;
         const pendingFiles = summary.used_files - summary.uploads.length - summary.retained_files;
         this.retention.hidden = summary.retained_files === 0 && pendingFiles === 0;
@@ -252,12 +259,16 @@ export class UploadsDialog {
             actions.className = "upload-polygons-actions";
             const add = this.document.createElement("button");
             add.type = "button";
-            add.textContent = this.isOnMap(upload.id) ? "Remove from map" : "Add to map";
-            add.setAttribute("aria-label", `${add.textContent}: ${upload.name}`);
+            const reveal = this.document.createElement("button");
+            reveal.type = "button";
+            reveal.textContent = "Show in Map layers";
+            reveal.addEventListener("click", () => this.revealOnMap(upload.id));
+            const included = this.document.createElement("span");
+            included.className = "catalog-on-map"; included.textContent = "✓ On map";
             add.addEventListener("click", () => {
                 if (this.isOnMap(upload.id)) {
                     this.removeFromMap(upload.id);
-                    this.renderUploads();
+                    this.syncMapActions();
                     this.message(`${upload.name} was removed from the map. Its file still uses an upload slot.`);
                     this.rows.find(row => row.upload.id === upload.id).add.focus();
                 } else void this.addExistingUpload(upload);
@@ -273,12 +284,36 @@ export class UploadsDialog {
                 this.setBusy(false);
                 this.keep.focus();
             });
-            actions.append(add, remove);
+            actions.append(included, reveal, add, remove);
             row.append(name, description, actions);
             this.uploadList.append(row);
-            return { upload, add, remove };
+            return { upload, row, add, reveal, included, remove };
         });
-        this.empty.hidden = this.uploads.length !== 0;
+        this.syncMapActions();
+        this.filterUploads();
+    }
+
+    /** Update membership in place even when a layer is changed from a different workspace.
+     * @return {void}
+     */
+    syncMapActions() {
+        for (const {upload, add, reveal, included} of this.rows) {
+            const onMap = this.isOnMap(upload.id);
+            included.hidden = reveal.hidden = !onMap;
+            add.textContent = onMap ? "Remove from map" : "Add to map";
+            add.classList.toggle("layer-remove-action", onMap);
+            add.setAttribute("aria-label", `${add.textContent}: ${upload.name}`);
+        }
+    }
+
+    /** Filter stored file names on this device without searching the catalog.
+     * @return {void}
+     */
+    filterUploads() {
+        const query = this.search.value.trim().toLocaleLowerCase();
+        for (const {row, upload} of this.rows) row.hidden = !upload.name.toLocaleLowerCase().includes(query);
+        this.empty.hidden = this.rows.some(({row}) => !row.hidden);
+        this.empty.textContent = query ? "No matching uploads." : "No uploaded files yet.";
     }
 
     /**
@@ -291,7 +326,8 @@ export class UploadsDialog {
         this.message("Adding layer to map…");
         try {
             await this.addToMap(upload);
-            this.dialog.close();
+            this.syncMapActions();
+            this.message(`${upload.name} added to the map.`);
         } catch (error) {
             this.message(error.message, true);
         } finally {
@@ -303,6 +339,7 @@ export class UploadsDialog {
     async deleteSelectedUpload() {
         this.usageRequest = null;
         const upload = this.confirming;
+        const hadConfirmationFocus = this.confirmation.contains(this.document.activeElement);
         this.setBusy(true);
         this.message(`Deleting ${upload.name}…`);
         try {
@@ -311,14 +348,17 @@ export class UploadsDialog {
             this.uploads = this.uploads.filter(candidate => candidate.id !== upload.id);
             this.confirming = null;
             this.confirmation.hidden = true;
-            await this.refreshUsage();
-            this.renderUploads();
+            if (!await this.refreshUsage()) this.renderUploads();
             this.message(`${upload.name} was deleted from the server.`);
         } catch (error) {
             this.message(error.message, true);
         } finally {
             this.setBusy(false);
-            if (this.confirming === null) (this.rows.find(row => !row.add.disabled)?.add ?? this.file).focus();
+            if (this.confirming === null && hadConfirmationFocus &&
+                (this.confirmation.contains(this.document.activeElement) || this.document.activeElement === this.document.body)) {
+                const nextRow = this.rows.find(({row}) => !row.hidden);
+                (nextRow?.add ?? (this.search.value ? this.search : this.trigger)).focus();
+            }
         }
     }
 
@@ -358,6 +398,7 @@ export class UploadsDialog {
      * @return {void}
      */
     message(text, error = false) {
+        this.libraryStatus.textContent = text;
         this.status.textContent = text;
         this.status.classList.toggle("is-error", error);
     }
@@ -376,12 +417,14 @@ export class UploadsDialog {
         this.quotaHelp.hidden = !full;
         this.file.disabled = this.name.disabled = blocked || this.uploaded !== null || full || unavailable;
         this.submit.disabled = blocked || this.uploaded === null && (full || unavailable);
+        this.trigger.disabled = busy || this.confirming !== null;
         this.cancel.disabled = busy;
         this.retry.disabled = blocked;
         this.confirmDelete.disabled = this.keep.disabled = busy;
         for (const row of this.rows) {
             row.add.disabled = blocked;
             row.remove.disabled = blocked;
+            row.reveal.disabled = blocked;
         }
         this.progress.hidden = !working;
         this.dialog.setAttribute("aria-busy", String(working));

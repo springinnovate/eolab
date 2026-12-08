@@ -10,21 +10,15 @@ import {
     FakeRasterControlDocument,
 } from "../../test-support/raster/fake-controls-document.js";
 
-test("categorical preview owns loading feedback and histogram navigation", () => {
+test("categorical preview shows and clears scoped loading feedback", () => {
     const documentContext = new FakeRasterControlDocument();
     const view = new RasterStyleHistogramView(documentContext);
-    const opened = [];
-    view.bind({ onOpenHistogram: () => opened.push("histogram") });
     view.renderState("Whole raster", "Calculating…", true);
     const root = documentContext.querySelector("#raster-style-histogram");
     assert.equal(root.hidden, false);
     assert.equal(root.getAttribute("aria-busy"), "true");
     assert.equal(documentContext.querySelector("#raster-style-histogram-status").textContent, "Calculating…");
-    documentContext.querySelector("#open-raster-histogram-analysis").dispatchEvent(new Event("click"));
-    assert.deepEqual(opened, ["histogram"]);
-    view.unbind();
-    documentContext.querySelector("#open-raster-histogram-analysis").dispatchEvent(new Event("click"));
-    assert.deepEqual(opened, ["histogram"]);
+    view.clear();
     assert.equal(root.hidden, true);
 });
 
@@ -36,6 +30,7 @@ test("style distribution markup is outside mode-specific control groups", () => 
     const categorical = markup.indexOf('id="raster-categorical-editor"');
     assert.ok(mode >= 0 && distribution > mode);
     assert.ok(continuous > distribution && categorical > continuous);
+    assert.doesNotMatch(markup, /id="open-raster-histogram-analysis"/);
     assert.doesNotMatch(markup, /Categorical distributions and area proportions are not available yet/);
 });
 
