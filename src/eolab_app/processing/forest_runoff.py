@@ -15,6 +15,7 @@ from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 import rasterio
 from rasterio.enums import Resampling
+from rasterio.io import DatasetReader
 from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window
 
@@ -332,8 +333,19 @@ class StormComparisonTotals:
     change_m3: float = 0.0
     valid_pixels: int = 0
 
-    def statistics(self) -> list[dict[str, Any]]:
+    def statistics(
+        self,
+        *,
+        volume_label: str = "runoff volume",
+        area_label: str = "study area",
+        area_note: str = "",
+    ) -> list[dict[str, Any]]:
         """Build the visible comparison rows and distinguish absent data from zero runoff.
+
+        Args:
+            volume_label: User-facing quantity measured by the three volume rows.
+            area_label: Area whose ground contributes to the comparison.
+            area_note: Optional outlet information to display with the assessed area.
 
         Returns:
             Values for the CSV and result cards, with units and interpretation.
@@ -363,10 +375,15 @@ class StormComparisonTotals:
                 )
             if self.assessed_ha:
                 mean_depth = volume / (10 * self.assessed_ha)
-                explanation = f"{explanation.rstrip('.')}. Mean depth over assessed land {mean_depth:.3f} mm."
+                depth_text = (
+                    f"{mean_depth:.3g}"
+                    if 0 < abs(mean_depth) < 0.001
+                    else f"{mean_depth:.3f}"
+                )
+                explanation = f"{explanation.rstrip('.')}. Mean depth over assessed land {depth_text} mm."
             measurements.append(
                 (
-                    f"{name} — runoff volume (m³)",
+                    f"{name} — {volume_label} (m³)",
                     explanation,
                     "m³",
                     volume if self.assessed_ha else None,
@@ -376,7 +393,7 @@ class StormComparisonTotals:
             (
                 (
                     "Area assessed in both scenarios (ha)",
-                    f"Land with a mapped soil group and a runoff estimate within {self.study_ha:,.1f} ha of study area.",
+                    f"Land with a mapped soil group and a runoff estimate within {self.study_ha:,.1f} ha of {area_label}. {area_note}".rstrip(),
                     "ha",
                     self.assessed_ha,
                 ),
@@ -446,6 +463,36 @@ def compare_runoff_tile(
     return {"baseline": baseline, "forest": forest, "change": change}
 
 
+def open_soils_on_cover_grid(cover: DatasetReader, soil: DatasetReader) -> WarpedVRT:
+    """Open mapped soil groups at the centres of the original land-cover cells.
+
+    Args:
+        cover: Open single-band byte land-cover source.
+        soil: Open single-band byte hydrologic soil groups.
+
+    Returns:
+        A nearest-neighbour virtual raster. The caller closes it before the source files.
+
+    Raises:
+        ProcessingError: If either source does not contain one byte-coded band.
+    """
+    if cover.dtypes != ("uint8",) or soil.dtypes != ("uint8",):
+        raise ProcessingError(
+            "invalid_landscape",
+            "Reinstall the model's single-band soil and land-cover inputs.",
+            422,
+        )
+    return WarpedVRT(
+        soil,
+        crs=cover.crs,
+        transform=cover.transform,
+        width=cover.width,
+        height=cover.height,
+        resampling=Resampling.nearest,
+        nodata=255,
+    )
+
+
 def calculate_forest_storm(
     sources: ForestStormSources,
     plan: ForestStormPlan,
@@ -480,23 +527,7 @@ def calculate_forest_storm(
     with ExitStack() as files:
         cover = files.enter_context(rasterio.open(sources.cover))
         soil = files.enter_context(rasterio.open(sources.soil))
-        if cover.dtypes != ("uint8",) or soil.dtypes != ("uint8",):
-            raise ProcessingError(
-                "invalid_landscape",
-                "Reinstall the model's single-band soil and land-cover inputs.",
-                422,
-            )
-        soils_on_cover = files.enter_context(
-            WarpedVRT(
-                soil,
-                crs=cover.crs,
-                transform=cover.transform,
-                width=cover.width,
-                height=cover.height,
-                resampling=Resampling.nearest,
-                nodata=255,
-            )
-        )
+        soils_on_cover = files.enter_context(open_soils_on_cover_grid(cover, soil))
         weights = PixelAreaCalculator(
             cover, area, limits, catalog_pixel_bounds=plan.pixel_bounds
         )

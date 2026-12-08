@@ -1,4 +1,4 @@
-"""Install versioned soil and land-cover GeoTIFFs in a mounted EOLab catalog."""
+"""Install the landscape and optional outlet-routing GeoTIFFs in a mounted EOLab catalog."""
 
 import argparse
 import hashlib
@@ -6,7 +6,8 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 CATALOG_FOLDER = Path("water/curve-number-v1")
 DOWNLOAD_ROOT = "https://data.naturalcapitalalliance.stanford.edu/download/global/"
@@ -25,14 +26,30 @@ DATASETS = (
 )
 
 
-def install_catalog_inputs(catalog_root: Path) -> None:
-    """Download and verify the two inputs into their fixed catalog locations.
+ROUTING_FOLDER = Path("water/hydrosheds-v1-30s")
+ROUTING_DATASETS = (
+    (
+        "hyd_glo_dir_30s.tif",
+        "https://data.hydrosheds.org/file/hydrosheds-v1-dir/hyd_glo_dir_30s.zip",
+        "b63ad4d1ef515ca7ab24ec205f3cf15d5c739fd672d683573ef045ce84d2fbd5",
+    ),
+    (
+        "hyd_glo_acc_30s.tif",
+        "https://data.hydrosheds.org/file/hydrosheds-v1-acc/hyd_glo_acc_30s.zip",
+        "2ca0e42c744922d85d2da95805beb004344797bfd7663ba1bac72845f889a2e8",
+    ),
+)
+
+
+def install_catalog_inputs(catalog_root: Path, *, outlet_routing: bool = False) -> None:
+    """Download and verify the requested model inputs at their fixed catalog locations.
 
     A repeated installation verifies existing files without changing them. Each
     completed download becomes visible at its final name after verification.
 
     Args:
         catalog_root: Operator's existing directory mounted as the catalog scan source.
+        outlet_routing: Also install both HydroSHEDS grids for outlet comparisons.
 
     Raises:
         NotADirectoryError: If the supplied catalog root does not exist.
@@ -41,9 +58,18 @@ def install_catalog_inputs(catalog_root: Path) -> None:
     """
     if not catalog_root.is_dir():
         raise NotADirectoryError(catalog_root)
-    destination = catalog_root / CATALOG_FOLDER
-    destination.mkdir(parents=True, exist_ok=True)
-    for filename, url_path, expected_hash in DATASETS:
+    datasets = [
+        (CATALOG_FOLDER, name, DOWNLOAD_ROOT + url, digest, None)
+        for name, url, digest in DATASETS
+    ]
+    if outlet_routing:
+        datasets.extend(
+            (ROUTING_FOLDER, name, url, digest, name)
+            for name, url, digest in ROUTING_DATASETS
+        )
+    for folder, filename, url, expected_hash, archive_member in datasets:
+        destination = catalog_root / folder
+        destination.mkdir(parents=True, exist_ok=True)
         path = destination / filename
         if path.exists():
             with path.open("rb") as existing:
@@ -57,11 +83,26 @@ def install_catalog_inputs(catalog_root: Path) -> None:
         ) as staging:
             partial = Path(staging.name)
         try:
+            request = Request(
+                url,
+                headers={
+                    "User-Agent": "EOLab-data-installer/1.0 (+https://github.com/springinnovate/eolab)"
+                },
+            )
             with (
-                urlopen(DOWNLOAD_ROOT + url_path, timeout=120) as source,
+                urlopen(request, timeout=120) as source,
                 partial.open("wb") as output,
             ):
-                shutil.copyfileobj(source, output, length=1024 * 1024)
+                if archive_member is None:
+                    shutil.copyfileobj(source, output, length=1024 * 1024)
+                else:
+                    with tempfile.TemporaryFile(dir=destination) as compressed:
+                        shutil.copyfileobj(source, compressed, length=1024 * 1024)
+                        with (
+                            ZipFile(compressed) as archive,
+                            archive.open(archive_member) as raster,
+                        ):
+                            shutil.copyfileobj(raster, output, length=1024 * 1024)
             with partial.open("rb") as received:
                 if hashlib.file_digest(received, "sha256").hexdigest() != expected_hash:
                     raise ValueError(
@@ -86,4 +127,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "catalog_root", type=Path, help="Existing catalog scan-source directory"
     )
-    install_catalog_inputs(parser.parse_args().catalog_root)
+    parser.add_argument(
+        "--outlet-routing",
+        action="store_true",
+        help="Include global HydroSHEDS drainage directions and accumulation for selected outlets.",
+    )
+    options = parser.parse_args()
+    install_catalog_inputs(options.catalog_root, outlet_routing=options.outlet_routing)

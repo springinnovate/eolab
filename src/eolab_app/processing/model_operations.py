@@ -87,6 +87,7 @@ from eolab_app.processing.prepared_hydrology import HydrologySources
 from eolab_app.processing import flow_area, flow_area_operation as flow
 from eolab_app.processing import storm_runoff as storm
 from eolab_app.processing import forest_runoff
+from eolab_app.processing import outlet_runoff
 from eolab_app.processing.habitat_runtime import estimate_habitat_completion
 from eolab_app.processing import habitat_input_map as input_map
 from eolab_app.processing import habitat_operation as habitat
@@ -1104,6 +1105,86 @@ OPERATIONS = MappingProxyType(
                         "Comparing runoff under 2022 cover and the forest scenario",
                     ),
                     ("creating_cog", "Writing runoff maps"),
+                ),
+            ),
+            ModelOperation[
+                outlet_runoff.OutletStormInputs,
+                outlet_runoff.QueuedOutletStorm,
+                outlet_runoff.OutletStormPlan,
+            ](
+                id=outlet_runoff.OPERATION,
+                inputs=(
+                    ("area", "vector"),
+                    ("forest_area", "optional_vector"),
+                    ("outlet", "vector"),
+                    ("landscape", "landscape_rasters"),
+                    ("routing", "routing_rasters"),
+                ),
+                parameters=(("rainfall_mm", "number"), ("radius_km", "number")),
+                output=OperationOutput(
+                    "statistics",
+                    "statistics",
+                    "table",
+                    "text/csv",
+                    "Upstream storm runoff",
+                ),
+                additional_outputs=(
+                    OperationOutput(
+                        "catchment", "raster", "map", "image/tiff", "Upstream catchment"
+                    ),
+                    OperationOutput(
+                        "locations",
+                        "vector",
+                        "map",
+                        "application/geopackage+sqlite3",
+                        "Requested and snapped outlet",
+                    ),
+                ),
+                execution_profile="storm-runoff",
+                queued_type=outlet_runoff.QueuedOutletStorm,
+                prepared_type=outlet_runoff.OutletStormPlan,
+                policy_type=outlet_runoff.OutletRunoffPolicy,
+                bind=outlet_runoff.bind_outlet_runoff,
+                primary_input=None,
+                source=None,
+                requires_raster_grid=False,
+                polygon_inputs=lambda request: {},
+                vector_selections=lambda request: {
+                    "area": request.area,
+                    "outlet": request.outlet,
+                    **(
+                        {"forest_area": request.forest_area}
+                        if request.forest_area is not None
+                        else {}
+                    ),
+                },
+                extra_sources=outlet_runoff.outlet_raster_sources,
+                fixed_input_models=(
+                    ("landscape", forest_runoff.LandscapeRasters),
+                    ("routing", outlet_runoff.RoutingRasters),
+                ),
+                queue=lambda request, polygons: PreparedJobPlan(
+                    operation=outlet_runoff.OPERATION,
+                    specification=outlet_runoff.QueuedOutletStorm(
+                        request=request
+                    ).model_dump(mode="json", by_alias=True),
+                    summary={},
+                ),
+                prepare=outlet_runoff.prepare_outlet_storm,
+                execution_inputs=outlet_runoff.resolve_outlet_sources,
+                execution=lambda spec, context: (
+                    outlet_runoff.outlet_runoff_target,
+                    "calculate",
+                    context.aggregate_limits,
+                ),
+                policy=lambda spec: outlet_runoff.OutletRunoffPolicy(),
+                result=raster.describe_summary_result,
+                outcome=raster.describe_summary_outcome,
+                progress_descriptions=(
+                    ("outlet_snap", "Locating the outlet on the river network"),
+                    ("outlet_catchment", "Tracing all land upstream of the outlet"),
+                    ("outlet_runoff", "Comparing storm runoff across the catchment"),
+                    ("outlet_maps", "Writing the catchment and outlet locations"),
                 ),
             ),
             ModelOperation[AggregateJobRequest, UnpreparedCalculation, AggregateSpec](

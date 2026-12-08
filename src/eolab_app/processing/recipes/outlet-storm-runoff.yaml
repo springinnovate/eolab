@@ -1,0 +1,79 @@
+schema: eolab.model/v1
+id: outlet-storm-runoff
+version: "1.0.0"
+title: Compare storm runoff upstream of a selected outlet
+description: >-
+  Choose a study area and one gauge or intake in a point layer. Filter a layer with several
+  points to one location. The storm falls uniformly across the whole upstream catchment,
+  including land outside the study area. Eligible land inside the study and forest scenario
+  polygons becomes closed deciduous broadleaf forest. EOLab uses 2022 satellite cover, mapped
+  soils and average pre-storm wetness. The search chooses the drainage cell with the most
+  upstream cells within the chosen distance. Zero uses the cell containing the point.
+  Results estimate surface runoff generated upstream during this storm. Water delivered
+  to the intake and dry-season supply require additional modeling and local observations.
+  These trial estimates have not been checked against local river gauges.
+inputs:
+  area:
+    type: vector
+    geometry: polygon
+    label: Study area polygons
+  forest_area:
+    type: optional_vector
+    geometry: polygon
+    label: Forest scenario area
+    emptyChoiceLabel: Entire study area
+  outlet:
+    type: vector
+    geometry: point
+    label: Outlet point
+parameters:
+  rainfall_mm:
+    type: number
+    label: Total storm rainfall
+    unit: mm
+    minimum: 0
+    default: 50
+  radius_km:
+    type: number
+    label: Outlet search distance
+    unit: km
+    minimum: 0
+    default: 3
+steps:
+  - id: compare
+    operation: hydrology.outlet_storm_runoff.v1
+    inputs:
+      area: {input: area}
+      forest_area: {input: forest_area}
+      outlet: {input: outlet}
+      landscape:
+        value:
+          cover: {collectionId: eolab-mounted-geotiffs, itemId: geotiff-52a9abb1dcb602fd291ee32e}
+          soil: {collectionId: eolab-mounted-geotiffs, itemId: geotiff-b7ae1c6f9b34f6bc1b04ff9f}
+      routing:
+        value:
+          direction: {collectionId: eolab-mounted-geotiffs, itemId: geotiff-9a80e44e4520bee53ffe3b3f}
+          accumulation: {collectionId: eolab-mounted-geotiffs, itemId: geotiff-04b7156c0721dba36e99618b}
+    parameters:
+      rainfall_mm: {parameter: rainfall_mm}
+      radius_km: {parameter: radius_km}
+outputs:
+  statistics:
+    label: Estimated storm runoff generated upstream
+    source: compare.statistics
+    role: result
+    presentation: table
+    saveEligible: true
+  catchment:
+    label: Land draining to the snapped outlet
+    source: compare.catchment
+    role: result
+    presentation: map
+    saveEligible: true
+  locations:
+    label: Requested and snapped outlet locations
+    source: compare.locations
+    role: result
+    presentation: map
+    saveEligible: true
+executionProfile: storm-runoff

@@ -509,16 +509,20 @@ def test_configured_field_roles_bind_and_round_trip(
         )
 
 
+@pytest.mark.parametrize("geometry", ["point", "polygon"])
 def test_vector_input_can_omit_field_configuration(
     vector_definition: ModelDefinition,
+    geometry: str,
 ) -> None:
     """A source-only recipe needs neither field declarations nor operation adapters.
 
     Args:
         vector_definition: Registered fixture model accepting the shared vector type.
+        geometry: Geometry family exposed to the user in the source picker.
     """
     document = vector_definition.to_document()
     document["inputs"]["polygons"].pop("fields")
+    document["inputs"]["polygons"]["geometry"] = geometry
     definition = ModelDefinition.model_validate(document)
     calculation, _ = build_model_calculation_request(
         vector_request(definition, {}), ModelRegistry((definition,))
@@ -559,8 +563,9 @@ def test_admission_rejects_missing_extra_or_invalid_field_choices(
     [
         {"type": "raster", "fields": {}},
         {"type": "raster", "geometry": "polygon"},
+        {"type": "raster", "geometry": "point"},
         {"type": "raster", "rows": None},
-        {"geometry": "point"},
+        {"geometry": "line"},
         {"fields": {"value": {"label": "Value", "kind": "geometry"}}},
     ],
 )
