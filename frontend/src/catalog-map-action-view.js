@@ -23,7 +23,8 @@ export function renderCatalogMapAction(elements, item, state) {
     const { visualization, supported, retained, removalTarget, canZoom, canStyle, pendingAction, feedback } = state;
     elements.container.hidden = !supported;
     elements.container.setAttribute("aria-busy", String(pendingAction !== null));
-    elements.toggle.disabled = pendingAction !== null;
+    const access = item?.properties?.["eolab:license-access"];
+    elements.toggle.disabled = pendingAction !== null || (!retained && Boolean(access && !access.allowed?.view));
     elements.toggle.hidden = false;
     elements.style.hidden = !canStyle;
     elements.style.disabled = !canStyle || pendingAction !== null;

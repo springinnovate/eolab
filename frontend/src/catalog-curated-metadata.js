@@ -120,7 +120,8 @@ export function createCatalogDisclosure(documentContext, label) {
  */
 export function catalogAssetReference(item, assetKey, asset) {
     const access = asset["eolab:access"]?.kind;
-    if (access === "catalog") {
+    if (access === "guarded" && !asset["eolab:license-access"]?.allowed?.downloads) return null;
+    if (access === "catalog" || access === "guarded") {
         if (asset.type?.split(";")[0].trim() === "application/vnd.esri.file-geodatabase") {
             return null;
         }

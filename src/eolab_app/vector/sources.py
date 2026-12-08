@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 from secrets import token_bytes
 from eolab_app.vector.filters import VectorFilter
-from eolab_app.catalog_selection import ArtifactVectorSelection, DrawingReference, DrawingSelection, UploadedSelection, referenced_layers
+from eolab_app.catalog_selection import ArtifactVectorSelection, CatalogSelection, DrawingReference, DrawingSelection, UploadedSelection, referenced_layers
 from eolab_app.calculated_fields import CalculatedField
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -365,6 +365,7 @@ class PrivateVectorInputs:
     uploads: frozenset[UUID]
     artifacts: frozenset[tuple[str, str]]
     drawings: frozenset[DrawingReference]
+    catalog_items: frozenset[tuple[str, str]] = frozenset()
 
     @property
     def private(self) -> bool:
@@ -383,6 +384,7 @@ class PublishedVectorRegistry:
         ] = OrderedDict()
         self._filter_lock = Lock()
         self._sources: dict[str, PublishedVectorAuthorization] = {}
+        self._catalog_items: dict[str, tuple[str, str]] = {}
 
     def private_inputs(self, layer_name: str) -> PrivateVectorInputs:
         """Find the private files and drawings behind the target and all its spatial conditions.
@@ -411,7 +413,10 @@ class PublishedVectorRegistry:
             uploads.add(UUID(hex=match[1]))
         if artifact := parse_artifact_vector_name(layer_name):
             artifacts.add(artifact)
-        return PrivateVectorInputs(frozenset(uploads), frozenset(artifacts), frozenset(drawings))
+        catalog_items = {(source.collection_id, source.item_id) for source in references if isinstance(source, CatalogSelection)}
+        if identity := self._catalog_items.get(layer_name):
+            catalog_items.add(identity)
+        return PrivateVectorInputs(frozenset(uploads), frozenset(artifacts), frozenset(drawings), frozenset(catalog_items))
 
     def revoke(self, layer_name: str) -> None:
         """Withdraw a publication and its filtered aliases after source expiry.
@@ -420,6 +425,7 @@ class PublishedVectorRegistry:
             layer_name: Qualified original GeoServer layer identity.
         """
         self._sources.pop(layer_name, None)
+        self._catalog_items.pop(layer_name, None)
         with self._filter_lock:
             for alias, view in tuple(self._filters.items()):
                 if view[0] == layer_name:
@@ -432,6 +438,7 @@ class PublishedVectorRegistry:
         style_name: str,
         *,
         inspection_layer_name: str | None = None,
+        catalog_item: tuple[str, str] | None = None,
     ) -> None:
         """Authorize a published source and its fixed default appearance.
 
@@ -445,7 +452,10 @@ class PublishedVectorRegistry:
             style_name: Initialized fixed default WMS style.
             inspection_layer_name: Hidden original-geometry publication for
                 display-level sources; ordinary sources use their map layer.
+            catalog_item: Persistent collection and item required to serve this layer.
         """
+        if catalog_item is not None:
+            self._catalog_items[layer_name] = catalog_item
         previous = self._sources.get(layer_name)
         if (
             previous is not None
