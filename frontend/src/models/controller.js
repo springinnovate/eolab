@@ -256,7 +256,7 @@ export class ModelsController {
      */
     selectionInput(model, source) {
         return Object.entries(model.inputs).find(([, input]) =>
-            getModelInputHandler(input.type)?.acceptsSelection?.(input, source) ||
+            getModelInputHandler(input)?.acceptsSelection?.(input, source) ||
             source.geometryKind === "polygon" && ["summary_area", "clip_area", "explicit_area"].includes(input.type));
     }
 
@@ -367,7 +367,7 @@ export class ModelsController {
         const context = this.inputContext();
         const source = this.librarySelection;
         const input = source && this.selectionInput(model, source);
-        const handler = input && getModelInputHandler(input[1].type);
+        const handler = input && getModelInputHandler(input[1]);
         this.state.draft = createModelDraft(model, context, this.newId(), this.getSetupIntegration(model));
         if (input) {
             const state = this.state.draft.inputs[input[0]];
