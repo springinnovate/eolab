@@ -225,7 +225,6 @@ function canRetryRasterStatistics(error) {
  * @property {boolean} [styleEditingEnabled=true] Whether user actions may change appearance when the viewer opens.
  * @property {(message: string, item: Object) => void} onTileError Reports a
  * layer-specific tile error.
- * @property {(item:Object)=>void} [onTemporalInfo] Open Catalog details for a retained temporal dataset.
  * @property {(layers: Object[]) => void} [onLayersChange] Receives retained
  * layer snapshots after state changes.
  * @property {() => void} [onHistogramRequested] Notifies the composition root
@@ -298,7 +297,6 @@ export function initializeRasterViewer(
         onTileError,
         inspectionInitiallyEnabled = true,
         styleEditingEnabled = true,
-        onTemporalInfo = /** @param {Object} _item Temporal Catalog Item. @return {void} */ (_item) => {},
         onHistogramChange = () => {},
         onPointInspection = () => {},
         onSamplingAreaChange = () => {},
@@ -2163,7 +2161,7 @@ export function initializeRasterViewer(
             leafletMap.fitBounds([[south, west], [north, east]], {maxZoom: 15});
         },
         /** Open source details through composition. @param {Object} record Raster record. @return {void} */
-        info: record => record.state.temporal ? onTemporalInfo(record.state.temporal.item) : record.state.lifecycle?.info(),
+        info: record => record.state.lifecycle?.info(),
         /** Copy source lifetime identity and shared appearance for authorized Undo.
          * @param {Object} record Raster record. @return {Object} Source owner's restoration descriptor.
          */
@@ -2250,7 +2248,7 @@ export function initializeRasterViewer(
          * Saves shared analysis state first when this record is active.
          *
          * @param {Object} record Retained raster entry and interaction state.
-         * @return {{datasetKind:"raster",sourceOrigin:"upload"|"runArtifact"|"catalog",canInfo:boolean,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
+         * @return {{datasetKind:"raster",sourceOrigin:"upload"|"runArtifact"|"catalog",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
          * roleBadge:({label:"X"|"Y",description:string}|null),
          * legend:import("../map-layers/layer-stack-view.js").LayerLegend}}
          * Opacity in [0, 1], an optional paired-axis badge, and either a
@@ -2263,8 +2261,8 @@ export function initializeRasterViewer(
             const source = rasterSourceReference(record.state.item);
             const metadata = {source, bounds: record.state.item.bbox,
                 sourceOrigin: source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
-                canInfo: record.entry.item !== null || Boolean(record.state.temporal) || Boolean(record.state.lifecycle?.info),
-                ...(record.state.temporal ? {controls: record.state.temporal.controls.element,
+                canInfo: record.entry.item !== null || Boolean(record.state.lifecycle?.info),
+                ...(record.state.temporal ? {informationItem: record.state.temporal.item, controls: record.state.temporal.controls.element,
                     observationPeriod: record.state.item.observationPeriod,
                     timeline: source.time && (!styleEditingEnabled || !bivariateMode.active || bivariateMode.contains(record.entry.key)) ? {
                         name: record.entry.customName ?? record.state.temporal.item.properties.title ?? record.state.temporal.item.id,
