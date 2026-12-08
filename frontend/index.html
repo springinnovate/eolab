@@ -108,6 +108,7 @@
               aria-controls="control-panel"
               aria-expanded="true"
             >
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18m7-6-3-3 3-3"/></svg>
               <span>Hide panel</span>
             </button>
           </div>
@@ -250,11 +251,11 @@
         >
           <nav class="workspace-destinations" aria-label="Map panel">
             <button id="toggle-map-layers" class="workspace-disclosure" type="button" aria-controls="eomap-map-layers-region" aria-expanded="true">
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>
               Map layers <span id="map-layer-counts">0</span>
             </button>
             <button id="toggle-catalog-workspace" class="workspace-disclosure" type="button" aria-controls="eomap-catalog-region" aria-expanded="false">
-              <span aria-hidden="true">＋</span> Add data
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg> Add data
             </button>
           </nav>
           <section hidden
@@ -503,39 +504,48 @@
                         tabindex="-1"
                       ></p>
                     </div>
-                    <div class="map-layer-source-actions" role="group" aria-label="Add or manage your layers">
-                    <button class="sheet-action" id="draw-private-polygon" type="button" aria-controls="new-drawing-layer" aria-expanded="false" disabled>＋ New drawing layer</button>
-                    <form id="new-drawing-layer" hidden>
-                      <label>Layer name <input name="layerName" required maxlength="160" placeholder="e.g. Field sites"></label>
-                      <button type="submit">Create drawing layer</button>
-                      <button type="button" class="sheet-action" data-cancel>Cancel</button>
-                    </form>
+                    <div class="map-layer-management">
+                      <div class="map-layer-source-actions" role="group" aria-label="Add or manage your layers">
+                        <button class="sheet-action" id="draw-private-polygon" type="button" aria-controls="new-drawing-layer" aria-expanded="false" disabled>
+                          <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854zM15 5l3 3"/></svg>
+                          New drawing layer
+                        </button>
+                        <form id="new-drawing-layer" hidden>
+                          <label>Layer name <input name="layerName" required maxlength="160" placeholder="e.g. Field sites"></label>
+                          <button type="submit">Create drawing layer</button>
+                          <button type="button" class="sheet-action" data-cancel>Cancel</button>
+                        </form>
+                      </div>
+                      <details id="map-polygon-groups" class="annotation-layer-tools map-polygon-groups" hidden>
+                        <summary>Polygon groups</summary>
+                        <button type="button" class="secondary-button" data-new-group>New polygon group</button>
+                        <div data-group-list></div>
+                        <form class="polygon-group-editor" data-group-editor aria-labelledby="polygon-group-editor-title" hidden>
+                          <p id="polygon-group-editor-title">New polygon group</p>
+                          <label>Group name <input name="groupName" required maxlength="80"></label>
+                          <fieldset>
+                            <legend>Layers in this group</legend>
+                            <div data-member-choices></div>
+                          </fieldset>
+                          <p data-group-error role="alert" hidden></p>
+                          <div class="polygon-group-actions">
+                            <button type="button" class="secondary-button" data-cancel-group>Cancel</button>
+                            <button type="submit" class="secondary-button">Save group</button>
+                          </div>
+                        </form>
+                        <p class="map-layer-action-status" data-group-status role="status"></p>
+                      </details>
                     </div>
-                    <details id="map-polygon-groups" class="annotation-layer-tools map-polygon-groups" hidden>
-                      <summary>Polygon groups</summary>
-                      <button type="button" class="secondary-button" data-new-group>New polygon group</button>
-                      <div data-group-list></div>
-                      <form class="polygon-group-editor" data-group-editor aria-labelledby="polygon-group-editor-title" hidden>
-                        <p id="polygon-group-editor-title">New polygon group</p>
-                        <label>Group name <input name="groupName" required maxlength="80"></label>
-                        <fieldset>
-                          <legend>Layers in this group</legend>
-                          <div data-member-choices></div>
-                        </fieldset>
-                        <p data-group-error role="alert" hidden></p>
-                        <div class="polygon-group-actions">
-                          <button type="button" class="secondary-button" data-cancel-group>Cancel</button>
-                          <button type="submit" class="secondary-button">Save group</button>
-                        </div>
-                      </form>
-                      <p class="map-layer-action-status" data-group-status role="status"></p>
-                    </details>
                     </div>
           </section>
         </div>
 
         <footer class="panel-footer">
-          <details id="map-options" class="map-options"><summary title="Options for this map">Map options</summary>
+          <details id="map-options" class="map-options">
+            <summary title="Options for this map">
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7h-9m3 10H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
+              Map options
+            </summary>
             <div class="map-options-menu">
                     <div class="map-layer-visibility-actions" role="group" aria-label="Map layers controls">
                       <button class="secondary-button" id="map-layers-show-all" type="button" aria-label="Show all map layers" disabled>Show all</button>
@@ -598,6 +608,7 @@
               aria-controls="eomap-operational-status-body"
               aria-expanded="false"
             >
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
               Catalog &amp; rendering
             </button>
         </footer>

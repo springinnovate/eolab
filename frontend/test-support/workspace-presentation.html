@@ -659,11 +659,11 @@
       check(inspection.activeTool === "filter" && isReachable(chooser), "Closing a task lost the retained layer filter");
     }
 
-    /** Check that a compact layer row keeps the complete catalog filename and its actions accessible.
+    /** Check that a compact layer row keeps the complete catalog filename, layer type and horizontal style button aligned.
      * @param {HTMLElement} row First rendered layer row.
      * @param {string} filename Expected complete source name.
      * @returns {void}
-     * @throws {Error} If the name is lost, an adjacent control overlaps or Rename cannot be reached.
+     * @throws {Error} If the row spacing or style controls change, the filename is lost, or Rename cannot be reached.
      */
     function checkMapLayerFilename(row, filename) {
       const checkbox = row.querySelector('[data-layer-action="visibility"]');
@@ -674,6 +674,22 @@
       const [eye, title, style] = [checkbox, name, swatch].map(control => control.getBoundingClientRect());
       check(eye.right <= title.left && title.right <= style.left && title.bottom > eye.top && title.top < eye.bottom &&
         isReachable(swatch), "The filename overlaps its visibility or style control");
+      const key = swatch.querySelector(".map-layer-color-key").getBoundingClientRect();
+      const pencil = swatch.querySelector(":scope > svg").getBoundingClientRect();
+      check(key.width > 0 && pencil.width > 0 && key.right <= pencil.left &&
+        Math.abs((key.top + key.bottom - pencil.top - pencil.bottom) / 2) <= 1,
+        "The layer color and its edit pencil must sit side by side");
+      const [heading, styleHeading, nextRow, kind] = [
+        document.querySelector(".layer-columns"), document.querySelector(".layer-columns > :last-child"),
+        row.nextElementSibling, row.querySelector(".map-layer-kind"),
+      ].map(element => element.getBoundingClientRect());
+      const rowBounds = row.getBoundingClientRect();
+      check(Math.abs(rowBounds.top - heading.bottom) <= 1 && Math.abs(styleHeading.left + styleHeading.right -
+        style.left - style.right) <= 2, "The layer list has a gap below its heading or a misaligned Style column");
+      check(kind.top >= title.bottom - 1, "The layer type takes space away from the layer name");
+      const pitch = nextRow.top - rowBounds.top;
+      check(matchMedia("(pointer: coarse)").matches ? pitch >= 44 : Math.abs(pitch - 34) <= 1,
+        `Layer rows have an unexpected spacing of ${pitch}px`);
       name.click();
       const rename = row.querySelector('[data-layer-action="rename"]');
       rename.scrollIntoView({block: "nearest"});
@@ -800,6 +816,10 @@
         item: {collection: "rasters", id: `observation-${index}`},
         datasetKind: "raster", isCustom: false, visible: true, opacity: 1, legend: null, error: null,
       }));
+      layers[0].legend = {
+        kind: "gradient", gradient: "linear-gradient(90deg, #006688, #edcf57)",
+        description: "Observation range", labels: [0, 5, 10],
+      };
       const layerView = new MapLayerStackView(document);
       layerView.render(layers, null);
       await settleLayout();
