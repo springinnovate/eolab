@@ -14,6 +14,7 @@ from raster_source_support import LocalReadSlots
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app_support import public_fixture_item
 from eolab_app.catalog_selection import (
     CatalogSelection,
     CatalogSelectionReader,
@@ -276,6 +277,7 @@ def admission_boundary(
     service = ProcessingService(
         jobs,
         Mock(),
+        catalog_lookup=public_fixture_item,
         model_registry=ModelRegistry.load_installed(),
         model_authorizer=raster_authorizer,
         areas=selections,

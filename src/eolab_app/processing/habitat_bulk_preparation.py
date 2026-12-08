@@ -1,7 +1,8 @@
 """Check saved Habitat areas in a durable job and queue their missing inputs."""
 
 import asyncio
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from eolab_app.processing.catalog_access import calculation_catalog_inputs
 import hashlib
 import json
 from pathlib import Path
@@ -181,6 +182,7 @@ async def _check_and_queue_area(
             name=request.name, year=request.year, status="cached"
         )
     prepared = build_habitat_input_preparation_submission(request)
+    prepared = replace(prepared, catalog_inputs=calculation_catalog_inputs(prepared.operation, (), (request.selection,)))
     admission = asyncio.create_task(
         asyncio.to_thread(
             context.jobs.submit,

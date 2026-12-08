@@ -544,14 +544,37 @@ class JobStore(Protocol):
         """
         ...
 
+    def historical_specification(self, identifier: str) -> dict[str, Any] | None:
+        """Read a pre-migration worker plan after ownership or a live transfer was verified.
+
+        Args:
+            identifier: Internal calculation ID from the authorized subscription.
+
+        Returns:
+            Saved plan if Processing still retains it.
+        """
+        ...
+
+    def transfer_catalog_record(self, lease: str) -> dict[str, Any] | None:
+        """Return a live transfer's originating session and underlying catalog permissions.
+
+        Args:
+            lease: Opaque server-issued transfer identity.
+
+        Returns:
+            Its current job and session references, or None once released or expired.
+        """
+        ...
+
     def acquire_transfer(
-        self, identifier: str, owner: str
+        self, identifier: str, owner: str, catalog_subject: dict[str, str] | None = None
     ) -> tuple[dict[str, Any], str]:
         """Atomically acquire a result lease before worker expiry can remove it.
 
         Args:
             identifier: Owned ready job.
             owner: Current session hash.
+            catalog_subject: Non-redeemable browser session references for checking later reads.
 
         Returns:
             Job metadata and renewable opaque transfer ID.

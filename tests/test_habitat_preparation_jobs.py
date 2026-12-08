@@ -18,6 +18,7 @@ import pytest
 from shapely.geometry import box, mapping
 
 from catalog_selection_support import FixtureCatalog, write_selection
+from app_support import public_fixture_item
 from eolab_app.catalog_selection import (
     ResolvedCatalogSelection,
     SelectionUnavailableError,
@@ -81,6 +82,7 @@ def preparation_boundary(
     service = ProcessingService(
         store,
         artifacts,
+        catalog_lookup=public_fixture_item,
         areas=areas,
         operation_submission_dependencies={
             OPERATION: HabitatSubmissionDependencies(

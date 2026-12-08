@@ -1,17 +1,23 @@
 """Bind active browser grants and the HTTP operation to catalog source authorization."""
 
 import asyncio
+from hmac import compare_digest
+import httpx2
 from collections.abc import Awaitable, Callable
 
-from fastapi import Request
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from eolab_app.catalog.job_access import CatalogLookup, JobCatalogAccess, SubjectGrants, check_catalog_inputs, recorded_catalog_session
+from eolab_app.routes.shared_map_access import catalog_subject
 from eolab_app.catalog_keys import CatalogKeyError, CatalogKeyStore, SESSION_COOKIE
 from eolab_app.catalog.data_permissions import (
     CatalogDataRequest,
     CatalogIdentity,
+    CatalogSubject,
+    GrantLookup,
     CatalogPermissionDenied,
     current_catalog_request,
 )
@@ -21,6 +27,29 @@ MapGrantLookup = Callable[
     [Request, CatalogIdentity, Action, tuple[FolderRule, ...], str | None],
     Awaitable[bool],
 ]
+
+
+def grants_for_catalog_subject(
+    keys: CatalogKeyStore,
+    shared_map_allows: Callable[[CatalogSubject, CatalogIdentity, Action, tuple[FolderRule, ...], str | None], Awaitable[bool]],
+    subject: CatalogSubject,
+) -> GrantLookup:
+    """Build a live catalog decision for a job's recorded session references.
+
+    Args:
+        keys: Session and current key authority.
+        shared_map_allows: Checks the exact published layer in the current map revision.
+        subject: Non-redeemable database references to the originating session.
+
+    Returns:
+        A permission lookup that honors key revocation and session expiry on use.
+    """
+    async def allows(identity: CatalogIdentity, action: Action, rules: tuple[FolderRule, ...], asset: str | None) -> bool:
+        """Check the dataset against the originating browser's current key and map permissions."""
+        groups = await asyncio.to_thread(keys.groups_for_session_digest, bytes.fromhex(subject.catalog)) if subject.catalog else frozenset()
+        return permits(rules, action, groups) or await shared_map_allows(subject, identity, action, rules, asset)
+
+    return allows
 
 
 def catalog_operation(path: str) -> Action | None:
@@ -43,7 +72,7 @@ def catalog_operation(path: str) -> Action | None:
         "/api/catalog/temporal-times",
     }:
         return "view"
-    if path.startswith("/api/raster-analysis/") or path in {
+    if path.startswith(("/api/raster-analysis/", "/api/processing/", "/api/admin/habitat/")) or path in {
         "/api/catalog/vector-field-values",
         "/api/vector-rendering/category-summaries",
         "/api/vector-rendering/numeric-classifications",
@@ -57,6 +86,36 @@ def catalog_operation(path: str) -> Action | None:
     if path == "/api/catalog/asset" or path.startswith("/api/vector-sampling/"):
         return "downloads"
     return None
+
+
+def create_jobs_catalog_router(secret: str, lookup: CatalogLookup, grants: SubjectGrants) -> APIRouter:
+    """Serve live catalog decisions to the authenticated Jobs supervisor.
+
+    Args:
+        secret: Deployment's private app-to-supervisor credential.
+        lookup: Current, full catalog record by item identity.
+        grants: Resolve current key and map permissions from server-issued session references.
+
+    Returns:
+        Internal authorization route. It returns no dataset contents or credentials.
+    """
+    router = APIRouter(include_in_schema=False)
+
+    @router.post("/_internal/jobs/catalog-access", status_code=204)
+    async def authorize(access: JobCatalogAccess, authorization: str = Header(default="")) -> Response:
+        """Check the exact catalog operations before queueing work or returning the result."""
+        if not secret or not compare_digest(authorization.encode(), ("Bearer " + secret).encode()):
+            raise HTTPException(403, "Jobs service authorization is required.")
+        try:
+            with recorded_catalog_session(access.subject, grants):
+                await check_catalog_inputs(access.inputs, lookup)
+        except CatalogPermissionDenied as error:
+            raise HTTPException(403, str(error)) from error
+        except (httpx2.HTTPError, ValueError, CatalogKeyError) as error:
+            raise HTTPException(503, "Dataset permissions are unavailable.") from error
+        return Response(status_code=204)
+
+    return router
 
 
 class CatalogPermissionMiddleware:
@@ -120,7 +179,7 @@ class CatalogPermissionMiddleware:
             await send(message)
 
         token = current_catalog_request.set(
-            CatalogDataRequest(catalog_operation(scope["path"]), allows)
+            CatalogDataRequest(catalog_operation(scope["path"]), allows, catalog_subject(request), observed=set())
         )
         try:
             await self.app(scope, receive, send_private)

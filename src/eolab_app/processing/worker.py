@@ -1,5 +1,6 @@
 """Application workflow and supervision for explicitly supported processing jobs."""
 
+from eolab_jobs_protocol.catalog import CATALOG_USES, worker_catalog_access
 from eolab_app.catalog_selection import (
     CatalogSelectionReader,
     SelectionUnavailableError,
@@ -743,7 +744,8 @@ class ProcessingWorker:
                 spatial_filter_drawings=spec.pop("_spatialFilterDrawings"), spec=spec
             )
         identifier, attempt = row["id"], row["attempt_id"]
-        task = asyncio.create_task(self._execute(row))
+        with worker_catalog_access(CATALOG_USES.validate_python(row.get("catalog_inputs") or ())):
+            task = asyncio.create_task(self._execute(row))
         finished = False
         try:
             while not task.done():

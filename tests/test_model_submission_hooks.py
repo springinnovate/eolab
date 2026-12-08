@@ -12,6 +12,7 @@ import pytest
 
 import eolab_app.processing.model_definitions as definitions
 import eolab_app.processing.model_operations as operations
+from app_support import public_fixture_item
 from eolab_app.processing.clip_models import ClipJobRequest
 from eolab_app.processing.model_definitions import ModelRegistry
 from eolab_app.processing.model_run_contracts import ModelRunRequest
@@ -177,6 +178,7 @@ def submission_boundary(
     service = ProcessingService(
         jobs,
         Mock(),
+        catalog_lookup=public_fixture_item,
         model_registry=registry,
         model_authorizer=authorizer,
         operation_submission_dependencies={

@@ -16,6 +16,7 @@ from rasterio.transform import from_origin
 from shapely.geometry import box, mapping
 
 from catalog_selection_support import FixtureCatalog
+from app_support import public_fixture_item
 from eolab_app.catalog_selection import (
     ResolvedCatalogSelection,
     SelectionUnavailableError,
@@ -239,7 +240,7 @@ def test_missing_configured_dem_names_the_unavailable_model_input(
     jobs = SimpleNamespace(find_request=Mock(return_value=None), submit=Mock())
     authorizer = SimpleNamespace(authorize=AsyncMock(side_effect=authorize))
     service = ProcessingService(
-        jobs, object(), model_registry=registry, model_authorizer=authorizer
+        jobs, object(), model_registry=registry, model_authorizer=authorizer, catalog_lookup=public_fixture_item
     )
     request = ModelRunRequest.model_validate(
         {

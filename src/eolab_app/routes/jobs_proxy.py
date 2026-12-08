@@ -3,6 +3,7 @@
 import re
 
 import httpx2
+from collections.abc import Callable
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
@@ -29,7 +30,8 @@ def proxy_error(status: int, code: str, message: str) -> JSONResponse:
 
 
 def create_jobs_proxy_router(
-    client: httpx2.AsyncClient, internal_url: str = "http://jobs:8080"
+    client: httpx2.AsyncClient, internal_url: str = "http://jobs:8080", *,
+    data_headers: Callable[[str, str, bytes], dict[str, str]] | None = None
 ) -> APIRouter:
     """Create routes that forward /api/jobs requests to the configured Job service.
 
@@ -40,6 +42,7 @@ def create_jobs_proxy_router(
 
     Args:
         client: Composition-owned Job service HTTP client.
+        data_headers: Supply server-authenticated references to the current catalog session.
         internal_url: Trusted deployment/test endpoint, never request input.
 
     Returns:
@@ -87,6 +90,8 @@ def create_jobs_proxy_router(
             )
             if name in request.headers
         }
+        if data_headers:
+            headers.update(data_headers(request.method, request.url.path, bytes(body)))
         headers["accept-encoding"] = "identity"
         endpoint = f"{internal_url.rstrip('/')}/api/jobs" + (f"/{path}" if path else "")
         try:

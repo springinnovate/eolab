@@ -298,6 +298,22 @@ class SavedMapStore:
         Returns:
             Its stored delegation or None when the map, session or layer is unavailable.
         """
+        return self.viewer_layer_for_session_digest(slug, sha256(token.encode()).digest(), collection, item_id)
+
+    def viewer_layer_for_session_digest(
+        self, slug: str, digest: bytes, collection: str, item_id: str
+    ) -> SharedMapLayerGrant | None:
+        """Return the current published layer for a recorded viewer session.
+
+        Args:
+            slug: Map whose password the viewer supplied.
+            digest: Database lookup digest of the viewer's session cookie.
+            collection: Requested catalog collection.
+            item_id: Requested item within the collection.
+
+        Returns:
+            The active revision's grant, or None after revision, expiry, or deletion.
+        """
         with self.transaction() as cursor:
             cursor.execute(
                 """SELECT grant_item FROM saved_maps.workshop_sessions s JOIN saved_maps.maps m
@@ -305,7 +321,7 @@ class SavedMapStore:
                 CROSS JOIN LATERAL jsonb_array_elements(m.workshop_grants) AS grant_item
                 WHERE s.digest=%s AND s.slug=%s AND s.expires_at>now() AND m.deleted_at IS NULL
                 AND grant_item->>'collection'=%s AND grant_item->>'item'=%s""",
-                (sha256(token.encode()).digest(), slug, collection, item_id),
+                (digest, slug, collection, item_id),
             )
             row = cursor.fetchone()
             return (

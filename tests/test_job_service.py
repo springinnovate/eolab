@@ -1,6 +1,7 @@
 """Exercise diagnostic execution and its real ASGI proxy boundary."""
 
 import ast
+import asyncio
 import json
 import subprocess
 import sys
@@ -16,12 +17,18 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from eolab_app.catalog.data_permissions import CatalogPermissionDenied, require_catalog_use
+from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+from eolab_app.catalog.data_permissions import GrantLookup
+from eolab_app.routes.catalog_permissions import create_jobs_catalog_router
+from eolab_jobs_protocol.catalog import CATALOG_USES, CatalogSubject, JobCatalogAccess, encode_catalog_request, worker_catalog_access
+from job_service.executor import ExecutionResult
 from job_service.app import create_app
 from job_service.manager import JobManager
 from eolab_app.main import create_app as create_eolab
 from eolab_app.routes.jobs_proxy import create_jobs_proxy_router
 
-from scheduled_jobs_support import ScheduledJobsApp, scheduled_jobs_app, scheduler_api
+from scheduled_jobs_support import SCHEDULER_TOKEN, ScheduledJobsApp, scheduled_jobs_app, scheduler_api
 from test_processing_jobs import store
 
 JOB = str(uuid4())
@@ -122,6 +129,66 @@ def test_success_lifecycle_through_real_boundary(
             )
         assert browser.delete(f"{BASE}/{job_id}", headers=KEY).status_code == 204
         assert browser.get(f"{BASE}/{job_id}", headers=KEY).status_code == 404
+
+
+def test_vector_job_rechecks_catalog_access_on_retry_and_result(
+    scheduled_jobs_app: ScheduledJobsApp, scheduler_api: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check direct Jobs calls, the admitted native scope, and revocation before delivery.
+
+    Args:
+        scheduled_jobs_app: Standalone Jobs HTTP service using the disposable PostgreSQL scheduler.
+        scheduler_api: Internal application receiving service-authenticated policy checks.
+        monkeypatch: Replace the GIS calculation with an observable scoped read.
+    """
+    collection, identifier = "eolab-mounted-vectors", "boundaries"
+    rule = FolderRule(groups=("basins",), analyze="key_required").model_dump(mode="json")
+    item = {"collection": collection, "id": identifier, "properties": {RULES_KEY: [rule]}, "assets": {"data": {}}}
+    subject = CatalogSubject(catalog="a" * 64)
+    valid = True
+
+    async def lookup(requested_collection: str, requested_item: str) -> dict | None:
+        """Return the fixture policy only for the selected original layer."""
+        return item if (requested_collection, requested_item) == (collection, identifier) else None
+
+    def grants(candidate: CatalogSubject) -> GrantLookup:
+        """Recognize the submitting viewer until their key is revoked."""
+        return AsyncMock(return_value=valid and candidate == subject)
+
+    async def execute(payload: bytes, cancel: asyncio.Event, timeout: float) -> ExecutionResult:
+        """Read the admitted source and return the feature count measured by this fixture."""
+        work = json.loads(payload)
+        assert subject.catalog.encode() not in payload
+        with worker_catalog_access(CATALOG_USES.validate_python(work["catalogInputs"])):
+            assert await require_catalog_use(item)
+            with pytest.raises(CatalogPermissionDenied):
+                await require_catalog_use({**item, "id": "other"})
+            with pytest.raises(CatalogPermissionDenied):
+                await require_catalog_use(item, "downloads")
+        return ExecutionResult("succeeded", {"extent": {"matched": 3, "bbox": [0, 0, 1, 1]}})
+
+    scheduler_api.include_router(create_jobs_catalog_router(SCHEDULER_TOKEN, lookup, grants))
+    monkeypatch.setattr("job_service.manager.run_job", execute)
+    data = json.dumps({"operation": "vector.selection-extent.v1", "inputs": {"selection": {
+        "collectionId": collection, "itemId": identifier, "assetKey": "data", "layerName": "areas", "filter": {}
+    }}}).encode()
+    headers = {**KEY, "Content-Type": "application/json"}
+    def authorized(method: str, path: str, body: bytes = b"") -> dict[str, str]:
+        """Sign exactly the request sent to the standalone Jobs API."""
+        return {**headers, "X-EOLab-Catalog": encode_catalog_request(SCHEDULER_TOKEN, method, path, body, JobCatalogAccess(subject=subject))}
+
+    with TestClient(scheduled_jobs_app()) as client:
+        assert client.post(BASE, content=data, headers=headers).status_code == 403
+        submitted = client.post(BASE, content=data, headers=authorized("POST", BASE, data))
+        assert submitted.is_success, submitted.text
+        job = submitted.json()["jobId"]
+        wait_for(client, job, "succeeded")
+        url = f"{BASE}/{job}/result"
+        assert client.get(url, headers=authorized("GET", url)).json()["value"]["extent"]["matched"] == 3
+        assert client.get(url, headers=KEY).status_code == 403
+        valid = False
+        assert client.get(url, headers=authorized("GET", url)).status_code == 403
+        assert client.post(BASE, content=data, headers=authorized("POST", BASE, data)).status_code == 403
 
 
 def test_discovery_docs_and_schemas(monkeypatch: pytest.MonkeyPatch) -> None:

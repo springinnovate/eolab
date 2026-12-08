@@ -23,6 +23,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 import pytest
 
+from app_support import public_fixture_item
 from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistry
 from eolab_app.processing.stage_progress import stage_snapshot, stage_start
 from eolab_app.processing import model_runs
@@ -616,6 +617,7 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
         store,
         artifacts,
         model_authorizer=authorizer,
+        catalog_lookup=public_fixture_item,
         model_registry=ModelRegistry(tuple(definitions)),
         upload_storage=uploads,
     )
@@ -923,8 +925,8 @@ def model_boundary(boundary: Any, store: Any) -> Iterator[Any]:
     Yields:
         HTTP client, worker and application service for lifecycle tests.
     """
-    _, worker, _, artifacts, _ = boundary
-    service = ProcessingService(store, artifacts, model_authorizer=worker.authorizer)
+    _, worker, _, artifacts, catalog_app = boundary
+    service = ProcessingService(store, artifacts, model_authorizer=worker.authorizer, catalog_lookup=catalog_app.state.catalog_lookup)
     app = FastAPI()
     app.include_router(create_processing_router(service))
     with TestClient(app, base_url="https://testserver") as client:
