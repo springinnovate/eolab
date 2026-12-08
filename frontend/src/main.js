@@ -128,6 +128,7 @@ import "./vector/geometry-editor.css";
 import { UploadsDialog } from "./uploads/dialog.js";
 import { getUpload, getRasterUpload } from "./uploads/api.js";
 import { VectorStyleControls } from "./vector/style-controls.js";
+import { describeVectorLabels } from "./vector/style.js";
 import { VectorTimeSeriesController } from "./vector/time-series.js";
 import { VectorSamplingController, createVectorSamplingArea } from "./vector/sampling.js";
 import { VectorSamplingView } from "./vector/sampling-view.js";
@@ -1915,6 +1916,7 @@ async function initializeCatalog(
         mapLayers: mapLayerController, rasterViewer: rasterVisualization,
         onTargetChange: key => mapLayerStackView.setStyleTarget(key),
         getDrawingAppearance: key => annotations?.appearanceFor(key) ?? null,
+        describeVectorLabels,
         vectorStyleControls,
         onFilterRequested: (key) => vectorFilterControls.open(key),
         getVectorStyleTarget: (key) => {

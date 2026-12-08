@@ -477,6 +477,35 @@ export function formatCategoryValue(value) {
 }
 
 /**
+ * Describe the labels that can be illustrated from the classified style alone.
+ * A category can supply a real label when its value is the labeling field.
+ * Other features use a named field placeholder, while the no-value class
+ * remains unlabeled when the labeling field itself is missing.
+ * @param {ReturnType<typeof normalizeVectorStyle>} style Applied map style.
+ * @param {number} count Number of legend symbols being previewed in order.
+ * @return {(Omit<NonNullable<ReturnType<typeof normalizeVectorStyle>["label"]>, "fontFamily"> &
+ * {fontFamily:string,samples:({text:string,fieldName:boolean}|null)[]})|null}
+ * Applied label settings with a CSS font family and text per symbol, or null when labels are off.
+ */
+export function describeVectorLabels(style, count) {
+    const {categorical, graduated, label} = style;
+    if (!label) return null;
+    const classification = categorical ?? graduated;
+    const sameField = classification?.field === label.field;
+    const fonts = {SansSerif: "Arial, sans-serif", Serif: "Georgia, serif", Monospaced: "monospace"};
+    const samples = Array.from({length: count}, (_, index) => {
+        if (sameField) {
+            const rule = categorical?.rules[index];
+            if (rule) return {text: String(rule.value.value), fieldName: false};
+            const missingIndex = classification.rules.length + Number(categorical?.otherColor != null);
+            if (classification.missingColor !== null && index === missingIndex) return null;
+        }
+        return {text: label.field, fieldName: true};
+    });
+    return {...label, fontFamily: fonts[label.fontFamily], samples};
+}
+
+/**
  * Build geometry symbols and legend labels from a normalized vector style.
  *
  * @param {ReturnType<typeof normalizeVectorStyle>} style Complete style state

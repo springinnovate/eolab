@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { MapLayerStyleEditor } from '../../src/map-layers/style-editor.js';
-import { normalizeVectorStyle, vectorStyleLegend } from '../../src/vector/style.js';
+import { describeVectorLabels, normalizeVectorStyle, vectorStyleLegend } from '../../src/vector/style.js';
 import { MapInspectionController } from '../../src/map-inspection-controller.js';
 import { FakeRasterControlDocument } from '../../test-support/raster/fake-controls-document.js';
 
@@ -47,7 +47,7 @@ function fixture(canEditStyle = () => true) {
     const rasterTargets = [];
     const drawings = new Map();
     const vectorTarget = {key: 'b', style: {label: null}};
-    const editor = new MapLayerStyleEditor({ documentContext: doc, canEditStyle,
+    const editor = new MapLayerStyleEditor({ documentContext: doc, canEditStyle, describeVectorLabels,
         onTargetChange: key => openedTargets.push(key),
         getDrawingAppearance: key => drawings.get(key) ?? null,
         mapLayers: {
