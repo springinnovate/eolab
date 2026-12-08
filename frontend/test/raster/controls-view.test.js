@@ -270,7 +270,9 @@ test("RasterControlsView reveals a successful histogram presentation", () => {
         ).length,
         1
     );
-    assert.equal(chart.getAttribute("viewBox"), "0 0 640 163");
+    const [left, top, width, height] = chart.getAttribute("viewBox").split(" ").map(Number);
+    assert.deepEqual([left, width, top + height], [0, 640, 163]);
+    assert.ok(top < 0, "The statistic labels fit above the plot");
     assert.match(chart.getAttribute("aria-label"), /percentage of valid sampled pixels/);
 
 });

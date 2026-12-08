@@ -344,6 +344,8 @@ def _statistics_result(
         estimated=False,
         sampleMinimum=value,
         sampleMaximum=value,
+        sampleMean=value,
+        sampleStandardDeviation=0,
         percentiles=RasterPercentiles(p05=value, p50=value, p95=value),
         histogram=RasterHistogram(
             counts=[1, *([0] * 63)],
@@ -864,6 +866,8 @@ def test_raster_statistics_exact_read_filters_nodata_and_nonfinite_values(
     assert statistics.valid_sample_count == 6
     assert statistics.sample_minimum == 0
     assert statistics.sample_maximum == 5
+    assert statistics.sample_mean == 2.5
+    assert statistics.sample_standard_deviation == pytest.approx((35 / 12) ** 0.5)
     assert statistics.percentiles.model_dump() == {
         "p05": 0.25,
         "p50": 2.5,
@@ -913,6 +917,8 @@ def test_histogram_window_separates_values_in_one_original_bin(
             assert result.window_histogram.counts == expected
             assert result.window_histogram.edges == numpy.linspace(*limits, 65).tolist()
             assert result.histogram is full.histogram
+            assert result.sample_mean == full.sample_mean == pytest.approx(1040004 / 6)
+            assert result.sample_standard_deviation == full.sample_standard_deviation
         assert await service.get(CatalogRasterStatisticsRequest.model_validate(identity)) is full
 
     asyncio.run(inspect_windows())
