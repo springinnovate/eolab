@@ -206,21 +206,6 @@ For this tool, add `--outlet-routing` to the installer command above and scan th
 The two global 30 arc-second grids are HydroSHEDS v1.1 drainage direction and accumulated
 upstream cells. [HydroSHEDS data, attribution and license](https://www.hydrosheds.org/products/hydrosheds)
 
-**Estimate direct storm runoff** takes study area polygons, a single-band
-curve-number raster on a WGS84 geographic or projected grid, and the total
-rainfall for one storm in millimetres. Use curve numbers greater than 0 and
-at most 100 after the raster's scale and offset are applied. Choose values for
-the land cover and pre-storm wetness you want to test. The result table
-reports generated runoff volume (m³), area-weighted runoff depth (mm), and
-the area with valid curve numbers (ha). The depth GeoTIFF preserves missing
-data. Overlapping polygons count once, and boundary cells contribute their
-intersecting ground area. [Curve-number event equation](https://www.hec.usace.army.mil/confluence/hmsdocs/hmstrm/canopy-surface-infiltration-and-runoff-volume/infiltration/scs-curve-number-loss-model)
-
-To try the synthetic example, add the [1 km² study area](tests/fixtures/storm_runoff/example-area.gpkg)
-and [curve-number raster](tests/fixtures/storm_runoff/example-cn75.tif) to EOLab.
-Choose both in the tool and enter **50 mm** of rainfall. The expected result
-is **9.287 mm** of runoff and **9,287 m³** generated over **100 ha**.
-
 **Upstream and downstream area** traces flow around selected polygons. Choose
 a polygon layer and an elevation raster with square cells. Turn on **Upstream**
 to find cells that drain into the polygons, **Downstream** to follow paths

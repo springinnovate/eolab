@@ -1,6 +1,6 @@
 """Compare direct storm runoff under mapped vegetation and a forest-cover scenario."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 import hashlib
 import json
@@ -17,9 +17,10 @@ import rasterio
 from rasterio.enums import Resampling
 from rasterio.io import DatasetReader
 from rasterio.vrt import WarpedVRT
-from rasterio.windows import Window
+from rasterio.windows import Window, transform as window_transform
 
 from eolab_app.bounded_geometry import GeometryValidationError
+from eolab_app.bounded_vector import PolygonRasterizer, selection_summary
 from eolab_app.catalog_selection import ModelVectorSelection, ResolvedCatalogSelection
 from eolab_app.execution.bounded_process import ProcessResultWriter
 from eolab_app.processing.aggregate_models import (
@@ -33,11 +34,15 @@ from eolab_app.processing.ground_area import PixelAreaCalculator
 from eolab_app.processing.model_result_contracts import RasterResultGrid
 from eolab_app.processing.models import PreparedJobPlan, ProcessingError
 from eolab_app.processing.operation_context import OperationContext
+from eolab_app.processing.raster_input import validate_supported_raster
 from eolab_app.processing.raster_output import write_float64_cog
 from eolab_app.processing.statistics_csv import statistics_csv
-from eolab_app.processing.storm_runoff import event_runoff_depth, plan_runoff_grid
-from eolab_app.raster.bounded_window import NoRasterBoundsOverlapError
+from eolab_app.raster.bounded_window import (
+    NoRasterBoundsOverlapError,
+    prepare_raster_for_wgs84_bounds,
+)
 from eolab_app.raster.models import CanonicalWgs84Bounds, CatalogRasterRequest
+from eolab_app.raster.reader import open_raster_data
 from eolab_app.raster.source_contract import read_native_raster_window
 
 OPERATION = "hydrology.forest_storm_runoff.v1"
@@ -292,10 +297,35 @@ def plan_forest_storm(
 
     Returns:
         Prepared identities and grid shared by both estimates and their difference.
+
+    Raises:
+        ProcessingError: If the land-cover raster cannot support area calculations.
+        NoRasterBoundsOverlapError: If the study polygons miss the land-cover grid.
     """
-    bounds, pixel_bounds, grid = plan_runoff_grid(
-        sources.cover, sources.study, inputs.area, limits
+    bounds = selection_summary(sources.study, limits=None)["bbox"]
+    area = AggregateArea(
+        kind="catalogSelection",
+        bounds=bounds,
+        catalogSelection=inputs.area,
+        resolved=sources.study,
     )
+    with open_raster_data(sources.cover) as cover:
+        validate_supported_raster(cover, sources.cover)
+        prepare_raster_for_wgs84_bounds(cover, bounds)
+        with closing(
+            PolygonRasterizer(cover, sources.study, None, read_limits=None)
+        ) as polygons:
+            pixel_bounds = polygons.pixel_bounds
+        window = PixelAreaCalculator(
+            cover, area, limits, planning=True, catalog_pixel_bounds=pixel_bounds
+        ).window
+        grid = RasterResultGrid(
+            width=int(window.width),
+            height=int(window.height),
+            dtype="float64",
+            crs=cover.crs.to_wkt(version="WKT2_2019"),
+            transform=tuple(window_transform(window, cover.transform))[:6],
+        )
     return ForestStormPlan(
         **inputs.model_dump(by_alias=True),
         bounds=bounds,
@@ -317,7 +347,14 @@ def storm_depths_by_cover(rainfall_mm: float) -> NDArray[np.float64]:
     depths = np.full((256, 256), np.nan, dtype=np.float64)
     codes = list(CURVE_NUMBERS_BY_COVER)
     numbers = np.asarray(list(CURVE_NUMBERS_BY_COVER.values()), dtype=np.float64)
-    depths[codes, 1:5] = event_runoff_depth(numbers, rainfall_mm)
+    # SCS initial loss is 0.2 S, with S = 254 (100 - CN) / CN in millimetres.
+    initial_loss = 50.8 * (100.0 - numbers) / numbers
+    excess = rainfall_mm - initial_loss
+    wet = excess > 0
+    runoff = np.zeros_like(numbers)
+    # Evaluate the event equation without squaring potentially large storm depths.
+    runoff[wet] = excess[wet] / (1.0 + 5.0 * (initial_loss[wet] / excess[wet]))
+    depths[codes, 1:5] = runoff
     return depths
 
 

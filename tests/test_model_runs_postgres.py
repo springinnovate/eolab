@@ -1249,81 +1249,6 @@ def test_monthly_aet_publishes_four_maps_and_records_all_input_bands(
     assert client.get(files["provenance"]["url"]).json()["validPixels"] == 2
 
 
-def test_storm_runoff_publishes_volume_and_mapped_depth(
-    model_boundary: Any, boundary: Any
-) -> None:
-    """Submit a real storm, then read its numeric table and private GeoTIFF over HTTP.
-
-    Args:
-        model_boundary: Processing HTTP client, worker, and artifact service.
-        boundary: Catalog and original geographic raster with CN 75 in one selected cell.
-    """
-    from pyproj import Geod
-    from eolab_app.processing.native_processes import create_native_process
-
-    vector_client, _, path, _, _ = boundary
-    client, worker, _ = model_boundary
-    with rasterio.open(path) as source:
-        # Stored value 38 with scale 2 and offset -1 is curve number 75.
-        x, y = source.xy(0, 38)
-        radius = abs(source.transform.a) / 4
-        crs = source.crs.to_string()
-    polygon = rectangle(x - radius, y - radius, x + radius, y + radius)
-    region = path.with_name("storm-site.gpkg")
-    write_geopackage_layer(region, "site", crs=crs, geometry=polygon)
-    area = register_selection(vector_client, region)
-    request = model_request(
-        client,
-        "storm-runoff",
-        inputs={"raster": SOURCE, "area": {"selection": area, "fields": {}}},
-        parameters={"rainfall_mm": 50},
-    )
-    rejected = post_model_run(client, {**request, "parameters": {"rainfall_mm": -5}})
-    assert rejected.status_code == 422
-    run = submit(client, request)
-    worker.native = create_native_process(worker.limits)
-    try:
-        assert client.portal.call(worker.run_once)
-    finally:
-        client.portal.call(worker.native.close)
-    base = f"/api/processing/jobs/{run['jobId']}"
-    ready = client.get(base).json()
-    assert ready["status"] == "ready", ready
-    rows = ready["result"]["rows"]
-    assert [row["unit"] for row in rows] == ["m³", "mm", "ha"]
-    longitudes, latitudes = zip(*polygon["coordinates"][0])
-    parcel_m2 = abs(
-        Geod(ellps="WGS84").polygon_area_perimeter(longitudes, latitudes)[0]
-    )
-    depth_mm = 9.28712721781804
-    assert [float(row["value"]) for row in rows] == pytest.approx(
-        [depth_mm * parcel_m2 / 1000, depth_mm, parcel_m2 / 10000], rel=1e-6
-    )
-    files = {
-        item["name"]: item for item in client.get(base + "/artifacts").json()["files"]
-    }
-    summary = list(
-        csv.DictReader(
-            client.get(files["statistics"]["url"]).content.decode().splitlines()
-        )
-    )
-    assert [row["value"] for row in summary] == [row["value"] for row in rows]
-    download = client.get(files["depth"]["url"])
-    assert download.status_code == 200
-    with rasterio.MemoryFile(download.content) as memory, memory.open() as depth:
-        numpy.testing.assert_allclose(
-            depth.read(1, masked=True).compressed(), [depth_mm]
-        )
-        assert depth.units == ("mm",)
-    provenance = client.get(files["provenance"]["url"]).json()
-    assert provenance["sourceBand"] == {"scale": 2, "offset": -1}
-    assert provenance["depthSha256"] == hashlib.sha256(download.content).hexdigest()
-    execution = parse_yaml(client.get(base + "/run-yaml").content, run=True)[
-        "execution"
-    ]
-    assert execution["numericalPolicy"]["initialAbstractionRatio"] == 0.2
-
-
 @pytest.mark.parametrize("use_forest_polygon", [False, True])
 def test_forest_scenario_uses_fixed_catalog_rasters(
     boundary: Any,
@@ -1344,11 +1269,8 @@ def test_forest_scenario_uses_fixed_catalog_rasters(
     vectors, _, original, _, _ = boundary
     client, worker, _ = model_boundary
     models = client.get("/api/processing/models").json()["models"]
-    recipe = next(
-        model
-        for model in models
-        if (model["id"], model["version"]) == ("storm-runoff", "2.0.0")
-    )
+    recipe = next(model for model in models if model["id"] == "storm-runoff")
+    assert recipe["version"] == "2.0.0"
     assert set(recipe["inputs"]) == {"area", "forest_area"}
     for name, code in (("cover", 130), ("soil", 2)):
         ref = recipe["steps"][0]["inputs"]["landscape"]["value"][name]
@@ -1385,7 +1307,6 @@ def test_forest_scenario_uses_fixed_catalog_rasters(
     body = model_request(
         client,
         "storm-runoff",
-        model={k: recipe[k] for k in ("id", "version", "definitionSha256")},
         inputs=inputs,
         parameters={"rainfall_mm": 50},
     )
