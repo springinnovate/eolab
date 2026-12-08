@@ -34,6 +34,7 @@ from eolab_app.processing.aggregate_models import (
 from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.area_coverage import FractionalAreaCoverage
 from eolab_app.bounded_vector import native_polygon_features, native_bbox_for_grid
+from eolab_app.catalog_selection import ResolvedCatalogSelection
 
 # lat_ts=0 makes the x domain exactly +/- pi * WGS84's semimajor axis.
 AREA_CRS = "+proj=cea +lat_ts=0 +lon_0=0 +datum=WGS84 +units=m +type=crs"
@@ -251,6 +252,7 @@ class PixelAreaCalculator:
         *,
         planning: bool = False,
         catalog_pixel_bounds: tuple[float, float, float, float] | None = None,
+        intersect_selection: ResolvedCatalogSelection | None = None,
     ) -> None:
         """Prepare a job's geometry and metadata without reading its raster band.
 
@@ -260,6 +262,8 @@ class PixelAreaCalculator:
             limits: Processing-owned geometry and transformation policy.
             planning: Whether this instance describes a grid before execution.
             catalog_pixel_bounds: Unpadded column/row bounds of the prepared catalog polygons.
+            intersect_selection: When measuring a polygon selection, include only
+                ground shared with this second selection, on the original area's grid.
 
         Raises:
             ProcessingError: For unsupported CRS/topology or excessive work.
@@ -467,18 +471,41 @@ class PixelAreaCalculator:
         self._project_native(self._corners(self.window))
         self.catalog_index: shapely.STRtree | None = None
         if area.kind == "catalogSelection" and not planning:
-            bbox = native_bbox_for_grid(
-                area.resolved,
-                dataset.crs,
-                window_transform(self.window, self.transform),
-                (int(self.window.height), int(self.window.width)),
-            )
-            with native_polygon_features(area.resolved, bbox, limits=None) as (
-                source_crs,
-                features,
-            ):
-                polygons = _project_catalog_area_polygons(source_crs, features, limits)
-            if self.rectilinear and len(polygons) > 1:
+
+            def read_selection(
+                selection: ResolvedCatalogSelection,
+            ) -> list[BaseGeometry]:
+                """Read and project selected polygons that can intersect this window.
+
+                Args:
+                    selection: Authorized vector file, layer and feature predicate.
+
+                Returns:
+                    Polygons in the equal-area coordinate system used by both areas.
+                """
+                bbox = native_bbox_for_grid(
+                    selection,
+                    dataset.crs,
+                    window_transform(self.window, self.transform),
+                    (int(self.window.height), int(self.window.width)),
+                )
+                with native_polygon_features(selection, bbox, limits=None) as (
+                    source_crs,
+                    features,
+                ):
+                    return _project_catalog_area_polygons(source_crs, features, limits)
+
+            polygons = read_selection(area.resolved)
+            if intersect_selection is not None:
+                overlap = shapely.intersection(
+                    shapely.union_all(polygons),
+                    shapely.union_all(read_selection(intersect_selection)),
+                )
+                # Shared edges or points have no contributing ground area.
+                self.geometry = shapely.union_all(
+                    [part for part in shapely.get_parts(overlap) if part.area > 0]
+                )
+            elif self.rectilinear and len(polygons) > 1:
                 self.catalog_index = shapely.STRtree(polygons)
             else:
                 self.geometry = shapely.union_all(polygons)

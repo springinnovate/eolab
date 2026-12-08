@@ -129,6 +129,28 @@ test("source-only vector inputs omit field controls and capture an empty field m
     }
 });
 
+test("an optional polygon can use the entire study area or a narrower layer", async t => {
+    const input = {type: "optional_vector", label: "Forest scenario area", geometry: "polygon", emptyChoiceLabel: "Entire study area"};
+    const h = setup(recipeFor(input));
+    t.after(() => h.controller.destroy());
+    const controls = h.view.setup.inputs.features;
+    const emptyOption = controls.source.children.find(option => option.textContent === "Entire study area");
+    assert.equal(controls.source.value, emptyOption.value);
+    assert.equal(h.view.setup.run.disabled, false);
+    assert.equal(controls.scope.disabled, true);
+    choose(controls.source, source.key);
+    assert.equal(controls.scope.disabled, false);
+    const handler = getModelInputHandler(input.type);
+    const state = h.controller.state.draft.inputs.features;
+    assert.deepEqual(handler.capture(state, input), {selection, fields: {}});
+    handler.refresh(state, input, {vectors: []});
+    assert.throws(() => handler.capture(state, input), /choose another dataset/);
+    choose(controls.source, emptyOption.value);
+    await h.controller.submit();
+    assert.equal(h.submitted[0].inputs.features, null);
+    assert.equal(handler.describe(null, input, {}), "Entire study area");
+});
+
 test("layer choices follow fixed and repeated field requirements on opening and refresh", () => {
     const textOnly = {...source, key: "text-only", numericFields: [], scalarFields: fields.slice(0, 1)};
     const vectors = [source, textOnly];

@@ -248,7 +248,9 @@ class ModelInvocation(ModelSchema):
             **dict(operation.input_adapters),
         }
         for name, role in definition.inputs.items():
-            if role.type == "vector":
+            if role.type in {"vector", "optional_vector"}:
+                if self.inputs[name] is None and role.type == "optional_vector":
+                    continue
                 selection = VectorFieldSelection.model_validate(self.inputs[name])
                 if set(selection.fields) != set(role.fields):
                     raise ValueError("Selected vector fields do not match the recipe")
