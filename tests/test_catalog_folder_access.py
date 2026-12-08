@@ -10,6 +10,7 @@ from eolab_app.catalog.folder_access import (
     RULES_KEY,
     PUBLIC_ACCESS_KEY,
     apply_folder_access,
+    has_restricted_tree,
     permits,
     read_folder_rule,
 )
@@ -54,8 +55,10 @@ def test_recursive_access_and_provider_ceiling(tmp_path: Path) -> None:
 )
 def test_bad_root_stays_locked(tmp_path: Path, contents: str | None) -> None:
     """A missing, malformed or ambiguous root cannot be replaced by a child's key."""
+    assert not has_restricted_tree(tmp_path)
     branch = tmp_path / "restricted_by_license" / "provider"
     branch.mkdir(parents=True)
+    assert has_restricted_tree(tmp_path)
     (branch / "eolab-access.yaml").write_text(CHILD)
     if contents is not None:
         (branch.parent / "eolab-access.yaml").write_text(contents)

@@ -106,6 +106,25 @@ def permits(
     return True
 
 
+def has_restricted_tree(mount: Path) -> bool:
+    """Decide once per scan whether any mounted sources can have folder guards.
+
+    Args:
+        mount: Catalog mount used by this discovery pass.
+
+    Returns:
+        False only when the reserved directory is confirmed absent. Symlinks
+        and unreadable directories require the usual per-source checks.
+    """
+    try:
+        (mount / RESTRICTED_DIRECTORY).lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def read_folder_rule(mount: Path, directory: Path) -> FolderRule | None:
     """Read root defaults and successive provider restrictions for a mounted directory.
 
