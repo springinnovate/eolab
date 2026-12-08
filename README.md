@@ -142,6 +142,46 @@ To open a downloaded calculator GeoTIFF in another application, use a reader tha
 
 ### Run environmental models
 
+**Map monthly actual evapotranspiration** estimates the millimetres of water returned
+to the atmosphere during a calendar month. In Data tools choose a study polygon
+and the prepared raster for the month. Run with **Change in vegetation greenness**
+set to zero for observed conditions. Try +0.1 on the same polygon and input to
+explore a greener canopy under the same weather. Inspect total AET, plant
+transpiration, soil evaporation and wet-canopy evaporation using **Show on map**.
+
+From a checkout with NumPy, Rasterio and the Earth Engine Python API installed,
+an operator with an authenticated Earth Engine project can prepare a KAZA month
+with the [monthly input tool](scripts/prepare_monthly_aet.py), then scan the
+output under the catalog's GeoTIFF root. The calculation runs offline after admission.
+
+```sh
+PYTHONPATH=src python scripts/prepare_monthly_aet.py --project YOUR_EE_PROJECT --month 2026-08 \
+  --bounds 18.46 -21.47 29.41 -13.03 --output monthly-aet-inputs-2026-08.tif
+```
+
+The input is one floating-point GeoTIFF with NaN NoData, physical values, no
+scale/offset and an `AET_MONTH=YYYY-MM` tag. Its six band descriptions, in order,
+are `ndvi` (−1 to 1), `air_temperature_c` (−90 to 65 °C), `relative_humidity`
+(0 to 1), `net_radiation_mj_m2_day` (mean net MJ/m²/day),
+`optimum_temperature_c` (above 0 and up to 65 °C), and `maximum_fapar`
+(above 0 and up to 1). A prepared scenario raster can replace any of these
+inputs on a common grid. The default tool retains good-quality, snow-free MODIS
+land observations on the native ~1 km grid. It interpolates ERA5-Land weather
+and the two coarser OpenET vegetation climatologies onto that grid. Relative
+humidity is estimated from monthly mean air and dew-point temperatures.
+[MODIS vegetation](https://developers.google.com/earth-engine/datasets/catalog/MODIS_061_MOD13A3)
+· [ERA5-Land weather](https://developers.google.com/earth-engine/datasets/catalog/ECMWF_ERA5_LAND_MONTHLY_AGGR)
+· [OpenET climatologies](https://github.com/Open-ET/openet-ptjpl/blob/main/openet/ptjpl/image.py)
+
+This monthly adaptation of PT-JPL applies vegetation, temperature and humidity
+constraints to mean daily net radiation, assumes zero monthly ground heat
+storage, and integrates over the actual calendar days at 2.45 MJ per mm of
+water per square metre. Missing or unusable inputs are NoData. A valid cell with
+zero available energy has zero AET. Using monthly means smooths short rain and
+drying events. Humidity determines the wet-canopy fraction. Estimating downstream
+supply also requires tracking rainfall, inundation, water storage and river flow.
+[PT-JPL method](https://doi.org/10.1016/j.rse.2007.06.025)
+
 **Compare storm runoff with a forest scenario** takes a study polygon and storm rainfall in millimetres.
 Choose a second polygon to limit the forest scenario, or keep **Entire study area**.
 The tool uses 2022 satellite land cover and mapped soil drainage to estimate direct runoff under both covers.

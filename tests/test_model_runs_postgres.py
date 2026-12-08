@@ -1176,6 +1176,79 @@ def drawing_attachment(collection: dict[str, Any]) -> tuple[dict[str, Any], dict
     return selection, {key: document}
 
 
+def test_monthly_aet_publishes_four_maps_and_records_all_input_bands(
+    model_boundary: Any, boundary: Any
+) -> None:
+    """Submit a monthly raster, download the four maps and verify the run record.
+
+    Args:
+        model_boundary: Model HTTP client, native worker and artifact access.
+        boundary: Original catalog sources and a disposable polygon workspace.
+    """
+    from eolab_app.catalog.geotiff import build_stac_item
+    from eolab_app.processing.native_processes import create_native_process
+    from test_monthly_aet import write_monthly_forcing
+
+    vectors, _, original, _, _ = boundary
+    client, worker, _ = model_boundary
+    forcing = original.with_name("aet-inputs-2024-02.tif")
+    write_monthly_forcing(forcing)
+    item = build_stac_item(original.parent, forcing)
+    vectors.app.state.additional_raster_items[item["id"]] = item
+    polygon = original.with_name("aet-study.gpkg")
+    write_geopackage_layer(
+        polygon, "study", crs="EPSG:4326", geometry=rectangle(0, 1, 2, 2)
+    )
+    request = model_request(
+        client,
+        "monthly-aet",
+        inputs={
+            "raster": {"collectionId": item["collection"], "itemId": item["id"]},
+            "area": {"selection": register_selection(vectors, polygon), "fields": {}},
+        },
+    )
+    assert (
+        post_model_run(
+            client, {**request, "parameters": {"ndvi_change": 2}}
+        ).status_code
+        == 422
+    )
+    run = submit(client, request)
+    worker.native = create_native_process(worker.limits)
+    try:
+        assert client.portal.call(worker.run_once)
+    finally:
+        client.portal.call(worker.native.close)
+    base = f"/api/processing/jobs/{run['jobId']}"
+    ready = client.get(base).json()
+    assert ready["status"] == "ready", ready
+    assert ready["result"]["validPixels"] == 2
+    files = {
+        file["name"]: file for file in client.get(base + "/artifacts").json()["files"]
+    }
+    expected = {
+        "aet": 102.33690124,
+        "transpiration": 0,
+        "soil_evaporation": 49.94217933,
+        "interception": 52.39472191,
+    }
+    for name, mm in expected.items():
+        response = client.get(files[name]["url"])
+        assert response.status_code == 200
+        with rasterio.MemoryFile(response.content) as memory, memory.open() as output:
+            numpy.testing.assert_allclose(
+                output.read(1, masked=True).compressed(), [mm, 0], atol=1e-7
+            )
+            assert output.units == ("mm",)
+            assert output.tags()["AET_MONTH"] == "2024-02"
+    execution = parse_yaml(client.get(base + "/run-yaml").content, run=True)[
+        "execution"
+    ]
+    assert execution["sources"]["raster"]["band"] == "all"
+    assert execution["numericalPolicy"]["days"] == 29
+    assert client.get(files["provenance"]["url"]).json()["validPixels"] == 2
+
+
 def test_storm_runoff_publishes_volume_and_mapped_depth(
     model_boundary: Any, boundary: Any
 ) -> None:

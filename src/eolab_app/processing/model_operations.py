@@ -85,6 +85,7 @@ from eolab_app.processing.downstream_models import (
 )
 from eolab_app.processing.prepared_hydrology import HydrologySources
 from eolab_app.processing import flow_area, flow_area_operation as flow
+from eolab_app.processing import monthly_aet as aet
 from eolab_app.processing import storm_runoff as storm
 from eolab_app.processing import forest_runoff
 from eolab_app.processing import outlet_runoff
@@ -226,6 +227,8 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
         reusable: Optional cache-value extractor; None disables result-cache writes.
         primary_input: Argument bound to the primary raster or temporal source,
             or None when source is None.
+        primary_raster_band: Whether the calculation reads band one or all
+            bands of the primary GeoTIFF, as recorded in Run YAML.
         extra_sources: Additional raster references to authorize and retain with the run.
         execution_inputs: Resolve ephemeral native arguments from the stored plan.
             Operations without a primary source supply a callback accepting None;
@@ -291,6 +294,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
     additional_outputs: tuple[OperationOutput, ...] = ()
     retired_outputs: tuple[str, ...] = ()
     primary_input: str | None = "raster"
+    primary_raster_band: Literal[1, "all"] = 1
     requires_raster_grid: bool = True
     extra_sources: (
         Callable[[Request | Queued | Prepared], dict[str, RasterSourceReference]] | None
@@ -984,6 +988,63 @@ OPERATIONS = MappingProxyType(
                 primary_input="dem",
                 execution_inputs=flow.resolve_flow_sources,
                 progress_descriptions=flow.PROGRESS_DESCRIPTIONS,
+            ),
+            ModelOperation[
+                aet.MonthlyAetInputs, aet.QueuedMonthlyAet, aet.MonthlyAetPlan
+            ](
+                id=aet.OPERATION,
+                primary_raster_band="all",
+                inputs=(("raster", "raster"), ("area", "vector")),
+                parameters=(("ndvi_change", "number"),),
+                output=OperationOutput(
+                    "aet",
+                    "raster",
+                    "map",
+                    "image/tiff",
+                    "Actual evapotranspiration (mm)",
+                ),
+                additional_outputs=tuple(
+                    OperationOutput(
+                        name, "raster", "map", "image/tiff", f"{label} (mm)"
+                    )
+                    for name, label in aet.OUTPUT_LABELS.items()
+                    if name != "aet"
+                ),
+                execution_profile="monthly-aet",
+                queued_type=aet.QueuedMonthlyAet,
+                prepared_type=aet.MonthlyAetPlan,
+                policy_type=aet.MonthlyAetPolicy,
+                bind=lambda inputs, parameters, request_id, label: aet.MonthlyAetInputs(
+                    raster=inputs["raster"],
+                    area=inputs["area"]["selection"],
+                    ndvi_change=parameters["ndvi_change"],
+                ),
+                source=lambda value: (
+                    value.request if isinstance(value, aet.QueuedMonthlyAet) else value
+                ).raster,
+                polygon_inputs=lambda request: {},
+                vector_selections=lambda request: {"area": request.area},
+                queue=lambda request, polygons: PreparedJobPlan(
+                    operation=aet.OPERATION,
+                    specification=aet.QueuedMonthlyAet(request=request).model_dump(
+                        mode="json", by_alias=True
+                    ),
+                    summary={},
+                ),
+                prepare=aet.prepare_aet,
+                execution_inputs=aet.resolve_aet_sources,
+                execution=lambda spec, context: (
+                    aet.monthly_aet_target,
+                    "calculate",
+                    context.aggregate_limits,
+                ),
+                policy=aet.numerical_policy,
+                result=raster.describe_raster_result,
+                outcome=raster.describe_raster_outcome,
+                progress_descriptions=(
+                    ("monthly_aet", "Estimating water loss from plants and soil"),
+                    ("creating_cog", "Writing monthly water-depth maps"),
+                ),
             ),
             ModelOperation[
                 storm.StormRunoffInputs, storm.QueuedStormRunoff, storm.StormRunoffPlan
