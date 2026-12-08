@@ -57,7 +57,7 @@ export class PlanningView {
         this.parcelFilter = this.button("Edit parcel filter", () => this.callbacks.onFilter("parcels"));
         this.aoiSummary = this.element("p", "", "planning-help"); this.parcelSummary = this.element("p", "", "planning-help");
         const areaGroup = this.element("fieldset"); areaGroup.append(this.element("legend", "Area and parcels"),
-            this.element("p", "Choose drawn polygon layers or custom layers made with Duplicate vector in Map contents. Filters stay linked to these map layers.", "planning-help"),
+            this.element("p", "Choose drawn polygon layers or custom layers made with Duplicate vector in Map layers. Filters stay linked to these map layers.", "planning-help"),
             this.field("planning-aoi", "Area of interest", this.aoi), this.aoiSummary, this.aoiFilter,
             this.field("planning-parcels", "Parcel layer", this.parcels), this.parcelSummary, this.parcelFilter);
         this.idField = this.element("select"); this.idField.required = true;
@@ -180,7 +180,7 @@ export class PlanningView {
         const aoi = state.choices.find(choice => choice.key === draft.aoiKey), parcels = state.choices.find(choice => choice.key === draft.parcelKey);
         for (const [choice, key, summary, button] of [[aoi, draft.aoiKey, this.aoiSummary, this.aoiFilter], [parcels, draft.parcelKey, this.parcelSummary, this.parcelFilter]]) {
             const saved = key.startsWith("missing:") ? savedLayers.get(key.slice(8)) : null;
-            summary.textContent = choice ? choice.filterSummary : saved ? `${saved.customName ?? saved.catalogItem?.id ?? "Drawn polygons"}: could not restore this saved layer. Choose an available custom layer or reopen to retry.` : key ? "This layer is no longer in Map contents." : "";
+            summary.textContent = choice ? choice.filterSummary : saved ? `${saved.customName ?? saved.catalogItem?.id ?? "Drawn polygons"}: could not restore this saved layer. Choose an available custom layer or reopen to retry.` : key ? "This layer is no longer in Map layers." : "";
             button.disabled = busy || !choice;
         }
         const automaticIds = !!parcels?.builtInId;

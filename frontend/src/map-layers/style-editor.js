@@ -1,5 +1,25 @@
 import { buildLegendSymbol } from "./legend-view.js";
 
+const LABEL_FONTS = {SansSerif: "Arial, sans-serif", Serif: "Georgia, serif", Monospaced: "monospace"};
+
+/** Choose truthful example text from a classified vector style without reading a map feature.
+ * @param {ReturnType<typeof import("../vector/style.js").normalizeVectorStyle>} style Normalized map appearance.
+ * @param {number} index Sample's position in the legend.
+ * @return {{text:string,fieldName:boolean}|null} Known category value, field-name placeholder, or no label for null data.
+ */
+function previewLabel(style, index) {
+    const {categorical, graduated, label} = style;
+    if (!label) return null;
+    const classification = categorical ?? graduated;
+    if (classification?.field === label.field) {
+        const rule = categorical?.rules[index];
+        if (rule) return {text: String(rule.value.value), fieldName: false};
+        const missingIndex = classification.rules.length + Number(categorical?.otherColor != null);
+        if (classification.missingColor !== null && index === missingIndex) return null;
+    }
+    return {text: label.field, fieldName: true};
+}
+
 /** One non-modal editor, keyed independently from histogram selection. */
 export class MapLayerStyleEditor {
     /**
@@ -132,7 +152,7 @@ export class MapLayerStyleEditor {
         if (this.isRaster) this.rasterViewer.refreshStyle();
     }
 
-    /** Draw representative symbols from the actual displayed legend and identify the active label field.
+    /** Draw schematic samples with the layer's classes, map labels and zoom guidance.
      * @param {import("./layer-stack-view.js").MapLayerStackSnapshot} layer Retained layer snapshot.
      * @param {Object|null} target Current vector appearance target.
      * @return {void}
@@ -140,18 +160,42 @@ export class MapLayerStyleEditor {
     #renderPreview(layer, target) {
         this.preview.hidden = !target || !layer.legend;
         if (this.preview.hidden) return;
-        const {symbol, entries, label} = layer.legend;
-        const samples = symbol ? [{symbol, label}] : entries.slice(0, 2);
+        const legend = layer.legend;
+        const samples = legend.symbol ? [legend] : legend.entries.slice(0, 2);
         const host = this.preview.querySelector("div");
         host.replaceChildren();
-        for (const sample of samples) {
-            const entry = this.document.createElement("span");
-            entry.append(buildLegendSymbol(this.document, sample.symbol, layer.effectiveOpacity ?? layer.opacity), sample.label);
+        this.preview.hidden = samples.length === 0;
+        const label = target.style.label;
+        let showsFieldName = false;
+        for (const [index, sample] of samples.entries()) {
+            const entry = this.document.createElement("figure");
+            const mark = this.document.createElement("div");
+            mark.className = "style-sample-mark";
+            mark.style.opacity = String(layer.effectiveOpacity ?? layer.opacity ?? 1);
+            if (sample.symbol.shape === "point") mark.style.minHeight = `${Math.max(44, sample.symbol.pointSize + sample.symbol.strokeWidth + 8)}px`;
+            mark.append(buildLegendSymbol(this.document, sample.symbol, 1, index));
+            const example = previewLabel(target.style, index);
+            if (example) {
+                const text = this.document.createElement("span");
+                text.className = "style-sample-label";
+                text.textContent = example.text;
+                mark.dataset.placement = label.placement;
+                Object.assign(text.style, {
+                    fontFamily: LABEL_FONTS[label.fontFamily], fontSize: `${label.fontSize}px`, fontWeight: label.fontWeight,
+                    color: label.fontColor, webkitTextStroke: `${2 * label.haloWidth}px ${label.haloColor}`,
+                });
+                mark.append(text);
+                showsFieldName ||= example.fieldName;
+            }
+            const caption = this.document.createElement("figcaption");
+            caption.textContent = sample.label;
+            entry.append(mark, caption);
             host.append(entry);
         }
-        if (target.style.label) {
+        if (label) {
             const field = this.document.createElement("small");
-            field.textContent = `Labels · ${target.style.label.field}`;
+            const fieldText = showsFieldName ? `Field name “${label.field}” shown as sample text` : `Labels from “${label.field}”`;
+            field.textContent = label.minimumZoom > 0 ? `${fieldText} · Zoom ${label.minimumZoom} and closer` : fieldText;
             host.append(field);
         }
     }

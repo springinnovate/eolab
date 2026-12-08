@@ -1796,7 +1796,7 @@ async function initializeCatalog(
          */
         applyMapFilter: (source, area) => {
             const record = mapLayerController.getRecord(source.key);
-            if (!record || record.adapter !== vectorMapLayerAdapter) throw new Error("The vector dataset is no longer in Map contents.");
+            if (!record || record.adapter !== vectorMapLayerAdapter) throw new Error("The vector dataset is no longer in Map layers.");
             return record.adapter.applyCheckedFilter(record, area.selection.filter,
                 {matched: area.matched, total: area.total, complete: true});
         },

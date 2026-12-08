@@ -221,7 +221,7 @@ test("a missing layer position preserves the entire stored document and explains
     assert.equal(annotations.loaded, false);
     assert.equal(annotations.drawButton.disabled, true);
     assert.equal(annotations.storageStatus.hidden, false);
-    assert.match(annotations.storageStatus.textContent, /position in Map contents/);
+    assert.match(annotations.storageStatus.textContent, /position in Map layers/);
     assert.match(annotations.storageStatus.textContent, /stored on this device/);
     assert.deepEqual(modes, ["readonly"]);
     assert.deepEqual(record, before);

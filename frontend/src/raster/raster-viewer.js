@@ -1966,7 +1966,7 @@ export function initializeRasterViewer(
             ? "2D compares the top two visible rasters. The map keeps its published colors."
             : bivariateMode.active
                 ? "2D analyzes the X/Y-badged rasters with coordinated colors " +
-                  "and blending at 100% opacity. Reorder Map contents to change " +
+                  "and blending at 100% opacity. Reorder Map layers to change " +
                   `the pair.${extraGuidance}`
                 : hasCategorical
                     ? "2D comparison is not available for categorical layers."

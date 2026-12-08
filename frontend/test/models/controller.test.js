@@ -1480,7 +1480,7 @@ test("each named raster input offers the same sources and keeps its own selectio
     assert.equal(controls.original.source.children[0].value, "");
     assert.deepEqual(controls.original.source.children[1].children.map(option => option.value), [modelSourceKey(raster)]);
     for (const field of [controls.original, controls.processed]) {
-        assert.deepEqual(field.source.children.slice(1).map(group => group.label), ["Map contents", "Your uploads", "Completed runs"]);
+        assert.deepEqual(field.source.children.slice(1).map(group => group.label), ["Map layers", "Your uploads", "Completed runs"]);
     }
     const source = draft.sources.find(value => value.kind === "runArtifact");
     controls.processed.source.value = modelSourceKey(source); controls.processed.source.dispatchEvent(new Event("change"));
@@ -2274,7 +2274,7 @@ test("removed raster and vector inputs must be added to Map contents again befor
     const h = fixture(); h.controller.chooseModel(model);
     h.context.rasters = []; h.controller.refreshMapLayers();
     assert.equal(h.controller.state.draft.inputs.raster.raster, null);
-    await h.controller.submit(); assert.equal(h.submitted.length, 0); assert.match(h.controller.state.error, /Map contents/);
+    await h.controller.submit(); assert.equal(h.submitted.length, 0); assert.match(h.controller.state.error, /Map layers/);
     h.context.rasters = [raster]; h.controller.refreshMapLayers(); h.controller.editInput("raster", {raster});
     h.context.vectors = [{key: modelSourceKey(selection), collectionId: selection.collectionId, itemId: selection.itemId, filter: selection.filter}];
     h.controller.refreshMapLayers(); h.controller.chooseArea("area", "vector");

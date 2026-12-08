@@ -56,7 +56,7 @@ export function readAnnotationLayers(document, onFilterCleared = () => {}) {
     const identifiers = new Set();
     for (const layer of layers) {
         if (!Number.isSafeInteger(layer.position) || layer.position < 0) {
-            throw new Error("A saved polygon layer is missing a valid position in Map contents. Your drawings are still stored on this device.");
+            throw new Error("A saved polygon layer is missing a valid position in Map layers. Your drawings are still stored on this device.");
         }
         requireIdentifier(layer.id, identifiers);
         requireText(layer.name, MAX_ANNOTATION_NAME_LENGTH, false);

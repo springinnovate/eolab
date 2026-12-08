@@ -110,7 +110,7 @@ test("the sidebar keeps catalog and rendering diagnostics behind one footer acti
     assert.doesNotMatch(panel.source, /role="tab(?:list|panel)?"/);
     assert.match(
         panel.source,
-        /id="toggle-operational-status"[^>]*aria-label="Catalog &amp; rendering"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>[\s\S]*?<span class="panel-header-action-label">Catalog &amp; rendering<\/span>\s*<\/button>/s
+        /id="toggle-operational-status"[^>]*aria-label="Catalog &amp; rendering"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>\s*Catalog &amp; rendering\s*<\/button>/s
     );
     assert.match(
         panel.source,
@@ -238,6 +238,10 @@ test("the left style sheet works alongside the independently retained inspection
         assert.match(editor.source, new RegExp(`id="${id}"`));
         assert.doesNotMatch(rendering.source, new RegExp(`id="${id}"`));
     }
+    const colorMode = requireElementRange("vector-style-mode");
+    assert.match(colorMode.source, /for="vector-category-field"/);
+    assert.match(colorMode.source, /for="vector-graduated-field"/);
+    assert.ok(colorMode.end < requireMarkupPosition("vector-label-enabled"));
     const histogram = requireElementRange("map-histogram-panel");
     const pairedStyle = requireElementRange("raster-bivariate-style-ranges");
     assert.ok(pairedStyle.start > histogram.start && pairedStyle.end < histogram.end);

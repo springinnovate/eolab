@@ -383,7 +383,7 @@ export class ModelsView {
         const optional = input.type === "optional_raster";
         const sources = state.draft.sources;
         this.options(controls.source, [{value: "", label: optional ? "None" : "Choose a raster…"}, ...sources.map(source => ({value: modelSourceKey(source),
-            group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map contents",
+            group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers",
             disabled: source.available === false,
             label: source.label + (source.available === false ? " (unavailable)" : source.visible === false ? " (hidden on map)" : "")}))], value.raster ? modelSourceKey(value.raster) : "");
         if (value.raster?.available === false) {
@@ -393,8 +393,8 @@ export class ModelsView {
                 value.copiedFromRun ? "Copied from the original run; choose another raster to change it." : ""].filter(Boolean).join(". ");
         } else {
             controls.reason.textContent = optional ? "" : sources.length
-                ? "Choose a raster from Map contents, Your uploads, or Completed runs. You can use a completed result directly."
-                : "Add a raster to Map contents, upload a raster mask, or run a tool that produces a raster.";
+                ? "Choose a raster from Map layers, Your uploads, or Completed runs. You can use a completed result directly."
+                : "Add a raster to Map layers, upload a raster mask, or run a tool that produces a raster.";
         }
         controls.reason.hidden = !controls.reason.textContent;
         return optional && !value.raster || Boolean(value.raster) && value.raster.available !== false;

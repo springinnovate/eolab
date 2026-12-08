@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { MapLayerStyleEditor } from '../../src/map-layers/style-editor.js';
+import { normalizeVectorStyle, vectorStyleLegend } from '../../src/vector/style.js';
 import { MapInspectionController } from '../../src/map-inspection-controller.js';
 import { FakeRasterControlDocument } from '../../test-support/raster/fake-controls-document.js';
 
@@ -45,6 +46,7 @@ function fixture(canEditStyle = () => true) {
     const openedTargets = [];
     const rasterTargets = [];
     const drawings = new Map();
+    const vectorTarget = {key: 'b', style: {label: null}};
     const editor = new MapLayerStyleEditor({ documentContext: doc, canEditStyle,
         onTargetChange: key => openedTargets.push(key),
         getDrawingAppearance: key => drawings.get(key) ?? null,
@@ -61,10 +63,10 @@ function fixture(canEditStyle = () => true) {
             show(target) { vectorStyleEvents.push(["show", target.key]); },
             hide() { vectorStyleEvents.push(["hide"]); },
         },
-        getVectorStyleTarget: key => key === 'b' ? { key, style: {label: {field: 'name'}} } : null,
+        getVectorStyleTarget: key => key === 'b' ? vectorTarget : null,
     });
     return { doc, root, histogram, surface, inspection, layers, styleButtons, edits, editor,
-        vectorStyleEvents, openedTargets, rasterTargets, drawings,
+        vectorStyleEvents, openedTargets, rasterTargets, drawings, vectorTarget,
         setLayers(value) { layers = value; } };
 }
 
@@ -140,18 +142,38 @@ test('renaming a layer updates its sheet without changing the active tool or key
 test('vector preview uses actual category colors, opacity and label field, and closes after removal', () => {
     const h = fixture();
     h.layers[1].opacity = 0.5;
-    const symbol = {shape: 'polygon', fill: '#245634', stroke: '#101010', fillOpacity: 0.6, strokeOpacity: 1, strokeWidth: 2};
-    h.layers[1].legend = {kind: 'symbols', entries: [
-        {label: 'Tree cover', symbol}, {label: 'Water', symbol: {...symbol, fill: '#289ace'}},
-    ]};
+    const label = {field: 'class_code', fontFamily: 'Monospaced', fontSize: 18, fontWeight: 'bold',
+        fontColor: '#342811', haloColor: '#ffeecc', haloWidth: 2, placement: 'center', minimumZoom: 14};
+    h.vectorTarget.style = normalizeVectorStyle({geometryKind: 'polygon', fillColor: '#245634', strokeColor: '#101010',
+        fillOpacity: 0.6, strokeOpacity: 1, strokeWidth: 2, label, categorical: {field: 'class_code', limit: 2, rules: [
+            {value: {kind: 'string', value: 'FOR'}, label: 'Tree cover', color: '#245634'},
+            {value: {kind: 'string', value: 'WTR'}, label: 'Water', color: '#289ace'},
+        ], otherColor: null, missingColor: null}});
+    h.layers[1].legend = vectorStyleLegend(h.vectorTarget.style);
     h.editor.open('b');
     assert.equal(h.editor.rasterControls.hidden, true);
     const preview = h.doc.querySelector('#vector-style-preview');
     assert.equal(preview.hidden, false);
-    assert.deepEqual(preview.querySelectorAll('rect').map(shape => shape.getAttribute('fill')), ['#245634', '#289ace']);
-    assert.equal(preview.querySelector('rect').getAttribute('fill-opacity'), '0.3');
-    assert.deepEqual(preview.querySelectorAll('#text').map(text => text.textContent), ['Tree cover', 'Water']);
-    assert.equal(preview.querySelector('small').textContent, 'Labels · name');
+    const polygons = preview.querySelectorAll('polygon');
+    assert.deepEqual(polygons.map(shape => shape.getAttribute('fill')), ['#245634', '#289ace']);
+    assert.notEqual(polygons[0].getAttribute('points'), polygons[1].getAttribute('points'));
+    const marks = preview.querySelectorAll('svg').map(svg => svg.parentElement);
+    const labels = marks.map(mark => mark.querySelector('span'));
+    assert.deepEqual(labels.map(text => text.textContent), ['FOR', 'WTR']);
+    assert.deepEqual(marks.map(mark => mark.parentElement.querySelector('figcaption').textContent), ['Tree cover', 'Water']);
+    assert.equal(marks[0].style.opacity, '0.5', 'whole-layer opacity also applies to the label');
+    assert.equal(polygons[0].getAttribute('fill-opacity'), '0.6');
+    assert.equal(labels[0].style.fontFamily, 'monospace');
+    assert.equal(labels[0].style.fontSize, '18px');
+    assert.equal(labels[0].style.fontWeight, 'bold');
+    assert.equal(labels[0].style.color, '#342811');
+    assert.equal(labels[0].style.webkitTextStroke, '4px #ffeecc');
+    assert.match(preview.querySelector('small').textContent, /class_code.*zoom 14/i);
+    h.vectorTarget.style = {...h.vectorTarget.style, label: {...label, field: 'site_name', placement: 'above'}};
+    h.editor.refresh();
+    assert.equal(preview.querySelector('svg').parentElement.querySelector('span').textContent, 'site_name');
+    assert.equal(preview.querySelector('svg').parentElement.dataset.placement, 'above');
+    assert.match(preview.querySelector('small').textContent, /field name.*sample text/i);
     assert.deepEqual(h.vectorStyleEvents.at(-1), ["show", "b"]);
     h.setLayers([h.layers[0]]);
     h.editor.refresh();
@@ -179,6 +201,46 @@ test('catalog and details shortcuts preserve hidden layer state and receive focu
         assert.deepEqual(h.edits, []);
         h.editor.destroy();
     }
+});
+
+test('the style samples preserve point size, line ranges and missing labels without fabricating feature values', () => {
+    const h = fixture();
+    const preview = h.doc.querySelector('#vector-style-preview');
+    const show = style => {
+        h.vectorTarget.style = normalizeVectorStyle(style);
+        h.layers[1].legend = vectorStyleLegend(h.vectorTarget.style);
+        h.editor.open('b');
+    };
+    show({geometryKind: 'point', fillColor: '#55cc77', fillOpacity: 0.7, strokeColor: '#112233',
+        strokeOpacity: 0.8, strokeWidth: 8, pointSize: 36});
+    const circle = preview.querySelector('circle');
+    assert.equal(circle.getAttribute('r'), '18');
+    assert.equal(circle.getAttribute('stroke-width'), '8');
+    assert.equal(preview.querySelector('small'), null);
+
+    const label = {field: 'length_km', fontFamily: 'Serif', fontSize: 16, fontWeight: 'normal', fontColor: '#203014',
+        haloColor: '#fafafa', haloWidth: 1, placement: 'follow-line', minimumZoom: 0};
+    const line = {geometryKind: 'line', strokeColor: '#244124', strokeOpacity: 0.7, strokeWidth: 7, label};
+    const graduated = {field: 'length_km', method: 'percentile-interval', classCount: 2, palette: 'blue-yellow-red',
+        rules: [{minimum: null, maximum: 4, color: '#331166'}, {minimum: 4, maximum: null, color: '#226622'}],
+        missingColor: null};
+    show({...line, graduated});
+    const paths = preview.querySelectorAll('path');
+    assert.deepEqual(paths.map(path => path.getAttribute('stroke')), ['#331166', '#226622']);
+    assert.equal(paths[0].getAttribute('stroke-width'), '7');
+    assert.equal(paths[0].getAttribute('vector-effect'), 'non-scaling-stroke');
+    const lineMarks = preview.querySelectorAll('svg').map(svg => svg.parentElement);
+    assert.deepEqual(lineMarks.map(mark => mark.parentElement.querySelector('figcaption').textContent), ['≤ 4', '> 4']);
+    assert.deepEqual(lineMarks.map(mark => mark.querySelector('span').textContent), ['length_km', 'length_km']);
+    assert.equal(lineMarks[0].dataset.placement, 'follow-line');
+    assert.equal(lineMarks[0].querySelector('span').style.fontFamily, 'Georgia, serif');
+    assert.doesNotMatch(preview.querySelector('small').textContent, /zoom/i);
+    show({...line, graduated: {...graduated, rules: [], missingColor: '#999999'}});
+    const nullSample = preview.querySelector('svg').parentElement;
+    assert.equal(nullSample.parentElement.querySelector('figcaption').textContent, 'No value');
+    assert.equal(nullSample.querySelector('span'), null);
+    h.editor.destroy();
+    h.inspection.destroy();
 });
 
 test('closing falls back when a shortcut was removed, hidden, disabled, or in a collapsed pane', () => {

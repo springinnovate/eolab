@@ -2821,10 +2821,6 @@ div.chart-tooltip {
 }
 
 
-.panel-header-action-icon {
-  display: none;
-}
-
 #show-unavailable-map-layers {
   max-width: min(16rem, calc(100vw - 52px));
   min-height: 34px;
@@ -4533,7 +4529,7 @@ article.raster-histogram-summary {
 .map-options-menu { display: grid; gap: 6px; padding: 6px; }
 .panel-footer { align-items: first baseline; }
 .panel-footer > button .panel-header-action-label { display: inline; }
-.color-rule-actions, .style-segments, .style-preview > div { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.color-rule-actions, .style-segments { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .color-rule-actions h4 { flex: 1; margin: 0; }
 .vector-color-modes { min-width: 0; margin: 0; border: 0; padding: 0; }
 .vector-color-modes legend { margin-bottom: 4px; font-weight: 600; }
@@ -4546,10 +4542,18 @@ article.raster-histogram-summary {
 .vector-label-options { grid-column: 1 / -1; }
 .vector-label-options summary { cursor: pointer; color: var(--brand-hover); }
 .style-preview { margin: 0; border: 1px solid var(--border-2); padding: 6px 8px; border-radius: var(--radius); }
-.style-preview figcaption { font-size: .7rem; color: var(--text-2); }
-.style-preview span { display: inline-flex; gap: 3px; align-items: center; }
-.style-preview svg { width: 30px; height: 22px; }
-.style-preview small { color: var(--text-2); }
+.style-preview > figcaption { font-size: .7rem; color: var(--text-2); }
+.style-preview > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; margin-top: 4px; }
+.style-preview figure { min-width: 0; margin: 0; }
+.style-preview figure:only-of-type { grid-column: 1 / -1; }
+.style-preview figure figcaption { margin-top: 3px; overflow-wrap: anywhere; font-size: .7rem; color: var(--text-2); }
+.style-sample-mark { position: relative; display: grid; place-items: center; min-height: 44px; padding: 3px; }
+.style-sample-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.style-sample-label { position: relative; max-width: 100%; line-height: 1.15; overflow-wrap: anywhere; text-align: center; paint-order: stroke fill; }
+.style-sample-mark[data-placement="above"] { align-items: start; }
+.style-sample-mark[data-placement="below"] { align-items: end; }
+.style-sample-mark[data-placement="follow-line"] .style-sample-label { transform: rotate(-8deg); }
+.style-preview small { grid-column: 1 / -1; overflow-wrap: anywhere; color: var(--text-2); }
 #drawing-style-host .annotation-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #drawing-style-host .annotation-field input { max-width: 48%; }
 @media (min-width: 701px) and (max-width: 1199px) {
@@ -4610,8 +4614,6 @@ article.raster-histogram-summary {
   font-weight: 650;
 }
 .raster-style-exact-controls-body { padding-top: 10px; }
-.raster-style-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.raster-style-actions .secondary-button { margin: 0; }
 
 .vector-style-controls {
   display: grid;
@@ -4629,7 +4631,6 @@ article.raster-histogram-summary {
   display: none;
 }
 
-.vector-style-mode,
 .vector-style-attribute,
 .vector-category-options label,
 .vector-graduated-options label {
@@ -4640,7 +4641,17 @@ article.raster-histogram-summary {
   font-weight: 600;
 }
 
-.vector-style-mode select,
+/* Each color mode exposes its own field immediately below the mode picker. */
+.vector-color-modes .vector-style-attribute { display: none; }
+.vector-color-modes:has(input[type="radio"][value="categories"]:checked) [for="vector-category-field"],
+.vector-color-modes:has(input[type="radio"][value="graduated"]:checked) [for="vector-graduated-field"] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
 .vector-style-attribute select,
 .vector-category-options select,
 .vector-category-options input,
@@ -4955,7 +4966,7 @@ article.raster-histogram-summary {
     --inspection-space: 0px;
     --map-bottom-clearance: calc(var(--inspection-sheet-height) + var(--workspace-gap));
   }
-  #app:not(.is-control-panel-collapsed) #control-panel { max-height: calc(100dvh - var(--inspection-sheet-height) - var(--tools-clearance) - 3 * var(--workspace-edge)); }
+  #app[data-inspection-expanded="true"]:not(.is-control-panel-collapsed) #control-panel { max-height: calc(100dvh - var(--inspection-sheet-height) - var(--tools-clearance) - 3 * var(--workspace-edge)); }
   #app:not(.is-control-panel-collapsed) .map-layers-body { min-height: 0; overflow-y: auto; }
   #map-inspection {
     inset: auto var(--workspace-edge) var(--workspace-edge);
