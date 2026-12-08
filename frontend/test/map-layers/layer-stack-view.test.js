@@ -408,7 +408,9 @@ test("shared viewer omits removal but retains included-layer interaction tools",
   view.render(LAYERS.map(layer => ({...layer, canAddView: true,
     styleClipboard: {...layer.styleClipboard, canPaste: true, sourceLabel: "Copied source"}})), LAYERS[0].key);
   const list = documentContext.querySelector("#raster-layer-list");
-  assert.equal(elementsByClass(list, "map-layer-remove-button").length, 0);
+  for (const action of ["remove", "menu-remove"]) {
+    assert.equal(list.querySelector(`[data-layer-action="${action}"]`), null);
+  }
   assert.throws(() => actionControl(list, "add-view"), /expected one add-view/);
   actionControl(list.children[0], "style").dispatchEvent(new Event("click"));
   for (const action of ["info", "zoom", "visibility", "copy-style", "paste-style"]) {
@@ -960,9 +962,9 @@ test("rows retain identity, map, style, clipboard, and removal actions", () => {
   assert.equal(actionControl(rows[2], "visibility").disabled, false);
   assert.throws(() => actionControl(rows[0], "move-up"));
   assert.throws(() => actionControl(rows[2], "move-down"));
-  assert.equal(actionControl(rows[0], "remove").textContent, "Remove from map");
-  assert.match(actionControl(rows[0], "remove").title, /Remove from map/);
-  assert.ok(elementsByClass(rows[0], "map-layer-details")[0].contains(actionControl(rows[0], "remove")));
+  assert.equal(actionControl(rows[0], "menu-remove").textContent, "Remove from map");
+  assert.match(actionControl(rows[0], "menu-remove").title, /Remove from map/);
+  assert.ok(elementsByClass(rows[0], "map-layer-details")[0].contains(actionControl(rows[0], "menu-remove")));
   assert.equal(elementsByClass(rows[0], "raster-layer-actions").length, 0);
   assert.equal(elementsByClass(rows[2], "raster-layer-error")[0].textContent, "Statistics unavailable.");
   assert.equal(doc.querySelector("#raster-layer-stack").hidden, false);
@@ -982,28 +984,36 @@ test("compact rows expose Zoom directly, inspect by name and reserve More for la
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const raster = {...LAYERS[0], datasetKind: "raster", capabilities: {calculations: true}, legend: {kind: "fixed", label: "Raster"}};
   const vector = {...LAYERS[1], datasetKind: "vector", capabilities: undefined, canFilter: true, canEditFieldDisplay: true, visible: false};
-  const opened = [];
-  view.bind({onInfo: layer => opened.push(layer.key), onEditFieldDisplay: key => opened.push(key)});
+  const opened = [], removals = [];
+  view.bind({onInfo: layer => opened.push(layer.key), onEditFieldDisplay: key => opened.push(key),
+    onRemove: key => removals.push(key)});
   view.render([raster, vector], null);
   const [rasterRow, vectorRow] = view.list.children;
   for (const row of [rasterRow, vectorRow]) {
     const menu = elementsByClass(row, "map-layer-details")[0], name = actionControl(row, "name");
-    const [grip, eye, zoom, title, style, more] = row.children;
+    const [grip, eye, zoom, title, style, more, remove] = row.children;
     assert.deepEqual([grip, eye, zoom, title.children[0], style, more].map(element => element.dataset.layerAction),
       ["reorder", "visibility", "zoom", "name", "style", "details"]);
     name.dispatchEvent(new Event("click"));
     assert.equal(opened.at(-1), row.dataset.layerKey);
     assert.equal(name.getAttribute("aria-expanded"), null);
     assert.equal(menu.hidden, true);
+    assert.equal(remove.dataset.layerAction, "remove", "the quick remove button follows More on the row");
+    assert.equal(remove.textContent, "×");
+    assert.ok(remove.getAttribute("aria-label").includes(name.textContent));
+    remove.dispatchEvent(new Event("click"));
+    assert.equal(removals.at(-1), row.dataset.layerKey);
     more.dispatchEvent(new Event("click"));
     assert.equal(more.getAttribute("aria-expanded"), "true");
     assert.equal(menu.hidden, false);
-    for (const action of ["rename", "copy-style", "info", "remove"]) {
+    for (const action of ["rename", "copy-style", "info", "menu-remove"]) {
       const button = actionControl(row, action);
       assert.ok(menu.contains(button));
       assert.ok(subtreeText(button).trim(), action + " needs a visible label");
       assert.ok(button.children.some(child => child.tagName === "SVG"), action + " needs an icon");
     }
+    actionControl(row, "menu-remove").dispatchEvent(new Event("click"));
+    assert.deepEqual(removals.slice(-2), [row.dataset.layerKey, row.dataset.layerKey]);
     for (const action of ["zoom", "rename"]) {
       const button = actionControl(row, action);
       assert.equal(button.tagName, "BUTTON");
@@ -1798,6 +1808,7 @@ test("Undo stays in each removed card at its original height across rerenders an
   const originalCard = list.children[1];
   const originalHeight = originalCard.getBoundingClientRect().height;
   const middle = { snapshot: LAYERS[1], cardIndex: 1, error: null };
+  actionControl(originalCard, "remove").focus();
   view.showRemovals([middle], null);
   assert.equal(list.children[0], firstRow, "changing a single card preserves neighboring controls");
   view.render([LAYERS[0], LAYERS[2]], null);
@@ -1805,7 +1816,10 @@ test("Undo stays in each removed card at its original height across rerenders an
   assert.equal(list.children[1].style.height, `${originalHeight}px`);
   assert.equal(list.children.length, 3);
   const undo = actionControl(originalCard, "undo-removal");
-  undo.focus();
+  assert.equal(doc.activeElement?.dataset.layerAction, "undo-removal",
+    "keyboard removal leaves focus on this row's Undo");
+  assert.equal(actionControl(originalCard, "dismiss-removal").textContent, "Dismiss");
+  assert.equal(undo.parentElement.children.at(-1), undo, "Undo occupies the trailing action slot");
   view.render([LAYERS[0], LAYERS[2]], null);
   assert.equal(list.children[1], originalCard);
   assert.equal(doc.activeElement, undo);
@@ -1938,7 +1952,7 @@ test("an owner-supplied details control replaces Info and retains focus", () => 
   assert.ok(elementsByClass(list, "map-layer-details")[0].contains(editButton));
   actionControl(list.children[0], "info");
   assert.throws(() => actionControl(list.children[0], "source-info"), "Source action must not duplicate Edit");
-  assert.ok(elementsByClass(list, "map-layer-details")[0].contains(actionControl(list.children[0], "remove")));
+  assert.ok(elementsByClass(list, "map-layer-details")[0].contains(actionControl(list.children[0], "menu-remove")));
   actionControl(list.children[0], "details").dispatchEvent(new Event("click"));
   editButton.focus();
   view.render([LAYERS[1], layer], null);

@@ -31,6 +31,8 @@ Search the **Catalog** by place name, filename, keyword, author, paper title, or
 
 Use **Add data** to search the Catalog, upload a file, or open a shared layer. After adding a result, **Show in Map layers** takes you to its row. In **Map layers**, drag the grip to change the drawing order, or click it to choose a position. The first layer draws on top. Click a color swatch to open or close that layer’s style. Open **Catalog & rendering** at the foot of either panel to scan the Catalog or check GeoServer. Duplicate a layer to try a second style or filter and keep both views. Copy a style between compatible layers, and use the legend to show readers what the colors mean.
 
+Click **×** at the right end of a map layer’s row to remove it from the map. Choose **Undo** in the same spot to restore its drawing position, or **Dismiss** to clear the row.
+
 With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, choose **Choose a tool → More map tools → Show place search**.
 
 The right panel opens at **Choose a tool**. Select an inspection or analysis to open its page. **Back** returns to the previous task and its map mode, up to ten visits. For example, after editing a polygon, use Back to resume the tool setup with your inputs. **Choose a tool** reopens the directory. **Continue** appears when there are selected features or an unfinished tool setup. Choose **Start a data tool** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **More map tools → Settings** and turn off **Fade panels when idle**.
