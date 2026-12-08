@@ -17,6 +17,8 @@ export class PointInspectionView {
         this.featureGroup = get("point-feature-group");
         this.featureStatus = get("point-feature-status");
         this.features = get("point-feature-results");
+        this.drawings = get("point-drawing-results");
+        this.emptyVectorResult = false;
         this.position = null;
         this.rasterEnabled = false;
         this.featuresEnabled = false;
@@ -47,6 +49,9 @@ export class PointInspectionView {
         this.featureGroup.hidden = true;
         this.rasters.replaceChildren();
         this.features.replaceChildren();
+        this.drawings.replaceChildren();
+        this.drawings.hidden = true;
+        this.featureStatus.hidden = false;
         this.rasterStatus.textContent = "";
         this.featureStatus.textContent = "";
     }
@@ -65,7 +70,11 @@ export class PointInspectionView {
         this.featureGroup.hidden = !this.featuresEnabled;
         this.rasters.replaceChildren();
         this.features.replaceChildren();
+        this.drawings.replaceChildren();
+        this.drawings.hidden = true;
+        this.featureStatus.hidden = false;
         this.rasterStatus.textContent = "Reading raster values…";
+        this.emptyVectorResult = !hasFeatureLayers;
         this.featureStatus.textContent = hasFeatureLayers ? "Looking for features…" : "No visible feature layers.";
     }
 
@@ -95,6 +104,29 @@ export class PointInspectionView {
         }));
     }
 
+    /** Display drawing hits independently of slower catalog feature reads at the same point.
+     * @param {{lng:number,lat:number}} position Map click owning the returned drawings.
+     * @param {Array<{name:string,layerName:string,open:()=>void}>} hits Current polygon names and links to their details.
+     * @return {void}
+     */
+    setDrawingHits(position, hits) {
+        if (!this.featuresEnabled || !this.position || position.lng !== this.position.lng || position.lat !== this.position.lat) return;
+        this.drawings.replaceChildren(...hits.map(({name, layerName, open}) => {
+            const row = this.document.createElement("li");
+            const label = this.document.createElement("span");
+            const action = this.document.createElement("button");
+            label.textContent = name + " · " + layerName;
+            action.type = "button";
+            action.textContent = "View polygon";
+            action.setAttribute("aria-label", "View " + name + " in " + layerName);
+            action.addEventListener("click", open);
+            row.append(label, action);
+            return row;
+        }));
+        this.drawings.hidden = !hits.length;
+        this.featureStatus.hidden = this.emptyVectorResult && hits.length > 0;
+    }
+
     /** Offer the exact layers intersecting this point once their feature inspection completes.
      * @param {import("./vector/inspection-observation.js").VectorInspectionSample} sample Original feature results.
      * @return {void}
@@ -113,6 +145,8 @@ export class PointInspectionView {
         else if (sample.state === "interrupted" || sample.state === "invalidated") messages.push(sample.message);
         else if (!layers.size && !sample.failedLayers) messages.push("No features found at this point.");
         if (sample.failedLayers) messages.push(sample.failedLayers + (sample.failedLayers === 1 ? " layer could" : " layers could") + " not be inspected.");
+        this.emptyVectorResult = sample.state === "empty" && !layers.size && !sample.failedLayers;
+        this.featureStatus.hidden = this.emptyVectorResult && !this.drawings.hidden;
         this.featureStatus.textContent = messages.join(" ");
         this.features.replaceChildren(...Array.from(layers, ([sourceId, {label, count}]) => {
             const row = this.document.createElement("li"), layer = this.document.createElement("span"), action = this.document.createElement("button");

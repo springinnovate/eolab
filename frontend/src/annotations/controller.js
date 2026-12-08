@@ -22,6 +22,7 @@ export class AnnotationController {
      * @param {import("./panel-view.js").AnnotationPanelView} options.panel Annotation editor presentation.
      * @param {(editing:boolean)=>void} options.onEditingChange Composition-owned mode change.
      * @param {()=>void} [options.onHoverInvalidated] Clear composed hover after polygon changes.
+     * @param {(position:{lng:number,lat:number},hits:Array<{name:string,layerName:string,open:()=>void}>)=>void} [options.onInspectedPolygonsChange] Present current drawing hits and their existing details actions through composition.
      * @param {Document} [options.document=globalThis.document] Application document.
      * @param {AnnotationStorage} [options.storage] Device persistence provider.
      * @param {import("./source-api.js").DrawingSourceApi|null} [options.sourceApi=null] Optional reusable drawing-source persistence.
@@ -33,7 +34,7 @@ export class AnnotationController {
      * @param {()=>void} [options.onCommittedChange] Notifies composition after successful device persistence.
      * @param {string|null} [options.mapSlug=null] Published-map URL name supplied by composition for download filenames.
      */
-    constructor({ leaflet, map, mapLayers, panel, onEditingChange, onHoverInvalidated = () => {}, document = globalThis.document, storage = new AnnotationStorage(), sourceApi = null, onShare = () => {}, onColor = () => {}, onRenameContributor = () => {}, onCommittedChange = () => {}, onFilter = () => {}, requestEditing = () => true, mapSlug = null }) {
+    constructor({ leaflet, map, mapLayers, panel, onEditingChange, onHoverInvalidated = () => {}, onInspectedPolygonsChange, document = globalThis.document, storage = new AnnotationStorage(), sourceApi = null, onShare = () => {}, onColor = () => {}, onRenameContributor = () => {}, onCommittedChange = () => {}, onFilter = () => {}, requestEditing = () => true, mapSlug = null }) {
         this.leaflet = leaflet;
         this.map = map;
         this.mapLayers = mapLayers;
@@ -62,9 +63,11 @@ export class AnnotationController {
         this.controls = new Map();
         this.styleEditingEnabled = true;
         this.layers = new Map();
+        this.inspectionPosition = null;
         this.inspectionMatches = [];
         this.inspectedPolygon = null;
         this.onHoverInvalidated = onHoverInvalidated;
+        this.onInspectedPolygonsChange = onInspectedPolygonsChange;
         this.loaded = false;
         this.clearedFilterLayerIds = new Set();
         this.savedSharingLayers = [];
@@ -789,7 +792,9 @@ export class AnnotationController {
         this.clearInspection();
         this.inspectionMatches = this.polygonsAt(position);
         if (!this.inspectionMatches.length) return false;
+        this.inspectionPosition = {lng: position.lng, lat: position.lat};
         this.selectInspectionMatch(0, activate);
+        this.publishInspectedPolygons();
         return true;
     }
 
@@ -811,6 +816,20 @@ export class AnnotationController {
         this.controls.get(hit.layerId).inspection.scrollIntoView({ block: "nearest" });
     }
 
+    /** Offer the names of drawing hits and actions that reopen the same polygons while they remain available.
+     * @return {void}
+     */
+    publishInspectedPolygons() {
+        if (!this.inspectionPosition) return;
+        this.onInspectedPolygonsChange?.(this.inspectionPosition, this.inspectionMatches.map(({layerId, layerName, polygon}) => ({
+            name: polygon.name, layerName,
+            open: () => {
+                const index = this.inspectionMatches.findIndex(hit => hit.layerId === layerId && hit.polygon.id === polygon.id);
+                if (index >= 0) this.selectInspectionMatch(index);
+            },
+        })));
+    }
+
     /** Clear temporary hover, highlight and details without deleting any polygon. @return {void} */
     clearInspection() {
         this.onHoverInvalidated();
@@ -818,6 +837,8 @@ export class AnnotationController {
         for (const rendering of this.layers.values()) rendering.setInspectedPolygon(null);
         this.inspectionMatches = [];
         this.inspectedPolygon = null;
+        this.publishInspectedPolygons();
+        this.inspectionPosition = null;
     }
 
     /**
@@ -838,6 +859,7 @@ export class AnnotationController {
         const hit = this.inspectionMatches.find(item => item.layerId === this.inspectedPolygon.layerId && item.polygon.id === this.inspectedPolygon.polygonId);
         if (!hit) { this.clearInspection(); return; }
         this.controls.get(hit.layerId).showPolygonInspection(hit, this.inspectionMatches, choice => this.selectInspectionMatch(choice));
+        this.publishInspectedPolygons();
     }
 
     /**

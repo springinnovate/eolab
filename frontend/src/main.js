@@ -2445,6 +2445,7 @@ async function initializeCatalog(
             onCommittedChange: () => { planning?.refreshMapLayers(); annotationSessions?.committedLayersChanged(); refreshSpatialFilters?.(); vectorSampling.refresh(); summarySampling.refresh(); vectorFilterControls.refresh(); savedMapViewController?.scheduleRemember(); },
             onFilter: key => vectorFilterControls.open(key),
             onHoverInvalidated: () => mapFeatureHover?.hide(),
+            onInspectedPolygonsChange: (position, hits) => pointInspection.setDrawingHits(position, hits),
             onEditingChange: editing => {
                 drawingEditing = editing;
                 setLayerEditingMode(editing);
