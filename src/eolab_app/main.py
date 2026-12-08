@@ -52,6 +52,8 @@ from eolab_app.routes.vector_calculations import create_vector_calculation_route
 from eolab_app.vector.field_calculation import FieldCalculationJobs
 from eolab_app.routes.shared_layer_admin import create_shared_layer_admin_router
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
+from eolab_app.catalog_keys import CatalogKeyStore
+from eolab_app.routes.catalog_keys import create_catalog_keys_router
 from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
 from eolab_app.catalog.reconciliation import MissingItemReconciler
 from eolab_app.catalog.scanner import ScanManager
@@ -912,6 +914,8 @@ def create_app(
     )
     application.include_router(create_planning_scenarios_router(planning_scenarios))
     application.include_router(create_saved_maps_router(saved_maps))
+    catalog_keys = CatalogKeyStore()
+    application.include_router(create_catalog_keys_router(catalog_keys, app_global_configuration.admin_password))
     application.include_router(
         create_saved_maps_admin_router(saved_maps, app_global_configuration.admin_password)
     )
