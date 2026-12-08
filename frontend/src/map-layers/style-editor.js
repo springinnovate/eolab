@@ -51,6 +51,7 @@ export class MapLayerStyleEditor {
         this.getVectorStyleTarget = getVectorStyleTarget;
         this.document = documentContext;
         this.root = documentContext.querySelector("#layer-style-editor");
+        this.heading = documentContext.querySelector("#layer-style-heading");
         this.title = documentContext.querySelector("#layer-style-title");
         this.opacity = documentContext.querySelector("#layer-style-opacity");
         this.opacityValue = documentContext.querySelector("#layer-style-opacity-value");
@@ -59,7 +60,6 @@ export class MapLayerStyleEditor {
         this.closeButton = documentContext.querySelector("#close-layer-style");
         this.drawingHost = documentContext.querySelector("#drawing-style-host");
         this.pairedHost = documentContext.querySelector("#paired-style-host");
-        this.reset = documentContext.querySelector("#reset-raster-style");
         this.preview = documentContext.querySelector("#vector-style-preview");
         this.hidePanel = documentContext.querySelector("#collapse-panel");
         this.key = null;
@@ -129,6 +129,7 @@ export class MapLayerStyleEditor {
         if (this.root.hidden) return;
         this.title.textContent = layer.label;
         const drawing = this.getDrawingAppearance(this.key);
+        this.heading.textContent = this.isRaster ? "Style raster" : drawing ? "Style drawing" : "Style vector";
         if (drawing && this.drawingHost.firstElementChild !== drawing) this.drawingHost.replaceChildren(drawing);
         const locked = layer.opacityLocked === true;
         this.pairedHost.hidden = !this.isRaster || !locked;
@@ -144,7 +145,6 @@ export class MapLayerStyleEditor {
         if (vectorTarget) this.vectorStyleControls.show(vectorTarget);
         this.#renderPreview(layer, vectorTarget);
         this.rasterControls.hidden = !this.isRaster || locked;
-        this.reset.hidden = this.rasterControls.hidden;
         if (this.isRaster) this.rasterViewer.refreshStyle();
     }
 

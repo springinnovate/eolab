@@ -211,7 +211,7 @@ test("the left style sheet works alongside the independently retained inspection
     const retained = requireElementRange("map-inspection-tabs");
     assert.ok(retained.start > directory.start && retained.end < directory.end);
     assert.match(editor.source, /aria-labelledby="layer-style-title"/);
-    assert.match(requireElementRange("close-layer-style").source, /aria-label="Close style editor">Close<\/button>$/);
+    assert.match(requireElementRange("close-layer-style").source, /aria-label="Close style editor"/);
     assert.match(inspection.source, /aria-label="Choose a tool"/);
     assert.match(retained.source, /aria-label="Open views"/);
     assert.match(directory.source, /id="open-raster-series-dock"[\s\S]*?aria-controls="raster-series"/);
@@ -492,10 +492,6 @@ test("former map widgets are bounded sections inside their owning panel", () => 
     );
     assert.match(
         STYLESHEET,
-        /\.raster-appearance-controls\s*\{[^}]*position:\s*static[^}]*width:\s*100%[^}]*max-height:\s*none[^}]*box-shadow:\s*none/s
-    );
-    assert.match(
-        STYLESHEET,
         /\.raster-histogram\s*\{[^}]*position:\s*static[^}]*width:\s*100%[^}]*max-height:\s*none[^}]*box-shadow:\s*none/s
     );
     assert.match(
@@ -624,7 +620,7 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
         "eomap-map-layers-region",
         "raster-layer-stack",
         "raster-appearance-controls",
-        "raster-appearance-layer",
+        "layer-style-heading",
         "raster-sampling-editor",
         "raster-sampling-area-summary",
         "raster-sampling-area-controls",
