@@ -7,7 +7,7 @@ import { describeCompletionEstimate, describeModelProgress } from "../processing
 import { renderModelResult, updateModelFileActions, describeAreaStatistic } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
-import { getModelSetupIntegration } from "./model-setup.js";
+import { getModelSetupIntegration, isListedForNewRuns } from "./model-setup.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { describeTemporalInterval, describeTemporalReduction, describeTemporalResult } from "./temporal-inputs.js";
 
@@ -809,7 +809,8 @@ export class ModelsView {
         if (library === this.pickerLibrary && search === this.pickerSearch) return;
         this.pickerLibrary = library;
         this.pickerSearch = search;
-        const filtered = library.filter(model => `${model.title} ${model.description}`.toLowerCase().includes(search));
+        const filtered = library.filter(model => isListedForNewRuns(model) &&
+            `${model.title} ${model.description}`.toLowerCase().includes(search));
         const rasterCreationIndex = filtered.findIndex(model => model.id === "temporal-period-map");
         if (rasterCreationIndex > 0) filtered.unshift(...filtered.splice(rasterCreationIndex, 1));
         const signature = JSON.stringify(filtered);

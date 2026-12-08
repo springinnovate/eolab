@@ -86,6 +86,60 @@ test("Raster clip captures every polygon group member and its own filter", async
     });
 });
 
+test("the raster-input runoff version can be repeated from Runs while new-tool menus offer the two comparisons", async t => {
+    const areaInput = {type: "vector", geometry: "polygon", label: "Study area polygons"};
+    const legacy = {...model, id: "storm-runoff", title: "Estimate direct storm runoff",
+        inputs: {area: areaInput, raster: {type: "raster", label: "Curve-number raster"}},
+        parameters: {rainfall_mm: {type: "number", label: "Total storm rainfall", default: 50}}};
+    const forest = {...legacy, version: "2.0.0", definitionSha256: "b".repeat(64),
+        title: "Compare storm runoff with a forest scenario", inputs: {area: areaInput}};
+    const outlet = {...forest, id: "outlet-storm-runoff", version: "1.0.0", definitionSha256: "c".repeat(64),
+        title: "Compare storm runoff upstream of a selected outlet"};
+    const identity = {id: legacy.id, version: legacy.version, definitionSha256: legacy.definitionSha256};
+    const saved = {...invocation, model: {...identity, definition: legacy}, parameters: {rainfall_mm: 50},
+        inputs: {area: {selection, fields: {}}, raster: invocation.inputs.raster}};
+    const oldRun = job({model: {...identity, title: legacy.title}, status: "ready"});
+    const view = new ModelsView(new SummaryControlDocument());
+    const h = fixture({discoverModels: async () => [legacy, forest, outlet], getJob: async () => oldRun,
+        readModelInvocation: async () => saved}, view);
+    t.after(() => h.controller.destroy());
+
+    await h.controller.open();
+    const libraryTitles = () => view.elements["library-items"].children.map(card => card.children[0].children[0].textContent);
+    assert.deepEqual(libraryTitles(), [forest.title, outlet.title]);
+    assert.deepEqual((await h.controller.listSetupModels()).map(recipe => recipe.title), [forest.title, outlet.title]);
+    h.controller.chooseModel(legacy);
+    assert.equal(h.controller.state.page, "library");
+    view.elements.query.value = legacy.title;
+    view.elements.query.dispatchEvent(new Event("input"));
+    assert.deepEqual(libraryTitles(), []);
+
+    const polygons = {key: "basins", label: "Basins", geometryKind: "polygon", filter: selection.filter,
+        selection, allSelection: selection, numericFields: [], scalarFields: []};
+    h.context.vectors = [polygons];
+    await h.controller.openForSelection(polygons, "storm-runoff");
+    assert.equal(h.controller.state.draft.model.version, forest.version);
+
+    h.controller.setAllowedModelIds([legacy.id]);
+    await h.controller.showRun(oldRun.jobId);
+    await h.controller.duplicateRun();
+    await h.controller.loadLibrary();
+    assert.equal(h.controller.state.draft.model.version, legacy.version);
+    const rainfall = view.setup.parameters.rainfall_mm;
+    rainfall.value = "65";
+    rainfall.dispatchEvent(new Event("input"));
+    await h.controller.submit();
+    assert.deepEqual(h.submitted[0].model, identity);
+    assert.deepEqual(h.submitted[0].inputs, saved.inputs);
+    assert.deepEqual(h.submitted[0].parameters, {rainfall_mm: 65});
+
+    h.controller.setAllowedModelIds([outlet.id]);
+    await h.controller.showRun(oldRun.jobId);
+    assert.equal(view.run.duplicate.hidden, true);
+    await h.controller.duplicateRun();
+    assert.equal(h.controller.state.page, "run");
+});
+
 test("published model choices govern search, retained setup and duplication while accepted runs stay accessible", async t => {
     const newer = {...model, version: "2.0.0", title: "New summary", definitionSha256: "b".repeat(64)};
     const recipes = [model, clipModel, newer];
