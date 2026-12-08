@@ -382,6 +382,7 @@
                       </summary>
                       <div class="catalog-actions-menu">
                         <button id="refresh-catalog" type="button">Refresh results</button>
+                        <button id="catalog-key-open" type="button">Enter access key</button>
                         <button
                           id="surprise-catalog"
                           type="button"
@@ -2141,6 +2142,18 @@
         <a id="raster-download-file-link" class="primary-button" download hidden>Download GeoTIFF</a>
       </footer>
     </section>
+    <dialog id="catalog-key-dialog" aria-labelledby="catalog-key-title">
+      <form id="catalog-key-form">
+        <h2 id="catalog-key-title">Catalog access</h2>
+        <p id="catalog-key-groups"></p>
+        <label for="catalog-key-value">Paste your complete access key</label>
+        <textarea id="catalog-key-value" rows="6" cols="42" spellcheck="false" autocomplete="off" maxlength="4096" required></textarea>
+        <p id="catalog-key-status" role="status"></p>
+        <button type="submit">Use key</button>
+        <button type="button" id="catalog-key-forget" hidden>End catalog access</button>
+        <button type="button" id="catalog-key-close">Close</button>
+      </form>
+    </dialog>
     <script type="module" src="/src/main.js"></script>
 
   </body>

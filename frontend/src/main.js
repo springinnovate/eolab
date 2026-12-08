@@ -49,6 +49,7 @@ import { AnnotationSessionsController } from "./annotation-sessions/controller.j
 import "./annotation-sessions/style.css";
 import { CatalogVisualizationCoordinator } from "./catalog-visualization.js";
 import { initializeCatalogPaneControls } from "./catalog-pane-controller.js";
+import { initializeCatalogKeyForm } from "./catalog-key-form.js";
 import { CatalogScanControls } from "./catalog-scan-controls.js";
 import { getCatalogItemKey } from "./catalog-item-identity.js";
 import {
@@ -3219,3 +3220,4 @@ async function startApplication() {
 }
 
 startApplication();
+initializeCatalogKeyForm(document);
