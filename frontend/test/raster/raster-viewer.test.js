@@ -3119,12 +3119,20 @@ test("placing the first square in 2D reads just that box for the visible pair", 
         assert.deepEqual(pairedAreas, [area]);
         assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
         assert.equal(ordinaryAreas.some(read => read.area.kind === "samplingBox"), false);
+        h.viewer.exploreAt({lng: 8, lat: 3}, {histogram: true});
+        await flushPromises();
+        const latest = h.viewer.getSelectedArea();
+        assert.deepEqual(latest.samplingBox.center, {longitude: 8, latitude: 3});
+        assert.deepEqual(pairedAreas, [area, latest]);
+        assert.equal(ordinaryAreas.some(read => read.area.kind === "samplingBox"), false);
         h.controlsView.handlers.onBivariateModeChange("overlay");
         await flushPromises();
         const boxReads = ordinaryAreas.filter(read => read.area.kind === "samplingBox");
         assert.deepEqual(boxReads.map(read => read.id).sort(), ["geotiff-first", "geotiff-second"]);
-        for (const read of boxReads) assert.deepEqual(read.area, area);
-        for (const card of h.controlsView.layerHistograms) assert.deepEqual(card.statistics.samplingBox, area.samplingBox);
+        for (const read of boxReads) assert.deepEqual(read.area, latest);
+        for (const card of h.controlsView.layerHistograms) assert.deepEqual(card.statistics.samplingBox, latest.samplingBox);
+        assert.deepEqual(h.viewer.getSelectedArea(), latest);
+        assert.doesNotMatch(h.controlsView.sampleWindowStatus, /paired/i);
     } finally { h.destroy(); }
 });
 

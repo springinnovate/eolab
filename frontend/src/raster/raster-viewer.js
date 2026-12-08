@@ -2133,6 +2133,7 @@ export function initializeRasterViewer(
         controlsView.setAppearanceEnabled?.(styleEditingEnabled);
         controlsView.setUnivariateHistogramVisible?.(true);
         renderRasterSamplingAreaControls();
+        renderRasterSampleWindowGuidance("");
         rasterSampleWindowController.clearSelection();
         if (!pendingVectorSelection && rasterAnalysis.selectedRasterBounds !== null) {
             restoreRasterSampleWindow(
@@ -3652,31 +3653,31 @@ export function initializeRasterViewer(
         onSamplingMethodChange("box");
         pendingVectorSelection = false;
         cancelRasterSampleWindowResize();
+        const size = rasterSampleWindowController.windowSizeKm;
+        const area = samplingAreaForWindow(bounds, center, size);
+        const enteringComparison = !bivariateMode.active && openHistogram &&
+            canUseRasterMapInteractions() && controlsView.compareNextBox;
+        setHistogramSamplingArea(rasterAnalysis, area);
+        if (bivariateMode.active || enteringComparison) {
+            for (const {entry, state} of retainedHistogramRecords()) {
+                if (entry.key !== activeLayerKey) setHistogramSamplingArea(state.analysis, area);
+            }
+        }
         if (bivariateMode.active) {
             bivariatePolygonSampling = null;
             bivariateSelectedCenter = center;
             bivariateSelectedBounds = bounds;
-            bivariateSelectedWindowSizeKm =
-                rasterSampleWindowController.windowSizeKm;
-            renderRasterSamplingAreaControls();
-            renderRasterSampleWindowGuidance("");
+            bivariateSelectedWindowSizeKm = size;
+        }
+        renderRasterSamplingAreaControls();
+        renderRasterSampleWindowGuidance("");
+        if (!canUseRasterMapInteractions()) return;
+        if (bivariateMode.active) {
             if (openHistogram) showHistogramWorkspace();
             requestBivariateStatistics();
             return;
         }
-        rasterAnalysis.selectedRasterCenter = center;
-        rasterAnalysis.selectedRasterBounds = bounds;
-        rasterAnalysis.selectedPolygonSampling = null;
-        rasterAnalysis.selectedRasterWindowSizeKm = rasterSampleWindowController.windowSizeKm;
-        renderRasterSamplingAreaControls();
-        renderRasterSampleWindowGuidance("");
-        if (!canUseRasterMapInteractions()) return;
-        if (openHistogram && controlsView.compareNextBox) {
-            const area = currentRasterSamplingArea();
-            setHistogramSamplingArea(rasterAnalysis, area);
-            for (const {entry, state} of retainedHistogramRecords()) {
-                if (entry.key !== activeLayerKey) setHistogramSamplingArea(state.analysis, area);
-            }
+        if (enteringComparison) {
             enterBivariateMode();
             return;
         }
