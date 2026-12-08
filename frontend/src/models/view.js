@@ -298,7 +298,7 @@ export class ModelsView {
         if (temporal) fields.append(temporal.sourceRoot);
         const inputs = {};
         for (const [name, input] of Object.entries(draft.model.inputs)) {
-            const handler = getModelInputHandler(input.type);
+            const handler = getModelInputHandler(input);
             const owned = draft.integration?.buildInput({element: this.element.bind(this), field: this.field.bind(this),
                 options: this.options.bind(this), button: this.button.bind(this), document: this.document,
                 describeFilter: describeModelFilter, sourceKey: modelSourceKey, captureRaster: captureModelRaster,
@@ -512,7 +512,7 @@ export class ModelsView {
         let inputsReady = !temporalError;
         for (const [name, input] of Object.entries(draft.model.inputs)) {
             if (setupControls.inputs[name]?.renderModelInput) inputsReady = setupControls.inputs[name].renderModelInput(draft, state) && inputsReady;
-            else if (getModelInputHandler(input.type)) inputsReady = setupControls.inputs[name].render(draft.inputs[name]) && inputsReady;
+            else if (getModelInputHandler(input)) inputsReady = setupControls.inputs[name].render(draft.inputs[name]) && inputsReady;
             else if (["raster", "optional_raster"].includes(input.type)) inputsReady = this.renderRasterInput(setupControls.inputs[name], input, draft.inputs[name], state) && inputsReady;
             else if (isModelSpatialInput(input.type)) inputsReady = this.renderSpatialInput(setupControls.inputs[name], input, draft.inputs[name], state) && inputsReady;
         }
@@ -520,7 +520,7 @@ export class ModelsView {
             if (input.type === "checkbox") input.checked = draft.parameters[name];
             else if (this.document.activeElement !== input) input.value = draft.parameters[name] ?? "";
         }
-        const supported = Object.values(draft.model.inputs).every(input => supportsModelInput(input.type));
+        const supported = Object.values(draft.model.inputs).every(supportsModelInput);
         setupControls.run.disabled = state.submitting || Boolean(state.pending) || !inputsReady || !supported;
         setupControls.run.textContent = state.submissionWait?.buttonLabel ?? runLabel;
         setupControls.details.model.href = `/api/processing/models/${draft.model.id}/versions/${draft.model.version}/yaml`;
@@ -736,7 +736,7 @@ export class ModelsView {
                     }
                     continue;
                 }
-                const handler = getModelInputHandler(input.type);
+                const handler = getModelInputHandler(input);
                 const description = handler ? handler.describe(value, input, {describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames}) :
                     input.type === "optional_raster" ? value ? describeModelRaster(value, state.runs) : "None" :
                     input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · valid finite non-zero cells` :

@@ -1251,6 +1251,116 @@ def test_storm_runoff_publishes_volume_and_mapped_depth(
     assert execution["numericalPolicy"]["initialAbstractionRatio"] == 0.2
 
 
+@pytest.mark.parametrize("use_forest_polygon", [False, True])
+def test_forest_scenario_uses_fixed_catalog_rasters(
+    boundary: Any,
+    model_boundary: Any,
+    use_forest_polygon: bool,
+) -> None:
+    """Run through HTTP with only the study polygons, event rain and optional forest area.
+
+    Args:
+        boundary: Real catalog selection endpoint and mounted source reader.
+        model_boundary: Session-scoped Processing client, worker and published outputs.
+        use_forest_polygon: Restrict conversion to half the cell through the normal drawing input.
+    """
+    from app_support import mounted_geotiff_item
+    from eolab_app.processing.native_processes import create_native_process
+    from rasterio.transform import from_origin
+
+    vectors, _, original, _, _ = boundary
+    client, worker, _ = model_boundary
+    models = client.get("/api/processing/models").json()["models"]
+    recipe = next(
+        model
+        for model in models
+        if (model["id"], model["version"]) == ("storm-runoff", "2.0.0")
+    )
+    assert set(recipe["inputs"]) == {"area", "forest_area"}
+    for name, code in (("cover", 130), ("soil", 2)):
+        ref = recipe["steps"][0]["inputs"]["landscape"]["value"][name]
+        path = original.with_name(f"{name}.tif")
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=1,
+            height=1,
+            count=1,
+            dtype="uint8",
+            crs="EPSG:4326",
+            transform=from_origin(0, 0.01, 0.01, 0.01),
+            nodata=255,
+        ) as writer:
+            writer.write(numpy.array([[code]], dtype="uint8"), 1)
+        vectors.app.state.additional_raster_items[ref["itemId"]] = {
+            **mounted_geotiff_item(path.as_uri()),
+            "id": ref["itemId"],
+        }
+    site = original.with_name("study.gpkg")
+    write_geopackage_layer(
+        site, "study", crs="EPSG:4326", geometry=rectangle(0, 0, 0.01, 0.01)
+    )
+    inputs = {
+        "area": {"selection": register_selection(vectors, site), "fields": {}},
+        "forest_area": None,
+    }
+    documents = {}
+    if use_forest_polygon:
+        target, documents = drawing_input(rectangle(0, 0, 0.005, 0.01))
+        inputs["forest_area"] = {"selection": target, "fields": {}}
+    body = model_request(
+        client,
+        "storm-runoff",
+        model={k: recipe[k] for k in ("id", "version", "definitionSha256")},
+        inputs=inputs,
+        parameters={"rainfall_mm": 50},
+    )
+    run = submit(client, body, documents)
+    url = f"/api/processing/jobs/{run['jobId']}"
+    worker.native = create_native_process(worker.limits)
+    try:
+        assert client.portal.call(worker.run_once)
+    finally:
+        client.portal.call(worker.native.close)
+    ready = client.get(url).json()
+    assert ready["status"] == "ready", ready
+    rows = ready["result"]["rows"]
+
+    def depth(cn: int) -> float:
+        """Calculate the independent reference depth for this 50 mm event.
+
+        Args:
+            cn: Published soil-B curve number for grassland or closed deciduous forest.
+
+        Returns:
+            Direct runoff depth in millimetres.
+        """
+        retention = 25400 / cn - 254
+        return (50 - 0.2 * retention) ** 2 / (50 + 0.8 * retention)
+
+    before, after = depth(71), depth(59)
+    difference = (after - before) * (0.5 if use_forest_polygon else 1.0)
+    assert len(rows) == 5
+    assessed_ha = float(rows[3]["value"])
+    assert [
+        float(row["value"]) / (10 * assessed_ha) for row in rows[:3]
+    ] == pytest.approx([before, before + difference, difference], rel=1e-5)
+    files = {
+        entry["name"]: entry for entry in client.get(url + "/artifacts").json()["files"]
+    }
+    for key, expected in (
+        ("baseline", before),
+        ("forest", before + difference),
+        ("change", difference),
+    ):
+        response = client.get(files[key]["url"])
+        assert response.status_code == 200
+        with rasterio.MemoryFile(response.content) as memory, memory.open() as result:
+            assert result.read(1).item() == pytest.approx(expected, rel=1e-5)
+    assert "local" in ready["result"]["rows"][0]["expression"]
+
+
 @pytest.mark.parametrize("source_origin", ["catalog", "drawing", "collaborative"])
 def test_polygon_flow_area_publishes_the_selected_direction_as_a_geotiff(
     model_boundary: Any, boundary: Any, source_origin: str

@@ -110,7 +110,7 @@ test("a second recipe configures three different field roles without changes to 
     assert.deepEqual(h.submitted[0].inputs.features, {selection: {...selection, filter: allFeatures},
         fields: {baseline: "measurement", comparison: "year", category: "measurement"}});
     assert.deepEqual(source.selection.filter, predicate);
-    const handler = getModelInputHandler("vector");
+    const handler = getModelInputHandler(alternateDefinition);
     const state = handler.createDraft(alternateDefinition, {vectors: [source]});
     Object.assign(state, {vectorKey: source.key, fields: {baseline: "region_name", comparison: "year", category: "region_name"}});
     assert.throws(() => handler.capture(state, alternateDefinition), /Baseline measurement/);
@@ -167,6 +167,28 @@ test("a tool opened from a lasso keeps its source, matching features and editabl
     }]);
 });
 
+test("an optional polygon can use the entire study area or a narrower layer", async t => {
+    const input = {type: "optional_vector", label: "Forest scenario area", geometry: "polygon", emptyChoiceLabel: "Entire study area"};
+    const h = setup(recipeFor(input));
+    t.after(() => h.controller.destroy());
+    const controls = h.view.setup.inputs.features;
+    const emptyOption = controls.source.children.find(option => option.textContent === "Entire study area");
+    assert.equal(controls.source.value, emptyOption.value);
+    assert.equal(h.view.setup.run.disabled, false);
+    assert.equal(controls.scope.disabled, true);
+    choose(controls.source, source.key);
+    assert.equal(controls.scope.disabled, false);
+    const handler = getModelInputHandler(input);
+    const state = h.controller.state.draft.inputs.features;
+    assert.deepEqual(handler.capture(state, input), {selection, fields: {}});
+    handler.refresh(state, input, {vectors: []});
+    assert.throws(() => handler.capture(state, input), /choose another dataset/);
+    choose(controls.source, emptyOption.value);
+    await h.controller.submit();
+    assert.equal(h.submitted[0].inputs.features, null);
+    assert.equal(handler.describe(null, input, {}), "Entire study area");
+});
+
 test("layer choices follow fixed and repeated field requirements on opening and refresh", () => {
     const textOnly = {...source, key: "text-only", numericFields: [], scalarFields: fields.slice(0, 1)};
     const vectors = [source, textOnly];
@@ -175,7 +197,7 @@ test("layer choices follow fixed and repeated field requirements on opening and 
         [{...definition, fields: {group: definition.fields.identifier}}, vectors],
         [definition, [source]], [repeatedDefinition, [source]],
     ]) {
-        const handler = getModelInputHandler("vector");
+        const handler = getModelInputHandler(input);
         const state = handler.createDraft(input, {vectors});
         assert.deepEqual(state.vectors.map(layer => layer.key), expected.map(layer => layer.key));
         state.vectorKey = source.key;
@@ -293,7 +315,7 @@ test("duplicated runs preserve captured upload identity and configured roles aft
 });
 
 test("saved input descriptions use recipe labels instead of operation-specific wording", () => {
-    const handler = getModelInputHandler("vector");
+    const handler = getModelInputHandler(alternateDefinition);
     assert.equal(handler.describe({selection, fields: {baseline: "year", comparison: "measurement", category: "region_name"}},
         alternateDefinition, {describeFilter: () => "West regions"}),
     "observations · Baseline measurement: year · Comparison measurement: measurement · Region category: region_name · West regions");
@@ -383,7 +405,7 @@ test("a different row configuration supports scalar fields, multiple roles and s
 });
 
 test("repeated row capture rejects incomplete fields and choices without imposing a row limit", async t => {
-    const handler = getModelInputHandler("vector"), state = handler.createDraft(repeatedDefinition, {vectors: [source]});
+    const handler = getModelInputHandler(repeatedDefinition), state = handler.createDraft(repeatedDefinition, {vectors: [source]});
     Object.assign(state, {vectorKey: source.key, fields: {identifier: "region_name"}});
     assert.throws(() => handler.capture(state, repeatedDefinition), /Measurement 1: Measured field/);
     state.rows[0].fields.attribute = "region_name";
@@ -452,16 +474,16 @@ test("duplicated repeated inputs restore all rows and saved labels without a liv
     await h.controller.submit();
     assert.deepEqual(h.submitted[0].inputs.features.rows, [...input.rows, {fields: {attribute: "measurement"}, parameters: {method: "combined"}}]);
     assert.deepEqual(h.submitted[0].inputs.features.selection, selection);
-    assert.equal(getModelInputHandler("vector").describe(input, repeatedDefinition, {describeFilter: () => "West regions"}),
+    assert.equal(getModelInputHandler(repeatedDefinition).describe(input, repeatedDefinition, {describeFilter: () => "West regions"}),
         "observations · Location identifier: region_name · Measurement 1: Measured field: measurement, Method: Typical amount · Measurement 2: Measured field: year, Method: Combined amount · West regions");
     input.rows[0].parameters.method = "combined";
     assert.equal(h.submitted[0].inputs.features.rows[0].parameters.method, "typical");
 });
 
 test("input registration is the only vector-type dispatch in the shared Models lifecycle", () => {
-    assert.equal(supportsModelInput("vector"), true);
-    assert.equal(supportsModelInput("summary_area"), true);
-    assert.equal(supportsModelInput("unregistered-input"), false);
+    assert.equal(supportsModelInput({type: "vector"}), true);
+    assert.equal(supportsModelInput({type: "summary_area"}), true);
+    assert.equal(supportsModelInput({type: "unregistered-input"}), false);
     for (const name of ["controller.js", "inputs.js", "view.js"]) {
         const sourceText = readFileSync(new URL(`../../src/models/${name}`, import.meta.url), "utf8");
         assert.doesNotMatch(sourceText, /(?:input|definition)\.type\s*===\s*["']vector["']/);
