@@ -122,7 +122,7 @@ def license_notices(item: dict[str, Any]) -> list[LicenseNotice]:
         Distinct provider notices with recorded full-license URLs, or the item's
         public license metadata with a placeholder if the terms are unknown.
     """
-    properties = item["properties"]
+    properties = item.get("properties") or {}
     result: list[LicenseNotice] = []
     for rule in catalog_rules(item):
         if rule.license:
@@ -204,7 +204,7 @@ async def review_map(
         record = ReviewedDataset(
             collection=collection,
             item=item_id,
-            title=item["properties"].get("title") or item_id,
+            title=(item.get("properties") or {}).get("title") or item_id,
             restricted=protected,
             licenses=license_notices(item),
             actions=actions,

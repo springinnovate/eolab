@@ -107,7 +107,7 @@ def test_workshop_publication_and_participant_scope(
 
     async def lookup(collection: str, item: str) -> dict[str, Any]:
         """Return catalog records used by both publishing and data requests."""
-        properties = {"title": item}
+        properties = None
         if collection == guarded["collection"]:
             properties = {"title": "Workshop boundaries", RULES_KEY: [rule]}
         return {
