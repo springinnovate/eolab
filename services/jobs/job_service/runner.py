@@ -27,7 +27,10 @@ def main() -> None:
         request = json.loads(payload)
         operation = OPERATIONS[request["operation"]]
         inputs = operation.input_model.model_validate(request["inputs"])
-        with worker_catalog_access(CATALOG_USES.validate_python(request.get("catalogInputs", [])), vector_data_action(operation.name)):
+        with worker_catalog_access(
+            CATALOG_USES.validate_python(request.get("catalogInputs", [])),
+            vector_data_action(operation.name),
+        ):
             result = operation.execute(inputs)
         reply = {"ok": True, "value": result.model_dump(mode="json")}
         encoded = encode_result_json(reply)

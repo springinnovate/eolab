@@ -42,8 +42,9 @@ PROCESSING_MOUNT = Path("/processing-data")
 SOURCE_FILES_URL = "http://app:8000/api/processing/source-files"
 
 
-
-def selected_catalog_uses(selection: BaseModel | None, action: WorkerAction) -> tuple[CatalogUse, ...]:
+def selected_catalog_uses(
+    selection: BaseModel | None, action: WorkerAction
+) -> tuple[CatalogUse, ...]:
     """Identify the original vector items and assets in a selected layer and its enabled spatial filters.
 
     Args:
@@ -60,12 +61,13 @@ def selected_catalog_uses(selection: BaseModel | None, action: WorkerAction) -> 
     uses = {}
     for layer in layers:
         if isinstance(layer, CatalogVectorRequest):
-            read = CatalogUse(collection=layer.collection_id, item=layer.item_id, action=action)
+            read = CatalogUse(
+                collection=layer.collection_id, item=layer.item_id, action=action
+            )
             uses[read] = None
             if isinstance(layer, CatalogSelection):
                 uses[read.model_copy(update={"asset": layer.assetKey})] = None
     return tuple(uses)
-
 
 
 class ComparisonInput(BaseModel):

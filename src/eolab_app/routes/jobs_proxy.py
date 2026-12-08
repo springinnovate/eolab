@@ -30,8 +30,10 @@ def proxy_error(status: int, code: str, message: str) -> JSONResponse:
 
 
 def create_jobs_proxy_router(
-    client: httpx2.AsyncClient, internal_url: str = "http://jobs:8080", *,
-    data_headers: Callable[[str, str, bytes], dict[str, str]] | None = None
+    client: httpx2.AsyncClient,
+    internal_url: str = "http://jobs:8080",
+    *,
+    data_headers: Callable[[str, str, bytes], dict[str, str]] | None = None,
 ) -> APIRouter:
     """Create routes that forward /api/jobs requests to the configured Job service.
 

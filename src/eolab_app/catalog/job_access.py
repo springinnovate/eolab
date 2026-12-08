@@ -7,16 +7,23 @@ from typing import Any
 from eolab_jobs_protocol.catalog import JobCatalogAccess, encode_catalog_request
 
 from eolab_app.catalog.data_permissions import (
-    CatalogDataRequest, CatalogIdentity, CatalogPermissionDenied, CatalogSubject, CatalogUse, GrantLookup, current_catalog_request,
+    CatalogDataRequest,
+    CatalogIdentity,
+    CatalogPermissionDenied,
+    CatalogSubject,
+    CatalogUse,
+    GrantLookup,
+    current_catalog_request,
     require_catalog_use,
 )
 from eolab_app.catalog.folder_access import Action, FolderRule
 
-
 CatalogLookup = Callable[[str, str], Awaitable[dict[str, Any] | None]]
 
 
-def sign_catalog_request(secret: str, method: str, path: str, body: bytes, *, handoff: bool = True) -> dict[str, str]:
+def sign_catalog_request(
+    secret: str, method: str, path: str, body: bytes, *, handoff: bool = True
+) -> dict[str, str]:
     """Attach the app's catalog session and verified upstream reads to an internal request.
 
     Args:
@@ -32,8 +39,14 @@ def sign_catalog_request(secret: str, method: str, path: str, body: bytes, *, ha
     request = current_catalog_request.get()
     if not secret or not request:
         return {}
-    access = JobCatalogAccess(subject=request.subject, inputs=tuple(request.observed or ()) if handoff else (), handoff=handoff)
-    return {"X-EOLab-Catalog": encode_catalog_request(secret, method, path, body, access)}
+    access = JobCatalogAccess(
+        subject=request.subject,
+        inputs=tuple(request.observed or ()) if handoff else (),
+        handoff=handoff,
+    )
+    return {
+        "X-EOLab-Catalog": encode_catalog_request(secret, method, path, body, access)
+    }
 
 
 SubjectGrants = Callable[[CatalogSubject], GrantLookup]
@@ -46,7 +59,9 @@ def current_catalog_subject() -> CatalogSubject:
 
 
 @contextmanager
-def recorded_catalog_session(subject: CatalogSubject, grants: SubjectGrants | None) -> Iterator[None]:
+def recorded_catalog_session(
+    subject: CatalogSubject, grants: SubjectGrants | None
+) -> Iterator[None]:
     """Check delegated reads as the originating session, including revocation since admission.
 
     Args:
@@ -56,11 +71,19 @@ def recorded_catalog_session(subject: CatalogSubject, grants: SubjectGrants | No
     Yields:
         A context isolated from the internal transport's own credentials.
     """
-    async def anonymous(identity: CatalogIdentity, action: Action, rules: tuple[FolderRule, ...], asset: str | None) -> bool:
+
+    async def anonymous(
+        identity: CatalogIdentity,
+        action: Action,
+        rules: tuple[FolderRule, ...],
+        asset: str | None,
+    ) -> bool:
         """Decline a guarded use when the service has no session authority."""
         return False
 
-    context = CatalogDataRequest(None, grants(subject) if grants else anonymous, subject)
+    context = CatalogDataRequest(
+        None, grants(subject) if grants else anonymous, subject
+    )
     token = current_catalog_request.set(context)
     try:
         yield
@@ -68,7 +91,9 @@ def recorded_catalog_session(subject: CatalogSubject, grants: SubjectGrants | No
         current_catalog_request.reset(token)
 
 
-async def check_catalog_inputs(inputs: Iterable[CatalogUse], lookup: CatalogLookup) -> None:
+async def check_catalog_inputs(
+    inputs: Iterable[CatalogUse], lookup: CatalogLookup
+) -> None:
     """Check the current requesting session against the catalog record for each job input.
 
     Args:
@@ -84,8 +109,12 @@ async def check_catalog_inputs(inputs: Iterable[CatalogUse], lookup: CatalogLook
         if identity not in items:
             item = await lookup(*identity)
             if item is None:
-                raise CatalogPermissionDenied("A dataset used by this calculation is unavailable.")
+                raise CatalogPermissionDenied(
+                    "A dataset used by this calculation is unavailable."
+                )
             items[identity] = item
         if use.asset and use.asset not in items[identity].get("assets", {}):
-            raise CatalogPermissionDenied("An input file used by this calculation is unavailable.")
+            raise CatalogPermissionDenied(
+                "An input file used by this calculation is unavailable."
+            )
         await require_catalog_use(items[identity], use.action, use.asset)

@@ -584,6 +584,21 @@ class JobStore(Protocol):
         """
         ...
 
+    def get_transferred_result(self, identifier: str, lease: str) -> dict[str, Any]:
+        """Return the unexpired job and originating session for an exact subscription and lease.
+
+        Args:
+            identifier: Public run ID whose file the internal reader requested.
+            lease: Opaque transfer issued for this subscription.
+
+        Returns:
+            Ready result metadata and recorded catalog session references.
+
+        Raises:
+            ProcessingError: The lease, subscription or result is unavailable.
+        """
+        ...
+
     def transfer_heartbeat(self, lease: str, release: bool = False) -> bool:
         """Renew or release a bounded download lease.
 

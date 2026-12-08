@@ -744,7 +744,9 @@ class ProcessingWorker:
                 spatial_filter_drawings=spec.pop("_spatialFilterDrawings"), spec=spec
             )
         identifier, attempt = row["id"], row["attempt_id"]
-        with worker_catalog_access(CATALOG_USES.validate_python(row.get("catalog_inputs") or ())):
+        with worker_catalog_access(
+            CATALOG_USES.validate_python(row.get("catalog_inputs") or ())
+        ):
             task = asyncio.create_task(self._execute(row))
         finished = False
         try:

@@ -356,6 +356,8 @@ Folder access declarations use `eolab-access.yaml` under `restricted_by_license/
 
 In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group and a recipient, and issue the key. Copy the entire block and deliver it privately. Recipients choose **Enter access key** in the Catalog actions menu. Each redemption lasts up to 12 hours in the browser session. Replacing or revoking a key immediately ends access from that key.
 
+Saved calculation results inherit the access requirements of their original datasets, including inputs from earlier runs. Viewing a summary requires analysis access. Exporting original values, such as a clipped raster, also requires download access. After a key expires or is revoked, those permissions are checked again when opening a result, preview, or download. An older result whose inputs cannot be identified must be run again.
+
 For each catalog dataset in a shared map, **Review and publish** shows the license summary, a link to the full terms when available, and what viewers can do with that dataset. If a dataset cannot be shared, remove it to publish the map.
 
 When a map needs a password, confirm you have permission to share the listed datasets with anyone who has the map link and password. Set a **Map password**, then send the **Shared map link** and password to the people you choose. Keep the **Private edit link** for yourself. After you save changes to a password-protected map, viewers enter the password again.

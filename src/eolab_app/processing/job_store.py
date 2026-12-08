@@ -683,7 +683,12 @@ class PostgresJobStore:
                 requests = {row["request_key"]: row for row in existing_rows}
                 work = {row["work_key"]: row for row in work_cursor.fetchall()}
             for item in submissions:
-                if isinstance(item.prepared, ProcessingError) and item.prepared.code in {"catalog_permission_denied", "catalog_unavailable"}:
+                if isinstance(
+                    item.prepared, ProcessingError
+                ) and item.prepared.code in {
+                    "catalog_permission_denied",
+                    "catalog_unavailable",
+                }:
                     outcomes.append(item.prepared)
                     continue
                 existing = requests.get(item.request_key)
@@ -727,9 +732,20 @@ class PostgresJobStore:
                     outcomes.append(error)
                     continue
                 shared = work.get(expected.work_key)
-                catalog_inputs = [use.model_dump(exclude_none=True) for use in expected.catalog_inputs]
-                if shared and (shared["catalog_inputs"] is None or shared["catalog_inputs"] != catalog_inputs):
-                    outcomes.append(ProcessingError("previous_attempt_stopping", "A calculation with different source permissions is still active. Try again shortly.", 409))
+                catalog_inputs = [
+                    use.model_dump(exclude_none=True) for use in expected.catalog_inputs
+                ]
+                if shared and (
+                    shared["catalog_inputs"] is None
+                    or shared["catalog_inputs"] != catalog_inputs
+                ):
+                    outcomes.append(
+                        ProcessingError(
+                            "previous_attempt_stopping",
+                            "A calculation with different source permissions is still active. Try again shortly.",
+                            409,
+                        )
+                    )
                     continue
                 if shared and not shared["can_join"]:
                     outcomes.append(
@@ -1726,7 +1742,9 @@ class PostgresJobStore:
             Saved plan if Processing still retains it.
         """
         with self._transaction() as cursor:
-            cursor.execute("SELECT spec FROM processing.jobs WHERE id=%s", (identifier,))
+            cursor.execute(
+                "SELECT spec FROM processing.jobs WHERE id=%s", (identifier,)
+            )
             row = cursor.fetchone()
             return row["spec"] if row else None
 
@@ -1743,7 +1761,8 @@ class PostgresJobStore:
             cursor.execute(
                 "SELECT j.id AS job_id,j.operation,j.catalog_inputs,t.catalog_subject "
                 "FROM processing.transfers t JOIN processing.jobs j ON j.id=t.job_id "
-                "WHERE t.id=%s AND t.expires_at>now()", (lease,),
+                "WHERE t.id=%s AND t.expires_at>now()",
+                (lease,),
             )
             return cursor.fetchone()
 
@@ -1798,7 +1817,13 @@ class PostgresJobStore:
             lease = uuid4().hex
             cursor.execute(
                 "INSERT INTO processing.transfers(id,job_id,expires_at,catalog_subject,subscriber_id) VALUES (%s,%s,now()+%s*interval '1 second',%s,%s)",
-                (lease, row["job_id"], self.limits.transfer_seconds, Jsonb(catalog_subject or {}), identifier),
+                (
+                    lease,
+                    row["job_id"],
+                    self.limits.transfer_seconds,
+                    Jsonb(catalog_subject or {}),
+                    identifier,
+                ),
             )
             return row, lease
 

@@ -24,8 +24,16 @@ from unittest.mock import AsyncMock
 from eolab_app.catalog.data_permissions import CatalogSubject
 from eolab_app.catalog.job_access import recorded_catalog_session
 from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
-from eolab_app.catalog_keys import CatalogKeyStore, KeyRequest, SESSION_COOKIE, key_digest
-from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware, grants_for_catalog_subject
+from eolab_app.catalog_keys import (
+    CatalogKeyStore,
+    KeyRequest,
+    SESSION_COOKIE,
+    key_digest,
+)
+from eolab_app.routes.catalog_permissions import (
+    CatalogPermissionMiddleware,
+    grants_for_catalog_subject,
+)
 from eolab_app.routes.processing import create_processing_router
 from app_support import mounted_geotiff_item
 from pydantic import TypeAdapter
@@ -108,7 +116,9 @@ def publish_input(
     )
 
 
-def test_revoke_key_after_a_chained_model_and_transfer(model_boundary: Any, boundary: Any, store: PostgresJobStore) -> None:
+def test_revoke_key_after_a_chained_model_and_transfer(
+    model_boundary: Any, boundary: Any, store: PostgresJobStore
+) -> None:
     """Withdraw a real key after two native calculations and an authorized transfer.
 
     Args:
@@ -120,15 +130,26 @@ def test_revoke_key_after_a_chained_model_and_transfer(model_boundary: Any, boun
     _, _, source, _, catalog = boundary
     keys = CatalogKeyStore(store.conninfo)
     with keys.transaction() as cursor:
-        cursor.execute((Path(__file__).parents[1] / "catalog/migrations/0010_catalog_access_keys.sql").read_text())
+        cursor.execute(
+            (
+                Path(__file__).parents[1]
+                / "catalog/migrations/0010_catalog_access_keys.sql"
+            ).read_text()
+        )
     group = "basins-" + uuid4().hex
     key = keys.issue(KeyRequest(group_name=group, recipient="Test recipient"))
     session, _ = keys.redeem(key.block, None)
     subject = CatalogSubject(catalog=key_digest(session).hex())
     item = mounted_geotiff_item(source.as_uri())
-    item["properties"][RULES_KEY] = [FolderRule(groups=(group,), analyze="key_required", downloads="key_required").model_dump(mode="json")]
+    item["properties"][RULES_KEY] = [
+        FolderRule(
+            groups=(group,), analyze="key_required", downloads="key_required"
+        ).model_dump(mode="json")
+    ]
     catalog.state.additional_raster_items[SOURCE["itemId"]] = item
-    service.subject_grants = partial(grants_for_catalog_subject, keys, AsyncMock(return_value=False))
+    service.subject_grants = partial(
+        grants_for_catalog_subject, keys, AsyncMock(return_value=False)
+    )
     app = FastAPI()
     app.add_middleware(CatalogPermissionMiddleware, keys=keys)
     app.include_router(create_processing_router(service))
@@ -144,23 +165,37 @@ def test_revoke_key_after_a_chained_model_and_transfer(model_boundary: Any, boun
         assert completed["status"] == "ready", completed
         owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
         with recorded_catalog_session(subject, service.subject_grants):
-            transfer = asyncio.run(service.download_model_artifact(owner, parent["jobId"], parent["artifactId"]))
-        file_url = f"/api/processing/source-files/{parent['jobId']}/{parent['artifactId']}"
+            transfer = asyncio.run(
+                service.download_model_artifact(
+                    owner, parent["jobId"], parent["artifactId"]
+                )
+            )
+        file_url = (
+            f"/api/processing/source-files/{parent['jobId']}/{parent['artifactId']}"
+        )
         credentials = {"Authorization": "Bearer " + transfer.lease_id}
         assert client.get(file_url, headers=credentials).status_code == 200
         assert client.get(completed["result"]["url"]).status_code == 200
         keys.revoke(key.key.id)
-        assert client.post("/api/processing/model-runs", json=request, headers=HEADERS).status_code == 403
+        assert (
+            client.post(
+                "/api/processing/model-runs", json=request, headers=HEADERS
+            ).status_code
+            == 403
+        )
         assert client.get(status_url).status_code == 403
         assert client.get(completed["result"]["url"]).status_code == 403
         assert client.get(file_url, headers=credentials).status_code == 403
         assert not client.portal.call(service.transfer_heartbeat, transfer.lease_id)
         assert client.get(file_url, headers=credentials).status_code == 404
         stored = store.get(child["jobId"], owner)
-        assert {(entry["item"], entry["action"]) for entry in stored["catalog_inputs"]} == {
-            (SOURCE["itemId"], "analyze"), (SOURCE["itemId"], "downloads")
-        }
+        assert {
+            (entry["item"], entry["action"]) for entry in stored["catalog_inputs"]
+        } == {(SOURCE["itemId"], "analyze"), (SOURCE["itemId"], "downloads")}
         assert session not in str(stored) and key.block not in str(stored)
+        deletion = client.delete(status_url, headers=HEADERS)
+        assert deletion.is_success and deletion.json()["status"] == "deleted"
+        assert "result" not in deletion.json() and "artifacts" not in deletion.json()
 
 
 def input_counts(store: Any) -> tuple[int, int]:

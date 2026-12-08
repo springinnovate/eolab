@@ -25,7 +25,7 @@ from eolab_jobs.job_notifications import (
 )
 import eolab_app.processing.worker as worker_module
 from app_support import mounted_geotiff_item
-from eolab_app.catalog.folder_access import CLOSED, RULES_KEY
+from eolab_app.catalog.folder_access import CLOSED, FolderRule, RULES_KEY
 from raster_source_support import SOURCE
 from test_processing_jobs import boundary, store, clip_inputs, HEADERS
 from test_processing_calculations import request_body, ENDPOINT
@@ -264,8 +264,20 @@ def test_two_browsers_join_during_preparation_and_download_independently(
         app.state.additional_raster_items[SOURCE["itemId"]] = guarded
         assert first.get(results[0]["url"]).status_code == 403
         assert second.get(f"/api/processing/jobs/{joined['jobId']}").status_code == 403
+        guarded["properties"][RULES_KEY] = [
+            FolderRule(analyze="public", downloads="disabled").model_dump()
+        ]
+        expected = 200 if operation == "summary" else 403
+        assert first.get(results[0]["url"]).status_code == expected
+        assert first.post(
+            endpoint, json={**inputs, "requestId": uuid4().hex}, headers=HEADERS
+        ).status_code == (202 if operation == "summary" else 403)
+        guarded["properties"][RULES_KEY] = [CLOSED.model_dump()]
         with psycopg.connect(store.conninfo) as connection:
-            connection.execute("UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=(SELECT job_id FROM processing.job_subscribers WHERE id=%s)", (one["jobId"],))
+            connection.execute(
+                "UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=(SELECT job_id FROM processing.job_subscribers WHERE id=%s)",
+                (one["jobId"],),
+            )
         assert first.get(results[0]["url"]).status_code == 403
         app.state.additional_raster_items.pop(SOURCE["itemId"])
         assert first.get(results[0]["url"]).status_code == 200

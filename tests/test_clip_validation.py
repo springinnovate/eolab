@@ -14,6 +14,7 @@ from pydantic import ValidationError
 import pytest
 
 from eolab_app.processing import clip_models
+from app_support import public_fixture_item
 from eolab_app.processing.clip_models import ClipInputs, ClipJobRequest, UnpreparedClip
 from eolab_app.processing.model_operations import get_model_operation
 from eolab_app.processing.models import JobInputFile
@@ -81,6 +82,7 @@ def test_clip_submission_preserves_canonical_hashes_and_stored_inputs(
     jobs.inspect_input_file.return_value = file
     now = datetime.now(timezone.utc)
     jobs.submit.return_value = {
+        "catalog_inputs": [],
         "id": "d" * 32,
         "operation": operation.id,
         "status": "queued",
@@ -90,7 +92,10 @@ def test_clip_submission_preserves_canonical_hashes_and_stored_inputs(
         "progress": {},
         "error": None,
     }
-    service = ProcessingService(jobs, MagicMock(spec=JobArtifactStore))
+    jobs.get.return_value = {"catalog_inputs": []}
+    service = ProcessingService(
+        jobs, MagicMock(spec=JobArtifactStore), catalog_lookup=public_fixture_item
+    )
     for request_id in ("first-clip-request-1122", "second-clip-request-1122"):
         request = ClipJobRequest(**source, **area, requestId=request_id)
         queued = UnpreparedClip(request=request)

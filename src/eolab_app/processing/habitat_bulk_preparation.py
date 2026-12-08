@@ -182,7 +182,12 @@ async def _check_and_queue_area(
             name=request.name, year=request.year, status="cached"
         )
     prepared = build_habitat_input_preparation_submission(request)
-    prepared = replace(prepared, catalog_inputs=calculation_catalog_inputs(prepared.operation, (), (request.selection,)))
+    prepared = replace(
+        prepared,
+        catalog_inputs=calculation_catalog_inputs(
+            prepared.operation, (), (request.selection,)
+        ),
+    )
     admission = asyncio.create_task(
         asyncio.to_thread(
             context.jobs.submit,

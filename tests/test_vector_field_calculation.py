@@ -359,6 +359,7 @@ def test_catalog_constant_calculation_survives_jobs_worker_serialization(
         scheduler.unanswered = None
         scheduler.claim.return_value = None
         from unittest.mock import AsyncMock
+
         manager = JobManager(Settings(), scheduler, check_catalog=AsyncMock())
         await manager.start()
         try:

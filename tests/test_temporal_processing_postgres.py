@@ -135,7 +135,12 @@ def temporal_boundary(
     )
     artifacts = LocalJobArtifacts(era5_archive.parent / "outputs", (era5_archive,))
     artifacts.initialize()
-    service = ProcessingService(store, artifacts, model_authorizer=authorizer, catalog_lookup=partial(read_access_item, catalog_client, "http://catalog"))
+    service = ProcessingService(
+        store,
+        artifacts,
+        model_authorizer=authorizer,
+        catalog_lookup=partial(read_access_item, catalog_client, "http://catalog"),
+    )
     worker = ProcessingWorker(authorizer, store, artifacts, store.limits)
     app = FastAPI()
     app.include_router(create_processing_router(service))

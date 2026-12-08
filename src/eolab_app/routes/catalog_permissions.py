@@ -10,8 +10,14 @@ from fastapi.responses import JSONResponse
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from eolab_app.catalog.job_access import CatalogLookup, JobCatalogAccess, SubjectGrants, check_catalog_inputs, recorded_catalog_session
-from eolab_app.routes.shared_map_access import catalog_subject
+from eolab_app.catalog.job_access import (
+    CatalogLookup,
+    JobCatalogAccess,
+    SubjectGrants,
+    check_catalog_inputs,
+    recorded_catalog_session,
+)
+from eolab_app.routes.catalog_session import catalog_subject
 from eolab_app.catalog_keys import CatalogKeyError, CatalogKeyStore, SESSION_COOKIE
 from eolab_app.catalog.data_permissions import (
     CatalogDataRequest,
@@ -24,14 +30,17 @@ from eolab_app.catalog.data_permissions import (
 from eolab_app.catalog.folder_access import Action, FolderRule, permits
 
 MapGrantLookup = Callable[
-    [Request, CatalogIdentity, Action, tuple[FolderRule, ...], str | None],
+    [CatalogSubject, CatalogIdentity, Action, tuple[FolderRule, ...], str | None],
     Awaitable[bool],
 ]
 
 
 def grants_for_catalog_subject(
     keys: CatalogKeyStore,
-    shared_map_allows: Callable[[CatalogSubject, CatalogIdentity, Action, tuple[FolderRule, ...], str | None], Awaitable[bool]],
+    shared_map_allows: Callable[
+        [CatalogSubject, CatalogIdentity, Action, tuple[FolderRule, ...], str | None],
+        Awaitable[bool],
+    ],
     subject: CatalogSubject,
 ) -> GrantLookup:
     """Build a live catalog decision for a job's recorded session references.
@@ -44,10 +53,24 @@ def grants_for_catalog_subject(
     Returns:
         A permission lookup that honors key revocation and session expiry on use.
     """
-    async def allows(identity: CatalogIdentity, action: Action, rules: tuple[FolderRule, ...], asset: str | None) -> bool:
+
+    async def allows(
+        identity: CatalogIdentity,
+        action: Action,
+        rules: tuple[FolderRule, ...],
+        asset: str | None,
+    ) -> bool:
         """Check the dataset against the originating browser's current key and map permissions."""
-        groups = await asyncio.to_thread(keys.groups_for_session_digest, bytes.fromhex(subject.catalog)) if subject.catalog else frozenset()
-        return permits(rules, action, groups) or await shared_map_allows(subject, identity, action, rules, asset)
+        groups = (
+            await asyncio.to_thread(
+                keys.groups_for_session_digest, bytes.fromhex(subject.catalog)
+            )
+            if subject.catalog
+            else frozenset()
+        )
+        return permits(rules, action, groups) or await shared_map_allows(
+            subject, identity, action, rules, asset
+        )
 
     return allows
 
@@ -72,7 +95,9 @@ def catalog_operation(path: str) -> Action | None:
         "/api/catalog/temporal-times",
     }:
         return "view"
-    if path.startswith(("/api/raster-analysis/", "/api/processing/", "/api/admin/habitat/")) or path in {
+    if path.startswith(
+        ("/api/raster-analysis/", "/api/processing/", "/api/admin/habitat/")
+    ) or path in {
         "/api/catalog/vector-field-values",
         "/api/vector-rendering/category-summaries",
         "/api/vector-rendering/numeric-classifications",
@@ -88,7 +113,9 @@ def catalog_operation(path: str) -> Action | None:
     return None
 
 
-def create_jobs_catalog_router(secret: str, lookup: CatalogLookup, grants: SubjectGrants) -> APIRouter:
+def create_jobs_catalog_router(
+    secret: str, lookup: CatalogLookup, grants: SubjectGrants
+) -> APIRouter:
     """Serve live catalog decisions to the authenticated Jobs supervisor.
 
     Args:
@@ -102,9 +129,13 @@ def create_jobs_catalog_router(secret: str, lookup: CatalogLookup, grants: Subje
     router = APIRouter(include_in_schema=False)
 
     @router.post("/_internal/jobs/catalog-access", status_code=204)
-    async def authorize(access: JobCatalogAccess, authorization: str = Header(default="")) -> Response:
+    async def authorize(
+        access: JobCatalogAccess, authorization: str = Header(default="")
+    ) -> Response:
         """Check the exact catalog operations before queueing work or returning the result."""
-        if not secret or not compare_digest(authorization.encode(), ("Bearer " + secret).encode()):
+        if not secret or not compare_digest(
+            authorization.encode(), ("Bearer " + secret).encode()
+        ):
             raise HTTPException(403, "Jobs service authorization is required.")
         try:
             with recorded_catalog_session(access.subject, grants):
@@ -144,8 +175,11 @@ class CatalogPermissionMiddleware:
             await self.app(scope, receive, send)
             return
         request = Request(scope)
+        subject = catalog_subject(request)
         private = False
         active_groups: frozenset[str] | None = None
+        # A submission can observe a completed result after waiting for its worker.
+        check_live_groups = scope["path"].startswith(("/api/processing/", "/api/admin/habitat/"))
 
         async def allows(
             identity: CatalogIdentity,
@@ -156,7 +190,7 @@ class CatalogPermissionMiddleware:
             """Check this request's live group or permission to use this dataset through a shared map."""
             nonlocal private, active_groups
             private = True
-            if active_groups is None:
+            if active_groups is None or check_live_groups:
                 try:
                     active_groups = await asyncio.to_thread(
                         self.keys.active_groups, request.cookies.get(SESSION_COOKIE)
@@ -168,7 +202,7 @@ class CatalogPermissionMiddleware:
             return bool(
                 self.shared_map_allows
                 and await self.shared_map_allows(
-                    request, identity, action, rules, asset_key
+                    subject, identity, action, rules, asset_key
                 )
             )
 
@@ -179,7 +213,12 @@ class CatalogPermissionMiddleware:
             await send(message)
 
         token = current_catalog_request.set(
-            CatalogDataRequest(catalog_operation(scope["path"]), allows, catalog_subject(request), observed=set())
+            CatalogDataRequest(
+                catalog_operation(scope["path"]),
+                allows,
+                subject,
+                observed=set(),
+            )
         )
         try:
             await self.app(scope, receive, send_private)

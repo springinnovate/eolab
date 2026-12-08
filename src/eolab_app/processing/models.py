@@ -12,7 +12,7 @@ from eolab_app.processing.artifact_manifest import (
     ProducedFile,
 )
 from eolab_jobs.scheduling import Urgency
-from eolab_app.catalog.job_access import CatalogUse
+from eolab_jobs_protocol.catalog import CatalogUse
 
 OpaqueId = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 

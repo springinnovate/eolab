@@ -138,6 +138,7 @@ def submission_boundary(
         row = {
             "id": uuid4().hex,
             "operation": plan.operation,
+            "catalog_inputs": plan.catalog_inputs,
             "request_hash": request_hash,
             "status": "queued",
             "specification": plan.specification,

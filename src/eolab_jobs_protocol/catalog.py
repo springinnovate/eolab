@@ -26,7 +26,9 @@ class CatalogSubject(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     catalog: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
-    map_slug: str | None = Field(default=None, max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    map_slug: str | None = Field(
+        default=None, max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    )
     map_session: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
@@ -42,19 +44,27 @@ class JobCatalogAccess(BaseModel):
     handoff: bool = False
 
 
-def _catalog_signature(secret: str, method: str, path: str, body: bytes, encoded: str) -> str:
+def _catalog_signature(
+    secret: str, method: str, path: str, body: bytes, encoded: str
+) -> str:
     """Authenticate the catalog context for exactly these HTTP request bytes and resource."""
     message = "\n".join(("catalog-v1", method, path, sha256(body).hexdigest(), encoded))
     return hmac.digest(secret.encode(), message.encode(), "sha256").hex()
 
 
-def encode_catalog_request(secret: str, method: str, path: str, body: bytes, access: JobCatalogAccess) -> str:
+def encode_catalog_request(
+    secret: str, method: str, path: str, body: bytes, access: JobCatalogAccess
+) -> str:
     """Authenticate exact internal request bytes, selected datasets and session references."""
-    encoded = urlsafe_b64encode(access.model_dump_json(exclude_defaults=True).encode()).decode()
+    encoded = urlsafe_b64encode(
+        access.model_dump_json(exclude_defaults=True).encode()
+    ).decode()
     return encoded + "." + _catalog_signature(secret, method, path, body, encoded)
 
 
-def read_catalog_request(secret: str, method: str, path: str, body: bytes, header: str | None) -> JobCatalogAccess:
+def read_catalog_request(
+    secret: str, method: str, path: str, body: bytes, header: str | None
+) -> JobCatalogAccess:
     """Read session references supplied by the trusted app, defaulting direct Jobs callers to public access.
 
     Args:
@@ -73,17 +83,24 @@ def read_catalog_request(secret: str, method: str, path: str, body: bytes, heade
     if header is None:
         return JobCatalogAccess()
     encoded, _, signature = header.rpartition(".")
-    if not secret or not hmac.compare_digest(signature.encode(), _catalog_signature(secret, method, path, body, encoded).encode()):
+    if not secret or not hmac.compare_digest(
+        signature.encode(),
+        _catalog_signature(secret, method, path, body, encoded).encode(),
+    ):
         raise ValueError("Invalid catalog delegation")
     return JobCatalogAccess.model_validate_json(urlsafe_b64decode(encoded))
 
 
 WorkerAction = Literal["analyze", "view", "downloads"]
-current_worker_catalog: ContextVar[tuple[WorkerAction, frozenset[CatalogUse]] | None] = ContextVar("worker_catalog", default=None)
+current_worker_catalog: ContextVar[
+    tuple[WorkerAction, frozenset[CatalogUse]] | None
+] = ContextVar("worker_catalog", default=None)
 
 
 @contextmanager
-def worker_catalog_access(inputs: tuple[CatalogUse, ...], action: WorkerAction = "analyze") -> Iterator[None]:
+def worker_catalog_access(
+    inputs: tuple[CatalogUse, ...], action: WorkerAction = "analyze"
+) -> Iterator[None]:
     """Limit native source access to the datasets and use admitted for this job.
 
     Args:

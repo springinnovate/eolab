@@ -926,7 +926,12 @@ def model_boundary(boundary: Any, store: Any) -> Iterator[Any]:
         HTTP client, worker and application service for lifecycle tests.
     """
     _, worker, _, artifacts, catalog_app = boundary
-    service = ProcessingService(store, artifacts, model_authorizer=worker.authorizer, catalog_lookup=catalog_app.state.catalog_lookup)
+    service = ProcessingService(
+        store,
+        artifacts,
+        model_authorizer=worker.authorizer,
+        catalog_lookup=catalog_app.state.catalog_lookup,
+    )
     app = FastAPI()
     app.include_router(create_processing_router(service))
     with TestClient(app, base_url="https://testserver") as client:

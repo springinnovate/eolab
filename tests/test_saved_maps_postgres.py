@@ -122,7 +122,7 @@ def test_shared_map_publication_and_viewer_permissions(
     app.include_router(create_catalog_keys_router(keys, "site-admin-test"))
     app.include_router(create_saved_maps_router(store, map_access))
     app.add_middleware(
-        CatalogPermissionMiddleware, keys=keys, shared_map_allows=map_access.allows
+        CatalogPermissionMiddleware, keys=keys, shared_map_allows=map_access.allows_session
     )
 
     @app.get("/dataset/{collection}/{item}/{action}")

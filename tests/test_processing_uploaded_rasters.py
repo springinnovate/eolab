@@ -60,7 +60,11 @@ def raster_upload_boundary(
         upload_storage=uploads,
     )
     service = ProcessingService(
-        store, artifacts, catalog_lookup=public_fixture_item, model_authorizer=authorizer, upload_storage=uploads
+        store,
+        artifacts,
+        catalog_lookup=public_fixture_item,
+        model_authorizer=authorizer,
+        upload_storage=uploads,
     )
     app = FastAPI()
     app.include_router(create_processing_router(service))

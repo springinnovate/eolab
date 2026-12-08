@@ -95,7 +95,9 @@ class JobManager:
     """
 
     def __init__(
-        self, settings: Settings, scheduler: SchedulerClient | None = None,
+        self,
+        settings: Settings,
+        scheduler: SchedulerClient | None = None,
         check_catalog: Callable[[JobCatalogAccess], Awaitable[None]] | None = None,
     ) -> None:
         """Initialize empty, non-durable state.
@@ -224,10 +226,17 @@ class JobManager:
             raise JobError(
                 "invalid_request", "Invalid operation inputs; see the operation schema"
             ) from None
+        if self.scheduler is None:
+            raise JobError(
+                "capacity", "The shared job scheduler is unavailable; retry later"
+            )
         uses = vector_catalog_inputs(request.operation, inputs)
         if getattr(inputs, "readLease", None) or getattr(inputs, "spatialRead", None):
             if not catalog_access.handoff:
-                raise JobError("forbidden", "This source must be submitted by its owning application.")
+                raise JobError(
+                    "forbidden",
+                    "This source must be submitted by its owning application.",
+                )
             uses = tuple(dict.fromkeys((*uses, *catalog_access.inputs)))
         await self._authorize(catalog_access.model_copy(update={"inputs": uses}))
         request_key = (owner, key)
@@ -246,7 +255,9 @@ class JobManager:
                 raise JobError(
                     "conflict", "Idempotency key already used for different inputs"
                 )
-            await self._authorize(catalog_access.model_copy(update={"inputs": record.catalog_inputs}))
+            await self._authorize(
+                catalog_access.model_copy(update={"inputs": record.catalog_inputs})
+            )
             return record.snapshot.model_copy(deep=True)
         # The child validates the same operation inputs and supplies omitted defaults.
         # Bound the exact private message before reserving a scheduler ticket.
@@ -254,7 +265,15 @@ class JobManager:
             payload = json.dumps(
                 {
                     "operation": request.operation,
-                    **({"catalogInputs": [use.model_dump(exclude_none=True) for use in uses]} if uses else {}),
+                    **(
+                        {
+                            "catalogInputs": [
+                                use.model_dump(exclude_none=True) for use in uses
+                            ]
+                        }
+                        if uses
+                        else {}
+                    ),
                     "inputs": inputs.model_dump(
                         mode="json", by_alias=True, exclude_unset=True
                     ),
@@ -292,10 +311,6 @@ class JobManager:
             >= self.settings.record_capacity
         ):
             raise JobError("capacity", "Job capacity is busy; retry later")
-        if self.scheduler is None:
-            raise JobError(
-                "capacity", "The shared job scheduler is unavailable; retry later"
-            )
         job_id = uuid4()
         snapshot = JobSnapshot(
             jobId=job_id,
@@ -456,7 +471,9 @@ class JobManager:
         self.wake.set()
         return record.snapshot.model_copy(deep=True)
 
-    async def result(self, owner: str, job_id: UUID, catalog_access: JobCatalogAccess) -> JobResult:
+    async def result(
+        self, owner: str, job_id: UUID, catalog_access: JobCatalogAccess
+    ) -> JobResult:
         """Return a successful retained result after checking current access to its datasets.
 
         Args:
@@ -475,7 +492,9 @@ class JobManager:
             raise JobError(
                 "conflict", "Job has no successful result; inspect its status"
             )
-        await self._authorize(catalog_access.model_copy(update={"inputs": record.catalog_inputs}))
+        await self._authorize(
+            catalog_access.model_copy(update={"inputs": record.catalog_inputs})
+        )
         return record.result.model_copy(deep=True)
 
     def delete(self, owner: str, job_id: UUID) -> None:

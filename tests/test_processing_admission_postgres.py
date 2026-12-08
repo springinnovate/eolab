@@ -583,7 +583,17 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
             store.migrate()
             assert connection.execute(
                 "SELECT version FROM processing.schema_version ORDER BY version"
-            ).fetchall() == [(22,), (23,), (24,), (25,), (26,), (27,), (28,), (29,), (30,)]
+            ).fetchall() == [
+                (22,),
+                (23,),
+                (24,),
+                (25,),
+                (26,),
+                (27,),
+                (28,),
+                (29,),
+                (30,),
+            ]
             assert (
                 connection.execute(
                     "SELECT column_name FROM information_schema.columns "

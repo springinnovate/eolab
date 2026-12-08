@@ -240,7 +240,11 @@ def test_missing_configured_dem_names_the_unavailable_model_input(
     jobs = SimpleNamespace(find_request=Mock(return_value=None), submit=Mock())
     authorizer = SimpleNamespace(authorize=AsyncMock(side_effect=authorize))
     service = ProcessingService(
-        jobs, object(), model_registry=registry, model_authorizer=authorizer, catalog_lookup=public_fixture_item
+        jobs,
+        object(),
+        model_registry=registry,
+        model_authorizer=authorizer,
+        catalog_lookup=public_fixture_item,
     )
     request = ModelRunRequest.model_validate(
         {

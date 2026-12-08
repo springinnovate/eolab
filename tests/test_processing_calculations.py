@@ -53,7 +53,11 @@ def test_submission_returns_committed_warm_worker_result(
     _, worker, _, artifacts, catalog_app = boundary
     hub = PostgresJobEvents(store.conninfo)
     service = ProcessingService(
-        store, artifacts, catalog_lookup=catalog_app.state.catalog_lookup, changes=hub, submission_wait_seconds=0
+        store,
+        artifacts,
+        catalog_lookup=catalog_app.state.catalog_lookup,
+        changes=hub,
+        submission_wait_seconds=0,
     )
     app = FastAPI()
     app.include_router(create_processing_router(service))

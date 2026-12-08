@@ -9,14 +9,25 @@ from eolab_app.raster.source_models import RunArtifactReference
 from eolab_app.catalog_selection import ArtifactVectorSelection
 
 from eolab_jobs_protocol.catalog import CatalogUse
-from eolab_app.catalog_selection import CatalogSelection, ModelVectorSelection, referenced_layers
+from eolab_app.catalog_selection import (
+    CatalogSelection,
+    ModelVectorSelection,
+    referenced_layers,
+)
 from eolab_app.raster.models import CatalogRasterRequest
-from eolab_app.raster.source_models import RasterAnalysisSourceReference, TemporalIntervalSelection, TemporalVariableSelection
+from eolab_app.raster.source_models import (
+    RasterAnalysisSourceReference,
+    TemporalIntervalSelection,
+    TemporalVariableSelection,
+)
 
 
 def calculation_catalog_inputs(
-    operation: str, rasters: Iterable[RasterAnalysisSourceReference | TemporalIntervalSelection],
+    operation: str,
+    rasters: Iterable[RasterAnalysisSourceReference | TemporalIntervalSelection],
     selections: Iterable[ModelVectorSelection],
+    *,
+    copied_raster: RasterAnalysisSourceReference | None = None,
 ) -> tuple[CatalogUse, ...]:
     """Identify catalog reads from the installed operation's selected raster and vector inputs.
 
@@ -24,6 +35,7 @@ def calculation_catalog_inputs(
         operation: Registered calculation, including the operation inside a model run.
         rasters: Primary and additional rasters used by that operation.
         selections: Vectors used as data or as spatial predicates.
+        copied_raster: An operation-specific source whose original values appear in a published output.
 
     Returns:
         Permissions to retain with the calculation. A clip and raster expressions
@@ -34,20 +46,37 @@ def calculation_catalog_inputs(
     uses: dict[CatalogUse, None] = {}
     for raster in rasters:
         if isinstance(raster, (CatalogRasterRequest, TemporalVariableSelection)):
-            read = CatalogUse(collection=raster.collection_id, item=raster.item_id, action="analyze")
+            read = CatalogUse(
+                collection=raster.collection_id, item=raster.item_id, action="analyze"
+            )
             uses[read] = None
-            if operation in {"raster.clip.v1", "raster.calculator.v1", "temporal.reduce.v1"}:
+            if raster == copied_raster or operation in {
+                "raster.clip.v1",
+                "raster.calculator.v1",
+                "temporal.reduce.v1",
+            }:
                 uses[read.model_copy(update={"action": "downloads"})] = None
     for selection in selections:
         for source in (selection, *referenced_layers(selection.filter)):
             if isinstance(source, CatalogSelection):
-                read = CatalogUse(collection=source.collection_id, item=source.item_id, action="analyze")
+                read = CatalogUse(
+                    collection=source.collection_id,
+                    item=source.item_id,
+                    action="analyze",
+                )
                 uses[read] = None
-                uses[read.model_copy(update={"asset": source.assetKey})] = None
+                asset = read.model_copy(update={"asset": source.assetKey})
+                uses[asset] = None
+                if operation == "vector.summary.v1" and source is selection:
+                    # The output GeoPackage includes dissolved source geometry and group attributes.
+                    uses[read.model_copy(update={"action": "downloads"})] = None
+                    uses[asset.model_copy(update={"action": "downloads"})] = None
     return tuple(uses)
 
 
-def historical_catalog_inputs(operation: str, specification: dict[str, Any] | None) -> tuple[CatalogUse, ...] | None:
+def historical_catalog_inputs(
+    operation: str, specification: dict[str, Any] | None
+) -> tuple[CatalogUse, ...] | None:
     """Recover permissions from a complete pre-migration clip or summary plan.
 
     Args:
@@ -70,7 +99,9 @@ def historical_catalog_inputs(operation: str, specification: dict[str, Any] | No
         plan = ClipSpec.model_validate(specification)
         rasters = (plan.source,)
         if plan.area.polygonGroup:
-            selections.extend(member.selection for member in plan.area.polygonGroup.members)
+            selections.extend(
+                member.selection for member in plan.area.polygonGroup.members
+            )
     else:
         plan = AggregateSpec.model_validate(specification)
         rasters = tuple(plan.sources.values())
@@ -78,7 +109,8 @@ def historical_catalog_inputs(operation: str, specification: dict[str, Any] | No
         selections.append(plan.area.catalogSelection)
     if any(isinstance(raster, RunArtifactReference) for raster in rasters) or any(
         isinstance(vector, ArtifactVectorSelection)
-        for selection in selections for vector in (selection, *referenced_layers(selection.filter))
+        for selection in selections
+        for vector in (selection, *referenced_layers(selection.filter))
     ):
         return None
     return calculation_catalog_inputs(operation, rasters, selections)

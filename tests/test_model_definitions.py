@@ -484,6 +484,7 @@ def test_saved_model_input_endpoint_preserves_ownership_and_expiry() -> None:
     )
     owner = hashlib.sha256(b"a" * 64).hexdigest()
     row = {
+        "catalog_inputs": [],
         "operation": "model.run.v1",
         "presentation": {"utcOffsetMinutes": 0},
         "status": "ready",

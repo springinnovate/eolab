@@ -26,7 +26,13 @@ async def public_fixture_item(collection: str, item: str) -> dict[str, Any]:
     Returns:
         A public item with the fixture's data asset.
     """
-    return {"collection": collection, "id": item, "properties": {}, "assets": {"data": {}}}
+    return {
+        "collection": collection,
+        "id": item,
+        "properties": {},
+        "assets": {"data": {}},
+    }
+
 
 TEST_GEOTIFF_ITEM_ID = "geotiff-0123456789abcdef01234567"
 RASTER_STYLE_ENVIRONMENT_ERROR = (

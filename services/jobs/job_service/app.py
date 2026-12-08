@@ -147,17 +147,31 @@ def create_app(
             JobError: Source access is denied or the catalog authority is unavailable.
         """
         try:
-            response = await scheduler_http.post("http://app:8000/_internal/jobs/catalog-access", json=access.model_dump(exclude_defaults=True))
+            response = await scheduler_http.post(
+                "http://app:8000/_internal/jobs/catalog-access",
+                json=access.model_dump(exclude_defaults=True),
+            )
             if response.status_code == 403:
-                raise JobError("forbidden", "Your current access does not allow this use of the dataset.")
+                raise JobError(
+                    "forbidden",
+                    "Your current access does not allow this use of the dataset.",
+                )
             response.raise_for_status()
         except httpx2.HTTPError as error:
-            raise JobError("capacity", "Dataset permissions are unavailable.") from error
+            raise JobError(
+                "capacity", "Dataset permissions are unavailable."
+            ) from error
 
     async def catalog_context(request: Request) -> JobCatalogAccess:
         """Read only session references authenticated for this exact Jobs request."""
         try:
-            return read_catalog_request(configuration.scheduler_token, request.method, request.url.path, await request.body(), request.headers.get("X-EOLab-Catalog"))
+            return read_catalog_request(
+                configuration.scheduler_token,
+                request.method,
+                request.url.path,
+                await request.body(),
+                request.headers.get("X-EOLab-Catalog"),
+            )
         except ValueError as error:
             raise HTTPException(403, "Invalid catalog delegation") from error
 
@@ -384,7 +398,12 @@ def create_app(
             except ValueError:
                 raise HTTPException(403, "Invalid scheduling credentials") from None
         snapshot = await manager.submit(
-            owner, idempotency_key, payload, scheduling_group=group, urgency=urgency, catalog_access=await catalog_context(request)
+            owner,
+            idempotency_key,
+            payload,
+            scheduling_group=group,
+            urgency=urgency,
+            catalog_access=await catalog_context(request),
         )
         response.headers["Location"] = f"{PREFIX}/{snapshot.jobId}"
         return snapshot

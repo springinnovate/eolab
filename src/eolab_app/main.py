@@ -55,7 +55,11 @@ from eolab_app.catalog.pgstac import PgStacCatalogDatabase
 from eolab_app.catalog_keys import CatalogKeyStore
 from eolab_app.vector_field_values import CatalogVectorFieldValueQuery, VectorFieldValuePage
 from eolab_app.catalog.data_permissions import CatalogPermissionDenied, require_catalog_use
-from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware, create_jobs_catalog_router, grants_for_catalog_subject
+from eolab_app.routes.catalog_permissions import (
+    CatalogPermissionMiddleware,
+    create_jobs_catalog_router,
+    grants_for_catalog_subject,
+)
 from eolab_app.routes.shared_map_access import SharedMapAccess
 from eolab_app.routes.catalog_keys import create_catalog_keys_router
 from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
@@ -306,7 +310,9 @@ def create_app(
         jobs_client,
         app_global_configuration.jobs_token,
         scheduler_token=app_global_configuration.jobs_scheduler_token,
-        data_headers=partial(sign_catalog_request, app_global_configuration.jobs_scheduler_token),
+        data_headers=partial(
+            sign_catalog_request, app_global_configuration.jobs_scheduler_token
+        ),
     )
     vector_jobs = feature_jobs()
     interactive_jobs = feature_jobs(urgency=Urgency.INTERACTIVE)
@@ -386,10 +392,17 @@ def create_app(
     saved_maps = SavedMapStore(capacity=app_global_configuration.saved_map_capacity)
     catalog_keys = CatalogKeyStore()
     map_access = SharedMapAccess(
-        saved_maps, catalog_keys,
-        partial(read_access_item, catalog_client, app_global_configuration.catalog_internal_url),
+        saved_maps,
+        catalog_keys,
+        partial(
+            read_access_item,
+            catalog_client,
+            app_global_configuration.catalog_internal_url,
+        ),
     )
-    subject_grants = partial(grants_for_catalog_subject, catalog_keys, map_access.allows_session)
+    subject_grants = partial(
+        grants_for_catalog_subject, catalog_keys, map_access.allows_session
+    )
     processing_service = ProcessingService(
         processing_store,
         LocalJobArtifacts(
@@ -397,7 +410,11 @@ def create_app(
             (Path.cwd(), app_global_configuration.scan_mount_path),
         ),
         subject_grants=subject_grants,
-        catalog_lookup=partial(read_access_item, catalog_client, app_global_configuration.catalog_internal_url),
+        catalog_lookup=partial(
+            read_access_item,
+            catalog_client,
+            app_global_configuration.catalog_internal_url,
+        ),
         changes=processing_events,
         model_authorizer=raster_source_authorizer,
         uploads=vector_uploads,
@@ -871,7 +888,6 @@ def create_app(
             guarded_download=guarded,
         )
 
-
     async def get_field_values(query: CatalogVectorFieldValueQuery) -> VectorFieldValuePage | None:
         """Check analysis permission before returning any admitted attribute values."""
         item = await catalog_database.get_catalog_item(query.collection_id, query.item_id)
@@ -949,7 +965,7 @@ def create_app(
     application.include_router(create_planning_scenarios_router(planning_scenarios))
     application.include_router(create_saved_maps_router(saved_maps, map_access))
     application.add_middleware(
-        CatalogPermissionMiddleware, keys=catalog_keys, shared_map_allows=map_access.allows
+        CatalogPermissionMiddleware, keys=catalog_keys, shared_map_allows=map_access.allows_session
     )
     application.include_router(create_catalog_keys_router(catalog_keys, app_global_configuration.admin_password))
     application.include_router(
@@ -1076,11 +1092,24 @@ def create_app(
         error_detail_limit=app_global_configuration.scan_error_detail_limit,
     )
     application.include_router(create_scan_router(scan_manager))
-    application.include_router(create_jobs_proxy_router(
-        jobs_client, data_headers=partial(sign_catalog_request, app_global_configuration.jobs_scheduler_token, handoff=False)
-    ))
+    application.include_router(
+        create_jobs_proxy_router(
+            jobs_client,
+            data_headers=partial(
+                sign_catalog_request,
+                app_global_configuration.jobs_scheduler_token,
+                handoff=False,
+            ),
+        )
+    )
     if app_global_configuration.jobs_scheduler_token:
-        application.include_router(create_jobs_catalog_router(app_global_configuration.jobs_scheduler_token, map_access.lookup, subject_grants))
+        application.include_router(
+            create_jobs_catalog_router(
+                app_global_configuration.jobs_scheduler_token,
+                map_access.lookup,
+                subject_grants,
+            )
+        )
         application.include_router(
             create_executor_router(
                 token=app_global_configuration.jobs_scheduler_token,

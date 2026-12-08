@@ -298,7 +298,9 @@ class SavedMapStore:
         Returns:
             Its stored delegation or None when the map, session or layer is unavailable.
         """
-        return self.viewer_layer_for_session_digest(slug, sha256(token.encode()).digest(), collection, item_id)
+        return self.viewer_layer_for_session_digest(
+            slug, sha256(token.encode()).digest(), collection, item_id
+        )
 
     def viewer_layer_for_session_digest(
         self, slug: str, digest: bytes, collection: str, item_id: str

@@ -1,12 +1,11 @@
 """Submit operations to the Job service and monitor, cancel or delete their jobs."""
 
 import asyncio
-from collections.abc import Callable
 import json
 import logging
 import math
 import re
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 from uuid import UUID, uuid4
 
 import httpx2
@@ -153,7 +152,9 @@ class JobsClient:
         """
         headers = {"Authorization": f"Bearer {self._token}"}
         if self._data_headers:
-            headers.update(self._data_headers(method, "/api/jobs" + suffix, body or b""))
+            headers.update(
+                self._data_headers(method, "/api/jobs" + suffix, body or b"")
+            )
         if body is not None:
             headers["Content-Type"] = "application/json"
         if key is not None:

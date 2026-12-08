@@ -7,7 +7,11 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from pydantic import TypeAdapter, ValidationError
-from eolab_jobs_protocol.catalog import CatalogUse, CatalogSubject, current_worker_catalog
+from eolab_jobs_protocol.catalog import (
+    CatalogUse,
+    CatalogSubject,
+    current_worker_catalog,
+)
 
 from eolab_app.catalog.asset_access import get_asset_source_href
 from eolab_app.catalog.folder_access import (
@@ -125,13 +129,37 @@ async def require_catalog_use(
     use = action or (worker[0] if worker else request.action if request else None)
     rules = catalog_rules(item, asset_key)
     if worker:
-        if use == "shared_maps" or CatalogUse(collection=item["collection"], item=item["id"], action=use, asset=asset_key) not in worker[1]:
-            raise CatalogPermissionDenied("This dataset was not admitted for the calculation.")
+        if (
+            use == "shared_maps"
+            or CatalogUse(
+                collection=item["collection"],
+                item=item["id"],
+                action=use,
+                asset=asset_key,
+            )
+            not in worker[1]
+        ):
+            raise CatalogPermissionDenied(
+                "This dataset was not admitted for the calculation."
+            )
         if any(getattr(rule, use) == "disabled" for rule in rules):
-            raise CatalogPermissionDenied("The provider has disabled this use of the dataset.")
+            raise CatalogPermissionDenied(
+                "The provider has disabled this use of the dataset."
+            )
         return bool(rules)
-    if request and request.observed is not None and use in {"analyze", "view", "downloads"}:
-        request.observed.add(CatalogUse(collection=item["collection"], item=item["id"], action=use, asset=asset_key))
+    if (
+        request
+        and request.observed is not None
+        and use in {"analyze", "view", "downloads"}
+    ):
+        request.observed.add(
+            CatalogUse(
+                collection=item["collection"],
+                item=item["id"],
+                action=use,
+                asset=asset_key,
+            )
+        )
     if not rules:
         return False
     if use is not None:

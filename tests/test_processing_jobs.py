@@ -177,7 +177,11 @@ def boundary(tmp_path: Path, store: PostgresJobStore) -> Any:
     )
     artifacts = LocalJobArtifacts(tmp_path / "outputs", (path,))
     artifacts.initialize()
-    service = ProcessingService(store, artifacts, catalog_lookup=partial(read_access_item, catalog_client, "http://catalog"))
+    service = ProcessingService(
+        store,
+        artifacts,
+        catalog_lookup=partial(read_access_item, catalog_client, "http://catalog"),
+    )
     worker = ProcessingWorker(authorizer, store, artifacts, store.limits, areas=areas)
     app = FastAPI()
     app.state.catalog_lookup = service.catalog_lookup
@@ -813,7 +817,10 @@ def test_worker_composition_requires_only_catalog_and_processing_configuration(
         )
     path = write_source(mount / "source.tif", numpy.ones((100, 100), dtype="uint8"))
     spec = make_spec(path, ClipArea(kind="bounds", bounds=(0.1, 9.1, 0.9, 9.9)))
-    clip = replace(prepare_clip_job(spec), catalog_inputs=calculation_catalog_inputs(spec.operation, (spec.source,), ()))
+    clip = replace(
+        prepare_clip_job(spec),
+        catalog_inputs=calculation_catalog_inputs(spec.operation, (spec.source,), ()),
+    )
     item = mounted_geotiff_item(path.as_uri())
     async_client = httpx2.AsyncClient
     monkeypatch.setattr(
