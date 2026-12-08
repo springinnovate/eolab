@@ -186,7 +186,7 @@ export class VectorFilterControls {
             this.cancelZoom("The applied filter changed. Zoom again to find its features.");
         }
         this.title.textContent = target.label;
-        if (!this.host) this.inspection.updateLayerEditorName("filter", target.label);
+        if (!this.host) this.inspection.updateFilterName(target.label);
         const layerName = id => this.getPolygonLayers?.(this.key).find(choice => choice.id === id)?.label;
         this.applied.textContent = this.action
             ? `${this.action.filterLabel ?? "Sampling filter"}: ${vectorFilterSummary(this.action.filter ?? target.filter, layerName)}`

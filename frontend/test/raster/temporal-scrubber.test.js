@@ -271,7 +271,7 @@ test("Pause cancels a pending month change and a failed month can be played agai
         context.mock.timers.tick(167);
         const manual = {...layer.timeline, month: months[1], times: [], loading: true};
         widget.setLayers([{...layer, timeline: manual}]);
-        assert.equal(requests[3].signal.aborted, true, "choosing the same month in Map contents cancels playback");
+        assert.equal(requests[3].signal.aborted, true, "choosing the same month in Map layers cancels playback");
         const finalTime = "2000-05-01T00:00:01Z";
         widget.setLayers([{...layer, timeline: {...manual, times: [finalTime], time: finalTime, loading: false}}]);
         widget.setMapStatus({phase: "complete"}, new Map([["rain", {variable: "rain", time: finalTime}]]));

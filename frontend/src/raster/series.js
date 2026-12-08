@@ -478,7 +478,7 @@ export class RasterSeriesController {
      */
     temporalSelectionError() {
         const temporal = this.temporal;
-        if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a temporal dataset." : "Add a temporal dataset from Catalog to Map contents.";
+        if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a temporal dataset." : "Add a temporal dataset from Catalog to Map layers.";
         if (temporal.loading) return "Loading dataset variables…";
         if (temporal.error) return temporal.error;
         if (!temporal.item?.properties["cube:variables"][temporal.variable]) return "Choose a variable.";

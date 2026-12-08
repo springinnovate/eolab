@@ -15,6 +15,8 @@ class Element extends EventTarget {
     }
     /** @param {...Element} children Child elements. @return {void} */
     append(...children) { this.children.push(...children); }
+    /** @param {Element} node Possible descendant. @return {boolean} Whether this element contains it. */
+    contains(node) { return this === node || this.children.some(child => child.contains(node)); }
     /** @param {...Element} children Replacement children. @return {void} */
     replaceChildren(...children) { this.children = children; }
     /** @param {string} name Attribute name. @param {string} value Attribute value. @return {void} */
@@ -35,11 +37,14 @@ class Element extends EventTarget {
 function createDialog(options = {}) {
     const document = { createElement: tag => new Element(document, tag) };
     document.body = document.createElement("body");
-    const trigger = document.createElement("button");
-    document.querySelector = selector => { assert.equal(selector, "#upload-polygons"); return trigger; };
+    const library = document.createElement("section"), search = document.createElement("input"), trigger = document.createElement("button");
+    library.append(search, trigger);
+    document.body.append(library);
+    const elements = new Map([["#upload-polygons", trigger], ["#find-upload", search], ["#source-uploads", library]]);
+    document.querySelector = selector => elements.get(selector) ?? null;
     const list = options.list ?? (async () => []);
     const dialog = new UploadsDialog({ document, appTitle: "EOLab", addToMap: async () => {},
-        isOnMap: () => false, removeFromMap() {}, onDeleted() {}, ...options,
+        isOnMap: () => false, revealOnMap() {}, removeFromMap() {}, onDeleted() {}, ...options,
         list: async () => storageSummary(await list()) });
     return { dialog, document };
 }
@@ -71,6 +76,7 @@ function storageSummary(uploads, changes = {}) {
 async function setup(fetcher, addToMap, options = {}, filename = "Café wetlands.gpkg") {
     const { dialog, document } = createDialog({ addToMap,
         upload: (file, name) => uploadFile(file, name, fetcher), ...options });
+    await dialog.loadUploads();
     await dialog.open();
     const file = new File(["original polygon file bytes"], filename);
     dialog.file.files = [file];
@@ -119,7 +125,7 @@ for (const extension of ["gpkg", "geojson", "JSON"]) test(`upload form sends ${e
     assert.match(dialog.file.accept, /\.geojson/);
     assert.match(dialog.file.accept, /\.json/);
     assert.match(dialog.fileHelp.textContent, /GeoJSON/);
-    assert.equal(document.activeElement, dialog.cancel);
+    assert.ok(document.activeElement === dialog.file);
     dialog.name.value = " Floodplain & wetlands ";
     const usage = Promise.withResolvers();
     dialog.list = () => usage.promise;
@@ -145,7 +151,7 @@ for (const extension of ["gpkg", "geojson", "JSON"]) test(`upload form sends ${e
     assert.equal(dialog.progress.hidden, true);
     usage.resolve(storageSummary([admitted]));
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(dialog.trigger.textContent, "Your uploads · 1 of 5");
+    assert.equal(dialog.trigger.textContent, "Upload a file · 1 of 5");
 });
 
 test("an admission failure keeps the file and name editable and displays the server explanation", async () => {
@@ -211,32 +217,51 @@ test("upload transport explains network and non-JSON server failures", async () 
         /Choose a smaller file or ask the administrator/);
 });
 
-test("existing uploads reopen from the server list without uploading again", async () => {
-    const upload = { id: "stored-upload", name: "Wetlands" };
-    const mapped = [];
+test("stored uploads are searchable inline and only Show in Map layers reveals their retained view", async () => {
+    const uploads = [{id: "mask-a", name: "Wetlands east", kind: "raster"}, {id: "poly-b", name: "Wetlands west"}, {id: "c", name: "Floods"}];
+    const mapped = new Set(["mask-a"]), reveals = [];
     let lists = 0;
-    const { dialog, document } = await setup(() => assert.fail("No file upload is needed"), async item => mapped.push(item), {
+    const {dialog, document} = createDialog({
+        addToMap: async upload => mapped.add(upload.id), isOnMap: id => mapped.has(id), revealOnMap: id => reveals.push(id),
+        upload: () => assert.fail("An existing file must not be uploaded again"),
         list: () => listUploads(async (url, options) => {
             lists++;
             assert.equal(url, "/api/vector-uploads");
             assert.equal(options.credentials, "same-origin");
             assert.equal(options.cache, "no-store");
-            return new Response(JSON.stringify([upload]));
+            return new Response(JSON.stringify(uploads));
         }),
-        isOnMap: () => mapped.length > 0,
     });
-    assert.equal(dialog.rows[0].add.textContent, "Add to map");
-    assert.equal(dialog.rows[0].add.attributes.get("aria-label"), "Add to map: Wetlands");
-    assert.equal(document.activeElement, dialog.cancel);
-    await dialog.addExistingUpload(upload);
-    assert.deepEqual(mapped, [upload]);
+    await dialog.loadUploads();
     assert.equal(dialog.dialog.open, false);
-    await dialog.open();
-    assert.equal(lists, 2);
-    assert.equal(dialog.rows[0].add.textContent, "Remove from map");
-    assert.equal(dialog.rows[0].add.disabled, false);
-    assert.equal(dialog.rows[0].remove.disabled, false);
-    assert.equal(document.activeElement, dialog.cancel);
+    assert.ok(dialog.library.contains(dialog.usage) && dialog.library.contains(dialog.uploadList) && dialog.library.contains(dialog.confirmation));
+    assert.ok(dialog.dialog.contains(dialog.file) && !dialog.dialog.contains(dialog.uploadList));
+    dialog.search.value = "  tLANds  ";
+    dialog.search.dispatchEvent(new Event("input"));
+    assert.deepEqual(dialog.rows.map(entry => entry.row.hidden), [false, false, true]);
+    const [east, west] = dialog.rows;
+    assert.equal(east.included.hidden, false);
+    assert.equal(east.reveal.hidden, false);
+    assert.equal(west.reveal.hidden, true);
+    assert.equal(west.add.attributes.get("aria-label"), "Add to map: Wetlands west");
+    west.add.focus();
+    west.add.dispatchEvent(new Event("click"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(dialog.dialog.open, false);
+    assert.ok(document.activeElement === west.add);
+    assert.deepEqual(reveals, []);
+    assert.equal(west.included.hidden, false);
+    assert.equal(west.reveal.hidden, false);
+    assert.equal(west.add.textContent, "Remove from map");
+    west.reveal.dispatchEvent(new Event("click"));
+    east.reveal.dispatchEvent(new Event("click"));
+    assert.deepEqual(reveals, ["poly-b", "mask-a"]);
+    assert.equal(dialog.search.value, "  tLANds  ");
+    dialog.search.value = "Thaw";
+    dialog.search.dispatchEvent(new Event("input"));
+    assert.equal(dialog.empty.hidden, false);
+    assert.equal(dialog.empty.textContent, "No matching uploads.");
+    assert.equal(lists, 1);
 });
 
 test("listing failures can be retried without changing map layers or the file form", async () => {
@@ -281,14 +306,14 @@ test("initial and retry list requests remain dismissible by Close and Escape", a
                 assert.equal(document.activeElement, dialog.trigger);
                 finishList(storageSummary([{ id: "late-upload", name: "Late response" }]));
                 await loading;
-                assert.equal(dialog.rows.length, 0);
-                assert.equal(document.activeElement, dialog.trigger);
+                assert.equal(dialog.rows[0].upload.id, "late-upload", "the source list stays live after the file form closes");
+                assert.ok(document.activeElement === dialog.trigger);
             });
         }
     }
 });
 
-test("initial list success and failure leave focus on Close", async t => {
+test("a cold file form keeps Close focused while a usable storage allowance is unknown", async t => {
     for (const fail of [false, true]) {
         await t.test(fail ? "failure" : "success", async () => {
             let finishList;
@@ -296,10 +321,10 @@ test("initial list success and failure leave focus on Close", async t => {
                 finishList = () => fail ? reject(new Error("Try again.")) : resolve([{ id: "stored", name: "Stored upload" }]);
             }) });
             const opening = dialog.open();
-            assert.equal(document.activeElement, dialog.cancel);
+            assert.ok(document.activeElement === dialog.cancel, "Close is the enabled control while the allowance is unknown");
             finishList();
             await opening;
-            assert.equal(document.activeElement, dialog.cancel);
+            assert.ok(document.activeElement === dialog.cancel, "Close is the enabled control while the allowance is unknown");
             assert.equal(dialog.cancel.disabled, false);
             assert.equal(dialog.file.disabled, fail);
         });
@@ -314,7 +339,7 @@ test("obsolete list success and failure cannot change a reopened dialog or relea
             const firstOpening = dialog.open();
             dialog.cancel.dispatchEvent(new Event("click"));
             const secondOpening = dialog.open();
-            assert.equal(document.activeElement, dialog.cancel);
+            assert.ok(document.activeElement === dialog.cancel, "Close is the enabled control while the allowance is unknown");
             if (fail) requests[0].reject(new Error("Obsolete failure"));
             else requests[0].resolve([{ id: "obsolete", name: "Obsolete upload" }]);
             await firstOpening;
@@ -324,48 +349,50 @@ test("obsolete list success and failure cannot change a reopened dialog or relea
             assert.equal(dialog.file.disabled, true);
             assert.equal(dialog.progress.hidden, false);
             assert.equal(dialog.dialog.attributes.get("aria-busy"), "true");
-            assert.equal(document.activeElement, dialog.cancel);
+            assert.ok(document.activeElement === dialog.cancel, "Close is the enabled control while the allowance is unknown");
             requests[1].resolve([{ id: "current", name: "Current upload" }]);
             await secondOpening;
             assert.equal(dialog.rows[0].upload.id, "current");
             assert.equal(dialog.file.disabled, false);
             assert.equal(dialog.progress.hidden, true);
-            assert.equal(document.activeElement, dialog.cancel);
+            assert.ok(document.activeElement === dialog.cancel, "Close is the enabled control while the allowance is unknown");
         });
     }
 });
 
-test("late close events and list completions cannot disturb a new map admission", async () => {
+test("late close events and a superseded library read keep the current file admission pending", async () => {
     const requests = [];
     let finishMap;
-    const { dialog, document } = createDialog({
+    const {dialog, document} = createDialog({
         list: () => new Promise(resolve => requests.push(resolve)),
+        upload: async () => ({id: "new", name: "New upload"}),
         addToMap: () => new Promise(resolve => { finishMap = resolve; }),
     });
-    const firstOpening = dialog.open();
-    dialog.dialog.open = false; // Native close changes open before its queued close event.
-    const secondOpening = dialog.open();
+    const stale = dialog.loadUploads();
+    const opening = dialog.open();
+    requests[1]([{id: "current", name: "Current upload"}]);
+    await opening;
+    dialog.file.files = [new File(["x"], "new.geojson")];
+    dialog.name.value = "New upload";
+    const adding = dialog.uploadAndAdd();
+    await new Promise(resolve => setImmediate(resolve));
     dialog.dialog.dispatchEvent(new Event("close"));
-    assert.equal(document.activeElement, dialog.cancel);
-    requests[1]([{ id: "current", name: "Current upload" }]);
-    await secondOpening;
-    dialog.rows[0].add.focus();
-    const adding = dialog.addExistingUpload(dialog.rows[0].upload);
-    requests[0]([{ id: "obsolete", name: "Obsolete upload" }]);
-    await firstOpening;
+    requests[0]([{id: "obsolete", name: "Obsolete upload"}]);
+    await stale;
     assert.equal(dialog.rows[0].upload.id, "current");
     assert.equal(dialog.status.textContent, "Adding layer to map…");
     assert.equal(dialog.cancel.disabled, true);
-    assert.equal(dialog.dialog.dispatchEvent(new Event("cancel", { cancelable: true })), false);
+    assert.equal(dialog.dialog.dispatchEvent(new Event("cancel", {cancelable: true})), false);
     assert.equal(dialog.progress.hidden, false);
-    assert.equal(document.activeElement, dialog.rows[0].add);
+    assert.ok(document.activeElement !== dialog.trigger);
     finishMap();
     await adding;
     assert.equal(dialog.dialog.open, false);
-    assert.equal(document.activeElement, dialog.trigger);
+    assert.ok(document.activeElement === dialog.trigger);
+    requests[2]([{id: "new", name: "New upload"}]);
 });
 
-test("a list response arriving before the queued close event cannot update or focus a closed dialog", async t => {
+test("a list response before the queued close event updates the inline source without taking focus", async t => {
     for (const fail of [false, true]) {
         await t.test(fail ? "failure" : "success", async () => {
             let complete;
@@ -377,10 +404,10 @@ test("a list response arriving before the queued close event cannot update or fo
             dialog.trigger.focus();
             complete();
             await opening;
-            assert.equal(dialog.rows.length, 0);
-            assert.equal(dialog.retry.hidden, true);
-            assert.equal(dialog.status.textContent, "Loading your uploads…");
-            assert.equal(document.activeElement, dialog.trigger);
+            assert.deepEqual(dialog.rows.map(row => row.upload.id), fail ? [] : ["late"]);
+            assert.equal(dialog.retry.hidden, !fail);
+            assert.equal(dialog.libraryStatus.textContent, fail ? "Late failure" : "");
+            assert.ok(document.activeElement === dialog.trigger);
             dialog.dialog.dispatchEvent(new Event("close"));
         });
     }
@@ -404,6 +431,8 @@ test("deleting a file requires confirmation and preserves the map until server s
             return new Promise(resolve => { finish = () => resolve(new Response(null, { status: 204 })); });
         }),
     });
+    dialog.cancel.dispatchEvent(new Event("click"));
+    assert.equal(dialog.dialog.open, false, "stored-file actions belong to the source page");
     dialog.rows[0].remove.dispatchEvent(new Event("click"));
     assert.equal(attempts, 0);
     assert.equal(dialog.confirmation.hidden, false);
@@ -429,8 +458,30 @@ test("deleting a file requires confirmation and preserves the map until server s
     assert.equal(dialog.rows.length, 0);
     assert.equal(dialog.empty.hidden, false);
     assert.equal(dialog.confirmation.hidden, true);
-    assert.equal(document.activeElement, dialog.file);
-    assert.equal(dialog.status.textContent, "Wetlands was deleted from the server.");
+    assert.ok(document.activeElement === dialog.trigger || document.activeElement === dialog.search, "deleting the last listed file leaves focus in the visible source");
+    assert.equal(dialog.libraryStatus.textContent, "Wetlands was deleted from the server.");
+});
+
+test("deleting the last search match keeps hidden files off the keyboard path even if the usage refresh fails", async () => {
+    const hidden = {id: "dry", name: "Dry forest"}, wet = {id: "wet", name: "Wet forest"};
+    let deleted = false;
+    const {dialog, document} = createDialog({
+        list: async () => {
+            if (deleted) throw new Error("Could not refresh file usage.");
+            return [hidden, wet];
+        },
+        deleteFile: async () => { deleted = true; },
+    });
+    await dialog.loadUploads();
+    dialog.search.value = "wet";
+    dialog.search.dispatchEvent(new Event("input"));
+    dialog.rows[1].remove.dispatchEvent(new Event("click"));
+    await dialog.deleteSelectedUpload();
+    assert.deepEqual(dialog.rows.map(({upload}) => upload.id), ["dry"], "a confirmed deletion remains authoritative");
+    assert.equal(dialog.rows[0].row.hidden, true);
+    assert.equal(dialog.empty.textContent, "No matching uploads.");
+    assert.ok(document.activeElement === dialog.search);
+    assert.match(dialog.usage.textContent, /unavailable/);
 });
 
 test("reopening saved upload identifiers uses the current browser's credentials and reports unavailable files", async () => {
@@ -455,14 +506,14 @@ test("shared usage names the configured service and blocks new files at 100 slot
     const {dialog} = createDialog({appTitle: "Resilience"});
     dialog.list = async () => storageSummary(uploads, {max_files: 100});
     await dialog.open();
-    assert.equal(dialog.trigger.textContent, "Your uploads · 99 of 100");
+    assert.equal(dialog.trigger.textContent, "Upload a file · 99 of 100");
     assert.equal(dialog.rows.length, 99);
     assert.equal(dialog.file.disabled, false);
     assert.equal(dialog.quotaHelp.hidden, true);
 
     dialog.list = async () => storageSummary(uploads, {max_files: 100, used_files: 100, retained_files: 1});
     await dialog.loadUploads();
-    assert.equal(dialog.trigger.textContent, "Your uploads · 100 of 100");
+    assert.equal(dialog.trigger.textContent, "Upload a file · 100 of 100");
     assert.match(dialog.usage.textContent, /100 of 100 files used/);
     assert.match(dialog.retention.textContent, /1 deleted or expired file is still used by calculations/);
     assert.equal(dialog.file.disabled, true);
@@ -481,7 +532,7 @@ test("a lower configured allowance keeps existing uploads available to delete", 
     const {dialog} = createDialog();
     dialog.list = async () => storageSummary(uploads, {max_files: 1, max_bytes: 200 * 1024 * 1024});
     await dialog.open();
-    assert.equal(dialog.trigger.textContent, "Your uploads · 2 of 1");
+    assert.equal(dialog.trigger.textContent, "Upload a file · 2 of 1");
     assert.match(dialog.usage.textContent, /of 200 MiB/);
     assert.equal(dialog.file.disabled, true);
     assert.equal(dialog.submit.disabled, true);
@@ -497,7 +548,7 @@ test("removing a map layer preserves its file slot and focuses its new Add actio
     await dialog.open();
     dialog.rows[0].add.dispatchEvent(new Event("click"));
     assert.equal(dialog.rows[0].add.textContent, "Add to map");
-    assert.equal(dialog.trigger.textContent, "Your uploads · 1 of 5");
+    assert.equal(dialog.trigger.textContent, "Upload a file · 1 of 5");
     assert.equal(document.activeElement, dialog.rows[0].add);
     assert.match(dialog.status.textContent, /still uses an upload slot/);
 });
@@ -512,12 +563,29 @@ test("a deleted active input keeps its slot until the server reports native work
     dialog.rows[0].remove.dispatchEvent(new Event("click"));
     await dialog.deleteSelectedUpload();
     assert.equal(dialog.rows.length, 0);
-    assert.equal(dialog.trigger.textContent, "Your uploads · 1 of 5");
+    assert.equal(dialog.trigger.textContent, "Upload a file · 1 of 5");
     assert.equal(dialog.retention.hidden, false);
     stopped = true;
     await dialog.loadUploads();
-    assert.equal(dialog.trigger.textContent, "Your uploads · 0 of 5");
+    assert.equal(dialog.trigger.textContent, "Upload a file · 0 of 5");
     assert.equal(dialog.retention.hidden, true);
+});
+
+test("opening the upload form or revisiting the source cannot release an in-progress stored-file addition", async () => {
+    const pending = Promise.withResolvers();
+    const upload = {id: "mask", name: "Mask", kind: "raster"};
+    const {dialog} = createDialog({list: async () => [upload], addToMap: () => pending.promise});
+    await dialog.loadUploads();
+    const adding = dialog.addExistingUpload(upload);
+    assert.equal(dialog.rows[0].add.disabled, true);
+    assert.equal(dialog.trigger.disabled, true, "the separate form cannot start a conflicting operation");
+    await dialog.loadUploads();
+    assert.equal(dialog.rows[0].remove.disabled, true);
+    assert.equal(dialog.rows[0].add.disabled, true);
+    pending.resolve();
+    await adding;
+    assert.equal(dialog.trigger.disabled, false);
+    assert.equal(dialog.rows[0].add.disabled, false);
 });
 
 test("an older toolbar request cannot overwrite a newly opened upload manager", async () => {
@@ -529,7 +597,7 @@ test("an older toolbar request cannot overwrite a newly opened upload manager", 
     await dialog.open();
     finishOld(storageSummary([], {used_files: 5, retained_files: 5}));
     assert.equal(await old, false);
-    assert.equal(dialog.trigger.textContent, "Your uploads · 1 of 5");
+    assert.equal(dialog.trigger.textContent, "Upload a file · 1 of 5");
     assert.equal(dialog.file.disabled, false);
 });
 

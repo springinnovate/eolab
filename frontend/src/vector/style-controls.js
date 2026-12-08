@@ -23,8 +23,24 @@ const LONG_LABEL_NOTE =
 const VECTOR_STYLE_DEBOUNCE_MILLISECONDS = 450;
 const DEFAULT_NO_VALUE_COLOR = "#d1d5db";
 
+/** A complete valid style and the retained layer that will apply it.
+ * @typedef {{target:{key:string,apply:(style:Object)=>Promise<Object>},style:ReturnType<typeof normalizeVectorStyle>}} VectorStyleEdit
+ */
+
 /** Own vector style form state without knowing map or raster implementations. */
 export class VectorStyleControls {
+    /** Return the selected feature-color rendering mode. @return {string} Color mode value. */
+    get selectedColorMode() {
+        return this.mode.querySelector("input:checked").value;
+    }
+
+    /** Select the controls for the retained style without applying a new style.
+     * @param {string} value Existing single, categories or graduated mode.
+     */
+    set selectedColorMode(value) {
+        this.mode.querySelector(`input[value="${value}"]`).checked = true;
+    }
+
     /**
      * Bind the fixed vector symbol controls.
      *
@@ -136,7 +152,10 @@ export class VectorStyleControls {
         this.debounceTimer = null;
         this.editRevision = 0;
         this.applyInFlight = false;
-        this.applyQueued = false;
+        /** @type {Map<string,VectorStyleEdit>} Latest style for each layer awaiting a reply or its turn to write. */
+        this.outstandingStyles = new Map();
+        /** @type {VectorStyleEdit|null} Current validated draft during its debounce. */
+        this.pendingStyle = null;
         /** Render symbol feedback and queue the latest complete style. @return {void} */
         this.onSymbolInput = () => {
             this.#renderRangeValues();
@@ -191,7 +210,7 @@ export class VectorStyleControls {
          * @return {void}
          */
         this.onNoValueInput = (event) => {
-            const categorical = this.mode.value === "categories";
+            const categorical = this.selectedColorMode === "categories";
             const field = categorical ? this.categoryField.value : this.graduatedField.value;
             this.noValueStyles.set(field, {
                 separate: this.noValueSeparate.checked,
@@ -239,7 +258,8 @@ export class VectorStyleControls {
      * @throws {TypeError|RangeError} If the target style is invalid.
      */
     show(target) {
-        const style = normalizeVectorStyle(target.style);
+        const outstanding = this.outstandingStyles.get(target.key);
+        const style = outstanding?.style ?? normalizeVectorStyle(target.style);
         const changedTarget = this.target?.key !== target.key;
         const changedFields = JSON.stringify(this.labelFields) !== JSON.stringify(target.fields);
         if (changedTarget) {
@@ -247,7 +267,6 @@ export class VectorStyleControls {
             this.generation += 1;
             this.editRevision += 1;
             this.#cancelDebouncedApply();
-            this.applyQueued = false;
             this.categoryRequest += 1;
             this.categoryLoading = false;
             this.graduatedRequest += 1;
@@ -317,7 +336,7 @@ export class VectorStyleControls {
         this.categoryTable = categorical?.rules.some(rule => rule.label !== null || rule.opacity !== 1)
             ? { field: categorical.field, rules: categorical.rules.map(rule => ({ ...rule })) } : null;
         const graduated = style.graduated;
-        this.mode.value = categorical !== null
+        this.selectedColorMode = categorical !== null
             ? "categories" : graduated !== null ? "graduated" : "single";
         this.categorySummary = null;
         this.graduatedSummary = null;
@@ -356,7 +375,8 @@ export class VectorStyleControls {
             classCount: graduated.classCount,
             breakValues: [...this.graduatedBreakValues],
         };
-        this.status.textContent = target.notice ?? "Changes update the map automatically.";
+        this.status.textContent = outstanding ? "Updating map..." : target.notice ?? "Changes update the map automatically.";
+        if (outstanding) this.root.setAttribute("aria-busy", "true");
         this.categoryStatus.textContent = "";
         this.categoryList.replaceChildren();
         this.graduatedStatus.textContent = "";
@@ -365,14 +385,14 @@ export class VectorStyleControls {
         this.#renderColorMode();
         this.#synchronizeLabelInputs();
         this.#renderLabelNote();
-        const mode = this.mode.value;
+        const mode = this.selectedColorMode;
         const generation = this.generation;
         const revision = this.editRevision;
         const discovery = mode === "categories" ? this.#loadCategories()
             : mode === "graduated" ? this.#loadGraduated() : null;
         void discovery?.then(() => {
             if (
-                this.generation === generation && this.mode.value === mode &&
+                this.generation === generation && this.selectedColorMode === mode &&
                 this.editRevision !== revision && this.debounceTimer === null
             ) {
                 this.#scheduleStyleApply();
@@ -380,15 +400,19 @@ export class VectorStyleControls {
         });
     }
 
-    /** Hide and forget the current target. @return {void} */
-    hide() {
+    /** Release this form, optionally submitting its last valid draft to the layer that owns it.
+     * @param {boolean} [commitPending=false] Commit on an intentional layer switch. Discard on removal or loss of permission.
+     * @return {void}
+     */
+    hide(commitPending = false) {
+        if (commitPending) this.#flushPendingStyle();
+        else if (this.target) this.outstandingStyles.delete(this.target.key);
         this.categoryCsv.cancel();
         this.categoryCsv.enabled = false;
         this.categoryTable = null;
         if (this.target !== null) this.generation += 1;
         this.editRevision += 1;
         this.#cancelDebouncedApply();
-        this.applyQueued = false;
         this.categoryRequest += 1;
         this.graduatedRequest += 1;
         this.target = null;
@@ -403,9 +427,10 @@ export class VectorStyleControls {
         this.root.hidden = true;
     }
 
-    /** Detach direct control listeners. @return {void} */
+    /** Release queued edits and detach the form's listeners. @return {void} */
     destroy() {
         this.hide();
+        this.outstandingStyles.clear();
         this.categoryCsv.destroy();
         this.mode.removeEventListener("change", this.onModeChange);
         this.categoryField.removeEventListener("change", this.onCategoryFieldChange);
@@ -437,9 +462,9 @@ export class VectorStyleControls {
     #recordStyleChange(waitingForData = false) {
         if (this.target === null) return;
         this.editRevision += 1;
-        this.applyQueued = false;
-        this.#cancelDebouncedApply();
+        this.outstandingStyles.delete(this.target.key);
         if (waitingForData) {
+            this.#cancelDebouncedApply();
             this.status.textContent = "Preparing style...";
             return;
         }
@@ -448,6 +473,7 @@ export class VectorStyleControls {
 
     /** Cancel the current quiet-period timer, if any. @return {void} */
     #cancelDebouncedApply() {
+        this.pendingStyle = null;
         if (this.debounceTimer === null) return;
         const cancel = this.cancelTimeout;
         cancel(this.debounceTimer);
@@ -473,14 +499,23 @@ export class VectorStyleControls {
             this.status.textContent = error.message;
             return;
         }
-        const generation = this.generation;
-        const revision = this.editRevision;
+        this.pendingStyle = {target: this.target, style};
         this.status.textContent = "Changes pending...";
         const schedule = this.scheduleTimeout;
-        this.debounceTimer = schedule(() => {
-            this.debounceTimer = null;
-            void this.#applyStyle(style, generation, revision);
-        }, this.debounceMilliseconds);
+        this.debounceTimer = schedule(() => this.#flushPendingStyle(), this.debounceMilliseconds);
+    }
+
+    /** Send the latest validated edit to its captured layer, preserving per-layer order across swatch switches.
+     * @return {void}
+     */
+    #flushPendingStyle() {
+        const edit = this.pendingStyle;
+        if (!edit) return;
+        this.#cancelDebouncedApply();
+        this.outstandingStyles.set(edit.target.key, edit);
+        if (this.applyInFlight) {
+            this.status.textContent = "Latest changes queued...";
+        } else void this.#applyStyle(edit);
     }
 
     /**
@@ -498,9 +533,9 @@ export class VectorStyleControls {
             strokeOpacity: Number(this.strokeOpacity.value) / 100,
             strokeWidth: Number(this.strokeWidth.value),
             pointSize: this.pointGroup.hidden ? null : Number(this.pointSize.value),
-            categorical: this.mode.value === "categories"
+            categorical: this.selectedColorMode === "categories"
                 ? this.#categoricalState() : null,
-            graduated: this.mode.value === "graduated"
+            graduated: this.selectedColorMode === "graduated"
                 ? this.#graduatedState() : null,
             label: this.labelEnabled.checked ? this.#labelState() : null,
         });
@@ -509,60 +544,38 @@ export class VectorStyleControls {
     /**
      * Serialize one complete style through the existing narrow target callback.
      *
-     * @param {Object} style Complete style captured after the quiet period.
-     * @param {number} generation Editor generation that owns the request.
-     * @param {number} revision User-edit revision represented by the style.
-     * @return {Promise<void>} Resolves after the request and any queued update.
+     * @param {VectorStyleEdit} edit Validated style with its original destination.
+     * @return {Promise<void>} Completion of this layer's write. The next queued layer is then started.
      */
-    async #applyStyle(style, generation, revision) {
-        if (
-            this.target === null || this.generation !== generation ||
-            this.editRevision !== revision
-        ) return;
-        if (this.applyInFlight) {
-            this.applyQueued = true;
-            this.status.textContent = "Latest changes queued...";
-            return;
-        }
-        const target = this.target;
+    async #applyStyle(edit) {
+        const {target, style} = edit;
+        /** @return {boolean} Whether this edit still belongs to the visible form and has no newer draft. */
+        const isDisplayed = () => this.target?.key === target.key && this.outstandingStyles.get(target.key) === edit;
         this.applyInFlight = true;
-        this.root.setAttribute("aria-busy", "true");
-        this.status.textContent = "Updating map...";
+        if (isDisplayed()) {
+            this.root.setAttribute("aria-busy", "true");
+            this.status.textContent = "Updating map...";
+        }
         try {
             const appliedStyle = normalizeVectorStyle(await target.apply(style));
-            if (this.generation !== generation) return;
+            if (!isDisplayed()) return;
             this.target.style = appliedStyle;
-            if (this.editRevision === revision) {
-                this.status.textContent = "Style updated on the map.";
-                if (appliedStyle.categorical !== null) {
-                    this.categoryLimit.value = String(appliedStyle.categorical.limit);
-                }
-                if (appliedStyle.graduated !== null) {
-                    this.graduatedClassCount.value = String(appliedStyle.graduated.classCount);
-                }
-                this.#renderLabelNote();
+            this.status.textContent = "Style updated on the map.";
+            if (appliedStyle.categorical !== null) {
+                this.categoryLimit.value = String(appliedStyle.categorical.limit);
             }
+            if (appliedStyle.graduated !== null) {
+                this.graduatedClassCount.value = String(appliedStyle.graduated.classCount);
+            }
+            this.#renderLabelNote();
         } catch (error) {
-            if (
-                this.generation === generation &&
-                this.editRevision === revision
-            ) {
-                this.status.textContent = error.message;
-            }
+            if (isDisplayed()) this.status.textContent = error.message;
         } finally {
             this.applyInFlight = false;
             this.root.removeAttribute("aria-busy");
-            if (this.applyQueued && this.target !== null) {
-                this.applyQueued = false;
-                let nextStyle;
-                try {
-                    nextStyle = this.#completeStyleState();
-                } catch (error) {
-                    this.status.textContent = error.message;
-                    return;
-                }
-                void this.#applyStyle(nextStyle, this.generation, this.editRevision);
-            }
+            if (this.outstandingStyles.get(target.key) === edit) this.outstandingStyles.delete(target.key);
+            const next = this.outstandingStyles.values().next().value;
+            if (next) void this.#applyStyle(next);
         }
     }
 
@@ -584,12 +597,12 @@ export class VectorStyleControls {
      */
     async #changeColorMode() {
         this.#renderColorMode();
-        if (this.mode.value !== "graduated") {
+        if (this.selectedColorMode !== "graduated") {
             this.graduatedRequest += 1;
             this.graduatedLoading = false;
             this.#synchronizeGraduatedInputs();
         }
-        if (this.mode.value !== "categories") {
+        if (this.selectedColorMode !== "categories") {
             this.categoryRequest += 1;
             this.categoryLoading = false;
             this.#synchronizeCategoryInputs();
@@ -604,14 +617,14 @@ export class VectorStyleControls {
         } else {
             this.#renderCategories();
         }
-        if (this.mode.value === "graduated" && this.graduatedFields.length === 0) {
+        if (this.selectedColorMode === "graduated" && this.graduatedFields.length === 0) {
             this.graduatedStatus.textContent = "This Item has no numeric fields.";
         } else if (
-            this.mode.value === "graduated" &&
+            this.selectedColorMode === "graduated" &&
             !this.#graduatedSummaryMatchesControls()
         ) {
             await this.#loadGraduated();
-        } else if (this.mode.value === "graduated") {
+        } else if (this.selectedColorMode === "graduated") {
             this.#renderGraduated();
         }
         this.#synchronizeCategoryInputs();
@@ -630,7 +643,7 @@ export class VectorStyleControls {
             return;
         }
         if (
-            this.target === null || this.mode.value !== "categories" ||
+            this.target === null || this.selectedColorMode !== "categories" ||
             !this.categoryFields.some(({ name }) => name === this.categoryField.value)
         ) {
             this.#synchronizeCategoryInputs();
@@ -700,7 +713,7 @@ export class VectorStyleControls {
     async #loadGraduated() {
         const requestedClassCount = Number(this.graduatedClassCount.value);
         if (
-            this.target === null || this.mode.value !== "graduated" ||
+            this.target === null || this.selectedColorMode !== "graduated" ||
             !this.graduatedFields.some(({ name }) => name === this.graduatedField.value) ||
             !Number.isInteger(requestedClassCount)
         ) {
@@ -932,8 +945,8 @@ export class VectorStyleControls {
      * @return {void}
      */
     #renderColorMode() {
-        const categorical = this.mode.value === "categories";
-        const graduated = this.mode.value === "graduated";
+        const categorical = this.selectedColorMode === "categories";
+        const graduated = this.selectedColorMode === "graduated";
         const classified = categorical || graduated;
         this.categoryFieldsRoot.hidden = !categorical;
         this.graduatedFieldsRoot.hidden = !graduated;
@@ -949,7 +962,7 @@ export class VectorStyleControls {
      * @return {void}
      */
     #synchronizeCategoryInputs() {
-        const categorical = this.mode.value === "categories";
+        const categorical = this.selectedColorMode === "categories";
         const unavailable = this.categoryFields.length === 0;
         const disabled = this.categoryLoading || unavailable;
         this.mode.disabled = false;
@@ -971,7 +984,7 @@ export class VectorStyleControls {
      * @return {void}
      */
     #synchronizeGraduatedInputs() {
-        const graduated = this.mode.value === "graduated";
+        const graduated = this.selectedColorMode === "graduated";
         const unavailable = this.graduatedFields.length === 0;
         const disabled = this.graduatedLoading || unavailable;
         this.mode.disabled = false;

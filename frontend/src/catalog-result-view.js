@@ -9,6 +9,7 @@
  * @param {string} options.id Unique DOM ID prefix for this result instance.
  * @param {Function} options.onDetails Open only this Item's inspector.
  * @param {Function} options.onMapAction Add/remove this Item without navigation.
+ * @param {(key:string)=>void} options.onReveal Show the topmost matching retained layer in drawing order.
  * @param {Function} options.onStyle Open the existing editor for this Item.
  * @param {Function} options.onZoom Fit the map to this Item's bounding box.
  * @param {Function} options.onPreview Preview the Item footprint.
@@ -17,7 +18,7 @@
  * @return {Object} Row element, details control, Item, and state renderer.
  */
 export function createCatalogResultView({
-    item, presentation, id, onDetails, onMapAction, onStyle, onZoom, onPreview, onClearPreview,
+    item, presentation, id, onDetails, onMapAction, onStyle, onZoom, onReveal, onPreview, onClearPreview,
     documentContext = document,
 }) {
     const element = documentContext.createElement("div");
@@ -61,6 +62,13 @@ export function createCatalogResultView({
     mapButton.setAttribute("aria-describedby", `${id}-status`);
     mapButton.addEventListener("click", () => onMapAction(item));
 
+    const reveal = documentContext.createElement("button");
+    reveal.type = "button";
+    reveal.className = "catalog-result-reveal";
+    reveal.textContent = "Show in Map layers";
+    reveal.setAttribute("aria-controls", "eomap-map-layers-region");
+    reveal.addEventListener("click", () => onReveal(reveal.dataset.layerKey));
+
     const zoomButton = documentContext.createElement("button");
     zoomButton.className = "secondary-button catalog-result-zoom";
     zoomButton.type = "button";
@@ -89,7 +97,7 @@ export function createCatalogResultView({
     detailsButton.addEventListener("click", () => onDetails(item, detailsButton));
     const controls = documentContext.createElement("div");
     controls.className = "catalog-result-controls";
-    controls.append(mapButton, zoomButton, styleButton, detailsButton);
+    controls.append(reveal, mapButton, zoomButton, styleButton, detailsButton);
     actions.append(onMap, controls);
 
     const status = documentContext.createElement("p");
@@ -113,10 +121,16 @@ export function createCatalogResultView({
          * Mirror this Item's state without selecting it or moving focus.
          *
          * @param {import("./catalog-map-actions.js").CatalogMapActionState} state Current per-Item map action and removal target.
+         * @param {boolean} canReveal The visitor may open Map layers.
          * @return {void}
          */
-        update({ visualization, supported, retained, removalTarget, canZoom, canStyle, pendingAction, feedback }) {
+        update({ visualization, supported, retained, removalTarget, canZoom, canStyle, pendingAction, feedback }, canReveal) {
             onMap.hidden = !retained;
+            reveal.hidden = !retained || !canReveal;
+            if (retained) {
+                reveal.dataset.layerKey = removalTarget.key;
+                reveal.title = `Show ${removalTarget.label} in Map layers`;
+            }
             mapButton.hidden = !supported;
             mapButton.disabled = pendingAction !== null;
             styleButton.hidden = !canStyle;

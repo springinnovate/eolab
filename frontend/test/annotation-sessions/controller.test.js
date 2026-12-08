@@ -13,7 +13,8 @@ function snapshot() {
 function setup(request = async () => snapshot()) {
     const local = []; const events = []; const stored = new Map();
     const view = { busy() {}, connected() {}, showLayers: layers => events.push(["memberships", layers]),
-        open: (...args) => { events.push(["open", ...args]); return () => true; }, message: text => events.push(["error", text]) };
+        syncMapActions: retained => events.push(["retained", retained]), libraryMessage: text => events.push(["library", text]),
+        open: (...args) => events.push(["open", ...args]), message: text => events.push(["error", text]) };
     const controller = new AnnotationSessionsController({ document: {}, api: { request }, getLayers: () => local,
         saveLocalLayers: async () => {},
         isLayerOnMap: id => local.some(layer => layer.id === id),
@@ -52,7 +53,7 @@ test("memberships stay off-map until added, reuse cached edits, and stop refresh
         assert.deepEqual(controller.bookmarkedLayerIds(), ["cached"]);
         await controller.showYourLayers();
         assert.deepEqual(requests.map(([path]) => path), [""]);
-        assert.equal(events.find(([event]) => event === "memberships")[1][0].onMap, false);
+        assert.equal(events.find(([event]) => event === "retained")[1].has(ID), false);
         assert.equal(attached.size, 0);
         await Promise.all([controller.addJoinedLayer(reference), controller.addJoinedLayer(reference)]);
         assert.deepEqual([...attached], ["cached"]);
@@ -63,13 +64,13 @@ test("memberships stay off-map until added, reuse cached edits, and stop refresh
         assert.equal(requests.some(([, method]) => method === "POST"), false);
         assert.equal(requests.filter(([path]) => path.startsWith("/invitations/")).length, 1);
         await controller.showYourLayers();
-        assert.equal(events.filter(([event]) => event === "memberships").at(-1)[1][0].onMap, true);
+        assert.equal(events.filter(([event]) => event === "retained").at(-1)[1].has(ID), true);
         attached.clear();
         const count = requests.length;
         await controller.refresh();
         assert.equal(requests.length, count, "cached off-map data does not cause polling or uploads");
         await controller.showYourLayers();
-        assert.equal(events.filter(([event]) => event === "memberships").at(-1)[1][0].onMap, false);
+        assert.equal(events.filter(([event]) => event === "retained").at(-1)[1].has(ID), false);
         controller.bindings.clear();
         await controller.connect("join", reference.joinCode, "Rich");
         assert.equal(local.length, 1, "entering a known code also reuses the inactive bookmark");
@@ -83,10 +84,10 @@ test("membership loading reports empty and failed requests without attaching lay
     const { controller, local, events } = setup(async () => []);
     try {
         await controller.showYourLayers();
-        assert.match(events.at(-1)[1], /not created or joined/);
+        assert.match(events.at(-1)[1], /No shared layers joined/);
         controller.api.request = async () => { throw new Error("Offline"); };
         await controller.showYourLayers();
-        assert.match(events.at(-1)[1], /Could not load your layers: Offline/);
+        assert.match(events.at(-1)[1], /Could not load shared layers\. Offline/);
         assert.equal(controller.connecting, false);
         assert.equal(local.length, 0);
     } finally { controller.destroy(); }

@@ -266,6 +266,8 @@ export class BivariateRasterControlsView {
             documentContext,
             "#raster-bivariate-panel"
         );
+        this.pairLabel = requireRasterControl(documentContext, "#paired-style-label");
+        this.sheetPalette = requireRasterControl(documentContext, "#paired-style-palette");
         this.palette = requireRasterControl(
             documentContext,
             "#raster-bivariate-palette"
@@ -367,6 +369,7 @@ export class BivariateRasterControlsView {
             const option = this.documentContext.createElement("option");
             option.value = name;
             option.textContent = definition.label;
+            this.sheetPalette.append(option.cloneNode(true));
             this.palette.append(option);
         }
     }
@@ -381,6 +384,7 @@ export class BivariateRasterControlsView {
         this.handlers = handlers;
         this.mode.addEventListener("change", this.boundModeChange);
         this.palette.addEventListener("change", this.boundPaletteChange);
+        this.sheetPalette.addEventListener("change", this.boundPaletteChange);
         this.swapButton.addEventListener("click", this.boundSwap);
         this.retryButton.addEventListener("click", this.boundRetry);
         for (const controls of Object.values(this.rangeControls)) {
@@ -395,6 +399,7 @@ export class BivariateRasterControlsView {
     unbind() {
         this.mode.removeEventListener("change", this.boundModeChange);
         this.palette.removeEventListener("change", this.boundPaletteChange);
+        this.sheetPalette.removeEventListener("change", this.boundPaletteChange);
         this.swapButton.removeEventListener("click", this.boundSwap);
         this.retryButton.removeEventListener("click", this.boundRetry);
         for (const controls of Object.values(this.rangeControls)) {
@@ -489,7 +494,8 @@ export class BivariateRasterControlsView {
             this.clearStatistics();
             return;
         }
-        this.palette.value = state.paletteName;
+        this.palette.value = this.sheetPalette.value = state.paletteName;
+        this.pairLabel.textContent = `${state.xLabel} × ${state.yLabel}`;
         this.statisticsHeading.textContent =
             `${state.xLabel} vs. ${state.yLabel}`;
         this.statisticsHeading.title = this.statisticsHeading.textContent;
@@ -502,18 +508,6 @@ export class BivariateRasterControlsView {
             `Swap X axis ${state.xLabel} with Y axis ${state.yLabel}`
         );
         this.#renderLegend(state);
-    }
-
-    /**
-     * Focus the current pair’s palette in the histogram task.
-     * The caller owns opening the histogram workspace before this navigation.
-     *
-     * @return {void}
-     */
-    openStyle() {
-        if (this.styleRanges.dataset.styleEditing === "false") return;
-        this.#renderThresholdMarkers();
-        this.palette.focus();
     }
 
     /** Show map-color actions alongside the always-available percentile estimates and histogram key.
@@ -1293,9 +1287,12 @@ export class BivariateRasterControlsView {
         this.handlers?.onBivariateModeChange(this.mode.checked ? "bivariate" : "overlay");
     }
 
-    /** Forward one coordinated palette selection. @return {void} */
-    #handlePaletteChange() {
-        this.handlers?.onBivariatePaletteChange(this.palette.value);
+    /** Forward a palette selection from the histogram or the left style sheet.
+     * @param {Event} event Change from the visible palette selector.
+     * @return {void}
+     */
+    #handlePaletteChange(event) {
+        this.handlers?.onBivariatePaletteChange(event.currentTarget.value);
     }
 
     /** Forward the deterministic X/Y role swap. @return {void} */

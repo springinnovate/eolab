@@ -127,13 +127,13 @@ export function updateClipPolygonGroup(input) {
     input.area = null;
     const group = input.polygonGroups.find(candidate => candidate.id === input.polygonGroupId);
     if (!group) {
-        input.selectionError = "Choose a polygon group from Map contents.";
+        input.selectionError = "Choose a polygon group from Map layers.";
         return;
     }
     const vectors = new Map(input.vectors.map(source => [source.viewId ?? source.key, source]));
     const unavailable = group.members.filter(layer => !vectors.has(layer.key));
     if (unavailable.length) {
-        input.selectionError = `Add these layers to Map contents or edit the group. ${unavailable.map(layer => layer.label).join(", ")}`;
+        input.selectionError = `Add these layers to Map layers or edit the group. ${unavailable.map(layer => layer.label).join(", ")}`;
         return;
     }
     input.selectionError = "";
@@ -238,7 +238,7 @@ export function captureModelSubmission(draft, requestId, utcOffsetMinutes = -new
                 if (!modelSupportsArea(input.type, area)) throw new Error("Choose an area supported by this tool.");
                 if (area.kind === "catalogSelection" && state.areaMode === "vector" &&
                     !state.vectors.some(source => source.key === state.vectorKey))
-                    throw new Error("Add the selected vector dataset to Map contents before running this tool.");
+                    throw new Error("Add the selected vector dataset to Map layers before running this tool.");
                 if (["selectedArea", "samplingBox"].includes(area.kind)) modelAreaInput(area);
                 else if (area.kind === "polygonArea") modelAreaInput({kind: area.kind, polygonArea: area.reference});
                 inputs[name] = references && area.kind === "catalogSelection"

@@ -3073,12 +3073,11 @@ test('automatic histograms exclude rasters below the top-16 cap', async () => {
 });
 
 test("published styles survive histogram, palette, category and paired actions while 2D returns values", async () => {
-    const clock = createManualClock(), renderingSelections = [], styleRequests = [];
+    const clock = createManualClock(), renderingSelections = [];
     const publishedStatistics = createDeferred();
     const h = visibleLayerFixture(item => item.id === "second" ? publishedStatistics.promise :
         Promise.resolve(createLayerStatistics(item)), {clock}, {styleEditingEnabled: false,
         onBivariateRenderingChange: keys => renderingSelections.push(keys)});
-    h.controlsView.openBivariateStyle = () => styleRequests.push("paired");
     try {
         await h.viewer.show(createRasterItem("first"));
         await h.viewer.show(createRasterItem("second"));
@@ -3105,7 +3104,7 @@ test("published styles survive histogram, palette, category and paired actions w
         actions.onBivariateModeChange("bivariate");
         await flushPromises();
         assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
-        assert.equal(h.viewer.openPairedStyle(y.entry.key), false);
+        assert.equal(h.viewer.openStyle(y.entry.key), false);
         actions.onBivariatePaletteChange("different");
         actions.onBivariateSwapAxes();
         h.controlsView.bivariatePercentiles.x = {lower: 25, middle: 50, upper: 75, rescale: true};
@@ -3113,15 +3112,13 @@ test("published styles survive histogram, palette, category and paired actions w
         clock.flush();
         assert.equal(Number(h.controlsView.bivariateRanges.x.values.lower), 8, "The 25th percentile is still available");
         assert.equal(h.controlsView.bivariateRanges.x.settings.rescale, false);
-        assert.deepEqual(styleRequests, []);
         assert.deepEqual(renderingSelections, []);
         assert.deepEqual(h.mapLayers.snapshots().map(row => row.roleBadge.label), ["X", "Y"]);
         assert.equal(layer.parameters.env, ordinary);
         assert.equal(layer.opacity, 0.35);
         assert.equal(h.mapLayers.snapshots()[0].effectiveOpacity, 0.35);
         h.viewer.setStyleEditingEnabled(true);
-        assert.equal(h.viewer.openPairedStyle(x.entry.key), true);
-        assert.deepEqual(styleRequests, ["paired"]);
+        assert.equal(h.viewer.openStyle(x.entry.key), true);
         assert.equal(layer.opacity, 1);
         h.viewer.setStyleEditingEnabled(false);
         assert.equal(layer.parameters.env, ordinary);
@@ -3412,7 +3409,6 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
         readBivariatePercentiles: "readPercentiles",
         renderBivariatePercentiles: "renderPercentiles",
         renderBivariateMode: "renderMode",
-        openBivariateStyle: "openStyle",
         renderPairedStatistics: "renderStatistics",
         setPairedStatisticsLoading: "setStatisticsLoading",
         renderPairedStatisticsError: "renderStatisticsError",
@@ -3437,23 +3433,22 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     await flushPromises();
     const originals = h.mapLayers.retainedRecords.map(record => structuredClone(record.state.rasterStyle));
     const styleKey = h.mapLayers.retainedRecords[0].entry.key;
-    assert.equal(h.viewer.openPairedStyle(styleKey), false);
     pairedView.mode.checked = true;
     pairedView.mode.dispatchEvent(new Event("change"));
     await flushPromises();
     documentContext.querySelectorAll = () => [];
-    let ordinaryStyleOpens = 0;
+    documentContext.mountLayerStyleSheet();
     const editor = new MapLayerStyleEditor({
         documentContext, mapLayers: h.mapLayers, rasterViewer: h.viewer,
-        inspection: { showStyle() { ordinaryStyleOpens++; }, hideStyle() {}, updateLayerEditorName() {} },
+        onTargetChange() {}, getDrawingAppearance: () => null,
     });
     const beforeNavigation = histogramOpens;
     editor.open(styleKey);
-    assert.equal(editor.key, null);
-    assert.equal(ordinaryStyleOpens, 0);
-    assert.equal(histogramOpens, beforeNavigation + 1);
-    assert.equal(documentContext.activeElement, pairedView.palette);
-    assert.equal(h.viewer.openPairedStyle("missing"), false);
+    assert.equal(editor.key, styleKey);
+    assert.equal(editor.pairedHost.hidden, false);
+    assert.equal(editor.rasterControls.hidden, true);
+    assert.equal(documentContext.activeElement, editor.closeButton);
+    assert.equal(histogramOpens, beforeNavigation);
     const initialY = { ...pairedView.labels.yStyle };
     pairedView.rangeControls.x.inputs.middle.value = "25";
     pairedView.rangeControls.x.inputs.middle.dispatchEvent(new Event("input"));
@@ -3476,9 +3471,11 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     assert.equal(pairedView.labels.xStyle.midpoint, 8);
     assert.equal(pairedReads, 1);
     assert.deepEqual(h.mapLayers.retainedRecords.map(record => record.state.rasterStyle), originals);
-    pairedView.palette.value = "steelRose";
-    pairedView.palette.dispatchEvent(new Event("change"));
+    pairedView.sheetPalette.value = "steelRose";
+    pairedView.sheetPalette.dispatchEvent(new Event("change"));
     assert.equal(pairedView.labels.paletteName, "steelRose");
+    assert.equal(pairedView.palette.value, "steelRose", "the right chart follows the same live appearance");
+    assert.equal(histogramOpens, beforeNavigation);
     assert.equal(pairedView.labels.xStyle.midpoint, 8);
     assert.equal(pairedView.labels.yStyle.midpoint, 124);
     assert.equal(pairedReads, 1);
@@ -3493,7 +3490,9 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     assert.equal(pairedView.rangeControls.x.label.textContent, pairedView.labels.xLabel);
     pairedView.mode.checked = false;
     pairedView.mode.dispatchEvent(new Event("change"));
-    assert.equal(h.viewer.openPairedStyle(styleKey), false);
+    editor.refresh();
+    assert.equal(editor.pairedHost.hidden, true);
+    assert.equal(editor.rasterControls.hidden, false);
     editor.destroy();
     pairedView.unbind();
     h.destroy();
@@ -6080,17 +6079,21 @@ test("uploaded raster composition uses ordinary styling, analysis, saved views a
         sampleCursorPixel: async raster => {pixels.push(raster); return {inBounds: true, value: 1};}}, {},
     {restoreRemovedLayer: (snapshot, isCurrent) => callbacks.restoreUploadedRaster(snapshot, isCurrent)});
     const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
-    const callbackSource = main.slice(main.indexOf("function getUploadedLayerKeys("), main.indexOf("let uploadsDialog = null;"));
-    callbacks = new Function("mapLayerController", "vectorMapLayerAdapter", "rasterVisualization", "getRasterUpload", "describeRasterSource", "onRenderingWorkspaceRequested", "mapLayerStackView", "uploadsDialog",
+    const callbackSource = main.slice(main.indexOf("function getUploadedLayerKeys("), main.indexOf("const showDataSource ="));
+    const destinations = [];
+    callbacks = new Function("mapLayerController", "vectorMapLayerAdapter", "rasterVisualization", "getRasterUpload", "describeRasterSource", "onRenderingWorkspaceRequested", "mapLayerStackView", "uploadsDialog", "onCatalogWorkspaceRequested", "showDataSource",
         `${callbackSource}; return {addUploadedRaster, restoreUploadedRaster, restoreSavedUpload, removeDeletedUpload, getUploadedLayerKeys};`)(h.mapLayers, {}, h.viewer,
         async id => {assert.equal(id, upload.id); if (!available) throw new Error("Upload is unavailable"); return upload;},
         async identity => {metadataReads.push(identity); return {source, version: "c".repeat(64), bounds: [77, 20, 79, 24],
-            capabilities: {pixels: {supported: true}, statistics: {supported: true}}};}, () => {}, {announceStatus() {}}, {open() {}});
+            capabilities: {pixels: {supported: true}, statistics: {supported: true}}};}, () => {}, {announceStatus() {}}, {},
+        () => destinations.push("add-data"), section => destinations.push(section));
     try {
         const record = await callbacks.addUploadedRaster(upload); await flushPromises();
         const key = record.entry.key;
         assert.equal(key, `local:raster-upload:${upload.id}`);
         assert.equal(h.mapLayers.snapshots()[0].sourceOrigin, "upload");
+        record.adapter.info(record);
+        assert.deepEqual(destinations, ["add-data", "uploads"]);
         h.viewer.exploreAt({lng: 78, lat: 22}); await flushPromises();
         assert.ok(reads.some(item => item.source?.uploadId === upload.id));
         h.leafletMap.emit("mousemove", {latlng: {lng: 78, lat: 22}, originalEvent: {clientX: 100, clientY: 100}});
