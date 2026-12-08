@@ -840,7 +840,7 @@ test("1D and paired maps publish committed sampling squares even when statistics
     h.destroy();
 });
 
-for (const outcome of ["success", "read error", "no matches", "no polygon layer"]) {
+for (const outcome of ["success", "feature histogram", "read error", "no matches", "no polygon layer"]) {
     test(`first vector sampling has no stale box or histogram after ${outcome}`, async () => {
         let sampling;
         const read = createDeferred(), requests = [], events = [], snapshots = [];
@@ -884,6 +884,17 @@ for (const outcome of ["success", "read error", "no matches", "no polygon layer"
         assert.equal(snapshots.at(-1), null);
         assert.equal(requests.length, previousReads);
 
+        if (outcome === "feature histogram") {
+            const selection = {...CATALOG_SELECTION, filter: {...CATALOG_SELECTION.filter, featureIds: ["7"]}};
+            h.viewer.setVectorSelection({selection, label: "Parcel 7"}, {fromSelectedFeatures: true});
+            read.resolve({selection: CATALOG_SELECTION, label: "Counties", matched: 30, total: 3144});
+            await flushPromises();
+            assert.deepEqual(h.viewer.getSelectedArea(), {kind: "catalogSelection", catalogSelection: selection});
+            assert.deepEqual(requests.slice(previousReads).map(area => area.catalogSelection), [selection]);
+            sampling.destroy();
+            h.destroy();
+            return;
+        }
         if (outcome === "success") {
             read.resolve({selection: CATALOG_SELECTION, label: "Counties", matched: 30, total: 3144});
         } else if (outcome !== "no polygon layer") {

@@ -236,7 +236,7 @@ function canRetryRasterStatistics(error) {
  * Receives the histogram activity, participating rasters and sampling area for dock navigation.
  * @property {import("./point-samples.js").RasterPointSamplesChanged} [onPointInspection]
  * Receive exact original pixel values only for the explicit point inspection.
- * @property {(method:"box"|"whole"|"vector")=>void} [onSamplingMethodChange]
+ * @property {(method:"box"|"whole"|"vector"|"selectedFeatures")=>void} [onSamplingMethodChange]
  * Notify composition when the user chooses an area method, so obsolete vector reads can be cancelled.
  * @property {(area:Readonly<Object>|null,change:{waitingForPolygons:boolean,invalidatedArea:Readonly<Object>|null})=>void} [onSamplingAreaChange]
  * Report the presented area and an in-flight polygon choice or removed area to composition.
@@ -5149,9 +5149,11 @@ export function initializeRasterViewer(
      * Adopt or invalidate a composition-supplied polygon selection.
      *
      * @param {Object|null} selection Catalog descriptor or private polygon reference with a label, or null to invalidate.
+     * @param {{fromSelectedFeatures?:boolean}} [options] A foreground feature action replaces any clip-layer read or filter being followed.
      * @return {void}
      */
-    function setVectorSelection(selection) {
+    function setVectorSelection(selection, {fromSelectedFeatures = false} = {}) {
+        if (fromSelectedFeatures) onSamplingMethodChange("selectedFeatures");
         const previous = vectorSelection;
         vectorSelection = validatePolygonSamplingSnapshot(selection);
         if (selection) {

@@ -2352,7 +2352,7 @@ async function initializeCatalog(
         },
         openAnalysis: (source, action) => {
             if (action === "histogram") {
-                rasterVisualization.setVectorSelection({selection: source.selection, label: source.label});
+                rasterVisualization.setVectorSelection({selection: source.selection, label: source.label}, {fromSelectedFeatures: true});
                 mapInspection.showHistogram();
                 return;
             }
