@@ -492,7 +492,7 @@ class AggregateGrid(BaseModel):
 
 
 class AggregateValue(BaseModel):
-    """Lossless decimal value and explicit per-calculation data state."""
+    """A scalar statistic with its decimal value, data state and physical unit when known."""
 
     label: str
     expression: str
@@ -502,7 +502,7 @@ class AggregateValue(BaseModel):
         "ok", "no_matches", "no_valid_data", "invalid_arithmetic", "overflow"
     ]
     aggregates: list[dict[str, str | int]]
-    unit: Literal["ha"] | None = None
+    unit: Literal["ha", "mm", "m³"] | None = None
 
 
 class AggregateSpec(BaseModel):
