@@ -2378,7 +2378,7 @@ async function initializeCatalog(
         const validPosition = isCanonicalWgs84Position(point);
         if ((rasterValues || featurePicking) && validPosition) {
             pointInspection.begin(event.latlng, featurePicking && visibleVectorInspectionTargets().length > 0);
-            if (!mapInspection.minimized && ["home", "point"].includes(mapInspection.activeTool)) mapInspection.showPointInspection(visitorAvailability);
+            if (!mapInspection.minimized && ["home", "point"].includes(mapInspection.activeTool)) mapInspection.showPointInspection();
         }
         mapInspection.beginMapClick(event.latlng);
         rasterClickSelected = false;

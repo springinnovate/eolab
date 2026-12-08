@@ -86,14 +86,6 @@ export class MapInteractionTools {
         this.bindings.push(() => target.removeEventListener(name, handler, capture));
     }
 
-    /** Choose an available map action while the map is free for navigation and inspection.
-     * @param {MapMode} mode Requested map action.
-     * @return {boolean} Whether the requested mode could be activated.
-     */
-    setMode(mode) {
-        return !this.editing && this.restoreMode(mode);
-    }
-
     /** Restore an available pointer choice. An unfinished drawing keeps the pointer until editing ends.
      * @param {MapMode} mode Previously selected map action.
      * @return {boolean} Whether this viewer can use that choice.

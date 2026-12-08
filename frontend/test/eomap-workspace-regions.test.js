@@ -278,7 +278,7 @@ test("Map contents owns compact rows; the bounded map-tool dock owns styling", (
     assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*pointer-events:\s*none/s);
     assert.match(
         STYLESHEET,
-        /\.tool-tab\s*\{[^}]*text-overflow:\s*ellipsis/s
+        /\.open-view-button\s*\{[^}]*text-overflow:\s*ellipsis/s
     );
     assert.match(STYLESHEET, /#map-histogram-panel,\s*#raster-series,\s*#annotations-panel,\s*#models-panel,\s*#planning-panel,\s*#settings-panel,\s*#raster-clips-panel,\s*#layer-style-editor,\s*#vector-filter-panel,\s*#vector-feature-inspector,\s*#vector-time-series,\s*#vector-feature-profile\s*\{[^}]*height:\s*100%[^}]*overflow-y:\s*auto/s);
     assert.doesNotMatch(STYLESHEET, /\.map-inspection-panels:has\(/);
@@ -472,9 +472,6 @@ test("the task directory groups opened analysis views and pairs each view with i
     for (const removed of ["map-click-navigation", "map-click-summary", "map-click-feature", "open-raster-series-histogram", "map-histogram-heading"]) {
         assert.equal(countMarkupId(removed), 0);
     }
-    const features = requireElementRange("vector-feature-inspector");
-    const point = requireElementRange("map-click-context");
-    assert.ok(point.start > features.start && point.end < features.end);
     assert.doesNotMatch(STYLESHEET, /max-height: 45%|\.map-click-results|\.map-click-summary/);
 });
 

@@ -69,7 +69,6 @@ export class MapInspectionController {
         this.onPageCommand = event => this.#visitPage(this.pageCommands.get(event.currentTarget));
         for (const command of this.pageCommands.keys()) command.addEventListener("click", this.onPageCommand);
         this.fromFeatures = false;
-        this.clickContext = documentContext.querySelector("#map-click-context");
         this.featureStatus = documentContext.querySelector("#map-click-feature-status");
         /** @type {{lng:number,lat:number}|null} Most recent map click. */
         this.clickPosition = null;
@@ -208,7 +207,7 @@ export class MapInspectionController {
          * @return {void}
          */
         this.onTabCloseClick = event => {
-            if (!event.target.classList.contains("tool-tab-close")) return;
+            if (!event.target.classList.contains("open-view-close")) return;
             this.#focusActiveTabOrChooser();
         };
         /** Let Escape dismiss a tool from its close button just as it does from its panel.
@@ -216,7 +215,7 @@ export class MapInspectionController {
          * @return {void}
          */
         this.onTabCloseKey = event => {
-            if (event.key !== "Escape" || !event.target.classList.contains("tool-tab-close")) return;
+            if (event.key !== "Escape" || !event.target.classList.contains("open-view-close")) return;
             event.preventDefault();
             event.stopPropagation();
             event.target.click();
@@ -417,9 +416,6 @@ export class MapInspectionController {
 
     /** Open the page for drawing a selection on one vector layer. @return {void} */
     showLasso() { this.#visitPage("lasso"); }
-
-    /** Open statistics for a whole vector layer and its filtered features. @return {void} */
-    showVectorStatistics() { this.#visitPage("vector-statistics"); }
 
     /** Open the page for an individual map location. @return {void} */
     showPointInspection() { this.#visitPage("point"); }
@@ -700,11 +696,9 @@ export class MapInspectionController {
 
     /** Update the result buttons and the Features status in the shared header.
      * Histogram cards display progress and failures for their own layers.
-     * @param {string} featureClickLabel Formatted point for the displayed feature results.
      * @return {void}
      */
-    #renderResultNavigation(featureClickLabel) {
-        this.clickContext.textContent = featureClickLabel;
+    #renderResultNavigation() {
         for (const entry of this.clickResults) {
             const {name, button, snapshot} = entry;
             const tool = this.#tool(name);
@@ -1075,9 +1069,6 @@ export class MapInspectionController {
             detail.textContent = [context?.source, context?.scope].filter(Boolean).join(" \u00b7 ") ||
                 (name === "feature" ? featureClickLabel : "");
             detail.hidden = !detail.textContent;
-            if (active) tab.setAttribute("aria-current", "page");
-            else tab.removeAttribute("aria-current");
-            tab.setAttribute("data-open", String(open));
             panel.setAttribute("data-map-inspection-active", String(active));
             panel.setAttribute(
                 "aria-hidden", String(!active || this.minimized)
@@ -1085,7 +1076,7 @@ export class MapInspectionController {
             panel.setAttribute("aria-labelledby", tab.id);
         }
         const active = this.minimized ? null : this.activeTool;
-        this.#renderResultNavigation(featureClickLabel);
+        this.#renderResultNavigation();
         this.retainedTasks.hidden = this.#openTools().length === 0;
         if (active !== this.reportedActiveTool) {
             this.#setClickResultActivity(false);

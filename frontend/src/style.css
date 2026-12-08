@@ -4092,12 +4092,6 @@ article.raster-histogram-summary {
 #app :is(.control-panel, .map-filter-summary-group) {
   transition: width 220ms ease, var(--panel-fade, opacity 0s);
 }
-.queue-activity {
-  color: var(--text-2);
-  font-size: var(--font-size-support);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
 .map-tools-header {
   display: flex;
   flex: 0 0 auto;
@@ -4175,22 +4169,6 @@ article.raster-histogram-summary {
   .analysis-panel-action { min-width: 44px; min-height: 44px; }
 }
 
-.tool-tab-menu {
-  position: fixed;
-  inset: 0 auto auto 0;
-  margin: 0;
-  display: grid;
-  width: min(240px, calc(100vw - 16px));
-  max-height: calc(100dvh - 16px);
-  overflow-y: auto;
-  border: 1px solid var(--border-1);
-  border-radius: var(--radius);
-  background: var(--surface-1);
-  color: var(--text-1);
-  padding: 6px;
-  box-shadow: var(--elevation-panel);
-}
-
 #workspace-tool-actions, .map-inspection-panels > .task-page {
   padding: 17px 19px 20px;
   overflow: auto;
@@ -4255,12 +4233,10 @@ article.raster-histogram-summary {
 .feature-analysis details[open] { display: grid; gap: 6px; }
 .feature-analysis-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .feature-analysis output { display: block; }
-.task-history .tool-tab-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; }
+.task-history .open-view-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; }
 .retained-task-context { grid-column: 1 / -1; padding: 0 8px 5px; color: var(--text-2); overflow-wrap: anywhere; }
-.task-history .tool-tab { flex: 1; text-align: start; white-space: normal; }
-.task-history .tool-tab[aria-current="page"] { font-weight: 650; background: var(--surface-selected); }
-.task-history .tool-tab-close { display: inline-flex; align-items: center; justify-content: center; }
-.tool-tab-menu:not(:popover-open) { display: none; }
+.task-history .open-view-button { flex: 1; text-align: start; white-space: normal; }
+.task-history .open-view-close { display: inline-flex; align-items: center; justify-content: center; }
 .workspace-tool-actions-group { border-top: 1px solid var(--border-1); }
 /* Overflow uses plain contextual rows; primary and secondary controls retain their roles. */
 .workspace-tool-action {
@@ -4350,33 +4326,15 @@ article.raster-histogram-summary {
 
 .map-inspection-raster-feedback { margin: 0; color: var(--text-2); font-size: var(--font-size-support); overflow-wrap: anywhere; }
 .map-inspection-raster-feedback[hidden] { display: none; }
-.tool-tab-bar {
-  display: flex;
-  align-items: stretch;
-  min-width: 0;
-  background: var(--surface-4);
-  box-shadow: inset 0 -1px var(--border-1);
-  font-size: var(--font-size-ui);
-}
-.tool-tab-list {
-  position: relative;
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  overflow: clip;
-}
-/* Revealing a tab from overflow must make both buttons focusable immediately. */
-.tool-tab-item, .tool-tab-item > button { transition-property: none; }
-.tool-tab-item {
+.open-view-row {
   display: inline-flex;
   flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
   box-shadow: inset -1px 0 var(--border-1);
 }
-.tool-tab,
-.tool-tab-close,
-.tool-tab-index {
+.open-view-button,
+.open-view-close {
   flex: 0 0 auto;
   min-height: 32px;
   padding: 4px 9px;
@@ -4388,61 +4346,18 @@ article.raster-histogram-summary {
   white-space: nowrap;
   cursor: pointer;
 }
-.tool-tab { position: relative; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.tool-tab-item > .tool-tab { flex-shrink: 1; min-width: 0; }
-.tool-tab-close { min-width: 26px; padding: 0 4px; font-size: 1.1rem; }
-.tool-tab:not([data-open="true"]) + .tool-tab-close { display: none; }
-.tool-tab-list > [data-overflow="true"] { position: absolute; inset-inline-start: 0; visibility: hidden; }
-.tool-tab:disabled { opacity: var(--disabled-opacity); cursor: default; }
-.tool-tab:not(:disabled, [aria-selected="true"]):hover,
-.tool-tab-index:hover,
-.tool-tab-close:hover {
+.open-view-button { position: relative; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.open-view-row > .open-view-button { flex-shrink: 1; min-width: 0; }
+.open-view-close { min-width: 26px; padding: 0 4px; font-size: 1.1rem; }
+.open-view-button:disabled { opacity: var(--disabled-opacity); cursor: default; }
+.open-view-button:not(:disabled):hover,
+.open-view-close:hover {
   background: var(--surface-hover);
   color: var(--brand-hover);
 }
-.tool-tab-list > .tool-tab[aria-selected="true"],
-.tool-tab-item:has(> [aria-selected="true"]) {
-  background: var(--surface-1);
-  color: var(--text-1);
-  box-shadow: inset 0 3px var(--brand), inset 1px 0 var(--border-1), inset -1px 0 var(--border-1);
-}
-.tool-tab-item > .tool-tab[aria-selected="true"] { color: var(--text-1); }
-.tool-tab-bar button:focus-visible { outline-offset: -3px; }
-.tool-tab-index { position: relative; border-inline-start: 1px solid var(--border-1); }
-.tool-tab-index[data-unread="true"]::after {
-  content: ""; position: absolute; inset-block-start: 3px; inset-inline-end: 5px;
-  width: 6px; height: 6px; border-radius: 50%; background: var(--brand);
-}
-.tool-tab-menu { grid-template-columns: minmax(0, 1fr) auto; font-size: var(--font-size-ui); }
-.tool-tab-menu [role="menuitemradio"] { grid-column: 1; }
-.tool-tab-menu button {
-  position: relative;
-  display: grid;
-  width: 100%;
-  padding: 6px 26px 6px 8px;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text-1);
-  font: inherit;
-  text-align: start;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.tool-tab-menu button:is(:hover, :focus-visible):not(:disabled) { background: var(--surface-hover); }
-.tool-tab-menu button:disabled { opacity: var(--disabled-opacity); cursor: default; }
-.tool-tab-menu .tool-tab-menu-close { grid-column: 2; min-width: 32px; padding: 4px 8px; place-content: center; font-size: 1.1rem; }
-.tool-tab-menu button[aria-checked="true"]::after {
-  content: "✓" / ""; position: absolute; inset: 6px 8px auto auto; color: var(--brand-press);
-}
-.tool-tab-menu small { color: var(--text-2); font-size: var(--font-size-support); }
-.tool-tab-item[hidden],
-.tool-tab[hidden],
-.tool-tab-index[hidden],
-.tool-tab-menu [hidden] { display: none; }
+.open-view-row[hidden], .open-view-button[hidden] { display: none; }
 @media (pointer: coarse) {
-  .tool-tab, .tool-tab-close, .tool-tab-index, .tool-tab-menu button { min-height: 44px; min-width: 44px; }
-  .tool-tab-menu .tool-tab-menu-close { min-width: 44px; }
+  .open-view-button, .open-view-close { min-height: 44px; min-width: 44px; }
 }
 
 .map-inspection-panels {
@@ -4455,11 +4370,11 @@ article.raster-histogram-summary {
   overflow: hidden;
 }
 
-.tool-tab[data-unread="true"]::after {
+.open-view-button[data-unread="true"]::after {
   content: ""; position: absolute; inset: 3px 3px auto auto;
   width: 6px; height: 6px; border-radius: 50%; background: var(--brand);
 }
-.tool-tab[data-loading="true"]::after {
+.open-view-button[data-loading="true"]::after {
   content: "";
   position: absolute; inset: 2px 2px auto auto;
   width: 9px; height: 9px;
@@ -4472,9 +4387,7 @@ article.raster-histogram-summary {
 [data-inspection-loading="true"] #vector-feature-result { opacity: 0.35; }
 @keyframes map-inspection-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  /* A tab revealed from overflow must accept focus during the same keypress. */
-  .tool-tab { transition-property: none; }
-  .tool-tab[data-loading="true"]::after { animation: none; }
+  .open-view-button[data-loading="true"]::after { animation: none; }
 }
 
 .map-inspection-panels > .task-page { flex: 1; }
