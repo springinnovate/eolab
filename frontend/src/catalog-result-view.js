@@ -30,6 +30,13 @@ export function createCatalogResultView({
     title.textContent = presentation.filename;
     title.title = presentation.fullTitle;
     element.append(title);
+    const access = item.properties?.["eolab:license-access"];
+    if (access && access.allowed?.view !== true) {
+        const label = documentContext.createElement("small");
+        label.className = "catalog-result-context";
+        label.textContent = access.view === "disabled" ? "Viewing unavailable" : "Key required to open";
+        element.append(label);
+    }
     if (presentation.context !== null) {
         const context = documentContext.createElement("span");
         context.className = "catalog-result-context";
@@ -118,7 +125,7 @@ export function createCatalogResultView({
         update({ visualization, supported, retained, removalTarget, canZoom, canStyle, pendingAction, feedback }) {
             onMap.hidden = !retained;
             mapButton.hidden = !supported;
-            mapButton.disabled = pendingAction !== null;
+            mapButton.disabled = pendingAction !== null || (!retained && Boolean(access && !access.allowed?.view));
             styleButton.hidden = !canStyle;
             styleButton.disabled = !canStyle || pendingAction !== null;
             zoomButton.hidden = !retained;

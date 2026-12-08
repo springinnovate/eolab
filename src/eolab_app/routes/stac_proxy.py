@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 import httpx2
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from eolab_app.catalog.public_metadata import copy_public_catalog_metadata
+from eolab_app.catalog.public_metadata import public_catalog_result
 
 NumberMatchedEstimateLookup = Callable[[bytes, int], Awaitable[bool]]
 
@@ -102,7 +102,7 @@ def create_stac_proxy_router(
             media_type = response_content_type.partition(";")[0]
             if media_type == "application/json" or media_type.endswith("+json"):
                 response_body = json.dumps(
-                    copy_public_catalog_metadata(catalog_response.json())
+                    await public_catalog_result(catalog_response.json())
                 ).encode("utf-8")
         if (
             catalog_response.is_success

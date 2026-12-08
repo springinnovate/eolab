@@ -177,7 +177,7 @@ class RasterPublicationService:
         async with self._publish_lock:
             await self._publisher.publish(resource_name, source_path)
             layer_name = f"{GEOSERVER_WORKSPACE_NAME}:{resource_name}"
-            self._raster_registry.authorize(layer_name)
+            self._raster_registry.authorize(layer_name, (request.collection_id, request.item_id))
             return PublishedRaster(
                 layerName=layer_name,
                 bbox=tuple(item["bbox"]),
@@ -207,6 +207,7 @@ class RasterPublicationService:
             async with read_lock:
                 record = self._observations.get(selection)
                 if record is not None:
+                    await self._catalog.get_item(selection)
                     return record.published
                 async with self._source_access.open_for_metadata(
                     self._slots, selection
@@ -237,7 +238,7 @@ class RasterPublicationService:
                     record = _TemporalPublication(published)
                     self._observations[selection] = record
                     self._temporal_layers[published.layer_name] = record
-                    self._raster_registry.authorize(published.layer_name)
+                    self._raster_registry.authorize(published.layer_name, (selection.collection_id, selection.item_id))
                     return published
 
     @asynccontextmanager

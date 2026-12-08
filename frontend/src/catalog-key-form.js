@@ -45,7 +45,7 @@ export function initializeCatalogKeyForm(root) {
             value.value = "";
             await showGroups();
             status.textContent = method === "POST" ? "Access key accepted for this browser session." : "Catalog access ended.";
-            root.dispatchEvent(new Event("eolab-catalog-access-changed"));
+            root.querySelector("#refresh-catalog")?.click();
         } catch (error) { status.textContent = error.message; }
     }
     form.addEventListener("submit", event => { event.preventDefault(); void changeAccess("POST"); });

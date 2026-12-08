@@ -125,14 +125,16 @@ class VectorPublicationService:
         item = await self._catalog.get_item(request)
         source = self._source_resolver.resolve(item)
         return await self.publish_layer(
-            get_catalog_vector_layer(item, source, "Visualization")
+            get_catalog_vector_layer(item, source, "Visualization"),
+            catalog_item=(request.collection_id, request.item_id),
         )
 
-    async def publish_layer(self, layer: VectorLayer) -> PublishedVector:
+    async def publish_layer(self, layer: VectorLayer, *, catalog_item: tuple[str, str] | None = None) -> PublishedVector:
         """Display an authorized catalog, uploaded or generated vector through GeoServer.
 
         Args:
             layer: Original file and metadata supplied by its source owner.
+            catalog_item: Catalog identity to reauthorize before serving each map image.
 
         Returns:
             WMS layer name, bounds and the geometry's default appearance.
@@ -162,6 +164,7 @@ class VectorPublicationService:
                 layer_name,
                 source,
                 style_name,
+                catalog_item=catalog_item,
                 inspection_layer_name=(
                     f"{GEOSERVER_WORKSPACE_NAME}:"
                     f"{original_vector_resource_name(layer.resource_name)}"

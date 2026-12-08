@@ -148,18 +148,24 @@ class PublishedRasterRegistry:
 
     def __init__(self) -> None:
         """Create an empty process-local raster authorization registry."""
-        self._layers: set[str] = set()
+        self._layers: dict[str, tuple[str, str] | None] = {}
 
     def authorize(
         self,
         layer_name: str,
+        catalog_item: tuple[str, str] | None = None,
     ) -> None:
         """Record authorization for a published immutable raster.
 
         Args:
             layer_name: Workspace-qualified GeoServer layer name.
+            catalog_item: Catalog collection and item for mounted or temporal data.
         """
-        self._layers.add(layer_name)
+        self._layers[layer_name] = catalog_item
+
+    def catalog_item(self, layer_name: str) -> tuple[str, str] | None:
+        """Return the catalog identity behind a registered layer, including temporal slices."""
+        return self._layers.get(layer_name)
 
     def require_current(self, layer_name: str) -> PublishedRasterAuthorization:
         """Look up an authorized raster layer.
@@ -185,4 +191,4 @@ class PublishedRasterRegistry:
         Args:
             layer_name: Exact workspace-qualified raster publication.
         """
-        self._layers.discard(layer_name)
+        self._layers.pop(layer_name, None)

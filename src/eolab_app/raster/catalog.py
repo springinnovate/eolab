@@ -8,6 +8,7 @@ from eolab_app.raster.source_models import (
 )
 
 import httpx2
+from eolab_app.catalog.data_permissions import require_catalog_use
 
 from eolab_app.raster.errors import (
     RasterNotFoundError,
@@ -83,4 +84,5 @@ class StacRasterCatalog:
             raise RasterUpstreamError(
                 "The STAC catalog returned an invalid Item"
             )
+        await require_catalog_use(item)
         return item

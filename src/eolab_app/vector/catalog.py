@@ -3,6 +3,7 @@
 from typing import Any
 
 import httpx2
+from eolab_app.catalog.data_permissions import require_catalog_use
 
 from eolab_app.vector.errors import VectorNotFoundError, VectorUpstreamError
 from eolab_app.vector.models import CatalogVectorRequest
@@ -74,6 +75,7 @@ class StacVectorCatalog:
             raise VectorUpstreamError(
                 "The STAC catalog returned an invalid Item"
             )
+        await require_catalog_use(item)
         return item
 
     async def upsert_item(
