@@ -110,7 +110,7 @@ test("the sidebar keeps catalog and rendering diagnostics behind one footer acti
     assert.doesNotMatch(panel.source, /role="tab(?:list|panel)?"/);
     assert.match(
         panel.source,
-        /id="toggle-operational-status"[^>]*aria-label="Catalog &amp; rendering"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>\s*Catalog &amp; rendering\s*<\/button>/s
+        /id="toggle-operational-status"[^>]*aria-label="Catalog &amp; rendering"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*Catalog &amp; rendering\s*<\/button>/s
     );
     assert.match(
         panel.source,
@@ -672,6 +672,7 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
 
 test("Map options groups bulk visibility beside the layer list", () => {
     const body = requireElementRange("map-options");
+    assert.match(body.source, /<summary[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*Map options\s*<\/summary>/s);
     for (const [id, text] of [
         ["map-layers-show-all", "Show all"], ["map-layers-hide-all", "Hide all"],
     ]) {
@@ -699,7 +700,7 @@ test("Add data owns uploads and memberships, and Map layers owns new drawings", 
     assert.doesNotMatch(layers.source, /id="open-annotations"/);
     assert.doesNotMatch(MARKUP, /id="create-annotation-layer"/);
     assert.match(uploads.source, /id="upload-polygons"[^>]*>Upload a file<\/button>/);
-    assert.match(layers.source, /id="draw-private-polygon"[^>]*>[^<]*New drawing layer<\/button>/);
+    assert.match(layers.source, /id="draw-private-polygon"[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*New drawing layer\s*<\/button>/s);
     assert.doesNotMatch(layers.source, /Import polygons|id="(?:import-annotation-geojson|annotation-geojson-file)"/);
     assert.ok(annotations.start > inspection.start && annotations.end < inspection.end);
     for (const id of ["annotation-save-status", "annotation-panel-content"]) {
