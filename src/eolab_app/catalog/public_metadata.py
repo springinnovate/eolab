@@ -43,6 +43,7 @@ def copy_public_catalog_metadata(value: JsonValue) -> JsonValue:
                 "eolab:vector-field-values",
                 "eolab:asset-source",
                 "eolab:descriptor-source",
+                "eolab:access-rules",
             }
         }
     if isinstance(value, list):

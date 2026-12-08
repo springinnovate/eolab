@@ -14,6 +14,7 @@ from eolab_app.catalog.handlers import (
     create_default_dataset_handler_registry,
 )
 from eolab_app.catalog.models import DatasetCandidate, DatasetMetadataResult
+from eolab_app.catalog.folder_access import apply_folder_access
 from eolab_app.catalog.descriptor_contract import NONSPATIAL_COLLECTION_ID
 from eolab_app.execution.bounded_process import stop_if_parent_dies
 from eolab_app.execution.request_workers import run_worker_read
@@ -272,6 +273,7 @@ def build_dataset_metadata(
     try:
         items = active_handlers.build_items(source_root, dataset_candidate)
         for item in items:
+            apply_folder_access(source_root, dataset_path, item)
             if (
                 item["geometry"] is None
                 and item["collection"] != NONSPATIAL_COLLECTION_ID

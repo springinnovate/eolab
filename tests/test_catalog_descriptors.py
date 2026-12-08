@@ -214,6 +214,51 @@ def test_raster_adopts_sidecar_without_changing_identity_or_physical_metadata(
     assert writer.write_session.items[key]["assets"]["data"]["href"] == source.as_uri()
 
 
+@pytest.mark.parametrize("described", [False, True])
+def test_guarded_raster_remains_searchable_after_guard_edit(
+    tmp_path: Path, described: bool
+) -> None:
+    """Exercise guard inheritance and fail-closed refresh on a real scanner result."""
+    root = tmp_path / "restricted_by_license"
+    group = root / "basins"
+    group.mkdir(parents=True)
+    (root / "eolab-access.yaml").write_text(
+        "schema: eolab/access/v1\nadmin_group: data-admins\nrecursive: true\n"
+        "defaults: {view: key_required, analyze: key_required, downloads: disabled, shared_maps: disabled}\n"
+    )
+    guard = group / "eolab-access.yaml"
+    guard.write_text(
+        "schema: eolab/access/v1\naccess_group: basins\nrecursive: true\n"
+        "provider: Example provider\nlicense: {status: documented, summary: Workshop use only, url: 'https://example.org/terms'}\n"
+    )
+    source = group / "depth.tif"
+    write_raster(source)
+    if described:
+        write_descriptor(
+            group / "depth.tif.eolab.yaml",
+            descriptor_document(source.name, kind="raster"),
+        )
+    writer = RecordingCatalogWriter()
+    assert scan(tmp_path, writer)["failed"] == 0
+    key, item = next(iter(writer.write_session.items.items()))
+    public = copy_public_catalog_metadata(item)
+    access = public["properties"]["eolab:license-access"]
+    assert access["view"] == "key_required"
+    assert access["downloads"] == "disabled"
+    assert access["terms"][0]["license"]["summary"] == "Workshop use only"
+    assert access["terms"][0]["license"]["url"] == "https://example.org/terms"
+    assert source.as_uri() not in json.dumps(public)
+    assert "data-admins" not in json.dumps(public)
+    assert "basins" in item["properties"]["eolab:access-rules"][0]["groups"]
+    guard.write_text("schema: invalid\n")
+    assert scan(tmp_path, writer)["failed"] == 0
+    assert set(writer.write_session.items) == {key}
+    assert (
+        writer.write_session.items[key]["properties"]["eolab:license-access"]["view"]
+        == "disabled"
+    )
+
+
 def test_nonspatial_admission_never_reads_payload_and_retires_changed_ids(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
