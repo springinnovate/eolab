@@ -33,6 +33,7 @@ from eolab_app.processing.model_definitions import (
 )
 from eolab_app.processing.models import (
     JobFailureResponse,
+    JobState,
     JobProgressResponse,
     JobResponse,
     OpaqueId,
@@ -349,6 +350,15 @@ class ModelDeletionUndo(ModelSchema):
 
     deletionId: OpaqueId
     expiresAt: AwareDatetime
+
+
+class JobCleanupReceipt(ModelSchema):
+    """Acknowledge an owned lifecycle change when the result is no longer accessible."""
+
+    jobId: OpaqueId
+    operation: str
+    status: JobState
+    deletionUndo: ModelDeletionUndo | None = None
 
 
 class ModelIdentity(ModelReference):

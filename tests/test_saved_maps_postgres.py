@@ -114,7 +114,7 @@ def test_shared_map_publication_and_viewer_permissions(
             "collection": collection,
             "id": item,
             "properties": properties,
-            "assets": {"data": {}},
+            "assets": {"data": {}, "attachment": {}},
         }
 
     app = FastAPI()
@@ -127,13 +127,13 @@ def test_shared_map_publication_and_viewer_permissions(
 
     @app.get("/dataset/{collection}/{item}/{action}")
     async def read_dataset(
-        collection: str, item: str, action: Action
+        collection: str, item: str, action: Action, asset: str | None = None
     ) -> dict[str, bool]:
         """Serve a test value through the same item authorization used by interactive data routes."""
         await require_catalog_use(
             await lookup(collection, item),
             action,
-            "data" if action == "downloads" else None,
+            "data" if action == "downloads" else asset,
         )
         return {"available": True}
 
@@ -203,6 +203,18 @@ def test_shared_map_publication_and_viewer_permissions(
         for action in ("view", "analyze"):
             assert guest.get(data + action, headers=context).is_success
         assert guest.get(data + "view").status_code == 403
+        assert (
+            guest.get(
+                data + "analyze", params={"asset": "data"}, headers=context
+            ).status_code
+            == 200
+        )
+        assert (
+            guest.get(
+                data + "analyze", params={"asset": "attachment"}, headers=context
+            ).status_code
+            == 403
+        )
         assert guest.get(data + "downloads", headers=context).status_code == 403
         assert guest.get(data + "shared_maps", headers=context).status_code == 403
         assert (
@@ -260,6 +272,18 @@ def test_shared_map_publication_and_viewer_permissions(
             BASE + "/download-map/unlock", json={"password": consent["password"]}
         ).is_success
         assert guest.get(data + "downloads", headers=second_context).is_success
+        assert (
+            guest.get(
+                data + "analyze", params={"asset": "data"}, headers=context
+            ).status_code
+            == 200
+        )
+        assert (
+            guest.get(
+                data + "analyze", params={"asset": "attachment"}, headers=context
+            ).status_code
+            == 403
+        )
         assert guest.get(data + "downloads", headers=context).status_code == 403
         rule["shared_maps"] = "disabled"
         assert guest.get(url).status_code == 403

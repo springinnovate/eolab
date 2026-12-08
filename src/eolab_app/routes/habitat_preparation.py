@@ -26,6 +26,7 @@ from eolab_app.processing.models import (
     JobResultResponse,
     ProcessingError,
 )
+from eolab_app.processing.model_run_contracts import JobCleanupReceipt
 from eolab_app.processing.service import ProcessingService
 from eolab_app.routes.admin_auth import create_administrator_dependency
 from eolab_app.routes.processing import JobDownloadResponse, RequestSizeLimitedRoute
@@ -325,7 +326,9 @@ def create_habitat_preparation_router(
         return await service.get_habitat_input_preparation(job_id)
 
     @router.post(
-        "/{job_id}/cancel", status_code=202, response_model=HabitatPreparationHistoryJob
+        "/{job_id}/cancel",
+        status_code=202,
+        response_model=HabitatPreparationHistoryJob | JobCleanupReceipt,
     )
     async def cancel_preparation(job_id: PreparationJobId) -> dict[str, object]:
         """Stop a preparation while preserving cached tiles and already queued children.

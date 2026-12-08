@@ -212,6 +212,20 @@ def test_two_browsers_join_during_preparation_and_download_independently(
             """
             calls.append(args[0])
             if len(calls) == 1:
+                closed = mounted_geotiff_item(source.as_uri())
+                closed["properties"][RULES_KEY] = [CLOSED.model_dump()]
+                app.state.additional_raster_items[SOURCE["itemId"]] = closed
+                denied = second.post(
+                    endpoint,
+                    json={**other_inputs, "requestId": uuid4().hex},
+                    headers=HEADERS,
+                )
+                assert denied.status_code == 403
+                with psycopg.connect(store.conninfo) as connection:
+                    assert connection.execute(
+                        "SELECT count(*) FROM processing.job_subscribers"
+                    ).fetchone() == (1,)
+                del app.state.additional_raster_items[SOURCE["itemId"]]
                 response = second.post(
                     endpoint,
                     json={**other_inputs, "requestId": uuid4().hex},

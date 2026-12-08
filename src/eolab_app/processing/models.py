@@ -165,22 +165,25 @@ class JobProgressResponse(BaseModel):
     phase: str | None = None
 
 
+JobState = Literal[
+    "queued",
+    "running",
+    "cancelling",
+    "ready",
+    "failed",
+    "cancelled",
+    "interrupted",
+    "expired",
+    "deleted",
+]
+
+
 class JobResponse(BaseModel):
     """Shared owned job lifecycle, independent of operation inputs and algorithms."""
 
     jobId: OpaqueId
     operation: str
-    status: Literal[
-        "queued",
-        "running",
-        "cancelling",
-        "ready",
-        "failed",
-        "cancelled",
-        "interrupted",
-        "expired",
-        "deleted",
-    ]
+    status: JobState
     createdAt: datetime
     updatedAt: datetime
     expiresAt: datetime

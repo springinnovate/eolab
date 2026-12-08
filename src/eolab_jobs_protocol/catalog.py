@@ -55,7 +55,19 @@ def _catalog_signature(
 def encode_catalog_request(
     secret: str, method: str, path: str, body: bytes, access: JobCatalogAccess
 ) -> str:
-    """Authenticate exact internal request bytes, selected datasets and session references."""
+    """Sign a Jobs request carrying catalog access from the trusted application.
+
+    Args:
+        secret: Deployment's private service credential.
+        method: HTTP method sent to Jobs.
+        path: Exact API path, including a run identifier for a result.
+        body: Serialized request bytes.
+        access: Original datasets and references to revocable sessions.
+
+    Returns:
+        Header value authenticating this request and its catalog context together.
+    """
+
     encoded = urlsafe_b64encode(
         access.model_dump_json(exclude_defaults=True).encode()
     ).decode()

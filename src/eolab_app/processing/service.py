@@ -14,6 +14,7 @@ from pydantic import TypeAdapter
 from eolab_app.catalog.data_permissions import CatalogPermissionDenied, CatalogSubject
 from eolab_jobs_protocol.catalog import CATALOG_USES, CatalogUse
 from eolab_app.catalog.job_access import (
+    CatalogInputUnavailable,
     CatalogLookup,
     SubjectGrants,
     check_catalog_inputs,
@@ -419,11 +420,14 @@ class ProcessingService:
         )
         self._upload_admission_lock = asyncio.Lock()
 
-    async def _require_catalog_inputs(self, inputs: tuple[CatalogUse, ...]) -> None:
+    async def _require_catalog_inputs(
+        self, inputs: tuple[CatalogUse, ...], *, admission: bool = False
+    ) -> None:
         """Require the current session to have each recorded catalog permission.
 
         Args:
             inputs: The underlying catalog items and the operations performed on them.
+            admission: Report a missing source as an invalid new input, preserving the model submission contract.
 
         Raises:
             ProcessingError: A dataset is unavailable, its policy denies access, or the catalog is offline.
@@ -437,6 +441,8 @@ class ProcessingService:
         try:
             await check_catalog_inputs(inputs, self.catalog_lookup)
         except CatalogPermissionDenied as error:
+            if admission and isinstance(error, CatalogInputUnavailable):
+                raise ProcessingError("source_unavailable", str(error), 422) from error
             raise ProcessingError(
                 "catalog_permission_denied", str(error), 403
             ) from error
@@ -565,7 +571,7 @@ class ProcessingService:
         direct = calculation_catalog_inputs(
             operation, rasters, selections.values(), copied_raster=copied_raster
         )
-        await self._require_catalog_inputs(direct)
+        await self._require_catalog_inputs(direct, admission=True)
         uses = dict.fromkeys(direct)
         parents = dict.fromkeys(
             source.job_id

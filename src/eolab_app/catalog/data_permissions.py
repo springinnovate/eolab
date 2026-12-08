@@ -13,7 +13,7 @@ from eolab_jobs_protocol.catalog import (
     current_worker_catalog,
 )
 
-from eolab_app.catalog.asset_access import get_asset_source_href
+from eolab_app.catalog.asset_access import get_asset_source_href, primary_asset_keys
 from eolab_app.catalog.folder_access import (
     Action,
     CLOSED,
@@ -165,8 +165,17 @@ async def require_catalog_use(
     if use is not None:
         if permits(rules, use, frozenset()):
             return True
+        # The published layer grants mapping and analysis of its primary files.
+        # Each original download still needs a grant for that specific asset.
+        grant_asset = asset_key
+        if (
+            asset_key
+            and use in {"view", "analyze"}
+            and asset_key in primary_asset_keys(item)
+        ):
+            grant_asset = None
         if request and await request.allows(
-            (item["collection"], item["id"]), use, rules, asset_key
+            (item["collection"], item["id"]), use, rules, grant_asset
         ):
             return True
     raise CatalogPermissionDenied(

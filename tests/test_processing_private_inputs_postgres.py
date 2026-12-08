@@ -35,6 +35,10 @@ from eolab_app.routes.catalog_permissions import (
     grants_for_catalog_subject,
 )
 from eolab_app.routes.processing import create_processing_router
+from eolab_app.processing.source_access import create_model_source_files
+from eolab_app.raster.publication import RasterPublicationService
+from eolab_app.raster.source_access import RasterSourceAccess
+from eolab_app.source_files import SourceFileError
 from app_support import mounted_geotiff_item
 from pydantic import TypeAdapter
 
@@ -164,7 +168,19 @@ def test_revoke_key_after_a_chained_model_and_transfer(
         completed = client.get(status_url).json()
         assert completed["status"] == "ready", completed
         owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
+        published = RasterPublicationService(
+            Mock(),
+            Mock(),
+            Mock(),
+            Mock(),
+            Mock(),
+            source_access=RasterSourceAccess(
+                worker.authorizer, create_model_source_files(service)
+            ),
+        )
+        layer = f"eolab:model_{parent['jobId']}_{parent['artifactId']}"
         with recorded_catalog_session(subject, service.subject_grants):
+            assert asyncio.run(published.authorize_layers((layer,), owner, None))
             transfer = asyncio.run(
                 service.download_model_artifact(
                     owner, parent["jobId"], parent["artifactId"]
@@ -177,6 +193,12 @@ def test_revoke_key_after_a_chained_model_and_transfer(
         assert client.get(file_url, headers=credentials).status_code == 200
         assert client.get(completed["result"]["url"]).status_code == 200
         keys.revoke(key.key.id)
+        with (
+            recorded_catalog_session(subject, service.subject_grants),
+            pytest.raises(SourceFileError) as denied,
+        ):
+            asyncio.run(published.authorize_layers((layer,), owner, None))
+        assert denied.value.status == 403
         assert (
             client.post(
                 "/api/processing/model-runs", json=request, headers=HEADERS

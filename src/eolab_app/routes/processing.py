@@ -56,6 +56,7 @@ from eolab_app.processing.model_run_contracts import (
     ModelRunRequest,
     ModelArtifactManifest,
     ModelDeletionAction,
+    JobCleanupReceipt,
 )
 from eolab_app.routes.processing_events import JobEventResponse
 from eolab_app.routes.model_input_stream import ModelInputStream
@@ -1125,7 +1126,7 @@ def create_processing_router(
     @router.post(
         "/jobs/{job_id}/cancel",
         status_code=202,
-        response_model=SupportedJobResponse,
+        response_model=SupportedJobResponse | JobCleanupReceipt,
         openapi_extra=MUTATION_SCHEMA,
     )
     async def cancel_job(
@@ -1155,7 +1156,7 @@ def create_processing_router(
 
     @router.delete(
         "/jobs/{job_id}",
-        response_model=SupportedJobResponse,
+        response_model=SupportedJobResponse | JobCleanupReceipt,
         openapi_extra=MUTATION_SCHEMA,
     )
     async def delete_job(
@@ -1188,7 +1189,7 @@ def create_processing_router(
 
     @router.post(
         "/jobs/{job_id}/deletion/{action}",
-        response_model=ModelJobResponse,
+        response_model=ModelJobResponse | JobCleanupReceipt,
         openapi_extra=MUTATION_SCHEMA,
     )
     async def resolve_model_deletion(

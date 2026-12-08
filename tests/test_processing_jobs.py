@@ -145,10 +145,11 @@ def boundary(tmp_path: Path, store: PostgresJobStore) -> Any:
                 if selected
                 else httpx2.Response(404)
             )
-        return httpx2.Response(
-            200,
-            json=additional_raster_items.get(request.url.path.rsplit("/", 1)[-1], item),
+        identifier = request.url.path.rsplit("/", 1)[-1]
+        selected = additional_raster_items.get(
+            identifier, item if identifier == item["id"] else None
         )
+        return httpx2.Response(200, json=selected) if selected else httpx2.Response(404)
 
     catalog_client = httpx2.AsyncClient(transport=httpx2.MockTransport(catalog))
     authorizer = CatalogRasterSourceAuthorizer(
@@ -462,7 +463,8 @@ def test_catalog_job_reauthorizes_after_restart_and_preserves_ready_result(
         json={**plan, "requestId": uuid4().hex},
         headers=HEADERS,
     )
-    assert rejected.status_code == 403
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["code"] == "source_unavailable"
     assert not asyncio.run(worker.run_once())
     assert client.get(f"/api/processing/jobs/{job['jobId']}/result").status_code == 403
 

@@ -34,8 +34,9 @@ def sign_catalog_request(
         handoff: True only for an app-owned adapter that has authorized any private source leases.
 
     Returns:
-        Private signed header, omitted for anonymous requests without catalog inputs.
+        Private signed header, omitted when the client has no application request or signing credential.
     """
+
     request = current_catalog_request.get()
     if not secret or not request:
         return {}
@@ -91,6 +92,10 @@ def recorded_catalog_session(
         current_catalog_request.reset(token)
 
 
+class CatalogInputUnavailable(CatalogPermissionDenied):
+    """The catalog no longer has an item or asset needed by a calculation."""
+
+
 async def check_catalog_inputs(
     inputs: Iterable[CatalogUse], lookup: CatalogLookup
 ) -> None:
@@ -109,12 +114,12 @@ async def check_catalog_inputs(
         if identity not in items:
             item = await lookup(*identity)
             if item is None:
-                raise CatalogPermissionDenied(
+                raise CatalogInputUnavailable(
                     "A dataset used by this calculation is unavailable."
                 )
             items[identity] = item
         if use.asset and use.asset not in items[identity].get("assets", {}):
-            raise CatalogPermissionDenied(
+            raise CatalogInputUnavailable(
                 "An input file used by this calculation is unavailable."
             )
         await require_catalog_use(items[identity], use.action, use.asset)
