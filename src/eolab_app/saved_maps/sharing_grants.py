@@ -1,4 +1,4 @@
-"""Persist and verify the layer permissions and password for one published workshop revision."""
+"""Persist and verify the layer permissions and password for one published map revision."""
 
 from dataclasses import dataclass
 from hashlib import pbkdf2_hmac
@@ -8,35 +8,35 @@ from typing import Literal
 from pydantic import TypeAdapter
 from typing_extensions import TypedDict
 
-ParticipantUse = Literal["view", "analyze", "downloads"]
+ViewerUse = Literal["view", "analyze", "downloads"]
 
 
-class WorkshopLayerGrant(TypedDict):
+class SharedMapLayerGrant(TypedDict):
     """A publisher's allowed uses of one catalog layer and its source attachments."""
 
     collection: str
     item: str
-    actions: list[ParticipantUse]
+    actions: list[ViewerUse]
     groups: list[str]
     assets: list[str]
 
 
-STORED_WORKSHOP_GRANT = TypeAdapter(WorkshopLayerGrant)
+STORED_LAYER_GRANT = TypeAdapter(SharedMapLayerGrant)
 
 
 @dataclass(frozen=True)
-class WorkshopPublication:
+class ReviewedMapSharing:
     """Private per-dataset decisions stored atomically with one reviewed map revision."""
 
-    grants: list[WorkshopLayerGrant]
+    grants: list[SharedMapLayerGrant]
     verifier: str | None
 
 
 def password_verifier(password: str, salt: str | None = None) -> str:
-    """Derive the salted password verifier stored with a workshop map.
+    """Derive the salted password verifier stored with a password-protected map.
 
     Args:
-        password: Password submitted by a publisher or participant.
+        password: Password submitted by a publisher or viewer.
         salt: Stored hexadecimal salt when verifying an existing password.
             Omit it to generate a fresh salt at publication or rotation.
 

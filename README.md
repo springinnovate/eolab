@@ -1,6 +1,6 @@
 # EOLab
 
-EOLab is an open-source mapping tool for environmental teams. Track rainfall through time, measure forest biomass inside a proposed corridor, or estimate how many people live downstream of a restoration site. Workshop participants can open a shared map in their browsers and add field observations without creating an account.
+EOLab is an open-source mapping tool for environmental teams. Track rainfall through time, measure forest biomass inside a proposed corridor, or estimate how many people live downstream of a restoration site. People you share a map with can open it in their browsers and add field observations without creating an account.
 
 [Feature tour](#feature-tour) · [Deploy EOLab](#deploy-eolab) · [AI deployment prompt](#ask-an-ai-for-deployment-help)
 
@@ -197,7 +197,7 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 - **Bring a project boundary.** Under **Your uploads**, add a GeoJSON file or a GeoPackage containing one polygon layer to keep its attributes. Filter the layer to a country, watershed, or project group and use that selection for statistics or a model.
 - **Reshape a copy.** In **Map contents**, duplicate a GeoPackage polygon layer, choose **Edit geometry**, then click a polygon. Drag its vertices, click an edge to insert one, or hover or focus a vertex and press **Delete**. **Save changes** keeps the edited layer in your browser’s private uploads. Each save uses a file slot for seven days.
 - **Collect observations together.** Create a shared polygon layer or join one with a share code and contributor name. Everyone can see saved contributions and edit their own. **Share layer** makes a private drawing available for collaboration. Saved drawings and their filters can also define an analysis area.
-- **Publish a map.** Choose **Publish map**, enter a title and link name, and choose what visitors can use, including **Style editing** and **Run models**. Select **Create map link** and share the **Public map link**. Keep the **Private edit link** safe. Anyone with it can edit the map and use **Save changes for everyone** to update the same public link.
+- **Publish a map.** Choose **Publish map**, enter a title and link name, and choose what visitors can use, including **Style editing** and **Run models**. Select **Review and publish** to check the datasets and their licenses, then share the **Shared map link**. Keep the **Private edit link** safe. Anyone with it can edit the map and use **Save changes for everyone** to update the map at the same link.
 
 <details>
 <summary>Which files stay private, what expires, and what a download includes</summary>
@@ -253,7 +253,7 @@ Read .env.example, docker-compose.yml, and docker-compose.local.yml. Give me the
 <details>
 <summary>Upgrade an existing site</summary>
 
-Before upgrading, [check which published maps need attention](scripts/saved-map-upgrade/). Keep the map settings and shared-layer invitations for any maps you need to republish. If you still have the original map for an old `#view=` link, publish it again to get a **Public map link**. For the Site Condition workshop map, use the [migration command](src/eolab_app/saved_maps/migrate.py) to preserve its URL and shared drawings.
+Before upgrading, [check which published maps need attention](scripts/saved-map-upgrade/). Keep the map settings and shared-layer invitations for any maps you need to republish. If you still have the original map for an old `#view=` link, publish it again to get a **Shared map link**. For the Site Condition workshop map, use the [migration command](src/eolab_app/saved_maps/migrate.py) to preserve its URL and shared drawings.
 
 A site administrator can issue, replace, or revoke a **Private edit link** in **Published maps** at `/admin-eolab`.
 
@@ -317,7 +317,9 @@ Folder access declarations use `eolab-access.yaml` under `restricted_by_license/
 
 In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group and a recipient, and issue the key. Copy the entire block and deliver it privately. Recipients choose **Enter access key** in the Catalog actions menu. Each redemption lasts up to 12 hours in the browser session. Replacing or revoking a key immediately ends access from that key.
 
-When publishing a map, choose **Review and publish** to check the included datasets, license terms and participant permissions. If a guarded layer permits workshop sharing, confirm your permission and set a workshop password. Give participants the map link and password and keep the edit link private. Changing the map asks participants to enter the password again.
+For each catalog dataset in a shared map, **Review and publish** shows the license summary, a link to the full terms when available, and what viewers can do with that dataset. If a dataset cannot be shared, remove it to publish the map.
+
+When a map needs a password, confirm you have permission to share the listed datasets with anyone who has the map link and password. Set a **Map password**, then send the **Shared map link** and password to the people you choose. Keep the **Private edit link** for yourself. After you save changes to a password-protected map, viewers enter the password again.
 
 </details>
 

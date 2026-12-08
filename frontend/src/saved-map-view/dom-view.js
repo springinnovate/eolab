@@ -1,6 +1,6 @@
 /** DOM presentation and browser-link interaction for portable saved maps. */
 import { suggestMapLinkName } from "./api-client.js";
-import { reviewWorkshop, unlockWorkshop } from "./workshop-dialogs.js";
+import { reviewMapSharing, unlockSharedMap } from "./sharing-dialogs.js";
 import { VISITOR_CONTROLS_VERSION, visitorControlChoices, visitorInitialPanels } from "../visitor-controls.js";
 
 /** @typedef {ReadonlyArray<{id:string,title:string}>} PublisherModels */
@@ -221,7 +221,7 @@ export class SavedMapViewDomView {
                     input.focus();
                     input.select();
                 }
-                const label = privateLink ? "Private edit link" : "Public map link";
+                const label = privateLink ? "Private edit link" : "Shared map link";
                 this.publishStatus.textContent = result.copied ? `${label} copied.` : "Copy the selected link.";
             },
         };
@@ -366,32 +366,32 @@ export class SavedMapViewDomView {
      * Show the licenses and collect any required consent for the current map.
      * @param {Object} review Server's current license and operation disclosure.
      * @param {boolean} editing Whether the map already exists.
-     * @return {Promise<Object|undefined|null>} Workshop consent, public acceptance or cancellation.
+     * @return {Promise<Object|undefined|null>} Dataset sharing consent, public acceptance or cancellation.
      */
-    reviewWorkshop(review, editing) { return reviewWorkshop(this.document, review, editing); }
+    reviewMapSharing(review, editing) { return reviewMapSharing(this.document, review, editing); }
 
     /**
-     * Prompt for the participant password, allowing a retry on an incorrect entry.
+     * Prompt for the map password, allowing a retry on an incorrect entry.
      * @param {function(string):Promise<null>} submit Redeem the password for this map.
-     * @return {Promise<boolean>} Whether the participant unlocked the map.
+     * @return {Promise<boolean>} Whether the viewer unlocked the map.
      */
-    unlockWorkshop(submit) { return unlockWorkshop(this.document, submit); }
+    unlockSharedMap(submit) { return unlockSharedMap(this.document, submit); }
 
     /**
-     * Show separate public and private links with their own open and copy actions.
+     * Show the shared map link and private edit link, each with its own open and copy actions.
      * @param {string} slug Validated stored URL name.
      * @param {string} editToken Credential issued with the new map.
      * @return {void}
      */
     showPublishedMap(slug, editToken) {
-        const publicPath = `/maps/${encodeURIComponent(slug)}`;
-        const publicUrl = new URL(publicPath, this.location.href).href;
-        const editUrl = new URL(`${publicPath}/edit#${editToken}`, this.location.href).href;
+        const mapPath = `/maps/${encodeURIComponent(slug)}`;
+        const mapUrl = new URL(mapPath, this.location.href).href;
+        const editUrl = new URL(`${mapPath}/edit#${editToken}`, this.location.href).href;
         this.publishFields.hidden = true;
         this.publishSubmit.hidden = true;
         this.publishResult.hidden = false;
-        this.publishUrl.value = publicUrl;
-        this.publishOpen.href = publicUrl;
+        this.publishUrl.value = mapUrl;
+        this.publishOpen.href = mapUrl;
         this.publishEditLink.value = editUrl;
         this.publishOpenEditor.href = editUrl;
         this.publishClose.textContent = "Done";

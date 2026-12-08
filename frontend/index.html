@@ -2058,23 +2058,24 @@
       </form>
     </dialog>
 
-    <dialog id="workshop-review" class="saved-map-view-dialog" aria-labelledby="workshop-review-heading">
+    <dialog id="shared-map-review" class="saved-map-view-dialog" aria-labelledby="shared-map-review-heading">
       <form>
-        <h2 id="workshop-review-heading">Review datasets shared by this map</h2>
+        <h2 id="shared-map-review-heading">Review datasets shared by this map</h2>
         <ul data-datasets></ul>
         <div data-restricted>
-          <label><input name="confirmed" type="checkbox"> I have permission to share the listed datasets with workshop participants.</label>
-          <label data-password-label for="workshop-new-password">Workshop password</label>
-          <input id="workshop-new-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256">
+          <label><input name="confirmed" type="checkbox"> I have permission to share the listed datasets with anyone who has the map link and password.</label>
+          <label data-password-label for="shared-map-new-password">Map password</label>
+          <input id="shared-map-new-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256">
         </div>
         <div class="saved-map-view-dialog-actions"><button type="button" data-cancel>Back</button><button type="submit">Publish map</button></div>
       </form>
     </dialog>
-    <dialog id="workshop-unlock" class="saved-map-view-dialog" aria-labelledby="workshop-unlock-heading">
+    <dialog id="shared-map-unlock" class="saved-map-view-dialog" aria-labelledby="shared-map-unlock-heading">
       <form>
-        <h2 id="workshop-unlock-heading">Open workshop map</h2>
-        <label for="workshop-password">Workshop password</label>
-        <input id="workshop-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+        <h2 id="shared-map-unlock-heading">Open shared map</h2>
+        <label for="shared-map-password">Map password</label>
+        <input id="shared-map-password" name="password" type="password" autocomplete="current-password" maxlength="256" aria-describedby="shared-map-password-help" required>
+        <p id="shared-map-password-help">Ask the person who shared this map for its password.</p>
         <p role="status"></p>
         <div class="saved-map-view-dialog-actions"><button type="button" data-cancel>Cancel</button><button type="submit">Open map</button></div>
       </form>
@@ -2085,7 +2086,7 @@
         <p class="models-help" data-private-result-notice hidden>Private result previews will not be published. The shared map includes only its other saved layers.</p>
         <p>Create a named map with your selected layers, styling, and starting view. Viewers can explore it without the catalog.</p>
         <p>Uploaded polygons stay private to this browser. Other browsers can open the map, but cannot open your uploaded layers.</p>
-        <p>Drawings saved through Planning are included as linked layers. Anyone with this map link can read their latest saved polygons; only the browser that created a drawing can edit it.</p>
+        <p>Drawings saved through Planning are included as linked layers. People who can open this map can read the latest saved polygons. Only the browser that created a drawing can edit it.</p>
         <fieldset id="publish-map-fields">
           <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off"></label>
           <label>Map subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
@@ -2095,10 +2096,10 @@
           <p>Shared layers stay live. You'll get a private link to edit this map later.</p>
         </fieldset>
         <div id="publish-map-result" hidden>
-          <label>Public map link<input id="publish-map-url" readonly></label>
+          <label>Shared map link<input id="publish-map-url" readonly></label>
           <div class="saved-map-view-dialog-actions">
             <a id="publish-map-open" target="_blank" rel="noopener">Open shared map</a>
-            <button id="publish-map-copy" type="button" class="secondary-button">Copy public link</button>
+            <button id="publish-map-copy" type="button" class="secondary-button">Copy shared map link</button>
           </div>
           <label>Private edit link<input id="publish-map-edit-link" readonly spellcheck="false" aria-describedby="publish-map-edit-help"></label>
           <p id="publish-map-edit-help">Save this link somewhere private. Anyone with it can edit this map.</p>

@@ -32,15 +32,15 @@ from eolab_app.saved_maps.models import (
 )
 from eolab_app.saved_maps.store import SavedMapStore
 from eolab_app.routes.admin_auth import create_administrator_dependency
-from eolab_app.saved_maps.workshops import (
+from eolab_app.saved_maps.sharing import (
     MapPublicationRequest,
     MapRevisionRequest,
     PublicationReview,
 )
-from eolab_app.routes.workshop_access import (
-    WorkshopAccess,
-    WorkshopPassword,
-    workshop_cookie,
+from eolab_app.routes.shared_map_access import (
+    SharedMapAccess,
+    MapPassword,
+    map_session_cookie_name,
 )
 
 
@@ -166,7 +166,7 @@ class SavedMapRoute(APIRoute):
             try:
                 response = await handler(request)
             except RequestValidationError as error:
-                # Pydantic's input may contain the entire map and its workshop password.
+                # Pydantic's input may contain the entire map and its map password.
                 issues = [
                     {key: issue[key] for key in ("type", "loc", "msg")}
                     for issue in error.errors()
@@ -195,13 +195,13 @@ class SavedMapRoute(APIRoute):
 
 
 def create_saved_maps_router(
-    store: SavedMapStore, workshops: WorkshopAccess | None = None
+    store: SavedMapStore, map_access: SharedMapAccess | None = None
 ) -> APIRouter:
     """Register named-map endpoints and retry schema setup without blocking other APIs.
 
     Args:
         store: PostgreSQL persistence owned by saved maps.
-        workshops: Site-owned catalog eligibility and map-scoped permission decisions.
+        map_access: Site-owned catalog eligibility and map-scoped permission decisions.
 
     Returns:
         Router with independently initialized storage.
@@ -260,7 +260,7 @@ def create_saved_maps_router(
         request: Request,
         x_eolab_saved_maps: Annotated[str, Header(pattern="^1$")],
     ) -> PublicationReview:
-        """List every included dataset, license and participant use before publication.
+        """List every included dataset, license and permitted use before publication.
 
         Args:
             view: Map captured by the creator.
@@ -274,24 +274,24 @@ def create_saved_maps_router(
             SavedMapError: If current layer permissions cannot be reviewed.
         """
         require_same_site_map_write(request, "Review map sharing on this site.")
-        if workshops is None:
-            raise SavedMapError(503, "Workshop review is unavailable.")
-        review, _ = await workshops.review(view, request)
+        if map_access is None:
+            raise SavedMapError(503, "Map sharing review is unavailable.")
+        review, _ = await map_access.review(view, request)
         return review
 
     @router.post("/{slug}/unlock", status_code=204)
-    def unlock_workshop(
+    def unlock_shared_map(
         slug: Slug,
-        body: WorkshopPassword,
+        body: MapPassword,
         request: Request,
         x_eolab_saved_maps: Annotated[str, Header(pattern="^1$")],
     ) -> Response:
-        """Unlock only this map for the participant's current browser session.
+        """Unlock only this map for the viewer's current browser session.
 
         Args:
             slug: Published map's URL name.
-            body: Submitted workshop password.
-            request: Participant's same-site browser request.
+            body: Submitted map password.
+            request: Viewer's same-site browser request.
             x_eolab_saved_maps: Required request marker for same-origin writes.
 
         Returns:
@@ -300,17 +300,15 @@ def create_saved_maps_router(
         Raises:
             SavedMapError: If the map, password or attempt limit prevents unlocking.
         """
-        require_same_site_map_write(
-            request, "Enter the workshop password on this site."
-        )
-        token = store.unlock_workshop(
+        require_same_site_map_write(request, "Enter the map password on this site.")
+        token = store.unlock_shared_map(
             slug,
             body.password.get_secret_value(),
             request.client.host if request.client else "unknown",
         )
         response = Response(status_code=204)
         response.set_cookie(
-            workshop_cookie(slug),
+            map_session_cookie_name(slug),
             token,
             secure=True,
             httponly=True,
@@ -336,7 +334,7 @@ def create_saved_maps_router(
         response: Response,
         x_eolab_saved_maps: Annotated[str, Header(pattern="^1$")],
     ) -> PublishedSavedMap:
-        """Publish a named map with any required participant password and layer permissions.
+        """Publish a named map with any required map password and layer permissions.
 
         Args:
             payload: Title, unique URL name and existing saved-map JSON.
@@ -355,13 +353,13 @@ def create_saved_maps_router(
         """
         require_same_site_map_write(request, "Create saved maps from this site.")
         validate_site_local_layers(payload, request)
-        if workshops is not None:
-            reviewed = await workshops.prepare(payload.view, payload.workshop, request)
+        if map_access is not None:
+            reviewed = await map_access.prepare(payload.view, payload.sharing, request)
             result = await asyncio.to_thread(
-                store.create_saved_map, payload, workshop=reviewed
+                store.create_saved_map, payload, sharing=reviewed
             )
-        elif payload.workshop is not None:
-            raise SavedMapError(503, "Workshop publication is unavailable.")
+        elif payload.sharing is not None:
+            raise SavedMapError(503, "Map sharing is unavailable.")
         else:
             result = await asyncio.to_thread(store.create_saved_map, payload)
         response.headers["Location"] = f"/api/saved-maps/{result.slug}"
@@ -385,14 +383,14 @@ def create_saved_maps_router(
         Raises:
             SavedMapError: If the map is absent or storage fails.
         """
-        token = request.cookies.get(workshop_cookie(slug))
+        token = request.cookies.get(map_session_cookie_name(slug))
         saved = (
-            await asyncio.to_thread(store.get_saved_map, slug, participant=token)
+            await asyncio.to_thread(store.get_saved_map, slug, viewer_token=token)
             if token
             else await asyncio.to_thread(store.get_saved_map, slug)
         )
-        if workshops is not None:
-            await workshops.check_published_view(slug, saved.view, token)
+        if map_access is not None:
+            await map_access.check_published_view(slug, saved.view, token)
         return saved
 
     @router.get(
@@ -442,15 +440,15 @@ def create_saved_maps_router(
         """
         require_same_site_map_write(request, "Save map changes from this site.")
         validate_site_local_layers(payload, request)
-        if workshops is not None:
+        if map_access is not None:
             await asyncio.to_thread(store.get_saved_map, slug, edit_token=edit_token)
-            reviewed = await workshops.prepare(payload.view, payload.workshop, request)
+            reviewed = await map_access.prepare(payload.view, payload.sharing, request)
             return await asyncio.to_thread(
                 store.update_saved_map,
                 slug,
                 payload,
                 edit_token=edit_token,
-                workshop=reviewed,
+                sharing=reviewed,
             )
         return await asyncio.to_thread(
             store.update_saved_map, slug, payload, edit_token=edit_token
@@ -460,14 +458,14 @@ def create_saved_maps_router(
 
 
 def create_saved_maps_admin_router(
-    store: SavedMapStore, password: str, workshops: WorkshopAccess | None = None
+    store: SavedMapStore, password: str, map_access: SharedMapAccess | None = None
 ) -> APIRouter:
     """Expose administrator editing, edit-link management and reversible deletion.
 
     Args:
         store: Saved-map storage initialized by the existing public router.
         password: Configured admin password; empty disables administration.
-        workshops: Same provider policy checks as private publisher edits.
+        map_access: Same provider policy checks as private publisher edits.
 
     Returns:
         Size-bounded administration API, independent of catalog and shared polygons.
@@ -525,10 +523,10 @@ def create_saved_maps_admin_router(
             SavedMapError: If missing, renamed, stale, or storage is unavailable.
         """
         validate_site_local_layers(payload, request)
-        if workshops is not None:
-            reviewed = await workshops.prepare(payload.view, payload.workshop, request)
+        if map_access is not None:
+            reviewed = await map_access.prepare(payload.view, payload.sharing, request)
             return await asyncio.to_thread(
-                store.update_saved_map, slug, payload, workshop=reviewed
+                store.update_saved_map, slug, payload, sharing=reviewed
             )
         return await asyncio.to_thread(store.update_saved_map, slug, payload)
 

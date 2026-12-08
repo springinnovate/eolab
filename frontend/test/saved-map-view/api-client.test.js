@@ -11,7 +11,7 @@ const view = createSavedMapView({
 const record = { slug: "amazon", title: "Amazon", subtitle: "Priorities", view };
 const editToken = "a".repeat(64);
 
-test("workshop passwords travel only in the same-site publication or unlock body", async () => {
+test("map passwords travel only in the same-site publication or unlock body", async () => {
   const calls = [];
   const client = new SavedMapApiClient(async (url, options) => {
     calls.push({url, options, body: JSON.parse(options.body)});
@@ -19,16 +19,16 @@ test("workshop passwords travel only in the same-site publication or unlock body
     if (url.endsWith("/review")) return Response.json({datasets: [], password_required: false});
     return Response.json({...record, editToken});
   });
-  const workshop = { confirmed: true, review_id: "d".repeat(64), password: "synthetic workshop password" };
+  const sharing = { confirmed: true, review_id: "d".repeat(64), password: "synthetic map password" };
   await client.review(view);
-  const published = await client.create({...record, workshop});
-  await client.unlock("amazon", workshop.password);
+  const published = await client.create({...record, sharing});
+  await client.unlock("amazon", sharing.password);
   assert.deepEqual(calls.map(call => call.url), ["/api/saved-maps/review", "/api/saved-maps", "/api/saved-maps/amazon/unlock"]);
   assert.deepEqual(calls[0].body, view);
-  assert.deepEqual(calls[1].body.workshop, workshop);
-  assert.deepEqual(calls[2].body, {password: workshop.password});
+  assert.deepEqual(calls[1].body.sharing, sharing);
+  assert.deepEqual(calls[2].body, {password: sharing.password});
   assert.ok(calls.every(call => call.options.credentials === "same-origin" && call.options.cache === "no-store"));
-  assert.equal(published.view.workshop, undefined);
+  assert.equal(published.view.sharing, undefined);
 });
 
 test("admin editing uses a separate authenticated API, fixed slug and revision", async () => {

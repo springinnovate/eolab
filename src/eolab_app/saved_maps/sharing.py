@@ -1,4 +1,4 @@
-"""Review the exact catalog layers and permissions delegated by a workshop publisher."""
+"""Review the exact catalog layers and permissions delegated by the map creator."""
 
 from collections.abc import Awaitable, Callable
 from hashlib import sha256
@@ -6,7 +6,7 @@ from hmac import compare_digest
 import json
 from typing import Any
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import AliasChoices, BaseModel, Field, SecretStr
 
 from eolab_app.catalog.data_permissions import CatalogIdentity, catalog_rules
 from eolab_app.catalog.folder_access import FolderRule, permits
@@ -20,18 +20,18 @@ from eolab_app.saved_maps.models import (
     UpdateSavedMap,
 )
 
-from eolab_app.saved_maps.workshop_grants import (
-    ParticipantUse,
-    WorkshopLayerGrant,
-    WorkshopPublication,
+from eolab_app.saved_maps.sharing_grants import (
+    ReviewedMapSharing,
+    SharedMapLayerGrant,
+    ViewerUse,
     password_verifier,
 )
 
 ItemLookup = Callable[[str, str], Awaitable[dict[str, Any] | None]]
-ACTIONS: tuple[ParticipantUse, ...] = ("view", "analyze", "downloads")
+ACTIONS: tuple[ViewerUse, ...] = ("view", "analyze", "downloads")
 
 
-class WorkshopConfirmation(BaseModel):
+class MapSharingConfirmation(BaseModel):
     """Record permission to share the reviewed datasets and an optional new password."""
 
     confirmed: bool = Field(strict=True)
@@ -40,15 +40,19 @@ class WorkshopConfirmation(BaseModel):
 
 
 class MapPublicationRequest(CreateSavedMap):
-    """Accept workshop consent separately from the portable map definition."""
+    """Accept dataset sharing consent separately from the portable map definition."""
 
-    workshop: WorkshopConfirmation | None = Field(default=None, exclude=True)
+    sharing: MapSharingConfirmation | None = Field(
+        default=None, exclude=True, validation_alias=AliasChoices("sharing", "workshop")
+    )
 
 
 class MapRevisionRequest(UpdateSavedMap):
-    """Save the current private editor revision with any required workshop confirmation."""
+    """Save the current private editor revision with any required dataset sharing confirmation."""
 
-    workshop: WorkshopConfirmation | None = Field(default=None, exclude=True)
+    sharing: MapSharingConfirmation | None = Field(
+        default=None, exclude=True, validation_alias=AliasChoices("sharing", "workshop")
+    )
 
 
 class LicenseNotice(BaseModel):
@@ -59,26 +63,26 @@ class LicenseNotice(BaseModel):
 
 
 class ReviewedDataset(BaseModel):
-    """Describe one included dataset and the operations available to participants."""
+    """Describe one included dataset and the operations available to viewers."""
 
     collection: str
     item: str
     title: str
     restricted: bool
     licenses: list[LicenseNotice]
-    actions: list[ParticipantUse]
+    actions: list[ViewerUse]
     blocker: str | None = None
 
 
 class PublicationReview(BaseModel):
-    """The exact public disclosure shown before creating or updating a workshop map."""
+    """The exact public disclosure shown before publishing or updating a shared map."""
 
     datasets: list[ReviewedDataset]
     password_required: bool
     review_id: str
 
 
-def needs_workshop_permission(rules: tuple[FolderRule, ...]) -> bool:
+def has_restricted_use(rules: tuple[FolderRule, ...]) -> bool:
     """Return whether a layer has a use limited by its provider.
 
     Args:
@@ -99,7 +103,7 @@ def catalog_layers(view: SavedMapView) -> tuple[CatalogIdentity, ...]:
         view: Validated map containing regular catalog or temporal layers.
 
     Returns:
-        Collection and item ID pairs used for both publication and participant reads.
+        Collection and item ID pairs used for both publication and viewer reads.
     """
     identities: dict[CatalogIdentity, None] = {}
     for layer in view.layers:
@@ -165,19 +169,19 @@ def license_notices(item: dict[str, Any]) -> list[LicenseNotice]:
 
 async def review_map(
     view: SavedMapView, groups: frozenset[str], lookup: ItemLookup
-) -> tuple[PublicationReview, list[WorkshopLayerGrant]]:
+) -> tuple[PublicationReview, list[SharedMapLayerGrant]]:
     """Resolve even initially hidden catalog layers and compute the publisher's delegable uses.
 
     Args:
         view: Validated portable map definition.
-        groups: Groups from the publisher's catalog keys, independent of any workshop session.
+        groups: Groups from the publisher's catalog keys, independent of any shared map session.
         lookup: Trusted catalog identity lookup.
 
     Returns:
-        Dataset and license disclosure plus private, item-scoped workshop grants.
+        Dataset and license disclosure plus private, permissions for the listed map layers.
     """
     datasets: list[ReviewedDataset] = []
-    grants: list[WorkshopLayerGrant] = []
+    grants: list[SharedMapLayerGrant] = []
     for collection, item_id in catalog_layers(view):
         item = await lookup(collection, item_id)
         if item is None:
@@ -195,12 +199,12 @@ async def review_map(
             continue
         rules = catalog_rules(item)
         actions = [a for a in ACTIONS if permits(rules, a, groups)]
-        protected = needs_workshop_permission(rules)
+        protected = has_restricted_use(rules)
         blocker = None
         if protected and (
             not permits(rules, "shared_maps", groups) or "view" not in actions
         ):
-            blocker = "The provider or your current catalog key does not allow workshop sharing."
+            blocker = "The provider’s rules or your catalog key prevent you from including this dataset in a shared map."
         record = ReviewedDataset(
             collection=collection,
             item=item_id,
@@ -262,9 +266,9 @@ async def review_map(
 
 def prepare_publication(
     review: PublicationReview,
-    grants: list[WorkshopLayerGrant],
-    confirmation: WorkshopConfirmation | None,
-) -> WorkshopPublication:
+    grants: list[SharedMapLayerGrant],
+    confirmation: MapSharingConfirmation | None,
+) -> ReviewedMapSharing:
     """Check the publisher's acknowledgement and return the decisions for the database write.
 
     Args:
@@ -284,7 +288,7 @@ def prepare_publication(
             403, "These datasets cannot be shared: " + ", ".join(blocked)
         )
     if not review.password_required:
-        return WorkshopPublication([], None)
+        return ReviewedMapSharing([], None)
     if (
         not confirmation
         or not confirmation.confirmed
@@ -298,9 +302,7 @@ def prepare_publication(
         confirmation.password.get_secret_value() if confirmation.password else None
     )
     if password is not None and (len(password) < 8 or not password.strip()):
-        raise SavedMapError(
-            422, "Choose a workshop password of at least eight characters."
-        )
-    return WorkshopPublication(
+        raise SavedMapError(422, "Choose a map password of at least eight characters.")
+    return ReviewedMapSharing(
         grants, password_verifier(password) if password is not None else None
     )

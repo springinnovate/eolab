@@ -4,14 +4,14 @@ import { safeCatalogHttpReference } from "../catalog-curated-metadata.js";
 const actionLabels = { view: "View on the map", analyze: "Analyze", downloads: "Download source data" };
 
 /**
- * Show exactly which catalog datasets and actions participants will receive.
+ * Show the catalog datasets, licenses and actions available to people who open this map.
  * @param {Document} doc Authoring page.
  * @param {Object} review Server-reviewed dataset list, rights, and disclosure identifier.
- * @param {boolean} editing Whether a saved workshop password can already exist.
+ * @param {boolean} editing Whether the map may already have a password.
  * @return {Promise<Object|undefined|null>} Consent for a protected map, undefined after public acceptance, or null on cancel.
  */
-export function reviewWorkshop(doc, review, editing) {
-    const dialog = doc.querySelector("#workshop-review");
+export function reviewMapSharing(doc, review, editing) {
+    const dialog = doc.querySelector("#shared-map-review");
     const form = dialog.querySelector("form");
     const list = form.querySelector("[data-datasets]");
     const submit = form.querySelector('button[type="submit"]');
@@ -46,7 +46,7 @@ export function reviewWorkshop(doc, review, editing) {
     confirmed.required = review.password_required;
     password.required = review.password_required && !editing;
     form.querySelector("[data-password-label]").textContent = editing
-        ? "Workshop password (leave blank to keep the existing password)" : "Workshop password";
+        ? "Map password (leave blank to keep the current password)" : "Map password";
     submit.textContent = editing ? "Save map" : "Publish map";
     submit.disabled = review.datasets.some(dataset => dataset.blocker);
     return new Promise(resolve => {
@@ -71,13 +71,13 @@ export function reviewWorkshop(doc, review, editing) {
 }
 
 /**
- * Exchange the participant's password without storing it or putting it in a link.
+ * Let a viewer open this map with its password. The password stays out of storage and links.
  * @param {Document} doc Viewer page.
  * @param {function(string):Promise<null>} submit Redeem the password for this map.
- * @return {Promise<boolean>} Whether the server issued a workshop session.
+ * @return {Promise<boolean>} Whether the viewer unlocked this map.
  */
-export function unlockWorkshop(doc, submit) {
-    const dialog = doc.querySelector("#workshop-unlock");
+export function unlockSharedMap(doc, submit) {
+    const dialog = doc.querySelector("#shared-map-unlock");
     const form = dialog.querySelector("form");
     const input = form.elements.password;
     const open = form.querySelector('button[type="submit"]');

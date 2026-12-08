@@ -1,4 +1,4 @@
-"""Bind saved-map publication and participant passwords to current catalog policy."""
+"""Bind saved-map publication and viewer access to current catalog policy."""
 
 import asyncio
 from hashlib import sha256
@@ -17,40 +17,38 @@ from eolab_app.saved_maps.models import (
     SavedMapView,
 )
 from eolab_app.saved_maps.store import SavedMapStore
-from eolab_app.saved_maps.workshops import (
+from eolab_app.saved_maps.sharing import (
     ItemLookup,
+    MapSharingConfirmation,
     PublicationReview,
-    WorkshopConfirmation,
     catalog_layers,
-    needs_workshop_permission,
     prepare_publication,
+    has_restricted_use,
     review_map,
 )
+from eolab_app.saved_maps.sharing_grants import ReviewedMapSharing, SharedMapLayerGrant
 
 
-from eolab_app.saved_maps.workshop_grants import WorkshopLayerGrant, WorkshopPublication
-
-
-class WorkshopPassword(BaseModel):
-    """Receive a workshop password in the request body, separately from the map JSON."""
+class MapPassword(BaseModel):
+    """Receive a map password in the request body, separately from the map JSON."""
 
     password: SecretStr = Field(min_length=1, max_length=256)
 
 
-def workshop_cookie(slug: str) -> str:
-    """Return the session-cookie name unique to a workshop URL name.
+def map_session_cookie_name(slug: str) -> str:
+    """Return the session-cookie name for the given shared map.
 
     Args:
         slug: Published map's fixed URL name.
 
     Returns:
-        Host-only cookie name for this map's participant session.
+        Host-only cookie name for this map's viewer session.
     """
     return "__Host-eolab-workshop-" + sha256(slug.encode()).hexdigest()[:20]
 
 
-class WorkshopAccess:
-    """Coordinate catalogue permissions and saved-map grants without forwarding credentials."""
+class SharedMapAccess:
+    """Check what a map creator can share and what a viewer can access through that map."""
 
     def __init__(
         self, store: SavedMapStore, keys: CatalogKeyStore, lookup: ItemLookup
@@ -58,7 +56,7 @@ class WorkshopAccess:
         """Bind the site's saved-map store, active key groups, and internal item reader.
 
         Args:
-            store: Owns published revisions and participant sessions.
+            store: Owns published revisions and viewer sessions.
             keys: Provides the publisher's active catalog groups.
             lookup: Returns the current catalog record for an exact item identity.
         """
@@ -68,7 +66,7 @@ class WorkshopAccess:
 
     async def review(
         self, view: SavedMapView, request: Request
-    ) -> tuple[PublicationReview, list[WorkshopLayerGrant]]:
+    ) -> tuple[PublicationReview, list[SharedMapLayerGrant]]:
         """Build the publication disclosure using only this creator's catalog keys.
 
         Args:
@@ -76,7 +74,7 @@ class WorkshopAccess:
             request: Creator's browser request carrying any catalog session.
 
         Returns:
-            Dataset disclosures and the corresponding private participant permissions.
+            Dataset disclosures and the corresponding private viewer permissions.
 
         Raises:
             SavedMapError: If current catalog terms cannot be read.
@@ -112,11 +110,11 @@ class WorkshopAccess:
                     503, "The catalog is temporarily unavailable."
                 ) from error
             rules = catalog_rules(item) if item else ()
-            if not needs_workshop_permission(rules):
+            if not has_restricted_use(rules):
                 continue
             grant = (
                 await asyncio.to_thread(
-                    self.store.participant_grant, slug, token, collection, item_id
+                    self.store.get_viewer_layer_grant, slug, token, collection, item_id
                 )
                 if token
                 else None
@@ -134,9 +132,9 @@ class WorkshopAccess:
     async def prepare(
         self,
         view: SavedMapView,
-        confirmation: WorkshopConfirmation | None,
+        confirmation: MapSharingConfirmation | None,
         request: Request,
-    ) -> WorkshopPublication:
+    ) -> ReviewedMapSharing:
         """Recompute rights at the actual write and check the creator's current confirmation.
 
         Args:
@@ -166,9 +164,9 @@ class WorkshopAccess:
         """Grant only a currently allowed action on an exact layer of an unlocked map.
 
         Args:
-            request: Request identifying the workshop context and its opaque cookie.
+            request: Request identifying the shared map and carrying its session cookie.
             identity: Catalog collection and item selected by the server.
-            action: Requested use. Workshop participants cannot delegate access.
+            action: Requested use. Opening a shared map does not grant permission to share its layers again.
             rules: Current provider rules for this dataset or attachment.
             asset: Explicit attachment key for an original-file request.
 
@@ -188,11 +186,11 @@ class WorkshopAccess:
             slug = match[1]
         if len(slug) > 80 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
             return False
-        token = request.cookies.get(workshop_cookie(slug))
+        token = request.cookies.get(map_session_cookie_name(slug))
         if not token:
             return False
         grant = await asyncio.to_thread(
-            self.store.participant_grant, slug, token, *identity
+            self.store.get_viewer_layer_grant, slug, token, *identity
         )
         if (
             not grant
