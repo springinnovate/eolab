@@ -114,7 +114,7 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {{key:string,label:string,isCustom:boolean}} snapshot Identity, name and appearance of the removed card.
  * @property {number} cardIndex Position in the list including other removal cards.
  * @property {string|null} error Source owner's explanation when restoration can be retried.
- * @typedef {{key:string,row:HTMLLIElement,undo:HTMLButtonElement,dismiss:HTMLButtonElement,error:HTMLElement,
+ * @typedef {{key:string,row:HTMLLIElement,undo:HTMLButtonElement,undoLabel:HTMLSpanElement,dismiss:HTMLButtonElement,error:HTMLElement,
  * groupId:string|undefined,detailsExpanded:boolean,legendExpanded:boolean}} RemovalCard
  */
 
@@ -249,7 +249,7 @@ export class MapLayerStackView {
             cards.set(removal, card);
             if (restoring && this.documentContext.activeElement === card.undo) card.dismiss.focus({ preventScroll: true });
             card.undo.disabled = restoring !== null;
-            card.undo.textContent = removal === restoring ? "Restoring…" : "Undo";
+            card.undoLabel.textContent = removal === restoring ? "Restoring…" : "Undo";
             card.error.textContent = removal.error === null ? "" : `Could not restore: ${removal.error}`;
             card.error.hidden = removal.error === null;
         }
@@ -282,8 +282,9 @@ export class MapLayerStackView {
     }
 
     /**
-     * Replace the layer controls with Undo at the quick remove button's position.
-     * Retain the row height and account for group headings above the button.
+     * Show Undo beside a dismiss × at the original remove button's position.
+     * Keep the row height and vertical offset, including space used by a group heading.
+     * A pointer can dismiss in place. Keyboard removal focuses Undo.
      * @param {LayerRemoval} removal Source snapshot and list slot for this Undo offer.
      * @return {RemovalCard} Stable DOM controls and the original disclosure state.
      */
@@ -291,18 +292,18 @@ export class MapLayerStackView {
         const { key, label, isCustom } = removal.snapshot;
         const row = [...this.list.children].find(child => child.dataset.layerKey === key) ??
             this.documentContext.createElement("li");
-        const height = row.getBoundingClientRect().height;
-        const removeButtonTop = row.querySelector('[data-layer-action="remove"]')?.offsetTop ?? 0;
+        const bounds = row.getBoundingClientRect();
+        const removeButton = row.querySelector('[data-layer-action="remove"]');
+        const removeButtonTop = removeButton ? removeButton.getBoundingClientRect().top - bounds.top : 0;
+        const focusDismiss = removeButton?.matches(":focus:not(:focus-visible)");
         const hadFocus = row.contains(this.documentContext.activeElement);
-        if (height > 0) row.style.height = `${height}px`;
+        if (bounds.height > 0) row.style.height = `${bounds.height}px`;
+        row.style.paddingBlockStart = `${removeButtonTop}px`;
         row.className = "raster-layer-row map-layer-removal";
         row.classList.toggle("is-custom-layer", Boolean(isCustom));
         delete row.dataset.layerKey;
         delete row.dataset.layerIndex;
         row.setAttribute("aria-label", `${label} removed from map`);
-        const primary = this.documentContext.createElement("div");
-        primary.className = "map-layer-primary-row";
-        primary.style.paddingBlockStart = `${removeButtonTop}px`;
         const message = this.documentContext.createElement("div");
         message.className = "map-layer-identity";
         const name = this.documentContext.createElement("span");
@@ -315,14 +316,15 @@ export class MapLayerStackView {
         error.className = "raster-layer-error";
         error.setAttribute("role", "alert");
         message.append(name, status, error);
-        const undo = this.#button("Undo", `Undo removal of ${label}`, key, "undo-removal",
+        const undo = this.#button("", `Undo removal of ${label}`, key, "undo-removal",
             () => this.handlers?.onUndoRemove(removal));
-        const dismiss = this.#button("Dismiss", `Dismiss Undo for ${label}`, key, "dismiss-removal",
+        const undoLabel = this.documentContext.createElement("span");
+        undo.append(undoLabel);
+        const dismiss = this.#button("×", `Dismiss Undo for ${label}`, key, "dismiss-removal",
             () => this.handlers?.onDismissRemoval(removal));
-        primary.append(message, dismiss, undo);
-        row.replaceChildren(primary);
-        if (hadFocus) undo.focus({ preventScroll: true });
-        return { key, row, undo, dismiss, error, groupId: this.layers.find(layer => layer.key === key)?.group?.id,
+        row.replaceChildren(message, undo, dismiss);
+        if (hadFocus) (focusDismiss ? dismiss : undo).focus({ preventScroll: true });
+        return { key, row, undo, undoLabel, dismiss, error, groupId: this.layers.find(layer => layer.key === key)?.group?.id,
             detailsExpanded: this.details.get(key)?.expanded ?? false, legendExpanded: this.legends.get(key)?.expanded ?? false };
     }
 

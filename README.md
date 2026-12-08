@@ -31,7 +31,7 @@ Search the **Catalog** by place name, filename, keyword, author, paper title, or
 
 Click **+ Add data** to jump straight to catalog search. Use the source name and arrow beside it to switch between **Catalog**, **Your uploads**, and **Shared layers**. In a Catalog result, **On map →** takes you to the layer. Open **Layer actions** to zoom to it, change its style, or remove it. In **Map layers**, drag the grip to change the drawing order, or click it to choose a position. The first layer draws on top. Click a color swatch to open or close that layer’s style. Open **Catalog & rendering** at the foot of either panel to scan the Catalog or check GeoServer. Duplicate a layer to try a second style or filter and keep both views. Copy a style between compatible layers, and use the legend to show readers what the colors mean.
 
-Click **×** at the right end of a map layer’s row to remove it from the map. Choose **Undo** in the same spot to restore its drawing position, or **Dismiss** to clear the row.
+Click **×** at the right end of a layer’s row to remove it from the map. Click the same **×** again to dismiss the row, or choose **Undo** just to its left to restore the layer to its original drawing position.
 
 With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, choose **Choose a tool → More map tools → Show place search**.
 

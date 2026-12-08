@@ -17,6 +17,7 @@ const ACTION_ICON_PATHS = {
     calculate: "M3 3v18h18M7 17v-5m5 5V7m5 10V9",
     legend: "M3 6h2m3 0h13M3 12h2m3 0h13M3 18h2m3 0h13",
     "menu-remove": "M4 6h16m-13 0 1 15h8l1-15M9 6V3h6v3m-5 4v7m4-7v7",
+    "undo-removal": "m9 4-5 5 5 5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
 };
 
 /** Draw a decorative symbol for a layer action whose button supplies its accessible name.

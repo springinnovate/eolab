@@ -1781,14 +1781,18 @@ test("Undo removal replaces the final layer and reports busy and retry states", 
   const list = doc.querySelector("#raster-layer-list");
   const card = list.children[0];
   const button = actionControl(card, "undo-removal");
-  assert.equal(button.textContent, "Undo");
+  assert.equal(subtreeText(button), "Undo");
   assert.equal(button.getAttribute("aria-label"), "Undo removal of Field notes");
   assert.equal(card.querySelector(".map-layer-kind").textContent, "Removed from map");
   view.showRemovals([removal], removal);
   assert.equal(button.disabled, true);
+  assert.equal(subtreeText(button), "Restoring…");
   removal.error = "Device storage is full";
   view.showRemovals([removal], null);
   assert.equal(button.disabled, false);
+  assert.equal(subtreeText(button), "Undo");
+  assert.equal(button.querySelector("svg")?.getAttribute("aria-hidden"), "true",
+    "the retry action retains the decorative Undo arrow");
   assert.match(card.querySelector(".raster-layer-error").textContent, /Device storage is full/);
   button.dispatchEvent(new Event("click"));
   view.showRemovals([], null);
@@ -1818,8 +1822,11 @@ test("Undo stays in each removed card at its original height across rerenders an
   const undo = actionControl(originalCard, "undo-removal");
   assert.equal(doc.activeElement?.dataset.layerAction, "undo-removal",
     "keyboard removal leaves focus on this row's Undo");
-  assert.equal(actionControl(originalCard, "dismiss-removal").textContent, "Dismiss");
-  assert.equal(undo.parentElement.children.at(-1), undo, "Undo occupies the trailing action slot");
+  const dismiss = actionControl(originalCard, "dismiss-removal");
+  assert.equal(dismiss.textContent, "×");
+  assert.equal(dismiss.getAttribute("aria-label"), "Dismiss Undo for " + LAYERS[1].label);
+  assert.ok(undo.parentElement.children.at(-2) === undo && undo.parentElement.children.at(-1) === dismiss,
+    "Undo sits immediately before the trailing ×");
   view.render([LAYERS[0], LAYERS[2]], null);
   assert.equal(list.children[1], originalCard);
   assert.equal(doc.activeElement, undo);
