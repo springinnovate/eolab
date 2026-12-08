@@ -18,3 +18,11 @@ test("saved map controls expose share, reset, undo, and open dialog", async () =
   assert.match(markup, /id="show-unavailable-map-layers"[^>]*title="Review unavailable saved layers"[^>]*hidden/s);
   assert.doesNotMatch(markup, /id="confirm-open-map-view"/);
 });
+
+test("map publishers can tell who gets dataset access and which link to share", async () => {
+  const markup = await readFile(markupUrl, "utf8");
+  const consent = markup.match(/<input name="confirmed" type="checkbox">\s*([^<]+)/)?.[1];
+  assert.equal(consent, "I have permission to share the listed datasets with anyone who has the map link and password.");
+  assert.match(markup, /<label>Shared map link<input id="publish-map-url"/);
+  assert.match(markup, /<label>Private edit link<input id="publish-map-edit-link"/);
+});

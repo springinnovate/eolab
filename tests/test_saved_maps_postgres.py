@@ -13,6 +13,12 @@ import psycopg
 from psycopg.types.json import Jsonb
 import pytest
 
+from eolab_app.catalog.data_permissions import require_catalog_use
+from eolab_app.catalog.folder_access import Action, RULES_KEY
+from eolab_app.catalog_keys import CatalogKeyStore, KeyRequest
+from eolab_app.routes.catalog_keys import create_catalog_keys_router
+from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware
+from eolab_app.routes.shared_map_access import SharedMapAccess
 from eolab_app.routes.saved_maps import (
     create_saved_maps_router,
     create_saved_maps_admin_router,
@@ -54,8 +60,217 @@ def store(request: pytest.FixtureRequest) -> SavedMapStore:
     result.initialize_schema()
     result.initialize_schema()
     with result.transaction() as cursor:
-        cursor.execute("TRUNCATE saved_maps.maps")
+        cursor.execute(
+            "TRUNCATE saved_maps.workshop_sessions, saved_maps.workshop_attempts, saved_maps.maps"
+        )
     return result
+
+
+def test_shared_map_publication_and_viewer_permissions(
+    store: SavedMapStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise licensed publishing, password redemption, revision changes and live restrictions.
+
+    Args:
+        store: Saved-map store on the explicitly disposable PostgreSQL database.
+        monkeypatch: Supply the synthetic provider's admitted group.
+    """
+    keys = CatalogKeyStore(store.conninfo)
+    with keys.transaction() as cursor:
+        cursor.execute(
+            (
+                Path(__file__).parents[1]
+                / "catalog/migrations/0010_catalog_access_keys.sql"
+            ).read_text()
+        )
+    monkeypatch.setattr(keys, "list_groups", lambda: ["regional-data-provider"])
+    key = keys.issue(
+        KeyRequest(group_name="regional-data-provider", recipient="Map publisher")
+    )
+    candidate = map_request("partner-map")
+    layers = candidate["view"]["layers"]
+    guarded = layers[1]["catalogItem"]
+    layers[1]["visible"] = False
+    notice = {
+        "status": "documented",
+        "summary": "These boundaries may be displayed in password-protected maps.",
+        "url": "https://provider.example/terms",
+    }
+    rule = {
+        "groups": ["regional-data-provider"],
+        "view": "key_required",
+        "analyze": "key_required",
+        "shared_maps": "key_required",
+        "downloads": "disabled",
+        "license": notice,
+    }
+
+    async def lookup(collection: str, item: str) -> dict[str, Any]:
+        """Return catalog records used by both publishing and data requests."""
+        properties = None
+        if collection == guarded["collection"]:
+            properties = {"title": "Regional boundaries", RULES_KEY: [rule]}
+        return {
+            "collection": collection,
+            "id": item,
+            "properties": properties,
+            "assets": {"data": {}},
+        }
+
+    app = FastAPI()
+    map_access = SharedMapAccess(store, keys, lookup)
+    app.include_router(create_catalog_keys_router(keys, "site-admin-test"))
+    app.include_router(create_saved_maps_router(store, map_access))
+    app.add_middleware(
+        CatalogPermissionMiddleware, keys=keys, shared_map_allows=map_access.allows
+    )
+
+    @app.get("/dataset/{collection}/{item}/{action}")
+    async def read_dataset(
+        collection: str, item: str, action: Action
+    ) -> dict[str, bool]:
+        """Serve a test value through the same item authorization used by interactive data routes."""
+        await require_catalog_use(
+            await lookup(collection, item),
+            action,
+            "data" if action == "downloads" else None,
+        )
+        return {"available": True}
+
+    origin = "https://maps.example"
+    url = BASE + "/partner-map"
+    data = "/dataset/" + guarded["collection"] + "/" + guarded["id"] + "/"
+    context = {"referer": origin + "/maps/partner-map"}
+    with (
+        TestClient(app, base_url=origin, headers=HEADERS) as author,
+        TestClient(app, base_url=origin, headers=HEADERS) as guest,
+    ):
+        public = map_request("public-map")
+        public["view"]["layers"] = public["view"]["layers"][:1]
+        assert not guest.post(BASE + "/review", json=public["view"]).json()[
+            "password_required"
+        ]
+        assert guest.post(BASE, json=public).status_code == 201
+        assert guest.get(BASE + "/public-map").status_code == 200
+        assert author.post(BASE, json=candidate).status_code == 403
+        assert author.post(
+            "/api/catalog/access-session",
+            headers={"X-EOLab-Catalog": "1"},
+            json={"block": key.block},
+        ).is_success
+        review = author.post(BASE + "/review", json=candidate["view"]).json()
+        assert review["password_required"] and len(review["datasets"]) == 2
+        restricted = review["datasets"][1]
+        assert (
+            restricted["title"] == "Regional boundaries" and not restricted["blocker"]
+        )
+        assert restricted["licenses"] == [
+            {"summary": notice["summary"], "url": notice["url"]}
+        ]
+        assert restricted["actions"] == ["view", "analyze"]
+        assert author.post(BASE, json=candidate).status_code == 409
+        consent = {"confirmed": True, "review_id": review["review_id"]}
+        for field in ("sharing", "workshop"):
+            missing_password = author.post(BASE, json={**candidate, field: consent})
+            assert missing_password.status_code == 422
+            assert (
+                missing_password.json()["detail"]
+                == "Set a password for this shared map."
+            )
+        consent["password"] = "test-only map secret"
+        published = author.post(BASE, json={**candidate, "sharing": consent})
+        assert published.status_code == 201, published.text
+        editor = {"Authorization": "Bearer " + published.json()["editToken"]}
+        locked = guest.get(url)
+        assert locked.status_code == 401 and "layers" not in locked.text
+        assert guest.get(data + "view", headers=context).status_code == 403
+        wrong_password = guest.post(url + "/unlock", json={"password": "incorrect"})
+        assert wrong_password.status_code == 403
+        assert wrong_password.json()["detail"] == "The map password is incorrect."
+        unlocked = guest.post(url + "/unlock", json={"password": consent["password"]})
+        assert (
+            unlocked.status_code == 204 and "HttpOnly" in unlocked.headers["set-cookie"]
+        )
+        opened = guest.get(url)
+        assert opened.status_code == 200 and "editToken" not in opened.json()
+        invalid_password = "invalid-private-input" * 20
+        rejected = guest.post(url + "/unlock", json={"password": invalid_password})
+        assert rejected.status_code == 422 and invalid_password not in rejected.text
+        assert (
+            "sharing" not in opened.json()["view"]
+            and consent["password"] not in opened.text
+        )
+        for action in ("view", "analyze"):
+            assert guest.get(data + action, headers=context).is_success
+        assert guest.get(data + "view").status_code == 403
+        assert guest.get(data + "downloads", headers=context).status_code == 403
+        assert guest.get(data + "shared_maps", headers=context).status_code == 403
+        assert (
+            guest.get(
+                "/dataset/" + guarded["collection"] + "/sibling/view", headers=context
+            ).status_code
+            == 403
+        )
+        assert guest.get(url + "/edit").status_code == 403
+        assert author.get(url + "/edit", headers=editor).is_success
+        assert (
+            guest.post(
+                BASE, json={**candidate, "slug": "another-map", "sharing": consent}
+            ).status_code
+            == 403
+        )
+        changed = author.put(
+            url + "/edit",
+            headers=editor,
+            json={
+                **candidate,
+                "revision": 1,
+                "sharing": {**consent, "password": "changed map password"},
+            },
+        )
+        assert changed.status_code == 200, changed.text
+        assert guest.get(url).status_code == 401
+        assert (
+            guest.post(
+                url + "/unlock", json={"password": consent["password"]}
+            ).status_code
+            == 403
+        )
+        assert guest.post(
+            url + "/unlock", json={"password": "changed map password"}
+        ).is_success
+        rule["downloads"] = "key_required"
+        second = {**candidate, "slug": "download-map"}
+        assert author.post(BASE, json={**second, "sharing": consent}).status_code == 409
+        revised = author.post(BASE + "/review", json=second["view"]).json()
+        assert revised["datasets"][1]["actions"] == ["view", "analyze", "downloads"]
+        assert (
+            author.post(
+                BASE,
+                json={
+                    **second,
+                    "sharing": {**consent, "review_id": revised["review_id"]},
+                },
+            ).status_code
+            == 201
+        )
+        second_context = {"referer": origin + "/maps/download-map"}
+        assert guest.get(data + "downloads", headers=second_context).status_code == 403
+        assert guest.post(
+            BASE + "/download-map/unlock", json={"password": consent["password"]}
+        ).is_success
+        assert guest.get(data + "downloads", headers=second_context).is_success
+        assert guest.get(data + "downloads", headers=context).status_code == 403
+        rule["shared_maps"] = "disabled"
+        assert guest.get(url).status_code == 403
+        assert guest.get(data + "view", headers=context).status_code == 403
+        assert author.get(data + "view").is_success
+        assert (
+            author.post(
+                BASE, json={**candidate, "slug": "blocked-map", "sharing": consent}
+            ).status_code
+            == 403
+        )
 
 
 def test_create_retrieve_restart_and_http_errors(store: SavedMapStore) -> None:

@@ -66,12 +66,18 @@ class CatalogPermissionMiddleware:
         self,
         app: ASGIApp,
         keys: CatalogKeyStore,
-        workshop: MapGrantLookup | None = None,
+        shared_map_allows: MapGrantLookup | None = None,
     ) -> None:
-        """Configure the live key lookup and optional map-scoped delegation lookup."""
+        """Check requests against catalog keys and, when supplied, shared map permissions.
+
+        Args:
+            app: Application that handles the data request.
+            keys: Store used to look up the browser’s active catalog groups.
+            shared_map_allows: Checks access to a layer through an unlocked shared map.
+        """
         self.app = app
         self.keys = keys
-        self.workshop = workshop
+        self.shared_map_allows = shared_map_allows
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Bind credentials to data requests and mark restricted deliveries private."""
@@ -88,7 +94,7 @@ class CatalogPermissionMiddleware:
             rules: tuple[FolderRule, ...],
             asset_key: str | None,
         ) -> bool:
-            """Check this request's live group or exact workshop privileges."""
+            """Check this request's live group or permission to use this dataset through a shared map."""
             nonlocal private, active_groups
             private = True
             if active_groups is None:
@@ -101,8 +107,10 @@ class CatalogPermissionMiddleware:
             if permits(rules, action, active_groups):
                 return True
             return bool(
-                self.workshop
-                and await self.workshop(request, identity, action, rules, asset_key)
+                self.shared_map_allows
+                and await self.shared_map_allows(
+                    request, identity, action, rules, asset_key
+                )
             )
 
         async def send_private(message: Message) -> None:

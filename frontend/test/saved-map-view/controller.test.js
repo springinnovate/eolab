@@ -331,6 +331,7 @@ test("published drafts ignore personal autosave and only write on explicit save"
     listPublisherModels: () => new Promise(resolve => { finishDiscovery = resolve; }),
     viewerVersion: "0.6.0", viewerOrigin: loaded.view.viewer.origin,
     publicationApi: {
+      async review() { return { datasets: [] }; },
       async getForEditing(slug) { assert.equal(slug, "amazon"); return loaded; },
       async update(slug, request) {
         submissions.push({ slug, request });
@@ -385,7 +386,8 @@ for (const keepAvailableLayer of [true, false]) test(`published map saves curren
   ] };
   const controller = createController({ view, editPublishedMap: true, namedMapSlug: "amazon",
     viewerVersion: "0.6.0", viewerOrigin: saved.viewer.origin,
-    publicationApi: { getForEditing: async () => ({ title: "Map", subtitle: "", revision: 1, view: saved }),
+    publicationApi: { review: async () => ({ datasets: [] }),
+      getForEditing: async () => ({ title: "Map", subtitle: "", revision: 1, view: saved }),
       async update(slug, request) { submissions.push({ slug, request }); return { ...request, slug, revision: 2 }; } },
     viewport: { restore() {}, snapshot: () => saved.viewport },
     mapLayers: { retainedRecords: records, commitStaged(staged) { records.push(...staged.map(layer => layer.record)); },
@@ -422,7 +424,7 @@ test("publication captures once and preserves that view while correcting a dupli
     viewerVersion: "0.6.0", viewerOrigin: "https://viewer.example",
     publicationDefaults: { title: "Site", subtitle: "Explore" },
     basemap: { snapshot: () => "none" },
-    publicationApi: { async create(candidate) {
+    publicationApi: { async review() { return { datasets: [] }; }, async create(candidate) {
       submissions.push(candidate);
       if (submissions.length === 1) throw new Error("Name already in use");
       return candidate;
