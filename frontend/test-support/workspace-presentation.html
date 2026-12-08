@@ -292,9 +292,9 @@
     function checkHistogramResultNavigation(dock) {
       const header = document.querySelector(".map-tools-header");
       const chooser = document.querySelector("#map-tool-chooser");
-      for (const [id, open] of [
-        ["open-raster-series-dock", () => dock.showRasterSeries()],
-        ["map-click-histogram", () => dock.showHistogram()],
+      for (const [pageId, open] of [
+        ["raster-series", () => dock.showRasterSeries()],
+        ["map-histogram-panel", () => dock.showHistogram()],
       ]) {
         open();
         dock.beginMapClick({ lat: -5, lng: -63 });
@@ -305,7 +305,8 @@
         for (const state of ["loading", "ready", "error"]) {
           dock.setClickResult("histogram", { state });
           check(header.innerText === title && header.offsetHeight === height &&
-            document.getElementById(id).getAttribute("aria-current") === "page" && document.activeElement === chooser,
+            document.getElementById(pageId).getAttribute("aria-hidden") === "false" &&
+            document.getElementById(pageId).getClientRects().length > 0 && document.activeElement === chooser,
             `Histogram ${state} changed the active task, header, or keyboard focus`);
         }
       }

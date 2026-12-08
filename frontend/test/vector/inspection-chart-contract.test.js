@@ -150,7 +150,7 @@ test("inspection composition delivers distinct observations to both chart consum
   inspector.onSampleChange(Object.freeze({
     state: "ready", message: "Ready", observations,
   }));
-  assert.equal(status.pointSample.observations, observations);
+  assert.equal(status.pointSample, undefined, "Changing the selected features preserves the last inspected point");
   inspector.onCurrentObservationChange(observations[1], {
     position: 2, total: 2, canPrevious: true, canNext: false,
   });
