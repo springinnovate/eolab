@@ -52,7 +52,7 @@ from eolab_app.routes.vector_calculations import create_vector_calculation_route
 from eolab_app.vector.field_calculation import FieldCalculationJobs
 from eolab_app.routes.shared_layer_admin import create_shared_layer_admin_router
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
-from eolab_app.catalog.access_keys import CatalogKeyStore
+from eolab_app.catalog_keys import CatalogKeyStore
 from eolab_app.routes.catalog_keys import create_catalog_keys_router
 from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
 from eolab_app.catalog.reconciliation import MissingItemReconciler

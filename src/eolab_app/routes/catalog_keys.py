@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from eolab_app.catalog.access_keys import (
+from eolab_app.catalog_keys import (
     SESSION_COOKIE,
     CatalogKeyError,
     CatalogKeyStore,

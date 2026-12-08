@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 import psycopg
 import pytest
 
-from eolab_app.catalog.access_keys import (
+from eolab_app.catalog_keys import (
     BEGIN,
     END,
     SESSION_COOKIE,
