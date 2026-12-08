@@ -31,7 +31,7 @@ from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.sources import MountedVectorResolver
 from eolab_jobs.client import JobsClient
 
-from test_outline_jobs import outline_case
+from test_outline_jobs import fixture_layer_permissions, outline_case
 
 TOKEN = "test-outline-" + "a" * 40
 VALIDATION = {"idField": "selected", "idType": "integer", "featureCount": 2}
@@ -92,7 +92,14 @@ def test_registered_parcel_reader_uses_original_catalog_source(
         [sys.executable, "-c", command],
         cwd=Path(__file__).parents[1] / "services/jobs",
         input=json.dumps(
-            {"operation": f"vector.{operation}.v1", "inputs": inputs}
+            {
+                "operation": f"vector.{operation}.v1",
+                "inputs": inputs,
+                "catalogInputs": fixture_layer_permissions(
+                    selection,
+                    "analyze" if operation == "parcel-id-validation" else "downloads",
+                ),
+            }
         ).encode(),
         capture_output=True,
         timeout=30,

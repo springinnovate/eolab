@@ -38,7 +38,7 @@ from scheduled_jobs_support import ScheduledJobsApp, scheduled_jobs_app, schedul
 from test_processing_jobs import store
 
 # Real HTTP Catalog and two polygon features, including a hole and a typed filter.
-from test_outline_jobs import outline_case
+from test_outline_jobs import fixture_layer_permissions, outline_case
 
 TOKEN = "test-outline-" + "a" * 40
 MEASUREMENTS = {
@@ -47,7 +47,7 @@ MEASUREMENTS = {
 }
 
 
-@pytest.mark.parametrize("case", ["valid", "empty", "wrong-layer"])
+@pytest.mark.parametrize("case", ["valid", "empty", "wrong-layer", "unadmitted"])
 def test_registered_measurement_counts_original_filtered_features(
     outline_case: tuple,
     tmp_path: Path,
@@ -58,7 +58,7 @@ def test_registered_measurement_counts_original_filtered_features(
     Args:
         outline_case: HTTP Catalog and mounted polygons used by outline tests too.
         tmp_path: Readable fixture mount, injected only as deployment configuration.
-        case: Valid selection, empty predicate, or wrong native layer.
+        case: Valid selection, empty predicate, wrong native layer, or missing worker permission.
     """
     selection, _, url = outline_case
     if case == "empty":
@@ -83,6 +83,11 @@ def test_registered_measurement_counts_original_filtered_features(
         input=json.dumps(
             {
                 "operation": "vector.selection-measurement.v1",
+                "catalogInputs": (
+                    []
+                    if case == "unadmitted"
+                    else fixture_layer_permissions(selection, "analyze")
+                ),
                 "inputs": {
                     "selection": descriptor,
                 },
@@ -93,7 +98,13 @@ def test_registered_measurement_counts_original_filtered_features(
     )
     assert result.returncode == 0, result.stderr.decode()
     reply = json.loads(result.stdout)
-    if case == "wrong-layer":
+    if case == "unadmitted":
+        assert reply == {"ok": False}
+        assert (
+            "This dataset was not admitted for the calculation"
+            in result.stderr.decode()
+        )
+    elif case == "wrong-layer":
         assert reply["ok"]
         assert reply["value"]["measurements"] is None
         assert "identity changed" in reply["value"]["error"]
