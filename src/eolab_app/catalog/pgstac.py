@@ -29,6 +29,29 @@ DESCRIPTOR_SOURCE_ADAPTER: TypeAdapter[DescriptorSource] = TypeAdapter(Descripto
 class PgStacCatalogDatabase:
     """Implement catalog database operations through libpq."""
 
+    async def get_catalog_item(
+        self, collection_id: str, item_id: str
+    ) -> dict[str, Any] | None:
+        """Return the complete internal item used to check a catalog operation by identity.
+
+        Args:
+            collection_id: Owning collection.
+            item_id: Item within that collection.
+
+        Returns:
+            Stored metadata with its authoritative identity, or None for a missing item.
+
+        Raises:
+            psycopg.Error: If the catalog cannot be read.
+        """
+        async with await psycopg.AsyncConnection.connect() as connection:
+            cursor = await connection.execute(
+                "SELECT content FROM pgstac.items WHERE collection=%s AND id=%s",
+                (collection_id, item_id),
+            )
+            row = await cursor.fetchone()
+        return {**row[0], "collection": collection_id, "id": item_id} if row else None
+
     async def get_catalog_asset(
         self,
         collection_id: str,
@@ -147,7 +170,9 @@ class PgStacCatalogDatabase:
                 "Values were not prepared for this source. Run a Catalog scan to refresh it."
             )
         if not field_prepared:
-            raise VectorFieldValuesUnavailable("Choose a string field with prepared values.")
+            raise VectorFieldValuesUnavailable(
+                "Choose a string field with prepared values."
+            )
         return VectorFieldValuePage(
             field=query.field,
             values=tuple(values[: query.limit]),

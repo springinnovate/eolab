@@ -1,12 +1,46 @@
 """Scan-scoped STAC Transactions HTTP adapter."""
 
 from typing import Any, NoReturn
+from urllib.parse import quote
 
 import httpx2
 
-
 DEFAULT_CATALOG_WRITE_TIMEOUT_SECONDS = 120
 DEFAULT_CATALOG_ERROR_DETAIL_LIMIT = 500
+
+
+async def read_access_item(
+    client: httpx2.AsyncClient, base_url: str, collection: str, item_id: str
+) -> dict[str, Any] | None:
+    """Read the full current record for an identity-only access decision.
+
+    Args:
+        client: Shared internal STAC HTTP client.
+        base_url: Configured internal STAC root.
+        collection: Catalog collection identifier.
+        item_id: Item identifier within the collection.
+
+    Returns:
+        Authoritative record, or None if the item was retired.
+
+    Raises:
+        httpx2.HTTPError: If STAC is unavailable.
+        ValueError: If STAC returned an invalid or mismatched record.
+    """
+    response = await client.get(
+        f"{base_url.rstrip('/')}/collections/{quote(collection, safe='')}/items/{quote(item_id, safe='')}",
+        headers={"Accept": "application/geo+json"},
+    )
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    item = response.json()
+    if not isinstance(item, dict) or (item.get("collection"), item.get("id")) != (
+        collection,
+        item_id,
+    ):
+        raise ValueError("Catalog returned a different dataset.")
+    return item
 
 
 class StacApiWriter:

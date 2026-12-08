@@ -237,7 +237,12 @@ export class SavedMapViewController {
         this.view.setPublicationBusy(true);
         try {
             const view = { ...this.publishingView, visitorControls };
-            const saved = await this.publicationApi.create({ ...fields, view });
+            const sharing = await this.#reviewSharing(view, false);
+            if (sharing === null) {
+                this.view.showPublicationError("Sharing review cancelled.");
+                return;
+            }
+            const saved = await this.publicationApi.create({ ...fields, view, sharing });
             this.publishingView = null;
             this.view.showPublishedMap(saved.slug, saved.editToken);
         } catch (error) {
@@ -261,9 +266,9 @@ export class SavedMapViewController {
         this.#setBusy(true);
         this.view.showLoading();
         try {
-            const saved = await (this.editPublishedMap
-                ? this.publicationApi.getForEditing(this.namedMapSlug)
-                : this.publicationApi.get(this.namedMapSlug));
+            const saved = this.editPublishedMap
+                ? await this.publicationApi.getForEditing(this.namedMapSlug)
+                : await this.#openSharedMap();
             if (this.destroyed || generation !== this.restoreGeneration) return;
             if (!this.editPublishedMap) this.applyVisitorControls(saved.view.visitorControls);
             this.applyMapHeading(saved.title, saved.subtitle);
@@ -302,8 +307,13 @@ export class SavedMapViewController {
         this.view.setPublishedMapSaving(true);
         try {
             const view = { ...this.#snapshotCurrentView(), visitorControls };
+            const sharing = await this.#reviewSharing(view, true);
+            if (sharing === null) {
+                this.view.showPublishedMapEditStatus("Sharing review cancelled.");
+                return;
+            }
             const saved = await this.publicationApi.update(this.namedMapSlug, {
-                ...fields, view, revision: this.editRevision,
+                ...fields, view, revision: this.editRevision, sharing,
             });
             this.editRevision = saved.revision;
             this.applyMapHeading(saved.title, saved.subtitle);
@@ -314,6 +324,34 @@ export class SavedMapViewController {
         } finally {
             this.view.setPublishedMapSaving(false);
             this.#setBusy(false);
+        }
+    }
+
+    /**
+     * Obtain current provider terms before the creator commits this view.
+     * @param {Object} view Captured map document.
+     * @param {boolean} editing Whether the existing password can be retained.
+     * @return {Promise<Object|undefined|null>} Restricted consent, undefined for public sharing, or null on cancel.
+     */
+    async #reviewSharing(view, editing) {
+        const review = await this.publicationApi.review(view);
+        if (!review.datasets.length) return undefined;
+        return this.view.reviewMapSharing(review, editing);
+    }
+
+    /**
+     * Load the shared map, prompting for its password if required.
+     * @return {Promise<Object>} Map available to this viewer.
+     * @throws {Error} If the map cannot be loaded or unlocking is cancelled.
+     */
+    async #openSharedMap() {
+        try {
+            return await this.publicationApi.get(this.namedMapSlug);
+        } catch (error) {
+            if (error.status !== 401) throw error;
+            const unlocked = await this.view.unlockSharedMap(password => this.publicationApi.unlock(this.namedMapSlug, password));
+            if (!unlocked) throw new Error("Enter the map password to open this map.");
+            return this.publicationApi.get(this.namedMapSlug);
         }
     }
 

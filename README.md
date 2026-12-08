@@ -1,6 +1,6 @@
 # EOLab
 
-EOLab is an open-source mapping tool for environmental teams. Track rainfall through time, measure forest biomass inside a proposed corridor, or estimate how many people live downstream of a restoration site. Workshop participants can open a shared map in their browsers and add field observations without creating an account.
+EOLab is an open-source mapping tool for environmental teams. Track rainfall through time, measure forest biomass inside a proposed corridor, or estimate how many people live downstream of a restoration site. People you share a map with can open it in their browsers and add field observations without creating an account.
 
 [Feature tour](#feature-tour) · [Deploy EOLab](#deploy-eolab) · [AI deployment prompt](#ask-an-ai-for-deployment-help)
 
@@ -142,6 +142,33 @@ To open a downloaded calculator GeoTIFF in another application, use a reader tha
 
 ### Run environmental models
 
+**Compare storm runoff with a forest scenario** takes a study polygon and storm rainfall in millimetres.
+Choose a second polygon to limit the forest scenario, or keep **Entire study area**.
+The tool uses 2022 satellite land cover and mapped soil drainage to estimate direct runoff under both covers.
+The results show depths, volumes, the assessed area and the area converted in the scenario.
+These are trial estimates for one storm. Local gauge calibration and a seasonal water balance would be
+needed to assess downstream water supply. [Published soil and land-cover relationship](https://doi.org/10.1038/s41597-019-0155-x)
+
+Operators can install the two model inputs with
+`python scripts/install_storm_runoff_inputs.py <catalog-source-directory>` and run a catalog scan.
+The installer verifies the published editions and requires Python 3.11 or newer.
+The soil data use group D for undrained dual-group soils. [HYSOGs250m](https://doi.org/10.3334/ORNLDAAC/1566) · [Annual satellite land cover](https://cds.climate.copernicus.eu/datasets/satellite-land-cover)
+
+**Estimate direct storm runoff** takes study area polygons, a single-band
+curve-number raster on a WGS84 geographic or projected grid, and the total
+rainfall for one storm in millimetres. Use curve numbers greater than 0 and
+at most 100 after the raster's scale and offset are applied. Choose values for
+the land cover and pre-storm wetness you want to test. The result table
+reports generated runoff volume (m³), area-weighted runoff depth (mm), and
+the area with valid curve numbers (ha). The depth GeoTIFF preserves missing
+data. Overlapping polygons count once, and boundary cells contribute their
+intersecting ground area. [Curve-number event equation](https://www.hec.usace.army.mil/confluence/hmsdocs/hmstrm/canopy-surface-infiltration-and-runoff-volume/infiltration/scs-curve-number-loss-model)
+
+To try the synthetic example, add the [1 km² study area](tests/fixtures/storm_runoff/example-area.gpkg)
+and [curve-number raster](tests/fixtures/storm_runoff/example-cn75.tif) to EOLab.
+Choose both in the tool and enter **50 mm** of rainfall. The expected result
+is **9.287 mm** of runoff and **9,287 m³** generated over **100 ha**.
+
 **Upstream and downstream area** traces flow around selected polygons. Choose
 a polygon layer and an elevation raster with square cells. Turn on **Upstream**
 to find cells that drain into the polygons, **Downstream** to follow paths
@@ -197,7 +224,7 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 - **Bring a project boundary.** Under **Your uploads**, add a GeoJSON file or a GeoPackage containing one polygon layer to keep its attributes. Filter the layer to a country, watershed, or project group and use that selection for statistics or a model.
 - **Reshape a copy.** In **Map layers**, duplicate a GeoPackage polygon layer, choose **Edit geometry**, then click a polygon. Drag its vertices, click an edge to insert one, or hover or focus a vertex and press **Delete**. **Save changes** keeps the edited layer in your browser’s private uploads. Each save uses a file slot for seven days.
 - **Collect observations together.** Create a shared polygon layer or join one with a share code and contributor name. Everyone can see saved contributions and edit their own. **Share layer** makes a private drawing available for collaboration. Saved drawings and their filters can also define an analysis area.
-- **Publish a map.** Choose **Publish map**, enter a title and link name, and choose what visitors can use, including **Style editing** and **Run models**. Select **Create map link** and share the **Public map link**. Keep the **Private edit link** safe. Anyone with it can edit the map and use **Save changes for everyone** to update the same public link.
+- **Publish a map.** Choose **Publish map**, enter a title and link name, and choose what visitors can use, including **Style editing** and **Run models**. Select **Review and publish** to check the datasets and their licenses, then share the **Shared map link**. Keep the **Private edit link** safe. Anyone with it can edit the map and use **Save changes for everyone** to update the map at the same link.
 
 <details>
 <summary>Which files stay private, what expires, and what a download includes</summary>
@@ -253,7 +280,7 @@ Read .env.example, docker-compose.yml, and docker-compose.local.yml. Give me the
 <details>
 <summary>Upgrade an existing site</summary>
 
-Before upgrading, [check which published maps need attention](scripts/saved-map-upgrade/). Keep the map settings and shared-layer invitations for any maps you need to republish. If you still have the original map for an old `#view=` link, publish it again to get a **Public map link**. For the Site Condition workshop map, use the [migration command](src/eolab_app/saved_maps/migrate.py) to preserve its URL and shared drawings.
+Before upgrading, [check which published maps need attention](scripts/saved-map-upgrade/). Keep the map settings and shared-layer invitations for any maps you need to republish. If you still have the original map for an old `#view=` link, publish it again to get a **Shared map link**. For the Site Condition workshop map, use the [migration command](src/eolab_app/saved_maps/migrate.py) to preserve its URL and shared drawings.
 
 A site administrator can issue, replace, or revoke a **Private edit link** in **Published maps** at `/admin-eolab`.
 
@@ -312,6 +339,14 @@ Check the edited manifest, then build it. All observations must share a north-up
 Place a `*.eolab.yaml` file beside its data to add titles, citations, categories, or supporting files to the STAC (SpatioTemporal Asset Catalog). A description can also make a nonspatial table or document searchable. Use paths relative to the description and within the data mount. Rescan after edits. Temporal datasets use a separate `dataset.yaml` to describe their observations. [Metadata examples](tests/fixtures/catalog_descriptors) · [Metadata schema](catalog/schemas/eolab-item-v1.schema.json) · [Temporal dataset example](docs/dataset-examples/dataset.yaml)
 
 To give a vector layer default field labels, units or number formats, download its CSV template from the Feature inspector, edit it, and preview the import. Save the CSV beside the dataset, declare it as a local `text/csv` asset, and set `field_display_asset` to that asset's key. For a multi-layer source, an `item_overrides` entry can select a different asset or clear the common choice with `null`. Rescan and add the layer to see the defaults. Existing views keep their own settings.
+
+Folder access declarations use `eolab-access.yaml` under `restricted_by_license/`. The root declares a recursive `admin_group` and defaults for `view`, `analyze`, `downloads` and `shared_maps`. Provider subfolders can add an `access_group`, permission overrides, provider name and license terms. Rescan after changing a declaration. Search results include guarded datasets and show their access requirements. A missing root declaration or invalid guard marks all four uses disabled. [Guard examples](tests/test_catalog_folder_access.py)
+
+In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group and a recipient, and issue the key. Copy the entire block and deliver it privately. Recipients choose **Enter access key** in the Catalog actions menu. Each redemption lasts up to 12 hours in the browser session. Replacing or revoking a key immediately ends access from that key.
+
+For each catalog dataset in a shared map, **Review and publish** shows the license summary, a link to the full terms when available, and what viewers can do with that dataset. If a dataset cannot be shared, remove it to publish the map.
+
+When a map needs a password, confirm you have permission to share the listed datasets with anyone who has the map link and password. Set a **Map password**, then send the **Shared map link** and password to the people you choose. Keep the **Private edit link** for yourself. After you save changes to a password-protected map, viewers enter the password again.
 
 </details>
 

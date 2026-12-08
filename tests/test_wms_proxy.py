@@ -927,6 +927,11 @@ def test_wms_proxy_allows_bounded_png_rendering(
         malformed_environment_response = client.get(
             f"{tile_url.partition('&env=')[0]}&env="
         )
+        # A freshly tightened folder policy applies to the same already-published tile.
+        item["properties"]["eolab:access-rules"] = [{"groups": ["workshop"], "view": "key_required"}]
+        locked_tile = client.get(tile_url)
+        assert locked_tile.status_code == 403
+        assert locked_tile.headers["cache-control"] == "private, no-store"
 
     assert publication_response.status_code == 200
     assert response.status_code == 200

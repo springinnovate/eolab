@@ -43,13 +43,16 @@ def get_asset_source_href(asset: dict[str, Any]) -> str | None:
     return href if isinstance(href, str) else None
 
 
-def resolve_catalog_attachment(asset: object, scan_mount: Path) -> CatalogAttachment:
+def resolve_catalog_attachment(
+    asset: object, scan_mount: Path, *, guarded_download: bool = False
+) -> CatalogAttachment:
     """Resolve an admitted local Asset to a downloadable file within its mount.
 
     Args:
         asset: Stored Asset selected by Collection, Item and Asset identity.
             Only Assets explicitly published with catalog access are admitted.
         scan_mount: Configured read-only root containing the source files.
+        guarded_download: The calling catalog boundary authorized this guarded asset.
 
     Returns:
         The canonical original file, without reading or hashing its payload.
@@ -62,7 +65,10 @@ def resolve_catalog_attachment(asset: object, scan_mount: Path) -> CatalogAttach
     """
     if (
         not isinstance(asset, dict)
-        or asset.get("eolab:access") != {"kind": "catalog"}
+        or not (
+            asset.get("eolab:access") == {"kind": "catalog"}
+            or (guarded_download and asset.get("eolab:access") == {"kind": "guarded"})
+        )
         or ASSET_SOURCE_KEY not in asset
     ):
         raise CatalogAttachmentNotFound(

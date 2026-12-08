@@ -1,0 +1,45 @@
+schema: eolab.model/v1
+id: storm-runoff
+version: "1.0.0"
+title: Estimate direct storm runoff
+description: >-
+  Estimate how much rain becomes surface runoff within the study area during one storm.
+  Choose a curve-number raster representing the land cover and pre-storm soil wetness.
+  Enter the total event rainfall. It is applied uniformly across the selected polygons.
+inputs:
+  area:
+    type: vector
+    geometry: polygon
+    label: Study area polygons
+  raster:
+    type: raster
+    label: Curve-number raster
+parameters:
+  rainfall_mm:
+    type: number
+    label: Total storm rainfall
+    unit: mm
+    minimum: 0
+    default: 50
+steps:
+  - id: calculate
+    operation: hydrology.storm_runoff.v1
+    inputs:
+      area: {input: area}
+      raster: {input: raster}
+    parameters:
+      rainfall_mm: {parameter: rainfall_mm}
+outputs:
+  statistics:
+    label: Storm runoff totals
+    source: calculate.statistics
+    role: result
+    presentation: table
+    saveEligible: true
+  depth:
+    label: Runoff depth (mm)
+    source: calculate.depth
+    role: result
+    presentation: map
+    saveEligible: true
+executionProfile: storm-runoff

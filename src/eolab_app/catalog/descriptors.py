@@ -32,6 +32,7 @@ from eolab_app.catalog.descriptor_contract import (
 )
 from eolab_app.catalog.models import DatasetCandidate, DescriptorSource
 from eolab_app.catalog.asset_access import ASSET_SOURCE_KEY
+from eolab_app.catalog.folder_access import PUBLIC_ACCESS_KEY, RULES_KEY
 
 DESCRIPTOR_SOURCE_KEY = "eolab:descriptor-source"
 DESCRIPTOR_HANDLER_NAME = "eolab-sidecar"
@@ -396,12 +397,16 @@ def publish_descriptor_assets(item: dict[str, Any]) -> dict[str, Any]:
         The same Item with identity-only local hrefs and private source metadata.
         Ordinary Items remain unchanged.
     """
-    if DESCRIPTOR_SOURCE_KEY not in item["assets"]:
-        return item
+    described = DESCRIPTOR_SOURCE_KEY in item["assets"]
     for key, asset in item["assets"].items():
-        if key == DESCRIPTOR_SOURCE_KEY:
+        if key in {DESCRIPTOR_SOURCE_KEY, "eolab:temporal-source"}:
             continue
-        if urlsplit(asset["href"]).scheme == "file":
+        if RULES_KEY in asset:
+            if ASSET_SOURCE_KEY not in asset:
+                asset[ASSET_SOURCE_KEY] = {"href": asset["href"]}
+            asset["href"] = catalog_asset_href(item["collection"], item["id"], key)
+            asset[ASSET_ACCESS_KEY] = {"kind": "guarded"}
+        elif described and urlsplit(asset["href"]).scheme == "file":
             asset[ASSET_SOURCE_KEY] = {"href": asset["href"]}
             asset["href"] = catalog_asset_href(item["collection"], item["id"], key)
             asset[ASSET_ACCESS_KEY] = {"kind": "catalog"}
@@ -428,6 +433,16 @@ def preserve_admitted_descriptor_metadata(
         Ordinary Items are unchanged, and the stored Item is never mutated.
     """
     admitted_assets = admitted_item["assets"]
+    for field in (PUBLIC_ACCESS_KEY, RULES_KEY):
+        if field in admitted_item["properties"]:
+            rebuilt_item["properties"][field] = deepcopy(
+                admitted_item["properties"][field]
+            )
+        for key in rebuilt_item["assets"].keys() & admitted_assets.keys():
+            if field in admitted_assets[key]:
+                rebuilt_item["assets"][key][field] = deepcopy(
+                    admitted_assets[key][field]
+                )
     if DESCRIPTOR_SOURCE_KEY not in admitted_assets:
         return rebuilt_item
     admitted_properties = admitted_item["properties"]

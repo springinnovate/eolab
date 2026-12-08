@@ -85,6 +85,8 @@ from eolab_app.processing.downstream_models import (
 )
 from eolab_app.processing.prepared_hydrology import HydrologySources
 from eolab_app.processing import flow_area, flow_area_operation as flow
+from eolab_app.processing import storm_runoff as storm
+from eolab_app.processing import forest_runoff
 from eolab_app.processing.habitat_runtime import estimate_habitat_completion
 from eolab_app.processing import habitat_input_map as input_map
 from eolab_app.processing import habitat_operation as habitat
@@ -981,6 +983,128 @@ OPERATIONS = MappingProxyType(
                 primary_input="dem",
                 execution_inputs=flow.resolve_flow_sources,
                 progress_descriptions=flow.PROGRESS_DESCRIPTIONS,
+            ),
+            ModelOperation[
+                storm.StormRunoffInputs, storm.QueuedStormRunoff, storm.StormRunoffPlan
+            ](
+                id=storm.OPERATION,
+                inputs=(("raster", "raster"), ("area", "vector")),
+                parameters=(("rainfall_mm", "number"),),
+                output=OperationOutput(
+                    "statistics",
+                    "statistics",
+                    "table",
+                    "text/csv",
+                    "Storm runoff totals",
+                ),
+                additional_outputs=(
+                    OperationOutput(
+                        "depth", "raster", "map", "image/tiff", "Runoff depth (mm)"
+                    ),
+                ),
+                execution_profile="storm-runoff",
+                queued_type=storm.QueuedStormRunoff,
+                prepared_type=storm.StormRunoffPlan,
+                policy_type=storm.StormRunoffPolicy,
+                bind=lambda inputs, parameters, request_id, label: storm.StormRunoffInputs(
+                    raster=inputs["raster"],
+                    area=inputs["area"]["selection"],
+                    rainfall_mm=parameters["rainfall_mm"],
+                ),
+                source=lambda value: (
+                    value.request
+                    if isinstance(value, storm.QueuedStormRunoff)
+                    else value
+                ).raster,
+                polygon_inputs=lambda request: {},
+                vector_selections=lambda request: {"area": request.area},
+                queue=lambda request, polygons: PreparedJobPlan(
+                    operation=storm.OPERATION,
+                    specification=storm.QueuedStormRunoff(request=request).model_dump(
+                        mode="json", by_alias=True
+                    ),
+                    summary={},
+                ),
+                prepare=storm.prepare_storm_runoff,
+                execution_inputs=storm.resolve_runoff_sources,
+                execution=lambda spec, context: (
+                    storm.storm_runoff_target,
+                    "calculate",
+                    context.aggregate_limits,
+                ),
+                policy=lambda spec: storm.StormRunoffPolicy(),
+                result=raster.describe_summary_result,
+                outcome=raster.describe_summary_outcome,
+                progress_descriptions=(
+                    ("storm_runoff", "Calculating runoff depth and volume"),
+                    ("creating_cog", "Writing the runoff-depth map"),
+                ),
+            ),
+            ModelOperation[
+                forest_runoff.ForestStormInputs,
+                forest_runoff.QueuedForestStorm,
+                forest_runoff.ForestStormPlan,
+            ](
+                id=forest_runoff.OPERATION,
+                inputs=(
+                    ("area", "vector"),
+                    ("forest_area", "optional_vector"),
+                    ("landscape", "landscape_rasters"),
+                ),
+                parameters=(("rainfall_mm", "number"),),
+                output=OperationOutput(
+                    "statistics",
+                    "statistics",
+                    "table",
+                    "text/csv",
+                    "Storm runoff comparison",
+                ),
+                additional_outputs=tuple(
+                    OperationOutput(name, "raster", "map", "image/tiff", label)
+                    for name, label in forest_runoff.DEPTH_MAPS.items()
+                ),
+                execution_profile="storm-runoff",
+                queued_type=forest_runoff.QueuedForestStorm,
+                prepared_type=forest_runoff.ForestStormPlan,
+                policy_type=forest_runoff.ForestRunoffPolicy,
+                bind=forest_runoff.bind_forest_storm,
+                source=None,
+                primary_input=None,
+                polygon_inputs=lambda request: {},
+                vector_selections=lambda request: {
+                    "area": request.area,
+                    **(
+                        {"forest_area": request.forest_area}
+                        if request.forest_area is not None
+                        else {}
+                    ),
+                },
+                extra_sources=forest_runoff.landscape_sources,
+                fixed_input_models=(("landscape", forest_runoff.LandscapeRasters),),
+                queue=lambda request, polygons: PreparedJobPlan(
+                    operation=forest_runoff.OPERATION,
+                    specification=forest_runoff.QueuedForestStorm(
+                        request=request
+                    ).model_dump(mode="json", by_alias=True),
+                    summary={},
+                ),
+                prepare=forest_runoff.prepare_forest_storm,
+                execution_inputs=forest_runoff.resolve_forest_sources,
+                execution=lambda spec, context: (
+                    forest_runoff.forest_storm_target,
+                    "calculate",
+                    context.aggregate_limits,
+                ),
+                policy=lambda spec: forest_runoff.ForestRunoffPolicy(),
+                result=raster.describe_summary_result,
+                outcome=raster.describe_summary_outcome,
+                progress_descriptions=(
+                    (
+                        "forest_runoff",
+                        "Comparing runoff under 2022 cover and the forest scenario",
+                    ),
+                    ("creating_cog", "Writing runoff maps"),
+                ),
             ),
             ModelOperation[AggregateJobRequest, UnpreparedCalculation, AggregateSpec](
                 id="raster.aggregate.v1",

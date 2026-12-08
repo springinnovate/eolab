@@ -93,7 +93,7 @@ export class SavedMapApiClient {
 
     /**
      * Save a new named map; a taken name never overwrites another map.
-     * @param {Object} candidate Publication labels and captured view.
+     * @param {Object} candidate Publication labels, captured view and any required sharing confirmation.
      * @return {Promise<{slug:string,title:string,subtitle:string,view:Object,editToken:string}>}
      * Stored map and the credential for its private edit link.
      * @throws {Error} For invalid input, duplicate name, capacity or transport failure.
@@ -103,7 +103,7 @@ export class SavedMapApiClient {
         const view = parseSavedMapView(JSON.stringify(candidate.view));
         return this.#request("/api/saved-maps", {
             method: "POST", headers: { "Content-Type": "application/json", "X-EOLab-Saved-Maps": "1" },
-            body: JSON.stringify({ ...fields, view }),
+            body: JSON.stringify({ ...fields, view, sharing: candidate.sharing }),
         }, fields.slug, "publication");
     }
 
@@ -116,6 +116,47 @@ export class SavedMapApiClient {
     async get(slug) {
         validateLinkName(slug);
         return this.#request(`/api/saved-maps/${slug}`, { method: "GET" }, slug);
+    }
+
+    /**
+     * Look up licenses and viewer permissions for the captured map.
+     * @param {Object} view Captured map including layers initially switched off.
+     * @return {Promise<Object>} Review identifying datasets, blocking terms and password requirements.
+     * @throws {Error} If the service cannot review the current catalog records.
+     */
+    review(view) {
+        return this.#postMapSharing("/api/saved-maps/review", view);
+    }
+
+    /**
+     * Exchange the map password for access in this browser.
+     * @param {string} slug Published map name.
+     * @param {string} password Password entered to open the shared map.
+     * @return {Promise<null>} Completes when the server sets the session cookie.
+     * @throws {Error} If the password is rejected or the map is unavailable.
+     */
+    unlock(slug, password) {
+        validateLinkName(slug);
+        return this.#postMapSharing(`/api/saved-maps/${slug}/unlock`, { password });
+    }
+
+    /**
+     * Send a same-origin map sharing request without retaining the request or following redirects.
+     * @param {string} path Dataset review or map unlock endpoint.
+     * @param {Object} body Map view or password form.
+     * @return {Promise<Object|null>} License review or an empty unlock acknowledgement.
+     * @throws {Error} If the service rejects the request.
+     */
+    async #postMapSharing(path, body) {
+        const response = await this.fetch(path, {
+            method: "POST", credentials: "same-origin", redirect: "error", cache: "no-store",
+            headers: { "Content-Type": "application/json", "X-EOLab-Saved-Maps": "1" },
+            body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+        });
+        if (response.status === 204) return null;
+        const result = await response.json();
+        if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "The map request failed. Try again.");
+        return result;
     }
 
     /**
@@ -132,7 +173,7 @@ export class SavedMapApiClient {
     /**
      * Save a replacement configuration only against the revision opened for editing.
      * @param {string} slug Fixed URL name.
-     * @param {Object} candidate Map labels, view and opened revision.
+     * @param {Object} candidate Map labels, view, opened revision and any required sharing confirmation.
      * @return {Promise<Object>} Updated map and new revision.
      * @throws {Error} If validation, authorization, revision matching or storage fails.
      */
@@ -142,7 +183,7 @@ export class SavedMapApiClient {
         const view = parseSavedMapView(JSON.stringify(candidate.view));
         return this.#requestEdit(slug, {
             method: "PUT", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ...fields, view, revision: candidate.revision }),
+            body: JSON.stringify({ ...fields, view, revision: candidate.revision, sharing: candidate.sharing }),
         });
     }
 
@@ -201,7 +242,7 @@ export class SavedMapApiClient {
         try { record = JSON.parse(await new Blob(chunks).text()); }
         catch { throw new Error("Saved-map service returned an unreadable response. Try again shortly."); }
         if (!response.ok) {
-            throw new Error(typeof record?.detail === "string" ? record.detail : `Saved-map request failed (${response.status}). Try again shortly.`);
+            throw Object.assign(new Error(typeof record?.detail === "string" ? record.detail : `Saved-map request failed (${response.status}). Try again shortly.`), { status: response.status });
         }
         const fields = validateMapPublication(record);
         if (fields.slug !== slug) throw new Error("Saved-map service returned a different map.");

@@ -14,6 +14,7 @@ from eolab_app.catalog.handlers import (
     create_default_dataset_handler_registry,
 )
 from eolab_app.catalog.models import DatasetCandidate, DatasetMetadataResult
+from eolab_app.catalog.folder_access import apply_folder_access, has_restricted_tree
 from eolab_app.catalog.descriptor_contract import NONSPATIAL_COLLECTION_ID
 from eolab_app.execution.bounded_process import stop_if_parent_dies
 from eolab_app.execution.request_workers import run_worker_read
@@ -132,6 +133,7 @@ class MetadataPipeline:
                 scan_executor = self.executor_factory(worker_count)
             return scan_executor
 
+        check_folder_access = await asyncio.to_thread(has_restricted_tree, self.source_root)
         path_producer = asyncio.create_task(
             enqueue_dataset_candidates(
                 dataset_candidates,
@@ -148,6 +150,7 @@ class MetadataPipeline:
                     result_queue,
                     get_scan_executor,
                     self.dataset_handlers,
+                    check_folder_access,
                 )
             )
             for _ in range(worker_count)
@@ -221,6 +224,7 @@ async def read_dataset_metadata(
     result_queue: asyncio.Queue[DatasetMetadataResult | None],
     get_scan_executor: Callable[[], Executor],
     dataset_handlers: DatasetHandlerRegistry,
+    check_folder_access: bool,
 ) -> None:
     """Read dataset metadata until the producer signals completion.
 
@@ -231,6 +235,7 @@ async def read_dataset_metadata(
         result_queue: Bounded metadata result queue.
         get_scan_executor: Supply the scan's fallback pool if a slot has no reader.
         dataset_handlers: Explicit registry used for candidate dispatch.
+        check_folder_access: Whether the mount contained the restricted tree at discovery.
     """
     while (dataset_candidate := await path_queue.get()) is not None:
         metadata_result = await run_catalog_read(
@@ -240,6 +245,7 @@ async def read_dataset_metadata(
             source_root,
             dataset_candidate,
             dataset_handlers,
+            check_folder_access,
             fallback_executor=get_scan_executor,
             background=True,
         )
@@ -251,6 +257,7 @@ def build_dataset_metadata(
     source_root: Path,
     dataset_candidate: DatasetCandidate,
     dataset_handlers: DatasetHandlerRegistry | None = None,
+    check_folder_access: bool = True,
 ) -> DatasetMetadataResult:
     """Build zero or more Items while measuring worker CPU and elapsed time.
 
@@ -259,6 +266,8 @@ def build_dataset_metadata(
         dataset_candidate: Dataset and any companion files to inspect.
         dataset_handlers: Explicit registry used for dispatch. The default is
             created for direct production calls and process-boundary tests.
+        check_folder_access: Inspect guard ancestry unless discovery confirmed the
+            reserved directory was absent for this scan. Direct reads inspect it.
 
     Returns:
         Items or per-dataset failure with worker timing.
@@ -272,6 +281,8 @@ def build_dataset_metadata(
     try:
         items = active_handlers.build_items(source_root, dataset_candidate)
         for item in items:
+            if check_folder_access:
+                apply_folder_access(source_root, dataset_path, item)
             if (
                 item["geometry"] is None
                 and item["collection"] != NONSPATIAL_COLLECTION_ID

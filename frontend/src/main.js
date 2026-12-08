@@ -1,7 +1,7 @@
 import { numericInspectorFields } from "./feature-field-formats.js";
 import {
     createCuratedMetadataView, catalogAssetReference, createCatalogReferenceLink,
-    catalogReferenceIdentity, createCatalogDisclosure,
+    catalogReferenceIdentity, createCatalogDisclosure, safeCatalogHttpReference,
 } from "./catalog-curated-metadata.js";
 import { captureMapViewportArea, rasterSamplingAreaBounds, viewFilter, waitingForPolygonLayer } from "./selected-area.js";
 import { MapFeatureHover } from "./map-feature-hover.js";
@@ -48,7 +48,7 @@ import "./annotations/style.css";
 import { AnnotationSessionsController } from "./annotation-sessions/controller.js";
 import "./annotation-sessions/style.css";
 import { CatalogVisualizationCoordinator } from "./catalog-visualization.js";
-
+import { initializeCatalogKeyForm } from "./catalog-key-form.js";
 import { CatalogScanControls } from "./catalog-scan-controls.js";
 import { getCatalogItemKey } from "./catalog-item-identity.js";
 import {
@@ -519,6 +519,31 @@ function renderCatalogItemInspector(
         MOUNTED_DATASET_TYPES.get(item.collection)
     );
     inspectorHeading.textContent = presentation.filename;
+    const licenseAccess = item.properties?.["eolab:license-access"];
+    if (licenseAccess) {
+        const accessSection = document.createElement("section");
+        const heading = document.createElement("h3");
+        heading.textContent = "Access and license";
+        accessSection.append(heading);
+        for (const terms of licenseAccess.terms ?? []) {
+            const paragraph = document.createElement("p");
+            paragraph.textContent = [terms.provider, terms.license?.summary].filter(Boolean).join(" · ");
+            const url = safeCatalogHttpReference(terms.license?.url ?? "");
+            if (url) {
+                const anchor = document.createElement("a");
+                anchor.href = url;
+                anchor.textContent = terms.license.name ?? "Full license";
+                paragraph.append(" ", anchor);
+            }
+            accessSection.append(paragraph);
+        }
+        if (!licenseAccess.allowed?.view) {
+            const message = document.createElement("p");
+            message.textContent = licenseAccess.view === "disabled" ? "Viewing is unavailable." : "Enter a catalog access key to open this dataset.";
+            accessSection.append(message);
+        }
+        inspectorContent.append(accessSection);
+    }
     inspectorHeading.title = presentation.fullTitle;
     inspectorContext.textContent = [presentation.datasetType, presentation.context]
         .filter((label) => label !== null)
@@ -3229,3 +3254,4 @@ async function startApplication() {
 }
 
 startApplication();
+initializeCatalogKeyForm(document);
