@@ -1016,7 +1016,9 @@ def submit(
     return job
 
 
-def test_raster_calculator_publishes_an_owned_geotiff(model_boundary: Any) -> None:
+def test_raster_calculator_publishes_an_owned_geotiff(
+    model_boundary: Any, store: PostgresJobStore
+) -> None:
     """Submit, execute and download a two-binding formula through model Runs."""
 
     client, worker, _ = model_boundary
@@ -1070,6 +1072,21 @@ def test_raster_calculator_publishes_an_owned_geotiff(model_boundary: Any) -> No
     provenance_download = client.get(result["provenanceUrl"])
     assert provenance_download.status_code == 200, provenance_download.text
     provenance = provenance_download.json()
+    # A pre-migration run retains its checked recipe, including an unused catalog alias.
+    with psycopg.connect(store.conninfo) as connection:
+        connection.execute(
+            "UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=%s",
+            (job["jobId"],),
+        )
+    assert client.get(result["url"]).content == download.content
+    with psycopg.connect(store.conninfo) as connection:
+        connection.execute(
+            "UPDATE processing.jobs SET retained_metadata=NULL WHERE id=%s",
+            (job["jobId"],),
+        )
+    missing_inputs = client.get(result["url"])
+    assert missing_inputs.status_code == 403
+    assert "Run the calculation again" in missing_inputs.text
     assert provenance["grid"]["transform"] == result["grid"]["transform"]
     assert (
         provenance["inputs"]["calculation"]["expression"]

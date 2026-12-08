@@ -544,14 +544,26 @@ class JobStore(Protocol):
         """
         ...
 
-    def historical_specification(self, identifier: str) -> dict[str, Any] | None:
-        """Read a pre-migration worker plan after ownership or a live transfer was verified.
+    def catalog_parent(self, subscriber_id: str) -> dict[str, Any] | None:
+        """Find the source permissions of a parent referenced by a retained calculation.
 
         Args:
-            identifier: Internal calculation ID from the authorized subscription.
+            subscriber_id: Run handle read from a stored calculation's private input.
 
         Returns:
-            Saved plan if Processing still retains it.
+            The parent calculation ID and its catalog requirements, if still retained.
+        """
+        ...
+
+    def historical_job(self, identifier: str) -> dict[str, Any] | None:
+        """Read the saved worker plan and model invocation for an older calculation.
+
+        Args:
+            identifier: Internal calculation ID obtained from an authorized job,
+                transfer, or a parent of that calculation.
+
+        Returns:
+            The computation record needed to identify its catalog inputs, if retained.
         """
         ...
 

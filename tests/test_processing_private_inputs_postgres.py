@@ -192,6 +192,18 @@ def test_revoke_key_after_a_chained_model_and_transfer(
         credentials = {"Authorization": "Bearer " + transfer.lease_id}
         assert client.get(file_url, headers=credentials).status_code == 200
         assert client.get(completed["result"]["url"]).status_code == 200
+        stored = store.get(child["jobId"], owner)
+        assert {
+            (entry["item"], entry["action"]) for entry in stored["catalog_inputs"]
+        } == {(SOURCE["itemId"], "analyze"), (SOURCE["itemId"], "downloads")}
+        assert session not in str(stored) and key.block not in str(stored)
+        with psycopg.connect(store.conninfo) as connection:
+            connection.execute(
+                "UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=%s",
+                (stored["job_id"],),
+            )
+        assert client.get(status_url).json()["status"] == "ready"
+        assert client.get(completed["result"]["url"]).status_code == 200
         keys.revoke(key.key.id)
         with (
             recorded_catalog_session(subject, service.subject_grants),
@@ -210,11 +222,6 @@ def test_revoke_key_after_a_chained_model_and_transfer(
         assert client.get(file_url, headers=credentials).status_code == 403
         assert not client.portal.call(service.transfer_heartbeat, transfer.lease_id)
         assert client.get(file_url, headers=credentials).status_code == 404
-        stored = store.get(child["jobId"], owner)
-        assert {
-            (entry["item"], entry["action"]) for entry in stored["catalog_inputs"]
-        } == {(SOURCE["itemId"], "analyze"), (SOURCE["itemId"], "downloads")}
-        assert session not in str(stored) and key.block not in str(stored)
         deletion = client.delete(status_url, headers=HEADERS)
         assert deletion.is_success and deletion.json()["status"] == "deleted"
         assert "result" not in deletion.json() and "artifacts" not in deletion.json()

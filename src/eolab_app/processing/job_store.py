@@ -1732,21 +1732,39 @@ class PostgresJobStore:
             )
             return {row["cache_key"]: row["payload"] for row in cursor.fetchall()}
 
-    def historical_specification(self, identifier: str) -> dict[str, Any] | None:
-        """Read a pre-migration worker plan after ownership or a live transfer was verified.
+    def catalog_parent(self, subscriber_id: str) -> dict[str, Any] | None:
+        """Find the source permissions of a parent referenced by a retained calculation.
 
         Args:
-            identifier: Internal calculation ID from the authorized subscription.
+            subscriber_id: Run handle read from a stored calculation's private input.
 
         Returns:
-            Saved plan if Processing still retains it.
+            The parent calculation ID and its catalog requirements, if still retained.
         """
         with self._transaction() as cursor:
             cursor.execute(
-                "SELECT spec FROM processing.jobs WHERE id=%s", (identifier,)
+                "SELECT j.id AS job_id,j.catalog_inputs FROM processing.job_subscribers s "
+                "JOIN processing.jobs j ON j.id=s.job_id WHERE s.id=%s",
+                (subscriber_id,),
             )
-            row = cursor.fetchone()
-            return row["spec"] if row else None
+            return cursor.fetchone()
+
+    def historical_job(self, identifier: str) -> dict[str, Any] | None:
+        """Read the saved worker plan and model invocation for an older calculation.
+
+        Args:
+            identifier: Internal calculation ID obtained from an authorized job,
+                transfer, or a parent of that calculation.
+
+        Returns:
+            The computation record needed to identify its catalog inputs, if retained.
+        """
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT id,operation,spec,retained_metadata FROM processing.jobs WHERE id=%s",
+                (identifier,),
+            )
+            return cursor.fetchone()
 
     def transfer_catalog_record(self, lease: str) -> dict[str, Any] | None:
         """Return a live transfer's originating session and underlying catalog permissions.

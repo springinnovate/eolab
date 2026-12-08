@@ -24,6 +24,7 @@ from eolab_app.catalog.job_access import (
 from eolab_app.processing.catalog_access import (
     calculation_catalog_inputs,
     historical_catalog_inputs,
+    parent_run_ids,
 )
 from eolab_app.processing.artifact_manifest import read_artifact_manifest
 
@@ -463,24 +464,61 @@ class ProcessingService:
         Raises:
             ProcessingError: Access was withdrawn or an older result has unknown sources.
         """
-        recorded = row["catalog_inputs"]
-        if recorded is None:
-            spec = await asyncio.to_thread(
-                self.jobs.historical_specification, row["job_id"]
-            )
-            try:
-                recorded = historical_catalog_inputs(row["operation"], spec)
-            except (ValueError, KeyError, TypeError):
-                recorded = None
-            if recorded is None:
-                raise ProcessingError(
-                    "catalog_permission_denied",
-                    "The original dataset permissions for this older result are unavailable. Run the calculation again.",
-                    403,
-                )
-        inputs = CATALOG_USES.validate_python(recorded)
+        inputs = await self._stored_catalog_inputs(row)
         await self._require_catalog_inputs(inputs)
         return inputs
+
+    async def _stored_catalog_inputs(
+        self, row: dict[str, Any]
+    ) -> tuple[CatalogUse, ...]:
+        """Collect the original catalog permissions for a job, following saved parent runs when needed.
+
+        Args:
+            row: A job already selected by the ownership or live transfer boundary.
+
+        Returns:
+            The catalog permissions recorded at admission or recovered from retained plans.
+
+        Raises:
+            ProcessingError: A pre-migration calculation no longer identifies all its sources.
+        """
+        if row["catalog_inputs"] is not None:
+            return CATALOG_USES.validate_python(row["catalog_inputs"])
+        unavailable = ProcessingError(
+            "catalog_permission_denied",
+            "The original dataset permissions for this older result are unavailable. Run the calculation again.",
+            403,
+        )
+        uses: dict[CatalogUse, None] = {}
+        pending = [row]
+        visited: set[str] = set()
+        while pending:
+            current = pending.pop()
+            if current["job_id"] in visited:
+                continue
+            visited.add(current["job_id"])
+            if current["catalog_inputs"] is not None:
+                uses.update(
+                    dict.fromkeys(
+                        CATALOG_USES.validate_python(current["catalog_inputs"])
+                    )
+                )
+                continue
+            job = await asyncio.to_thread(self.jobs.historical_job, current["job_id"])
+            try:
+                dependencies = historical_catalog_inputs(job) if job else None
+            except (ValueError, KeyError, TypeError, ProcessingError) as error:
+                raise unavailable from error
+            if dependencies is None:
+                raise unavailable
+            direct, parent_ids = dependencies
+            uses.update(dict.fromkeys(direct))
+            for identifier in parent_ids:
+                parent = await asyncio.to_thread(self.jobs.catalog_parent, identifier)
+                if parent is None:
+                    raise unavailable
+                pending.append(parent)
+        return tuple(uses)
 
     async def _job_status(
         self, row: dict[str, Any], *, lifecycle_only_on_denial: bool = False
@@ -551,7 +589,9 @@ class ProcessingService:
         rasters: tuple[RasterAnalysisSourceReference | TemporalIntervalSelection, ...],
         selections: dict[str, ModelVectorSelection],
         *,
-        copied_raster: RasterAnalysisSourceReference | None = None,
+        primary_raster: (
+            RasterAnalysisSourceReference | TemporalIntervalSelection | None
+        ) = None,
     ) -> tuple[CatalogUse, ...]:
         """Authorize direct datasets and inherit permissions from selected private run files.
 
@@ -560,7 +600,7 @@ class ProcessingService:
             operation: Installed operation whose outputs will be shared.
             rasters: All primary and additional raster inputs.
             selections: Vector inputs and selections referenced by spatial predicates.
-            copied_raster: Source whose original values are exported by this operation.
+            primary_raster: The main raster for operations with additional inputs.
 
         Returns:
             Catalog permissions inherited by this calculation and any run using its outputs.
@@ -569,20 +609,11 @@ class ProcessingService:
             ProcessingError: A selected dataset or parent run is unavailable.
         """
         direct = calculation_catalog_inputs(
-            operation, rasters, selections.values(), copied_raster=copied_raster
+            operation, rasters, selections.values(), primary_raster=primary_raster
         )
         await self._require_catalog_inputs(direct, admission=True)
         uses = dict.fromkeys(direct)
-        parents = dict.fromkeys(
-            source.job_id
-            for source in rasters
-            if isinstance(source, RunArtifactReference)
-        )
-        for selected in selections.values():
-            for vector in (selected, *referenced_layers(selected.filter)):
-                if isinstance(vector, ArtifactVectorSelection):
-                    parents[vector.jobId] = None
-        for identifier in parents:
+        for identifier in parent_run_ids(rasters, selections.values()):
             row = await asyncio.to_thread(self.jobs.get, identifier, owner)
             uses.update(dict.fromkeys(await self._job_inputs(row)))
         return tuple(sorted(uses, key=lambda use: (use.collection, use.item, use.action, use.asset or "")))
@@ -1126,11 +1157,7 @@ class ProcessingService:
             operation.id,
             raster_sources,
             selections,
-            copied_raster=(
-                source
-                if operation.id == "hydrology.downstream_beneficiaries.v1"
-                else None
-            ),
+            primary_raster=source,
         )
         timing_work = None
         if operation.before_queue is not None:
