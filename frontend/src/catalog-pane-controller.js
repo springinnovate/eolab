@@ -190,3 +190,24 @@ export function initializeCatalogPaneControls(
         }
     });
 }
+
+/** Keep source-local search and controls mounted when switching between Add data sources.
+ * @param {Document} doc Map viewer document.
+ * @param {boolean} published Whether private and shared sources are unavailable.
+ * @param {(name:string)=>void} onSelect Refresh the selected library through composition.
+ * @return {(name:"catalog"|"uploads"|"shared")=>void} Open a source from another explicit layer action.
+ */
+export function initializeDataSources(doc, published, onSelect) {
+    const select = doc.querySelector("#add-data-source");
+    const panes = {catalog: doc.querySelector("#catalog-layout"), uploads: doc.querySelector("#source-uploads"),
+        shared: doc.querySelector("#source-shared")};
+    select.closest("label").hidden = published;
+    /** Display the selected source and refresh its data. @param {string} name Source option value. @return {void} */
+    function show(name) {
+        select.value = name;
+        for (const [key, pane] of Object.entries(panes)) pane.hidden = key !== name;
+        onSelect(name);
+    }
+    select.addEventListener("change", () => show(select.value));
+    return show;
+}

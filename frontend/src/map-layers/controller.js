@@ -1025,7 +1025,7 @@ export class MapLayerController {
      */
     #showRemovalCards() {
         const ordered = this.#positionRemovalCards();
-        this.view.showRemovals?.(ordered, this.restoringLayer);
+        this.view.showRemovals?.(ordered, this.restoringLayer, this.removals.at(-1));
     }
 
     /**

@@ -13,6 +13,7 @@ function fixture(presentation = {}) {
       this.tagName = tag;
       this.children = [];
       this.attributes = new Map();
+      this.dataset = {};
       this.className = "";
       this.textContent = "";
       this.classList = {
@@ -39,6 +40,7 @@ function fixture(presentation = {}) {
       ...presentation,
     },
     onMapAction: (requested) => calls.push(["map", requested]),
+    onReveal: key => calls.push(["reveal", key]),
     onStyle: (requested) => calls.push(["style", requested]),
     onZoom: (requested) => calls.push(["zoom", requested]),
     onDetails: (requested, button) => calls.push(["details", requested, button]),
@@ -49,14 +51,15 @@ function fixture(presentation = {}) {
   const onMap = actions.children.find(child => child.classList.contains("catalog-result-on-map"));
   const controls = actions.children.find(child => child.className === "catalog-result-controls");
   const mapButton = controls.children.find(child => child.classList.contains("catalog-result-map-action"));
+  const reveal = controls.children.find(child => child.classList.contains("catalog-result-reveal"));
   const zoomButton = controls.children.find(child => child.classList.contains("catalog-result-zoom"));
   const styleButton = controls.children.find(child => child.classList.contains("catalog-result-style"));
   const status = view.element.children.at(-1);
-  const update = (state = {}) => view.update({ supported: true, retained: false,
+  const update = (state = {}, canReveal = true) => view.update({ supported: true, retained: false,
     removalTarget: state.retained ? { key: "wind", label: "wind.tif", count: 1 } : null,
-    canZoom: true, canStyle: state.retained === true, pendingAction: null, feedback: null, ...state });
+    canZoom: true, canStyle: state.retained === true, pendingAction: null, feedback: null, ...state }, canReveal);
   update();
-  return { view, item, document, calls, actions, controls, onMap, mapButton, zoomButton, styleButton, status, update };
+  return { view, item, document, calls, actions, controls, onMap, reveal, mapButton, zoomButton, styleButton, status, update };
 }
 
 test("result row has separate native map/details buttons without nested buttons", () => {
@@ -152,6 +155,25 @@ test("state changes preserve controls/focus and keep On map distinct from Remove
   assert.equal(f.mapButton.textContent, "Add to map");
 });
 
+test("Show in Map layers follows the topmost retained view and its visitor permission", () => {
+  const f = fixture();
+  assert.equal(f.reveal.hidden, true);
+  for (const key of ["temporal-copy-2", "temporal-copy-1"]) {
+    const retained = {retained: true, removalTarget: {key, label: "Rainfall", count: 2}};
+    f.update(retained, false);
+    assert.equal(f.onMap.hidden, false);
+    assert.equal(f.reveal.hidden, true);
+    f.update(retained, true);
+    assert.equal(f.reveal.hidden, false);
+    assert.equal(f.reveal.textContent, "Show in Map layers");
+    assert.equal(f.reveal.getAttribute("aria-controls"), "eomap-map-layers-region");
+    f.reveal.dispatchEvent(new Event("click"));
+  }
+  assert.deepEqual(f.calls, [["reveal", "temporal-copy-2"], ["reveal", "temporal-copy-1"]]);
+  f.update();
+  assert.equal(f.reveal.hidden, true);
+});
+
 test("Style follows Zoom to only for retained Items and does not invoke map or details actions", () => {
   const f = fixture();
   assert.equal(f.styleButton.hidden, true);
@@ -163,7 +185,7 @@ test("Style follows Zoom to only for retained Items and does not invoke map or d
   assert.equal(f.styleButton.getAttribute("aria-label"), "Style: future/wind.tif");
   assert.equal(f.styleButton.getAttribute("aria-controls"), "layer-style-editor");
   assert.deepEqual(f.controls.children.filter(child => child.tagName === "button"),
-    [f.mapButton, f.zoomButton, f.styleButton, f.view.detailsButton]);
+    [f.reveal, f.mapButton, f.zoomButton, f.styleButton, f.view.detailsButton]);
   f.styleButton.focus();
   f.styleButton.dispatchEvent(new Event("click"));
   assert.deepEqual(f.calls, [["style", f.item]]);

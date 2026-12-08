@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { initializeCatalogPaneControls } from "../src/catalog-pane-controller.js";
+import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
 import { CatalogFootprintController } from "../src/catalog.js";
 
 class FakeClassList {
@@ -83,6 +83,32 @@ function createCatalogPaneFixture() {
     resultsPane,
   };
 }
+
+test("Add data switches sources in place and keeps the catalog inspector and results position", () => {
+  const fixture = createCatalogPaneFixture();
+  const label = new FakeElement(), select = new FakeElement(), uploads = new FakeElement(), shared = new FakeElement();
+  const lookup = fixture.document.querySelector;
+  const extra = new Map([["#add-data-source", select], ["#source-uploads", uploads], ["#source-shared", shared]]);
+  fixture.document.querySelector = selector => extra.get(selector) ?? lookup(selector);
+  select.closest = selector => { assert.equal(selector, "label"); return label; };
+  const catalog = initializeCatalogPaneControls(fixture.document);
+  const sources = [], setSource = initializeDataSources(fixture.document, false, name => sources.push(name));
+  setSource("catalog");
+  fixture.resultsBody.scrollTop = 180;
+  catalog.showInspector();
+  for (const name of ["uploads", "shared", "catalog"]) {
+    select.value = name;
+    select.dispatchEvent(new Event("change"));
+    assert.deepEqual([fixture.layout.hidden, uploads.hidden, shared.hidden], ["catalog", "uploads", "shared"].map(source => source !== name));
+  }
+  assert.deepEqual(sources, ["catalog", "uploads", "shared", "catalog"]);
+  assert.ok(catalog.isInspectorVisible());
+  assert.equal(fixture.resultsBody.scrollTop, 180);
+  assert.equal(label.hidden, false);
+  initializeDataSources(fixture.document, true, () => {})("catalog");
+  assert.equal(label.hidden, true, "published catalog visitors stay in Catalog");
+  assert.deepEqual([fixture.layout.hidden, uploads.hidden, shared.hidden], [false, true, true]);
+});
 
 test("included-layer details open and close a dialog without revealing catalog results", () => {
   const fixture = createCatalogPaneFixture();
@@ -332,6 +358,7 @@ test("appending a catalog page initializes the new actions without rewriting pre
   const actions = new Map([[first, "Add to map"], [next, "Remove from map"]]);
   const dependencies = {
     catalogState: {resultViews, selectedItem: first, searchSequence: 1},
+    visitorAvailability: {mapContents: true},
     catalogMapActions: {applyAssessment() {}, state: item => actions.get(item)},
     MOUNTED_DATASET_TYPES: new Map(), buildCatalogResultPresentation: () => ({}),
     createCatalogResultView: ({item}) => ({item, element: {}, update: state => rendered.push(state)}),

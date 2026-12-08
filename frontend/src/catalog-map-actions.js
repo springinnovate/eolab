@@ -184,7 +184,6 @@ export class CatalogMapActions {
      * @param {(bounds:number[][])=>void} commands.zoomToBounds Fit the viewport using existing map options.
      * @param {(item:Object,visualization:{kind:"raster"|"vector",metadata:Object|undefined}|null)=>void} commands.onPrepared Refresh matching selected details after assessment, before publication.
      * @param {(item:Object,kind:"raster"|"vector")=>void} commands.onRemoved Preserve selected analysis after removal, before feedback.
-     * @param {()=>void} commands.onAdded Reveal Map layers after success feedback, before pending cleanup.
      * @param {()=>void} commands.onChange Refresh rows and inspector from their current Items.
      */
     constructor(commands) {
@@ -289,7 +288,6 @@ export class CatalogMapActions {
             const publication = await this.commands.show(preparedItem);
             if (publication === null) return;
             this.#setFeedback(item, `${datasetNoun} added to the map.`);
-            this.commands.onAdded();
         } catch (error) {
             this.#setFeedback(item, formatCatalogVisualizationReason(
                 item, error.message

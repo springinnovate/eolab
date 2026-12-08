@@ -1144,7 +1144,7 @@ function samplingComposition(h, drawings = []) {
     for (const record of records) record.adapter = adapter;
     const layers = {retainedRecords: records, getRecord: key => records.find(record => record.entry.key === key) ?? null};
     const inspection = {showFilter() {foreground = "filter"; h.controller.updateSamplingForPanelVisibility(false);},
-        hideFilter() {foreground = "raster-series"; h.controller.updateSamplingForPanelVisibility(true);}, updateLayerEditorName() {}};
+        hideFilter() {foreground = "raster-series"; h.controller.updateSamplingForPanelVisibility(true);}, updateFilterName() {}};
     const viewportEvents = new Map(), fits = [];
     const viewport = {
         /** Register the composition root's map listener.

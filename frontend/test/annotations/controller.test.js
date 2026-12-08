@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AnnotationController } from "../../src/annotations/controller.js";
+import { AnnotationLayerControls } from "../../src/annotations/layer-controls.js";
 import { PointInspectionView } from "../../src/point-inspection-view.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
 import { AnnotationStorage } from "../../src/annotations/storage.js";
@@ -280,6 +281,51 @@ test("click selects the topmost peer read-only and offers the author's own polyg
     h.annotations.shared.get(h.layer.id).canContribute = false;
     h.annotations.refreshInspection();
     assert.equal(h.controls.hit.canEdit, false, "a membership change removes editing actions");
+});
+
+test("the layer sheet edits the drawing's own appearance without replacing an inspected polygon", () => {
+    const h = inspectionController();
+    h.annotations.inspectAt({lat: 0.5, lng: 1});
+    const selected = h.annotations.inspectedPolygon;
+    const key = `local:annotation:${h.layer.id}`;
+    const document = new FakeRasterControlDocument();
+    const edits = [];
+    const noAction = () => {};
+    const controls = new AnnotationLayerControls(document, h.layer, {
+        open: noAction, add: noAction, filter: noAction, share: noAction, exportGeoJSON: noAction,
+        color: color => edits.push(["contributor", color]), change: () => edits.push(["view", h.layer.style.outline]),
+        opacity: value => edits.push(["opacity", value]),
+    });
+    h.annotations.controls.set(h.layer.id, controls);
+    h.annotations.mapLayers.getRecord = requested => requested === key ? {state: h.layer} : null;
+    const appearance = h.annotations.appearanceFor(key);
+    assert.equal(appearance, controls.appearance);
+    assert.equal(controls.root.contains(appearance), false, "the right drawing editor does not duplicate the style form");
+    assert.equal(h.annotations.appearanceFor('data-vector'), null);
+    const originalKey = h.annotations.panel.selectedKey;
+    const host = document.createElement("section");
+    host.append(appearance);
+    const outline = controls.styleInputs.outline;
+    outline.value = "#763498";
+    outline.dispatchEvent(new Event("change"));
+    controls.setCollaboration({canContribute: true, contributors: [{own: true, id: 'me', name: 'Lee', color: '#123456'}]}, []);
+    const fill = controls.styleInputs.color;
+    fill.value = "#339933";
+    fill.dispatchEvent(new Event("change"));
+    controls.setCollaboration({canContribute: false, contributors: []}, []);
+    assert.equal(controls.sharedAppearance.hidden, true);
+    assert.equal(controls.localAppearance.hidden, false);
+    controls.opacity.value = '0.55';
+    controls.opacity.dispatchEvent(new Event('change'));
+    assert.deepEqual(edits, [["view", "#763498"], ["contributor", "#339933"], ["opacity", 0.55]]);
+    assert.equal(h.annotations.panel.selectedKey, originalKey);
+    assert.equal(h.annotations.inspectedPolygon, selected);
+    assert.equal(h.rendering.highlight, h.peer.id);
+    h.annotations.setStyleEditingEnabled(false);
+    assert.equal(appearance.hidden, true);
+    outline.value = "#000000";
+    outline.dispatchEvent(new Event("change"));
+    assert.equal(h.layer.style.outline, "#763498");
 });
 
 test("Inspect point lists drawings with vector hits and opens the chosen polygon's details", () => {

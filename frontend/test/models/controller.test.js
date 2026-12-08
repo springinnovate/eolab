@@ -1934,7 +1934,7 @@ test("model filtering checks features then updates the map through composition w
     const controls = new VectorFilterControls({documentContext: doc,
         getTarget: () => ({label: "Basins", fields: [{name: "BASIN", type: "str"}], filter: selection.filter,
             apply: () => assert.fail("Composition must own the map update"), cancelPending: () => assert.fail("Model filter must not cancel map work")}),
-        inspection: {showFilter() {}, hideFilter() {}, updateLayerEditorName() {}},
+        inspection: {showFilter() {}, hideFilter() {}, updateFilterName() {}},
         setTimer: () => assert.fail("Model filter must require explicit application"), clearTimer() {},
     });
     h.controller.editVectorFilter = value => { controls.open(value.source.key, {...value, applyLabel: "Apply filter", filterLabel: "Selected features", onClose: value.close, help: "Choose features for this model."}); };
