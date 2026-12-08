@@ -402,6 +402,11 @@ def test_filter_routes_validate_catalog_fields_and_return_exact_counts(tmp_path)
         count = browser.post("/api/vector-rendering/filter-counts", json=body)
         assert count.status_code == 200
         assert count.json() == {"matched": 5, "total": 8, "complete": True}
+        outside = {"type": "Polygon", "coordinates": [[[90, 10], [91, 10], [91, 11], [90, 10]]]}
+        for membership in ({"featureIds": []}, {"featureIds": ["7"]}, {"lasso": outside}):
+            for endpoint in ("filters", "filter-counts"):
+                response = browser.post(f"/api/vector-rendering/{endpoint}", json={**body, "filter": membership})
+                assert response.status_code == 422, (endpoint, membership, response.json())
         assert browser.post("/api/vector-rendering/filters", json={**body, "path": "/tmp/other.gpkg"}).status_code == 422
         body["filter"]["rules"][0]["field"] = "untrusted_field"
         assert browser.post("/api/vector-rendering/filters", json=body).status_code == 409

@@ -64,7 +64,7 @@ export function histogramScales(statistics, plotWidth, axes = null) {
     const span = maximum - minimum;
     /** Format a fractional position; intervals determine numeric precision. */
     const label = (fraction, intervals) => formatHistogramTick(
-        xAxis.valueAt(fraction) - offset, xAxis.scale === "log" ? xAxis.valueAt(fraction) / 10 : span / intervals
+        xAxis.valueAt(fraction) - offset, span / intervals
     );
     const longest = Math.max(...[0, 0.25, 0.5, 0.75, 1].map(fraction => label(fraction, 4).length));
     const intervals = plotWidth >= 4 * (longest * 7 + 16) ? 4 : 2;

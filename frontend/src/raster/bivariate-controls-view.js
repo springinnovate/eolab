@@ -1,5 +1,5 @@
 /** Focused presentation for bivariate map controls and paired histograms. */
-import { HistogramAxisControls } from "./histogram-axis-controls.js";
+import { createHistogramAxis } from "./histogram-axis-scale.js";
 import { requireRasterControl } from "./required-control.js";
 import {
     BIVARIATE_RASTER_PALETTES,
@@ -249,6 +249,7 @@ export class BivariateRasterControlsView {
      */
     constructor(documentContext = globalThis.document) {
         this.documentContext = documentContext;
+        this.placingBox = false;
         this.root = requireRasterControl(
             documentContext,
             "#raster-bivariate-controls"
@@ -313,9 +314,6 @@ export class BivariateRasterControlsView {
             documentContext,
             "#raster-bivariate-histogram"
         );
-        this.axesHost = requireRasterControl(documentContext, "#raster-bivariate-axis-controls");
-        this.axisState = {};
-        this.axisControls = null;
         this.axes = null;
         this.histogramSummary = requireRasterControl(
             documentContext,
@@ -356,12 +354,6 @@ export class BivariateRasterControlsView {
         this.boundPaletteChange = this.#handlePaletteChange.bind(this);
         this.boundSwap = this.#handleSwap.bind(this);
         this.boundRetry = this.#handleRetry.bind(this);
-        this.boundRangeToggle = () => this.#renderThresholdMarkers();
-        this.calculationButtons = ["x", "y"].map(axis => ({
-            axis,
-            button: requireRasterControl(documentContext, `#calculate-bivariate-${axis}`),
-            onClick: () => this.handlers?.onCalculatePairedHistogram?.(axis),
-        }));
     }
 
     /** Populate the eight shared palette definitions exactly once. @return {void} */
@@ -387,12 +379,10 @@ export class BivariateRasterControlsView {
      */
     bind(handlers) {
         this.handlers = handlers;
-        for (const { button, onClick } of this.calculationButtons) button.addEventListener("click", onClick);
         this.mode.addEventListener("change", this.boundModeChange);
         this.palette.addEventListener("change", this.boundPaletteChange);
         this.swapButton.addEventListener("click", this.boundSwap);
         this.retryButton.addEventListener("click", this.boundRetry);
-        this.styleRanges.addEventListener("toggle", this.boundRangeToggle);
         for (const controls of Object.values(this.rangeControls)) {
             for (const input of Object.values(controls.inputs)) {
                 input.addEventListener("input", controls.onInput);
@@ -403,13 +393,10 @@ export class BivariateRasterControlsView {
 
     /** Remove every direct listener installed by {@link bind}. @return {void} */
     unbind() {
-        this.axisControls?.dispose();
-        for (const { button, onClick } of this.calculationButtons) button.removeEventListener("click", onClick);
         this.mode.removeEventListener("change", this.boundModeChange);
         this.palette.removeEventListener("change", this.boundPaletteChange);
         this.swapButton.removeEventListener("click", this.boundSwap);
         this.retryButton.removeEventListener("click", this.boundRetry);
-        this.styleRanges.removeEventListener("toggle", this.boundRangeToggle);
         for (const controls of Object.values(this.rangeControls)) {
             for (const input of Object.values(controls.inputs)) {
                 input.removeEventListener("input", controls.onInput);
@@ -459,30 +446,43 @@ export class BivariateRasterControlsView {
     /**
      * Present whether the explicit bivariate choice can currently start.
      *
-     * @param {boolean} canEnter Whether two catalog raster candidates exist.
-     * @param {string} guidance Concise eligibility guidance.
+     * @param {boolean} canEnter Whether the raster pair supports numeric comparison.
+     * @param {string} guidance Explanation of eligibility or the active comparison.
+     * @param {boolean} hasPair Whether two visible catalog rasters are candidates.
      * @return {void}
      */
-    setAvailability(canEnter, guidance) {
-        const option = [...this.mode.options].find(
-            (candidate) => candidate.value === "bivariate"
-        );
-        if (option !== undefined) {
-            option.disabled = !canEnter && this.mode.value !== "bivariate";
-        }
+    setAvailability(canEnter, guidance, hasPair) {
+        this.root.hidden = !hasPair;
+        this.mode.disabled = !canEnter;
+        if (!canEnter) this.mode.checked = false;
+        this.root.title = guidance;
         this.status.textContent = guidance;
+        this.status.classList.toggle("visually-hidden", canEnter);
+    }
+
+    /** Stage a comparison while the user is choosing the first sampling square.
+     * @param {boolean} placingBox Whether the histogram placement page is open.
+     * @return {void}
+     */
+    setBoxPlacement(placingBox) {
+        if (placingBox === this.placingBox) return;
+        this.placingBox = placingBox;
+        this.mode.checked = !this.panel.hidden;
+    }
+
+    /** @return {boolean} Whether the user chose a paired histogram for the square about to be placed. */
+    get compareNextBox() {
+        return this.placingBox && this.mode.checked && !this.mode.disabled && !this.root.hidden;
     }
 
     /**
      * Render mode state, a compact titled identity, and the coordinated legend.
      *
      * @param {Object} state Viewer-owned mode presentation state.
-     * @param {Object} state.xItem X-axis source and its optional calculation capability.
-     * @param {Object} state.yItem Y-axis source and its optional calculation capability.
      * @return {void}
      */
     renderMode(state) {
-        this.mode.value = state.active ? "bivariate" : "overlay";
+        if (!this.placingBox || !this.panel.hidden || state.active) this.mode.checked = state.active;
         this.panel.hidden = !state.active;
         this.statisticsPanel.hidden = !state.active;
         if (!state.active) {
@@ -495,11 +495,6 @@ export class BivariateRasterControlsView {
         this.statisticsHeading.title = this.statisticsHeading.textContent;
         this.statisticsXLabel.textContent = state.xLabel;
         this.statisticsYLabel.textContent = state.yLabel;
-        for (const { axis, button } of this.calculationButtons) {
-            button.hidden = state[`${axis}Item`].capabilities?.calculations === false;
-            button.textContent = `Calculator · ${axis.toUpperCase()}`;
-            button.setAttribute("aria-label", `Raster calculator of ${axis.toUpperCase()}: ${state[`${axis}Label`]}`);
-        }
         this.rangeControls.x.label.textContent = state.xLabel;
         this.rangeControls.y.label.textContent = state.yLabel;
         this.swapButton.setAttribute(
@@ -509,26 +504,14 @@ export class BivariateRasterControlsView {
         this.#renderLegend(state);
     }
 
-    /** Disable shortcuts until the paired histogram has an area other tools can use.
-     * @param {boolean} available Whether shortcuts can carry over this area.
-     * @return {void}
-     */
-    setAreaActionsAvailable(available) {
-        for (const {button} of this.calculationButtons) {
-            button.disabled = !available;
-            button.title = available ? "" : "Choose a sampling box, Catalog layer or uploaded polygon layer.";
-        }
-    }
-
     /**
-     * Reveal the current pair's consolidated controls and focus its palette.
+     * Focus the current pair’s palette in the histogram task.
      * The caller owns opening the histogram workspace before this navigation.
      *
      * @return {void}
      */
     openStyle() {
         if (this.styleRanges.dataset.styleEditing === "false") return;
-        this.styleRanges.open = true;
         this.#renderThresholdMarkers();
         this.palette.focus();
     }
@@ -548,7 +531,6 @@ export class BivariateRasterControlsView {
      * @return {void}
      */
     setStatisticsLoading(message) {
-        this.axisControls?.setEnabled(false);
         this.statisticsIsCurrent = false;
         this.rangePreviews = { x: null, y: null };
         this.#renderThresholdMarkers();
@@ -565,7 +547,6 @@ export class BivariateRasterControlsView {
      * @return {void}
      */
     renderStatisticsError(error, canRetry) {
-        this.axisControls?.setEnabled(false);
         this.statisticsIsCurrent = false;
         this.rangePreviews = { x: null, y: null };
         this.#renderThresholdMarkers();
@@ -585,38 +566,16 @@ export class BivariateRasterControlsView {
         this.statistics = statistics;
         this.statisticsIsCurrent = true;
         this.labels = presentation;
-        this.axisControls?.dispose();
-        const definitions = ["x", "y"].flatMap(axis => {
+        this.axes = {};
+        for (const axis of ["x", "y"]) {
             const distribution = {
-                edges: statistics.histogram[`${axis}Edges`],
-                counts: statistics.histogram[`${axis}MarginalCounts`],
+                edges: statistics.histogram[axis + "Edges"],
+                counts: statistics.histogram[axis + "MarginalCounts"],
                 total: statistics.pairedSampleCount,
             };
-            return [
-                { ...distribution, key: axis, label: `${axis.toUpperCase()} · ${presentation[`${axis}Label`]}` },
-                { ...distribution, key: `${axis}Frequency`, frequency: true,
-                    label: `${axis.toUpperCase()} outer histogram · bar height (% of pixels)` },
-            ];
-        });
-        this.axisControls = new HistogramAxisControls(this.documentContext, definitions, this.axisState, axes => {
-            const selected = this.activeCell && {
-                xBin: Number(this.activeCell.dataset.xBin), yBin: Number(this.activeCell.dataset.yBin),
-                sampled: this.activeCell.classList.contains("is-sampled"),
-            };
-            this.axes = axes;
-            this.#drawStatistics();
-            if (selected) {
-                const cell = this.cells.get(`${selected.xBin}:${selected.yBin}`);
-                if (cell) {
-                    this.#selectCell(selected.xBin, selected.yBin,
-                        this.#compactCellDescription(selected.xBin, selected.yBin,
-                            this.statistics.histogram.counts[selected.yBin][selected.xBin]), cell);
-                    if (selected.sampled) cell.classList.add("is-sampled");
-                }
-            }
-        });
-        this.axesHost.replaceChildren(this.axisControls.root);
-        this.axes = this.axisControls.axes;
+            this.axes[axis] = createHistogramAxis(distribution);
+            this.axes[axis + "Frequency"] = createHistogramAxis({...distribution, frequency: true});
+        }
         this.#drawStatistics();
     }
 
@@ -1124,7 +1083,7 @@ export class BivariateRasterControlsView {
         const plotBottom = HISTOGRAM_PLOT_Y + HISTOGRAM_PLOT_SIZE;
         for (const axis of ["x", "y"]) {
             const style = this.labels[`${axis}Style`];
-            const preview = this.styleRanges.open ? this.rangePreviews[axis] : null;
+            const preview = this.rangePreviews[axis];
             const range = preview ?? style;
             const displayAxis = this.axes[axis];
             const group = svgElement(this.documentContext, "g", {
@@ -1199,9 +1158,6 @@ export class BivariateRasterControlsView {
 
     /** Clear paired result content while preserving explicit mode controls. @return {void} */
     clearStatistics() {
-        this.axisControls?.dispose();
-        this.axisControls = null;
-        this.axesHost.replaceChildren();
         this.statistics = null;
         this.statisticsIsCurrent = false;
         this.rangePreviews = { x: null, y: null };
@@ -1331,9 +1287,10 @@ export class BivariateRasterControlsView {
         this.histogramSummary.textContent = summary;
     }
 
-    /** Forward explicit overlay/bivariate selection. @return {void} */
+    /** Apply the comparison choice to the open result, or leave it staged until placement. @return {void} */
     #handleModeChange() {
-        this.handlers?.onBivariateModeChange(this.mode.value);
+        if (this.placingBox && this.panel.hidden) return;
+        this.handlers?.onBivariateModeChange(this.mode.checked ? "bivariate" : "overlay");
     }
 
     /** Forward one coordinated palette selection. @return {void} */

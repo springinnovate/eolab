@@ -70,7 +70,7 @@ test("raster and area pickers sit above the result, with statistics and plot opt
     assert.match(panel, />Choose statistics<\/summary>/);
     assert.ok(!panel.includes('id="raster-series-calculate"'));
     assert.ok(!panel.includes('id="raster-series-edit-area"'));
-    assert.ok(!panel.includes('id="raster-series-area-controls"'), "editable areas live only in the floating tool");
+    assert.match(panel, /id="raster-series-area-picker"[\s\S]*?id="raster-series-box-controls"[\s\S]*?id="raster-series-vector-area"/);
     assert.match(panel, />Plot options<\/summary>/);
     assert.ok(!panel.includes("raster-series-source-mode"));
     assert.ok(!panel.includes("raster-series-temporal-dataset"));
@@ -546,7 +546,7 @@ test("graph context identifies its rasters, variable, period and area independen
 
 test("temporal controls reuse the period editor and preserve focused input while availability changes", () => {
     const h = controlsFixture();
-    const actions = Object.fromEntries(["onClose", "onSelect", "onOrder", "onChartType", "onDownload", "onArea", "onOpenArea",
+    const actions = Object.fromEntries(["onClose", "onSelect", "onOrder", "onChartType", "onDownload", "onArea",
         "onEditArea", "onAddFormula", "onEditFormula", "onRemoveFormula", "onStatisticDisplay", "onAddPlot",
         "onRemovePlot", "onPlotOptions", "onRetry", "onCancel", "onRecover", "onTimeRange",
         "onTemporalVariable"].map(key => [key, () => assert.fail(key)]));

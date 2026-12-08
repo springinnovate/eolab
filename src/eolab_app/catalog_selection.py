@@ -7,13 +7,34 @@ from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 from math import isfinite
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, NonNegativeInt, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator
 
 from eolab_app.catalog.vector_contract import CatalogVectorRequest
-from eolab_app.polygon_areas import PolygonAreaReference, ProcessingInputReference
+from eolab_app.polygon_areas import PolygonAreaReference, ProcessingInputReference, SummaryPolygon
 from eolab_app.calculated_fields import CalculatedField, CompiledCalculatedField
 
 MAX_FILTER_RULES = 12
+
+
+def canonical_feature_id(value: str) -> str:
+    """Return signed 64-bit decimal text for one native or published map feature.
+
+    Args:
+        value: Feature identifier supplied at the public boundary.
+
+    Returns:
+        The original string, preserving every significant digit.
+
+    Raises:
+        ValueError: If the identifier is outside signed 64-bit range or noncanonical.
+    """
+    number = int(value)
+    if str(number) != value or not -(2**63) <= number < 2**63:
+        raise ValueError("Feature IDs require canonical signed-64-bit decimal text")
+    return value
+
+
+FeatureId = Annotated[str, Field(strict=True, min_length=1, max_length=20), AfterValidator(canonical_feature_id)]
 
 
 class SavedDrawingReference(BaseModel):
@@ -93,6 +114,17 @@ class VectorFilter(BaseModel):
     enabled: StrictBool = True
     match: Literal["all", "any"] = "all"
     rules: tuple[VectorFilterRule | IntersectsLayer, ...] = Field(default=(), max_length=MAX_FILTER_RULES)
+
+    lasso: SummaryPolygon | None = Field(default=None, exclude_if=lambda value: value is None)
+    """Fixed map gesture restricting membership to whole original features it intersects."""
+
+    featureIds: tuple[FeatureId, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
+    """Native IDs captured from one map pick, intersected with the source filter."""
+
+    @property
+    def needs_spatial_read(self) -> bool:
+        """Return whether this selection needs binding against authorized original geometry."""
+        return self.lasso is not None or self.featureIds is not None or bool(self.intersections)
 
     @field_validator("rules")
     @classmethod

@@ -10,11 +10,12 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 from typing import Any
+from unittest.mock import AsyncMock
 
 import fiona
 from osgeo import ogr
 import pytest
-from shapely.geometry import LineString, Point, Polygon, box, mapping
+from shapely.geometry import LineString, Point, Polygon, box, mapping, shape
 from shapely.geometry.base import BaseGeometry
 from raster_source_support import LocalReadSlots
 
@@ -22,7 +23,9 @@ from eolab_app import feature_intersection
 from eolab_app.native_vector import NativeField
 from eolab_app.attribute_filter import VectorFilter
 from eolab_app.bounded_geometry import GeometryValidationError
-from eolab_app.bounded_vector import VectorReadLimits, count_selected_features, resolve_vector_file_selection
+from eolab_app.bounded_vector import (
+    VectorReadLimits, count_selected_features, identified_native_polygons, resolve_vector_file_selection,
+)
 from eolab_app.catalog_selection import (
     CatalogSelection,
     ResolvedCatalogSelection,
@@ -33,7 +36,7 @@ from eolab_app.catalog_selection import (
 )
 from eolab_app.feature_intersection import bind_intersections, iter_original_features, match_features
 from eolab_app.polygon_areas import SummaryPolygon
-from eolab_app.vector.display_feature_ids import display_feature_ranges
+from eolab_app.vector import display_feature_ids
 from eolab_app.vector.parcels import read_parcel_rows
 from eolab_app.vector.feature_attributes import read_feature_attributes
 
@@ -304,14 +307,23 @@ def test_drawings_and_projected_source_share_one_comparison(tmp_path: Path, as_t
     assert match_features(target, {str(UUID(int=1)): polygons}, _spatial_rule()).ids == ({0} if as_target else {1})
 
 
-@pytest.mark.parametrize(("match", "expected"), [("all", ["field and spatial"]), ("any", ["field and spatial", "spatial", "field", "field without geometry"])])
-def test_mixed_filter_counts_and_pages_original_features(tmp_path: Path, match: str, expected: list[str]) -> None:
+@pytest.mark.parametrize(("match", "lasso_bounds", "expected", "display_ranges"), [
+    ("all", None, ["field and spatial"], "1"),
+    ("any", None, ["field and spatial", "spatial", "field", "field without geometry"], "1:4"),
+    ("any", (0, 0, 1, 1), ["field and spatial", "spatial"], "1:2"),
+])
+def test_mixed_filter_counts_and_pages_original_features(
+    tmp_path: Path, match: str, lasso_bounds: tuple[float, float, float, float] | None,
+    expected: list[str], display_ranges: str,
+) -> None:
     """Count, display and page the same whole features for mixed field and spatial conditions.
 
     Args:
         tmp_path: Originals in the temporary GeoPackage directory.
         match: Boolean group chosen in the filter editor.
+        lasso_bounds: Optional gesture touching two source polygons at opposite corners.
         expected: Matching original parcel labels in native order.
+        display_ranges: GeoServer feature IDs for the same membership.
     """
     boundary = _write_layer(tmp_path / "bounds.gpkg", [(box(0, 0, 1, 1), "west"), (box(3, 3, 4, 4), "east")],
                             predicate=VectorFilter.model_validate({"rules": [{"field": "group", "operator": "eq", "value": "west"}]}))
@@ -319,10 +331,13 @@ def test_mixed_filter_counts_and_pages_original_features(tmp_path: Path, match: 
         (box(-1, -1, 0, 0), "field and spatial"), (box(1, 1, 2, 2), "spatial"),
         (box(3, 3, 4, 4), "field"), (None, "field without geometry")], geometry_type="Polygon")
     view_id = str(UUID(int=42))
-    predicate = VectorFilter.model_validate({"match": match, "rules": [
+    filter_document = {"match": match, "rules": [
         {"operator": "intersects", "layerId": view_id, "source": boundary.selection},
         {"field": "group", "operator": "contains", "value": "field"},
-    ]})
+    ]}
+    if lasso_bounds is not None:
+        filter_document["lasso"] = mapping(box(*lasso_bounds))
+    predicate = VectorFilter.model_validate(filter_document)
     target = replace(original, selection=original.selection.model_copy(update={"filter": predicate}))
 
     async def read_polygons(source: VectorSelection | DrawingSelection) -> ResolvedCatalogSelection:
@@ -332,13 +347,42 @@ def test_mixed_filter_counts_and_pages_original_features(tmp_path: Path, match: 
 
     bound = asyncio.run(bind_intersections(target, read_polygons))
     assert count_selected_features(bound) == {"matched": len(expected), "total": 4}
-    assert asyncio.run(display_feature_ranges(bound, bound.matches.ids, LocalReadSlots(1))) == ("1" if match == "all" else "1:4")
+    assert asyncio.run(display_feature_ids.display_feature_ranges(bound, bound.matches.ids, LocalReadSlots(1))) == display_ranges
     page = read_parcel_rows(bound, "group", ("group",), 0, 10)
     assert [row.properties["group"] for row in page.rows] == expected
     attributes = asyncio.run(
         read_feature_attributes(bound, tuple(sorted(bound.matches.ids)), LocalReadSlots(1))
     )
     assert [feature.properties["group"] for feature in attributes.features] == expected
+
+
+@pytest.mark.parametrize(("edge", "expected_ids"), [(3, ("1", "2")), (5, ("2", "3"))])
+def test_lasso_keeps_whole_original_polygons_with_field_filters_off(
+    tmp_path: Path, edge: int, expected_ids: tuple[str, str]
+) -> None:
+    """Give Processing the exact source polygons touched by each narrow gesture.
+
+    Args:
+        tmp_path: Directory for the three adjacent source polygons.
+        edge: Right edge of the gesture, shared by two original polygons.
+        expected_ids: Native feature IDs touched by this gesture.
+    """
+    originals = [box(0, 0, 3, 1), box(3, 0, 5, 1), box(5, 0, 6, 1)]
+    predicate = VectorFilter.model_validate({
+        "enabled": False,
+        "rules": [{"field": "group", "operator": "eq", "value": "excluded"}],
+        "lasso": mapping(box(edge - 0.1, 0.2, edge, 0.8)),
+    })
+    selection = _write_layer(
+        tmp_path / "targets.gpkg", list(zip(originals, ("A", "B", "C"))),
+        predicate=predicate, geometry_type="Polygon",
+    )
+    bound = asyncio.run(bind_intersections(selection, AsyncMock(), limits=None))
+    with identified_native_polygons(bound, limits=None) as (_, features):
+        actual = {feature_id: shape(geometry) for feature_id, geometry in features}
+    assert sorted(actual) == list(expected_ids)
+    for feature_id in expected_ids:
+        assert actual[feature_id].equals(originals[int(feature_id) - 1])
 
 
 def test_shapefile_display_ranges_read_only_selected_mappings(tmp_path: Path) -> None:
@@ -369,16 +413,21 @@ def test_shapefile_display_ranges_read_only_selected_mappings(tmp_path: Path) ->
             Display intervals in ascending persistent-ID order.
         """
         return asyncio.run(asyncio.wait_for(
-            display_feature_ranges(layer, frozenset(records), LocalReadSlots(workers)), 5
+            display_feature_ids.display_feature_ranges(layer, frozenset(records), LocalReadSlots(workers)), 5
         ))
 
     assert ranges(0, 1, 4, workers=0) == "1:2,5"
+    assert display_feature_ids.original_feature_ids(layer, (5, 1, 2)) == (4, 0, 1)
     pairs = [(40, 8), (91, 2), (43, 5), (41, 2), (42, 9)]
     sidecar.write_bytes(
         struct.pack(">Bqi", 1, len(pairs), 1)
         + b"".join(struct.pack(">qi", *pair) for pair in pairs)
     )
     assert ranges(2) == "41"
+    assert display_feature_ids.original_feature_ids(layer, (41,)) == (2,)
+    assert display_feature_ids.original_feature_ids(layer, (43, 40, 42, 41)) == (5, 8, 9, 2)
+    with pytest.raises(SelectionUnavailableError):
+        display_feature_ids.original_feature_ids(layer, (91,))
     assert ranges(9, 8, 5, 2) == "40:43"
     with pytest.raises(SelectionUnavailableError, match="no display ID"):
         ranges(7)

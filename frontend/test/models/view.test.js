@@ -192,8 +192,8 @@ test("run history keeps its order and focused button when other runs appear or d
         h.state.runs = runs;
         h.view.render(h.state);
         const buttons = h.view.elements["runs-list"].querySelectorAll("button");
-        assert.deepEqual(buttons.map(button => button.textContent), runs.map(run => run.label));
-        assert.equal(h.doc.activeElement?.textContent, second.label);
+        assert.deepEqual(buttons.map(button => button.textContent), runs.map(run => run.name));
+        assert.equal(h.doc.activeElement?.textContent, second.name);
     }
     assert.equal(h.view.runCards.has(first.jobId), false);
     assert.equal(h.view.elements["runs-list"].children.length, 1);
@@ -244,7 +244,7 @@ test("raster creation leads matching tools without changing discovery order or s
     Object.assign(h.state, {page: "library", library});
     h.view.render(h.state);
     /** @return {string[]} Tool titles in their displayed order. */
-    const titles = () => h.view.elements["library-items"].children.map(button => button.textContent);
+    const titles = () => h.view.elements["library-items"].children.map(button => button.children[0].children[0].textContent);
     assert.deepEqual(titles(), [period.title, model.title, clipModel.title, seriesModel.title]);
     assert.deepEqual(h.state.library, library);
     assert.deepEqual(library.map(item => item.id), [model.id, clipModel.id, period.id, seriesModel.id]);
@@ -263,8 +263,11 @@ test("raster creation leads matching tools without changing discovery order or s
     assert.deepEqual(h.actions, [["Choose", period]]);
 });
 
-test("tool rows show only task names while full descriptions remain searchable and visible in setup", () => {
+test("tool rows describe their task and the description remains searchable and visible in setup", () => {
     const h = fixture();
+    h.state.page = "runs"; h.view.render(h.state);
+    h.doc.querySelector("#open-models").dispatchEvent(new Event("click"));
+    assert.deepEqual(h.actions.map(([action, page]) => action === "Page" ? page : action), ["library", "Open"]);
     const recipe = {...model, description: "Valid pixels have equal weight; missing values are excluded.",
         outputs: {summary_result: {...model.outputs.statistics, label: "Summary statistic"},
             masked_values: {...model.outputs.statistics},
@@ -274,8 +277,7 @@ test("tool rows show only task names while full descriptions remain searchable a
     h.view.render(h.state);
     const choices = h.view.elements["library-items"].children;
     assert.equal(choices.length, 1);
-    assert.equal(choices[0].children.length, 0);
-    assert.equal(choices[0].textContent, recipe.title);
+    assert.deepEqual(choices[0].children[0].children.map(node => node.textContent), [recipe.title, recipe.description]);
     choices[0].dispatchEvent(new Event("click"));
     assert.deepEqual(h.actions.at(-1), ["Choose", recipe]);
 
@@ -438,10 +440,10 @@ test("run and output headings show complete names with separate download actions
     const ready = job({status: "ready", expiresAt: artifacts.expiresAt, result: clipResult, artifacts});
     Object.assign(h.state, {page: "runs", runs: [ready]}); h.view.render(h.state);
     const card = h.view.runCards.get(ready.jobId);
-    assert.equal(card.button.textContent, ready.label); assert.equal(card.button.title, ready.label);
+    assert.equal(card.button.textContent, ready.name); assert.equal(card.button.title, ready.label);
     assert.equal(card.button.getAttribute("aria-label"), ready.label); assert.match(card.status.textContent, /2026-10-08 00:00:00/);
     Object.assign(h.state, {page: "run", selectedRun: ready.jobId}); h.view.render(h.state);
-    assert.equal(h.view.run.title.textContent, ready.label);
+    assert.equal(h.view.run.title.textContent, ready.name);
     assert.equal(h.view.elements.run.querySelectorAll("summary").some(summary => summary.textContent === "Full name"), false);
     const fileCards = [h.view.run.result.children[0], ...h.view.run.result.children[1].children.slice(1)];
     for (const [index, file] of artifacts.files.entries()) {
@@ -454,7 +456,7 @@ test("run and output headings show complete names with separate download actions
         assert.equal(download.href, file.url); assert.equal(download.download, "");
     }
     h.state.runs = [job({...ready, name: "Cuba biomass"})]; h.view.render(h.state);
-    assert.equal(h.view.run.title.textContent, `Cuba biomass · ${ready.nameTimestamp}`);
+    assert.equal(h.view.run.title.textContent, "Cuba biomass");
 });
 
 test("run history shows distinct complete names and refreshes a renamed run without losing focus", () => {
@@ -463,15 +465,17 @@ test("run history shows distinct complete names and refreshes a renamed run with
     Object.assign(h.state, {page: "runs", runs: [first, second]}); h.view.render(h.state);
     const firstButton = h.view.runCards.get(first.jobId).button;
     const secondButton = h.view.runCards.get(second.jobId).button;
-    assert.equal(firstButton.textContent, first.label);
-    assert.equal(secondButton.textContent, second.label);
-    assert.notEqual(firstButton.textContent, secondButton.textContent);
+    assert.equal(firstButton.textContent, first.name);
+    assert.equal(secondButton.textContent, second.name);
+    assert.equal(firstButton.textContent, secondButton.textContent);
+    assert.notEqual(firstButton.getAttribute("aria-label"), secondButton.getAttribute("aria-label"));
+    assert.notEqual(h.view.runCards.get(first.jobId).status.textContent, h.view.runCards.get(second.jobId).status.textContent);
     firstButton.focus();
     const renamed = job({...first, name: "Cuba biomass", status: "running", progress: {description: "Measuring biomass"}});
     h.state.runs = [renamed, second]; h.view.render(h.state);
     assert.equal(h.view.runCards.get(first.jobId).button, firstButton);
     assert.equal(h.doc.activeElement, firstButton);
-    assert.equal(firstButton.textContent, `Cuba biomass · ${first.nameTimestamp}`);
+    assert.equal(firstButton.textContent, "Cuba biomass");
     assert.equal(firstButton.title, renamed.label);
     assert.equal(firstButton.getAttribute("aria-label"), renamed.label);
     assert.match(h.view.runCards.get(first.jobId).status.textContent, /^Measuring biomass… ·/);
@@ -484,7 +488,7 @@ test("run history shows distinct complete names and refreshes a renamed run with
     h.state.runs = [newest, cancelled, second]; h.view.render(h.state);
     h.state.page = "runs"; h.view.render(h.state);
     assert.deepEqual(h.view.elements["runs-list"].querySelectorAll("button").map(button => button.textContent),
-        [newest.label, cancelled.label, second.label]);
+        [newest.name, cancelled.name, second.name]);
     assert.equal(firstButton.title, cancelled.label);
     assert.equal(firstButton.getAttribute("aria-label"), cancelled.label);
     assert.match(h.view.runCards.get(first.jobId).status.textContent, /^Cancelled ·/);

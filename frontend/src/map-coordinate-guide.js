@@ -117,7 +117,7 @@ export function addMapCoordinateGuide(leaflet, map) {
      * @return {void}
      */
     function trackPointer(event) {
-        if (!enabled || event.buttons || event.target.closest(".leaflet-control, .map-tool-openers")) {
+        if (!enabled || event.buttons || event.target.closest(".leaflet-control")) {
             clearPointer();
             return;
         }

@@ -129,6 +129,44 @@ test("source-only vector inputs omit field controls and capture an empty field m
     }
 });
 
+test("a tool opened from a lasso keeps its source, matching features and editable fields after the map changes", async t => {
+    const recipe = recipeFor(repeatedDefinition);
+    const h = setup(recipe);
+    t.after(() => h.controller.destroy());
+    h.api.listModelRuns = async () => ({jobs: [], nextCursor: null});
+    const firstLasso = {type: "Polygon", coordinates: [[[0, 0], [2, 0], [1, 2], [0, 0]]]};
+    const selected = {...selection, filter: {...predicate, lasso: firstLasso}};
+    const pickedLayer = {...structuredClone(source), selection: structuredClone(selected),
+        allSelection: structuredClone(selected), label: "Region observations · Lasso · 2 features", featureCounts: {matched: 2, total: 2}};
+
+    await h.controller.openForSelection(pickedLayer);
+    assert.equal(h.view.selectionSource.textContent, pickedLayer.label);
+    h.view.elements["library-items"].children[0].dispatchEvent(new Event("click"));
+    const controls = h.view.setup.inputs.features;
+    assert.equal(controls.source.children[0].textContent, pickedLayer.label);
+    assert.equal(controls.scope.disabled, true);
+    assert.equal(controls.scope.parentElement.hidden, true);
+
+    const secondLasso = {type: "Polygon", coordinates: [[[8, 8], [9, 8], [9, 9], [8, 8]]]};
+    const replacement = {...selection, itemId: "east-regions", filter: {...predicate,
+        rules: [{...predicate.rules[0], value: "East"}], lasso: secondLasso}};
+    pickedLayer.selection.filter.lasso = secondLasso;
+    h.context.vectors = [{...source, selection: replacement, filter: replacement.filter,
+        scalarFields: [{name: "east_name", type: "str"}], numericFields: []}];
+    h.controller.refreshMapLayers();
+
+    assert.equal(h.controller.state.page, "setup");
+    assert.deepEqual(controls.rows[0].fields.attribute.children.map(option => option.value), ["", "measurement", "year"]);
+    choose(controls.fields.identifier, "region_name");
+    choose(controls.rows[0].fields.attribute, "measurement");
+    assert.equal(h.view.setup.run.disabled, false);
+    await h.controller.submit();
+    assert.deepEqual(h.submitted.map(request => request.inputs.features), [{
+        selection: selected, fields: {identifier: "region_name"},
+        rows: [{fields: {attribute: "measurement"}, parameters: {method: "combined"}}],
+    }]);
+});
+
 test("an optional polygon can use the entire study area or a narrower layer", async t => {
     const input = {type: "optional_vector", label: "Forest scenario area", geometry: "polygon", emptyChoiceLabel: "Entire study area"};
     const h = setup(recipeFor(input));

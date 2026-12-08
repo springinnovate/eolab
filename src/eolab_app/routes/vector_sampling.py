@@ -111,7 +111,7 @@ def create_vector_sampling_router(
         """
         try:
             read = (service.read_parcel_rows(payload, read_source_owner(payload, request, response))
-                    if payload.filter.intersections else service.read_parcel_rows(payload))
+                    if payload.filter.needs_spatial_read else service.read_parcel_rows(payload))
             return await run_until_http_disconnect(request, read)
         except HttpClientDisconnectedError as error:
             raise HTTPException(499, "Parcel reading cancelled") from error

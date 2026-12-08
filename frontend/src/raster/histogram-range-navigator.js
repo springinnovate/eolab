@@ -92,7 +92,8 @@ export class HistogramRangeNavigator {
             ticks.append(tick);
         }
         const fields = doc.createElement("div");
-        fields.className = "histogram-axis-controls histogram-range-fields";
+        fields.className = "histogram-range-fields";
+        this.limitReadouts = [];
         this.inputs = ["Min", "Max"].map((label, index) => {
             const wrapper = doc.createElement("label");
             const caption = doc.createElement("span");
@@ -105,15 +106,21 @@ export class HistogramRangeNavigator {
             input.addEventListener("blur", () => {
                 if (input.getAttribute("aria-invalid") !== "true") input.value = formatLimit(this.range[index]);
             });
-            wrapper.append(caption, input);
+            const field = doc.createElement("span");
+            field.className = "histogram-limit-field";
+            const readout = doc.createElement("span");
+            readout.setAttribute("aria-hidden", "true");
+            this.limitReadouts.push(readout);
+            field.append(input, readout);
+            wrapper.append(caption, field);
             fields.append(wrapper);
             return input;
         });
         this.reset = doc.createElement("button");
         this.reset.type = "button";
         this.reset.className = "secondary-button";
-        this.reset.textContent = "Full range";
-        this.reset.setAttribute("aria-label", "Show full range");
+        this.reset.textContent = "Reset";
+        this.reset.setAttribute("aria-label", "Reset to full range");
         this.reset.addEventListener("click", () => this.onChange(null));
         fields.append(this.reset);
         this.status = doc.createElement("p");
@@ -200,6 +207,12 @@ export class HistogramRangeNavigator {
             grip.setAttribute("aria-valuetext", part === "pan" ? `${formatLimit(min)} to ${formatLimit(max)}` :
                 formatLimit(part === "maximum" ? max : min));
         }
+        const limits = range.map(value => formatHistogramMagnitude(value, 4));
+        this.limitReadouts.forEach((readout, i) => {
+            const exact = formatLimit(range[i]);
+            readout.textContent = limits[0] === limits[1] ? exact : limits[i];
+            this.inputs[i].title = exact;
+        });
         if (!this.typing) this.inputs.forEach((input, i) => {
             input.value = formatLimit(range[i]);
             input.removeAttribute("aria-invalid");

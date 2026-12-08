@@ -85,6 +85,11 @@ export function getModelRasterSources(draft) {
  * @return {string} Readable attribute and spatial conditions in their original order.
  */
 export function describeModelFilter(filter, names) {
+    if (filter?.lasso || filter?.featureIds) {
+        const picked = filter.lasso ? "Features intersecting the lasso" : filter.featureIds.length + " picked features";
+        const conditions = filter.enabled && filter.rules.length && describeVectorFilterRules(filter, (_id, source) => source && savedVectorLayerName(source, names));
+        return conditions ? picked + ", filtered by " + conditions : picked;
+    }
     if (filter?.enabled === false || !filter?.rules?.length) return "All features (no filter)";
     return describeVectorFilterRules(filter, (_id, source) => source && savedVectorLayerName(source, names));
 }
