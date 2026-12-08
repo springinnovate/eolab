@@ -1,24 +1,18 @@
 import { buildLegendSymbol } from "./legend-view.js";
 
-const LABEL_FONTS = {SansSerif: "Arial, sans-serif", Serif: "Georgia, serif", Monospaced: "monospace"};
-
-/** Choose truthful example text from a classified vector style without reading a map feature.
- * @param {ReturnType<typeof import("../vector/style.js").normalizeVectorStyle>} style Normalized map appearance.
- * @param {number} index Sample's position in the legend.
- * @return {{text:string,fieldName:boolean}|null} Known category value, field-name placeholder, or no label for null data.
+/**
+ * @typedef {Object} LayerLabelPreview Text and typography for a style-sheet sample.
+ * @property {string} field Source field used for map labels.
+ * @property {number} minimumZoom First map zoom level showing labels.
+ * @property {string} placement Position of text relative to the geometry.
+ * @property {string} fontFamily CSS family list.
+ * @property {number} fontSize Size in pixels.
+ * @property {string} fontWeight CSS font weight.
+ * @property {string} fontColor Text color.
+ * @property {string} haloColor Outline color.
+ * @property {number} haloWidth Outline radius in pixels.
+ * @property {({text:string,fieldName:boolean}|null)[]} samples Text per symbol, with field-name placeholders identified.
  */
-function previewLabel(style, index) {
-    const {categorical, graduated, label} = style;
-    if (!label) return null;
-    const classification = categorical ?? graduated;
-    if (classification?.field === label.field) {
-        const rule = categorical?.rules[index];
-        if (rule) return {text: String(rule.value.value), fieldName: false};
-        const missingIndex = classification.rules.length + Number(categorical?.otherColor != null);
-        if (classification.missingColor !== null && index === missingIndex) return null;
-    }
-    return {text: label.field, fieldName: true};
-}
 
 /** One non-modal editor, keyed independently from histogram selection. */
 export class MapLayerStyleEditor {
@@ -31,6 +25,7 @@ export class MapLayerStyleEditor {
      * @param {(key:string)=>HTMLElement|null} dependencies.getDrawingAppearance Get the drawing owner's live form.
      * @param {()=>boolean} [dependencies.canEditStyle] Whether this map allows the user to change appearance.
      * @param {Object} [dependencies.vectorStyleControls] Vector-owned controls.
+     * @param {(style:Object,count:number)=>LayerLabelPreview|null} dependencies.describeVectorLabels Prepare a label sample per displayed symbol.
      * @param {(key:string)=>Object|null} [dependencies.getVectorStyleTarget]
      * Composition callback returning one narrow vector style target.
      * @param {(key:string)=>void} [dependencies.onFilterRequested] Open filtering through composition.
@@ -39,7 +34,7 @@ export class MapLayerStyleEditor {
     constructor({
         mapLayers,
         rasterViewer,
-        onTargetChange, getDrawingAppearance,
+        onTargetChange, getDrawingAppearance, describeVectorLabels,
         canEditStyle = () => true,
         vectorStyleControls = { show() {}, hide() {} },
         getVectorStyleTarget = () => null,
@@ -50,6 +45,7 @@ export class MapLayerStyleEditor {
         this.rasterViewer = rasterViewer;
         this.onTargetChange = onTargetChange;
         this.getDrawingAppearance = getDrawingAppearance;
+        this.describeVectorLabels = describeVectorLabels;
         this.canEditStyle = canEditStyle;
         this.vectorStyleControls = vectorStyleControls;
         this.getVectorStyleTarget = getVectorStyleTarget;
@@ -165,7 +161,7 @@ export class MapLayerStyleEditor {
         const host = this.preview.querySelector("div");
         host.replaceChildren();
         this.preview.hidden = samples.length === 0;
-        const label = target.style.label;
+        const label = this.describeVectorLabels(target.style, samples.length);
         let showsFieldName = false;
         for (const [index, sample] of samples.entries()) {
             const entry = this.document.createElement("figure");
@@ -174,14 +170,14 @@ export class MapLayerStyleEditor {
             mark.style.opacity = String(layer.effectiveOpacity ?? layer.opacity ?? 1);
             if (sample.symbol.shape === "point") mark.style.minHeight = `${Math.max(44, sample.symbol.pointSize + sample.symbol.strokeWidth + 8)}px`;
             mark.append(buildLegendSymbol(this.document, sample.symbol, 1, index));
-            const example = previewLabel(target.style, index);
+            const example = label?.samples[index];
             if (example) {
                 const text = this.document.createElement("span");
                 text.className = "style-sample-label";
                 text.textContent = example.text;
                 mark.dataset.placement = label.placement;
                 Object.assign(text.style, {
-                    fontFamily: LABEL_FONTS[label.fontFamily], fontSize: `${label.fontSize}px`, fontWeight: label.fontWeight,
+                    fontFamily: label.fontFamily, fontSize: `${label.fontSize}px`, fontWeight: label.fontWeight,
                     color: label.fontColor, webkitTextStroke: `${2 * label.haloWidth}px ${label.haloColor}`,
                 });
                 mark.append(text);
