@@ -1,6 +1,7 @@
 /** Compute scales, tick text and unit labels for single-band histograms. */
 
 import { createHistogramAxis } from "./histogram-axis-scale.js";
+import { getRasterBandDisplayUnit } from "./value-format.js";
 
 /** Format a histogram limit or bin width for a compact panel.
  * @param {number} value Finite raster value or interval width.
@@ -37,12 +38,11 @@ export function formatHistogramTick(value, step) {
  * Name the value axis from the analyzed data asset's explicit band metadata.
  * Never infer units from a filename or from unrelated assets.
  * @param {Object|null} item Catalog Item; only its first data band is analyzed.
- * @return {string} Axis label, including units only when provided.
+ * @return {string} Axis label with the band's display unit when it has one.
  */
 export function getHistogramValueLabel(item) {
-    const unit = item?.assets?.data?.["raster:bands"]?.[0]?.unit;
-    return typeof unit === "string" && unit.trim() !== ""
-        ? `Raster value (${unit.trim()})` : "Raster value";
+    const unit = getRasterBandDisplayUnit(item);
+    return unit ? `Raster value (${unit})` : "Raster value";
 }
 
 /**

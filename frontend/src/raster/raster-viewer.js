@@ -231,8 +231,8 @@ function canRetryRasterStatistics(error) {
  * that an explicit analysis action should reveal its presentation workspace.
  * @property {(snapshot:{state:"loading"|"error"|"ready",source:string,scope:string}|null)=>void} [onHistogramChange]
  * Receives the histogram activity, participating rasters and sampling area for dock navigation.
- * @property {import("./point-samples.js").RasterPointSamplesChanged} [onPointInspection]
- * Receive exact original pixel values only for the explicit point inspection.
+ * @property {(snapshot:Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null)=>void} [onPointInspection]
+ * Receive the original numbers and their prepared readouts for an explicitly inspected point.
  * @property {(method:"box"|"whole"|"vector"|"selectedFeatures")=>void} [onSamplingMethodChange]
  * Notify composition when the user chooses an area method, so obsolete vector reads can be cancelled.
  * @property {(area:Readonly<Object>|null,change:{waitingForPolygons:boolean,invalidatedArea:Readonly<Object>|null})=>void} [onSamplingAreaChange]
@@ -792,7 +792,7 @@ export function initializeRasterViewer(
     let omittedPointRasters = 0;
     const inspectedPointSamples = new RasterPointSamplesController(samplePixel, snapshot => {
         if (highlightInspectionPoint) highlightPairedHistogramPoint(snapshot);
-        onPointInspection(snapshot ? Object.freeze({...applyPixelCategoryLabels(snapshot), omittedCount: omittedPointRasters}) : null);
+        onPointInspection(snapshot ? Object.freeze({...presentPixelReadouts(snapshot), omittedCount: omittedPointRasters}) : null);
     });
     const cursorSamplesController = new RasterCursorSamplesController(
         sampleCursorPixel,
@@ -4015,7 +4015,7 @@ export function initializeRasterViewer(
             return;
         }
         if (!pixelPickerEnabled || !pointerInspectionEnabled) return;
-        cursorValuesView.render(applyPixelCategoryLabels(snapshot));
+        cursorValuesView.render(presentPixelReadouts(snapshot));
     }
 
     /**
@@ -4035,12 +4035,12 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Attach immutable display text to numeric results without altering values.
+     * Prepare pixel values and units for the map's hover and point inspection views.
      *
-     * @param {Readonly<Object>|null} snapshot Point or cursor result snapshot.
-     * @return {Readonly<Object>|null} Prepared presentation preserving raw results.
+     * @param {Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null} snapshot Point or cursor results.
+     * @return {Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null} Readouts alongside the original numbers.
      */
-    function applyPixelCategoryLabels(snapshot) {
+    function presentPixelReadouts(snapshot) {
         return presentRasterPixelSnapshot(snapshot, categoricalStyleForPixelPresentation);
     }
 
@@ -4052,7 +4052,7 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function refreshRasterPixelPresentation() {
-        cursorValuesView.refreshPresentation?.(applyPixelCategoryLabels);
+        cursorValuesView.refreshPresentation?.(presentPixelReadouts);
     }
 
     /**

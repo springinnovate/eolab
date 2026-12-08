@@ -44,6 +44,7 @@ test("y scale is a zero-based percentage of valid pixels with a readable ceiling
 test("units come only from explicit metadata on the analyzed first data band", () => {
     assert.equal(getHistogramValueLabel(null), "Raster value");
     assert.equal(getHistogramValueLabel({ assets: { data: { "raster:bands": [{ unit: " % " }] } } }), "Raster value (%)");
+    assert.equal(getHistogramValueLabel({ assets: { data: { "raster:bands": [{ unit: " 1 " }] } } }), "Raster value");
     assert.equal(getHistogramValueLabel({ assets: { thumbnail: { "raster:bands": [{ unit: "K" }] } } }), "Raster value");
     assert.equal(getHistogramValueLabel({ assets: { data: { "raster:bands": [{ unit: " " }, { unit: "K" }] } } }), "Raster value");
 });

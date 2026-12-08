@@ -28,6 +28,17 @@ export function getRasterDisplayStem(item) {
 }
 
 /**
+ * Read the display unit for the first band of the raster's data asset.
+ * @param {Object|null} item Catalog Item or source descriptor for the sampled raster.
+ * @return {string} Trimmed band unit, or empty for an unspecified unit or the dimensionless unit "1".
+ */
+export function getRasterBandDisplayUnit(item) {
+    const unit = item?.assets?.data?.["raster:bands"]?.[0]?.unit;
+    const label = typeof unit === "string" ? unit.trim() : "";
+    return label === "1" ? "" : label;
+}
+
+/**
  * Format one finite raster value in scientific notation.
  *
  * @param {number} value Sampled raster value.
