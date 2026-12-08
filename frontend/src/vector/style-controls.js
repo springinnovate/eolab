@@ -375,7 +375,7 @@ export class VectorStyleControls {
             classCount: graduated.classCount,
             breakValues: [...this.graduatedBreakValues],
         };
-        this.status.textContent = outstanding ? "Updating map..." : target.notice ?? "Changes update the map automatically.";
+        this.status.textContent = outstanding ? "Updating map..." : target.notice ?? "";
         if (outstanding) this.root.setAttribute("aria-busy", "true");
         this.categoryStatus.textContent = "";
         this.categoryList.replaceChildren();
@@ -560,7 +560,7 @@ export class VectorStyleControls {
             const appliedStyle = normalizeVectorStyle(await target.apply(style));
             if (!isDisplayed()) return;
             this.target.style = appliedStyle;
-            this.status.textContent = "Style updated on the map.";
+            this.status.textContent = "";
             if (appliedStyle.categorical !== null) {
                 this.categoryLimit.value = String(appliedStyle.categorical.limit);
             }

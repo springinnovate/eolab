@@ -3367,11 +3367,6 @@ export function initializeRasterViewer(
                 : `${scopeDescription}: ${provenance}${excluded}. ` +
                   "Your current appearance was preserved."
         );
-        if (initialRangeApplied) {
-            controlsView.setAppearanceStatus(
-                "Initialized the color range from the whole-raster histogram."
-            );
-        }
         refreshActiveSessionPresentation();
     }
 
@@ -4189,7 +4184,7 @@ export function initializeRasterViewer(
             refreshSessionStatisticsForAppearance(session);
             renderBivariateAvailability();
             renderLayerStack();
-            controlsView.setAppearanceStatus("Restored continuous styling with its retained palette and range.");
+            controlsView.setAppearanceStatus("");
         }
         refreshStyle();
     }
@@ -4222,7 +4217,7 @@ export function initializeRasterViewer(
         renderBivariateAvailability();
         refreshStyle();
         renderLayerStack();
-        controlsView.setAppearanceStatus("Applied categorical styling.");
+        controlsView.setAppearanceStatus("");
     }
 
     /**
@@ -4267,9 +4262,6 @@ export function initializeRasterViewer(
             paletteName
         );
         commitRasterStyle();
-        controlsView.setAppearanceStatus(
-            `Applied the ${RASTER_COLOR_PALETTES[paletteName].label} palette.`
-        );
     }
 
     /**
@@ -4285,7 +4277,6 @@ export function initializeRasterViewer(
         if (session.key === activeLayerKey) rasterStyleWasEdited = true;
         resetRasterStyle();
         commitRasterStyle();
-        controlsView.setAppearanceStatus("Restored the initial colors and range.");
     }
 
     /**

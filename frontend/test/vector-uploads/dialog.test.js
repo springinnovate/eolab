@@ -550,7 +550,7 @@ test("removing a map layer preserves its file slot and focuses its new Add actio
     assert.equal(dialog.rows[0].add.textContent, "Add to map");
     assert.equal(dialog.trigger.textContent, "Upload a file · 1 of 5");
     assert.equal(document.activeElement, dialog.rows[0].add);
-    assert.match(dialog.status.textContent, /still uses an upload slot/);
+    assert.equal(dialog.libraryStatus.textContent, "");
 });
 
 test("a deleted active input keeps its slot until the server reports native work stopped", async () => {
@@ -584,6 +584,7 @@ test("opening the upload form or revisiting the source cannot release an in-prog
     assert.equal(dialog.rows[0].add.disabled, true);
     pending.resolve();
     await adding;
+    assert.equal(dialog.libraryStatus.textContent, "");
     assert.equal(dialog.trigger.disabled, false);
     assert.equal(dialog.rows[0].add.disabled, false);
 });

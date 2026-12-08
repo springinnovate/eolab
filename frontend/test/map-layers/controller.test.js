@@ -327,9 +327,13 @@ test("controller owns cross-adapter visibility, ordering, and removal", async ()
 
     view.handlers.onVisibility(getCatalogItemKey(first), false);
     assert.equal(controller.visibleCount, 2);
+    assert.equal(view.status, "");
+    view.setStatus("Show the layer on the map before editing its geometry.");
     view.handlers.onVisibility(getCatalogItemKey(first), true);
+    assert.equal(view.status, "", "showing the layer clears the editing instruction");
     assert.equal(controller.visibleCount, 3);
     controller.setOpacity(getCatalogItemKey(third), 0.35);
+    assert.equal(view.status, "");
     view.handlers.onReorder(getCatalogItemKey(first), 1);
 
     assert.equal(controller.getLeafletLayer(getCatalogItemKey(third)).opacity, 0.35);
@@ -341,10 +345,8 @@ test("controller owns cross-adapter visibility, ordering, and removal", async ()
         controller.snapshots().map(({ item }) => item.id),
         ["three", "one", "two"],
     );
-    assert.equal(
-        view.status,
-        "first one moved to position 2 of 3 in the map drawing order.",
-    );
+    assert.equal(view.status, "");
+    assert.match(view.announcement, /position 2 of 3/i);
 
     controller.removeOwned(firstOwner);
 
@@ -565,6 +567,8 @@ test("controller copies portable style and layer opacity onto a compatible targe
         false,
     );
     assert.equal(controller.copyStyle(sourceKey), true);
+    assert.equal(view.status, "");
+    assert.equal(view.announcement, "Style copied.");
     controller.getRecord(sourceKey).state.style.color = "green";
     const targetClipboard = controller.snapshots().find(
         ({ key }) => key === targetKey,
@@ -581,10 +585,8 @@ test("controller copies portable style and layer opacity onto a compatible targe
     assert.deepEqual(controller.getRecord(targetKey).state.style, { color: "red" });
     assert.equal(controller.getRecord(targetKey).entry.opacity, 0.37);
     assert.equal(controller.getLeafletLayer(targetKey).opacity, 0.37);
-    assert.equal(
-        view.status,
-        "Style and opacity from raster source pasted onto raster target.",
-    );
+    assert.equal(view.status, "");
+    assert.equal(view.announcement, "Style pasted to raster target.");
 });
 
 /** Mount the Add data Undo notice beside the map layer list.
@@ -648,6 +650,7 @@ test("direct pastes retain the current action through concurrent completion and 
     assert.equal(applyCalls, 1, "a busy button cannot start another paste");
     click(second, "paste-style");
     await complete(second);
+    assert.ok(view.status.classList.contains("visually-hidden"), view.status.textContent);
     assert.equal(doc.activeElement, action(second, "paste-style"));
     assert.equal(action(second, "paste-style").getAttribute("aria-busy"), "false");
     await complete(first);
@@ -688,10 +691,12 @@ test("direct pastes retain the current action through concurrent completion and 
     assert.equal(doc.activeElement, action(first, "paste-style"));
     assert.equal(action(first, "paste-style").getAttribute("aria-busy"), "false");
     assert.match(view.status.textContent, /Style service unavailable/);
+    assert.equal(view.status.classList.contains("visually-hidden"), false);
     assert.equal(controller.getRecord(first).state.style.color, "green");
     click(first, "paste-style");
     await complete(first);
     assert.equal(controller.getRecord(first).state.style.color, "red");
+    assert.equal(view.status.classList.contains("visually-hidden"), true, "a successful retry clears the visible error");
 });
 
 test("controller rejects incompatible and failed pastes without changing opacity", async () => {
@@ -937,7 +942,8 @@ test("name sorts use displayed numeric names, retain ties and preserve layer sta
     assert.equal(controller.presentationActiveKey, activeKey);
     assert.equal(controller.leafletLayers.isAttached(keys[1]), false);
     assert.deepEqual(adapter.events, [["order", keys[3]], ["order", keys[0]]]);
-    assert.match(view.status, /Items at the top draw above/);
+    assert.equal(view.status, "");
+    assert.match(view.announcement, /Name A–Z/);
     view.handlers.onSort("name-ascending");
     assert.equal(changes.length, 1, "already sorted layers do not notify or refresh renderers");
     view.handlers.onSort("name-descending");
