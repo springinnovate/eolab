@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from eolab_app.catalog.public_metadata import copy_public_catalog_metadata
 from eolab_app.routes.browser_identity import get_browser_owner_hash
 from eolab_app.routes.http_disconnect import HttpClientDisconnectedError, run_until_http_disconnect
-from eolab_app.vector.filters import AppliedVectorFilter, CatalogVectorFilterRequest, VectorFilterCount, VectorFilterRequest
+from eolab_app.vector.filters import AppliedVectorFilter, CatalogVectorDisplayFilterRequest, VectorFilterCount, VectorDisplayFilterRequest
 
 from eolab_app.routes.vector_http import PrivateVectorRoute, vector_http_exception
 from eolab_app.vector.errors import VectorFeatureError
@@ -222,7 +222,7 @@ def create_vector_feature(
             raise vector_http_exception(error) from error
 
     @router.post("/filters", response_model=AppliedVectorFilter)
-    async def filter_vector(request: CatalogVectorFilterRequest) -> AppliedVectorFilter:
+    async def filter_vector(request: CatalogVectorDisplayFilterRequest) -> AppliedVectorFilter:
         """Authorize one per-map attribute filter.
 
         Args:
@@ -240,7 +240,7 @@ def create_vector_feature(
             raise vector_http_exception(error) from error
 
     @router.post("/filter-counts", response_model=VectorFilterCount)
-    async def count_vector_filter(request: CatalogVectorFilterRequest, http_request: Request) -> VectorFilterCount:
+    async def count_vector_filter(request: CatalogVectorDisplayFilterRequest, http_request: Request) -> VectorFilterCount:
         """Wait for capacity and count a filtered layer independently of rendering.
 
         Args:
@@ -411,7 +411,7 @@ def create_uploaded_vector_router(
         )
 
     @router.post("/filters", response_model=AppliedVectorFilter)
-    async def filter_upload(layer: Layer, request: VectorFilterRequest) -> AppliedVectorFilter:
+    async def filter_upload(layer: Layer, request: VectorDisplayFilterRequest) -> AppliedVectorFilter:
         """Apply attribute rules to an owned upload's displayed features.
 
         Args:
@@ -430,7 +430,7 @@ def create_uploaded_vector_router(
 
     @router.post("/filter-counts", response_model=VectorFilterCount)
     async def count_upload_filter(
-        layer: Layer, request: VectorFilterRequest, http_request: Request
+        layer: Layer, request: VectorDisplayFilterRequest, http_request: Request
     ) -> VectorFilterCount:
         """Count an upload's matching features through the ordinary count queue.
 
