@@ -247,7 +247,11 @@ class FilesystemDatasetDiscovery:
                         continue
                     try:
                         primary = retained_location(source.primary_relative_path)
-                        entries = tuple(primary.parent.iterdir())
+                        try:
+                            entries = tuple(primary.parent.iterdir())
+                        except FileNotFoundError:
+                            # A missing directory has no native source to restore.
+                            continue
                         matches, _ = self.dataset_handlers.discover_directory(
                             primary.parent,
                             tuple(
