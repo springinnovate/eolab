@@ -24,7 +24,7 @@ export class AnnotationSessionsController {
     constructor({ document, getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, removeLayer, drawAfterJoining = () => {}, storage = globalThis.localStorage,
         api = new AnnotationSessionsApi(), createView = (doc, actions) => new AnnotationSessionsView(doc, actions) }) {
         Object.assign(this, { getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, drawAfterJoining, storage, api });
-        this.libraryRequest = null;
+        this.libraryRevision = 0;
         this.savedBindings = [];
         this.bindings = new Map(); this.closed = false; this.running = null; this.connecting = false;
         this.view = createView(document, { connect: (...args) => this.connect(...args), rename: (id, name) => this.renameContributor(id, name),
@@ -62,23 +62,22 @@ export class AnnotationSessionsController {
      */
     async showYourLayers() {
         if (this.connecting || this.closed) return;
-        const request = Symbol();
-        this.libraryRequest = request;
+        const revision = ++this.libraryRevision;
         this.view.libraryMessage("Loading your layers…");
         try {
             const memberships = await this.api.request("");
-            if (this.closed || this.libraryRequest !== request) return;
+            if (this.closed || this.libraryRevision !== revision) return;
             this.view.showLayers(memberships);
             this.syncLibrary();
             this.view.libraryMessage(memberships.length ? "" : "No shared layers joined in this browser.");
         } catch (error) {
-            if (!this.closed && this.libraryRequest === request) this.view.libraryMessage(`Could not load shared layers. ${error.message}`);
+            if (!this.closed && this.libraryRevision === revision) this.view.libraryMessage(`Could not load shared layers. ${error.message}`);
         }
     }
 
     /** Update the visible membership list from retained drawing identities. @return {void} */
     syncLibrary() {
-        if (this.libraryRequest === null) return;
+        if (this.libraryRevision === 0) return;
         const retained = new Map();
         for (const {sessionId,localId} of this.bindings.values()) {
             if (this.isLayerOnMap(localId)) retained.set(sessionId, localId);
@@ -92,6 +91,7 @@ export class AnnotationSessionsController {
      */
     async addJoinedLayer(reference) {
         if (this.connecting || this.closed) return;
+        this.libraryRevision++;
         this.connecting = true; this.view.busy(true); this.view.libraryMessage("Adding layer…");
         try {
             await this.openMapReference(reference);

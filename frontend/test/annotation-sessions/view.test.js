@@ -193,6 +193,21 @@ for (const mutation of ["create", "join", "rename", "add"]) {
     }
 }
 
+test("refreshing the shared source cannot clear progress on a later Add to map", async t => {
+    const { controller, view, requests } = setupController();
+    t.after(() => controller.destroy());
+    const first = controller.showYourLayers();
+    requests[0].resolve([MEMBERSHIP]); await first;
+    const refresh = controller.showYourLayers();
+    const add = controller.addJoinedLayer(MEMBERSHIP);
+    requests[1].resolve([MEMBERSHIP]); await refresh;
+    assert.equal(view.libraryStatus.textContent, "Adding layer…");
+    assert.equal(view.layerButtons[0].add.disabled, true);
+    requests[2].reject(new Error("Offline")); await add;
+    assert.equal(view.libraryStatus.textContent, "Offline");
+    assert.equal(view.layerButtons[0].add.disabled, false);
+});
+
 test("shared source keeps search and offers exact map actions for retained memberships", () => {
     const { view, document, calls } = setup();
     document.querySelector("#reload-joined-layers").dispatchEvent(new Event("click"));
