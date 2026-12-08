@@ -307,33 +307,18 @@
                   <div class="catalog-search-toolbar">
                     <label class="catalog-search" for="catalog-search">
                       <span class="visually-hidden">Search catalog</span>
-                      <div class="catalog-search-combobox" id="catalog-search-combobox">
-                        <input
-                          id="catalog-search"
-                          type="search"
-                          role="combobox"
-                          autocomplete="off"
-                          placeholder="Search catalog…"
-                          aria-autocomplete="list"
-                          aria-controls="catalog-search-suggestion-list"
-                          aria-haspopup="listbox"
-                          aria-expanded="false"
-                          aria-describedby="catalog-search-help catalog-search-error"
-                        />
-                        <div
-                          class="catalog-search-suggestions"
-                          id="catalog-search-suggestions"
-                          popover="manual"
-                          hidden
-                        >
-                          <div
-                            class="catalog-search-suggestion-list"
-                            id="catalog-search-suggestion-list"
-                            role="listbox"
-                            aria-label="Catalog search filters"
-                          ></div>
-                        </div>
-                      </div>
+                      <input
+                        id="catalog-search"
+                        type="search"
+                        role="combobox"
+                        autocomplete="off"
+                        placeholder="Search catalog…"
+                        aria-autocomplete="list"
+                        aria-controls="catalog-search-suggestion-list"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-describedby="catalog-search-help catalog-search-error"
+                      />
                       <small class="visually-hidden" id="catalog-search-help">
                         Search filenames, paper titles, authors, DOI or annotation words.
                         Use type:raster, type:vector, type:temporal, type:nonspatial,
@@ -385,6 +370,28 @@
                     <a class="catalog-link" id="catalog-link" target="_blank" rel="noreferrer">Open STAC API</a>
                   </div>
                   <p class="visually-hidden" id="catalog-stream-announcement" role="status" aria-live="polite"></p>
+                  <div
+                    class="catalog-search-suggestions"
+                    id="catalog-search-suggestions"
+                    popover="manual"
+                    hidden
+                  >
+                    <div class="catalog-search-suggestion-heading">
+                      <strong id="catalog-search-filters-heading">Search filters</strong>
+                      <button id="close-catalog-search-filters" type="button" aria-label="Close search filters">×</button>
+                    </div>
+                    <div
+                      class="catalog-search-suggestion-list"
+                      id="catalog-search-suggestion-list"
+                      role="listbox"
+                      aria-labelledby="catalog-search-filters-heading"
+                    ></div>
+                    <div class="catalog-search-shortcuts" aria-hidden="true">
+                      <span><kbd>↑</kbd><kbd>↓</kbd> Choose</span>
+                      <span><kbd>Enter</kbd> Apply</span>
+                      <span><kbd>Esc</kbd> Close</span>
+                    </div>
+                  </div>
                 </div>
               </section>
               <aside
