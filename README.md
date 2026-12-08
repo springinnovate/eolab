@@ -328,6 +328,8 @@ Place a `*.eolab.yaml` file beside its data to add titles, citations, categories
 
 To give a vector layer default field labels, units or number formats, download its CSV template from the Feature inspector, edit it, and preview the import. Save the CSV beside the dataset, declare it as a local `text/csv` asset, and set `field_display_asset` to that asset's key. For a multi-layer source, an `item_overrides` entry can select a different asset or clear the common choice with `null`. Rescan and add the layer to see the defaults. Existing views keep their own settings.
 
+Folder access declarations use `eolab-access.yaml` under `restricted_by_license/`. The root declares a recursive `admin_group` and defaults for `view`, `analyze`, `downloads` and `shared_maps`. Provider subfolders can add an `access_group`, permission overrides, provider name and license terms. Rescan after changing a declaration. Search results include guarded datasets and show their access requirements. A missing root declaration or invalid guard marks all four uses disabled. [Guard examples](tests/test_catalog_folder_access.py)
+
 </details>
 
 <details>
