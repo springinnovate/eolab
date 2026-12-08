@@ -68,7 +68,7 @@ def catalog_rules(
     """
     assets = item.get("assets", {})
     descriptor = assets.get("eolab:descriptor-source", {})
-    target = item.get("properties", {})
+    target = item.get("properties") or {}
     if asset_key is not None:
         target = assets.get(asset_key, {})
     if RULES_KEY in target:
