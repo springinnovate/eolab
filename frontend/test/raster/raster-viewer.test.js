@@ -6078,19 +6078,19 @@ test("uploaded raster composition uses ordinary styling, analysis, saved views a
     const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
     const callbackSource = main.slice(main.indexOf("function getUploadedLayerKeys("), main.indexOf("const showDataSource ="));
     const destinations = [];
-    callbacks = new Function("mapLayerController", "vectorMapLayerAdapter", "rasterVisualization", "getRasterUpload", "describeRasterSource", "onRenderingWorkspaceRequested", "mapLayerStackView", "uploadsDialog", "onCatalogWorkspaceRequested", "showDataSource",
+    callbacks = new Function("mapLayerController", "vectorMapLayerAdapter", "rasterVisualization", "getRasterUpload", "describeRasterSource", "onRenderingWorkspaceRequested", "mapLayerStackView", "uploadsDialog", "showDataSource",
         `${callbackSource}; return {addUploadedRaster, restoreUploadedRaster, restoreSavedUpload, removeDeletedUpload, getUploadedLayerKeys};`)(h.mapLayers, {}, h.viewer,
         async id => {assert.equal(id, upload.id); if (!available) throw new Error("Upload is unavailable"); return upload;},
         async identity => {metadataReads.push(identity); return {source, version: "c".repeat(64), bounds: [77, 20, 79, 24],
             capabilities: {pixels: {supported: true}, statistics: {supported: true}}};}, () => {}, {announceStatus() {}}, {},
-        () => destinations.push("add-data"), section => destinations.push(section));
+        section => destinations.push(section));
     try {
         const record = await callbacks.addUploadedRaster(upload); await flushPromises();
         const key = record.entry.key;
         assert.equal(key, `local:raster-upload:${upload.id}`);
         assert.equal(h.mapLayers.snapshots()[0].sourceOrigin, "upload");
         record.adapter.info(record);
-        assert.deepEqual(destinations, ["add-data", "uploads"]);
+        assert.deepEqual(destinations, ["uploads"]);
         h.viewer.exploreAt({lng: 78, lat: 22}); await flushPromises();
         assert.ok(reads.some(item => item.source?.uploadId === upload.id));
         h.leafletMap.emit("mousemove", {latlng: {lng: 78, lat: 22}, originalEvent: {clientX: 100, clientY: 100}});

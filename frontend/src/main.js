@@ -738,8 +738,7 @@ function renderCatalogItemInspector(
  * @param {MapInspectionController} mapInspection Shared map-side tools.
  * @param {() => void} [onRenderingWorkspaceRequested=() => {}] Reveals Map
  * layers for an explicit layer action.
- * @param {() => void} [onCatalogWorkspaceRequested=() => {}] Reveals Catalog
- * when retained-layer details are requested.
+ * @param {() => void} [onCatalogWorkspaceRequested=() => {}] Opens Add data for an explicit source choice.
  * @param {() => void} [onLayoutChange=() => {}] Updates map size after editing-mode layout changes.
  * @param {(options:import("./eomap-layout-controller.js").WorkspacePanelOptions)=>void}
  * [onWorkspaceOptionsChange=() => {}] Applies visitor panel choices before restoring sources.
@@ -1410,7 +1409,7 @@ async function initializeCatalog(
                 calculations: true, modelInput: true}};
         const record = await rasterVisualization.showSource(raster, {
             /** Open the file manager for this private source. @return {void} */
-            info: uploadsDialog === null ? undefined : () => { onCatalogWorkspaceRequested(); showDataSource("uploads"); },
+            info: uploadsDialog === null ? undefined : () => showDataSource("uploads"),
             /** Capture the original upload identity and ordinary raster style for Undo.
              * @param {Object} appearance Current raster style.
              * @return {Object} Private restoration descriptor without bytes or credentials.
@@ -1543,6 +1542,8 @@ async function initializeCatalog(
         for (const key of getUploadedLayerKeys(uploadId)) mapLayerController.removeKey(key);
     }
     const showDataSource = initializeDataSources(document, isSharedViewer, name => {
+        onCatalogWorkspaceRequested();
+        if (name === "catalog") catalogPaneControls.showResults();
         if (name === "uploads") void uploadsDialog.loadUploads();
         if (name === "shared") void annotationSessions.showYourLayers();
     });

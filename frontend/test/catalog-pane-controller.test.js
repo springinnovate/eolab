@@ -86,30 +86,49 @@ function createCatalogPaneFixture() {
   };
 }
 
-test("Add data switches sources in place and keeps the catalog inspector and results position", () => {
+test("Add data focuses each mounted search and restricts published maps to Catalog", () => {
   const fixture = createCatalogPaneFixture();
-  const label = new FakeElement(), select = new FakeElement(), uploads = new FakeElement(), shared = new FakeElement();
+  const bar = new FakeElement(), shortcut = new FakeElement(), picker = new FakeElement(), label = new FakeElement();
+  const menu = new FakeElement(), uploads = new FakeElement(), shared = new FakeElement();
+  const choices = ["catalog", "uploads", "shared"].map((value, index) => {
+    const button = new FakeElement();
+    button.value = value;
+    button.textContent = ["Catalog", "Your uploads", "Shared layers"][index];
+    return button;
+  });
+  menu.querySelectorAll = () => choices;
+  menu.hidePopover = () => {};
   const lookup = fixture.document.querySelector;
-  const extra = new Map([["#add-data-source", select], ["#source-uploads", uploads], ["#source-shared", shared]]);
+  const extra = new Map([["#add-data-actions", bar], ["#toggle-catalog-workspace", shortcut], ["#choose-data-source", picker],
+    ["#data-source-name", label], ["#data-source-options", menu], ["#source-uploads", uploads], ["#source-shared", shared]]);
   fixture.document.querySelector = selector => extra.get(selector) ?? lookup(selector);
-  select.closest = selector => { assert.equal(selector, "label"); return label; };
-  const catalog = initializeCatalogPaneControls(fixture.document);
+  const panes = [fixture.layout, uploads, shared];
+  const searches = panes.map(pane => {
+    const search = new FakeElement({}, fixture.document);
+    pane.querySelector = () => search;
+    return search;
+  });
   const sources = [], setSource = initializeDataSources(fixture.document, false, name => sources.push(name));
-  setSource("catalog");
   fixture.resultsBody.scrollTop = 180;
-  catalog.showInspector();
-  for (const name of ["uploads", "shared", "catalog"]) {
-    select.value = name;
-    select.dispatchEvent(new Event("change"));
-    assert.deepEqual([fixture.layout.hidden, uploads.hidden, shared.hidden], ["catalog", "uploads", "shared"].map(source => source !== name));
+  searches[0].value = "river";
+  for (const choice of [...choices, choices[0]]) {
+    setSource(choice.value);
+    assert.deepEqual(panes.map(pane => pane.hidden), choices.map(button => button !== choice));
+    assert.equal(fixture.document.activeElement, searches[choices.indexOf(choice)]);
+    assert.equal(label.textContent, choice.textContent);
+    assert.deepEqual(choices.filter(button => button.getAttribute("aria-current") === "true"), [choice]);
   }
   assert.deepEqual(sources, ["catalog", "uploads", "shared", "catalog"]);
-  assert.ok(catalog.isInspectorVisible());
   assert.equal(fixture.resultsBody.scrollTop, 180);
-  assert.equal(label.hidden, false);
-  initializeDataSources(fixture.document, true, () => {})("catalog");
-  assert.equal(label.hidden, true, "published catalog visitors stay in Catalog");
+  assert.equal(searches[0].value, "river");
+  assert.equal(picker.hidden, false);
+  const visited = [], published = initializeDataSources(fixture.document, true, name => visited.push(name));
+  for (const name of ["catalog", "uploads", "shared"]) published(name);
+  assert.equal(picker.hidden, true);
   assert.deepEqual([fixture.layout.hidden, uploads.hidden, shared.hidden], [false, true, true]);
+  shortcut.disabled = true;
+  published("catalog");
+  assert.deepEqual(visited, ["catalog"]);
 });
 
 test("retained information stays in Map layers and Back finds the row after a rebuild", () => {
@@ -320,7 +339,7 @@ test("Catalog inspector shows requested metadata without a second disclosure", (
     /class="visually-hidden" id="catalog-results-heading" tabindex="-1"/,
   );
   assert.match(markup, /id="catalog-inspector-heading" tabindex="-1"/);
-  assert.match(markup, /placeholder="Search filenames, hazards, or data types\.\.\."/);
+  assert.match(markup, /placeholder="Search catalog…"/);
   assert.match(markup, /<details class="catalog-actions">/);
   assert.ok(
     markup.indexOf('id="catalog-search"') <

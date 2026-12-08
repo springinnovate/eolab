@@ -17,7 +17,8 @@
     import { RASTER_STATISTICS } from "./raster/fixtures.js";
     import { TemporalScrubber } from "../src/raster/temporal-scrubber.js";
     import { OnMapLegend } from "../src/map-layers/on-map-legend.js";
-    import { initializeCatalogPaneControls } from "../src/catalog-pane-controller.js";
+    import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
+    import { CatalogSearchSuggestions } from "../src/catalog-search-suggestions.js";
     import { EomapLayoutController } from "../src/eomap-layout-controller.js";
     import { bindPanelFadeSettings } from "../src/panel-fade-settings.js";
     import { SavedMapViewLocalStorage } from "../src/saved-map-view/local-storage.js";
@@ -848,6 +849,11 @@
       const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange(), {
         mapLayersPane: document.querySelector("#eomap-map-layers-region"),
       });
+      new CatalogSearchSuggestions(document);
+      initializeDataSources(document, false, source => {
+        layout.showWorkspace("catalog");
+        if (source === "catalog") catalog.showResults();
+      });
       const mapLayers = document.querySelector("#toggle-map-layers"), addData = document.querySelector("#toggle-catalog-workspace");
       const mapContents = document.querySelector("#eomap-map-layers-body");
       const catalogPane = document.querySelector("#eomap-catalog-region");
@@ -856,6 +862,37 @@
       addData.click();
       check(addData.getAttribute("aria-expanded") === "true" && !catalogPane.hidden && mapContents.getClientRects().length === 0,
         "Add data did not replace Map layers");
+      const search = document.querySelector("#catalog-search");
+      check(document.activeElement === search, "Add data must focus catalog search in one click");
+      const picker = document.querySelector("#choose-data-source");
+      const sourceName = document.querySelector("#data-source-name");
+      const sourceMenu = document.querySelector("#data-source-options");
+      check(search.getAttribute("aria-expanded") === "true" && isReachable(addData) && isReachable(picker),
+        "Search suggestions cover the Add data bar");
+      search.value = "flood";
+      search.dispatchEvent(new Event("input", {bubbles: true}));
+      const pickerLeft = picker.getBoundingClientRect().left;
+      for (const [source, name, field] of [
+        ["uploads", "Your uploads", "find-upload"], ["shared", "Shared layers", "find-shared-layer"],
+      ]) {
+        mapLayers.click();
+        picker.click();
+        const choice = sourceMenu.querySelector(`button[value="${source}"]`);
+        check(isReachable(choice), `Cannot choose ${name} from Map layers`);
+        choice.click();
+        check(!catalogPane.hidden && document.activeElement.id === field && sourceName.textContent === name,
+          `Choosing ${name} must open and focus its search`);
+        check(Math.abs(picker.getBoundingClientRect().left - pickerLeft) < 1, "Switching sources moved the picker");
+        picker.focus();
+        picker.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true, cancelable: true}));
+        check(document.activeElement === choice, "Opening the picker must focus the current source");
+        choice.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+        check(!sourceMenu.matches(":popover-open") && document.activeElement === picker && !catalogPane.hidden,
+          "Escape must close the source choices and return focus to the picker");
+        addData.click();
+        check(document.activeElement === search && search.value === "flood" && sourceName.textContent === "Catalog",
+          `Add data did not restore catalog search from ${name}`);
+      }
       const results = document.querySelector("#catalog-results");
       for (let index = 0; index < 80; index++) {
         const row = document.createElement("p");
@@ -867,7 +904,6 @@
       }
       const resultsScroll = document.querySelector("#catalog-results-scroll");
       await settleLayout();
-      const search = document.querySelector("#catalog-search");
       checkScrollRegion(resultsScroll, "Catalog results");
       check(isReachable(search), "Catalog search disappears when results scroll");
       const lastResult = results.lastElementChild.firstElementChild;
@@ -881,6 +917,10 @@
       closeDetails.click();
       await settleLayout();
       check(document.activeElement === lastResult && isReachable(lastResult), "Closing details does not return to the chosen result");
+      lastResult.click();
+      addData.click();
+      check(!catalog.isInspectorVisible() && document.activeElement === search && search.value === "flood",
+        "Add data must return from item details to the existing catalog query");
 
       const catalogPosition = resultsScroll.scrollTop;
       mapLayers.click();
