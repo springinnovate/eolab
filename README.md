@@ -31,9 +31,9 @@ Search the **Catalog** by place name, filename, keyword, author, paper title, or
 
 In **Map contents**, show, hide, rename, or reorder layers. The first layer draws on top. Duplicate a layer to try a second style or filter and keep both views. Copy a style between compatible layers, and use the legend to show readers what the colors mean.
 
-With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. If you close the panel, choose **Map display → Show place search** from the map tool menu on the right.
+With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, choose **Choose a tool → More map tools → Show place search**.
 
-The map tool menu shows **Choose a tool** or the active tool’s name. To keep the panels fully visible, choose **Settings** and turn off **Fade panels when idle**.
+The right panel opens at **Choose a tool**. Select an inspection or analysis to open its page. **Back** returns to the previous task and its map mode, up to ten visits. For example, after editing a polygon, use Back to resume the tool setup with your inputs. **Choose a tool** reopens the directory. **Continue** appears when there are selected features or an unfinished tool setup. Choose **Start a data tool** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **More map tools → Settings** and turn off **Fade panels when idle**.
 
 <details>
 <summary>Color scales, category names, and vector labels</summary>
@@ -46,15 +46,15 @@ Use a color gradient for continuous measurements such as rainfall. A percentile 
 
 ### Inspect a place and compare measurements
 
-Use **Pan** to move around the map or **Picker** to read raster values and inspect features where you click. The button says **Pixel picker** when only raster picking is available. Choose **Features** from the map tool menu to see the selected features.
+Drag to move around the map. To leave an inspection or lasso and pan without selecting anything, choose **Choose a tool → More map tools → Pan map**. Choose **Inspect point** and click the map for raster values and features at that location. Choose a layer in the result to inspect its features. **Lasso features** selects features in one vector layer. Reopen a selection from **Choose a tool → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
 
 To show friendly field names, units, or currency in **Features**, choose **Edit units and field names** on the vector layer card. This works even when the layer is hidden. Choose **Download prefilled CSV** to get the layer’s current settings. Keep `field` unchanged, enter friendly names in `display_name`, and save the file as UTF-8 CSV. Choose **Upload edited CSV**, review the changes, then choose **Apply to this layer**. Applying the CSV replaces the display settings for that layer view. To preview changes using a feature’s actual values, open **Edit units and field names** from the Feature inspector.
 
-To select several features, choose **Lasso**, pick a vector layer, and drag around the area you want to inspect. Cross your own line to select just the loop, or release to close the outline back to where you started. EOLab selects whole features that intersect the area and match the layer’s filters. Draw again to replace the selection or choose **Clear selection**.
+To select several features, choose **Lasso features**, pick a vector layer, and drag around the area you want to inspect. Cross your own line to select just the loop, or release to close the outline back to where you started. EOLab selects whole features that intersect the area and match the layer’s filters. Draw again to replace the selection or choose **Clear selection**.
 
-Choose **Histogram box** to place the sampling box at a click, or open **Histograms** for saved polygons. Enter the box width in kilometers or hold **Alt** and scroll to resize it. **1D** plots the distribution for each visible raster. A log scale makes small bars easier to see. **2D** compares the top two visible continuous rasters. Reorder the layers to change the pair or swap X and Y. Larger squares show more common pairs of values. Matching colors locate them on the map.
+Choose **Inspect area histogram** and move over the map. The dashed box follows the pointer immediately. Click to place the box and calculate its histogram. Reopen **Inspect area histogram** to see the same solid square and its charts while you preview the next square. Drag the **Box width** slider in the task panel, enter an exact width in kilometers, or hold **Alt** and scroll over the map. You can resize the box before or after placing it. **1D** plots the distribution for each visible raster. The **Linear** and **Log** buttons above each chart change its bar heights. Use the zoom and percentile sliders below the chart to explore its distribution. With at least two visible continuous rasters, **Compare in 2D** at the top of the task compares the top pair in the sampling square. Reorder the layers to change the pair or swap X and Y. Larger squares show more common pairs of values. Matching colors locate them on the map.
 
-For a categorical raster, point at a cell to read its class and code. The chart estimates hectares and percentage of valid area for each class. Missing pixels are excluded. A valid code with no class label is counted as **Unmapped**.
+To sample selected polygons, open **Analyze selected features** and choose **Inspect raster inside polygons**. For a categorical raster, point at a cell to read its class and code. The chart estimates hectares and percentage of valid area for each class. Missing pixels are excluded. A valid code with no class label is counted as **Unmapped**.
 
 ![A biome map on either side of the Strait of Messina, with bars showing the share of each land and marine class inside the blue sampling box.](docs/images/eolab-categorical-areas.jpg)
 
@@ -66,6 +66,8 @@ Open **Raster statistics** to see a value for one raster or compare several rast
 
 For one row per polygon, run **Data tools → Calculate raster statistics for each polygon**. Choose a raster and a polygon layer, apply the desired layer filter, and download the CSV. Each row has the source feature ID, valid pixel count, mean, minimum, maximum, and sum. Overlapping polygons each include their own pixels. The state column distinguishes polygons with no included cell centers from polygons containing only missing values. Rerun after changing the source selection or filter.
 
+If you already selected polygons, choose **Histogram over selected polygons** for their combined area or **Compare raster means by polygon** for one row per polygon. **Data tools for these features** opens compatible tools with that selection as an input. Drawing a new lasso leaves the prepared tool attached to the original features.
+
 <details>
 <summary>Example formulas, thresholds, and exact statistics</summary>
 
@@ -76,6 +78,8 @@ Open **Choose statistics** to add a built-in measure or write a formula. For exa
 Use **Data tools → Calculate a raster statistic within an area** to calculate one summary value from the raster pixels in your chosen area, such as average elevation within a watershed. Selected polygons are treated as one combined area.
 
 ### Plot attributes and summarize polygons
+
+In **Selected features and vector statistics**, pick or lasso features on the map, or choose **Select features matching the layer filter**. To summarize a numeric field, select **Selected features** or **Whole layer** and choose **Summarize field**. The result identifies the layer and scope so you can tell which features contributed.
 
 In **Features**, **Plot this feature** graphs numeric fields from one feature. **Compare features** plots one or more fields across features selected by Picker or Lasso. To plot X against Y after a Lasso selection, open **Compare features**, use **Choose fields** to select Y, then choose **Scatter** and the X field under **Plot options**. Line, scatter, and bar comparisons give each field its own scale and share the same X axis. In either plot, choose **Stacked bars** under **Plot options** to put the checked fields into one horizontal bar per feature. Stack fields that use the same units. Switch between **Plot** and **Values** to read exact measurements, including missing values.
 

@@ -1,7 +1,6 @@
 /** Present data tools, their editable setup and one run's results in Analysis. */
 import { interpolationLabels } from "../habitat-interpolation.js";
 import { savedVectorLayerName } from "./vector-input.js";
-import { ToolTabStrip } from "../tool-tab-strip.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { processingDownloadUrl } from "../processing/api.js";
 import { describeCompletionEstimate, describeModelProgress } from "../processing/presentation.js";
@@ -97,13 +96,13 @@ export class ModelsView {
         this.document = documentContext; this.listeners = []; this.runCards = new Map();
         this.getSetupIntegration = getSetupIntegration;
         this.deletionNotices = new Map(); this.waitStarted = null; this.waitTimer = null;
-        this.elements = Object.fromEntries(["page", "setup-heading", "close", "library", "setup", "run", "runs", "error", "feedback-home", "feedback", "recovery", "recovery-message", "submission-elapsed", "recover", "query",
+        this.elements = Object.fromEntries(["page", "heading", "back", "setup-heading", "close", "library", "setup", "run", "runs", "error", "feedback-home", "feedback", "recovery", "recovery-message", "submission-elapsed", "recover", "query",
             "library-items", "library-status", "runs-list", "runs-status", "more", "refresh-runs", "clear-runs", "clear-dialog",
             "clear-progress", "clear-error", "keep-runs", "confirm-clear", "yaml", "deletions"]
             .map(name => [name, documentContext.querySelector(`#models-${name}`)]));
-        this.navigation = Object.fromEntries(["library", "setup", "runs"].map(name => [name, documentContext.querySelector(`#models-nav-${name}`)]));
-        this.tabStrip = new ToolTabStrip(documentContext, "models");
-        this.openers = ["open-models", "open-model-runs"].map(id => documentContext.querySelector(`#${id}`));
+        this.resumeLabel = documentContext.querySelector("#resume-model-label");
+        this.selectionSource = documentContext.querySelector("#models-selected-source");
+        this.openers = ["open-models", "open-model-runs", "resume-model-setup"].map(id => documentContext.querySelector(`#${id}`));
     }
 
     /** Create a text-only element.
@@ -130,23 +129,30 @@ export class ModelsView {
      */
     bind(handlers) {
         this.handlers = handlers;
-        this.listeners = [[this.openers[0], "click", handlers.onOpen], [this.openers[1], "click", () => { handlers.onPage("runs"); handlers.onOpen(); }],
+        this.listeners = [...["library", "runs", "setup"].map((page, index) => [this.openers[index], "click", () => {
+            handlers.onPage(page);
+            handlers.onOpen();
+            this.focusPage(page);
+        }]),
             [this.elements.close, "click", handlers.onClose], [this.elements.query, "input", () => handlers.onQuery(this.elements.query.value)],
             [this.elements["refresh-runs"], "click", handlers.onRefreshRuns],
             [this.elements["clear-runs"], "click", handlers.onClearRuns], [this.elements["confirm-clear"], "click", handlers.onConfirmClearRuns],
             [this.elements["keep-runs"], "click", handlers.onKeepRuns],
             [this.elements["clear-dialog"], "cancel", event => { event.preventDefault(); handlers.onKeepRuns(); }],
             [this.elements.more, "click", handlers.onMore], [this.elements.recover, "click", handlers.onRetry],
-            ...Object.entries(this.navigation).map(([page, node]) => [node, "click", () => handlers.onPage(page)])];
+            [this.elements.back, "click", () => {
+                handlers.onPage(this.state.page === "setup" ? "library" : "runs");
+                this.focusPage();
+            }]];
         for (const [node, event, callback] of this.listeners) node.addEventListener(event, callback);
     }
 
-    /** Focus a visible page destination: the model/run title or the list's navigation button.
+    /** Focus a visible page destination: the setup, run, library or history heading.
      * @param {"library"|"setup"|"runs"|"run"} [page=this.state.page] Destination, including a list transition before its render.
      * @return {void}
      */
     focusPage(page = this.state.page) {
-        const target = page === "setup" ? this.elements["setup-heading"] : page === "run" ? this.run.title : this.navigation[page];
+        const target = page === "setup" ? this.elements["setup-heading"] : page === "run" ? this.run.title : this.elements.heading;
         target.focus();
     }
 
@@ -624,7 +630,7 @@ export class ModelsView {
         const id = state.selectedRun; if (!id) return;
         if (this.run?.id !== id) this.buildRun(id);
         const r = this.run; const job = state.runs.find(run => run.jobId === id);
-        r.title.textContent = job?.label ?? "Data tool run"; r.title.title = job?.label ?? "Data tool run";
+        r.title.textContent = job?.name ?? "Data tool run"; r.title.title = job?.label ?? "Data tool run";
         r.title.setAttribute("aria-label", job?.label ?? "Data tool run");
         r.created.textContent = job ? `Created ${formatModelRunCreatedTime(job)}` : "";
         r.rename.hidden = !job || job.status === "deleted" || r.editingName;
@@ -810,7 +816,10 @@ export class ModelsView {
         if (signature === this.librarySignature) return;
         this.librarySignature = signature;
         this.elements["library-items"].replaceChildren(...filtered.map(model => {
-            const open = this.button(model.title, () => this.handlers.onChoose(model), "models-tool");
+            const open = this.button("", () => this.handlers.onChoose(model), "task-row models-tool");
+            const description = this.element("span");
+            description.append(this.element("strong", model.title), this.element("small", model.description));
+            open.append(description);
             open.setAttribute("aria-label", `Set up ${model.title}`);
             return open;
         }));
@@ -826,14 +835,18 @@ export class ModelsView {
     render(state) {
         this.state = state;
         for (const page of ["library", "setup", "runs", "run"]) this.elements[page].hidden = state.page !== page;
-        const activeTab = this.navigation[state.page === "run" ? "runs" : state.page];
         const setupTitle = state.draft?.model.title ?? "";
-        this.navigation.setup.disabled = !state.draft;
-        this.elements.page.setAttribute("aria-labelledby", activeTab.id);
-        this.tabStrip.render(activeTab, {
-            hidden: !state.active,
-            contexts: new Map([[this.navigation.setup, setupTitle || "Choose a tool first"]]),
-        });
+        this.selectionSource.hidden = !state.selectionLabel || state.page !== "library";
+        this.selectionSource.textContent = state.selectionLabel ?? "";
+        this.openers[0].hidden = Boolean(state.noModelsSelected);
+        this.openers[2].hidden = !state.draft || state.noModelsSelected;
+        this.resumeLabel.textContent = state.draft?.label || setupTitle;
+        this.elements.back.hidden = state.page !== "setup" && state.page !== "run";
+        this.elements.back.textContent = state.page === "setup" ? "Tool library" : "View runs";
+        this.elements.heading.hidden = state.page === "setup" || state.page === "run";
+        this.elements.heading.textContent = state.page === "runs" ? "View runs" : "Start a data tool";
+        this.elements.page.setAttribute("aria-label", {library: "Start a data tool", setup: setupTitle,
+            runs: "View runs", run: "Run details"}[state.page]);
         this.elements["setup-heading"].hidden = state.page !== "setup";
         this.elements["setup-heading"].textContent = setupTitle;
         const pageError = state.page === "runs" ? state.historyError : state.libraryError;
@@ -842,7 +855,7 @@ export class ModelsView {
         this.renderDeletions(state.deletions ?? []);
         this.renderLibraryItems(state.library, state.query);
         let libraryStatus = this.elements["library-items"].children.length || state.libraryError ? "" : "No matching tools.";
-        if (state.noModelsSelected) libraryStatus = "This map offers no models for new runs. Choose Runs to view earlier work.";
+        if (state.noModelsSelected) libraryStatus = "This map offers no models for new runs. To see earlier work, open Choose a tool and select View runs.";
         if (state.missingModels) libraryStatus = "A model selected for this map is unavailable on this site. Ask the map publisher to review the choices.";
         this.elements["library-status"].textContent = state.loading ? "Loading data tools…" : libraryStatus;
         this.renderSetup(state); this.renderSubmissionStatus(state); this.renderRun(state);
@@ -901,16 +914,16 @@ export class ModelsView {
             let card = this.runCards.get(job.jobId);
             if (!card) {
                 const root = this.element("article", "", "models-card");
-                const heading = this.element("h3"); const button = this.button(job.label, () => this.handlers.onRun(job.jobId), "models-card-open models-name");
+                const heading = this.element("h3"); const button = this.button(job.name, () => this.handlers.onRun(job.jobId), "models-card-open models-name");
                 heading.append(button);
                 const status = this.element("small", "", "models-help"); root.append(heading, status); card = {root, button, status}; this.runCards.set(job.jobId, card);
                 // Creation time and job ID fix the relative order of the retained cards.
                 runList.insertBefore(root, runList.children[index] ?? null);
             }
-            card.button.textContent = job.label; card.button.title = job.label; card.button.setAttribute("aria-label", job.label);
+            card.button.textContent = job.name; card.button.title = job.label; card.button.setAttribute("aria-label", job.label);
             card.status.textContent = `${describeModelProgress(job)} · ${formatModelRunCreatedTime(job)}`;
         }
-        this.elements["runs-status"].textContent = state.clearRunsMessage || (state.historyLoading ? "Loading runs…" : state.runs.length ? "Runs belong to this browser session. Closing Data tools does not cancel them." : "No data tool runs in this browser session yet.");
+        this.elements["runs-status"].textContent = state.clearRunsMessage || (state.historyLoading ? "Loading runs…" : state.runs.length ? "Progress and results from this browser." : "No data tool runs in this browser session yet.");
         this.elements.more.hidden = !state.nextCursor; this.elements.more.disabled = state.historyLoading;
         this.elements["refresh-runs"].disabled = state.historyLoading;
         this.elements["clear-runs"].disabled = Boolean(state.historyLoading || (!state.nextCursor && !state.runs.some(job => !ACTIVE_JOB_STATES.has(job.status))));
@@ -927,7 +940,7 @@ export class ModelsView {
                 dialog.close();
                 if (state.active && state.page === "runs") {
                     const trigger = this.elements["clear-runs"];
-                    (trigger.disabled ? this.navigation.runs : trigger).focus();
+                    (trigger.disabled ? this.elements.heading : trigger).focus();
                 }
             }
             return;
@@ -956,7 +969,6 @@ export class ModelsView {
         clearInterval(this.waitTimer);
         if (this.elements["clear-dialog"].open) this.elements["clear-dialog"].close();
         for (const controls of Object.values(this.setup?.inputs ?? {})) controls.dispose?.();
-        this.tabStrip.destroy();
         for (const [node, event, callback] of this.listeners) node.removeEventListener(event, callback);
     }
 }

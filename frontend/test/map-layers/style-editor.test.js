@@ -20,7 +20,7 @@ function fixture(canEditStyle = () => true) {
     root.append(doc.querySelector('#layer-style-opacity'));
     const histogram = doc.querySelector('#map-histogram-panel');
     histogram.hidden = true;
-    doc.mountTabList(readFileSync(new URL('../../index.html', import.meta.url), 'utf8'), 'map-inspection-tabs');
+    doc.mountOpenViews(readFileSync(new URL('../../index.html', import.meta.url), 'utf8'), 'map-inspection-tabs');
     doc.querySelector('#vector-feature-inspector').hidden = true;
     doc.querySelector('#vector-time-series').hidden = true;
     doc.querySelector('#vector-feature-profile').hidden = true;
@@ -93,7 +93,7 @@ test('one editor keeps its layer identity through reorder and persists opacity o
     Object.defineProperty(escape, 'key', { value: 'Escape' });
     h.doc.dispatchEvent(escape);
     assert.equal(h.root.hidden, true);
-    assert.equal(h.surface.open, false);
+    assert.equal(h.surface.getAttribute("data-active-tool"), "home");
     assert.equal(h.doc.activeElement, h.styleButtons[0]);
     h.editor.open('a');
     assert.equal(h.editor.opacity.value, '65');

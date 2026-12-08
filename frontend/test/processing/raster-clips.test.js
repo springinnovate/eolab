@@ -70,7 +70,7 @@ function fixture(overrides = {}, data = new Map(), realView = false, getQuerySou
         : { bind(handlers) { this.handlers = handlers; }, render(state) { this.state = state; }, unbind() {} };
     const timers = [];
     let controller;
-    const options = { api, view, layerView, storage, getQuerySources, getContext: () => context, onOpen() {}, onClose: () => controller.setActive(false), onEditArea() {},
+    const options = { api, view, layerView, storage, getQuerySources, getContext: () => context, onOpen() {}, onClose: () => controller.setActive(false),
         clock: { setTimeout(callback, delay) { timers.push([callback,delay]); return timers.length; }, clearTimeout() {} }, requestId: () => "request-1234567890" };
     controller = new RasterClipsController(options);
     return { controller, api, view, storage, requests, timers, options, data, doc, contexts, get context() { return context; }, setContext(value) { context = value; } };
@@ -405,7 +405,10 @@ test("changing unsubmitted sampling intent keeps the chosen raster and accepted 
     h.context.sources.push(other);
     h.view.elements.new.dispatchEvent(new Event("click"));
     h.view.elements.source.value = "1"; h.view.elements.source.dispatchEvent(new Event("change"));
+    assert.equal(h.view.elements["sampling-controls"].hidden, true);
     h.view.elements["edit-area"].dispatchEvent(new Event("click"));
+    assert.equal(h.view.elements["sampling-controls"].hidden, false);
+    assert.equal(h.view.elements["edit-area"].getAttribute("aria-expanded"), "true");
     h.controller.setSelection({ ...box, selectedBounds: { ...box.selectedBounds, west: 76 } });
     assert.equal(h.contexts.at(-1).usesSamplingBox, true);
     assert.equal(h.controller.state.review, true);

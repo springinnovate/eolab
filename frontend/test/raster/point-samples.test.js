@@ -47,10 +47,13 @@ test("point samples run concurrently and publish immutable ordered results", asy
   );
   const first = participant("first");
   const second = participant("second");
+  first.item.assets.data["raster:bands"] = [{unit: " mm "}, {unit: "m"}];
 
   controller.sample([first, second], { longitude: -122, latitude: 49 });
 
   assert.equal(requests.length, 2);
+  assert.equal(snapshots[0].samples[0].unit, "mm");
+  assert.equal(snapshots[0].samples[1].unit, "");
   assert.deepEqual(
     snapshots[0].samples.map(({ key, state }) => ({ key, state })),
     [

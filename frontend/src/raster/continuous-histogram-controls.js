@@ -1,5 +1,4 @@
 /** Local axes and debounced sample recounts for a single continuous raster chart. */
-import { HistogramAxisControls } from "./histogram-axis-controls.js";
 import { createHistogramAxis } from "./histogram-axis-scale.js";
 import { formatHistogramMagnitude } from "./histogram-axes.js";
 import { HistogramRangeNavigator } from "./histogram-range-navigator.js";
@@ -7,35 +6,89 @@ import { HistogramRangeNavigator } from "./histogram-range-navigator.js";
 /** @typedef {{edges:number[],counts:number[]}} HistogramBins */
 
 /** Keep the displayed bins, value axis, and bar heights together across asynchronous edits. */
-export class ContinuousHistogramControls extends HistogramAxisControls {
+export class ContinuousHistogramControls {
     /** Create a full-range chart and restore any range retained by this layer.
      * @param {Document} doc Owning document.
      * @param {Object} statistics Full statistics for the active sample.
-     * @param {string} valueLabel Value-axis label with optional units.
-     * @param {Object} state Layer-owned display settings.
+     * @param {{scale?:"linear"|"log",range?:number[]|null}} state Per-layer bar scale and zoom interval.
      * @param {(range:number[],signal:AbortSignal)=>Promise<HistogramBins>} loadWindow Recount this source and area.
      * @param {(bins:HistogramBins,axes:Object)=>void} draw Paint bins with current colors and markers.
      */
-    constructor(doc, statistics, valueLabel, state, loadWindow, draw) {
-        const distribution = {...statistics.histogram, total: statistics.validSampleCount};
-        super(doc, [
-            {...distribution, key: "y", label: "Bar height (% of pixels)", frequency: true, nice: true},
-            {...distribution, key: "x", label: valueLabel, rebin: true},
-        ], state, () => this.#select());
+    constructor(doc, statistics, state, loadWindow, draw) {
+        this.state = state;
+        this.document = doc;
+        this.enabled = true;
+        this.scaleButtons = [];
         this.full = statistics.histogram;
+        this.total = statistics.validSampleCount;
         this.bins = this.full;
-        this.displayedX = createHistogramAxis(distribution);
+        this.valueAxis = createHistogramAxis({...this.full, total: this.total});
+        this.heightAxis = this.#barHeightAxis();
         this.loadWindow = loadWindow;
         this.draw = draw;
         this.request = null;
         this.navigator = new HistogramRangeNavigator(doc, this.full, range => this.setValueWindow(range), () => this.#cancel());
         this.binWidth = doc.createElement("span");
         this.binWidth.className = "histogram-bin-width";
-        this.pixelCount = doc.createElement("span");
-        this.pixelCount.className = "histogram-sample-count";
-        this.pixelCount.textContent = `${statistics.validSampleCount.toLocaleString()} sampled pixels`;
         this.#select();
         if (this.request) this.redraw();
+    }
+
+    /** Group the sample count, bin width and bar-height choices directly above the plot.
+     * @return {HTMLDivElement} Chart toolbar with the current sample metadata and scale buttons.
+     */
+    createChartToolbar() {
+        const toolbar = this.document.createElement("div");
+        toolbar.className = "histogram-chart-toolbar";
+        const pixelCount = this.document.createElement("span");
+        pixelCount.className = "histogram-sample-count";
+        pixelCount.textContent = `${this.total.toLocaleString()} sampled pixels · `;
+        pixelCount.append(this.binWidth);
+        const group = this.document.createElement("div");
+        group.className = "histogram-bar-height-scale";
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", "Bar height scale");
+        const label = this.document.createElement("span");
+        label.textContent = "Sampled pixels (%)";
+        group.append(label);
+        for (const [value, caption] of [["linear", "Linear"], ["log", "Log"]]) {
+            const button = this.document.createElement("button");
+            button.type = "button";
+            button.className = "secondary-button";
+            button.value = value;
+            button.textContent = caption;
+            button.setAttribute("aria-pressed", String(value === this.heightAxis.scale));
+            button.addEventListener("click", () => {
+                if (!this.enabled) return;
+                this.state.scale = value;
+                this.heightAxis = this.#barHeightAxis();
+                for (const peer of this.scaleButtons) peer.setAttribute("aria-pressed", String(peer.value === value));
+                this.redraw();
+            });
+            this.scaleButtons.push(button);
+            group.append(button);
+        }
+        toolbar.append(pixelCount, group);
+        return toolbar;
+    }
+
+    /** Fit the scale to the displayed bins using the entire sample as the percentage denominator.
+     * @return {ReturnType<typeof createHistogramAxis>} The scale for drawing bar heights.
+     */
+    #barHeightAxis() {
+        const distribution = this.bins.counts.some(count => count > 0) ? this.bins : this.full;
+        return createHistogramAxis({...distribution, total: this.total, frequency: true, nice: true}, this.state.scale);
+    }
+
+    /** Zoom into a validated range from the navigator or restore the full sample.
+     * @param {number[]|null} range Value limits or null to show all bins.
+     * @return {boolean} Whether the foreground chart accepted the change.
+     */
+    setValueWindow(range) {
+        if (!this.enabled) return false;
+        this.state.range = range;
+        this.#select();
+        return true;
     }
 
     /** Update metadata and repaint the last complete result using the latest display settings.
@@ -44,20 +97,24 @@ export class ContinuousHistogramControls extends HistogramAxisControls {
     redraw() {
         const {edges, counts} = this.bins;
         const width = (edges.at(-1) - edges[0]) / counts.length;
-        this.binWidth.textContent = `${counts.length} bins · width ${formatHistogramMagnitude(width, 8)}`;
-        this.draw(this.bins, {x: this.displayedX, y: this.axes.y});
+        this.binWidth.textContent = `${counts.length} bins · width ${formatHistogramMagnitude(width, 4)}`;
+        this.draw(this.bins, {x: this.valueAxis, y: this.heightAxis});
     }
 
     /** Synchronize accepted bounds and coalesce changes before requesting the new bins.
      * @return {void}
      */
     #select() {
-        const {minimum, maximum} = this.axes.x;
+        const first = this.full.edges[0], last = this.full.edges.at(-1);
+        const range = this.state.range;
+        if (range && (range[0] < first || range[1] > last || (range[0] === first && range[1] === last))) {
+            this.state.range = null;
+        }
+        const [minimum, maximum] = this.state.range ?? [first, last];
         this.navigator.show([minimum, maximum]);
         if (this.request?.minimum === minimum && this.request.maximum === maximum) return;
         this.#cancel();
         if (this.bins.edges[0] === minimum && this.bins.edges.at(-1) === maximum) {
-            this.displayedX = this.axes.x;
             this.#showCountStatus();
             this.redraw();
             return;
@@ -93,8 +150,8 @@ export class ContinuousHistogramControls extends HistogramAxisControls {
      */
     #display(bins) {
         this.bins = bins;
-        this.setBarHeightHistogram(bins.counts.some(count => count > 0) ? bins : this.full);
-        this.displayedX = this.axes.x;
+        this.heightAxis = this.#barHeightAxis();
+        this.valueAxis = createHistogramAxis({...bins, total: this.total});
         this.#showCountStatus();
         this.redraw();
     }
@@ -123,9 +180,17 @@ export class ContinuousHistogramControls extends HistogramAxisControls {
      */
     setEnabled(enabled) {
         const resume = enabled && !this.enabled;
-        super.setEnabled(enabled);
+        this.enabled = enabled;
+        for (const button of this.scaleButtons) button.disabled = !enabled;
         this.navigator.setEnabled(enabled);
         if (!enabled) this.#cancel();
         if (resume) this.#select();
+    }
+
+    /** Disable this chart’s controls and cancel any outstanding zoom recount.
+     * @return {void}
+     */
+    dispose() {
+        this.setEnabled(false);
     }
 }

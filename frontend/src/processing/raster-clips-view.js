@@ -18,7 +18,7 @@ export class RasterClipsView {
         this.onContextChange = onContextChange;
         this.elements = Object.fromEntries([
             "source", "source-name", "area-description", "create", "message", "current", "job-message",
-            "pending", "retry-submission", "edit-area", "close", "form", "inputs", "new",
+            "pending", "retry-submission", "edit-area", "sampling-controls", "close", "form", "inputs", "new",
             "recent", "recent-label", "jobs",
         ].map(name => [name, documentContext.querySelector(`#raster-clips-${name}`)]));
         this.opener = documentContext.querySelector("#open-raster-clips");
@@ -50,8 +50,13 @@ export class RasterClipsView {
             [this.elements.source, "change", () => handlers.onSource(Number(this.elements.source.value))],
             [this.elements.new, "click", handlers.onNew],
             [this.elements.form, "submit", event => { event.preventDefault(); handlers.onCreate(); }],
-            ...[["retry-submission", "onRetrySubmission"], ["edit-area", "onEditArea"]]
-                .map(([element, handler]) => [this.elements[element], "click", handlers[handler]]),
+            [this.elements["retry-submission"], "click", handlers.onRetrySubmission],
+            [this.elements["edit-area"], "click", () => {
+                const slot = this.elements["sampling-controls"];
+                slot.hidden = !slot.hidden;
+                this.elements["edit-area"].setAttribute("aria-expanded", String(!slot.hidden));
+                if (!slot.hidden) handlers.onEditArea();
+            }],
         ];
         for (const [element, event, handler] of events) element.addEventListener(event, handler);
         this.listeners = events;
@@ -100,6 +105,10 @@ export class RasterClipsView {
         const locked = !!state.pending || state.submitting;
         e.source.disabled = locked || state.sources.length === 0;
         e["edit-area"].disabled = locked;
+        if (locked || !review) {
+            e["sampling-controls"].hidden = true;
+            e["edit-area"].setAttribute("aria-expanded", "false");
+        }
         e["source-name"].textContent = state.pending?.label ?? source?.label ?? "Choose a raster";
         e["area-description"].textContent = describeClipArea(area);
         e.form.hidden = !review;

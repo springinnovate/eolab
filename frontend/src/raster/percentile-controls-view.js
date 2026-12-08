@@ -1,6 +1,6 @@
 /** Inspect histogram percentiles and opt into rescaling one raster view. */
 import { estimateRasterHistogramPercentile } from "./statistics.js";
-import { formatRasterPixelValue } from "./value-format.js";
+import { formatHistogramMagnitude } from "./histogram-axes.js";
 import { clampHistogramPercentileInput } from "./percentile-slider-input.js";
 
 /** @typedef {{lower:number,middle:number,upper:number,rescale:boolean}} HistogramPercentileSettings */
@@ -29,6 +29,16 @@ export class RasterPercentileControlsView {
         this.values = {};
         this.onInput = onInput;
         this.handleInput = this.#handleInput.bind(this);
+        const rescaleLabel = documentContext.createElement("label");
+        rescaleLabel.className = "raster-histogram-rescale";
+        this.rescaleInput = documentContext.createElement("input");
+        this.rescaleInput.type = "checkbox";
+        this.rescaleInput.addEventListener("change", this.handleInput);
+        const rescaleText = documentContext.createElement("span");
+        rescaleText.textContent = "Match map colors to percentiles";
+        rescaleLabel.append(this.rescaleInput, rescaleText);
+        this.rescaleLabel = rescaleLabel;
+        this.root.append(rescaleLabel);
         for (const [name, labelText] of PERCENTILE_STOPS) {
             const label = documentContext.createElement("label");
             const nameElement = documentContext.createElement("span");
@@ -46,23 +56,10 @@ export class RasterPercentileControlsView {
             this.inputs[name] = input;
             this.values[name] = output;
         }
-        const rescaleLabel = documentContext.createElement("label");
-        rescaleLabel.className = "raster-histogram-rescale";
-        this.rescaleInput = documentContext.createElement("input");
-        this.rescaleInput.type = "checkbox";
-        this.rescaleInput.addEventListener("change", this.handleInput);
-        const rescaleText = documentContext.createElement("span");
-        rescaleText.textContent = "Match the map color scale to these percentiles";
-        rescaleLabel.append(this.rescaleInput, rescaleText);
-        const help = documentContext.createElement("p");
-        this.rescaleLabel = rescaleLabel;
-        this.rescaleHelp = help;
-        help.className = "raster-histogram-rescale-help";
-        help.textContent = "Map colors update as you move the sliders.";
         this.status = documentContext.createElement("p");
         this.status.className = "raster-percentile-status";
         this.status.setAttribute("role", "status");
-        this.root.append(rescaleLabel, help, this.status);
+        this.root.append(this.status);
     }
 
     /** Show color matching independently of the sliders used to read percentile estimates.
@@ -71,7 +68,6 @@ export class RasterPercentileControlsView {
      */
     setStyleEditingEnabled(enabled) {
         this.rescaleLabel.hidden = !enabled;
-        this.rescaleHelp.hidden = !enabled;
         if (this.settings) this.#renderValues();
     }
 
@@ -144,7 +140,7 @@ export class RasterPercentileControlsView {
             const value = this.statistics === null ? null
                 : estimateRasterHistogramPercentile(this.statistics, this.settings[name]);
             this.estimates[name] = value;
-            const text = `${this.settings[name]}% ≈ ${value === null ? "—" : formatRasterPixelValue(value)}`;
+            const text = `${this.settings[name]}% ≈ ${value === null ? "—" : formatHistogramMagnitude(value, 4)}`;
             this.values[name].textContent = text;
             this.inputs[name].disabled = this.statistics === null;
             this.inputs[name].setAttribute("aria-valuetext", text);

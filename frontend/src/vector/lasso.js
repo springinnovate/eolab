@@ -3,7 +3,7 @@
 /**
  * Read a transient selection without changing the target's applied filter.
  * @param {Object} selection Immutable Catalog, upload or result source and predicate.
- * @param {{type:"Polygon",coordinates:number[][][]}} polygon Closed WGS84 lasso.
+ * @param {{type:"Polygon",coordinates:number[][][]}|null} polygon Closed WGS84 lasso, or null for every feature matching the filter.
  * @param {AbortSignal} signal Cancels superseded drawing or source work.
  * @param {typeof fetch} [fetchImplementation=globalThis.fetch] HTTP transport.
  * @return {Promise<{matched:number,featureIds:string[],features:Array<{id:string,properties:Record<string,string|number|bigint|boolean|null>}>,geometry:Object|null}>}
@@ -12,16 +12,22 @@
  * @throws {Error} If the source, polygon, ownership or bounded comparison is invalid.
  * @throws {DOMException} If the request is aborted.
  */
-export async function selectLassoFeatures(selection, polygon, signal, fetchImplementation = globalThis.fetch) {
-    const response = await fetchImplementation("/api/vector-sampling/lasso", {
+export async function readSelectedFeatures(selection, polygon, signal, fetchImplementation = globalThis.fetch) {
+    const fromFilter = polygon === null;
+    const response = await fetchImplementation(fromFilter ? "/api/vector-sampling/features" : "/api/vector-sampling/lasso", {
         method: "POST", credentials: "same-origin", cache: "no-store", signal,
         headers: {"Content-Type": "application/json", "X-EOLab-Uploads": "1", "X-EOLab-Processing": "1"},
-        body: JSON.stringify({selection, polygon}),
+        body: JSON.stringify(fromFilter ? {selection, featureIds: "allMatching"} : {selection, polygon}),
     });
     const result = await response.json();
     if (!response.ok) {
         throw new Error(typeof result.detail === "string" ? result.detail :
-            response.status === 422 ? "Draw a closed outline that does not cross itself." : "Could not select these features. Draw the area again to retry.");
+            response.status === 422 ? "Check the layer filter or draw a closed outline that does not cross itself." : "Could not select these features. Draw the area again to retry.");
+    }
+    if (fromFilter && Array.isArray(result.features)) {
+        result.featureIds = result.features.map(row => row.id);
+        result.matched = result.features.length;
+        result.geometry = null;
     }
     if (!Array.isArray(result.featureIds) || result.matched !== result.featureIds.length ||
         result.featureIds.some(id => typeof id !== "string" || !/^(0|-?[1-9]\d*)$/.test(id)) ||
@@ -42,4 +48,27 @@ export async function selectLassoFeatures(selection, polygon, signal, fetchImple
         }
     }
     return result;
+}
+
+/** Resolve one layer's published feature numbers to its authorized original records.
+ * @param {Object} selection Captured original source, layer and map filter.
+ * @param {Array<string|number|null>} featureIds Opaque feature names from this layer's GetFeatureInfo response.
+ * @param {AbortSignal} signal Cancels if the inspector changes layer or selection.
+ * @return {Promise<string[]>} Native record IDs in pick order, including wide integers as decimal text.
+ * @throws {Error} When a picked record cannot be unambiguously identified in the original file.
+ */
+export async function readPickedFeatureIds(selection, featureIds, signal) {
+    const ids = featureIds.map(id => typeof id === "string" ? /(?:^|\.)(0|-?[1-9]\d*)$/.exec(id)?.[1] :
+        Number.isSafeInteger(id) ? String(id) : undefined);
+    if (ids.some(id => id === undefined)) throw new Error("This map feature has no original record ID. Use Lasso features to select it.");
+    const response = await fetch("/api/vector-sampling/features", {
+        method: "POST", credentials: "same-origin", cache: "no-store", signal,
+        headers: {"Content-Type": "application/json", "X-EOLab-Uploads": "1", "X-EOLab-Processing": "1"},
+        body: JSON.stringify({selection, featureIds: ids, idSource: "map"}),
+    });
+    const result = await response.json();
+    if (!response.ok || !Array.isArray(result.features) || result.features.length !== ids.length) {
+        throw new Error(typeof result.detail === "string" ? result.detail : "The picked features could not be identified. Use Lasso features to select them.");
+    }
+    return result.features.map(row => row.id);
 }

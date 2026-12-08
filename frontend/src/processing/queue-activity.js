@@ -1,6 +1,6 @@
-/** Display the shared job counts in the map toolbar and its Data tools menu.
+/** Display the shared job counts in the run management controls.
  * Refresh every ten seconds after a completed request while this document is visible.
- * @param {Document} page Map document that owns both labels and the polling lifetime.
+ * @param {Document} page Map document that owns the queue labels and their polling lifetime.
  * @param {import("./api.js").ProcessingApiClient} api Source of shared queue snapshots.
  * @return {void}
  */
@@ -9,7 +9,7 @@ export function showQueueActivity(page, api) {
     let timer;
     let active;
 
-    /** Update both copies of the same queue snapshot.
+    /** Display the latest queue snapshot.
      * @param {string} text User-facing counts or loading state.
      * @return {void}
      */

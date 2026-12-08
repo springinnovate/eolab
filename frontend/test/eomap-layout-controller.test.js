@@ -524,11 +524,11 @@ test("inspection layout changes only the changed shell attributes without schedu
     const heights = [];
     const setProperty = fixture.app.style.setProperty;
     fixture.app.style.setProperty = (name, value) => { heights.push([name, value]); setProperty(name, value); };
-    const state = { open: true, expanded: true, wide: false, toolbarHeight: 48 };
+    const state = { open: true, expanded: true, wide: false, tall: true, toolbarHeight: 48 };
     layout.setInspectionLayout(state);
     assert.deepEqual(writes, [
         ["data-inspection-open", "true"], ["data-inspection-expanded", "true"],
-        ["data-inspection-wide", "false"],
+        ["data-inspection-wide", "false"], ["data-inspection-tall", "true"],
     ]);
     writes.length = 0;
     for (let i = 0; i < 25; i++) layout.setInspectionLayout({ ...state });

@@ -257,7 +257,7 @@ export class VectorTimeSeriesController {
         this.selected = null;
         this.pointElements = [];
         this.sampleState = "empty";
-        this.sampleMessage = "Use Picker or Lasso to select features to compare.";
+        this.sampleMessage = "Select features to compare their fields.";
         this.failedLayers = 0;
         this.active = false;
         this.abort = new AbortController();

@@ -64,6 +64,8 @@ export class RasterSampleWindowController {
         this.windowSizeKm = DEFAULT_RASTER_SAMPLE_WINDOW_SIZE_KM;
         this.previewLayer = null;
         this.previewBox = null;
+        /** @type {{lng:number,lat:number}|null} Last pointer requesting a preview, even when a box exceeds map bounds. */
+        this.previewPosition = null;
         this.selectionLayer = null;
         this.selectionBounds = null;
         this.selectionBox = null;
@@ -71,7 +73,7 @@ export class RasterSampleWindowController {
     }
 
     /**
-     * Change the ground-distance side length used by later selections.
+     * Resize the pointer preview in place and set the width for the next selection.
      *
      * @param {number} sideLengthKm Integer side length within the geometry limit.
      * @return {void}
@@ -79,6 +81,7 @@ export class RasterSampleWindowController {
      */
     setWindowSize(sideLengthKm) {
         this.windowSizeKm = validateRasterSampleWindowSize(sideLengthKm);
+        if (this.previewPosition) this.previewAt(this.previewPosition);
     }
 
     /**
@@ -117,6 +120,7 @@ export class RasterSampleWindowController {
      */
     previewAt(position) {
         const sampleWindow = this.#boundsAt(position);
+        this.previewPosition = position;
         if (sampleWindow === null) {
             return false;
         }
@@ -134,6 +138,7 @@ export class RasterSampleWindowController {
 
     /** Remove the passive pointer preview if present. @return {void} */
     clearPreview() {
+        this.previewPosition = null;
         if (this.previewLayer !== null) {
             this.leafletMap.removeLayer(this.previewLayer);
             this.previewLayer = null;

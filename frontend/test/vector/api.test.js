@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {selectLassoFeatures} from "../../src/vector/lasso.js";
+import {readSelectedFeatures} from "../../src/vector/lasso.js";
 
 import {
     assessCatalogVector,
@@ -30,7 +30,7 @@ test("selected attributes preserve exact IDs, missing values and private ownersh
     const signal = new AbortController().signal;
     const polygon = {type: "Polygon", coordinates: [[[0, 0], [1, 0], [0, 1], [0, 0]]]};
     const membership = {matched: 2, featureIds, geometry: null};
-    const selected = await selectLassoFeatures(selection, polygon, signal, async (url, options) => {
+    const selected = await readSelectedFeatures(selection, polygon, signal, async (url, options) => {
         assert.equal(url, "/api/vector-sampling/lasso");
         assert.deepEqual(JSON.parse(options.body), {selection, polygon});
         assert.equal(options.signal, signal);
@@ -46,10 +46,10 @@ test("selected attributes preserve exact IDs, missing values and private ownersh
         [features[0], {...features[1], properties: {x: []}}],
         [features[0], {...features[1], properties: {x: {integer:"001"}}}],
         [features[0], {...features[1], properties: {x: {integer:"5", extra:true}}}]]) {
-        await assert.rejects(selectLassoFeatures(selection, polygon, signal,
+        await assert.rejects(readSelectedFeatures(selection, polygon, signal,
             async () => Response.json({...membership, features: invalid})), /incomplete or invalid/);
     }
-    await assert.rejects(selectLassoFeatures(selection, polygon, signal,
+    await assert.rejects(readSelectedFeatures(selection, polygon, signal,
         async () => Response.json({detail: "This result has expired."}, {status: 410})), /expired/);
 });
 

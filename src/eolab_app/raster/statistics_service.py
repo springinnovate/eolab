@@ -920,7 +920,7 @@ class RasterStatisticsService:
             SourceFileError: If a result expires or loses its source lease.
         """
         try:
-            if request.catalog_selection and request.catalog_selection.filter.intersections:
+            if request.catalog_selection and request.catalog_selection.filter.needs_spatial_read:
                 if self._catalog_selection_reader is None:
                     raise SelectionUnavailableError("The polygon source is unavailable.")
                 async with self._catalog_selection_reader.open_selection(

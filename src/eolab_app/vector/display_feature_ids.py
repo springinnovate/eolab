@@ -57,6 +57,73 @@ async def display_feature_ranges(
         raise VectorUpstreamError("The job scheduler is unavailable. Try again shortly.") from error
 
 
+def original_feature_ids(layer: ResolvedCatalogSelection, display: tuple[int, ...]) -> tuple[int, ...]:
+    """Resolve map-pick identifiers to the original records before reading their attributes.
+
+    Args:
+        layer: Original file held under the caller's source authorization.
+        display: Unique map feature numbers, in inspection order.
+
+    Returns:
+        Native feature IDs in the same order. GeoPackages preserve their primary keys.
+        Shapefiles have one-based IDs or IDs assigned by the adjacent GeoTools index.
+
+    Raises:
+        SelectionUnavailableError: If the index escapes the source directory, is invalid,
+            or the requested ID has no unique current record.
+    """
+    if layer.driver != "ESRI Shapefile":
+        return display
+    sidecar = layer.path.with_suffix(".fix")
+    if not sidecar.exists():
+        return tuple(fid - 1 for fid in display)
+    wanted = set(display)
+    current: dict[int, int] = {}
+    for fid, record in _index_records(sidecar, None):
+        if fid in wanted:
+            current[record] = fid
+        else:
+            current.pop(record, None)
+    inverse = {fid: record for record, fid in current.items()}
+    if len(inverse) != len(current) or inverse.keys() != wanted:
+        raise SelectionUnavailableError("A picked feature could not be identified in the original layer.")
+    return tuple(inverse[fid] for fid in display)
+
+
+def _index_records(sidecar: Path, stop: Event | None) -> Iterable[tuple[int, int]]:
+    """Read GeoTools index entries in order while honoring source confinement.
+
+    Args:
+        sidecar: GeoTools index adjacent to the original Shapefile.
+        stop: Optional cancellation signal for an in-process reader.
+
+    Yields:
+        Persistent display ID and zero-based original record number.
+
+    Raises:
+        SelectionUnavailableError: If the index escapes its folder, is invalid or unreadable.
+        asyncio.CancelledError: When the caller stops the read.
+    """
+    if sidecar.resolve().parent != sidecar.parent.resolve():
+        raise SelectionUnavailableError("The Shapefile feature index is outside its source directory.")
+    try:
+        with sidecar.open("rb") as index:
+            version, remaining, _ = _INDEX_HEADER.unpack(index.read(_INDEX_HEADER.size))
+            if version != 1:
+                raise ValueError("Unknown feature index version")
+            while remaining > 0:
+                if stop is not None and stop.is_set():
+                    raise asyncio.CancelledError
+                count = min(remaining, 4096)
+                records = index.read(count * _INDEX_RECORD.size)
+                if len(records) != count * _INDEX_RECORD.size:
+                    raise ValueError("Incomplete feature index")
+                yield from _INDEX_RECORD.iter_unpack(records)
+                remaining -= count
+    except (OSError, ValueError, struct.error) as error:
+        raise SelectionUnavailableError("The Shapefile feature index could not be read.") from error
+
+
 def _indexed_ranges(sidecar: Path, native: frozenset[int], stop: Event) -> str:
     """Read the last persistent ID for each selected record and encode its map intervals.
 
@@ -75,27 +142,7 @@ def _indexed_ranges(sidecar: Path, native: frozenset[int], stop: Event) -> str:
     """
     if stop.is_set():
         raise asyncio.CancelledError
-    if sidecar.resolve().parent != sidecar.parent.resolve():
-        raise SelectionUnavailableError("The Shapefile feature index is outside its source directory.")
-    selected: dict[int, int] = {}
-    try:
-        with sidecar.open("rb") as index:
-            version, remaining, _ = _INDEX_HEADER.unpack(index.read(_INDEX_HEADER.size))
-            if version != 1:
-                raise ValueError("Unknown feature index version")
-            while remaining > 0:
-                if stop.is_set():
-                    raise asyncio.CancelledError
-                count = min(remaining, 4096)
-                records = index.read(count * _INDEX_RECORD.size)
-                if len(records) != count * _INDEX_RECORD.size:
-                    raise ValueError("Incomplete feature index")
-                for fid, record in _INDEX_RECORD.iter_unpack(records):
-                    if record in native:
-                        selected[record] = fid
-                remaining -= count
-    except (OSError, ValueError, struct.error) as error:
-        raise SelectionUnavailableError("The Shapefile feature index could not be read.") from error
+    selected = {record: fid for fid, record in _index_records(sidecar, stop) if record in native}
     if len(selected) != len(native):
         raise SelectionUnavailableError("A selected Shapefile record has no display ID.")
     return _format_ranges(set(selected.values()))

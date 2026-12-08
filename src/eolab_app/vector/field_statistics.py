@@ -39,7 +39,7 @@ class VectorLayerStatisticsRequest(BaseModel):
         Raises:
             ValueError: If the request includes filter conditions or duplicates.
         """
-        if self.source.filter.rules:
+        if self.source.filter.rules or self.source.filter.needs_spatial_read:
             raise ValueError("Whole-layer statistics do not accept filter conditions.")
         if len(set(self.fields)) != len(self.fields):
             raise ValueError("Choose each statistics field only once.")

@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AnnotationController } from "../../src/annotations/controller.js";
+import { PointInspectionView } from "../../src/point-inspection-view.js";
+import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
 import { AnnotationStorage } from "../../src/annotations/storage.js";
 import { AnnotationModel, readAnnotationLayers } from "../../src/annotations/model.js";
 import { exportAnnotationGeoJSON } from "../../src/annotations/geojson.js";
@@ -278,6 +280,34 @@ test("click selects the topmost peer read-only and offers the author's own polyg
     h.annotations.shared.get(h.layer.id).canContribute = false;
     h.annotations.refreshInspection();
     assert.equal(h.controls.hit.canEdit, false, "a membership change removes editing actions");
+});
+
+test("Inspect point lists drawings with vector hits and opens the chosen polygon's details", () => {
+    const h = inspectionController(), doc = new FakeRasterControlDocument();
+    const page = new PointInspectionView(doc, () => true);
+    const position = {lat: 0.5, lng: 1};
+    const drawings = doc.querySelector("#point-drawing-results"), status = doc.querySelector("#point-feature-status");
+    h.own.name = "Audit marsh"; h.own.note = "Seasonal wetland";
+    h.annotations.onInspectedPolygonsChange = (position, hits) => page.setDrawingHits(position, hits);
+    page.setAvailability({rasterValues: false, featurePicking: true});
+    page.begin(position, false);
+    h.annotations.inspectAt(position, {activate: false});
+    assert.equal(h.annotations.panel.open, false);
+    assert.equal(drawings.children.length, 2);
+    assert.equal(status.hidden, true);
+    page.setFeatureSample({method: "click", position, state: "ready", failedLayers: 0,
+        observations: [{sourceId: "parcels", layerLabel: "Parcels"}]});
+    assert.equal(doc.querySelector("#point-feature-results").children[0].children[1].textContent, "1 feature");
+    const row = drawings.children[1];
+    assert.match(row.children[0].textContent, /Audit marsh/);
+    row.children[1].dispatchEvent(new Event("click"));
+    assert.equal(h.controls.hit.polygon.note, "Seasonal wetland");
+    assert.equal(h.controls.hit.canEdit, true);
+    assert.equal(h.annotations.panel.selectedKey, "local:annotation:" + h.layer.id);
+    h.layer.visible = false;
+    h.annotations.refreshInspection();
+    assert.equal(drawings.children.length, 0);
+    assert.equal(doc.querySelector("#point-feature-results").children.length, 1);
 });
 
 test("hiding, filtering, deleting, drawing and empty clicks cannot retain stale polygon details", () => {

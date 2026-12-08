@@ -50,6 +50,25 @@ class CatalogVectorFilterRequest(CatalogVectorRequest, VectorFilterRequest):
     """Identify a catalog vector and the attribute rules used to filter it."""
 
 
+class VectorDisplayFilter(VectorFilter):
+    """Map attribute filters cannot restrict results by a feature pick or lasso."""
+
+    featureIds: None = Field(default=None, exclude=True)
+    lasso: None = Field(default=None, exclude=True)
+
+
+class VectorDisplayFilterRequest(VectorFilterRequest):
+    """Apply or count a map filter on an uploaded or calculated vector layer."""
+
+    filter: VectorDisplayFilter
+
+
+class CatalogVectorDisplayFilterRequest(CatalogVectorFilterRequest):
+    """Apply or count a map filter on a catalog vector layer."""
+
+    filter: VectorDisplayFilter
+
+
 class AppliedVectorFilter(BaseModel):
     """Browser-safe applied predicate and authorized rendering identity."""
 

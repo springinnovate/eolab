@@ -18,6 +18,7 @@ from eolab_app.vector.artifact_sources import (
 from eolab_app.vector.filters import (
     AppliedVectorFilter,
     VectorFilterCount,
+    VectorDisplayFilterRequest,
     VectorFilterRequest,
 )
 from eolab_app.vector.models import (
@@ -276,7 +277,7 @@ def create_artifact_vector_router(
 
     @router.post("/filters", response_model=AppliedVectorFilter)
     async def filter_layer(
-        identity: Identity, body: VectorFilterRequest, request: Request
+        identity: Identity, body: VectorDisplayFilterRequest, request: Request
     ) -> AppliedVectorFilter:
         """Apply ordinary attribute rules without modifying the generated result.
 
@@ -302,7 +303,7 @@ def create_artifact_vector_router(
 
     @router.post("/filter-counts", response_model=VectorFilterCount)
     async def count(
-        identity: Identity, body: VectorFilterRequest, request: Request
+        identity: Identity, body: VectorDisplayFilterRequest, request: Request
     ) -> VectorFilterCount:
         """Count matching result features using the ordinary cancellable count queue.
 

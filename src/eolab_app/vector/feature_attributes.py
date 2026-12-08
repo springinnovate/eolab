@@ -3,7 +3,7 @@
 import math
 from contextlib import closing
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -14,6 +14,7 @@ from eolab_app.bounded_vector import (
     _limit_memory,
 )
 from eolab_app.catalog_selection import (
+    FeatureId,
     ResolvedCatalogSelection,
     SelectionUnavailableError,
     VectorSelection,
@@ -46,18 +47,18 @@ class FeatureAttributesRequest(BaseModel):
     """Read an exact ordered set of native IDs from a path-free filtered source.
 
     IDs use canonical signed-64-bit decimal strings so browser JSON cannot round
-    them. The ordinary interactive feature ceiling applies to the complete read.
+    them. The literal "allMatching" enumerates the original filtered layer. An empty
+    list always returns zero features. Interactive budgets apply to both modes.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     selection: VectorSelection
-    featureIds: tuple[
-        Annotated[str, Field(strict=True, min_length=1, max_length=20)], ...
-    ] = Field(max_length=MAX_SCANNED_FEATURES)
+    featureIds: Annotated[tuple[FeatureId, ...], Field(max_length=MAX_SCANNED_FEATURES)] | Literal["allMatching"]
+    idSource: Literal["native", "map"] = "native"
 
     @field_validator("featureIds")
     @classmethod
-    def require_unique_ids(cls, feature_ids: tuple[str, ...]) -> tuple[str, ...]:
+    def require_unique_ids(cls, feature_ids: tuple[str, ...] | Literal["allMatching"]) -> tuple[str, ...] | Literal["allMatching"]:
         """Require unique canonical native IDs at the external request boundary.
 
         Args:
@@ -70,12 +71,8 @@ class FeatureAttributesRequest(BaseModel):
             ValueError: If an ID is noncanonical, outside signed-64-bit range,
                 or occurs more than once.
         """
-        for value in feature_ids:
-            native_id = int(value)
-            if str(native_id) != value or not -(2**63) <= native_id < 2**63:
-                raise ValueError(
-                    "Feature IDs require canonical signed-64-bit decimal text"
-                )
+        if feature_ids == "allMatching":
+            return feature_ids
         if len(set(feature_ids)) != len(feature_ids):
             raise ValueError("Select each feature ID only once")
         return feature_ids
@@ -109,14 +106,16 @@ class FeatureAttributesResult(BaseModel):
 
 async def read_feature_attributes(
     target: ResolvedCatalogSelection,
-    feature_ids: tuple[int, ...],
+    feature_ids: tuple[int, ...] | None,
     slots: RequestSlots | None,
+    *, map_ids: bool = False,
 ) -> FeatureAttributesResult:
     """Read selected attributes in a shared worker slot while the source is held.
 
     Args:
         target: Authorized original source with its exact filter already bound.
-        feature_ids: Unique native IDs in the desired result order.
+        feature_ids: Requested native IDs in order, or None for all matching features.
+        map_ids: Translate IDs supplied by a map click using the authorized original dataset.
         slots: Shared request scheduler, or None for selection-only consumers.
             Empty reads need no slot.
 
@@ -131,7 +130,7 @@ async def read_feature_attributes(
         VectorUpstreamError: If the scheduler is unavailable or its lease is lost.
         asyncio.CancelledError: After the native process stops reading the source.
     """
-    if not feature_ids:
+    if feature_ids == ():
         return FeatureAttributesResult(selection=target.selection, features=())
     limits = VectorReadLimits()
     try:
@@ -139,7 +138,7 @@ async def read_feature_attributes(
             raise RequestSchedulerUnavailable
         async with slots.acquire("vector.feature-attributes.v1", None):
             result, error = await run_bounded_process(
-                _read_feature_attributes, (target, feature_ids, limits), limits.seconds
+                _read_feature_attributes, (target, feature_ids, limits, map_ids), limits.seconds
             )
     except RequestSchedulerUnavailable as error:
         raise VectorUpstreamError(
@@ -158,19 +157,25 @@ async def read_feature_attributes(
 def _read_feature_attributes(
     writer: ProcessResultWriter,
     target: ResolvedCatalogSelection,
-    feature_ids: tuple[int, ...],
+    feature_ids: tuple[int, ...] | None,
     limits: VectorReadLimits,
+    map_ids: bool = False,
 ) -> None:
     """Return complete scalar rows or a safe failure from a supervised native read.
 
     Args:
         writer: Parent waiting for the result and optional failure message.
         target: Authorized immutable source and prepared exact predicate.
-        feature_ids: Unique original IDs, in requested output order.
+        feature_ids: Ordered original IDs, or None to enumerate the captured filter.
+        map_ids: Whether the IDs came from a published map click.
         limits: Interactive time, feature-work, and memory budgets. Geometry
             limits do not apply because native geometry is not decoded.
     """
     try:
+        if map_ids and feature_ids:
+            from eolab_app.vector.display_feature_ids import original_feature_ids
+
+            feature_ids = original_feature_ids(target, feature_ids)
         result = collect_feature_attributes(target, feature_ids, limits)
     except (GeometryValidationError, SelectionUnavailableError) as error:
         writer.put((None, str(error)))
@@ -180,14 +185,14 @@ def _read_feature_attributes(
 
 def collect_feature_attributes(
     target: ResolvedCatalogSelection,
-    feature_ids: tuple[int, ...],
+    feature_ids: tuple[int, ...] | None,
     limits: VectorReadLimits,
 ) -> FeatureAttributesResult:
     """Read complete, ordered scalar rows inside an already supervised worker.
 
     Args:
         target: Authorized original file with its exact predicate bound.
-        feature_ids: Unique native IDs in the caller's requested order.
+        feature_ids: Ordered native IDs, or None for every matching original feature.
         limits: Interactive feature, memory and time budgets.
 
     Returns:
@@ -197,10 +202,15 @@ def collect_feature_attributes(
         GeometryValidationError: The read exceeds a work, memory or response budget.
         SelectionUnavailableError: The source or a selected feature is unavailable.
     """
-    if not feature_ids:
+    if feature_ids == ():
         return FeatureAttributesResult(selection=target.selection, features=())
     try:
         with _limit_memory(limits.memory_bytes):
+            requested_ids = (
+                tuple(sorted(target.matches.ids))
+                if feature_ids is None and target.matches is not None
+                else feature_ids
+            )
             features: list[FeatureAttributes] = []
             envelope = FeatureAttributesResult(selection=target.selection, features=())
             encoded_size = len(envelope.model_dump_json(by_alias=True).encode("utf-8"))
@@ -209,7 +219,7 @@ def collect_feature_attributes(
                     target,
                     limits,
                     monotonic() + limits.seconds,
-                    feature_ids=feature_ids,
+                    feature_ids=requested_ids,
                     read_geometry=False,
                 )
             ) as originals:
@@ -232,7 +242,7 @@ def collect_feature_attributes(
                             "Select fewer features and try again."
                         )
                     features.append(feature)
-            if len(features) != len(feature_ids):
+            if requested_ids is not None and len(features) != len(requested_ids):
                 raise SelectionUnavailableError(
                     "Some selected features do not match this layer's filter. Select the features again."
                 )

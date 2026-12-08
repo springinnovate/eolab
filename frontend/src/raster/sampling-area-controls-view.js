@@ -22,11 +22,12 @@ const SAMPLE_WINDOW_SLIDER_STEPS = 1000;
  * @property {() => void} onUseVectorArea Stops box preview while choosing polygons.
  */
 
-/** Present map sampling choices independently of inspection-panel visibility. */
+/** Present one box-width editor and the sample-area choices for the active task. */
 export class RasterSamplingAreaControlsView {
     #root;
     #samplingBoxAvailable = true;
     #activeRasterAvailable = true;
+    #placingBox = false;
     /** @type {boolean} Whether current spatial guidance is shown visually. */
     #sampleWindowGuidanceVisible = false;
 
@@ -43,9 +44,6 @@ export class RasterSamplingAreaControlsView {
             "#raster-sampling-area-controls"
         );
         this.firstSampleHint = requireRasterControl(documentContext, "#raster-first-sample-hint");
-        this.disclosure = requireRasterControl(documentContext, "#raster-sampling-disclosure");
-        this.disclosureSummary = requireRasterControl(documentContext, "#raster-sampling-disclosure > summary");
-        this.dimensions = requireRasterControl(documentContext, "#raster-sample-window-dimensions");
         this.areaLabel = "No raster selected";
         this.samplingAreaSummary = requireRasterControl(
             documentContext,
@@ -59,10 +57,6 @@ export class RasterSamplingAreaControlsView {
             documentContext,
             "#raster-sample-window-range"
         );
-        this.rangeLabel = requireRasterControl(documentContext, 'label[for="raster-sample-window-range"]');
-        this.expandedSizeControls = requireRasterControl(documentContext, "#raster-sample-window-size");
-        this.compactSizeControls = requireRasterControl(documentContext, "#raster-compact-box-size");
-        this.scrollHint = requireRasterControl(documentContext, "#raster-box-scroll-hint");
         this.sampleWindowNumber = requireRasterControl(
             documentContext,
             "#raster-sample-window-number"
@@ -112,21 +106,14 @@ export class RasterSamplingAreaControlsView {
      */
     bind(handlers) {
         this.handlers = handlers;
-        this.disclosure.addEventListener("toggle", this.boundVisibilityChange);
         this.#root.addEventListener("change", this.boundVisibilityChange);
         this.sampleWindowRange.addEventListener(
             "input",
             this.boundSampleWindowRangeInput
         );
         this.sampleWindowRange.addEventListener("keydown", this.boundSampleWindowRangeKeydown);
-        this.sampleWindowNumber.addEventListener(
-            "input",
-            this.boundSampleWindowNumberInput
-        );
-        this.sampleWindowNumber.addEventListener(
-            "change",
-            this.boundSampleWindowNumberChange
-        );
+        this.sampleWindowNumber.addEventListener("input", this.boundSampleWindowNumberInput);
+        this.sampleWindowNumber.addEventListener("change", this.boundSampleWindowNumberChange);
         this.clearSampleWindowButton.addEventListener(
             "change",
             this.boundClearSampleWindow
@@ -140,21 +127,14 @@ export class RasterSamplingAreaControlsView {
 
     /** Remove every direct listener installed by {@link bind}. @return {void} */
     unbind() {
-        this.disclosure.removeEventListener("toggle", this.boundVisibilityChange);
         this.#root.removeEventListener("change", this.boundVisibilityChange);
         this.sampleWindowRange.removeEventListener(
             "input",
             this.boundSampleWindowRangeInput
         );
         this.sampleWindowRange.removeEventListener("keydown", this.boundSampleWindowRangeKeydown);
-        this.sampleWindowNumber.removeEventListener(
-            "input",
-            this.boundSampleWindowNumberInput
-        );
-        this.sampleWindowNumber.removeEventListener(
-            "change",
-            this.boundSampleWindowNumberChange
-        );
+        this.sampleWindowNumber.removeEventListener("input", this.boundSampleWindowNumberInput);
+        this.sampleWindowNumber.removeEventListener("change", this.boundSampleWindowNumberChange);
         this.clearSampleWindowButton.removeEventListener(
             "change",
             this.boundClearSampleWindow
@@ -177,22 +157,23 @@ export class RasterSamplingAreaControlsView {
     setSampleWindowSize(value, maximumSizeKm) {
         this.maximumWindowSizeKm = maximumSizeKm;
         this.sampleWindowNumber.max = String(maximumSizeKm);
+        this.sampleWindowNumber.value = String(value);
         this.sampleWindowRange.value = String(
             Math.log(Number(value)) / Math.log(maximumSizeKm) *
                 SAMPLE_WINDOW_SLIDER_STEPS
         );
         this.sampleWindowRange.setAttribute("aria-valuetext", `${value} kilometers`);
-        this.sampleWindowNumber.value = String(value);
-        this.dimensions.textContent = `${value} × ${value} km`;
         this.#renderAreaSummary();
     }
 
     /** Display a foreground workflow's committed area while it edits its own form.
      * The composition root supplies context; this view does not inspect the workflow.
      * @param {{scope:string,usesSamplingBox:boolean}|null} context Area description, or null for the ordinary map sampler.
+     * @param {boolean} [placingBox=false] Show width before the user commits a sampling box.
      * @return {void}
      */
-    setAreaContext(context) {
+    setAreaContext(context, placingBox = false) {
+        this.#placingBox = placingBox;
         this.areaContext = context;
         this.#renderSelectedControls();
     }
@@ -232,26 +213,11 @@ export class RasterSamplingAreaControlsView {
         return this.areaContext?.usesSamplingBox ?? this.useMapWindowButton.checked;
     }
 
-    /** Open the existing area choices while leaving the current results visible.
-     * @return {void}
-     */
-    openAreaEditor() {
-        this.disclosure.open = true;
-        this.#renderSelectedControls();
-        this.disclosureSummary.focus();
-    }
-
-    /** Keep the same slider available for box sampling, including when the area choices are closed.
+    /** Show width during placement or for an existing box, and expose the selected polygon inputs.
      * @return {void}
      */
     #renderSelectedControls() {
-        const boxSelected = this.#samplingBoxAvailable && this.isSamplingBoxSelected();
-        const compact = boxSelected && !this.disclosure.open;
-        const sliderParent = compact ? this.compactSizeControls : this.expandedSizeControls;
-        if (this.rangeLabel.parentNode !== sliderParent) sliderParent.prepend(this.rangeLabel);
-        this.compactSizeControls.hidden = !compact;
-        this.scrollHint.hidden = !boxSelected;
-        this.mapBoxControls.hidden = !boxSelected;
+        this.mapBoxControls.hidden = !this.#samplingBoxAvailable || !(this.#placingBox || this.isSamplingBoxSelected());
         this.vectorControls.hidden = !this.vectorChoice.checked;
         this.#renderAreaSummary();
     }
@@ -266,11 +232,8 @@ export class RasterSamplingAreaControlsView {
         this.sampleWindowStatus.classList.toggle(
             "visually-hidden", !isInvalid && !this.#sampleWindowGuidanceVisible
         );
-        if (isInvalid) {
-            this.sampleWindowNumber.setAttribute("aria-invalid", "true");
-        } else {
-            this.sampleWindowNumber.removeAttribute("aria-invalid");
-        }
+        if (isInvalid) this.sampleWindowNumber.setAttribute("aria-invalid", "true");
+        else this.sampleWindowNumber.removeAttribute("aria-invalid");
     }
 
     /**
@@ -329,13 +292,13 @@ export class RasterSamplingAreaControlsView {
         this.#renderSelectedControls();
     }
 
-    /** Describe the collapsed area without repeating dimensions when expanded.
+    /** Describe the selected area for the clip editor’s radio group.
      * @return {void}
      */
     #renderAreaSummary() {
-        this.samplingAreaSummary.textContent = this.disclosure.open ? "Sample area" : this.isSamplingBoxSelected()
-            ? `Sampling box · ${this.dimensions.textContent}`
-            : `Sample area · ${this.areaContext?.scope ?? this.areaLabel}`;
+        this.samplingAreaSummary.textContent = this.isSamplingBoxSelected()
+            ? `Sampling box · ${this.sampleWindowNumber.value} km wide`
+            : this.areaContext?.scope ?? this.areaLabel;
     }
 
     /** Convert a logarithmic slider edit to integer kilometers. @return {void} */
@@ -373,14 +336,20 @@ export class RasterSamplingAreaControlsView {
         this.handlers.onSampleWindowRangeInput(String(next));
     }
 
-    /** Forward a numeric size edit with its current text value. @return {void} */
-    #handleSampleWindowNumberInput() {
-        this.handlers.onSampleWindowNumberInput(this.sampleWindowNumber.value);
+    /** Forward the width entered in the task page.
+     * @param {Event} event Edit from the numeric field.
+     * @return {void}
+     */
+    #handleSampleWindowNumberInput(event) {
+        this.handlers.onSampleWindowNumberInput(event.currentTarget.value);
     }
 
-    /** Forward a committed numeric size edit. @return {void} */
-    #handleSampleWindowNumberChange() {
-        this.handlers.onSampleWindowNumberChange(this.sampleWindowNumber.value);
+    /** Commit the width entered in the task page.
+     * @param {Event} event Change from the numeric field.
+     * @return {void}
+     */
+    #handleSampleWindowNumberChange(event) {
+        this.handlers.onSampleWindowNumberChange(event.currentTarget.value);
     }
 
     /** Forward whole-raster restoration. @return {void} */

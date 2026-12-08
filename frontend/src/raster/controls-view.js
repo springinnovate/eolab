@@ -32,8 +32,6 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * @property {() => void} onRetryStatistics Retries raster statistics.
  * @property {(key: string) => void} onSelectHistogram Activates one retained
  * raster selected from the histogram summaries.
- * @property {(key: string) => void} onStyleHistogram Opens Style for one
- * retained raster selected from the histogram summaries.
  * @property {(value: string) => void} onSampleWindowRangeInput Changes the
  * sample-window size from the range control.
  * @property {(value: string) => void} onSampleWindowNumberInput Changes the
@@ -434,15 +432,12 @@ export class RasterControlsView {
 
     /** Show composed area context without replacing the map sampler's retained selection.
      * @param {{scope:string,usesSamplingBox:boolean}|null} context Foreground workflow area, or ordinary map sampling.
+     * @param {boolean} [placingBox=false] Show the editor before the first box is placed.
      * @return {void}
      */
-    setSamplingAreaContext(context) {
-        this.#samplingAreaView.setAreaContext(context);
-    }
-
-    /** Focus area choices without opening or recalculating a histogram. @return {void} */
-    openSamplingControls() {
-        this.#samplingAreaView.openAreaEditor();
+    setSamplingAreaContext(context, placingBox = false) {
+        this.#samplingAreaView.setAreaContext(context, placingBox);
+        this.#bivariateView.setBoxPlacement(placingBox);
     }
 
     /**
@@ -508,13 +503,17 @@ export class RasterControlsView {
     /**
      * Present current eligibility for explicit bivariate mode.
      *
-     * @param {boolean} canEnter Whether two catalog raster candidates exist.
+     * @param {boolean} canEnter Whether the raster pair supports numeric comparison.
      * @param {string} guidance User-facing eligibility or active guidance.
+     * @param {boolean} hasPair Whether two visible catalog rasters are candidates.
      * @return {void}
      */
-    setBivariateAvailability(canEnter, guidance) {
-        this.#bivariateView.setAvailability(canEnter, guidance);
+    setBivariateAvailability(canEnter, guidance, hasPair) {
+        this.#bivariateView.setAvailability(canEnter, guidance, hasPair);
     }
+
+    /** @return {boolean} Whether the next square placed from the histogram task should compare two rasters. */
+    get compareNextBox() { return this.#bivariateView.compareNextBox; }
 
     /** Update style controls embedded in histogram results while keeping the charts interactive.
      * @param {boolean} enabled Whether a visitor may change the displayed appearance.
@@ -533,14 +532,6 @@ export class RasterControlsView {
      */
     renderBivariateMode(state) {
         this.#bivariateView.renderMode(state);
-    }
-
-    /** Set whether the paired histogram can hand its area to other tools.
-     * @param {boolean} available Whether the area is supported by the destination tools.
-     * @return {void}
-     */
-    setPairedAreaActionsAvailable(available) {
-        this.#bivariateView.setAreaActionsAvailable(available);
     }
 
     /** Reveal and focus the paired controls in the histogram. @return {void} */
