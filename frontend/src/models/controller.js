@@ -1,6 +1,6 @@
 /** Own model setup and run navigation while accepted work remains on the server. */
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
-import { createModelInputMaps, getModelSetupIntegration, isListedForNewRuns } from "./model-setup.js";
+import { createModelInputMaps, getModelSetupIntegration } from "./model-setup.js";
 import { ProcessingRequestError } from "../processing/api.js";
 import { createModelDraft, captureModelSubmission, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, modelResultSources, getModelRasterFields, getModelRasterSources, isModelSpatialInput, updateClipPolygonGroup } from "./inputs.js";
 import { getTemporalStatistics } from "./temporal-inputs.js";
@@ -208,7 +208,7 @@ export class ModelsController {
         return this.allowedModelIds === null || this.allowedModelIds.has(id);
     }
 
-    /** Find a map-permitted version by its saved identity, including versions used only for reruns.
+    /** Return the offered recipe with the exact version and definition used by a setup or run.
      * @param {{id:string,version:string,definitionSha256:string}} recipe Captured model identity.
      * @return {Object|undefined} Matching installed recipe, when available on this map.
      */
@@ -235,7 +235,7 @@ export class ModelsController {
         const library = allowed === null ? installed : installed.filter(model => allowed.has(model.id));
         this.state.library = library;
         this.state.missingModels = this.installedModels !== null && allowed !== null &&
-            new Set(library.filter(isListedForNewRuns).map(model => model.id)).size < allowed.size;
+            new Set(library.map(model => model.id)).size < allowed.size;
 
         const draft = this.state.draft;
         if (!draft || this.#canSetUp(draft.model)) return;
@@ -272,7 +272,7 @@ export class ModelsController {
         await this.open();
         if (this.librarySelection !== selection || this.state.page !== "library") return;
         if (recipeId) {
-            const model = this.state.library.find(item => item.id === recipeId && isListedForNewRuns(item) && this.selectionInput(item, selection));
+            const model = this.state.library.find(item => item.id === recipeId && this.selectionInput(item, selection));
             if (model) this.chooseModel(model);
             else this.state.error = "This data tool is unavailable on this map.";
         }
@@ -299,21 +299,14 @@ export class ModelsController {
         this.render();
     }
 
-    /** Read all installed versions that this browser can edit, including those used only by saved runs.
-     * @return {Promise<Object[]>} Recipe documents whose inputs the setup form supports.
-     * @throws {Error} If model discovery fails.
-     */
-    async #discoverEditableModels() {
-        return (await this.api.discoverModels()).filter(model =>
-            Object.values(model.inputs).every(supportsModelInput));
-    }
-
-    /** List the recipes a publisher can offer to people starting a new run.
-     * @return {Promise<Object[]>} Listed, browser-supported versions before applying a map's choices.
+    /** Discover the installed recipe versions that Data tools can set up.
+     * Publisher settings use these same choices before applying a map's selection.
+     * @return {Promise<Object[]>} Installed recipe documents with supported input types.
      * @throws {Error} If model discovery fails.
      */
     async listSetupModels() {
-        return (await this.#discoverEditableModels()).filter(isListedForNewRuns);
+        return (await this.api.discoverModels()).filter(model =>
+            Object.values(model.inputs).every(supportsModelInput));
     }
 
     /** Load installed recipes whose inputs this setup form can edit.
@@ -323,7 +316,7 @@ export class ModelsController {
     loadLibrary() {
         if (this.libraryRead) return this.libraryRead;
         this.state.loading = true; this.state.libraryError = "";
-        this.libraryRead = this.#discoverEditableModels().then(models => {
+        this.libraryRead = this.listSetupModels().then(models => {
             this.installedModels = models;
             this.#updateSetupLibrary();
         }).catch(error => { this.state.libraryError = "Data tools unavailable: " + error.message; })
@@ -368,7 +361,7 @@ export class ModelsController {
      * @return {void}
      */
     chooseModel(model) {
-        if (!isListedForNewRuns(model) || !this.#canSetUp(model)) return;
+        if (!this.#canSetUp(model)) return;
         this.revision += 1;
         this.#discardSetup();
         const context = this.inputContext();
@@ -1296,7 +1289,7 @@ export class ModelsController {
     }
 
     /** Copy a permitted run's inputs into editable setup, including dataset and polygon choices.
-     * The map must allow the saved model, and its exact recipe version and checksum must be installed.
+     * The library must offer the saved recipe with its exact checksum.
      * Choosing a vector view explicitly
      * switches a captured area to that view's current filter. Registered setup
      * integrations restore their own values before asynchronous choices reload.

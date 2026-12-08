@@ -85,7 +85,6 @@ from eolab_app.processing.downstream_models import (
 )
 from eolab_app.processing.prepared_hydrology import HydrologySources
 from eolab_app.processing import flow_area, flow_area_operation as flow
-from eolab_app.processing import storm_runoff as storm
 from eolab_app.processing import forest_runoff
 from eolab_app.processing import outlet_runoff
 from eolab_app.processing.habitat_runtime import estimate_habitat_completion
@@ -984,62 +983,6 @@ OPERATIONS = MappingProxyType(
                 primary_input="dem",
                 execution_inputs=flow.resolve_flow_sources,
                 progress_descriptions=flow.PROGRESS_DESCRIPTIONS,
-            ),
-            ModelOperation[
-                storm.StormRunoffInputs, storm.QueuedStormRunoff, storm.StormRunoffPlan
-            ](
-                id=storm.OPERATION,
-                inputs=(("raster", "raster"), ("area", "vector")),
-                parameters=(("rainfall_mm", "number"),),
-                output=OperationOutput(
-                    "statistics",
-                    "statistics",
-                    "table",
-                    "text/csv",
-                    "Storm runoff totals",
-                ),
-                additional_outputs=(
-                    OperationOutput(
-                        "depth", "raster", "map", "image/tiff", "Runoff depth (mm)"
-                    ),
-                ),
-                execution_profile="storm-runoff",
-                queued_type=storm.QueuedStormRunoff,
-                prepared_type=storm.StormRunoffPlan,
-                policy_type=storm.StormRunoffPolicy,
-                bind=lambda inputs, parameters, request_id, label: storm.StormRunoffInputs(
-                    raster=inputs["raster"],
-                    area=inputs["area"]["selection"],
-                    rainfall_mm=parameters["rainfall_mm"],
-                ),
-                source=lambda value: (
-                    value.request
-                    if isinstance(value, storm.QueuedStormRunoff)
-                    else value
-                ).raster,
-                polygon_inputs=lambda request: {},
-                vector_selections=lambda request: {"area": request.area},
-                queue=lambda request, polygons: PreparedJobPlan(
-                    operation=storm.OPERATION,
-                    specification=storm.QueuedStormRunoff(request=request).model_dump(
-                        mode="json", by_alias=True
-                    ),
-                    summary={},
-                ),
-                prepare=storm.prepare_storm_runoff,
-                execution_inputs=storm.resolve_runoff_sources,
-                execution=lambda spec, context: (
-                    storm.storm_runoff_target,
-                    "calculate",
-                    context.aggregate_limits,
-                ),
-                policy=lambda spec: storm.StormRunoffPolicy(),
-                result=raster.describe_summary_result,
-                outcome=raster.describe_summary_outcome,
-                progress_descriptions=(
-                    ("storm_runoff", "Calculating runoff depth and volume"),
-                    ("creating_cog", "Writing the runoff-depth map"),
-                ),
             ),
             ModelOperation[
                 forest_runoff.ForestStormInputs,

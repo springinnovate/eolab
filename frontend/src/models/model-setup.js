@@ -2,14 +2,6 @@
 import { HabitatInputMaps } from "./habitat-input-maps.js";
 import { habitatSetup } from "./habitat-setup.js";
 
-/** Choose installed versions to offer when browsing or publishing tools for new runs.
- * @param {{id:string,version:string}} recipe Installed model version.
- * @return {boolean} Whether to list the version for a fresh setup. Saved runs retain their original version.
- */
-export function isListedForNewRuns(recipe) {
-    return !(recipe.id === "storm-runoff" && recipe.version === "1.0.0");
-}
-
 /** Element builders and ordinary input presentation available to a setup integration.
  * @typedef {Object} ModelSetupUi
  * @property {(tag:string,text?:string,className?:string)=>HTMLElement} element Create a text-only element.
