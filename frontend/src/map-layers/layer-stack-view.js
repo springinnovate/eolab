@@ -146,6 +146,7 @@ export class MapLayerStackView {
             documentContext,
             "#raster-layer-stack"
         );
+        this.root.classList.toggle("can-remove-layers", allowRemoval);
         this.list = requireLayerStackElement(
             documentContext,
             "#raster-layer-list"
@@ -260,7 +261,7 @@ export class MapLayerStackView {
             const neighbor = next ?? rows[index - 1];
             const transferFocus = card.row.contains(this.documentContext.activeElement);
             const {scrollTop, scrollHeight, clientHeight} = this.scrollContainer;
-            // At the bottom, let the next × move up without the browser clamping scrollTop.
+            // At the bottom, let the next row move up without the browser clamping scrollTop.
             if (next && scrollTop > 0) {
                 const spareHeight = scrollHeight - clientHeight - scrollTop;
                 if (spareHeight < card.row.getBoundingClientRect().height) {
@@ -270,7 +271,7 @@ export class MapLayerStackView {
             card.row.remove();
             if (next && scrollTop > 0) this.scrollContainer.scrollTop = scrollTop;
             if (transferFocus) {
-                const target = neighbor?.querySelector('[data-layer-action="reorder"], .map-layer-remove-button') ??
+                const target = neighbor?.querySelector('[data-layer-action="reorder"], [data-layer-action="dismiss-removal"]') ??
                     this.documentContext.querySelector("#toggle-map-layers") ?? this.status;
                 target.focus({ preventScroll: true });
             }
@@ -281,7 +282,8 @@ export class MapLayerStackView {
     }
 
     /**
-     * Replace the live controls in their measured card before the layer's owner releases them.
+     * Replace the layer controls with Undo at the quick remove button's position.
+     * Retain the row height and account for group headings above the button.
      * @param {LayerRemoval} removal Source snapshot and list slot for this Undo offer.
      * @return {RemovalCard} Stable DOM controls and the original disclosure state.
      */
@@ -290,6 +292,7 @@ export class MapLayerStackView {
         const row = [...this.list.children].find(child => child.dataset.layerKey === key) ??
             this.documentContext.createElement("li");
         const height = row.getBoundingClientRect().height;
+        const removeButtonTop = row.querySelector('[data-layer-action="remove"]')?.offsetTop ?? 0;
         const hadFocus = row.contains(this.documentContext.activeElement);
         if (height > 0) row.style.height = `${height}px`;
         row.className = "raster-layer-row map-layer-removal";
@@ -299,6 +302,7 @@ export class MapLayerStackView {
         row.setAttribute("aria-label", `${label} removed from map`);
         const primary = this.documentContext.createElement("div");
         primary.className = "map-layer-primary-row";
+        primary.style.paddingBlockStart = `${removeButtonTop}px`;
         const message = this.documentContext.createElement("div");
         message.className = "map-layer-identity";
         const name = this.documentContext.createElement("span");
@@ -313,13 +317,11 @@ export class MapLayerStackView {
         message.append(name, status, error);
         const undo = this.#button("Undo", `Undo removal of ${label}`, key, "undo-removal",
             () => this.handlers?.onUndoRemove(removal));
-        const dismiss = this.#button("×", `Dismiss Undo for ${label}`, key, "dismiss-removal",
+        const dismiss = this.#button("Dismiss", `Dismiss Undo for ${label}`, key, "dismiss-removal",
             () => this.handlers?.onDismissRemoval(removal));
-        dismiss.title = `Dismiss Undo for ${label}`;
-        dismiss.classList.add("map-layer-remove-button");
-        primary.append(message, undo, dismiss);
+        primary.append(message, dismiss, undo);
         row.replaceChildren(primary);
-        if (hadFocus) dismiss.focus({ preventScroll: true });
+        if (hadFocus) undo.focus({ preventScroll: true });
         return { key, row, undo, dismiss, error, groupId: this.layers.find(layer => layer.key === key)?.group?.id,
             detailsExpanded: this.details.get(key)?.expanded ?? false, legendExpanded: this.legends.get(key)?.expanded ?? false };
     }
@@ -754,7 +756,19 @@ export class MapLayerStackView {
         } else if (stylePreview) {
             row.append(stylePreview);
         }
-        row.append(details.trigger, details.panel);
+        row.append(details.trigger);
+        if (layer.controls) details.panel.append(layer.controls);
+        if (this.allowRemoval) {
+            /** Remove this map view and offer Undo in its row. @return {void} */
+            const removeFromMap = () => { this.handlers?.onRemove(layer.key); };
+            row.append(this.#button("×", `Remove ${layer.label} from map`, layer.key,
+                "remove", removeFromMap, focusTargets));
+            const menuRemove = this.#button("Remove from map", `Remove from map: ${accessibleName}`, layer.key,
+                "menu-remove", removeFromMap, focusTargets);
+            menuRemove.classList.add("layer-remove-action");
+            details.panel.append(menuRemove);
+        }
+        row.append(details.panel);
         title.append(kind);
         if (this.renameEditor?.key === layer.key) row.append(this.renameEditor.form);
         if (layer.filterStatus) {
@@ -764,13 +778,6 @@ export class MapLayerStackView {
             );
             filterStatus.classList.add("map-layer-filter-status");
             row.append(filterStatus);
-        }
-        if (layer.controls) details.panel.append(layer.controls);
-        if (this.allowRemoval) {
-            const remove = this.#button("Remove from map", `Remove from map: ${accessibleName}`, layer.key,
-                "remove", () => this.handlers?.onRemove(layer.key), focusTargets);
-            remove.classList.add("layer-remove-action");
-            details.panel.append(remove);
         }
         if (layer.error) {
             const error = this.documentContext.createElement("p");
