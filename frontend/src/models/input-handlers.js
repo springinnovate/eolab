@@ -27,14 +27,19 @@ const BUILTIN_INPUT_TYPES = new Set(["raster", "optional_raster", "summary_area"
  */
 const INPUT_HANDLERS = new Map([["vector", vectorInputHandler], ["optional_vector", vectorInputHandler], ["raster_formula", rasterFormulaInputHandler]]);
 
-/** Find a registered input handler without changing the established input families.
- * @param {string} type Recipe input type.
- * @return {ModelInputHandler|null} Handler, or null for an existing or unsupported type.
+/** Find the setup and saved-value handler for this recipe input.
+ * An optional vector with a named empty choice uses the standard vector picker.
+ * Other optional vectors keep their operation-defined value format.
+ * @param {{type:string,emptyChoiceLabel?:string}} input Installed recipe input.
+ * @return {ModelInputHandler|null} Handler, or null for built-in or operation-defined inputs.
  */
-export function getModelInputHandler(type) { return INPUT_HANDLERS.get(type) ?? null; }
+export function getModelInputHandler(input) {
+    if (input.type === "optional_vector" && !input.emptyChoiceLabel) return null;
+    return INPUT_HANDLERS.get(input.type) ?? null;
+}
 
-/** Report whether Data tools can edit the recipe's declared input type.
- * @param {string} type Recipe input type.
+/** Report whether Data tools can edit a declared recipe input.
+ * @param {{type:string,emptyChoiceLabel?:string}} input Installed recipe input.
  * @return {boolean} Whether the input has registered or established controls.
  */
-export function supportsModelInput(type) { return INPUT_HANDLERS.has(type) || BUILTIN_INPUT_TYPES.has(type); }
+export function supportsModelInput(input) { return getModelInputHandler(input) !== null || BUILTIN_INPUT_TYPES.has(input.type); }

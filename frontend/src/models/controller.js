@@ -306,7 +306,7 @@ export class ModelsController {
      */
     async listSetupModels() {
         return (await this.api.discoverModels()).filter(model =>
-            Object.values(model.inputs).every(input => supportsModelInput(input.type)));
+            Object.values(model.inputs).every(supportsModelInput));
     }
 
     /** Load installed recipes whose inputs this setup form can edit.
@@ -757,7 +757,7 @@ export class ModelsController {
         }
         for (const [name, input] of Object.entries(draft.inputs)) {
             const definition = draft.model.inputs[name], type = definition.type;
-            const handler = getModelInputHandler(type);
+            const handler = getModelInputHandler(definition);
             if (handler) { handler.refresh(input, definition, context); continue; }
             if (!isModelSpatialInput(type)) continue;
             const previous = input.vectors.find(source => source.key === input.vectorKey);
@@ -1308,7 +1308,7 @@ export class ModelsController {
         Object.assign(draft.parameters, structuredClone(saved.parameters));
         for (const [name, definition] of Object.entries(model.inputs)) {
             const input = draft.inputs[name];
-            const handler = getModelInputHandler(definition.type);
+            const handler = getModelInputHandler(definition);
             if (draft.integration?.restoreInput(draft, name, saved.inputs[name])) continue;
             if (handler) handler.restore(input, saved.inputs[name], definition);
             else if (["raster", "optional_raster"].includes(definition.type)) {
