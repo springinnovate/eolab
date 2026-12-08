@@ -1,21 +1,36 @@
 /** Compact Catalog result rows with independent map and details actions. */
 
 /**
- * Create one stable row; state updates never replace its focused controls.
+ * Create a text action for a Catalog result or its layer-actions disclosure.
+ * @param {Document} doc Owning document.
+ * @param {string} className Presentation class for this action.
+ * @param {string} label Visible action name.
+ * @return {HTMLButtonElement} Native button ready for its row-specific command.
+ */
+function resultButton(doc, className, label) {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = label;
+    return button;
+}
+
+/**
+ * Build a search result with direct access to its details and the matching map layer.
  *
  * @param {Object} options Row identity, presentation, and interaction boundaries.
  * @param {Object} options.item Catalog Item represented by the row.
- * @param {Object} options.presentation Filename and source/layer context.
+ * @param {ReturnType<typeof import("./catalog-result-presentation.js").buildCatalogResultPresentation>} options.presentation Display name, type and source context.
  * @param {string} options.id Unique DOM ID prefix for this result instance.
- * @param {Function} options.onDetails Open only this Item's inspector.
- * @param {Function} options.onMapAction Add/remove this Item without navigation.
+ * @param {(item:Object,button:HTMLButtonElement)=>void} options.onDetails Open only this Item's inspector.
+ * @param {(item:Object)=>void} options.onMapAction Add/remove this Item without navigation.
  * @param {(key:string)=>void} options.onReveal Show the topmost matching retained layer in drawing order.
- * @param {Function} options.onStyle Open the existing editor for this Item.
- * @param {Function} options.onZoom Fit the map to this Item's bounding box.
- * @param {Function} options.onPreview Preview the Item footprint.
- * @param {Function} options.onClearPreview Clear the transient footprint.
+ * @param {(item:Object)=>void} options.onStyle Open the existing editor for this Item.
+ * @param {(item:Object)=>void} options.onZoom Fit the map to this Item's bounding box.
+ * @param {(item:Object)=>void} options.onPreview Preview the Item footprint.
+ * @param {()=>void} options.onClearPreview Clear the transient footprint.
  * @param {Document} [options.documentContext=document] Owning document.
- * @return {Object} Row element, details control, Item, and state renderer.
+ * @return {{item:Object,element:HTMLDivElement,detailsButton:HTMLButtonElement,update:(state:import("./catalog-map-actions.js").CatalogMapActionState,canReveal:boolean)=>void}} Row, persistent inspector trigger and per-Item state renderer.
  */
 export function createCatalogResultView({
     item, presentation, id, onDetails, onMapAction, onStyle, onZoom, onReveal, onPreview, onClearPreview,
@@ -56,49 +71,55 @@ export function createCatalogResultView({
     onMapLabel.textContent = "On map";
     onMap.append(checkmark, onMapLabel);
 
-    const mapButton = documentContext.createElement("button");
-    mapButton.className = "secondary-button catalog-result-map-action";
-    mapButton.type = "button";
-    mapButton.setAttribute("aria-describedby", `${id}-status`);
-    mapButton.addEventListener("click", () => onMapAction(item));
+    const addButton = resultButton(documentContext, "catalog-result-add", "Add to map");
+    addButton.setAttribute("aria-describedby", `${id}-status`);
+    addButton.addEventListener("click", () => {
+        if (addButton.getAttribute("aria-disabled") !== "true") onMapAction(item);
+    });
 
-    const reveal = documentContext.createElement("button");
-    reveal.type = "button";
-    reveal.className = "catalog-result-reveal";
-    reveal.textContent = "Show in Map layers";
+    const reveal = resultButton(documentContext, "catalog-result-reveal", "On map");
     reveal.setAttribute("aria-controls", "eomap-map-layers-region");
     reveal.addEventListener("click", () => onReveal(reveal.dataset.layerKey));
 
-    const zoomButton = documentContext.createElement("button");
-    zoomButton.className = "secondary-button catalog-result-zoom";
-    zoomButton.type = "button";
-    zoomButton.textContent = "Zoom to";
-    zoomButton.hidden = true;
+    const layerActions = resultButton(documentContext, "catalog-result-layer-actions", "Layer actions");
+    layerActions.setAttribute("aria-label", `Layer actions for ${presentation.fullTitle}`);
+    const menu = documentContext.createElement("div");
+    menu.id = `${id}-layer-actions`;
+    menu.className = "catalog-result-layer-menu";
+    menu.popover = "auto";
+    menu.setAttribute("role", "group");
+    menu.setAttribute("aria-label", `Layer actions for ${presentation.fullTitle}`);
+    layerActions.popoverTargetElement = menu;
+    layerActions.setAttribute("aria-controls", menu.id);
+
+    const zoomButton = resultButton(documentContext, "catalog-result-zoom", "Zoom to");
     zoomButton.setAttribute("aria-label", `Zoom to: ${presentation.fullTitle}`);
     zoomButton.setAttribute("aria-controls", "map");
-    zoomButton.addEventListener("click", () => onZoom(item));
+    zoomButton.addEventListener("click", () => { menu.hidePopover(); onZoom(item); });
 
-    const styleButton = documentContext.createElement("button");
-    styleButton.className = "secondary-button catalog-result-style";
-    styleButton.type = "button";
-    styleButton.textContent = "Style";
-    styleButton.hidden = true;
+    const styleButton = resultButton(documentContext, "catalog-result-style", "Style");
     styleButton.setAttribute("aria-label", `Style: ${presentation.fullTitle}`);
     styleButton.setAttribute("aria-controls", "layer-style-editor");
-    styleButton.addEventListener("click", () => onStyle(item));
+    styleButton.addEventListener("click", () => { menu.hidePopover(); onStyle(item); });
 
-    const detailsButton = documentContext.createElement("button");
-    detailsButton.className = "catalog-result-details";
-    detailsButton.type = "button";
-    detailsButton.textContent = "More details";
+    const removeButton = resultButton(documentContext, "catalog-result-remove", "Remove from map");
+    removeButton.setAttribute("aria-describedby", `${id}-status`);
+    removeButton.addEventListener("click", () => { menu.hidePopover(); onMapAction(item); });
+    menu.append(zoomButton, styleButton, removeButton);
+
+    const detailsButton = resultButton(documentContext, "catalog-result-details", "More details");
     detailsButton.setAttribute("aria-label", presentation.accessibleLabel);
     detailsButton.setAttribute("aria-controls", "catalog-item-inspector");
     detailsButton.setAttribute("aria-pressed", "false");
     detailsButton.addEventListener("click", () => onDetails(item, detailsButton));
-    const controls = documentContext.createElement("div");
-    controls.className = "catalog-result-controls";
-    controls.append(reveal, mapButton, zoomButton, styleButton, detailsButton);
-    actions.append(onMap, controls);
+    actions.append(onMap, reveal, addButton, layerActions, menu, detailsButton);
+    actions.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || !menu.matches(":popover-open")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        menu.hidePopover();
+        layerActions.focus({preventScroll: true});
+    });
 
     const status = documentContext.createElement("p");
     status.id = `${id}-status`;
@@ -118,37 +139,51 @@ export function createCatalogResultView({
     return {
         item, element, detailsButton,
         /**
-         * Mirror this Item's state without selecting it or moving focus.
+         * Update the available actions and keep focus in the row when its active control disappears.
          *
          * @param {import("./catalog-map-actions.js").CatalogMapActionState} state Current per-Item map action and removal target.
          * @param {boolean} canReveal The visitor may open Map layers.
          * @return {void}
          */
-        update({ visualization, supported, retained, removalTarget, canZoom, canStyle, pendingAction, feedback }, canReveal) {
-            onMap.hidden = !retained;
+        update({ supported, retained, removalTarget, canZoom, canStyle, pendingAction, feedback }, canReveal) {
+            const focused = documentContext.activeElement;
+            const focusInLayerActions = focused === reveal || focused === layerActions || menu.contains(focused);
+            onMap.hidden = !retained || canReveal;
             reveal.hidden = !retained || !canReveal;
             if (retained) {
                 reveal.dataset.layerKey = removalTarget.key;
                 reveal.title = `Show ${removalTarget.label} in Map layers`;
+                reveal.setAttribute("aria-label", `On map — ${reveal.title}`);
+            } else if (menu.matches(":popover-open")) {
+                menu.hidePopover();
             }
-            mapButton.hidden = !supported;
-            mapButton.disabled = pendingAction !== null;
+            layerActions.hidden = !retained;
+            addButton.hidden = retained || !supported;
+            // Keep keyboard focus on a pending Add until its On map shortcut becomes available.
+            addButton.setAttribute("aria-disabled", String(pendingAction !== null));
+            addButton.setAttribute("aria-busy", String(pendingAction !== null));
+            const addLabel = pendingAction?.buttonText ?? "Add to map";
+            addButton.textContent = addLabel.startsWith("Adding") ? "Adding..." : addLabel;
+            addButton.setAttribute("aria-label", `${addLabel}: ${presentation.fullTitle}`);
+            removeButton.hidden = !supported;
+            removeButton.disabled = pendingAction !== null;
+            const removalLabel = removalTarget?.count > 1
+                ? `Remove topmost: “${removalTarget.label}”` : "Remove from map";
+            removeButton.textContent = removalLabel;
+            removeButton.setAttribute("aria-label", `${removalLabel}: ${presentation.fullTitle}`);
             styleButton.hidden = !canStyle;
             styleButton.disabled = !canStyle || pendingAction !== null;
             zoomButton.hidden = !retained;
             zoomButton.disabled = pendingAction !== null || !canZoom;
             zoomButton.title = canZoom ? "Zoom to this item's bounding box."
                 : "Zoom unavailable: this item has no usable bounding box.";
-            mapButton.classList.toggle("is-retained", retained);
-            mapButton.setAttribute("aria-busy", String(pendingAction !== null));
-            const removalLabel = removalTarget?.count > 1
-                ? `Remove topmost: “${removalTarget.label}”` : "Remove from map";
-            const actionLabel = pendingAction !== null
-                ? pendingAction.buttonText
-                : retained ? removalLabel : "Add to map";
-            mapButton.textContent = pendingAction?.buttonText.startsWith("Adding")
-                ? "Adding..." : actionLabel;
-            mapButton.setAttribute("aria-label", `${actionLabel}: ${presentation.fullTitle}`);
+            if (retained && focused === addButton) {
+                (canReveal ? reveal : layerActions).focus({preventScroll: true});
+            } else if (!retained && focusInLayerActions) {
+                (addButton.hidden || addButton.disabled ? detailsButton : addButton).focus({preventScroll: true});
+            } else if (retained && focused === reveal && !canReveal) {
+                layerActions.focus({preventScroll: true});
+            }
             const message = pendingAction?.statusText ?? feedback?.message ?? "";
             status.classList.toggle("visually-hidden", pendingAction !== null || feedback?.isError !== true);
             if (status.textContent !== message) status.textContent = message;
