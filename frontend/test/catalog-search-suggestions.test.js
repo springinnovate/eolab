@@ -88,6 +88,12 @@ class FakeDocument extends EventTarget {
     this.activeElement = null;
     this.elements = new Map();
     this.defaultView = Object.assign(new EventTarget(), { innerWidth: 1366, innerHeight: 768 });
+    this.defaultView.ResizeObserver = class {
+      /** Collect a resize notification for the fixture. @param {() => void} notify Callback to run after resizing. */
+      constructor(notify) { this.notify = notify; }
+      /** Let the test deliver a size change for this element. @param {FakeElement} element Observed element. @return {void} */
+      observe(element) { element.notifyResize = this.notify; }
+    };
   }
 
   createElement() {
@@ -106,29 +112,30 @@ function keyboardEvent(key) {
   return event;
 }
 
-/** Build a searchable catalog with optional map-panel navigation.
- * @param {boolean} [withAddDataBar=false] Include the bar above the catalog search.
+/** Build a Catalog with a search field, a result action and its filter picker.
  * @returns {{component: CatalogSearchSuggestions, document: FakeDocument,
- *   input: FakeElement, list: FakeElement, panel: FakeElement, root: FakeElement,
- *   bar: FakeElement}} Suggestion controller and its document and controls.
+ *   input: FakeElement, list: FakeElement, panel: FakeElement, catalog: FakeElement,
+ *   result: FakeElement, close: FakeElement}} Suggestion controller and its controls.
  */
-function createSuggestionFixture(withAddDataBar = false) {
+function createSuggestionFixture() {
   const document = new FakeDocument();
-  const root = document.createElement("div");
+  const catalog = document.createElement("section");
+  catalog.bounds.right = 420;
+  document.elements.set("#eomap-catalog-region", catalog);
+  const result = document.createElement("button");
+  const close = document.createElement("button");
   const input = document.createElement("input");
   const panel = document.createElement("div");
   const list = document.createElement("div");
   panel.hidden = true;
-  root.append(input, panel);
-  panel.append(list);
-  document.elements.set("#catalog-search-combobox", root);
+  catalog.append(input, result, panel);
+  panel.append(close, list);
+  document.elements.set("#close-catalog-search-filters", close);
   document.elements.set("#catalog-search", input);
   document.elements.set("#catalog-search-suggestions", panel);
   document.elements.set("#catalog-search-suggestion-list", list);
-  const bar = document.createElement("div");
-  if (withAddDataBar) document.elements.set("#add-data-actions", bar);
   const component = new CatalogSearchSuggestions(document);
-  return { component, document, input, list, panel, root, bar };
+  return { component, document, input, list, panel, catalog, result, close };
 }
 
 test("Catalog filter descriptions are executable parser-owned syntax", () => {
@@ -205,11 +212,11 @@ test("Catalog search suggestions open, navigate, and apply from the keyboard", (
   );
   fixture.input.dispatchEvent(keyboardEvent("Enter"));
 
-  assert.equal(fixture.input.value, "forest type:raster");
-  assert.equal(fixture.input.selectionStart, 18);
-  assert.equal(fixture.panel.hidden, true);
-  assert.equal(fixture.panel.popoverOpen, false);
-  assert.equal(fixture.input.getAttribute("aria-expanded"), "false");
+  assert.equal(fixture.input.value, "forest type:raster ");
+  assert.equal(fixture.input.selectionStart, 19);
+  assert.equal(fixture.panel.popoverOpen, true);
+  assert.equal(fixture.input.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(fixture.list.children.map(option => option.children[0].textContent), ["category:", "date:"]);
   assert.equal(inputEvents, 1);
 });
 
@@ -232,7 +239,7 @@ test("Raster, vector and temporal type suggestions have unique accessible option
     ],
   );
   fixture.list.children[1].dispatchEvent(new Event("click"));
-  assert.equal(fixture.input.value, "type:vector");
+  assert.equal(fixture.input.value, "type:vector ");
   assert.equal(inputEvents, 1);
 });
 
@@ -247,7 +254,8 @@ test("Incomplete date help leaves the caret ready without running a search", () 
 
   assert.equal(fixture.input.value, "date:");
   assert.equal(fixture.input.selectionStart, 5);
-  assert.equal(fixture.panel.hidden, true);
+  assert.equal(fixture.panel.popoverOpen, true);
+  assert.equal(fixture.document.activeElement, fixture.input);
   assert.equal(inputEvents, 0);
 });
 
@@ -288,21 +296,23 @@ test("Arrow Up starts at the final Catalog suggestion", () => {
   assert.deepEqual(fixture.document.scrolledOption.options, { block: "nearest" });
 });
 
-test("Catalog suggestions stay above the input and follow viewport and scroll changes", () => {
-  const { component, document, input, panel } = createSuggestionFixture();
+test("Catalog suggestions stay right of the Catalog on resize and scroll", () => {
+  const { component, document, input, panel, catalog } = createSuggestionFixture();
   component.open();
-  assert.equal(panel.style.top, "68px");
-  assert.equal(panel.style.left, "40px");
-  assert.equal(panel.style.maxHeight, "160px");
+  assert.equal(panel.style.left, "428px", "leave the Catalog results accessible to the left of the helper");
+  assert.equal(panel.style.top, "200px");
 
   document.defaultView.innerWidth = 320;
   document.defaultView.dispatchEvent(new Event("resize"));
-  assert.equal(panel.style.left, "12px");
+  assert.equal(panel.style.left, "428px", "always open to the right, even on a narrow screen");
+  catalog.bounds.right = 350;
+  catalog.notifyResize();
+  assert.equal(panel.style.left, "358px");
 
   input.bounds = { left: 40, top: 24, bottom: 60, width: 300 };
   document.dispatchEvent(new Event("scroll"));
-  assert.equal(panel.style.top, "64px", "use a short list below when the input is near the top edge");
-  assert.equal(panel.style.maxHeight, "160px");
+  assert.equal(panel.style.top, "24px");
+  assert.equal(panel.style.left, "358px");
 
   input.bounds = { left: 40, top: -40, bottom: -4, width: 300 };
   document.dispatchEvent(new Event("scroll"));
@@ -312,21 +322,28 @@ test("Catalog suggestions stay above the input and follow viewport and scroll ch
   component.open();
   const focusout = new Event("focusout");
   Object.defineProperty(focusout, "relatedTarget", { value: null });
-  component.root.dispatchEvent(focusout);
+  catalog.dispatchEvent(focusout);
   assert.equal(panel.popoverOpen, false);
   assert.equal(input.getAttribute("aria-expanded"), "false");
 });
 
-test("Catalog suggestions keep the Add data bar reachable above a focused search", () => {
-  const {component, input, panel, bar} = createSuggestionFixture(true);
-  input.bounds = {left: 27, top: 100, bottom: 136, width: 300};
-  bar.bounds = {top: 50};
+test("Catalog results keep the picker available and dismissal preserves keyboard focus", () => {
+  const {component, document, input, panel, catalog, result, close} = createSuggestionFixture();
   component.open();
-  assert.equal(panel.style.top, "140px", "use space below the input when the bar is near the top");
-  bar.bounds.top = 325;
-  input.bounds = {left: 27, top: 380, bottom: 416, width: 300};
-  component.open();
-  assert.equal(panel.style.top, "193px", "a panel low on the screen leaves room above its navigation");
+  result.focus();
+  const focusout = new Event("focusout");
+  Object.defineProperty(focusout, "relatedTarget", {value: result});
+  catalog.dispatchEvent(focusout);
+  assert.equal(panel.popoverOpen, true);
+  catalog.dispatchEvent(keyboardEvent("Escape"));
+  assert.equal(panel.popoverOpen, false);
+  assert.equal(document.activeElement, result);
+
+  input.dispatchEvent(new Event("click"));
+  assert.equal(panel.popoverOpen, true);
+  close.dispatchEvent(new Event("click"));
+  assert.equal(panel.popoverOpen, false);
+  assert.equal(document.activeElement, input);
 });
 
 test("Catalog suggestion markup retains an accessible listbox outside pane clipping", () => {

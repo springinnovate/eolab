@@ -78,7 +78,8 @@ export function getCatalogSearchSuggestions(
 }
 
 /**
- * Replace only the token at the caret with one supported filter token.
+ * Complete the filter at the caret, leaving space to type another filter
+ * after a completed value at the end of the query.
  *
  * @param {string} value Complete Catalog search text.
  * @param {number} caretPosition Current input caret offset.
@@ -87,11 +88,12 @@ export function getCatalogSearchSuggestions(
  */
 export function applyCatalogSearchSuggestion(value, caretPosition, filter) {
     const range = getCatalogSearchTokenRange(value, caretPosition);
-    const updatedValue =
-        value.slice(0, range.start) + filter.token + value.slice(range.end);
+    const suffix = value.slice(range.end);
+    const separator = suffix === "" && !filter.token.endsWith(":") ? " " : "";
+    const inserted = filter.token + separator;
     return {
-        value: updatedValue,
-        caretPosition: range.start + filter.token.length
+        value: value.slice(0, range.start) + inserted + suffix,
+        caretPosition: range.start + inserted.length
     };
 }
 
@@ -114,7 +116,8 @@ function getCatalogSearchSuggestionOptionId(filter) {
  */
 export class CatalogSearchSuggestions {
     /**
-     * Bind filter suggestions to the search input, reserving the Add data bar when present.
+     * Attach the filter picker to Catalog search and keep it beside the Catalog
+     * while the user types or interacts with results.
      *
      * @param {Document} [documentContext=document] Catalog document.
      * @param {ReadonlyArray<Object>} [filters=CATALOG_SEARCH_FILTERS]
@@ -127,44 +130,50 @@ export class CatalogSearchSuggestions {
     ) {
         this.document = documentContext;
         this.filters = filters;
-        this.root = documentContext.querySelector(
-            "#catalog-search-combobox"
-        );
+        this.catalog = documentContext.querySelector("#eomap-catalog-region");
         this.input = documentContext.querySelector("#catalog-search");
-        this.upperAnchor = documentContext.querySelector("#add-data-actions") ?? this.input;
         this.panel = documentContext.querySelector(
             "#catalog-search-suggestions"
         );
         this.list = documentContext.querySelector(
             "#catalog-search-suggestion-list"
         );
-        if ([this.root, this.input, this.panel, this.list].includes(null)) {
+        const closeButton = documentContext.querySelector("#close-catalog-search-filters");
+        if ([this.catalog, this.input, this.panel, this.list, closeButton].includes(null)) {
             throw new Error("Catalog search suggestions require their markup");
         }
         this.activeIndex = -1;
         this.visibleFilters = [];
-        this.isApplyingSuggestion = false;
 
         this.input.setAttribute("aria-expanded", "false");
         this.input.addEventListener("focus", () => this.open());
-        this.input.addEventListener("input", () => {
-            if (!this.isApplyingSuggestion) {
-                this.open();
-            }
-        });
+        this.input.addEventListener("click", () => this.open());
+        this.input.addEventListener("input", () => this.open());
         this.input.addEventListener("keydown", (event) => {
             this.handleKeydown(event);
         });
-        this.root.addEventListener("focusout", (event) => {
-            if (!this.root.contains(event.relatedTarget)) {
+        closeButton.addEventListener("click", () => {
+            this.input.focus();
+            this.close();
+        });
+        this.catalog.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") this.handleKeydown(event);
+        });
+        this.catalog.addEventListener("focusout", (event) => {
+            if (!this.catalog.contains(event.relatedTarget)) {
                 this.close();
             }
         });
+        const anchorResizeObserver = new documentContext.defaultView.ResizeObserver(
+            () => this.#positionSuggestions()
+        );
+        anchorResizeObserver.observe(this.catalog);
+        anchorResizeObserver.observe(this.input);
         this.document.defaultView.addEventListener("resize", () => this.#positionSuggestions());
         this.document.addEventListener("scroll", () => this.#positionSuggestions(), true);
     }
 
-    /** Open suggestions above the input for the token at its caret. @return {void} */
+    /** Show the available filters for the token at the search caret. @return {void} */
     open() {
         this.visibleFilters = getCatalogSearchSuggestions(
             this.input.value,
@@ -193,29 +202,21 @@ export class CatalogSearchSuggestions {
     }
 
     /**
-     * Place suggestions above the search controls when two rows fit, or below the field.
-     * Close it when the input scrolls offscreen. The native popover escapes
-     * the Catalog pane's clipping containers.
+     * Align the popover with the search field, eight pixels to the right of
+     * the whole Catalog. Hide it when its search field leaves the viewport.
      * @return {void}
      */
     #positionSuggestions() {
         if (this.panel.hidden) return;
-        const { innerWidth, innerHeight } = this.document.defaultView;
+        const { innerHeight } = this.document.defaultView;
         const anchor = this.input.getBoundingClientRect();
         if (anchor.bottom <= 0 || anchor.top >= innerHeight) {
             this.close();
             return;
         }
-        const upperEdge = this.upperAnchor.getBoundingClientRect().top;
-        const above = upperEdge - 12;
-        const below = innerHeight - anchor.bottom - 12;
-        const placeAbove = above >= 80 || above >= below;
-        const width = Math.min(anchor.width, innerWidth - 16);
-        this.panel.style.width = `${width}px`;
-        this.panel.style.maxHeight = `${Math.max(0, Math.min(160, placeAbove ? above : below))}px`;
-        this.panel.style.left = `${Math.max(8, Math.min(anchor.left, innerWidth - width - 8))}px`;
-        const height = this.panel.getBoundingClientRect().height;
-        this.panel.style.top = `${placeAbove ? upperEdge - height - 4 : anchor.bottom + 4}px`;
+        this.panel.style.left = `${this.catalog.getBoundingClientRect().right + 8}px`;
+        this.panel.style.top = `${anchor.top}px`;
+        this.panel.style.maxHeight = `${Math.max(0, innerHeight - anchor.top - 8)}px`;
     }
 
     /**
@@ -227,7 +228,7 @@ export class CatalogSearchSuggestions {
         const optionElements = this.visibleFilters.map((filter, index) => {
             const option = this.document.createElement("button");
             const token = this.document.createElement("code");
-            const label = this.document.createElement("strong");
+            const label = this.document.createElement("span");
             option.type = "button";
             option.id = getCatalogSearchSuggestionOptionId(filter);
             option.className = "catalog-search-suggestion";
@@ -263,8 +264,8 @@ export class CatalogSearchSuggestions {
     }
 
     /**
-     * Apply one filter token and notify the existing search input path when
-     * the inserted syntax is immediately executable.
+     * Insert a filter and keep the picker ready for the next choice. Completed
+     * filters run the usual search. A field prefix waits for its value.
      *
      * @param {Object} filter Parser-owned filter description.
      * @return {void}
@@ -281,24 +282,25 @@ export class CatalogSearchSuggestions {
             update.caretPosition
         );
         this.input.focus();
-        this.close();
         if (filter.searchImmediately) {
-            this.isApplyingSuggestion = true;
             this.input.dispatchEvent(new Event("input", { bubbles: true }));
-            this.isApplyingSuggestion = false;
+        } else {
+            this.open();
         }
     }
 
     /**
-     * Navigate, select, or dismiss the list from the Catalog search input.
+     * Navigate or select filters from search, or dismiss the picker with Escape
+     * while working in the Catalog.
      *
-     * @param {KeyboardEvent} event Input keyboard event.
+     * @param {KeyboardEvent} event Keyboard event from the Catalog.
      * @return {void}
      */
     handleKeydown(event) {
         if (event.key === "Escape" && !this.panel.hidden) {
             event.preventDefault();
             event.stopPropagation();
+            if (this.panel.contains(this.document.activeElement)) this.input.focus();
             this.close();
             return;
         }
