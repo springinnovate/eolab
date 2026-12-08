@@ -778,7 +778,8 @@ h5 {
   --layer-style: 49px;
   --layer-more: 26px;
   --layer-column-gap: 1px;
-  --layer-columns: var(--layer-grip) var(--layer-eye) var(--layer-zoom) minmax(0, 1fr) var(--layer-style) var(--layer-more);
+  --layer-row-columns: var(--layer-grip) var(--layer-eye) var(--layer-zoom) minmax(0, 1fr) var(--layer-style);
+  --layer-columns: var(--layer-row-columns) var(--layer-more);
   position: static;
   display: grid;
   width: 100%;
@@ -789,7 +790,7 @@ h5 {
 }
 
 .raster-layer-stack:has([data-layer-action="paste-style"]) {
-  --layer-columns: var(--layer-grip) var(--layer-eye) var(--layer-zoom) minmax(0, 1fr) var(--layer-style) 48px var(--layer-more);
+  --layer-columns: var(--layer-row-columns) 48px var(--layer-more);
 }
 
 .raster-layer-stack[hidden] {
@@ -1260,6 +1261,14 @@ h5 {
 }
 @media (pointer: coarse) {
   .raster-layer-stack { --layer-grip: 44px; --layer-eye: 44px; --layer-zoom: 44px; --layer-more: 44px; }
+  @container workspace-sidebar (max-width: 345px) {
+    .raster-layer-stack { --layer-style: 44px; }
+    .raster-layer-stack:has([data-layer-action="paste-style"]) { --layer-columns: var(--layer-row-columns) var(--layer-more); }
+    .raster-layer-row > [data-layer-action="paste-style"] {
+      grid-column: 4 / -1; order: 1; justify-self: start; gap: 4px;
+    }
+    .raster-layer-row > :is(.map-layer-details, .map-layer-name-editor, .map-layer-filter-status, .raster-layer-error) { order: 2; }
+  }
   .raster-layer-row .map-layer-details :where(.map-layer-menu-group) > button:not([hidden]),
   .raster-layer-row .map-layer-details > button:not([hidden]),
   .map-layer-source-actions button,
@@ -3036,9 +3045,10 @@ div.chart-tooltip {
 
 .map-layers-region:has(> .is-retained-layer:not([hidden])) > .map-layers-body { display: none; }
 .map-layers-region > .is-retained-layer:not([hidden]) {
-  display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0;
-  padding: 5px 1px 10px; overflow: hidden;
+  display: block; flex: 1; min-width: 0; min-height: 0;
+  padding: 5px 1px 10px; overflow: auto; overscroll-behavior: contain;
 }
+.map-layers-region > .is-retained-layer .catalog-inspector-body { overflow: visible; }
 .is-retained-layer #catalog-map-actions { display: none; }
 .retained-layer-overview { padding: 0 0 10px; }
 .retained-layer-overview .catalog-metadata { grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; padding-bottom: 9px; border-bottom: 1px solid var(--border-2); }
