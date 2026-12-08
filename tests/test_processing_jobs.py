@@ -123,6 +123,7 @@ def boundary(tmp_path: Path, store: PostgresJobStore) -> Any:
     )
     item = mounted_geotiff_item(path.as_uri())
     vector_items = {}
+    additional_raster_items = {}
 
     def catalog(request: httpx2.Request) -> httpx2.Response:
         """Serve only the authoritative catalog Item, with no rendering state.
@@ -141,7 +142,10 @@ def boundary(tmp_path: Path, store: PostgresJobStore) -> Any:
                 if selected
                 else httpx2.Response(404)
             )
-        return httpx2.Response(200, json=item)
+        return httpx2.Response(
+            200,
+            json=additional_raster_items.get(request.url.path.rsplit("/", 1)[-1], item),
+        )
 
     catalog_client = httpx2.AsyncClient(transport=httpx2.MockTransport(catalog))
     authorizer = CatalogRasterSourceAuthorizer(
@@ -174,6 +178,7 @@ def boundary(tmp_path: Path, store: PostgresJobStore) -> Any:
     worker = ProcessingWorker(authorizer, store, artifacts, store.limits, areas=areas)
     app = FastAPI()
     app.state.vector_items = vector_items
+    app.state.additional_raster_items = additional_raster_items
     app.include_router(create_processing_router(service))
     app.include_router(
         create_system_router(

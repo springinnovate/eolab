@@ -10,10 +10,10 @@ import { rasterFormulaInputHandler } from "./raster-formula-input.js";
  * @property {(definition:Object,source:Object)=>boolean} [acceptsSelection] Whether this input can take the inspected features.
  * @property {(state:Object,source:Object)=>void} [useSelection] Attach a captured selection and its field metadata to the new draft.
  * @property {(state:Object)=>Object[]} [getRasterSources] Return selected raster metadata for observing completed-run inputs.
- * @property {(state:Object,definition:Object)=>Object} capture Return detached invocation data, throwing Error for incomplete user choices.
- * @property {(state:Object,value:Object,definition:Object)=>void} restore Copy a saved invocation into the newly created draft.
+ * @property {(state:Object,definition:Object)=>Object|null} capture Return detached invocation data or a declared empty choice, throwing Error for incomplete inputs.
+ * @property {(state:Object,value:Object|null,definition:Object)=>void} restore Copy a saved invocation into the newly created draft.
  * @property {(ui:Object,callbacks:Object,name:string,definition:Object)=>{root:HTMLElement,render:(state:Object)=>boolean,dispose?:()=>void}} buildView Build stable controls that report readiness and optionally cancel their reads on disposal.
- * @property {(value:Object,definition:Object,formatters:Object)=>string} describe Describe a saved input with recipe-provided labels.
+ * @property {(value:Object|null,definition:Object,formatters:Object)=>string} describe Describe a saved input with recipe-provided labels.
  */
 
 /** Existing input families retain their established controller and view behavior.
@@ -25,7 +25,7 @@ const BUILTIN_INPUT_TYPES = new Set(["raster", "optional_raster", "summary_area"
 /** Installed input handlers, independent of individual model recipes.
  * @type {Map<string,ModelInputHandler>}
  */
-const INPUT_HANDLERS = new Map([["vector", vectorInputHandler], ["raster_formula", rasterFormulaInputHandler]]);
+const INPUT_HANDLERS = new Map([["vector", vectorInputHandler], ["optional_vector", vectorInputHandler], ["raster_formula", rasterFormulaInputHandler]]);
 
 /** Find a registered input handler without changing the established input families.
  * @param {string} type Recipe input type.

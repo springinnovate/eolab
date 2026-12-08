@@ -142,6 +142,18 @@ To open a downloaded calculator GeoTIFF in another application, use a reader tha
 
 ### Run environmental models
 
+**Compare storm runoff with a forest scenario** takes a study polygon and storm rainfall in millimetres.
+Choose a second polygon to limit the forest scenario, or keep **Entire study area**.
+The tool uses 2022 satellite land cover and mapped soil drainage to estimate direct runoff under both covers.
+The results show depths, volumes, the assessed area and the area converted in the scenario.
+These are trial estimates for one storm. Local gauge calibration and a seasonal water balance would be
+needed to assess downstream water supply. [Published soil and land-cover relationship](https://doi.org/10.1038/s41597-019-0155-x)
+
+Operators can install the two model inputs with
+`python scripts/install_storm_runoff_inputs.py <catalog-source-directory>` and run a catalog scan.
+The installer verifies the published editions and requires Python 3.11 or newer.
+The soil data use group D for undrained dual-group soils. [HYSOGs250m](https://doi.org/10.3334/ORNLDAAC/1566) · [Annual satellite land cover](https://cds.climate.copernicus.eu/datasets/satellite-land-cover)
+
 **Estimate direct storm runoff** takes study area polygons, a single-band
 curve-number raster on a WGS84 geographic or projected grid, and the total
 rainfall for one storm in millimetres. Use curve numbers greater than 0 and

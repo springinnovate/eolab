@@ -167,12 +167,43 @@ def plan_storm_runoff(
     Raises:
         ProcessingError: If the raster is unsupported or misses the selected polygons.
     """
-    raster, polygon = sources
+    bounds, pixel_bounds, grid = plan_runoff_grid(*sources, inputs.area, limits)
+    return StormRunoffPlan(
+        raster=inputs.raster,
+        area=inputs.area,
+        rainfall_mm=inputs.rainfall_mm,
+        grid=grid,
+        bounds=bounds,
+        pixel_bounds=pixel_bounds,
+    )
+
+
+def plan_runoff_grid(
+    raster: RasterData,
+    polygon: ResolvedCatalogSelection,
+    selection: ModelVectorSelection,
+    limits: RasterAggregateLimits,
+) -> tuple[CanonicalWgs84Bounds, tuple[float, float, float, float], RasterResultGrid]:
+    """Locate the cells covering a storm's study area on the reference raster.
+
+    Args:
+        raster: Authorized native grid for runoff depths and area measurements.
+        polygon: Original resolved polygon features supplying the study area.
+        selection: Public identity of the same polygon selection.
+        limits: Processing's ground-area accuracy settings.
+
+    Returns:
+        Geographic study bounds, unpadded native pixel bounds and clipped grid.
+
+    Raises:
+        ProcessingError: If the reference raster cannot support area calculations.
+        NoRasterBoundsOverlapError: If the areas do not overlap.
+    """
     bounds = selection_summary(polygon, limits=None)["bbox"]
     area = AggregateArea(
         kind="catalogSelection",
         bounds=bounds,
-        catalogSelection=inputs.area,
+        catalogSelection=selection,
         resolved=polygon,
     )
     with open_raster_data(raster) as source:
@@ -193,14 +224,7 @@ def plan_storm_runoff(
             crs=source.crs.to_wkt(version="WKT2_2019"),
             transform=tuple(window_transform(window, source.transform))[:6],
         )
-    return StormRunoffPlan(
-        raster=inputs.raster,
-        area=inputs.area,
-        rainfall_mm=inputs.rainfall_mm,
-        grid=grid,
-        bounds=bounds,
-        pixel_bounds=pixel_bounds,
-    )
+    return bounds, pixel_bounds, grid
 
 
 def event_runoff_depth(

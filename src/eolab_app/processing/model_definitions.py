@@ -62,7 +62,7 @@ class VectorFieldDefinition(ModelSchema):
 
 
 class ModelInput(ModelSchema):
-    """A dataset or analysis area that the user must choose before running a model.
+    """Describe a model's dataset or analysis-area chooser and its accepted values.
 
     The type determines which inputs the model accepts, and the label names the
     input in model setup. Each run supplies the selected data or area.
@@ -73,6 +73,8 @@ class ModelInput(ModelSchema):
         type: Registered input type, including the literal string "vector".
         label: User-facing input name.
         geometry: Optional polygon restriction for a vector chooser.
+        emptyChoiceLabel: Label for a vector input whose operation accepts no
+            selection. The saved invocation then contains JSON null.
         fields: Required vector attributes, keyed by recipe-defined role names.
         rows: Optional repeatable attribute and choice pickers for the same source.
     """
@@ -80,6 +82,9 @@ class ModelInput(ModelSchema):
     type: Name
     label: Label
     geometry: Literal["polygon"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    emptyChoiceLabel: Label | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     fields: Mapping[Name, VectorFieldDefinition] = Field(
@@ -120,16 +125,19 @@ class ModelInput(ModelSchema):
 
     @model_validator(mode="after")
     def check_vector_configuration(self) -> Self:
-        """Reject vector picker settings on other registered input types.
+        """Check vector picker settings, including the meaning of an empty choice.
 
         Returns:
             This input after checking which settings its type permits.
 
         Raises:
-            ValueError: If another input type declares vector picker settings.
+            ValueError: If an optional vector omits its empty-choice label, or
+                the input declares settings incompatible with its type.
         """
-        if self.type != "vector" and self.model_fields_set.intersection(
-            {"geometry", "fields", "rows"}
+        if (self.type == "optional_vector") != (self.emptyChoiceLabel is not None):
+            raise ValueError("An optional vector input must name its empty choice")
+        if self.type not in {"vector", "optional_vector"} and (
+            self.model_fields_set.intersection({"geometry", "fields", "rows"})
         ):
             raise ValueError(
                 "Only vector inputs may configure geometry, fields or rows"

@@ -1,0 +1,66 @@
+schema: eolab.model/v1
+id: storm-runoff
+version: "2.0.0"
+title: Compare storm runoff with a forest scenario
+description: >-
+  Choose a study area and enter one storm's total rain in millimetres, applied evenly across the area.
+  EOLab uses 2022 satellite land cover and mapped soils. In the forest scenario, cropland,
+  grassland, shrubland, mixed and sparsely vegetated classes inside the scenario area become closed
+  deciduous broadleaf forest. Both estimates use a published runoff relationship and average
+  pre-storm wetness. These trial estimates have not been checked against local river gauges.
+  Results describe surface runoff generated during the storm.
+inputs:
+  area:
+    type: vector
+    geometry: polygon
+    label: Study area polygons
+  forest_area:
+    type: optional_vector
+    geometry: polygon
+    label: Forest scenario area
+    emptyChoiceLabel: Entire study area
+parameters:
+  rainfall_mm:
+    type: number
+    label: Total storm rainfall
+    unit: mm
+    minimum: 0
+    default: 50
+steps:
+  - id: compare
+    operation: hydrology.forest_storm_runoff.v1
+    inputs:
+      area: {input: area}
+      forest_area: {input: forest_area}
+      landscape:
+        value:
+          cover: {collectionId: eolab-mounted-geotiffs, itemId: geotiff-52a9abb1dcb602fd291ee32e}
+          soil: {collectionId: eolab-mounted-geotiffs, itemId: geotiff-b7ae1c6f9b34f6bc1b04ff9f}
+    parameters:
+      rainfall_mm: {parameter: rainfall_mm}
+outputs:
+  statistics:
+    label: Estimated storm runoff and area compared
+    source: compare.statistics
+    role: result
+    presentation: table
+    saveEligible: true
+  baseline:
+    label: Estimated runoff under 2022 cover (mm)
+    source: compare.baseline
+    role: result
+    presentation: map
+    saveEligible: true
+  forest:
+    label: Estimated runoff under forest scenario (mm)
+    source: compare.forest
+    role: result
+    presentation: map
+    saveEligible: true
+  change:
+    label: Change in runoff, forest minus 2022 cover (mm)
+    source: compare.change
+    role: result
+    presentation: map
+    saveEligible: true
+executionProfile: storm-runoff
