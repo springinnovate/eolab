@@ -15,18 +15,20 @@ export class AnnotationSessionsController {
      * @param {(name:string,collection:Object,options?:Object)=>Promise<string>} options.createLayer Restore an author's polygons, optionally reusing a device layer.
      * @param {(id:string,data:Object)=>void} options.present Display collaborators and sharing status on one layer.
      * @param {(id:string)=>void} options.revealLayer Focus drawing controls.
+     * @param {(id:string)=>void} options.removeLayer Remove a retained drawing through the map's Undo lifecycle.
      * @param {(id:string)=>void} [options.drawAfterJoining] Resume a visitor's Draw polygon request after joining.
      * @param {Storage} [options.storage=globalThis.localStorage] Binding/revision persistence; no credentials or remote polygons.
      * @param {AnnotationSessionsApi} [options.api] Same-origin session API.
      * @param {Function} [options.createView] Dialog factory for presentation tests.
      */
-    constructor({ document, getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, drawAfterJoining = () => {}, storage = globalThis.localStorage,
+    constructor({ document, getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, removeLayer, drawAfterJoining = () => {}, storage = globalThis.localStorage,
         api = new AnnotationSessionsApi(), createView = (doc, actions) => new AnnotationSessionsView(doc, actions) }) {
         Object.assign(this, { getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, drawAfterJoining, storage, api });
+        this.libraryRevision = 0;
         this.savedBindings = [];
         this.bindings = new Map(); this.closed = false; this.running = null; this.connecting = false;
         this.view = createView(document, { connect: (...args) => this.connect(...args), rename: (id, name) => this.renameContributor(id, name),
-            listLayers: () => this.showYourLayers(), addLayer: reference => this.addJoinedLayer(reference) });
+            listLayers: () => this.showYourLayers(), reveal: revealLayer, remove: removeLayer, addLayer: reference => this.addJoinedLayer(reference) });
     }
 
     /** Restore bindings only for layers still on this map, then resume synchronization.
@@ -60,31 +62,41 @@ export class AnnotationSessionsController {
      */
     async showYourLayers() {
         if (this.connecting || this.closed) return;
-        const isCurrent = this.view.open("library");
-        this.view.message("Loading your layers…");
+        const revision = ++this.libraryRevision;
+        this.view.libraryMessage("Loading your layers…");
         try {
             const memberships = await this.api.request("");
-            if (this.closed || !isCurrent()) return;
-            this.view.showLayers(memberships.map(layer => ({ ...layer,
-                onMap: [...this.bindings.values()].some(binding => binding.sessionId === layer.id && this.isLayerOnMap(binding.localId)) })));
-            this.view.message(memberships.length ? "Add a layer without joining again. Removing it from the map keeps your membership." : "You have not created or joined any shared layers on this browser yet.");
+            if (this.closed || this.libraryRevision !== revision) return;
+            this.view.showLayers(memberships);
+            this.syncLibrary();
+            this.view.libraryMessage(memberships.length ? "" : "No shared layers joined in this browser.");
         } catch (error) {
-            if (this.closed || !isCurrent()) return;
-            this.view.message(`Could not load your layers: ${error.message} Close this dialog and try again.`);
+            if (!this.closed && this.libraryRevision === revision) this.view.libraryMessage(`Could not load shared layers. ${error.message}`);
         }
+    }
+
+    /** Update the visible membership list from retained drawing identities. @return {void} */
+    syncLibrary() {
+        if (this.libraryRevision === 0) return;
+        const retained = new Map();
+        for (const {sessionId,localId} of this.bindings.values()) {
+            if (this.isLayerOnMap(localId)) retained.set(sessionId, localId);
+        }
+        this.view.syncMapActions(retained);
     }
 
     /** Reopen a membership using its invitation and existing contributor credentials.
      * @param {{id:string,joinCode:string}} reference Layer returned by the membership list.
-     * @return {Promise<void>} Completion, with failures retained in the dialog for retry.
+     * @return {Promise<void>} Completion, with failures displayed in the membership list for retry.
      */
     async addJoinedLayer(reference) {
         if (this.connecting || this.closed) return;
-        this.connecting = true; this.view.busy(true); this.view.message("Adding layer…");
+        this.libraryRevision++;
+        this.connecting = true; this.view.busy(true); this.view.libraryMessage("Adding layer…");
         try {
-            const id = await this.openMapReference(reference);
-            if (id && !this.closed) { this.view.connected(); this.revealLayer(id); }
-        } catch (error) { this.view.message(error.message); }
+            await this.openMapReference(reference);
+            if (!this.closed) { this.syncLibrary(); this.view.libraryMessage(""); }
+        } catch (error) { this.view.libraryMessage(error.message); }
         finally { this.connecting = false; this.view.busy(false); }
     }
 

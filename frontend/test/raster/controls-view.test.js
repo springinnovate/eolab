@@ -201,7 +201,7 @@ test("RasterControlsView delegates retained histogram summaries", () => {
         "Histogram – retained-raster.tif"
     );
     assert.equal(
-        documentContext.querySelector("#raster-appearance-layer").textContent,
+        documentContext.querySelector("#layer-style-title").textContent,
         ""
     );
     assert.equal(documentContext.querySelector("#retry-raster-statistics").disabled, false);

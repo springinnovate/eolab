@@ -50,8 +50,8 @@ export function addMapRenderStatus(leaflet, map, retry) {
             const count = total ? ` · ${loaded} of ${total} visible tiles loaded` : "";
             const missing = failed ? ` · ${failed} missing` : "";
             const text = phase === "preparing" ? "Preparing map contents…"
-                : phase === "error" ? `Map contents unavailable. ${status.message || "Try again."}`
-                : phase === "incomplete" ? `Map contents incomplete${count}${missing}`
+                : phase === "error" ? `Map layers unavailable. ${status.message || "Try again."}`
+                : phase === "incomplete" ? `Map layers incomplete${count}${missing}`
                 : `${phase === "retrying" ? "Retrying" : "Loading"} map contents…${count}${missing}`;
             if (message.textContent !== text) message.textContent = text;
             button.hidden = !(failed > 0 || phase === "error");

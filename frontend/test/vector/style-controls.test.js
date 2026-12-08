@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { VectorStyleControls } from "../../src/vector/style-controls.js";
+import { MapLayerStyleEditor } from "../../src/map-layers/style-editor.js";
 import { classifyVectorNumbers, summarizeVectorCategories } from "../../src/vector/api.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
-import { SummaryControlDocument } from "../../test-support/processing/summary-document.js";
+import { SUMMARY_MARKUP, SummaryControlDocument } from "../../test-support/processing/summary-document.js";
 
 /**
  * Create a deterministic timeout queue for debounce assertions.
@@ -21,7 +22,7 @@ function debounceClock() {
          * @return {number} Opaque timeout handle.
          */
         schedule(callback) {
-            assert.equal(this, undefined);
+            assert.ok(this === undefined, "the scheduler must be callable without a receiver");
             const handle = ++nextHandle;
             callbacks.set(handle, callback);
             return handle;
@@ -32,7 +33,7 @@ function debounceClock() {
          * @return {void}
          */
         cancel(handle) {
-            assert.equal(this, undefined);
+            assert.ok(this === undefined, "the cancellation callback must be callable without a receiver");
             callbacks.delete(handle);
         },
         /** Run every currently scheduled callback once. @return {void} */
@@ -61,12 +62,49 @@ async function settleStyle(fixture) {
     await new Promise(resolve => setTimeout(resolve, 0));
 }
 
+/** Mount the color-mode radios declared in the page, including their shared selection and change event.
+ * @param {FakeRasterControlDocument} documentContext Document hosting the controls under test.
+ * @return {(mode:string)=>void} Click a color choice as a user would.
+ */
+function mountColorModes(documentContext) {
+    const group = documentContext.querySelector("#vector-style-mode");
+    const fieldset = SUMMARY_MARKUP.match(/<fieldset\b[^>]*id="vector-style-mode"[^>]*>([\s\S]*?)<\/fieldset>/)[1];
+    const radios = new Map();
+    let selected;
+    let groupName;
+    for (const [tag] of fieldset.matchAll(/<input\b[^>]*type="radio"[^>]*>/g)) {
+        const value = tag.match(/\bvalue="([^"]+)"/)[1];
+        const name = tag.match(/\bname="([^"]+)"/)[1];
+        groupName ??= name;
+        assert.equal(name, groupName, "color choices share one native radio group");
+        const radio = documentContext.createElement("input");
+        radio.type = "radio";
+        radio.value = value;
+        if (/\bchecked\b/.test(tag)) selected = radio;
+        Object.defineProperty(radio, "checked", {
+            get: () => selected === radio,
+            set: checked => { if (checked) selected = radio; },
+        });
+        radio.addEventListener("click", () => {
+            if (selected === radio) return;
+            radio.checked = true;
+            group.dispatchEvent(new Event("change", {bubbles: true}));
+        });
+        group.append(radio);
+        radios.set(value, radio);
+    }
+    group.querySelector = selector => selector === "input:checked" ? selected :
+        radios.get(selector.match(/^input\[value="([^"]+)"\]$/)?.[1]) ?? null;
+    return mode => radios.get(mode).click();
+}
+
 /** Create style controls with a deterministic clock and narrow test target.
  * @param {FakeRasterControlDocument} [documentContext] Test DOM, optionally checked against current markup.
  * @return {Object} Controls, document, clock, applied styles and target factory.
  */
 function styleFixture(documentContext = new FakeRasterControlDocument()) {
     const clock = debounceClock();
+    const chooseMode = mountColorModes(documentContext);
     const controls = new VectorStyleControls(documentContext, {
         schedule: clock.schedule,
         cancel: clock.cancel,
@@ -75,6 +113,7 @@ function styleFixture(documentContext = new FakeRasterControlDocument()) {
     const applied = [];
     return {
         controls,
+        chooseMode,
         documentContext,
         clock,
         applied,
@@ -164,8 +203,7 @@ function csvPolygonStyle() {
 test("vector CSV preview replaces a complete ordered editable table through existing apply", async () => {
     const fixture = styleFixture();
     fixture.controls.show(fixture.target("polygon", csvPolygonStyle()));
-    fixture.controls.mode.value = "categories";
-    fixture.controls.mode.dispatchEvent(new Event("change"));
+    fixture.chooseMode("categories");
     await new Promise(resolve => setTimeout(resolve, 0));
     await settleStyle(fixture); fixture.applied.length = 0;
     await previewVectorCsv(fixture, 'value,label,color,opacity\nZ,"<b>Last first</b>",#0000FF,.25\nA,First last,#FF0000,0');
@@ -200,8 +238,8 @@ test("restored imported categories do not require discovery and survive mode cha
     fixture.controls.show(target);
     fixture.controls.fillOpacity.value = "60"; fixture.controls.fillOpacity.dispatchEvent(new Event("input")); await settleStyle(fixture);
     assert.deepEqual(fixture.applied[0].categorical, style.categorical);
-    fixture.controls.mode.value = "single"; fixture.controls.mode.dispatchEvent(new Event("change")); await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture);
-    fixture.controls.mode.value = "categories"; fixture.controls.mode.dispatchEvent(new Event("change")); await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture);
+    fixture.chooseMode("single"); await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture);
+    fixture.chooseMode("categories"); await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture);
     assert.deepEqual(fixture.applied.at(-1).categorical, style.categorical);
     fixture.controls.destroy();
 });
@@ -210,8 +248,7 @@ test("an imported table supersedes a late category discovery without changing it
     const fixture = styleFixture(); const target = fixture.target("polygon", csvPolygonStyle());
     const summary = await target.summarize("name"); let complete;
     target.summarize = () => new Promise(resolve => { complete = resolve; });
-    fixture.controls.show(target); fixture.controls.mode.value = "categories";
-    fixture.controls.mode.dispatchEvent(new Event("change"));
+    fixture.controls.show(target); fixture.chooseMode("categories");
     await previewVectorCsv(fixture, "value,label,color\nZ,Not in the bounded count,#ff0000");
     fixture.controls.categoryCsv.controls.apply.dispatchEvent(new Event("click")); await settleStyle(fixture);
     complete(summary); await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture);
@@ -221,7 +258,7 @@ test("an imported table supersedes a late category discovery without changing it
 
 test("invalid, cancelled and oversize vector files leave the style unchanged", async () => {
     const fixture = styleFixture(); fixture.controls.show(fixture.target("polygon", csvPolygonStyle()));
-    fixture.controls.mode.value = "categories"; fixture.controls.mode.dispatchEvent(new Event("change"));
+    fixture.chooseMode("categories");
     await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture); fixture.applied.length = 0;
     const csv = fixture.controls.categoryCsv.controls;
     await previewVectorCsv(fixture, "value,label,color\nA,First,#000000\nA,Again,#ffffff");
@@ -240,14 +277,14 @@ test("invalid, cancelled and oversize vector files leave the style unchanged", a
 test("field, target, mode, cancellation and closing invalidate outstanding vector CSV reads", async () => {
     for (const transition of ["field", "target", "mode", "cancel", "close"]) {
         const fixture = styleFixture(); fixture.controls.show(fixture.target("polygon", csvPolygonStyle()));
-        fixture.controls.mode.value = "categories"; fixture.controls.mode.dispatchEvent(new Event("change"));
+        fixture.chooseMode("categories");
         await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture); fixture.applied.length = 0;
         const csv = fixture.controls.categoryCsv.controls; let complete;
         csv.file.files = [{ name: "slow.csv", size: 45, arrayBuffer: () => new Promise(resolve => { complete = resolve; }) }];
         csv.file.dispatchEvent(new Event("change"));
         if (transition === "close") fixture.controls.hide();
         else if (transition === "cancel") csv.cancel.dispatchEvent(new Event("click"));
-        else if (transition === "mode") { fixture.controls.mode.value = "single"; fixture.controls.mode.dispatchEvent(new Event("change")); }
+        else if (transition === "mode") { fixture.chooseMode("single"); }
         else if (transition === "target") { const target = fixture.target("polygon", csvPolygonStyle()); target.key = "different-source"; fixture.controls.show(target); }
         else { fixture.controls.categoryField.value = "value"; fixture.controls.categoryField.dispatchEvent(new Event("change")); }
         complete(new TextEncoder().encode("value,label,color\nA,Wrong field,#000000").buffer);
@@ -303,6 +340,7 @@ test("vector style controls apply one complete validated state", async () => {
         strokeOpacity: 1,
         strokeWidth: 2,
     }));
+    assert.equal(fixture.controls.status.textContent, "");
     fixture.controls.fillColor.value = "#00ff00";
     fixture.controls.fillOpacity.value = "55";
     fixture.controls.strokeWidth.value = "4";
@@ -323,7 +361,7 @@ test("vector style controls apply one complete validated state", async () => {
         graduated: null,
         label: null,
     }]);
-    assert.equal(fixture.controls.status.textContent, "Style updated on the map.");
+    assert.equal(fixture.controls.status.textContent, "");
     fixture.controls.destroy();
 });
 
@@ -373,6 +411,71 @@ test("vector style controls coalesce rapid edits into the latest style", async (
     await settleStyle(fixture);
     assert.equal(fixture.applied.length, 1);
     assert.equal(fixture.applied[0].strokeWidth, 4);
+    fixture.controls.destroy();
+});
+
+test("vector layer swatches retain unfinished fields and submit a valid edit to its original layer", async () => {
+    const fixture = styleFixture();
+    const doc = fixture.documentContext;
+    doc.mountLayerStyleSheet();
+    const written = [];
+    let holdRoadWrite;
+    const targets = new Map(["roads", "streams"].map(key => {
+        const target = fixture.target("line", {
+            geometryKind: "line", strokeColor: "#277499", strokeOpacity: 1, strokeWidth: 2,
+        });
+        target.key = key;
+        target.apply = async style => {
+            written.push([key, style.strokeWidth]);
+            if (key === "roads" && style.strokeWidth === 8) await holdRoadWrite;
+            target.style = style;
+            editor.refresh();
+            return style;
+        };
+        return [key, target];
+    }));
+    const editor = new MapLayerStyleEditor({
+        documentContext: doc, mapLayers: {snapshots: () => [...targets.keys()].map(key => ({key, label: key, visible: true}))},
+        canEditStyle: () => true, onTargetChange() {}, getDrawingAppearance: () => null,
+        rasterViewer: {openStyle: () => false, closeStyle() {}},
+        vectorStyleControls: fixture.controls, getVectorStyleTarget: key => targets.get(key),
+    });
+    editor.toggle("roads");
+    const input = fixture.controls.strokeWidth;
+    input.value = "-2";
+    input.dispatchEvent(new Event("input"));
+    editor.toggle("roads");
+    editor.toggle("roads");
+    assert.equal(input.value, "-2", "an unfinished field survives closing and reopening the same sheet");
+    assert.deepEqual(written, []);
+    input.value = "7";
+    input.dispatchEvent(new Event("input"));
+    editor.toggle("streams");
+    assert.equal(input.value, "2");
+    await settleStyle(fixture);
+    assert.deepEqual(written, [["roads", 7]], "switching swatches during the debounce should preserve the previous valid change");
+    editor.toggle("roads");
+    assert.equal(input.value, "7");
+    const write = Promise.withResolvers();
+    holdRoadWrite = write.promise;
+    input.value = "8";
+    input.dispatchEvent(new Event("input"));
+    fixture.clock.flush();
+    input.value = "9";
+    input.dispatchEvent(new Event("input"));
+    editor.toggle("streams");
+    input.value = "4";
+    input.dispatchEvent(new Event("input"));
+    editor.toggle("roads");
+    assert.deepEqual(written, [["roads", 7], ["roads", 8]]);
+    write.resolve();
+    await settleStyle(fixture);
+    assert.deepEqual(written, [["roads", 7], ["roads", 8], ["roads", 9], ["streams", 4]],
+        "queued edits keep their values, layer identities, and write order across swatch switches");
+    assert.equal(targets.get("roads").style.strokeWidth, 9);
+    assert.equal(targets.get("streams").style.strokeWidth, 4);
+    assert.equal(input.value, "9", "returning to Roads shows its latest appearance when both writes finish");
+    editor.destroy();
     fixture.controls.destroy();
 });
 
@@ -482,8 +585,7 @@ test("vector category controls preserve colors as the bounded limit changes", as
         strokeOpacity: 1,
         strokeWidth: 2,
     }));
-    fixture.controls.mode.value = "categories";
-    fixture.controls.mode.dispatchEvent(new Event("change"));
+    fixture.chooseMode("categories");
     await new Promise(resolve => setTimeout(resolve, 0));
 
     fixture.controls.categoryLimit.value = "2";
@@ -527,8 +629,7 @@ test("same-layer refresh preserves an in-flight category discovery", async () =>
         ...baseTarget,
         summarize: () => new Promise(resolve => { finishSummary = resolve; }),
     });
-    fixture.controls.mode.value = "categories";
-    fixture.controls.mode.dispatchEvent(new Event("change"));
+    fixture.chooseMode("categories");
 
     fixture.controls.show(baseTarget);
     finishSummary(summary);
@@ -562,8 +663,7 @@ for (const mode of ["categories", "graduated"]) {
             async () => new Response(JSON.stringify(wireResult)),
         );
         fixture.controls.show(target);
-        fixture.controls.mode.value = mode;
-        fixture.controls.mode.dispatchEvent(new Event("change"));
+        fixture.chooseMode(mode);
         await new Promise(resolve => setTimeout(resolve, 0));
         await settleStyle(fixture);
 
@@ -656,8 +756,7 @@ for (const mode of ["categories", "graduated"]) {
             return result;
         };
         fixture.controls.show(target);
-        fixture.controls.mode.value = mode;
-        fixture.controls.mode.dispatchEvent(new Event("change"));
+        fixture.chooseMode(mode);
         await new Promise(resolve => setTimeout(resolve, 0));
         assert.equal(Object.isFrozen(result), true);
         assert.equal(Object.isFrozen(category ? result.values : result.classes), true);
@@ -691,13 +790,11 @@ for (const mode of ["categories", "graduated"]) {
                     () => new Promise(resolve => { finish = () => resolve(new Response(JSON.stringify(response))); }),
                 );
                 fixture.controls.show(target);
-                fixture.controls.mode.value = mode;
-                fixture.controls.mode.dispatchEvent(new Event("change"));
+                fixture.chooseMode(mode);
                 if (change === "target") fixture.controls.show({ ...target, key: "other" });
                 else if (change === "close") fixture.controls.hide();
                 else if (change === "mode") {
-                    fixture.controls.mode.value = "single";
-                    fixture.controls.mode.dispatchEvent(new Event("change"));
+                    fixture.chooseMode("single");
                 } else if (change === "field") fixture.controls[fieldProperty].value = "other";
                 else if (change === "method") fixture.controls.graduatedMethod.value = "quantile";
                 else fixture.controls.graduatedClassCount.value = "4";
@@ -720,8 +817,7 @@ for (const mode of ["categories", "graduated"]) {
             () => new Promise(resolve => { pending.push(resolve); }),
         );
         fixture.controls.show(target);
-        fixture.controls.mode.value = mode;
-        fixture.controls.mode.dispatchEvent(new Event("change"));
+        fixture.chooseMode(mode);
         fixture.controls[fieldProperty].dispatchEvent(new Event("change"));
         assert.equal(pending.length, 2);
         pending[1](new Response(JSON.stringify({ ...response, nullCount: 0 })));
@@ -746,9 +842,8 @@ test("graduated controls classify, palette, and optionally style missing values"
         strokeOpacity: 1,
         strokeWidth: 2,
     }));
-    fixture.controls.mode.value = "graduated";
-    fixture.controls.graduatedClassCount.value = "3";
-    fixture.controls.mode.dispatchEvent(new Event("change"));
+        fixture.controls.graduatedClassCount.value = "3";
+    fixture.chooseMode("graduated");
     await new Promise(resolve => setTimeout(resolve, 0));
 
     assert.equal(fixture.controls.graduatedField.value, "value");
@@ -801,9 +896,8 @@ test("graduated controls reject incomplete or non-increasing custom breaks", asy
         strokeOpacity: 1,
         strokeWidth: 2,
     }));
-    fixture.controls.mode.value = "graduated";
-    fixture.controls.graduatedClassCount.value = "3";
-    fixture.controls.mode.dispatchEvent(new Event("change"));
+        fixture.controls.graduatedClassCount.value = "3";
+    fixture.chooseMode("graduated");
     await new Promise(resolve => setTimeout(resolve, 0));
 
     const firstBoundary = fixture.controls.graduatedList.children[0].children[1].children[1];
@@ -899,6 +993,55 @@ test("closing during an apply cannot disable or overwrite a reopened form", asyn
     fixture.controls.destroy();
 });
 
+test("an in-flight vector style reopens immediately and a late rejection preserves a newer invalid draft", async () => {
+    const fixture = styleFixture();
+    const write = Promise.withResolvers();
+    const target = fixture.target("line", {
+        geometryKind: "line", strokeColor: "#f97316", strokeOpacity: 1, strokeWidth: 2,
+    });
+    target.apply = () => write.promise;
+    fixture.controls.show(target);
+    fixture.controls.strokeWidth.value = "6";
+    fixture.controls.strokeWidth.dispatchEvent(new Event("input"));
+    fixture.clock.flush();
+    fixture.controls.hide(true);
+    fixture.controls.show(target);
+    assert.equal(fixture.controls.strokeWidth.value, "6");
+    assert.equal(fixture.controls.root.getAttribute("aria-busy"), "true");
+    fixture.controls.strokeWidth.value = "-1";
+    fixture.controls.strokeWidth.dispatchEvent(new Event("input"));
+    const validationMessage = fixture.controls.status.textContent;
+    assert.match(validationMessage, /width/i);
+    write.reject(new Error("Earlier update failed"));
+    await settleStyle(fixture);
+    assert.equal(fixture.controls.strokeWidth.value, "-1");
+    assert.equal(fixture.controls.status.textContent, validationMessage);
+    assert.equal(fixture.controls.root.getAttribute("aria-busy"), null);
+    fixture.controls.destroy();
+});
+
+test("destroying the editor releases unstarted writes from previously opened layers", async () => {
+    const fixture = styleFixture();
+    const write = Promise.withResolvers();
+    const target = fixture.target("line", {
+        geometryKind: "line", strokeColor: "#f97316", strokeOpacity: 1, strokeWidth: 2,
+    });
+    fixture.controls.show({...target, key: "roads", apply: () => write.promise});
+    fixture.controls.strokeWidth.value = "3";
+    fixture.controls.strokeWidth.dispatchEvent(new Event("input"));
+    fixture.clock.flush();
+    fixture.controls.hide(true);
+    fixture.controls.show({...target, key: "streams"});
+    fixture.controls.strokeWidth.value = "5";
+    fixture.controls.strokeWidth.dispatchEvent(new Event("input"));
+    fixture.controls.hide(true);
+    fixture.controls.show({...target, key: "boundaries"});
+    fixture.controls.destroy();
+    write.resolve(target.style);
+    await settleStyle(fixture);
+    assert.deepEqual(fixture.applied, [], "the closed editor cannot start a queued write for Streams");
+});
+
 test("edits remain enabled and the newest style follows an in-flight update", async () => {
     const fixture = styleFixture();
     const requested = [];
@@ -932,7 +1075,7 @@ test("edits remain enabled and the newest style follows an in-flight update", as
     finishFirst(requested[0]);
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.deepEqual(requested.map(({ strokeWidth }) => strokeWidth), [3, 5]);
-    assert.equal(fixture.controls.status.textContent, "Style updated on the map.");
+    assert.equal(fixture.controls.status.textContent, "");
     fixture.controls.destroy();
 });
 

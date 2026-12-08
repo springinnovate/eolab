@@ -443,7 +443,7 @@ test("invalid editor drafts and failed replacement requests leave accepted-filte
     const checked = adapter.applyCheckedFilter(record, yearFilter(2024), {matched: 3, total: 10, complete: true});
     const controls = new VectorFilterControls({
         documentContext: new FakeRasterControlDocument(),
-        inspection: {showFilter() {}, hideFilter() {}, updateLayerEditorName() {}},
+        inspection: {showFilter() {}, hideFilter() {}, updateFilterName() {}},
         getTarget: () => ({label: record.entry.label, fields: adapter.describeSource(record).fields,
             ...adapter.describeFilter(record), apply: candidate => adapter.applyFilterState(record, candidate),
             cancelPending: () => adapter.cancelPendingFilter(record)}),
@@ -517,7 +517,7 @@ test("filter controls edit detached descriptions while cancellation stays in the
     let pending = null;
     const controls = new VectorFilterControls({
         documentContext: new FakeRasterControlDocument(),
-        inspection: { showFilter: () => {}, hideFilter: () => {}, updateLayerEditorName: () => {} },
+        inspection: { showFilter: () => {}, hideFilter: () => {}, updateFilterName: () => {} },
         getTarget: () => ({ key: record.entry.key, label: record.entry.label,
             fields: adapter.describeSource(record).fields, ...adapter.describeFilter(record),
             apply: candidate => adapter.applyFilterState(record, candidate),

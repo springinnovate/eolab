@@ -183,8 +183,6 @@ function canRetryRasterStatistics(error) {
  * @property {(enabled:boolean) => void} setFirstSampleHintEnabled Allow the first-sample hint and preview while browsing the map.
  * @property {(key:string) => boolean} openStyle Select a retained raster for
  * editing; return false when the key has no raster session.
- * @property {(key:string) => boolean} openPairedStyle Reveal the shared 2D
- * controls for a current pair member; return false for any other key.
  * @property {() => void} closeStyle Flush a pending edit and release its target.
  * @property {() => void} refreshStyle Refresh the editing target's availability
  * and percentile controls, discarding pending work if the target disappeared.
@@ -227,7 +225,6 @@ function canRetryRasterStatistics(error) {
  * @property {boolean} [styleEditingEnabled=true] Whether user actions may change appearance when the viewer opens.
  * @property {(message: string, item: Object) => void} onTileError Reports a
  * layer-specific tile error.
- * @property {(item:Object)=>void} [onTemporalInfo] Open Catalog details for a retained temporal dataset.
  * @property {(layers: Object[]) => void} [onLayersChange] Receives retained
  * layer snapshots after state changes.
  * @property {() => void} [onHistogramRequested] Notifies the composition root
@@ -300,7 +297,6 @@ export function initializeRasterViewer(
         onTileError,
         inspectionInitiallyEnabled = true,
         styleEditingEnabled = true,
-        onTemporalInfo = /** @param {Object} _item Temporal Catalog Item. @return {void} */ (_item) => {},
         onHistogramChange = () => {},
         onPointInspection = () => {},
         onSamplingAreaChange = () => {},
@@ -1968,7 +1964,7 @@ export function initializeRasterViewer(
             ? "2D compares the top two visible rasters. The map keeps its published colors."
             : bivariateMode.active
                 ? "2D analyzes the X/Y-badged rasters with coordinated colors " +
-                  "and blending at 100% opacity. Reorder Map contents to change " +
+                  "and blending at 100% opacity. Reorder Map layers to change " +
                   `the pair.${extraGuidance}`
                 : hasCategorical
                     ? "2D comparison is not available for categorical layers."
@@ -2165,7 +2161,7 @@ export function initializeRasterViewer(
             leafletMap.fitBounds([[south, west], [north, east]], {maxZoom: 15});
         },
         /** Open source details through composition. @param {Object} record Raster record. @return {void} */
-        info: record => record.state.temporal ? onTemporalInfo(record.state.temporal.item) : record.state.lifecycle?.info(),
+        info: record => record.state.lifecycle?.info(),
         /** Copy source lifetime identity and shared appearance for authorized Undo.
          * @param {Object} record Raster record. @return {Object} Source owner's restoration descriptor.
          */
@@ -2252,7 +2248,7 @@ export function initializeRasterViewer(
          * Saves shared analysis state first when this record is active.
          *
          * @param {Object} record Retained raster entry and interaction state.
-         * @return {{datasetKind:"raster",sourceOrigin:"upload"|"runArtifact"|"catalog",canInfo:boolean,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
+         * @return {{datasetKind:"raster",sourceOrigin:"upload"|"runArtifact"|"catalog",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
          * roleBadge:({label:"X"|"Y",description:string}|null),
          * legend:import("../map-layers/layer-stack-view.js").LayerLegend}}
          * Opacity in [0, 1], an optional paired-axis badge, and either a
@@ -2265,8 +2261,8 @@ export function initializeRasterViewer(
             const source = rasterSourceReference(record.state.item);
             const metadata = {source, bounds: record.state.item.bbox,
                 sourceOrigin: source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
-                canInfo: record.entry.item !== null || Boolean(record.state.temporal) || Boolean(record.state.lifecycle?.info),
-                ...(record.state.temporal ? {controls: record.state.temporal.controls.element,
+                canInfo: record.entry.item !== null || Boolean(record.state.lifecycle?.info),
+                ...(record.state.temporal ? {informationItem: record.state.temporal.item, controls: record.state.temporal.controls.element,
                     observationPeriod: record.state.item.observationPeriod,
                     timeline: source.time && (!styleEditingEnabled || !bivariateMode.active || bivariateMode.contains(record.entry.key)) ? {
                         name: record.entry.customName ?? record.state.temporal.item.properties.title ?? record.state.temporal.item.id,
@@ -3053,20 +3049,6 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Open the current pair's style disclosure without selecting or sampling.
-     * Uses the existing histogram navigation callback and controls adapter.
-     *
-     * @param {string} key Catalog identity of either current paired raster.
-     * @return {boolean} Whether this key belongs to the active 2D pair.
-     */
-    function openPairedStyle(key) {
-        if (!styleEditingEnabled || !bivariateMode.contains(key)) return false;
-        showHistogramWorkspace();
-        controlsView.openBivariateStyle();
-        return true;
-    }
-
-    /**
      * Flush any pending valid edit, cancel an uncommitted category import, and
      * release the explicit editing target.
      * The floating editor's DOM lifecycle is owned by MapLayerStyleEditor.
@@ -3385,11 +3367,6 @@ export function initializeRasterViewer(
                 : `${scopeDescription}: ${provenance}${excluded}. ` +
                   "Your current appearance was preserved."
         );
-        if (initialRangeApplied) {
-            controlsView.setAppearanceStatus(
-                "Initialized the color range from the whole-raster histogram."
-            );
-        }
         refreshActiveSessionPresentation();
     }
 
@@ -4207,7 +4184,7 @@ export function initializeRasterViewer(
             refreshSessionStatisticsForAppearance(session);
             renderBivariateAvailability();
             renderLayerStack();
-            controlsView.setAppearanceStatus("Restored continuous styling with its retained palette and range.");
+            controlsView.setAppearanceStatus("");
         }
         refreshStyle();
     }
@@ -4240,7 +4217,7 @@ export function initializeRasterViewer(
         renderBivariateAvailability();
         refreshStyle();
         renderLayerStack();
-        controlsView.setAppearanceStatus("Applied categorical styling.");
+        controlsView.setAppearanceStatus("");
     }
 
     /**
@@ -4285,9 +4262,6 @@ export function initializeRasterViewer(
             paletteName
         );
         commitRasterStyle();
-        controlsView.setAppearanceStatus(
-            `Applied the ${RASTER_COLOR_PALETTES[paletteName].label} palette.`
-        );
     }
 
     /**
@@ -4303,7 +4277,6 @@ export function initializeRasterViewer(
         if (session.key === activeLayerKey) rasterStyleWasEdited = true;
         resetRasterStyle();
         commitRasterStyle();
-        controlsView.setAppearanceStatus("Restored the initial colors and range.");
     }
 
     /**
@@ -5277,7 +5250,6 @@ export function initializeRasterViewer(
                 () => loadStatistics(item, area, signal, undefined, null, range), signal, clock);
             return result.windowHistogram;
         },
-        onOpenHistogram: showHistogramWorkspace,
         onRetryStatistics: handleRetryStatistics,
         /**
          * Retry the active histogram or a visible secondary raster's request.
@@ -5362,7 +5334,6 @@ export function initializeRasterViewer(
         exploreAt,
         openStyle,
         setStyleEditingEnabled,
-        openPairedStyle,
         closeStyle,
         refreshStyle,
         activateAnalysis,

@@ -1,5 +1,7 @@
 import { buildLegendSymbol, buildLegendGradient, buildLegendContents } from "./legend-view.js";
 
+import { createLayerActionIcon } from "./action-icon.js";
+
 /**
  * Accessible DOM presentation for the retained map-layer stack.
  *
@@ -33,6 +35,7 @@ import { buildLegendSymbol, buildLegendGradient, buildLegendContents } from "./l
  * @property {boolean} isCustom Whether this is a user-created Custom layer rather than an ordinary Catalog layer.
  * @property {"upload"|"catalog"|"runArtifact"} [sourceOrigin] Source owner's origin, independent of Custom presentation.
  * @property {{collection:string,id:string}|null} item Catalog identity, or null for an owner-supplied layer.
+ * @property {Object} [informationItem] Catalog metadata for a locally retained temporal observation.
  * @property {string} datasetKind Owner-reported layer type.
  * @property {{calculations:boolean}} [capabilities] Whether the raster supports statistics and clip downloads.
  * @property {boolean} visible Independent map visibility.
@@ -57,7 +60,6 @@ import { buildLegendSymbol, buildLegendGradient, buildLegendContents } from "./l
  * @property {string} [typeLabel] Owner-supplied type or origin label.
  * @property {string} [attribution] Shared-layer provenance.
  * @property {{id:string,label:string,actionLabel?:string}} [group] Owner-supplied grouping and optional composed action; headers follow contiguous drawing order.
- * @property {string} [stylePanelId] Owning style panel identifier.
  * @property {HTMLElement} [detailsControl] Retained owner action replacing Catalog Info.
  * @property {HTMLElement} [primaryControl] Retained owner main action.
  * @property {HTMLElement} [controls] Retained owner controls below the action strip.
@@ -90,8 +92,8 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(key: string) => void} [onCalculate] Open raster summarization through composition.
  * @property {(key: string) => void} [onAddView] Add an independent view of the same source.
  * @property {(key: string) => void} onZoom Fit the map to one retained layer.
- * @property {(key: string) => void} onInfo Open one retained layer's Catalog
- * Item details.
+ * @property {(key: string) => void} onSourceInfo Open the source owner for a local result or upload.
+ * @property {(layer: MapLayerStackSnapshot) => void} onInfo Open information for the displayed view.
  * @property {(id:string)=>void} [onGroupAction] Open the owner-supplied group action through composition.
  * @property {(key: string) => void} onCopyStyle Copy one retained layer style.
  * @property {(key: string) => void} onPasteStyle Paste onto one retained layer.
@@ -105,7 +107,7 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(order:"name-ascending"|"name-descending"|"visible-first"|"layer-type")=>void} onSort Sort the drawing stack once.
  * @property {(key:string,name:string|null)=>void} onRename Set a catalog layer's custom name; null restores its source name.
  * @property {(key: string) => void} onRemove Remove one retained layer.
- * @property {(removal:LayerRemoval)=>void} onUndoRemove Restore the layer belonging to this card.
+ * @property {(removal:LayerRemoval, options?:{focusRestoredLayer?:boolean})=>void} onUndoRemove Restore a removed view, optionally keeping focus with the calling control.
  * @property {(removal:LayerRemoval)=>void} onDismissRemoval Close this card and forget its Undo.
  *
  * @typedef {Object} LayerRemoval
@@ -128,6 +130,14 @@ export class MapLayerStackView {
      */
     constructor(documentContext = globalThis.document, { allowRemoval = true } = {}) {
         this.allowRemoval = allowRemoval;
+        this.styleTarget = null;
+        this.dataRemoval = requireLayerStackElement(documentContext, "#data-removal");
+        this.dataUndo = this.dataRemoval.querySelector("button");
+        this.dataUndo.addEventListener("click", () => {
+            if (this.dataUndo.getAttribute("aria-disabled") !== "true") {
+                this.handlers?.onUndoRemove(this.latestRemoval, {focusRestoredLayer: false});
+            }
+        });
         this.documentContext = documentContext;
         this.filterIndicators = documentContext.querySelector("#map-filter-indicators");
         /** @type {Map<string,{root:HTMLDivElement,label:HTMLElement,summary:HTMLSpanElement,edit:HTMLButtonElement}>} Stable filter controls in the persistent map toolbar. */
@@ -216,10 +226,22 @@ export class MapLayerStackView {
      * Keep each removed layer's card in place and update its Undo, dismissal and retry controls.
      * @param {LayerRemoval[]} removals Outstanding removals in top-first card order.
      * @param {LayerRemoval|null} restoring Card currently being restored through its source owner.
+     * @param {LayerRemoval|undefined} latest Most recently removed layer available to Undo from Add data.
      * @return {void}
      */
-    showRemovals(removals, restoring) {
+    showRemovals(removals, restoring, latest) {
         if (!this.allowRemoval) return;
+        this.latestRemoval = latest;
+        if (!latest && this.documentContext.activeElement === this.dataUndo) {
+            this.documentContext.querySelector("#toggle-catalog-workspace").focus({preventScroll: true});
+        }
+        this.dataRemoval.hidden = !latest;
+        if (latest) {
+            this.dataRemoval.querySelector("span").textContent = latest.error ?? (latest === restoring
+                ? `Restoring ${latest.snapshot.label}…` : `Removed ${latest.snapshot.label}`);
+            this.dataUndo.setAttribute("aria-label", `Undo removal of ${latest.snapshot.label}`);
+            this.dataUndo.setAttribute("aria-disabled", String(restoring !== null));
+        }
         const cards = new Map();
         for (const removal of removals) {
             const card = this.removalCards.get(removal) ?? this.#createRemovalCard(removal);
@@ -248,7 +270,7 @@ export class MapLayerStackView {
             card.row.remove();
             if (next && scrollTop > 0) this.scrollContainer.scrollTop = scrollTop;
             if (transferFocus) {
-                const target = neighbor?.querySelector(".map-layer-remove-button") ??
+                const target = neighbor?.querySelector('[data-layer-action="reorder"], .map-layer-remove-button') ??
                     this.documentContext.querySelector("#toggle-map-layers") ?? this.status;
                 target.focus({ preventScroll: true });
             }
@@ -478,9 +500,9 @@ export class MapLayerStackView {
     }
 
     /**
-     * Replace the polite stack announcement.
+     * Show an error or keyboard instruction below the layer list. Pass an empty string to clear it.
      *
-     * @param {string} message User-facing state change or error.
+     * @param {string} message Visible feedback, also announced to screen readers.
      * @return {void}
      */
     setStatus(message) {
@@ -496,11 +518,9 @@ export class MapLayerStackView {
      * @return {void}
      */
     #renderCounts(layers) {
-        const parts = ["raster", "vector", "annotation"].flatMap((kind) => {
-            const count = layers.filter((layer) => layer.datasetKind === kind).length;
-            return count === 0 ? [] : [`${count} ${kind === "annotation" ? "polygon layer" : kind}${count === 1 ? "" : "s"}`];
-        });
-        this.counts.textContent = `· ${parts.length === 0 ? "Empty" : parts.join(" · ")}`;
+        this.counts.textContent = String(layers.length);
+        this.counts.title = `${layers.length} map layer${layers.length === 1 ? "" : "s"}`;
+
     }
 
     /**
@@ -606,44 +626,27 @@ export class MapLayerStackView {
             row,
             focusTargets
         );
-        const label = this.documentContext.createElement("span");
-        label.className = "raster-layer-visibility";
         const visibility = this.documentContext.createElement("input");
-        visibility.id = `map-layer-visible-${encodeURIComponent(layer.key)}`;
         visibility.type = "checkbox";
+        visibility.className = "layer-eye";
         visibility.checked = layer.visible;
         visibility.dataset.layerKey = layer.key;
         visibility.dataset.layerAction = "visibility";
         visibility.setAttribute("aria-label", `${accessibleName} visible`);
-        visibility.addEventListener("change", () =>
-            this.handlers?.onVisibility(layer.key, visibility.checked)
-        );
+        visibility.title = `${layer.visible ? "Hide" : "Show"} ${layer.label} on the map`;
+        visibility.addEventListener("change", () => this.handlers?.onVisibility(layer.key, visibility.checked));
         this.#rememberFocusTarget(focusTargets, visibility);
-        const name = this.documentContext.createElement("span");
+        const name = this.#button(layer.label, `Layer information for ${layer.label}`, layer.key, "name",
+            () => this.handlers?.onInfo(layer), focusTargets);
         name.className = "raster-layer-name";
-        name.title = accessibleName;
-        const nameLabel = this.documentContext.createElement("label");
-        nameLabel.htmlFor = visibility.id;
-        nameLabel.textContent = layer.label;
-        name.append(nameLabel);
-        if (layer.group) {
-            name.tabIndex = 0;
-            name.dataset.layerKey = layer.key; name.dataset.layerAction = "name";
-            this.#rememberFocusTarget(focusTargets, name);
-        }
-        const title = this.documentContext.createElement("span");
+        name.title = `${layer.label} · Layer information`;
+        const title = this.documentContext.createElement("div");
         title.className = "map-layer-title";
         title.append(name);
-        label.append(title);
         const kind = this.documentContext.createElement("span");
         kind.className = "map-layer-kind";
-        kind.textContent = `${layer.isCustom ? "Custom" : "Catalog"} · ${typeLabel}`;
-        if (layer.sourceOrigin === "upload") {
-            const origin = this.documentContext.createElement("span");
-            origin.className = "map-layer-source-origin";
-            origin.textContent = "Uploaded by you";
-            title.append(origin);
-        }
+        kind.textContent = layer.sourceOrigin === "upload" ? `Uploaded ${typeLabel.toLowerCase()}` : typeLabel;
+        kind.title = `${layer.sourceOrigin === "upload" ? "Your uploads" : layer.isCustom ? "Custom" : "Catalog"} · ${typeLabel}`;
         if (layer.roleBadge !== null && layer.roleBadge !== undefined) {
             const roleBadge = this.documentContext.createElement("span");
             roleBadge.className = "map-layer-role-badge";
@@ -652,62 +655,25 @@ export class MapLayerStackView {
             roleBadge.setAttribute("aria-label", layer.roleBadge.description);
             title.append(roleBadge);
         }
-        const primary = this.documentContext.createElement("div");
-        primary.className = "map-layer-primary-row";
-        const identity = this.documentContext.createElement("div");
-        identity.className = "map-layer-identity";
-        primary.append(identity);
+        const details = this.#buildDetails(layer, focusTargets);
+        const layerActions = details.panel;
         const stylePreview = this.#buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
-        const zoom = this.#iconButton(
-            "zoom", `Zoom to ${accessibleName}`, layer.key, "zoom",
-            () => this.handlers?.onZoom(layer.key), focusTargets
-        );
-        zoom.title = `Zoom to ${layer.label}`;
-        zoom.classList.add("map-layer-zoom");
-        const visibilityZoom = this.documentContext.createElement("div");
-        visibilityZoom.className = "map-layer-visibility-zoom";
-        visibilityZoom.append(visibility, zoom);
-        identity.append(visibilityZoom, label);
+        const zoom = this.#button("", `Zoom to ${accessibleName}`, layer.key, "zoom",
+            () => this.handlers?.onZoom(layer.key), focusTargets);
+        const informationLabel = `${typeLabel} information`;
+        layerActions.append(this.#button(informationLabel, `${informationLabel} for ${accessibleName}`,
+            layer.key, "info", () => this.handlers?.onInfo(layer), focusTargets));
+        if (layer.item === null && layer.canInfo && !layer.detailsControl) {
+            const sourceLabel = layer.sourceOrigin === "upload" ? "Manage upload" :
+                layer.sourceOrigin === "runArtifact" || layer.group ? "View source run" : "Source information";
+            layerActions.append(this.#button(sourceLabel, `${sourceLabel} for ${layer.label}`,
+                layer.key, "source-info", () => this.handlers?.onSourceInfo(layer.key), focusTargets));
+        }
         if (layer.item !== null || layer.sourceName) {
-            const rename = this.#iconButton(
-                "rename", `Rename ${accessibleName}`, layer.key, "rename",
-                () => this.#openRenameEditor(layer), focusTargets,
-            );
-            rename.classList.add("map-layer-rename");
-            const lastSpace = layer.label.lastIndexOf(" ");
-            nameLabel.textContent = lastSpace === -1 ? "" : layer.label.slice(0, lastSpace + 1);
-            const tail = this.documentContext.createElement("span");
-            tail.className = "map-layer-name-tail";
-            const lastWord = this.documentContext.createElement("label");
-            lastWord.htmlFor = visibility.id;
-            lastWord.textContent = layer.label.slice(lastSpace + 1);
-            tail.append(lastWord, rename);
-            name.append(tail);
+            layerActions.append(this.#button("Rename layer", `Rename ${accessibleName}`, layer.key, "rename",
+                () => this.#openRenameEditor(layer), focusTargets));
         }
-        identity.append(kind);
-        const informationLabel = layer.datasetKind === "raster" ? "Raster information" : "Vector information";
-        const info = layer.detailsControl || layer.canInfo === false ? null : this.#button(
-            informationLabel, `${informationLabel} for ${accessibleName}`, layer.key, "info",
-            () => this.handlers?.onInfo(layer.key), focusTargets
-        );
         const legend = this.#buildLegend(layer, focusTargets, stylePreview);
-        if (this.allowRemoval) {
-            const remove = this.#button(
-                "×",
-                `Remove from map: ${accessibleName}`,
-                layer.key,
-                "remove",
-                () => this.handlers?.onRemove(layer.key),
-                focusTargets
-            );
-            remove.classList.add("map-layer-remove-button");
-            remove.title = `Remove from map: ${layer.label}`;
-            primary.append(remove);
-        }
-        const rowActions = this.documentContext.createElement("div");
-        rowActions.className = "map-layer-row-actions";
-        const layerActions = this.documentContext.createElement("div");
-        layerActions.className = "map-layer-data-actions";
         const filter = layer.canFilter ? this.#button(
             "Filter", `${layer.filterActive ? "Edit active filter for" : "Filter"} ${accessibleName}`,
             layer.key, "filter", () => this.handlers?.onFilter?.(layer.key), focusTargets,
@@ -716,11 +682,11 @@ export class MapLayerStackView {
             filter.classList.add("map-layer-filter-action");
             filter.classList.toggle("has-active-filter", Boolean(layer.filterActive));
         }
-        // Local editors supply their own Edit/Details action instead of the catalog Info action.
-        layerActions.append(
-            ...(layer.detailsControl ? [layer.detailsControl] : []),
-            ...(filter ? [filter] : []),
-        );
+        if (layer.detailsControl) {
+            this.#decorateOwnerCommand(layer.detailsControl);
+            layerActions.append(layer.detailsControl);
+        }
+        if (filter) layerActions.append(filter);
         if (layer.canEditFieldDisplay && layer.styleEditingEnabled !== false) {
             const edit = this.#button("Edit units and field names", `Edit units and field names for ${accessibleName}`,
                 layer.key, "edit-field-display", () => this.handlers?.onEditFieldDisplay?.(layer.key), focusTargets);
@@ -756,8 +722,8 @@ export class MapLayerStackView {
             const enabled = layer.isCustom && layer.canCalculateFields;
             const help = !layer.isCustom ? "Duplicate this vector to calculate custom fields."
                 : enabled ? "Field calculator" : "Field calculator is unavailable for this vector.";
-            const calculator = this.#iconButton(
-                "calculator", `Field calculator for ${layer.label}`, layer.key, "field-calculator",
+            const calculator = this.#button(
+                "Field calculator", `Field calculator for ${layer.label}`, layer.key, "field-calculator",
                 () => {
                     if (enabled) {
                         this.#hideActionTooltip();
@@ -768,30 +734,28 @@ export class MapLayerStackView {
             calculator.setAttribute("aria-disabled", String(!enabled));
             layerActions.append(calculator, this.#buildActionTooltip(calculator, help, 100));
         }
-        const utilities = this.documentContext.createElement("div");
-        utilities.className = "map-layer-utility-actions";
-        utilities.append(
+        layerActions.append(
             ...(layer.capabilities?.calculations ? [this.#button(
                 "Statistics", "Calculate statistics for " + accessibleName, layer.key,
                 "calculate", () => this.handlers?.onCalculate?.(layer.key), focusTargets,
             )] : []),
             ...(legend ? [legend.trigger] : []),
-            ...(info ? [info] : []),
         );
-        const details = this.#buildDetails(layer, utilities, focusTargets);
         if (legend) details.panel.append(legend.panel);
-        layerActions.append(details.trigger);
-        rowActions.prepend(layerActions);
-        if (layer.styleEditingEnabled !== false) {
-            rowActions.prepend(this.#buildStyleActions(layer, accessibleName, stylePreview, focusTargets));
-        } else if (stylePreview) {
-            identity.append(stylePreview);
+        if (layer.primaryControl) {
+            for (const button of layer.primaryControl.querySelectorAll("[data-layer-command-icon]")) {
+                this.#decorateOwnerCommand(button);
+            }
+            details.panel.append(layer.primaryControl);
         }
-        row.append(reorder);
-        row.append(primary);
-        if (layer.primaryControl) row.append(layer.primaryControl);
-        row.append(rowActions);
-        row.append(details.panel);
+        row.append(reorder, visibility, zoom, title);
+        if (layer.styleEditingEnabled !== false) {
+            this.#appendStyleActions(layer, accessibleName, stylePreview, focusTargets, row, details.panel);
+        } else if (stylePreview) {
+            row.append(stylePreview);
+        }
+        row.append(details.trigger, details.panel);
+        title.append(kind);
         if (this.renameEditor?.key === layer.key) row.append(this.renameEditor.form);
         if (layer.filterStatus) {
             const filterStatus = this.#button(
@@ -801,7 +765,13 @@ export class MapLayerStackView {
             filterStatus.classList.add("map-layer-filter-status");
             row.append(filterStatus);
         }
-        if (layer.controls) row.append(layer.controls);
+        if (layer.controls) details.panel.append(layer.controls);
+        if (this.allowRemoval) {
+            const remove = this.#button("Remove from map", `Remove from map: ${accessibleName}`, layer.key,
+                "remove", () => this.handlers?.onRemove(layer.key), focusTargets);
+            remove.classList.add("layer-remove-action");
+            details.panel.append(remove);
+        }
         if (layer.error) {
             const error = this.documentContext.createElement("p");
             error.className = "raster-layer-error";
@@ -817,20 +787,17 @@ export class MapLayerStackView {
      * @param {string} accessibleName Layer name and type used by action labels.
      * @param {HTMLElement|null} stylePreview Decorative legend key for the Style button.
      * @param {Map<string,HTMLElement>} focusTargets Keyboard destinations after the card refreshes.
-     * @return {HTMLDivElement} Group of style actions and their help.
+     * @param {HTMLElement} row Visible swatch and compatible Paste destination.
+     * @param {HTMLElement} details Menu containing Copy and its explanation.
+     * @return {void}
      */
-    #buildStyleActions(layer, accessibleName, stylePreview, focusTargets) {
-        const style = this.#button(
-            "Style", `Style ${accessibleName}`, layer.key, "style",
-            () => this.handlers?.onStyle(layer.key), focusTargets
-        );
+    #appendStyleActions(layer, accessibleName, stylePreview, focusTargets, row, details) {
+        const style = this.#button("", `Style ${accessibleName}`, layer.key, "style",
+            () => this.handlers?.onStyle(layer.key), focusTargets);
         style.classList.add("map-layer-style-action");
         if (stylePreview) style.prepend(stylePreview);
-        if (layer.stylePanelId) style.setAttribute("aria-controls", layer.stylePanelId);
-        else if (!layer.controls) {
-            style.setAttribute("aria-haspopup", "dialog");
-            style.setAttribute("aria-controls", "layer-style-editor");
-        }
+        style.setAttribute("aria-controls", "layer-style-editor");
+        style.setAttribute("aria-expanded", String(layer.key === this.styleTarget));
         const clipboard = layer.styleClipboard ?? {
             canCopy: false,
             canPaste: false,
@@ -838,71 +805,34 @@ export class MapLayerStackView {
             sourceLabel: null,
             pasteReason: "Pasting styles is unavailable for this layer.",
         };
-        const copyStyle = this.#iconButton(
-            "copy",
-            `Copy style from ${accessibleName}`,
-            layer.key,
-            "copy-style",
-            () => { if (clipboard.canCopy) this.handlers?.onCopyStyle(layer.key); },
-            focusTargets
-        );
-        copyStyle.classList.add("map-layer-clipboard-action");
+        row.append(style);
+        const copyStyle = this.#button("Copy style", `Copy style from ${accessibleName}`, layer.key, "copy-style",
+            () => { if (clipboard.canCopy) this.handlers?.onCopyStyle(layer.key); }, focusTargets);
         copyStyle.setAttribute("aria-disabled", String(!clipboard.canCopy));
-        const pasteStyle = this.#iconButton(
-            "paste",
-            `Paste style onto ${accessibleName}`,
-            layer.key,
-            "paste-style",
-            () => { if (clipboard.canPaste && !clipboard.pasting) this.handlers?.onPasteStyle(layer.key); },
-            focusTargets
-        );
-        pasteStyle.classList.add("map-layer-clipboard-action");
-        pasteStyle.setAttribute("aria-disabled", String(!clipboard.canPaste || clipboard.pasting));
-        pasteStyle.setAttribute("aria-busy", String(clipboard.pasting));
-        const styleActions = this.documentContext.createElement("div");
-        styleActions.className = "map-layer-style-actions";
-        styleActions.setAttribute("role", "group");
-        styleActions.setAttribute("aria-label", `Style controls for ${layer.label}`);
-        styleActions.append(
-            style, copyStyle, pasteStyle,
-            this.#buildActionTooltip(copyStyle, clipboard.canCopy
-                ? `Copy style and opacity from ${layer.label}.`
-                : "Copying styles is unavailable for this layer."),
-            this.#buildActionTooltip(pasteStyle, clipboard.pasteReason ??
-                (clipboard.canPaste ? `Paste style and opacity from ${clipboard.sourceLabel}.` : "Copy a style first.")),
-        );
-        return styleActions;
+        details.append(copyStyle, this.#buildActionTooltip(copyStyle, clipboard.canCopy
+            ? `Copy style and opacity from ${layer.label}.` : "Copying styles is unavailable for this layer."));
+        if (clipboard.canPaste || clipboard.pasting) {
+            const paste = this.#button("Paste", `Paste style onto ${accessibleName}`, layer.key, "paste-style",
+                () => { if (clipboard.canPaste && !clipboard.pasting) this.handlers?.onPasteStyle(layer.key); }, focusTargets);
+            paste.setAttribute("aria-disabled", String(clipboard.pasting));
+            paste.setAttribute("aria-busy", String(clipboard.pasting));
+            row.append(paste, this.#buildActionTooltip(paste, clipboard.pasteReason ??
+                `Paste style and opacity from ${clipboard.sourceLabel}.`));
+        }
     }
 
-    /**
-     * Build More actions with distinct source information and owner attribution.
-     * The card already shows the full name and data type; repeat neither here.
-     * Source identity and action permissions remain unchanged.
-     * @param {MapLayerStackSnapshot} layer Current owner-supplied presentation.
-     * @param {HTMLDivElement} utilities Statistics, legend and source information actions.
+    /** Build the More disclosure and restore its open state after a layer refresh.
+     * @param {MapLayerStackSnapshot} layer Retained layer that owns the menu.
      * @param {Map<string,Element>} focusTargets Controls keyed for focus restoration.
-     * @return {{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement}} Details controls and current expansion state.
+     * @return {{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement}} Named menu and its toggle.
      */
-    #buildDetails(layer, utilities, focusTargets) {
+    #buildDetails(layer, focusTargets) {
         const panel = this.documentContext.createElement("div");
         panel.className = "map-layer-details";
         panel.id = `map-layer-details-${encodeURIComponent(layer.key)}`;
         panel.setAttribute("role", "group");
         panel.setAttribute("aria-label", `More actions for ${layer.label}`);
-        if (layer.sourceName && layer.sourceName !== layer.label) {
-            const source = this.documentContext.createElement("p");
-            source.className = "map-layer-source";
-            source.textContent = `${layer.isCustom ? "Based on" : "Source"}: ${layer.sourceName}`;
-            panel.append(source);
-        }
-        if (layer.attribution) {
-            const attribution = this.documentContext.createElement("p");
-            attribution.className = "map-layer-attribution";
-            attribution.textContent = layer.attribution;
-            panel.append(attribution);
-        }
-        panel.append(utilities);
-        const trigger = this.#button("More actions", `More actions for ${layer.label}`, layer.key, "details",
+        const trigger = this.#button("•••", `More actions for ${layer.label}`, layer.key, "details",
             () => this.#toggleDetails(layer.key, !this.details.get(layer.key)?.expanded), focusTargets);
         trigger.setAttribute("aria-controls", panel.id);
         const state = { expanded: this.details.get(layer.key)?.expanded ??
@@ -921,7 +851,7 @@ export class MapLayerStackView {
     }
 
     /**
-     * Show or hide source details without changing layer state or focus.
+     * Show one layer’s More commands or close them, preserving focus and map state.
      * @param {string} key Retained layer identity with rendered details.
      * @param {boolean} expanded Whether details and utility actions are visible.
      * @return {void}
@@ -932,6 +862,38 @@ export class MapLayerStackView {
         state.expanded = expanded;
         state.trigger.setAttribute("aria-expanded", String(expanded));
         state.panel.hidden = !expanded;
+        if (expanded) {
+            for (const [otherKey, other] of this.details) {
+                if (otherKey !== key && other.expanded) this.#toggleDetails(otherKey, false);
+            }
+        }
+    }
+
+    /** Reflect which layer has an open appearance sheet, including rows rebuilt during edits.
+     * @param {string|null} key Retained layer key, or null after dismissal.
+     * @return {void}
+     */
+    setStyleTarget(key) {
+        this.styleTarget = key;
+        for (const button of this.list.querySelectorAll('[data-layer-action="style"]')) {
+            button.setAttribute("aria-expanded", String(button.dataset.layerKey === key));
+        }
+    }
+
+    /** Reveal one specific retained row without changing visibility, order or map bounds.
+     * @param {string} key Retained view key, including duplicate and temporal views.
+     * @param {boolean} [showActions=false] Expand the layer tools for further editing.
+     * @return {void}
+     */
+    revealLayer(key, showActions = false) {
+        const row = [...this.list.children].find(element => element.dataset.layerKey === key);
+        if (!row) return;
+        if (showActions) this.#toggleDetails(key, true);
+        row.scrollIntoView({block: "nearest"});
+        row.querySelector('[data-layer-action="reorder"]').focus({preventScroll: true});
+        if (!this.documentContext.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            row.animate([{backgroundColor: "var(--surface-selected)"}, {backgroundColor: "transparent"}], {duration: 1300});
+        }
     }
 
     /** Return the current Download button after a map row is replaced, or null if the action is unavailable.
@@ -1109,7 +1071,7 @@ export class MapLayerStackView {
         handle.type = "button";
         handle.className = "map-layer-drag-handle";
         handle.textContent = "⠿";
-        handle.title = "Drag to reorder. Keyboard: Space, arrow keys, Space.";
+        handle.title = "Drag to reorder or click to choose a position. Keyboard: Space, arrow keys, Space.";
         handle.dataset.layerKey = layer.key;
         handle.dataset.layerAction = "reorder";
         const keyboardPickedUp = this.keyboardDrag?.key === layer.key;
@@ -1143,6 +1105,9 @@ export class MapLayerStackView {
         handle.addEventListener("lostpointercapture", (event) =>
             this.#finishPointerDrag(event, true, handle)
         );
+        handle.addEventListener("click", event => {
+            if (event.detail === 0 && !this.keyboardDrag) this.#choosePosition(layer.key, index);
+        });
         handle.addEventListener("keydown", (event) =>
             this.#handleReorderKey(event, layer, index, layerCount, row, handle)
         );
@@ -1226,7 +1191,41 @@ export class MapLayerStackView {
         this.#clearDragClasses();
         if (!cancelled && drag.targetIndex !== drag.sourceIndex) {
             this.handlers?.onReorder(drag.key, drag.targetIndex);
+        } else if (!cancelled) {
+            this.#choosePosition(drag.key, drag.sourceIndex);
         }
+    }
+
+    /** Let a user choose an absolute drawing position from the same grip used for dragging.
+     * @param {string} key Retained view key.
+     * @param {number} index Current top-first position.
+     * @return {void}
+     */
+    #choosePosition(key, index) {
+        if (this.layers.length < 2) return;
+        const { panel } = this.details.get(key);
+        this.#toggleDetails(key, true);
+        let select = panel.querySelector(".layer-position select");
+        if (!select) {
+            const label = this.documentContext.createElement("label");
+            label.className = "layer-position";
+            label.append("Drawing position ");
+            select = this.documentContext.createElement("select");
+            for (const [position, layer] of this.layers.entries()) {
+                const option = this.documentContext.createElement("option");
+                option.value = String(position);
+                option.textContent = `${position + 1} · ${layer.label}`;
+                select.append(option);
+            }
+            select.value = String(index);
+            select.addEventListener("change", () => {
+                this.handlers.onReorder(key, Number(select.value));
+                this.revealLayer(key);
+            });
+            label.append(select);
+            panel.prepend(label);
+        }
+        select.focus();
     }
 
     /**
@@ -1249,7 +1248,7 @@ export class MapLayerStackView {
                 this.keyboardDrag = null;
                 row.classList.remove("is-dragging");
                 handle.setAttribute("aria-pressed", "false");
-                this.setStatus(
+                this.announceStatus(
                     `${layer.label} dropped at position ${index + 1} of ` +
                     `${layerCount}.`
                 );
@@ -1289,7 +1288,7 @@ export class MapLayerStackView {
             if (originIndex !== index) {
                 this.handlers?.onReorder(layer.key, originIndex);
             }
-            this.setStatus(`${layer.label} reordering cancelled.`);
+            this.announceStatus(`${layer.label} reordering cancelled.`);
         }
     }
 
@@ -1424,8 +1423,8 @@ export class MapLayerStackView {
         trigger.classList.add("map-layer-legend-trigger");
         trigger.title = `Show legend for ${layer.label}`;
         trigger.setAttribute("aria-controls", panel.id);
-        const collapse = this.#iconButton(
-            "collapse", `Collapse legend for ${layer.label}`, layer.key, "legend-collapse",
+        const collapse = this.#button(
+            "", `Collapse legend for ${layer.label}`, layer.key, "legend-collapse",
             () => this.#toggleLegend(layer.key, false), focusTargets,
         );
         collapse.classList.add("map-layer-legend-collapse");
@@ -1494,43 +1493,14 @@ export class MapLayerStackView {
         if (moveFocus) (expanded ? state.panel.children[0] : state.trigger).focus({ preventScroll: true });
     }
 
-    /**
-     * Create a direct utility action with a decorative SVG and explicit accessible name.
-     * Tooltips describe the same intent; callers may supply a disabled-state reason.
-     * @param {"zoom"|"rename"|"copy"|"paste"|"collapse"|"calculator"} icon Local utility symbol.
-     * @param {string} accessibleName Complete layer-specific action description.
-     * @param {string} key Stable layer identity.
-     * @param {string} action Stable intent/focus identity.
-     * @param {()=>void} callback Existing owner intent callback.
-     * @param {Map<string,Element>} focusTargets Rendered focus targets.
-     * @return {HTMLButtonElement} Named utility button with a tooltip.
+    /** Add the declared menu symbol when an owner supplies its own persistent button.
+     * @param {HTMLButtonElement} button Action shared with the source editor.
+     * @return {void}
      */
-    #iconButton(icon, accessibleName, key, action, callback, focusTargets) {
-        const paths = {
-            zoom: "M8 3H3v5m0-5 5 5m8-5h5v5m0-5-5 5M3 16v5h5m-5 0 5-5m13 0v5h-5m5 0-5-5",
-            rename: "m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14v6Z",
-            copy: "M9 9h12v12H9ZM15 9V3H3v12h6",
-            paste: "M9 3H6v18h14V3h-3M9 2h8v4H9Zm2 8h5m-5 4h5",
-            collapse: "m6 15 6-6 6 6",
-            calculator: "M5 2h14v20H5ZM8 5h8v4H8ZM8 13h1m6 0h1m-8 4h1m6 0h1",
-        };
-        const button = this.#button("", accessibleName, key, action, callback, focusTargets);
-        button.classList.add("map-layer-icon-button");
-        button.title = accessibleName;
-        const svg = this.documentContext.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("viewBox", "0 0 24 24");
-        svg.setAttribute("aria-hidden", "true");
-        svg.setAttribute("focusable", "false");
-        const path = this.documentContext.createElementNS("http://www.w3.org/2000/svg", "path");
-        path.setAttribute("d", paths[icon]);
-        path.setAttribute("fill", "none");
-        path.setAttribute("stroke", "currentColor");
-        path.setAttribute("stroke-width", "1.7");
-        path.setAttribute("stroke-linecap", "round");
-        path.setAttribute("stroke-linejoin", "round");
-        svg.append(path);
-        button.append(svg);
-        return button;
+    #decorateOwnerCommand(button) {
+        if (button.dataset.layerCommandIcon && !button.querySelector("svg")) {
+            button.prepend(createLayerActionIcon(this.documentContext, button.dataset.layerCommandIcon));
+        }
     }
 
     /**
@@ -1549,6 +1519,12 @@ export class MapLayerStackView {
         button.type = "button";
         button.className = "secondary-button";
         button.textContent = text;
+        const icon = createLayerActionIcon(this.documentContext, action);
+        if (icon) {
+            button.classList.add("map-layer-icon-button");
+            button.prepend(icon);
+        }
+        button.title = accessibleName;
         button.setAttribute("aria-label", accessibleName);
         button.dataset.layerKey = key;
         button.dataset.layerAction = action;

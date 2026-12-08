@@ -34,7 +34,7 @@ function fixture({inline = false, source = {collectionId: "vectors", itemId: "co
         };
     }
     const controls = new VectorFilterControls({documentContext: document, host, getTarget: () => target,
-        inspection: {showFilter() {}, hideFilter() {}, updateLayerEditorName() {}},
+        inspection: {showFilter() {}, hideFilter() {}, updateFilterName() {}},
         setTimer: (handler, delay) => { const id = ++sequence; timers.set(id, {handler, delay}); return id; },
         clearTimer: id => timers.delete(id),
         loadValues: (source, query, signal) => new Promise((resolve, reject) => requests.push({source, query, signal, resolve, reject})),

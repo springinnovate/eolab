@@ -144,7 +144,7 @@ test("Add condition selects a filtered polygon view and keeps the choice after c
     let drawn = null;
     const editor = new VectorFilterControls({documentContext: doc, getTarget: () => target,
         getPolygonLayers: () => layers, drawPolygon: async () => drawn,
-        inspection: {showFilter() {}, hideFilter() {}, updateLayerEditorName() {}}, setTimer: () => 1, clearTimer() {}});
+        inspection: {showFilter() {}, hideFilter() {}, updateFilterName() {}}, setTimer: () => 1, clearTimer() {}});
     editor.open("parcels");
     editor.add.dispatchEvent(new Event("click"));
     assert.equal(editor.conditionChoices.hidden, false);

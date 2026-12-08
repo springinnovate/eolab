@@ -71,7 +71,13 @@ export class FakeRasterControlElement extends EventTarget {
      * @return {void}
      */
     append(...children) {
-        for (const child of children) this.appendChild(child);
+        for (const child of children) {
+            if (typeof child === "string") {
+                const text = this.ownerDocument.createElement("#text");
+                text.textContent = child;
+                this.appendChild(text);
+            } else this.appendChild(child);
+        }
     }
 
     /** Insert an SVG child for D3's DOM data join.
@@ -97,6 +103,30 @@ export class FakeRasterControlElement extends EventTarget {
      * @return {FakeRasterControlElement|null} Parent element, or null when detached.
      */
     get parentElement() { return this.parentNode ?? null; }
+
+    /** @return {FakeRasterControlElement|null} First attached child, or null when empty. */
+    get firstElementChild() { return this.children[0] ?? null; }
+
+    /** Find this element's nearest enclosing tag.
+     * @param {string} tagName Tag name used by the control.
+     * @return {FakeRasterControlElement|null} Matching element or null.
+     */
+    closest(tagName) {
+        for (let node = this; node; node = node.parentElement) {
+            if (node.tagName === tagName) return node;
+        }
+        return null;
+    }
+
+    /** Copy a menu option with its native value and text into another palette selector.
+     * @return {FakeRasterControlElement} Detached copy of this option.
+     */
+    cloneNode() {
+        const copy = this.ownerDocument.createElement(this.tagName);
+        copy.value = this.value;
+        copy.textContent = this.textContent;
+        return copy;
+    }
 
     /** Insert children ahead of the existing contents.
      * @param {...FakeRasterControlElement} children Children to attach.
@@ -230,6 +260,21 @@ export class FakeRasterControlDocument extends EventTarget {
         this.activeElement = null;
         this.elements = new Map();
         this.defaultView = { innerWidth: 1024, innerHeight: 768 };
+    }
+
+    /** Connect the style-sheet nodes used for focus, visibility and label ownership.
+     * @return {FakeRasterControlElement} Initially hidden layer style sheet.
+     */
+    mountLayerStyleSheet() {
+        const root = this.querySelector("#layer-style-editor");
+        root.hidden = true;
+        const opacityLabel = this.createElement("label");
+        opacityLabel.append(this.querySelector("#layer-style-opacity"), this.querySelector("#layer-style-opacity-value"));
+        const preview = this.querySelector("#vector-style-preview");
+        preview.append(this.createElement("div"));
+        root.append(this.querySelector("#close-layer-style"), opacityLabel, this.querySelector("#drawing-style-host"),
+            this.querySelector("#paired-style-host"), this.querySelector("#layer-raster-style"), preview);
+        return root;
     }
 
     /**

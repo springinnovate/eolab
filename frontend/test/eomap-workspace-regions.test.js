@@ -91,7 +91,7 @@ test("saved-layer recovery stays outside every capability-disabled workspace", (
     assert.equal(countMarkupId("show-unavailable-map-layers"), 1);
 });
 
-test("one sidebar owns the workspace disclosures and compact status", () => {
+test("the sidebar keeps catalog and rendering diagnostics behind one footer action", () => {
     const panel = requireElementRange("control-panel");
     const operationalStatus = requireElementRange(
         "eomap-operational-status-region"
@@ -110,7 +110,7 @@ test("one sidebar owns the workspace disclosures and compact status", () => {
     assert.doesNotMatch(panel.source, /role="tab(?:list|panel)?"/);
     assert.match(
         panel.source,
-        /id="toggle-operational-status"[^>]*aria-label="Show status details"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>[\s\S]*?<span class="panel-header-action-label">Status<\/span>\s*<\/button>/s
+        /id="toggle-operational-status"[^>]*aria-label="Catalog &amp; rendering"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*Catalog &amp; rendering\s*<\/button>/s
     );
     assert.match(
         panel.source,
@@ -122,7 +122,7 @@ test("compact header owns branding and actions while alerts stay outside hidden 
     const header = requireElementRange("app-header");
     const status = requireElementRange("eomap-operational-status-region");
     const body = requireElementRange("eomap-operational-status-body");
-    for (const id of ["app-title", "app-subtitle", "toggle-operational-status", "collapse-panel"]) {
+    for (const id of ["app-title", "app-subtitle", "collapse-panel"]) {
         assert.match(header.source, new RegExp(`id="${id}"`));
     }
     assert.match(header.source, /class="panel-identity"/);
@@ -142,42 +142,20 @@ test("compact header owns branding and actions while alerts stay outside hidden 
     assert.match(STYLESHEET, /\.operational-status-notice:not\(\.visually-hidden\)/);
 });
 
-test("Catalog and Map contents are independent sibling disclosures", () => {
-    const panel = requireElementRange("control-panel");
-    const catalogRegion = requireElementRange("eomap-catalog-region");
-    const renderingRegion = requireElementRange("eomap-map-layers-region");
-    const disclosures = [
-        ["toggle-catalog-workspace", "eomap-catalog-region", "true"],
-        ["toggle-map-layers", "eomap-map-layers-region", "false"],
-    ];
-
-    for (const [toggle, region, expanded] of disclosures) {
-        assert.match(
-            panel.source,
-            new RegExp(
-                `class="workspace-disclosure"[^>]*id="${toggle}"[^>]*aria-controls="${region}"[^>]*aria-expanded="${expanded}"`,
-                "s"
-            )
-        );
+test("Map layers and Add data share a navigation bar and open one destination at a time", () => {
+    const catalog = requireElementRange("eomap-catalog-region");
+    const layers = requireElementRange("eomap-map-layers-region");
+    const layersButton = requireElementRange("toggle-map-layers");
+    const dataButton = requireElementRange("toggle-catalog-workspace");
+    assert.ok(layersButton.end < dataButton.start && dataButton.end < catalog.start);
+    assert.match(layersButton.source, /aria-controls="eomap-map-layers-region" aria-expanded="true"/);
+    assert.match(dataButton.source, /aria-controls="eomap-catalog-region" aria-expanded="false"/);
+    assert.match(catalog.source.split(">")[0], /\bhidden\b/);
+    assert.doesNotMatch(layers.source.split(">")[0], /\shidden(?:\s|$)/);
+    for (const [region, toggle] of [[catalog, "toggle-catalog-workspace"], [layers, "toggle-map-layers"]]) {
+        assert.match(region.source.split(">")[0], /role="region"/);
+        assert.ok(region.source.includes(`aria-labelledby="${toggle}"`));
     }
-    const catalogToggle = requireMarkupPosition("toggle-catalog-workspace");
-    const renderingToggle = requireMarkupPosition("toggle-map-layers");
-    assert.ok(catalogToggle < catalogRegion.start);
-    assert.ok(catalogRegion.end < renderingToggle);
-    assert.ok(renderingToggle < renderingRegion.start);
-    for (const [region, toggle] of [
-        [catalogRegion.source, "toggle-catalog-workspace"],
-        [renderingRegion.source, "toggle-map-layers"],
-    ]) {
-        assert.match(region, /role="region"/);
-        assert.match(region, new RegExp(`aria-labelledby="${toggle}"`));
-    }
-    assert.doesNotMatch(
-        catalogRegion.source.match(/<section\b[^>]*>/)?.[0] ?? "",
-        /aria-hidden="true"|hidden/
-    );
-    assert.match(renderingRegion.source, /aria-hidden="true"/);
-    assert.match(renderingRegion.source, /hidden/);
     assert.doesNotMatch(MARKUP, /toggle-raster-interpretation/);
     assert.doesNotMatch(MARKUP, /eomap-raster-interpretation-region/);
     assert.match(
@@ -220,18 +198,20 @@ test("Catalog owns discovery, inspection, and its explicit layer action only", (
     }
 });
 
-test("Map contents owns compact rows; the bounded map-tool dock owns styling", () => {
+test("the left style sheet works alongside the independently retained inspection tasks", () => {
     const rendering = requireElementRange("eomap-map-layers-region");
     const editor = requireElementRange("layer-style-editor");
     const panel = requireElementRange("control-panel");
     assert.ok(editor.start > panel.end, "Style editor must be outside sidebar overflow");
     const inspection = requireElementRange("map-inspection");
-    assert.ok(editor.start > inspection.start && editor.end < inspection.end);
+    assert.ok(editor.start > inspection.end);
+    assert.match(editor.source, /popover="manual"/);
     assert.match(inspection.source, /popover="manual"/);
     const directory = requireElementRange("workspace-tool-actions");
     const retained = requireElementRange("map-inspection-tabs");
     assert.ok(retained.start > directory.start && retained.end < directory.end);
-    assert.match(editor.source, /role="region"/);
+    assert.match(editor.source, /aria-labelledby="layer-style-title"/);
+    assert.match(requireElementRange("close-layer-style").source, /aria-label="Close style editor"/);
     assert.match(inspection.source, /aria-label="Choose a tool"/);
     assert.match(retained.source, /aria-label="Open views"/);
     assert.match(directory.source, /id="open-raster-series-dock"[\s\S]*?aria-controls="raster-series"/);
@@ -245,7 +225,6 @@ test("Map contents owns compact rows; the bounded map-tool dock owns styling", (
         ["feature-profile", "vector-feature-profile"],
         ["raster-clips", "raster-clips-panel"],
         ["annotations", "annotations-panel"],
-        ["style", "layer-style-editor"],
         ["settings", "settings-panel"],
     ]) {
         const button = requireElementRange(`map-inspection-tab-${tab}`);
@@ -259,6 +238,10 @@ test("Map contents owns compact rows; the bounded map-tool dock owns styling", (
         assert.match(editor.source, new RegExp(`id="${id}"`));
         assert.doesNotMatch(rendering.source, new RegExp(`id="${id}"`));
     }
+    const colorMode = requireElementRange("vector-style-mode");
+    assert.match(colorMode.source, /for="vector-category-field"/);
+    assert.match(colorMode.source, /for="vector-graduated-field"/);
+    assert.ok(colorMode.end < requireMarkupPosition("vector-label-enabled"));
     const histogram = requireElementRange("map-histogram-panel");
     const pairedStyle = requireElementRange("raster-bivariate-style-ranges");
     assert.ok(pairedStyle.start > histogram.start && pairedStyle.end < histogram.end);
@@ -280,7 +263,7 @@ test("Map contents owns compact rows; the bounded map-tool dock owns styling", (
         STYLESHEET,
         /\.open-view-button\s*\{[^}]*text-overflow:\s*ellipsis/s
     );
-    assert.match(STYLESHEET, /#map-histogram-panel,\s*#raster-series,\s*#annotations-panel,\s*#models-panel,\s*#planning-panel,\s*#settings-panel,\s*#raster-clips-panel,\s*#layer-style-editor,\s*#vector-filter-panel,\s*#vector-feature-inspector,\s*#vector-time-series,\s*#vector-feature-profile\s*\{[^}]*height:\s*100%[^}]*overflow-y:\s*auto/s);
+    assert.match(STYLESHEET, /#map-histogram-panel,\s*#raster-series,\s*#annotations-panel,\s*#models-panel,\s*#planning-panel,\s*#settings-panel,\s*#raster-clips-panel,\s*#vector-filter-panel,\s*#vector-feature-inspector,\s*#vector-time-series,\s*#vector-feature-profile\s*\{[^}]*height:\s*100%[^}]*overflow-y:\s*auto/s);
     assert.doesNotMatch(STYLESHEET, /\.map-inspection-panels:has\(/);
 });
 
@@ -289,8 +272,8 @@ test("Map contents has one heading and collapse control with no nested list widg
     const stack = requireElementRange("raster-layer-stack");
     assert.doesNotMatch(rendering.source, /<h[1-6]\b|workspace-region-heading/);
     assert.match(rendering.source, /aria-labelledby="toggle-map-layers"/);
-    assert.match(rendering.source, /Nothing on the map yet\. Add a dataset from Catalog, upload polygons, or draw your own polygon\./);
-    assert.match(stack.source, /id="raster-layer-list" aria-label="Map contents"/);
+    assert.match(rendering.source, /Your map has no layers\. Choose Add data or draw a polygon\./);
+    assert.match(stack.source, /id="raster-layer-list" aria-label="Map layers"/);
     assert.match(stack.source, /id="raster-layer-stack-status"[^>]*role="status"/s);
     assert.doesNotMatch(stack.source, /aria-expanded|aria-controls/);
     for (const obsolete of [
@@ -305,10 +288,10 @@ test("Map contents has one heading and collapse control with no nested list widg
 });
 
 
-test("successful catalog additions reveal Map contents through composition", () => {
+test("Show in Map layers reveals the exact catalog view through composition", () => {
     assert.match(
         COMPOSITION_SOURCE,
-        /onAdded:\s*onRenderingWorkspaceRequested/
+        /onReveal: key => \{\s*onRenderingWorkspaceRequested\(\);\s*mapLayerStackView\.revealLayer\(key\)/
     );
     assert.match(
         COMPOSITION_SOURCE,
@@ -362,15 +345,11 @@ test("composition forwards compatible map areas and closes inspection when no ra
     assert.match(COMPOSITION_SOURCE, /if \(!rasterValues && !featurePicking && !histogramBox\) return/);
 });
 
-test("map-layer Info can reveal Catalog through composition", () => {
-    assert.match(
-        COMPOSITION_SOURCE,
-        /if \(!isSharedViewer\) onCatalogWorkspaceRequested\(\);\s*selectCatalogItem\(item, null, returnFocusTarget\);/
-    );
-    assert.match(
-        COMPOSITION_SOURCE,
-        /\(\) => layoutController\.showWorkspace\("catalog"\)/
-    );
+test("retained layer information uses the layer workspace and leaves Catalog search and analysis alone", () => {
+    const start = COMPOSITION_SOURCE.indexOf("    function inspectRetainedMapLayer(");
+    const information = COMPOSITION_SOURCE.slice(start, COMPOSITION_SOURCE.indexOf("    catalogLayerZoom.addEventListener", start));
+    assert.match(information, /catalogPaneControls\.showInspector\(\{\s*fromMapLayers: true/);
+    assert.doesNotMatch(information, /selectCatalogItem|onCatalogWorkspaceRequested|rasterVisualization/);
 });
 
 test("histogram placement owns the single box editor and the map remains unobstructed", () => {
@@ -457,7 +436,6 @@ test("the task directory groups opened analysis views and pairs each view with i
         ["map-inspection-tab-time-series", "close-vector-time-series"],
         ["map-inspection-tab-feature-profile", "close-vector-feature-profile"],
         ["map-inspection-tab-filter", "close-map-vector-filter"],
-        ["map-inspection-tab-style", "close-layer-style"],
         ["map-inspection-tab-settings", "close-settings"],
     ]) {
         const tab = requireElementRange(tabId);
@@ -507,10 +485,6 @@ test("former map widgets are bounded sections inside their owning panel", () => 
     assert.match(
         STYLESHEET,
         /\.raster-layer-stack\s*\{[^}]*position:\s*static[^}]*width:\s*100%[^}]*max-height:\s*none[^}]*box-shadow:\s*none/s
-    );
-    assert.match(
-        STYLESHEET,
-        /\.raster-appearance-controls\s*\{[^}]*position:\s*static[^}]*width:\s*100%[^}]*max-height:\s*none[^}]*box-shadow:\s*none/s
     );
     assert.match(
         STYLESHEET,
@@ -615,7 +589,6 @@ test("supporting analysis controls preserve native buttons, clear names and disc
         ["close-vector-feature-profile", "Close feature plot"],
         ["close-map-histogram", "Close raster histograms"],
         ["close-map-vector-filter", "Close filter editor"],
-        ["close-layer-style", "Close style editor"],
     ]) {
         const {source} = requireElementRange(id);
         assert.match(source, /^<button\b[^>]*\btype="button"/, `${id} remains keyboard-operable`);
@@ -643,7 +616,7 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
         "eomap-map-layers-region",
         "raster-layer-stack",
         "raster-appearance-controls",
-        "raster-appearance-layer",
+        "layer-style-heading",
         "raster-sampling-editor",
         "raster-sampling-area-summary",
         "raster-sampling-area-controls",
@@ -669,7 +642,8 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
         "map-click-histogram",
         "open-raster-series-dock",
         "task-inspect-histogram",
-        "map-inspection-tab-style",
+        "close-layer-style",
+        "layer-style-editor",
         "toggle-map-inspection-dock",
         "map-histogram-panel",
         "close-map-histogram",
@@ -688,35 +662,37 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
     assert.deepEqual(duplicateIdentifiers, []);
 });
 
-test("compact bulk visibility buttons sit above the map layer list", () => {
-    const body = requireElementRange("eomap-map-layers-body");
-    const list = requireMarkupPosition("raster-layer-list");
+test("Map options groups bulk visibility beside the layer list", () => {
+    const body = requireElementRange("map-options");
+    assert.match(body.source, /<summary[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*Map options\s*<\/summary>/s);
     for (const [id, text] of [
         ["map-layers-show-all", "Show all"], ["map-layers-hide-all", "Hide all"],
     ]) {
         const button = requireElementRange(id);
-        assert.ok(body.start < button.start && button.end < list);
+        assert.ok(body.start < button.start && button.end < body.end);
         assert.equal(countMarkupId(id), 1);
         assert.match(button.source, /type="button"/);
-        assert.ok(button.source.includes(`aria-label="${text} map contents"`));
+        assert.ok(button.source.includes(`aria-label="${text} map layers"`));
         assert.ok(button.source.includes(`disabled>${text}</button>`));
     }
     assert.match(STYLESHEET, /\.map-layer-visibility-actions\s*\{[^}]*flex-wrap: wrap/s);
 });
 
-test("shared layer creation and joining live in Map contents without a session toolbar panel", () => {
+test("Add data owns uploads and memberships, and Map layers owns new drawings", () => {
     const layers = requireElementRange("eomap-map-layers-region");
     const annotations = requireElementRange("annotations-panel");
     const inspection = requireElementRange("map-inspection-panels");
     const header = requireElementRange("app-header");
     assert.doesNotMatch(header.source, /id="open-annotations"/);
     assert.doesNotMatch(MARKUP, /id="annotation-sessions"/);
-    assert.match(layers.source, /id="create-shared-annotation-layer"/);
-    assert.match(layers.source, /id="join-shared-annotation-layer"/);
+    const shared = requireElementRange("source-shared");
+    const uploads = requireElementRange("source-uploads");
+    assert.match(shared.source, /id="create-shared-annotation-layer"/);
+    assert.match(shared.source, /id="join-shared-annotation-layer"/);
     assert.doesNotMatch(layers.source, /id="open-annotations"/);
     assert.doesNotMatch(MARKUP, /id="create-annotation-layer"/);
-    assert.match(layers.source, /id="upload-polygons"[^>]*>Your uploads<\/button>/);
-    assert.match(layers.source, /id="draw-private-polygon"[^>]*>Draw polygon<\/button>/);
+    assert.match(uploads.source, /id="upload-polygons"[^>]*>Upload a file<\/button>/);
+    assert.match(layers.source, /id="draw-private-polygon"[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*New drawing layer\s*<\/button>/s);
     assert.doesNotMatch(layers.source, /Import polygons|id="(?:import-annotation-geojson|annotation-geojson-file)"/);
     assert.ok(annotations.start > inspection.start && annotations.end < inspection.end);
     for (const id of ["annotation-save-status", "annotation-panel-content"]) {

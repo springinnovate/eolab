@@ -39,20 +39,17 @@ export class AnnotationLayerControls {
         const buttons = document.createElement("div");
         buttons.className = "annotation-actions";
         this.edit = this.button("Edit", actions.open);
+        this.edit.dataset.layerCommandIcon = "rename";
         this.edit.setAttribute("aria-controls", "annotations-panel");
-        this.draw = this.button("Draw polygon", actions.add);
-        this.draw.classList.add("annotation-draw-button");
+        this.draw = this.button("Add polygon to this layer", actions.add);
         this.draw.title = "Draw a polygon on the map";
-        const drawIcon = document.createElement("span");
-        drawIcon.className = "annotation-draw-icon";
-        drawIcon.setAttribute("aria-hidden", "true");
-        this.draw.prepend(drawIcon);
+        this.draw.dataset.layerCommandIcon = "edit-geometry";
         const download = this.button("Download", actions.exportGeoJSON);
-        download.classList.add("annotation-download-button");
+        download.dataset.layerCommandIcon = "download";
         download.setAttribute("aria-haspopup", "dialog");
         download.title = "Download all saved polygons as GeoJSON, including polygons hidden by the filter.";
         this.cardActions = document.createElement("div");
-        this.cardActions.className = "annotation-card-actions";
+        this.cardActions.className = "map-layer-menu-group";
         this.members = this.details("Contributors"); this.members.className = "shared-annotation-members"; this.members.hidden = true;
         this.memberList = document.createElement("ul"); this.members.append(this.memberList);
         this.renameContributor = this.button("Change your name", () => actions.renameContributor());
@@ -61,10 +58,12 @@ export class AnnotationLayerControls {
         this.sharedStatus = document.createElement("span"); this.sharedStatus.className = "shared-annotation-status"; this.sharedStatus.setAttribute("role", "status");
         this.cardActions.append(this.draw, download, this.members, this.sharedStatus);
         this.share = this.button("Share layer", actions.share);
+        this.share.dataset.layerCommandIcon = "share";
         this.share.title = "Create a shared layer so other contributors can see and add polygons.";
         buttons.append(this.share);
         this.root.append(buttons);
-        this.appearance = this.details("Layer style");
+        this.appearance = document.createElement("div");
+        this.appearance.className = "drawing-appearance";
         this.sharedAppearance = document.createElement("fieldset");
         this.localAppearance = document.createElement("fieldset");
         for (const [group, label] of [[this.sharedAppearance, "Shared with everyone"], [this.localAppearance, "Your view only"]]) {
@@ -103,7 +102,7 @@ export class AnnotationLayerControls {
         this.polygons.open = true;
         this.polygonList = document.createElement("ul");
         this.polygons.append(this.polygonList);
-        this.root.append(this.appearance, this.filter, this.polygons);
+        this.root.append(this.filter, this.polygons);
         this.refresh();
     }
 
@@ -369,12 +368,11 @@ export class AnnotationLayerControls {
 
     /**
      * Expand and focus a requested control after the owner reveals this layer in the annotation panel.
-     * @param {"style"|"filter"|"info"} control Requested control.
+     * @param {"filter"|"info"} control Requested control.
      * @return {void}
      */
     open(control) {
-        if (control === "style" && this.appearance.hidden) return;
-        const details = control === "style" ? this.appearance : control === "filter" ? this.filter : this.polygons;
+        const details = control === "filter" ? this.filter : this.polygons;
         details.open = true;
         details.scrollIntoView({ block: "nearest" });
         (details.querySelector("input") ?? details.querySelector("summary"))?.focus();
@@ -386,6 +384,5 @@ export class AnnotationLayerControls {
      */
     setStyleEditingEnabled(enabled) {
         this.appearance.hidden = !enabled;
-        if (!enabled) this.appearance.open = false;
     }
 }

@@ -30,7 +30,7 @@ test("filter editor debounces valid drafts and leaves applied rules visible duri
         getTarget: () => ({ fields, filter: current, label: "Earthquakes", status: "5 of 100 features match",
             cancelPending: () => canceled.push(true),
             apply: async (candidate) => { applied.push(candidate); current = candidate; return candidate; } }),
-        inspection: { showFilter() {}, hideFilter() {}, updateLayerEditorName() {} },
+        inspection: { showFilter() {}, hideFilter() {}, updateFilterName() {} },
         setTimer: (handler, delay) => { assert.equal(delay, 450); pending = handler; return 1; },
         clearTimer: () => { pending = null; },
     });
@@ -59,7 +59,7 @@ test("renaming an open filter keeps its draft and updates its panel and tab name
     const controls = new VectorFilterControls({ documentContext: doc,
         getTarget: () => target,
         inspection: { showFilter() { opened++; }, hideFilter() {},
-            updateLayerEditorName(editor, name) { names.push([editor, name]); } },
+            updateFilterName(name) { names.push(["filter", name]); } },
     });
     const opener = doc.createElement("button");
     opener.isConnected = true;
@@ -82,7 +82,7 @@ test("reopening a filter uses changes accepted elsewhere instead of closed-edito
     const target = { fields, filter: filter(), label: "Earthquakes", status: "", cancelPending() {} };
     const controls = new VectorFilterControls({ documentContext: doc,
         getTarget: () => target,
-        inspection: { showFilter() {}, hideFilter() {}, updateLayerEditorName() {} },
+        inspection: { showFilter() {}, hideFilter() {}, updateFilterName() {} },
     });
     controls.open("quakes");
     const input = controls.rules.children[0].children[2];
@@ -102,7 +102,7 @@ test("filter enable toggle preserves rules and closing applies pending valid edi
     const controls = new VectorFilterControls({ documentContext: doc,
         getTarget: () => ({ fields, filter: current, label: "Earthquakes", status: "",
             cancelPending() {}, apply: async (candidate) => { current = candidate; return candidate; } }),
-        inspection: { showFilter() {}, hideFilter() {}, updateLayerEditorName() {} },
+        inspection: { showFilter() {}, hideFilter() {}, updateFilterName() {} },
         setTimer: () => 1, clearTimer() {},
     });
     controls.open("quakes");
@@ -125,7 +125,7 @@ test("default debounce timers retain the browser global receiver", () => {
         const doc = new FakeRasterControlDocument();
         const controls = new VectorFilterControls({ documentContext: doc,
             getTarget: () => ({ fields, filter: filter(), label: "Earthquakes", status: "", cancelPending() {} }),
-            inspection: { showFilter() {}, hideFilter() {}, updateLayerEditorName() {} },
+            inspection: { showFilter() {}, hideFilter() {}, updateFilterName() {} },
         });
         controls.open("quakes");
         const input = controls.rules.children[0].children[2];
@@ -177,7 +177,7 @@ test("analysis filters submit only the explicitly applied complete draft and exp
         getTarget: () => ({ fields, filter: filter(), label: "Countries", status: "",
             cancelPending() { throw Error("Analysis must not cancel rendering"); },
             apply() { throw Error("Analysis must not require rendering authorization"); } }),
-        inspection: { showFilter() {}, hideFilter() {}, updateLayerEditorName() {} },
+        inspection: { showFilter() {}, hideFilter() {}, updateFilterName() {} },
         setTimer() { throw Error("An analysis draft must not auto-apply"); }, clearTimer() {},
     });
     const attempts = [];
@@ -266,7 +266,7 @@ test("filtered zoom uses the accepted predicate despite invalid drafts and keeps
         second: {fields, source: {collectionId: "vectors", itemId: "quakes"}, filter: filter(2024), label: "Second view", cancelPending() {}},
     };
     const controls = new VectorFilterControls({documentContext: doc, getTarget: key => targets[key] ?? null,
-        inspection: {showFilter() {}, hideFilter() {}, updateLayerEditorName() {}}, onZoom: bbox => fits.push(bbox),
+        inspection: {showFilter() {}, hideFilter() {}, updateFilterName() {}}, onZoom: bbox => fits.push(bbox),
         loadExtent: async (source, accepted, signal) => { requests.push({source, accepted, signal}); return {matched: 1, bbox: [1, 2, 1, 2]}; },
     });
     controls.open("first");
@@ -288,7 +288,7 @@ test("filtered zoom ignores obsolete responses after view, accepted filter, map 
         const doc = new FakeRasterControlDocument(), pending = [], fits = [];
         let target = {fields, source: {uploadId: "owned"}, filter: filter(), label: "Private view", cancelPending() {}};
         const controls = new VectorFilterControls({documentContext: doc, getTarget: () => target,
-            inspection: {showFilter() {}, hideFilter() {}, updateLayerEditorName() {}}, onZoom: bbox => fits.push(bbox),
+            inspection: {showFilter() {}, hideFilter() {}, updateFilterName() {}}, onZoom: bbox => fits.push(bbox),
             loadExtent: (source, accepted, signal) => new Promise(resolve => pending.push({signal, resolve})),
         });
         controls.open("first"); controls.zoomButton.dispatchEvent(new Event("click"));
@@ -319,7 +319,7 @@ test("empty and failed filtered zooms keep the map unchanged and support retry w
     let outcome = {matched: 0, bbox: null};
     const controls = new VectorFilterControls({documentContext: doc,
         getTarget: () => ({fields, source: {collectionId: "vectors", itemId: "quakes"}, filter: filter(), label: "Quakes", apply: value => applied.push(value)}),
-        inspection: {showFilter() {}, hideFilter() {}, updateLayerEditorName() {}}, onZoom: bbox => fits.push(bbox),
+        inspection: {showFilter() {}, hideFilter() {}, updateFilterName() {}}, onZoom: bbox => fits.push(bbox),
         loadExtent: async () => { if (outcome instanceof Error) throw outcome; return outcome; },
     });
     controls.open("quakes"); controls.zoomButton.dispatchEvent(new Event("click")); await flush();
@@ -343,7 +343,7 @@ test("map filter commit callbacks belong to one opening and only changed accepte
     const controls = new VectorFilterControls({documentContext: doc,
         getTarget: () => ({fields, filter: current, label, cancelPending() {},
             apply: (candidate, applyContext) => new Promise((resolve, reject) => replies.push({candidate, applyContext, resolve, reject}))}),
-        inspection: {showFilter() {}, hideFilter() {}, updateLayerEditorName() {}},
+        inspection: {showFilter() {}, hideFilter() {}, updateFilterName() {}},
         setTimer: () => 1, clearTimer() {},
     });
     /** Open a new filter edit with its own intent callback. @return {void} */

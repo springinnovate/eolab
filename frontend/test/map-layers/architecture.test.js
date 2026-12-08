@@ -10,6 +10,7 @@ const MAP_LAYER_MODULES = [
     "controller.js",
     "layer-stack.js",
     "layer-stack-view.js",
+    "action-icon.js",
     "polygon-groups.js",
     "legend-view.js",
     "on-map-legend.js",
@@ -73,7 +74,7 @@ test("composition owns the controller and raster consumes it", async () => {
     assert.doesNotMatch(rasterSource, /new LeafletLayerSet\(/);
     assert.doesNotMatch(rasterSource, /CompositeLeafletRenderer/);
     assert.match(compositionSource, /onItemZoom: zoomRetainedMapLayer/);
-    assert.match(compositionSource, /onItemInfo: inspectRetainedMapLayer/);
+    assert.match(compositionSource, /onLayerInfo: inspectRetainedMapLayer/);
     assert.doesNotMatch(
         compositionSource,
         /zoomRetainedMapLayer[\s\S]{0,300}\.state\.item/

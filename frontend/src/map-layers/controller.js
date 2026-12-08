@@ -108,8 +108,7 @@ export class MapLayerController {
      * Observer for explicit reorders, excluding restoration and asynchronous layer additions.
      * @param {(item:Object)=>void} [configuration.onItemZoom] Requests that a
      * higher-level consumer fit the map to one authoritative Catalog Item.
-     * @param {(item:Object)=>void} [configuration.onItemInfo] Requests that a
-     * higher-level consumer present one authoritative Catalog Item's details.
+     * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onLayerInfo] Open information for the exact retained view, including local layers.
      * @param {(snapshot:RemovedMapLayer,isCurrent:()=>boolean)=>Promise<void>} [configuration.restoreRemovedLayer]
      * Composition callback that restores a snapshot through its owning component.
      * @param {MapLayerStack} [configuration.stack] Pure retained-layer state.
@@ -123,14 +122,14 @@ export class MapLayerController {
         onLayersChange = () => {},
         onOrderChange = () => {},
         onItemZoom = () => {},
-        onItemInfo = () => {},
+        onLayerInfo = () => {},
         restoreRemovedLayer = async () => { throw new Error("Layer restoration is unavailable."); },
         stack = new MapLayerStack(),
         leafletLayers = new LeafletLayerSet(leafletMap),
     }) {
         if (
             typeof onItemZoom !== "function" ||
-            typeof onItemInfo !== "function"
+            typeof onLayerInfo !== "function"
         ) {
             throw new TypeError(
                 "Map-layer Item navigation callbacks must be callable"
@@ -141,7 +140,6 @@ export class MapLayerController {
         this.onLayersChange = onLayersChange;
         this.onOrderChange = onOrderChange;
         this.onItemZoom = onItemZoom;
-        this.onItemInfo = onItemInfo;
         this.stack = stack;
         this.leafletLayers = leafletLayers;
         this.records = new Map();
@@ -173,10 +171,10 @@ export class MapLayerController {
                 if (record.entry.item === null) record.adapter.zoom?.(record);
                 else this.onItemZoom(record.entry.item);
             },
-            onInfo: (key) => {
+            onInfo: onLayerInfo,
+            onSourceInfo: key => {
                 const record = this.#requireRecord(key);
-                if (record.entry.item === null) record.adapter.info?.(record);
-                else this.onItemInfo(record.entry.item);
+                record.adapter.info?.(record);
             },
             onGroupAction: id => this.onGroupAction?.(id),
             onCopyStyle: (key) => this.copyStyle(key),
@@ -189,7 +187,7 @@ export class MapLayerController {
             onSort: (order) => this.sortLayers(order),
             onRename: (key, name) => this.renameLayer(key, name),
             onRemove: (key) => this.removeWithUndo(key),
-            onUndoRemove: removal => void this.undoLayerRemoval(removal),
+            onUndoRemove: (removal, options) => void this.undoLayerRemoval(removal, options),
             onDismissRemoval: removal => this.dismissLayerRemoval(removal),
         });
         this.render();
@@ -293,7 +291,6 @@ export class MapLayerController {
         if (retainedRecord !== undefined) {
             retainedRecord.adapter.prepare?.(retainedRecord);
             this.activate(retainedRecord.entry.key);
-            this.view.setStatus(`${retainedRecord.entry.label} selected.`);
             return retainedRecord.publication;
         }
         const pendingPublication = this.pendingPublications.get(key);
@@ -609,10 +606,7 @@ export class MapLayerController {
      */
     setVisible(key, visible) {
         this.#applyVisibility(key, visible);
-        const entry = this.stack.get(key);
-        this.view.setStatus(
-            `${entry.label} is now ${visible ? "visible" : "hidden"}.`
-        );
+        this.view.setStatus("");
         this.render({ key, action: "visibility" });
     }
 
@@ -678,13 +672,10 @@ export class MapLayerController {
      * @return {void}
      */
     setOpacity(key, opacity) {
-        const entry = this.stack.setOpacity(key, opacity);
+        this.stack.setOpacity(key, opacity);
         this.leafletLayers.setOpacity(key, opacity);
         const record = this.#requireRecord(key);
         record.adapter.opacityChanged?.(record, opacity);
-        this.view.setStatus(
-            `${entry.label} opacity is ${Math.round(opacity * 100)} percent.`
-        );
         this.render(null, key);
     }
 
@@ -724,9 +715,7 @@ export class MapLayerController {
                 opacity: record.entry.opacity,
                 savedState,
             });
-            this.view.setStatus(
-                `Style and opacity copied from ${record.entry.label}.`
-            );
+            this.view.announceStatus("Style copied.");
             this.render({ key, action: "copy-style" });
             return true;
         } catch (error) {
@@ -769,10 +758,7 @@ export class MapLayerController {
                 return false;
             }
             this.setOpacity(key, clipboard.opacity);
-            this.view.setStatus(
-                `Style and opacity from ${clipboard.sourceLabel} pasted onto ` +
-                `${record.entry.label}.`
-            );
+            this.view.announceStatus(`Style pasted to ${record.entry.label}.`);
             return true;
         } catch (error) {
             this.view.setStatus(
@@ -800,10 +786,7 @@ export class MapLayerController {
         this.#applyLeafletOrder();
         const record = this.#requireRecord(key);
         record.adapter.orderChanged?.(record);
-        this.view.setStatus(
-            `${record.entry.label} moved to position ${targetIndex + 1} of ` +
-            `${this.stack.entries.length} in the map drawing order.`
-        );
+        this.view.announceStatus(`Position ${targetIndex + 1} of ${this.stack.entries.length}.`);
         this.render({ key, action: "reorder" });
         this.onOrderChange(this.snapshots());
     }
@@ -841,7 +824,7 @@ export class MapLayerController {
             this.render();
             this.onOrderChange(this.snapshots());
         }
-        this.view.setStatus(`${action.label}. Items at the top draw above items below.`);
+        this.view.announceStatus(`${action.label}.`);
     }
 
     /**
@@ -1025,7 +1008,7 @@ export class MapLayerController {
      */
     #showRemovalCards() {
         const ordered = this.#positionRemovalCards();
-        this.view.showRemovals?.(ordered, this.restoringLayer);
+        this.view.showRemovals?.(ordered, this.restoringLayer, this.removals.at(-1));
     }
 
     /**
@@ -1059,9 +1042,10 @@ export class MapLayerController {
      * Restore the selected layer into its card's position, retaining that card if a retry is needed.
      * Dismissal, source deletion and map or owner reset invalidate an unfinished attachment.
      * @param {LayerRemoval} [removal] Selected card, or the most recent removal when omitted.
+     * @param {{focusRestoredLayer?:boolean}} [options] Focus the restored row by default. A caller with its own Undo control can keep focus there.
      * @return {Promise<void>} Completion with success or a visible retryable error.
      */
-    async undoLayerRemoval(removal = this.removals.at(-1)) {
+    async undoLayerRemoval(removal = this.removals.at(-1), {focusRestoredLayer = true} = {}) {
         if (!this.removals.includes(removal) || this.restoringLayer || this.destroyed) return;
         const { snapshot } = removal;
         const generation = this.removalGeneration;
@@ -1074,8 +1058,8 @@ export class MapLayerController {
             if (isCurrent()) {
                 this.removals.splice(this.removals.indexOf(removal), 1);
                 this.#showRemovalCards();
-                this.render({ key: snapshot.key, action: "remove" });
-                this.view.setStatus(`Restored ${snapshot.label}.`);
+                this.render(focusRestoredLayer ? { key: snapshot.key, action: "remove" } : null);
+                this.view.announceStatus(`Restored ${snapshot.label}.`);
             }
         } catch (error) {
             if (isCurrent()) removal.error = error.message;
@@ -1169,7 +1153,7 @@ export class MapLayerController {
         );
         const wasActive = this.presentationActiveKey === key;
         const removal = record.adapter.beforeRemove?.(record, { wasActive }) ?? {};
-        const { removed, activeKey } = this.stack.remove(key);
+        const { activeKey } = this.stack.remove(key);
         this.leafletLayers.remove(key);
         this.records.delete(key);
         record.adapter.removed?.(record, { wasActive });
@@ -1192,7 +1176,6 @@ export class MapLayerController {
                 !focusNextLayer || focusKey === null ? null : { key: focusKey, action: "style" }
             );
         }
-        this.view.setStatus(`${removed.label} was removed from the map.`);
     }
 
     /**
