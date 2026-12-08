@@ -1361,6 +1361,120 @@ def test_forest_scenario_uses_fixed_catalog_rasters(
     assert "local" in ready["result"]["rows"][0]["expression"]
 
 
+def test_outlet_run_publishes_catchment_and_locations(
+    model_boundary: Any, boundary: Any
+) -> None:
+    """Submit one map point, real catalog sources and a drawing through the supervised worker.
+
+    Args:
+        model_boundary: Processing HTTP client, PostgreSQL-backed worker and artifact service.
+        boundary: Fixture catalog for mapped soils, vegetation, drainage and the original point.
+    """
+    from app_support import mounted_geotiff_item
+    from eolab_app.processing.native_processes import create_native_process
+    from rasterio.transform import from_origin
+    import fiona
+    from eolab_app.catalog.geopackage import build_stac_items
+
+    vectors, _, original, _, _ = boundary
+    client, worker, _ = model_boundary
+    recipe = next(
+        m
+        for m in client.get("/api/processing/models").json()["models"]
+        if m["id"] == "outlet-storm-runoff"
+    )
+    assert {k: v["geometry"] for k, v in recipe["inputs"].items()} == {
+        "area": "polygon",
+        "forest_area": "polygon",
+        "outlet": "point",
+    }
+    for role, values, dtype in (
+        ("cover", [130, 130, 130], "uint8"),
+        ("soil", [2, 2, 2], "uint8"),
+        ("direction", [1, 0, 0], "uint8"),
+        ("accumulation", [1, 2, 1], "uint32"),
+    ):
+        family = "landscape" if role in {"cover", "soil"} else "routing"
+        ref = recipe["steps"][0]["inputs"][family]["value"][role]
+        path = original.with_name(f"outlet-{role}.tif")
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=3,
+            height=1,
+            count=1,
+            dtype=dtype,
+            crs="EPSG:4326",
+            transform=from_origin(0, 0.01, 0.01, 0.01),
+            nodata=int(numpy.iinfo(dtype).max),
+        ) as dest:
+            dest.write(numpy.array([values], dtype=dtype), 1)
+        vectors.app.state.additional_raster_items[ref["itemId"]] = {
+            **mounted_geotiff_item(path.as_uri()),
+            "id": ref["itemId"],
+        }
+    gauge = original.with_name("outlet.gpkg")
+    write_geopackage_layer(
+        gauge,
+        "outlet",
+        crs="EPSG:4326",
+        geometry_type="Point",
+        geometry={"type": "Point", "coordinates": [0.021, 0.005]},
+    )
+    (item,) = build_stac_items(gauge.parent, gauge)
+    vectors.app.state.vector_items[item["id"]] = item
+    selection = {
+        "collectionId": item["collection"],
+        "itemId": item["id"],
+        "assetKey": "data",
+        "layerName": "outlet",
+        "filter": {"enabled": True, "match": "all", "rules": []},
+    }
+    study, documents = drawing_input(rectangle(0.005, 0, 0.03, 0.01))
+    body = model_request(
+        client,
+        "outlet-storm-runoff",
+        inputs={
+            "area": {"selection": study, "fields": {}},
+            "forest_area": None,
+            "outlet": {"selection": selection, "fields": {}},
+        },
+        parameters={"rainfall_mm": 50, "radius_km": 1},
+    )
+    job_id = submit(client, body, documents)["jobId"]
+    url = f"/api/processing/jobs/{job_id}"
+    worker.native = create_native_process(worker.limits)
+    try:
+        assert client.portal.call(worker.run_once)
+    finally:
+        client.portal.call(worker.native.close)
+    ready = client.get(url).json()
+    assert ready["status"] == "ready", ready
+    rows = ready["result"]["rows"]
+    assert float(rows[2]["value"]) < 0
+    assert float(rows[4]["value"]) == pytest.approx(
+        0.75 * float(rows[3]["value"]), rel=1e-6
+    )
+    files = {
+        entry["name"]: entry for entry in client.get(url + "/artifacts").json()["files"]
+    }
+    with (
+        rasterio.MemoryFile(client.get(files["catchment"]["url"]).content) as mem,
+        mem.open() as grid,
+    ):
+        numpy.testing.assert_array_equal(grid.read(1), [[1, 1]])
+    points = original.with_name("returned-outlet-locations.gpkg")
+    points.write_bytes(client.get(files["locations"]["url"]).content)
+    with fiona.open(points, layer="outlets") as features:
+        assert [tuple(f.geometry.coordinates) for f in features] == pytest.approx(
+            [(0.021, 0.005), (0.015, 0.005)]
+        )
+    provenance = client.get(files["provenance"]["url"]).json()
+    assert provenance["upstreamCells"] == 2
+    assert provenance["outlet"]["distance_m"] > 600
+
+
 @pytest.mark.parametrize("source_origin", ["catalog", "drawing", "collaborative"])
 def test_polygon_flow_area_publishes_the_selected_direction_as_a_geotiff(
     model_boundary: Any, boundary: Any, source_origin: str

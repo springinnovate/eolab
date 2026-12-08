@@ -24,7 +24,7 @@
  * @typedef {Object} VectorInputDefinition
  * @property {"vector"|"optional_vector"} type Input family.
  * @property {string} label User-facing layer selector label.
- * @property {"polygon"} [geometry] Restrict the input to polygon layers when specified.
+ * @property {"point"|"polygon"} [geometry] Restrict the chooser to layers of this geometry family.
  * @property {string} [emptyChoiceLabel] Meaning of running the tool without choosing this layer.
  * @property {Object<string,VectorFieldDefinition>} [fields] Named field selectors; absent or empty for a source-only input.
  * @property {VectorInputRowsDefinition} [rows] Optional repeated controls, with at least one row and no maximum count.

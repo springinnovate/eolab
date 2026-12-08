@@ -10,6 +10,7 @@ from eolab_app.processing.downstream_calculation import downstream_process_targe
 from eolab_app.processing.flow_area import flow_area_process_target
 from eolab_app.processing.storm_runoff import storm_runoff_target
 from eolab_app.processing.forest_runoff import forest_storm_target
+from eolab_app.processing.outlet_runoff import outlet_runoff_target
 from eolab_app.processing.temporal_reduce import temporal_process_target
 from eolab_app.processing.temporal_series import temporal_series_process_target
 from eolab_app.processing.temporal_stack import temporal_stack_process_target
@@ -47,6 +48,7 @@ def create_native_process(limits: ProcessingLimits) -> ReusableProcess:
             flow_area_process_target,
             storm_runoff_target,
             forest_storm_target,
+            outlet_runoff_target,
             temporal_process_target,
             temporal_series_process_target,
             temporal_stack_process_target,

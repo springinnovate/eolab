@@ -154,6 +154,18 @@ Operators can install the two model inputs with
 The installer verifies the published editions and requires Python 3.11 or newer.
 The soil data use group D for undrained dual-group soils. [HYSOGs250m](https://doi.org/10.3334/ORNLDAAC/1566) · [Annual satellite land cover](https://cds.climate.copernicus.eu/datasets/satellite-land-cover)
 
+**Compare storm runoff upstream of a selected outlet** uses the same forest scenario and a
+gauge or intake point from Map contents. Filter the point layer to one location. Choose a
+search distance in kilometres or enter zero to use the cell containing the point.
+The model applies the storm across the whole upstream catchment. It changes eligible land
+only inside the study and scenario polygons. The table reports generated runoff in m³,
+assessed and converted hectares, and the distance the outlet moved. Open **Additional outputs**
+to display the catchment and the requested and snapped points.
+
+For this tool, add `--outlet-routing` to the installer command above and scan the catalog.
+The two global 30 arc-second grids are HydroSHEDS v1.1 drainage direction and accumulated
+upstream cells. [HydroSHEDS data, attribution and license](https://www.hydrosheds.org/products/hydrosheds)
+
 **Estimate direct storm runoff** takes study area polygons, a single-band
 curve-number raster on a WGS84 geographic or projected grid, and the total
 rainfall for one storm in millimetres. Use curve numbers greater than 0 and

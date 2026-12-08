@@ -72,7 +72,7 @@ class ModelInput(ModelSchema):
     Attributes:
         type: Registered input type, including the literal string "vector".
         label: User-facing input name.
-        geometry: Optional polygon restriction for a vector chooser.
+        geometry: Optional point or polygon restriction for a vector chooser.
         emptyChoiceLabel: Opt an optional vector into the standard field picker
             and name its empty choice. Without it the operation defines the input
             format. Choosing the empty option saves JSON null.
@@ -82,7 +82,7 @@ class ModelInput(ModelSchema):
 
     type: Name
     label: Label
-    geometry: Literal["polygon"] | None = Field(
+    geometry: Literal["point", "polygon"] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     emptyChoiceLabel: Label | None = Field(

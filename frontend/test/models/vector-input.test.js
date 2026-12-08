@@ -167,6 +167,28 @@ test("a tool opened from a lasso keeps its source, matching features and editabl
     }]);
 });
 
+test("outlet setup offers point layers for the gauge and polygons for the restoration", async t => {
+    const recipe = {...recipeFor(definition), inputs: {
+        area: {type: "vector", label: "Study area polygons", geometry: "polygon"},
+        forest_area: {type: "optional_vector", label: "Forest scenario area", geometry: "polygon", emptyChoiceLabel: "Entire study area"},
+        outlet: {type: "vector", label: "Outlet point", geometry: "point"},
+    }};
+    const h = setup(recipe);
+    t.after(() => h.controller.destroy());
+    const gauge = {...source, key: "gauge", label: "Mohembo", geometryKind: "point",
+        selection: {...selection, itemId: "mohembo"}, allSelection: {...selection, itemId: "mohembo", filter: allFeatures}};
+    h.context.vectors.push(gauge);
+    h.controller.refreshMapLayers();
+    const {area, forest_area: forest, outlet} = h.view.setup.inputs;
+    assert.deepEqual(outlet.source.children.map(option => option.value), ["", gauge.key]);
+    assert.equal(area.source.children.some(option => option.value === gauge.key), false);
+    assert.equal(forest.source.children.some(option => option.value === gauge.key), false);
+    choose(area.source, source.key);
+    choose(outlet.source, gauge.key);
+    await h.controller.submit();
+    assert.deepEqual(h.submitted[0].inputs, {area: {selection, fields: {}}, forest_area: null, outlet: {selection: gauge.selection, fields: {}}});
+});
+
 test("an optional polygon can use the entire study area or a narrower layer", async t => {
     const input = {type: "optional_vector", label: "Forest scenario area", geometry: "polygon", emptyChoiceLabel: "Entire study area"};
     const h = setup(recipeFor(input));
