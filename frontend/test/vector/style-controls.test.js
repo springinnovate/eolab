@@ -340,6 +340,7 @@ test("vector style controls apply one complete validated state", async () => {
         strokeOpacity: 1,
         strokeWidth: 2,
     }));
+    assert.equal(fixture.controls.status.textContent, "");
     fixture.controls.fillColor.value = "#00ff00";
     fixture.controls.fillOpacity.value = "55";
     fixture.controls.strokeWidth.value = "4";
@@ -360,7 +361,7 @@ test("vector style controls apply one complete validated state", async () => {
         graduated: null,
         label: null,
     }]);
-    assert.equal(fixture.controls.status.textContent, "Style updated on the map.");
+    assert.equal(fixture.controls.status.textContent, "");
     fixture.controls.destroy();
 });
 
@@ -1074,7 +1075,7 @@ test("edits remain enabled and the newest style follows an in-flight update", as
     finishFirst(requested[0]);
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.deepEqual(requested.map(({ strokeWidth }) => strokeWidth), [3, 5]);
-    assert.equal(fixture.controls.status.textContent, "Style updated on the map.");
+    assert.equal(fixture.controls.status.textContent, "");
     fixture.controls.destroy();
 });
 

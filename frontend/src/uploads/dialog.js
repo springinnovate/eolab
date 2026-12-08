@@ -269,7 +269,7 @@ export class UploadsDialog {
                 if (this.isOnMap(upload.id)) {
                     this.removeFromMap(upload.id);
                     this.syncMapActions();
-                    this.message(`${upload.name} was removed from the map. Its file still uses an upload slot.`);
+                    this.message("");
                     this.rows.find(row => row.upload.id === upload.id).add.focus();
                 } else void this.addExistingUpload(upload);
             });
@@ -327,7 +327,7 @@ export class UploadsDialog {
         try {
             await this.addToMap(upload);
             this.syncMapActions();
-            this.message(`${upload.name} added to the map.`);
+            this.message("");
         } catch (error) {
             this.message(error.message, true);
         } finally {

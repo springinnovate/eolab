@@ -1838,6 +1838,7 @@ div.chart-tooltip {
   line-height: 1.35;
 }
 
+.vector-style-status:empty,
 .raster-appearance-status:empty {
   display: none;
 }

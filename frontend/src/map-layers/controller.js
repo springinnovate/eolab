@@ -291,7 +291,6 @@ export class MapLayerController {
         if (retainedRecord !== undefined) {
             retainedRecord.adapter.prepare?.(retainedRecord);
             this.activate(retainedRecord.entry.key);
-            this.view.setStatus(`${retainedRecord.entry.label} selected.`);
             return retainedRecord.publication;
         }
         const pendingPublication = this.pendingPublications.get(key);
@@ -607,10 +606,7 @@ export class MapLayerController {
      */
     setVisible(key, visible) {
         this.#applyVisibility(key, visible);
-        const entry = this.stack.get(key);
-        this.view.setStatus(
-            `${entry.label} is now ${visible ? "visible" : "hidden"}.`
-        );
+        this.view.setStatus("");
         this.render({ key, action: "visibility" });
     }
 
@@ -676,13 +672,10 @@ export class MapLayerController {
      * @return {void}
      */
     setOpacity(key, opacity) {
-        const entry = this.stack.setOpacity(key, opacity);
+        this.stack.setOpacity(key, opacity);
         this.leafletLayers.setOpacity(key, opacity);
         const record = this.#requireRecord(key);
         record.adapter.opacityChanged?.(record, opacity);
-        this.view.setStatus(
-            `${entry.label} opacity is ${Math.round(opacity * 100)} percent.`
-        );
         this.render(null, key);
     }
 
@@ -722,9 +715,7 @@ export class MapLayerController {
                 opacity: record.entry.opacity,
                 savedState,
             });
-            this.view.setStatus(
-                `Style and opacity copied from ${record.entry.label}.`
-            );
+            this.view.announceStatus("Style copied.");
             this.render({ key, action: "copy-style" });
             return true;
         } catch (error) {
@@ -767,10 +758,7 @@ export class MapLayerController {
                 return false;
             }
             this.setOpacity(key, clipboard.opacity);
-            this.view.setStatus(
-                `Style and opacity from ${clipboard.sourceLabel} pasted onto ` +
-                `${record.entry.label}.`
-            );
+            this.view.announceStatus(`Style pasted to ${record.entry.label}.`);
             return true;
         } catch (error) {
             this.view.setStatus(
@@ -798,10 +786,7 @@ export class MapLayerController {
         this.#applyLeafletOrder();
         const record = this.#requireRecord(key);
         record.adapter.orderChanged?.(record);
-        this.view.setStatus(
-            `${record.entry.label} moved to position ${targetIndex + 1} of ` +
-            `${this.stack.entries.length} in the map drawing order.`
-        );
+        this.view.announceStatus(`Position ${targetIndex + 1} of ${this.stack.entries.length}.`);
         this.render({ key, action: "reorder" });
         this.onOrderChange(this.snapshots());
     }
@@ -839,7 +824,7 @@ export class MapLayerController {
             this.render();
             this.onOrderChange(this.snapshots());
         }
-        this.view.setStatus(`${action.label}. Items at the top draw above items below.`);
+        this.view.announceStatus(`${action.label}.`);
     }
 
     /**
@@ -1074,7 +1059,7 @@ export class MapLayerController {
                 this.removals.splice(this.removals.indexOf(removal), 1);
                 this.#showRemovalCards();
                 this.render(focusRestoredLayer ? { key: snapshot.key, action: "remove" } : null);
-                this.view.setStatus(`Restored ${snapshot.label}.`);
+                this.view.announceStatus(`Restored ${snapshot.label}.`);
             }
         } catch (error) {
             if (isCurrent()) removal.error = error.message;
@@ -1168,7 +1153,7 @@ export class MapLayerController {
         );
         const wasActive = this.presentationActiveKey === key;
         const removal = record.adapter.beforeRemove?.(record, { wasActive }) ?? {};
-        const { removed, activeKey } = this.stack.remove(key);
+        const { activeKey } = this.stack.remove(key);
         this.leafletLayers.remove(key);
         this.records.delete(key);
         record.adapter.removed?.(record, { wasActive });
@@ -1191,7 +1176,6 @@ export class MapLayerController {
                 !focusNextLayer || focusKey === null ? null : { key: focusKey, action: "style" }
             );
         }
-        this.view.setStatus(`${removed.label} was removed from the map.`);
     }
 
     /**

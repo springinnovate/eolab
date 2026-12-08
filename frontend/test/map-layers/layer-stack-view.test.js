@@ -1550,10 +1550,9 @@ test("keyboard reorder moves through the owner and Escape restores the origin", 
   ]);
   assert.deepEqual(received, [["vegetation", 0], ["vegetation", 1]]);
   assert.equal(handle.getAttribute("aria-pressed"), "false");
-  assert.equal(
-    documentContext.querySelector("#raster-layer-stack-status").textContent,
-    "Vegetation health index reordering cancelled.",
-  );
+  const status = documentContext.querySelector("#raster-layer-stack-status");
+  assert.equal(status.textContent, "Vegetation health index reordering cancelled.");
+  assert.equal(status.classList.contains("visually-hidden"), true);
 });
 
 test("the layer list leaves Escape to its owning workspace", () => {

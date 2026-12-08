@@ -315,7 +315,7 @@ test("disabled Catalog row and details shortcuts cannot open a retained layer's 
   h.style(item);
   assert.deepEqual(h.calls, []);
   assert.equal(h.zoomButton.hidden, false);
-  assert.equal(h.status.textContent, "This dataset is on the map.");
+  assert.equal(h.status.textContent, "");
 });
 
 test("pending row Add needs no selection, disables only its Item, and prevents duplicates", async () => {
@@ -355,7 +355,8 @@ test("selected Item mirrors pending and success states", async () => {
   assert.equal(h.onMap.hidden, false);
   assert.equal(h.row.state.retained, true);
   assert.equal(h.actionStatus.textContent, "Raster added to the map.");
-  assert.equal(h.status.textContent, "This dataset is on the map.");
+  assert.equal(h.actionStatus.classList.contains("visually-hidden"), true);
+  assert.equal(h.status.textContent, "");
   assert.equal(h.actionContainer.getAttribute("aria-busy"), "false");
   assert.equal(h.row.state.pendingAction, null);
 });
@@ -452,6 +453,7 @@ test("ineligible vector assessment keeps its contextual reason and never publish
     "Visualization for ineligible.gpkg unavailable: this vector cannot be opened.",
   );
   assert.equal(h.actionStatus.textContent, h.row.state.feedback.message);
+  assert.equal(h.actionStatus.classList.contains("visually-hidden"), false);
   assert.equal(h.layerButton.disabled, false);
   assert.equal(h.layerButton.textContent, "Add to map");
   assert.equal(h.row.state.pendingAction, null);
@@ -620,7 +622,8 @@ test("temporal Catalog controls explain which view they remove and pass the data
   assert.equal(h.layerButton.textContent, "Remove from map");
   assert.equal(h.row.mapButton.textContent, "Remove from map");
   assert.match(h.row.mapButton.getAttribute("aria-label"), /^Remove from map:/);
-  assert.match(h.status.textContent, /This dataset is on the map\.$/);
+  assert.equal(h.onMap.hidden, false);
+  assert.doesNotMatch(h.status.textContent, /on the map/);
   h.row.reveal.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["reveal", h.row.state.removalTarget.key]);
   h.styleButton.dispatchEvent(new Event("click"));

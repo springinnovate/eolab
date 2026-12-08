@@ -36,7 +36,7 @@ const CLASSIFICATION = {
 };
 
 test("uploaded polygons use ordinary vector styling, filtering and local removal Undo", async t => {
-    const requests = [], wmsLayers = [], fits = [], status = [];
+    const requests = [], wmsLayers = [], fits = [], visibleMessages = [], announcements = [];
     let waitForRestoredStyle = null, failFilter = false, restoreUploadedVector;
     t.mock.method(globalThis, "fetch", async (url, options) => {
         const body = JSON.parse(options.body);
@@ -72,7 +72,10 @@ test("uploaded polygons use ordinary vector styling, filtering and local removal
     });
     const controller = new MapLayerController({
         leafletMap: map,
-        view: { bind() {}, render() {}, announceStatus() {}, setStatus(message) { status.push(message); } },
+        view: { bind() {}, render() {},
+            announceStatus(message) { announcements.push(message); },
+            setStatus(message) { if (message) visibleMessages.push(message); },
+        },
         restoreRemovedLayer: (snapshot, isCurrent) => restoreUploadedVector(snapshot, isCurrent),
     });
     const publication = await adapter.publish(UPLOAD);
@@ -142,7 +145,8 @@ test("uploaded polygons use ordinary vector styling, filtering and local removal
     assert.deepEqual(adapter.describeFilter(restored), { filter, status: "1 of 2 features match" });
     assert.equal(adapter.renderDescriptor(restored).layerName, `${PUBLICATION.layerName}_filtered`);
     assert.equal(requests.length, requestCount, "Undo reuses the captured authorized display without re-uploading");
-    assert.equal(status.at(-1), "Restored My wetlands.");
+    assert.equal(announcements.at(-1), "Restored My wetlands.");
+    assert.deepEqual(visibleMessages, []);
     adapter.zoom(restored);
     assert.deepEqual(fits[1], fits[0]);
 

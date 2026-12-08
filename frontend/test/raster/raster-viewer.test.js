@@ -1451,7 +1451,7 @@ test("categorical editor commits exact tables to both rendering boundaries and p
     editCategoricalAppearance(h, key, style);
 
     assert.equal(h.controlsView.categoricalError, null);
-    assert.match(h.controlsView.appearanceStatus, /Applied categorical styling/);
+    assert.equal(h.controlsView.appearanceStatus, "");
     await flushPromises();
     assert.match(h.controlsView.statisticsStatus, /categorical/i);
     assert.equal(record.state.appearanceMode, "categorical");
@@ -1483,7 +1483,7 @@ test("categorical editor commits exact tables to both rendering boundaries and p
     assert.equal(h.mapLayers.snapshots().find((layer) => layer.key === key).legend.kind, "gradient");
     assert.deepEqual(h.controlsView.style, continuous.definition);
     assert.deepEqual(record.adapter.exportSavedState(record).categorical, style);
-    assert.match(h.controlsView.appearanceStatus, /Restored continuous styling/);
+    assert.equal(h.controlsView.appearanceStatus, "");
     assert.match(h.controlsView.statisticsStatus, /whole-raster/i);
     assert.doesNotMatch(h.controlsView.statisticsStatus, /categorical/i);
     assert.ok(h.controlsView.displayedStatistics);
@@ -1493,7 +1493,7 @@ test("categorical editor commits exact tables to both rendering boundaries and p
     h.controlsView.handlers.onAppearanceModeChange("categorical");
     assert.deepEqual(record.adapter.renderDescriptor(record).styleDefinition, style);
     assert.deepEqual(record.adapter.exportSavedState(record).continuous, continuous);
-    assert.match(h.controlsView.appearanceStatus, /Applied categorical styling/);
+    assert.equal(h.controlsView.appearanceStatus, "");
     await flushPromises();
     assert.match(h.controlsView.statisticsStatus, /categorical/i);
     h.destroy();
@@ -1713,7 +1713,7 @@ test("categorical styles round-trip through save, copy/paste and removed-layer u
     assert.equal(h.mapLayers.copyStyle(sourceRecord.entry.key), true);
     h.viewer.openStyle(targetRecord.entry.key);
     h.controlsView.handlers.onAppearanceModeChange("continuous");
-    assert.match(h.controlsView.appearanceStatus, /Restored continuous styling/);
+    assert.equal(h.controlsView.appearanceStatus, "");
     assert.equal(await h.mapLayers.pasteStyle(targetRecord.entry.key), true);
     assert.equal(h.controlsView.appearanceStatus, "");
     assert.deepEqual(targetRecord.adapter.exportSavedState(targetRecord), savedAppearance);
@@ -2053,7 +2053,7 @@ test("categorical guards prevent 2D ramps while numerical statistics remain avai
     const continuousSummary = h.controlsView.layerHistograms.find((entry) => entry.key === categorical.entry.key);
     assert.ok(continuousSummary.statistics);
     assert.equal(Object.hasOwn(continuousSummary, "unavailableMessage"), false);
-    assert.match(h.controlsView.appearanceStatus, /Restored continuous styling/);
+    assert.equal(h.controlsView.appearanceStatus, "");
     h.controlsView.handlers.onBivariateModeChange("bivariate");
     await flushPromises();
     assert.equal(h.controlsView.bivariateMode.active, true);
@@ -3765,7 +3765,7 @@ test("renderer-independent analysis supports exact windows without publication",
     controlsView.setPaletteName("viridis");
     controlsView.handlers.onPaletteChange();
     assert.equal(controlsView.legendStyle.minimumColor, "#440154");
-    assert.equal(controlsView.appearanceStatus, "Applied the Viridis palette.");
+    assert.equal(controlsView.appearanceStatus, "");
     const context = controlsView.histogramPercentileContext;
     assert.equal(context.canRescale, false);
     controlsView.handlers.onHistogramPercentiles(context.key, {lower: 10, middle: 40, upper: 90, rescale: false});
@@ -3773,10 +3773,7 @@ test("renderer-independent analysis supports exact windows without publication",
     assert.equal(publicationCalls, 0);
     controlsView.handlers.onResetStyle();
     assert.match(controlsView.statisticsStatus, /exact bounded histogram/);
-    assert.equal(
-        controlsView.appearanceStatus,
-        "Restored the initial colors and range."
-    );
+    assert.equal(controlsView.appearanceStatus, "");
 
     viewer.deactivateAnalysis(MOUNTED_GEOTIFF_ITEM);
     assert.equal(controlsView.controlsVisible, false);

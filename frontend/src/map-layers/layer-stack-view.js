@@ -500,9 +500,9 @@ export class MapLayerStackView {
     }
 
     /**
-     * Replace the polite stack announcement.
+     * Show an error or keyboard instruction below the layer list. Pass an empty string to clear it.
      *
-     * @param {string} message User-facing state change or error.
+     * @param {string} message Visible feedback, also announced to screen readers.
      * @return {void}
      */
     setStatus(message) {
@@ -1248,7 +1248,7 @@ export class MapLayerStackView {
                 this.keyboardDrag = null;
                 row.classList.remove("is-dragging");
                 handle.setAttribute("aria-pressed", "false");
-                this.setStatus(
+                this.announceStatus(
                     `${layer.label} dropped at position ${index + 1} of ` +
                     `${layerCount}.`
                 );
@@ -1288,7 +1288,7 @@ export class MapLayerStackView {
             if (originIndex !== index) {
                 this.handlers?.onReorder(layer.key, originIndex);
             }
-            this.setStatus(`${layer.label} reordering cancelled.`);
+            this.announceStatus(`${layer.label} reordering cancelled.`);
         }
     }
 
