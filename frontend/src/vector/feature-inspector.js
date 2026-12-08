@@ -245,14 +245,21 @@ export function vectorFeatureAttributes(
     return attributes;
 }
 
+/** The point page follows its WMS sources until the map changes or a newer point replaces it.
+ * @typedef {Object} MapPointInspection
+ * @property {string} signature Visible source and map filter identities at the click.
+ * @property {AbortController|null} controller Active read, or null after completion.
+ * @property {(state:import("./inspection-observation.js").VectorInspectionSample["state"],results:InspectedVectorFeature[],message:string,failedLayers?:number)=>void} publish Display this point's latest outcome.
+ */
+
 /** Own vector-inspection requests, results, and map highlight. */
 export class VectorFeatureInspectorController {
     /** @type {FeatureSelection[]} */
     #selectionHistory = [];
     /** @type {Pick<FeatureSelection,"results"|"context"|"position">|null} All returned layers at the last completed map point. */
     #completedPoint = null;
-    /** @type {{controller:AbortController,signature:string}|null} Point read independent of selected features and plots. */
-    #pointRead = null;
+    /** @type {MapPointInspection|null} The latest point page result stays tied to its source layers after reading finishes. */
+    #mapPoint = null;
     /** @type {number} Saved selection index, or the entry before an unfinished or invalidated view. */
     #selectionHistoryIndex = -1;
     /** @type {InspectionPosition|null} */
@@ -570,7 +577,9 @@ export class VectorFeatureInspectorController {
             }
         }
         const visibleSignature = this.#targetSignature(visibleTargets);
-        if (this.#pointRead && this.#pointRead.signature !== visibleSignature) this.#pointRead.controller.abort();
+        if (this.#mapPoint && this.#mapPoint.signature !== visibleSignature) {
+            this.#invalidateMapPoint("The visible layers or filters changed. Click the map to inspect again.");
+        }
         const retainedSignatures = new Map(retainedTargets.map(target => [target.key, JSON.stringify(target.selection)]));
         /** Check saved acquisition context against the sources from this layer refresh.
          * @param {FeatureSelectionContext} context Saved selection context. @return {boolean} Whether its sources still match.
@@ -662,7 +671,7 @@ export class VectorFeatureInspectorController {
      * @return {void}
      */
     clearSelection() {
-        this.#pointRead?.controller.abort();
+        this.#invalidateMapPoint("Selection cleared. Click the map to inspect again.");
         this.#cancelInspection();
         this.#clearSelectionHistory();
         this.clearResults();
@@ -685,7 +694,7 @@ export class VectorFeatureInspectorController {
      */
     setPickingEnabled(enabled) {
         this.#pickingEnabled = enabled;
-        if (!enabled) this.#pointRead?.controller.abort();
+        if (!enabled) this.#mapPoint?.controller?.abort();
         if (enabled || this.abortController === null || this.#selectionContext?.kind !== "click") return;
         this.#cancelInspection();
         this.#restoreCompletedSelection();
@@ -805,25 +814,27 @@ export class VectorFeatureInspectorController {
      * @param {Object} [options] Presentation of this point while another selection or task is in use.
      * @param {boolean} [options.keepSelection=false] Preserve selected rows on a foreground task.
      * @param {(sample:import("./inspection-observation.js").VectorInspectionSample)=>void} [options.onPointSample]
-     * Receive point hits independently while a selection is retained. A layer can be chosen from the completed point later.
+     * Receive progress and results for this point, including cancellation and subsequent source changes.
      * @return {Promise<boolean>} Whether visible vector targets were inspected.
      */
     async inspect(event, {keepSelection = false, onPointSample} = {}) {
         if (!this.#pickingEnabled) return false;
-        this.#pointRead?.controller.abort();
+        this.#mapPoint?.controller?.abort();
+        this.#mapPoint = null;
+        this.#completedPoint = null;
         const visibleTargets = this.visibleTargets();
         if (visibleTargets.length === 0) {
             return false;
         }
         const position = Object.freeze({ lng: event.latlng.lng, lat: event.latlng.lat });
         const context = {kind: "click", signature: this.#targetSignature(visibleTargets)};
-        const pointOnly = onPointSample && (keepSelection || this.#selectionContext?.key);
-        const publishPoint = pointOnly ? (state, results, message, failedLayers = 0) => {
-            if (state === "ready") this.#completedPoint = {context, position, results};
+        const pointOnly = Boolean(onPointSample && (keepSelection || this.#selectionContext?.key));
+        const point = onPointSample ? {signature: context.signature, controller: null, publish: (state, results, message, failedLayers = 0) => {
+            if (pointOnly && state === "ready") this.#completedPoint = {context, position, results};
             onPointSample(Object.freeze({method: "click", sourceId: null, selection: null, position, state, message, failedLayers,
                 observations: Object.freeze(results.map(vectorInspectionObservation))}));
-        } : null;
-        this.#completedPoint = null;
+        }} : null;
+        this.#mapPoint = point;
         if (!pointOnly) {
             this.#cancelInspection();
             this.#inspectionPosition = position;
@@ -840,7 +851,8 @@ export class VectorFeatureInspectorController {
         );
         if (targets.length === 0) {
             const message = "No vector feature was found at that location.";
-            if (publishPoint) { publishPoint("empty", [], message); return true; }
+            point?.publish("empty", [], message);
+            if (pointOnly) return true;
             this.status.textContent =
                 "Click the map to inspect visible vector features.";
             if (!this.panel.hidden) this.onInspectionChange(false);
@@ -848,8 +860,15 @@ export class VectorFeatureInspectorController {
             return true;
         }
         const abortController = new AbortController();
-        if (pointOnly) this.#pointRead = {controller: abortController, signature: context.signature};
-        else this.abortController = abortController;
+        if (point) {
+            point.controller = abortController;
+            abortController.signal.addEventListener("abort", () => {
+                if (this.#mapPoint !== point) return;
+                this.#mapPoint = null;
+                point.publish("interrupted", [], "Feature inspection stopped. Click the map to inspect again.");
+            }, {once: true});
+        }
+        if (!pointOnly) this.abortController = abortController;
         const startedAt = this.now();
         const targetResults = targets.map(() => ({
             complete: false,
@@ -858,8 +877,8 @@ export class VectorFeatureInspectorController {
         }));
         const initialMessage = `Inspecting ${targets.length} visible vector ` +
             `layer${targets.length === 1 ? "" : "s"}…`;
-        if (publishPoint) publishPoint("loading", [], initialMessage);
-        else {
+        point?.publish("loading", [], initialMessage);
+        if (!pointOnly) {
             this.status.textContent = initialMessage;
             this.onInspectionChange(true);
             this.#publishSample("loading", [], initialMessage);
@@ -893,11 +912,11 @@ export class VectorFeatureInspectorController {
                 results,
                 failure,
             };
-            this.#presentProgress({ targetResults, startedAt, publishPoint });
+            this.#presentProgress({targetResults, startedAt, point, pointOnly});
         }));
         if (abortController.signal.aborted) return false;
-        if (pointOnly) this.#pointRead = null;
-        else this.abortController = null;
+        if (point) point.controller = null;
+        if (!pointOnly) this.abortController = null;
         return true;
     }
 
@@ -905,11 +924,11 @@ export class VectorFeatureInspectorController {
      * @param {Object} progress Current inspection progress.
      * @param {Object[]} progress.targetResults Ordered per-target result slots.
      * @param {number} progress.startedAt Monotonic inspection start time.
-     * @param {((state:string,results:InspectedVectorFeature[],message:string,failedLayers:number)=>void)|null} progress.publishPoint
-     * Receiver for a background point, or null to update the selected features.
+     * @param {MapPointInspection|null} progress.point Report the clicked point independently of the feature selection.
+     * @param {boolean} progress.pointOnly Preserve the selected features in the foreground task.
      * @return {void}
      */
-    #presentProgress({targetResults, startedAt, publishPoint}) {
+    #presentProgress({targetResults, startedAt, point, pointOnly}) {
         const results = targetResults.flatMap(target => target.results);
         const completed = targetResults.filter(target => target.complete).length;
         const pending = targetResults.length - completed;
@@ -932,10 +951,8 @@ export class VectorFeatureInspectorController {
             message = failure instanceof VectorFeatureInfoError ? failure.message :
                 failure ? "Vector inspection failed. Click the map to retry." : "No vector feature was found at that location.";
         }
-        if (publishPoint) {
-            publishPoint(state, results, message, failures.length);
-            return;
-        }
+        point?.publish(state, results, message, failures.length);
+        if (pointOnly) return;
         const previouslySelected = this.results[this.resultIndex];
         this.results = results;
         this.#refreshResultNames(this.visibleTargets());
@@ -951,6 +968,18 @@ export class VectorFeatureInspectorController {
             if (!failures.length && !this.panel.hidden) this.onInspectionChange(false);
         }
         this.#finishSelection(state, message, failures.length);
+    }
+
+    /** Retire the last point's rows even if its reader already completed or another task owns the selected features.
+     * @param {string} message Why the user should inspect the point again.
+     * @return {void}
+     */
+    #invalidateMapPoint(message) {
+        const point = this.#mapPoint;
+        if (!point) return;
+        this.#mapPoint = null;
+        point.controller?.abort();
+        point.publish("invalidated", [], message);
     }
 
     /**

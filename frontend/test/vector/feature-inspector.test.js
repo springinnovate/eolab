@@ -8,6 +8,7 @@ import {
   VectorFeatureInspectorController,
 } from "../../src/vector/feature-inspector.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
+import { PointInspectionView } from "../../src/point-inspection-view.js";
 import { normalizeVectorStyle } from "../../src/vector/style.js";
 
 const POLYGON_STYLE = normalizeVectorStyle({ geometryKind: "polygon", fillColor: "#228b22", fillOpacity: 0.6,
@@ -1415,6 +1416,51 @@ test("suspending picking restores the completed feature set and ignores a late r
   h.controller.setPickingEnabled(true);
   assert.equal(await h.controller.inspect(inspectionEvent(3, 3)), true);
   assert.equal(requests, 3);
+});
+
+test("Inspect point retires unavailable hits and finishes interrupted reads on Back", async t => {
+  for (const keepSelection of [false, true]) await t.test(keepSelection ? "another task is open" : "point is open", async () => {
+    const response = {ok: true, json: async () => ({type: "FeatureCollection", features: [
+      {type: "Feature", id: "parcels.7", geometry: null, properties: {name: "Marsh"}},
+    ]})};
+    let finish;
+    const h = createFixture(async () => finish === null ? new Promise(resolve => { finish = resolve; }) : response);
+    const page = new PointInspectionView(h.documentContext, (key, point) => h.controller.selectPointLayer(key, point));
+    const results = h.documentContext.querySelector("#point-feature-results");
+    const status = h.documentContext.querySelector("#point-feature-status");
+    const event = inspectionEvent(2, 3);
+    const inspect = () => {
+      page.begin(event.latlng, true);
+      return h.controller.inspect(event, {keepSelection, onPointSample: sample => page.setFeatureSample(sample)});
+    };
+    page.setAvailability({featurePicking: true});
+    try {
+      await inspect();
+      assert.equal(results.children[0]?.children[1].textContent, "1 feature");
+      h.targets[0].publication = {...h.targets[0].publication, layerName: "eolab:filtered-parcels"};
+      h.controller.syncVisibleLayers();
+      assert.equal(results.children.length, 0);
+      assert.match(status.textContent, /changed/i);
+      for (const reason of ["mode", "layer"]) {
+        finish = null;
+        const pending = inspect();
+        assert.match(status.textContent, /looking/i);
+        if (reason === "mode") {
+          h.controller.setPickingEnabled(false);
+          h.controller.setPickingEnabled(true);
+        } else {
+          h.targets[0].publication = {...h.targets[0].publication, layerName: "eolab:other-parcels"};
+          h.controller.syncVisibleLayers();
+        }
+        assert.match(status.textContent, reason === "mode" ? /stopped|cancelled/i : /changed/i);
+        const terminal = status.textContent;
+        finish(response);
+        await pending;
+        assert.equal(status.textContent, terminal);
+        assert.equal(results.children.length, 0);
+      }
+    } finally { h.controller.destroy(); }
+  });
 });
 
 test("a newer click owns presentation and closing does not disable later inspection", async () => {

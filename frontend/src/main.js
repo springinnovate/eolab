@@ -2315,7 +2315,7 @@ async function initializeCatalog(
         },
         onSampleChange: (sample, update) => {
             featureAnalysis?.setSample(sample);
-            pointInspection.setFeatureSample(sample);
+            if (update === "labels") pointInspection.setFeatureSample(sample);
             if (update !== "labels") {
                 const returned = sample.observations.length;
                 let message = sample.message;
