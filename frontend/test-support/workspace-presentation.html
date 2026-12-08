@@ -770,7 +770,21 @@
         const middle = sheet.querySelector("#raster-legend-midpoint");
         check(middle.getBoundingClientRect().top >= sheet.querySelector("#raster-legend-minimum").getBoundingClientRect().bottom &&
           middle.textContent === "100.00001", "A midpoint next to an endpoint must remain legible at full precision");
+        appearance.setStyle({...style, valueOverride: {value: 0, color: "#808080", opacity: 0},
+          rangeOverrides: [{minimum: 10, maximum: 20, color: "#ffffff", opacity: 1}]}, DEFAULT_RASTER_PALETTE_NAME);
+        const ruleBounds = sheet.querySelector(".color-rule-actions").getBoundingClientRect();
+        for (const rule of sheet.querySelectorAll(".raster-rule")) {
+          check(Math.abs(rule.querySelector("input").getBoundingClientRect().left - ruleBounds.left) < 2 &&
+            Math.abs(rule.querySelector("button").getBoundingClientRect().right - ruleBounds.right) < 2,
+            "Expanded rule fields must align with the card and Remove must sit at the far edge");
+        }
+        check(sheet.offsetHeight <= 550 && sheet.scrollHeight > sheet.clientHeight,
+          "Expanded rules should scroll inside a compact card");
         appearance.setAppearanceMode("categorical");
+        appearance.setCategoricalStyle(null);
+        const category = sheet.querySelector("#raster-category-rows fieldset");
+        check(Math.abs(category.querySelector("input").getBoundingClientRect().left - ruleBounds.left) < 2,
+          "Category values should align with the rule fields");
         editor.refresh();
         check(!sheet.querySelector("#reset-raster-style").checkVisibility(), "Refreshing the categorical card exposed the continuous ramp reset");
         editor.closeButton.click();

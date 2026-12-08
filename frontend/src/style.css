@@ -1383,7 +1383,7 @@ h5 {
 .raster-categorical-editor,
 .raster-category-rows {
   display: grid;
-  gap: 12px;
+  gap: 7px;
   min-width: 0;
 }
 
@@ -1393,12 +1393,12 @@ h5 {
   display: none;
 }
 
-.raster-categorical-editor h4 { margin: 0; font-size: 0.8rem; }
+.raster-categorical-editor h4 { margin: 0; font-size: 14px; font-weight: 600; }
 
 .raster-category-guidance {
   margin: 0;
   color: var(--text-3);
-  font-size: 0.72rem;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -1406,40 +1406,25 @@ h5 {
 .raster-category-unmapped {
   min-width: 0;
   margin: 0;
-  padding: 10px;
-  border: 1px solid var(--border-2);
-  border-radius: var(--radius);
+  padding: 6px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border-2);
 }
 
 .raster-category-row legend,
 .raster-category-unmapped legend {
-  padding: 0 4px;
-  color: var(--text-2);
-  font-size: 0.72rem;
+  padding: 0 6px 0 0;
+  color: var(--text-1);
+  font-size: 13px;
   font-weight: 600;
 }
 
 .raster-category-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 7px; align-items: end;
 }
-
-.raster-category-unmapped .raster-category-fields { margin-top: 10px; }
-
-.raster-category-color {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
-  gap: 5px;
-  align-items: center;
-}
-
-.raster-category-fields input[type="color"] {
-  height: 32px;
-  padding: 2px;
-  cursor: pointer;
-}
-
+.raster-category-unmapped .raster-category-fields { margin-top: 5px; }
+.raster-category-color { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.raster-category-color input[type="text"] { width: 80px; }
 .raster-category-actions,
 .raster-category-add {
   display: flex;
@@ -1448,9 +1433,8 @@ h5 {
   align-items: center;
 }
 
-.raster-category-actions { margin-top: 10px; }
-.raster-category-actions .secondary-button { padding: 5px 8px; }
-.raster-category-add span { color: var(--text-3); font-size: 0.7rem; }
+.raster-category-actions { margin-top: 5px; }
+.raster-category-add span { color: var(--text-3); font-size: 12px; }
 
 .raster-category-csv-import,
 .raster-category-csv-preview {
@@ -4447,7 +4431,7 @@ article.raster-histogram-summary {
 #layer-style-editor {
   position: fixed; inset: var(--workspace-edge) auto auto calc(var(--workspace-edge) + var(--active-workspace-width) + 6px);
   width: min(var(--style-sheet-width, 370px), calc(100vw - var(--active-workspace-width) - 3 * var(--workspace-edge)));
-  max-height: calc(100dvh - 2 * var(--workspace-edge)); margin: 0; overflow: auto; overscroll-behavior: contain;
+  max-height: min(var(--style-sheet-limit, 100dvh), calc(100dvh - 2 * var(--workspace-edge))); margin: 0; overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--border-1); border-radius: 8px; background: var(--surface-2); color: var(--text-1);
   box-shadow: var(--elevation-panel); padding: 0 12px 10px; font: .82rem/1.35 var(--font-sans);
 }
@@ -4463,6 +4447,8 @@ article.raster-histogram-summary {
 #layer-style-editor:has(#layer-raster-style[hidden]) #reset-raster-style { display: none; }
 #layer-style-editor:has(#layer-raster-style:not([hidden])) {
   --style-sheet-width: 465px;
+  --style-sheet-limit: 550px;
+  scrollbar-width: thin;
   --style-control-border: #a1b3ba;
   font: 13px/1.35 "Source Sans 3", var(--font-sans);
 }
@@ -4520,12 +4506,13 @@ article.raster-histogram-summary {
 #drawing-style-host .annotation-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #drawing-style-host .annotation-field input { max-width: 48%; }
 @media (min-width: 701px) and (max-width: 1199px) {
-  #layer-style-editor { top: calc(var(--workspace-edge) + var(--tools-clearance)); max-height: calc(100dvh - 2 * var(--workspace-edge) - var(--tools-clearance)); }
+  #layer-style-editor { top: calc(var(--workspace-edge) + var(--tools-clearance));
+    max-height: min(var(--style-sheet-limit, 100dvh), calc(100dvh - 2 * var(--workspace-edge) - var(--tools-clearance))); }
 }
 @media (max-width: 700px) {
   #app:has(#layer-style-editor:popover-open) #control-panel { max-height: 37dvh; }
   #layer-style-editor { inset: calc(var(--workspace-edge) + var(--tools-clearance) + 37dvh + 4px) var(--workspace-edge) auto;
-    width: auto; max-height: calc(63dvh - var(--tools-clearance) - 2 * var(--workspace-edge) - 4px); }
+    width: auto; max-height: min(var(--style-sheet-limit, 100dvh), calc(63dvh - var(--tools-clearance) - 2 * var(--workspace-edge) - 4px)); }
 }
 .layer-style-opacity { display: grid; grid-template-columns: max-content minmax(0, 1fr) 36px; gap: 8px; align-items: center; margin-bottom: 7px; }
 .layer-style-opacity output { color: var(--text-2); font-size: 12px; text-align: end; font-variant-numeric: tabular-nums; }
@@ -4567,14 +4554,16 @@ article.raster-histogram-summary {
 }
 .raster-color-rules { display: grid; gap: 6px; padding-top: 8px; }
 .raster-color-rules > :empty { display: none; }
-.raster-palette-row .secondary-button, .color-rule-actions .sheet-action {
+.raster-appearance-body .secondary-button, .color-rule-actions .sheet-action {
   width: auto; min-height: 27px; margin: 0; padding: 3px 8px; border: 1px solid var(--style-control-border);
   border-radius: 4px; background: var(--surface-2); color: var(--brand-hover); font: 550 12px/1.35 var(--font-sans);
 }
-.raster-palette-row button:hover:enabled, .color-rule-actions button:hover:enabled { background: var(--surface-selected); }
-.raster-rule { min-width: 0; margin: 0; padding: 5px 8px 8px; border: 1px solid var(--border-2); border-radius: 4px; }
-.raster-rule legend { padding: 0 3px; font-size: 12px; font-weight: 600; }
-.raster-rule legend button { margin-left: 6px; color: var(--text-3); font-size: 12px; }
+.raster-appearance-body .secondary-button:hover:enabled, .color-rule-actions button:hover:enabled { background: var(--surface-selected); }
+.raster-rule { min-width: 0; margin: 0; padding: 0; border: 0; }
+.raster-rule legend {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0; font-size: 12px; font-weight: 600;
+}
+.raster-rule legend button { min-height: 24px; padding: 2px 3px; color: var(--text-3); font-size: 12px; }
 .raster-rule legend button:hover { color: var(--status-danger); }
 .raster-rule .raster-category-fields {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px minmax(48px, .7fr); align-items: end; gap: 5px;
