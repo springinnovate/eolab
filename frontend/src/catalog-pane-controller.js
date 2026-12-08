@@ -105,6 +105,7 @@ export function initializeCatalogPaneControls(
             "is-catalog-inspector-collapsed",
             !isVisible || fromMapLayers
         );
+        elements.inspectorPane.scrollTop = 0;
         elements.inspectorBody.scrollTop = 0;
         if (detailsDialog) {
             if (isVisible && !detailsDialog.open) detailsDialog.showModal();

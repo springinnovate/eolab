@@ -845,7 +845,9 @@
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
         invalidateMapSize() {},
       });
-      const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange());
+      const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange(), {
+        mapLayersPane: document.querySelector("#eomap-map-layers-region"),
+      });
       const mapLayers = document.querySelector("#toggle-map-layers"), addData = document.querySelector("#toggle-catalog-workspace");
       const mapContents = document.querySelector("#eomap-map-layers-body");
       const catalogPane = document.querySelector("#eomap-catalog-region");
@@ -900,6 +902,33 @@
         onLayoutChange: state => layout.setInspectionLayout(state),
       });
       checkMapLayerFilename(document.querySelector("#raster-layer-list > li"), filename);
+      if (innerWidth === 320) {
+        const firstRow = () => document.querySelector("#raster-layer-list > li");
+        const bounds = action => firstRow().querySelector(`[data-layer-action="${action}"]`).getBoundingClientRect();
+        const nameWidth = bounds("name").width;
+        check(bounds("style").right <= bounds("details").left, "Style overlaps More on a small phone");
+        layerView.render([{...layers[0], styleClipboard: {canCopy: true, canPaste: true, pasting: false,
+          sourceLabel: "Source", pasteReason: "Paste style from Source."}}, ...layers.slice(1)], null);
+        const paste = bounds("paste-style");
+        if (matchMedia("(pointer: coarse)").matches) {
+          check(bounds("name").width >= nameWidth - 1 && paste.top >= bounds("style").bottom && paste.height >= 44,
+            "Paste must leave the layer name readable and keep its own touch target");
+        }
+        const pasteButton = firstRow().querySelector('[data-layer-action="paste-style"]');
+        pasteButton.scrollIntoView({block: "center"});
+        check(isReachable(pasteButton), "Paste is unreachable on a small phone");
+        const workspace = document.querySelector("#eomap-map-layers-region");
+        workspace.style.maxHeight = "72px";
+        const metadata = document.createElement("details");
+        const disclosure = document.createElement("summary");
+        disclosure.textContent = "Dataset details";
+        metadata.append(disclosure);
+        document.querySelector("#catalog-inspector-content").append(metadata);
+        catalog.showInspector({fromMapLayers: true, moveFocus: true});
+        disclosure.scrollIntoView({block: "center"});
+        check(isReachable(disclosure), "A short information page must scroll past Back to its dataset details");
+        return;
+      }
       checkLayerStyleCompanion(inspection, layerView, layers, mapContents);
       checkScrollRegion(mapContents, "Map layers");
       check(isReachable(mapLayers) && isReachable(addData), "Scrolling the layer list hid a destination");
@@ -947,7 +976,7 @@
     } else {
       const results = document.querySelector("#results");
       results.textContent = "";
-      for (const [width, height] of [[1280, 720], [390, 844]]) {
+      for (const [width, height] of [[1280, 720], [320, 690], [390, 844]]) {
         const frame = document.createElement("iframe");
         frame.width = width;
         frame.height = height;
