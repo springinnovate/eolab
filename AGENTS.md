@@ -4,6 +4,15 @@ These instructions are mandatory for repository work. The task prompt defines
 the requested outcome; these instructions govern investigation,
 implementation, verification, and GitHub workflow.
 
+## Draft-stage compatibility
+
+While EOLab is in draft, add or retain backward compatibility only when the
+user explicitly requests it for the change. When retiring a feature or model
+version, remove its obsolete entry points, implementation, fields, checks,
+serialization paths, tests and examples. This includes menu exceptions, shims,
+aliases, migrations and rerun paths kept solely for old clients or saved runs.
+Report which calls or workflows will stop working in the issue and pull request.
+
 ## Operating modes
 
 Every task must be performed in exactly one of these modes.
@@ -377,12 +386,6 @@ affect layout, visibility, focus, or interaction.
 - Do not reformat unrelated code.
 - Preserve unrelated user changes.
 - Separate behavior-preserving cleanup from behavior or performance changes.
-- Removing a feature includes its obsolete fields, checks, serialization paths
-  and compatibility-only tests. Do not retain or add compatibility shims,
-  migrations, aliases or optional legacy fields without an explicit product
-  requirement. Historical saved requests alone do not establish that requirement.
-  Report any loss of compatibility; do not silently implement compatibility to
-  avoid it.
 - Do not modify tests merely to accept a new coupling or changed architecture.
 
 ## Documentation requirements

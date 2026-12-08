@@ -502,7 +502,7 @@ class AggregateValue(BaseModel):
         "ok", "no_matches", "no_valid_data", "invalid_arithmetic", "overflow"
     ]
     aggregates: list[dict[str, str | int]]
-    unit: Literal["ha", "mm", "m³"] | None = None
+    unit: Literal["ha", "m³"] | None = None
 
 
 class AggregateSpec(BaseModel):
