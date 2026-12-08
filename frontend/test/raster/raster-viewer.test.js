@@ -2922,6 +2922,35 @@ test('accepting a vector area without a raster keeps its editor available withou
     h.destroy();
 });
 
+test("the first visible histogram uses the picked polygon even when its whole-raster result is cached", async t => {
+    const selection = {...CATALOG_SELECTION, filter: {...CATALOG_SELECTION.filter, featureIds: ["7"]}};
+    for (const hidden of [false, true]) await t.test(hidden ? "show a hidden raster" : "add a raster", async () => {
+        const requests = [];
+        const h = visibleLayerFixture(async (item, area) => {
+            requests.push(area);
+            return {...createLayerStatistics(item, area), catalogSelection: area.catalogSelection};
+        });
+        try {
+            const item = createRasterItem("rain");
+            if (hidden) {
+                await h.viewer.show(item);
+                await flushPromises();
+                h.mapLayers.setVisible(h.mapLayers.snapshots()[0].key, false);
+            }
+            requests.length = 0;
+            h.viewer.setVectorSelection({selection, label: "Parcel 7"});
+            assert.deepEqual(requests, []);
+            if (hidden) h.mapLayers.setVisible(h.mapLayers.snapshots()[0].key, true);
+            else await h.viewer.show(item);
+            await flushPromises();
+            const area = {kind: "catalogSelection", catalogSelection: selection};
+            assert.deepEqual(requests, [area]);
+            assert.deepEqual(h.viewer.getSelectedArea(), area);
+            assert.deepEqual(h.controlsView.layerHistograms[0].statistics.catalogSelection, selection);
+        } finally { h.destroy(); }
+    });
+});
+
 test('a vector AOI drives both histogram modes and invalidation cannot fall back to the whole raster', async () => {
     const areas = [], pairedAreas = [];
     const h = visibleLayerFixture(async (_item, area) => {

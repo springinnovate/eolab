@@ -411,6 +411,8 @@ export function initializeRasterViewer(
     let bivariateSelectedBounds = null;
     let bivariatePolygonSampling = null;
     let vectorSelection = null;
+    // An explicit polygon choice can precede the first visible or catalog-opened raster.
+    let polygonForNextRaster = null;
     let invalidVectorSamplingId = null;
     let pendingVectorSelection = false;
     let bivariateSelectedCenter = null;
@@ -743,6 +745,10 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function selectActiveRasterSession(session) {
+        if (polygonForNextRaster) {
+            replaceSessionPolygonSampling(session, polygonForNextRaster);
+            polygonForNextRaster = null;
+        }
         activeLayerKey = session.key;
         activeRasterItem = session.item;
         rasterAnalysis = session.analysis;
@@ -3651,6 +3657,7 @@ export function initializeRasterViewer(
     function selectRasterSampleWindow(bounds, center, openHistogram = true) {
         if (canUseRasterMapInteractions()) hasPlacedSamplingBox = true;
         onSamplingMethodChange("box");
+        polygonForNextRaster = null;
         pendingVectorSelection = false;
         cancelRasterSampleWindowResize();
         const size = rasterSampleWindowController.windowSizeKm;
@@ -4507,6 +4514,7 @@ export function initializeRasterViewer(
      */
     function handleClearSampleWindow() {
         onSamplingMethodChange("whole");
+        polygonForNextRaster = null;
         pendingVectorSelection = false;
         cancelRasterSampleWindowResize();
         restoreWholeRasterStatistics();
@@ -4604,6 +4612,7 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function clear() {
+        polygonForNextRaster = null;
         clearing = true;
         for (const key of histogramStyleTimers.keys()) cancelHistogramStyleUpdate(key);
         pendingVectorSelection = false;
@@ -5156,6 +5165,7 @@ export function initializeRasterViewer(
         if (fromSelectedFeatures) onSamplingMethodChange("selectedFeatures");
         const previous = vectorSelection;
         vectorSelection = validatePolygonSamplingSnapshot(selection);
+        polygonForNextRaster = activeRasterItem === null ? vectorSelection : null;
         if (selection) {
             pendingVectorSelection = false;
             usePolygonSamplingForRasterStatistics(vectorSelection);
@@ -5197,6 +5207,7 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function selectVectorSampling() {
+        polygonForNextRaster = null;
         pendingVectorSelection = true;
         cancelRasterSampleWindowResize();
         rasterSampleWindowController.clear();
