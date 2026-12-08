@@ -988,9 +988,10 @@ test("model setup supports temporal input types and omits unknown controls while
         reduction: {type: "temporal_reduction", label: "Statistic"},
     }};
     const unknown = {...model, id: "future-recipe", inputs: {unknown: {type: "unknown_input", label: "Unknown"}}};
+    const customVector = {...model, id: "raw-vector", inputs: {sites: {type: "optional_vector", label: "Reference sites"}}};
     const run = job({model: unknown, status: "ready", expiresAt: "2099-01-01T00:00:00Z", result: timeSeriesResult});
     const saved = {...invocation, model: {...unknown, definition: unknown}, parameters: {}, inputs: {unknown: "Original input"}};
-    const h = fixture({discoverModels: async () => [model, temporal, clipModel, seriesModel, unknown],
+    const h = fixture({discoverModels: async () => [model, temporal, clipModel, seriesModel, unknown, customVector],
         getJob: async () => run, readModelInvocation: async () => saved,
         listModelRuns: async () => ({jobs: [run], nextCursor: null})});
     await h.controller.loadLibrary();

@@ -225,6 +225,9 @@ class ModelInvocation(ModelSchema):
     def check_bindings(self) -> "ModelInvocation":
         """Check the saved inputs and parameters against the saved model definition.
 
+        Validate standard vector picker fields and rows against the recipe.
+        An optional vector without a named picker uses its operation's input adapter.
+
         Returns:
             This invocation after validating inputs, configured vector rows,
             parameter choices and formulas against the captured recipe.
@@ -248,8 +251,8 @@ class ModelInvocation(ModelSchema):
             **dict(operation.input_adapters),
         }
         for name, role in definition.inputs.items():
-            if role.type in {"vector", "optional_vector"}:
-                if self.inputs[name] is None and role.type == "optional_vector":
+            if role.type == "vector" or role.emptyChoiceLabel is not None:
+                if self.inputs[name] is None and role.emptyChoiceLabel is not None:
                     continue
                 selection = VectorFieldSelection.model_validate(self.inputs[name])
                 if set(selection.fields) != set(role.fields):

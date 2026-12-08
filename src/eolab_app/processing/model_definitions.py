@@ -73,8 +73,9 @@ class ModelInput(ModelSchema):
         type: Registered input type, including the literal string "vector".
         label: User-facing input name.
         geometry: Optional polygon restriction for a vector chooser.
-        emptyChoiceLabel: Label for a vector input whose operation accepts no
-            selection. The saved invocation then contains JSON null.
+        emptyChoiceLabel: Opt an optional vector into the standard field picker
+            and name its empty choice. Without it the operation defines the input
+            format. Choosing the empty option saves JSON null.
         fields: Required vector attributes, keyed by recipe-defined role names.
         rows: Optional repeatable attribute and choice pickers for the same source.
     """
@@ -131,13 +132,13 @@ class ModelInput(ModelSchema):
             This input after checking which settings its type permits.
 
         Raises:
-            ValueError: If an optional vector omits its empty-choice label, or
-                the input declares settings incompatible with its type.
+            ValueError: If the input declares settings unavailable to its picker.
         """
-        if (self.type == "optional_vector") != (self.emptyChoiceLabel is not None):
-            raise ValueError("An optional vector input must name its empty choice")
-        if self.type not in {"vector", "optional_vector"} and (
-            self.model_fields_set.intersection({"geometry", "fields", "rows"})
+        if self.emptyChoiceLabel is not None:
+            if self.type != "optional_vector":
+                raise ValueError("Only optional vectors may name an empty choice")
+        elif self.type != "vector" and self.model_fields_set.intersection(
+            {"geometry", "fields", "rows"}
         ):
             raise ValueError(
                 "Only vector inputs may configure geometry, fields or rows"

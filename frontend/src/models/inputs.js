@@ -73,7 +73,7 @@ export function getModelRasterFields(draft) {
 export function getModelRasterSources(draft) {
     const sources = getModelRasterFields(draft).map(({state, field}) => state[field]).filter(Boolean);
     for (const [name, definition] of Object.entries(draft.model.inputs)) {
-        const handler = getModelInputHandler(definition.type);
+        const handler = getModelInputHandler(definition);
         if (handler?.getRasterSources) sources.push(...handler.getRasterSources(draft.inputs[name]));
     }
     return sources;
@@ -162,7 +162,7 @@ export function createModelDraft(model, context, id, integration = getModelSetup
     const statisticType = Object.values(model.inputs).find(input => ["temporal_reduction", "area_statistic"].includes(input.type))?.type;
     const inputs = {};
     for (const [name, input] of Object.entries(model.inputs)) {
-        const handler = getModelInputHandler(input.type);
+        const handler = getModelInputHandler(input);
         const owned = integration?.createInput(input);
         if (owned !== undefined) inputs[name] = owned;
         else if (handler) inputs[name] = handler.createDraft(input, context);
@@ -212,7 +212,7 @@ export function captureModelSubmission(draft, requestId, utcOffsetMinutes = -new
     const inputs = {};
     for (const [name, input] of Object.entries(draft.model.inputs)) {
         const state = draft.inputs[name];
-        const handler = getModelInputHandler(input.type);
+        const handler = getModelInputHandler(input);
         const owned = draft.integration?.captureInput(draft, name, {captureRaster: captureModelRaster});
         if (owned !== undefined) inputs[name] = owned;
         else if (handler) inputs[name] = handler.capture(state, input);
