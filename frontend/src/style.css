@@ -1331,70 +1331,35 @@ h5 {
 }
 
 .raster-palette,
-.raster-style-stops label,
-.raster-appearance-mode,
 .raster-category-fields label {
   display: grid;
-  gap: 5px;
-  color: var(--text-2);
-  font-size: 0.7rem;
-  font-weight: 600;
-}
-
-.raster-palette-row {
-  display: flex;
-  align-items: end;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.raster-palette { flex: 1; min-width: 0; }
-.raster-palette-row .secondary-button { margin: 0; }
-
-.raster-palette select,
-.raster-style-stops input[type="number"],
-.raster-appearance-mode select,
-.raster-category-fields input,
-.raster-category-fields textarea {
+  gap: 3px;
   min-width: 0;
-  border: 1px solid var(--border-1);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-  padding: 7px 8px;
-  color: var(--text-1);
+  color: var(--text-2);
+  font-size: 12px;
 }
-
-.raster-style-stops {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 42px 78px;
-  gap: 8px;
-  align-items: end;
+.raster-appearance-mode { display: grid; grid-template-columns: minmax(90px, .75fr) minmax(0, 1fr); align-items: center; gap: 6px; }
+.raster-palette-row { display: flex; align-items: end; flex-wrap: wrap; gap: 3px 6px; }
+.raster-palette { flex: 1 1 130px; gap: 2px; font-size: inherit; color: var(--text-1); }
+.raster-appearance-body :is(select, input[type="number"], input[type="text"], textarea) {
+  min-width: 0; max-width: 100%; min-height: 28px; padding: 3px 6px;
+  border: 1px solid var(--style-control-border); border-radius: 4px;
+  color: var(--text-1); background: var(--surface-2); font: inherit;
 }
-
-.raster-style-stops label,
-.raster-appearance-mode,
-.raster-category-fields label { min-width: 0; }
-.raster-value-override { display: grid; gap: 8px; }
-.raster-value-override .raster-style-stops[hidden] { display: none; }
-.raster-value-override .raster-style-stops > p { grid-column: 1 / -1; }
-.raster-style-stops input[type="number"],
-.raster-appearance-mode select,
-.raster-category-fields input,
-.raster-category-fields textarea { width: 100%; }
-
-.raster-style-stops input[type="color"] {
-  width: 42px;
-  height: 32px;
-  cursor: pointer;
-  border: 1px solid var(--border-1);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-  padding: 2px;
+.raster-appearance-body :is(input[type="number"], textarea) { width: 100%; }
+.raster-appearance-body input[type="color"] {
+  width: 32px; height: 26px; padding: 1px 2px; vertical-align: middle; cursor: pointer;
+  border: 1px solid var(--style-control-border); border-radius: 4px; background: var(--surface-2);
 }
-
-.raster-style-stops [aria-invalid="true"] {
-  border-color: var(--status-danger);
-}
+.raster-appearance-body :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--status-danger); }
+.raster-stop-table { margin-top: 5px; width: 100%; table-layout: fixed; border-collapse: collapse; }
+.raster-stop-table :is(th, td) { padding: 2px 5px 2px 0; text-align: start; font-weight: 400; vertical-align: middle; }
+.raster-stop-table tr > :last-child { padding-right: 0; }
+.raster-stop-table thead th { color: var(--text-3); font-size: 11px; }
+.raster-stop-table tbody th { font-size: 12px; }
+.raster-stop-table thead th:first-child { width: 30%; }
+.raster-stop-table thead th:nth-child(3) { width: 42px; }
+.raster-stop-table thead th:last-child { width: 21.5%; }
 
 .raster-category-fields textarea {
   min-height: 3em;
@@ -1415,7 +1380,6 @@ h5 {
 
 .raster-category-fields textarea:hover:not(:disabled) { border-color: var(--text-3); }
 
-.raster-continuous-controls,
 .raster-categorical-editor,
 .raster-category-rows {
   display: grid;
@@ -1423,6 +1387,7 @@ h5 {
   min-width: 0;
 }
 
+.raster-continuous-controls { display: grid; gap: 7px; min-width: 0; }
 .raster-continuous-controls[hidden],
 .raster-categorical-editor[hidden] {
   display: none;
@@ -1475,8 +1440,6 @@ h5 {
   cursor: pointer;
 }
 
-.raster-category-fields [aria-invalid="true"] { border-color: var(--status-danger); }
-
 .raster-category-actions,
 .raster-category-add {
   display: flex;
@@ -1496,13 +1459,8 @@ h5 {
   min-width: 0;
 }
 
-.raster-category-csv-import {
-  padding: 10px;
-  border: 1px solid var(--border-2);
-  border-radius: var(--radius);
-}
-
 .raster-category-csv-import > label {
+  display: block; margin-top: 6px;
   color: var(--text-2);
   font-size: 0.72rem;
   font-weight: 600;
@@ -1564,22 +1522,16 @@ h5 {
 }
 
 .raster-legend {
-  height: 15px;
-  margin-top: 13px;
-  border: 1px solid rgb(0 0 0 / 24%);
-  border-radius: 2px;
+  height: 11px; border-radius: 3px;
 }
-
 .raster-legend-labels {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 4px;
-  color: var(--text-3);
-  font: 0.72rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 2px; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums;
 }
-.raster-legend-labels span { overflow-wrap: anywhere; }
-.raster-legend-labels small { display: block; font: inherit; font-family: sans-serif; }
+.raster-legend-labels span { grid-row: 1; justify-self: start; max-width: 100%; overflow-wrap: anywhere; }
+#raster-legend-maximum { grid-column: 2; justify-self: end; text-align: end; }
+#raster-legend-midpoint { position: absolute; max-width: 46%; transform: translateX(-50%); }
+.raster-legend-labels.staggered #raster-legend-midpoint { position: relative; grid-area: 2 / 1 / auto / -1; }
 
 .raster-sample-window-size {
   display: grid;
@@ -1636,17 +1588,6 @@ h5 {
 
 .raster-appearance-controls[hidden] {
   display: none;
-}
-
-.raster-appearance-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.raster-appearance-heading .section-label {
-  margin: 0;
 }
 
 .raster-histogram-heading,
@@ -1904,11 +1845,6 @@ div.chart-tooltip {
 
 .raster-appearance-status:empty {
   display: none;
-}
-
-.raster-appearance-body > .secondary-button {
-  margin-top: 11px;
-  justify-self: start;
 }
 
 .catalog-inspector-empty {
@@ -3214,33 +3150,8 @@ div.chart-tooltip {
   line-height: 1.45;
 }
 
-.raster-appearance-controls {
-  position: static;
-  display: grid;
-  width: 100%;
-  max-height: none;
-  order: initial;
-  grid-template-rows: auto auto;
-  gap: 12px;
-  margin: 0 0 14px;
-  overflow: visible;
-  pointer-events: auto;
-  border: 1px solid var(--border-2);
-  border-radius: 6px;
-  background: var(--surface-2);
-  padding: 12px;
-  box-shadow: none;
-}
+.raster-appearance-body { display: grid; gap: 6px; }
 
-.raster-appearance-body {
-  min-height: 0;
-  overflow: visible;
-  overscroll-behavior: contain;
-  padding-right: 0;
-  scrollbar-gutter: stable;
-}
-
-.raster-appearance-layer,
 .raster-histogram-detail-layer {
   margin: 4px 0 0;
   color: var(--text-2);
@@ -4535,7 +4446,7 @@ article.raster-histogram-summary {
 .raster-bivariate-controls input { margin: 0; accent-color: var(--brand); }
 #layer-style-editor {
   position: fixed; inset: var(--workspace-edge) auto auto calc(var(--workspace-edge) + var(--active-workspace-width) + 6px);
-  width: min(370px, calc(100vw - var(--active-workspace-width) - 3 * var(--workspace-edge)));
+  width: min(var(--style-sheet-width, 370px), calc(100vw - var(--active-workspace-width) - 3 * var(--workspace-edge)));
   max-height: calc(100dvh - 2 * var(--workspace-edge)); margin: 0; overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--border-1); border-radius: 8px; background: var(--surface-2); color: var(--text-1);
   box-shadow: var(--elevation-panel); padding: 0 12px 10px; font: .82rem/1.35 var(--font-sans);
@@ -4549,8 +4460,21 @@ article.raster-histogram-summary {
 .data-source-pane { min-height: 0; overflow: auto; }
 .upload-polygons-list li[hidden], .shared-layer-library-row[hidden] { display: none; }
 .layer-position { grid-column: 1 / -1; }
-.layer-style-kicker { color: var(--text-3); font-size: .7rem; }
-#layer-style-title { margin: 0; overflow-wrap: anywhere; font-size: .9rem; }
+#layer-style-editor:has(#layer-raster-style[hidden]) #reset-raster-style { display: none; }
+#layer-style-editor:has(#layer-raster-style:not([hidden])) {
+  --style-sheet-width: 465px;
+  --style-control-border: #a1b3ba;
+  font: 13px/1.35 "Source Sans 3", var(--font-sans);
+}
+#layer-style-editor > .layer-style-header {
+  justify-content: space-between; padding: 4.5px 11px; background: var(--surface-3); font-size: 14px;
+}
+#layer-style-heading { font-size: 16px; font-weight: 650; letter-spacing: -.025em; }
+#close-layer-style { display: inline-grid; place-items: center; color: var(--text-2); }
+.layer-style-target { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+#layer-style-title { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 17px; font-weight: 650; line-height: 1.25; }
+#reset-raster-style { flex: none; color: var(--text-2); font-size: 12px; }
+#reset-raster-style:hover { color: var(--brand-hover); text-decoration: underline; }
 .sheet-action, #collapse-panel, .panel-footer > button, .map-options > summary {
   width: auto; min-height: 28px; padding: 3px 6px; border: 0; background: transparent;
   color: var(--brand-hover); font: 500 .76rem/1.25 var(--font-sans); cursor: pointer;
@@ -4569,7 +4493,7 @@ article.raster-histogram-summary {
   .workspace-disclosure, .map-layer-management summary { min-height: 44px; }
 }
 .color-rule-actions, .style-segments { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.color-rule-actions h4 { flex: 1; margin: 0; }
+.color-rule-actions h4 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }
 .vector-color-modes { min-width: 0; margin: 0; border: 0; padding: 0; }
 .vector-color-modes legend { margin-bottom: 4px; font-weight: 600; }
 .style-segments { flex-wrap: nowrap; gap: 0; }
@@ -4603,16 +4527,10 @@ article.raster-histogram-summary {
   #layer-style-editor { inset: calc(var(--workspace-edge) + var(--tools-clearance) + 37dvh + 4px) var(--workspace-edge) auto;
     width: auto; max-height: calc(63dvh - var(--tools-clearance) - 2 * var(--workspace-edge) - 4px); }
 }
-.layer-style-opacity { display: grid; grid-template-columns: auto minmax(0, 1fr) 3ch; gap: 12px; align-items: center; }
-.layer-style-opacity input { min-width: 0; width: 100%; }
+.layer-style-opacity { display: grid; grid-template-columns: max-content minmax(0, 1fr) 36px; gap: 8px; align-items: center; margin-bottom: 7px; }
+.layer-style-opacity output { color: var(--text-2); font-size: 12px; text-align: end; font-variant-numeric: tabular-nums; }
+.layer-style-opacity input { min-width: 0; width: 100%; margin: 0; accent-color: var(--brand-hover); }
 #layer-style-note { font-size: 0.76rem; color: var(--text-2); }
-#layer-style-editor .raster-appearance-controls {
-  display: block; width: auto; max-height: none; padding: 0;
-  border: 0; box-shadow: none; background: transparent;
-}
-#layer-style-editor .raster-appearance-controls[hidden] { display: none; }
-#layer-style-editor .raster-appearance-body { display: grid; gap: 7px; overflow: visible; padding: 0; }
-#layer-style-editor .raster-appearance-heading { margin: 14px 0 10px; }
 #layer-style-editor h3 { margin: 0; font-size: 0.85rem; }
 .raster-style-histogram {
   display: grid;
@@ -4641,18 +4559,34 @@ article.raster-histogram-summary {
   color: var(--text-2);
   font-size: 0.72rem;
 }
-.raster-style-exact-controls,
-.raster-value-override {
-  border-top: 1px solid var(--border-2);
-  padding-top: 10px;
+.raster-style-exact-controls, .raster-color-rules, .raster-category-csv-import {
+  border: 0; border-top: 1px solid var(--border-2); border-radius: 0; margin: 0; padding: 6px 0 0;
 }
-.raster-style-exact-controls > summary {
-  cursor: pointer;
-  color: var(--text-1);
-  font-size: 0.78rem;
-  font-weight: 650;
+.raster-style-exact-controls > summary, .raster-category-csv-import > summary {
+  cursor: pointer; color: var(--brand-hover); font-size: 13px; font-weight: 600;
 }
-.raster-style-exact-controls-body { padding-top: 10px; }
+.raster-color-rules { display: grid; gap: 6px; padding-top: 8px; }
+.raster-color-rules > :empty { display: none; }
+.raster-palette-row .secondary-button, .color-rule-actions .sheet-action {
+  width: auto; min-height: 27px; margin: 0; padding: 3px 8px; border: 1px solid var(--style-control-border);
+  border-radius: 4px; background: var(--surface-2); color: var(--brand-hover); font: 550 12px/1.35 var(--font-sans);
+}
+.raster-palette-row button:hover:enabled, .color-rule-actions button:hover:enabled { background: var(--surface-selected); }
+.raster-rule { min-width: 0; margin: 0; padding: 5px 8px 8px; border: 1px solid var(--border-2); border-radius: 4px; }
+.raster-rule legend { padding: 0 3px; font-size: 12px; font-weight: 600; }
+.raster-rule legend button { margin-left: 6px; color: var(--text-3); font-size: 12px; }
+.raster-rule legend button:hover { color: var(--status-danger); }
+.raster-rule .raster-category-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px minmax(48px, .7fr); align-items: end; gap: 5px;
+}
+#raster-value-override-fields .raster-category-fields { grid-template-columns: minmax(0, 1fr) 40px minmax(48px, .65fr); }
+@media (pointer: coarse) {
+  #layer-style-editor :is(button, select, summary, input:not([type="checkbox"])) { min-height: 44px; }
+  .raster-appearance-body input[type="color"] { min-width: 44px; }
+  .raster-stop-table thead th:nth-child(3) { width: 49px; }
+  .raster-rule .raster-category-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px minmax(48px, .7fr); }
+  #raster-value-override-fields .raster-category-fields { grid-template-columns: minmax(0, 1fr) 44px minmax(48px, .65fr); }
+}
 
 .vector-style-controls {
   display: grid;

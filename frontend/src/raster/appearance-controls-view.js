@@ -45,7 +45,7 @@ function readRangeBound(input) {
 /**
  * @typedef {Object} RangeRow
  * @property {HTMLFieldSetElement} root Editable range.
- * @property {HTMLLegendElement} legend Range position in matching order.
+ * @property {HTMLSpanElement} caption Range position in matching order.
  * @property {Record<"minimum"|"maximum"|"color"|"opacity",HTMLInputElement>} inputs Style fields.
  * @property {HTMLButtonElement} remove Button for removing this rule.
  */
@@ -68,6 +68,10 @@ function readRangeBound(input) {
  */
 export class RasterAppearanceControlsView {
     #root;
+    /** @type {number} Position on the current gradient, measured from the minimum. */
+    #midpointPercent = 50;
+    /** @type {ResizeObserver|undefined} Aligns the scale when its card opens or resizes. */
+    #legendResize;
 
     /**
      * Resolve the required raster-appearance elements once at startup.
@@ -81,10 +85,6 @@ export class RasterAppearanceControlsView {
         this.#root = requireRasterControl(
             documentContext,
             "#raster-appearance-controls"
-        );
-        this.activeLayerLabel = requireRasterControl(
-            documentContext,
-            "#raster-appearance-layer"
         );
         this.palette = requireRasterControl(documentContext, "#raster-palette");
         this.reverseColorsButton = requireRasterControl(documentContext, "#reverse-raster-colors");
@@ -128,6 +128,8 @@ export class RasterAppearanceControlsView {
         };
         this.legend = requireRasterControl(documentContext, "#raster-legend");
         this.overrideLegend = requireRasterControl(documentContext, "#raster-override-legend");
+        const Resize = documentContext.defaultView.ResizeObserver;
+        if (Resize) this.#legendResize = new Resize(() => this.#alignLegendMidpoint());
         this.legendLabels = {
             minimum: requireRasterControl(
                 documentContext,
@@ -217,6 +219,7 @@ export class RasterAppearanceControlsView {
      * @return {void}
      */
     bind(handlers) {
+        this.#legendResize?.observe(this.legend);
         this.handlers = handlers;
         for (const input of Object.values(this.styleInputs)) {
             input.addEventListener("input", this.boundStyleInput);
@@ -244,6 +247,7 @@ export class RasterAppearanceControlsView {
      * @return {void}
      */
     unbind() {
+        this.#legendResize?.disconnect();
         for (const input of Object.values(this.styleInputs)) {
             input.removeEventListener("input", this.boundStyleInput);
             input.removeEventListener("change", this.boundStyleChange);
@@ -276,20 +280,6 @@ export class RasterAppearanceControlsView {
         if (!isAvailable) this.cancelCategoricalImport();
         this.#root.hidden = !isAvailable;
         this.#root.setAttribute("aria-hidden", String(!isAvailable));
-    }
-
-    /**
-     * Identify the rendered raster edited by these appearance controls.
-     *
-     * @param {string} label Readable raster label.
-     * @param {boolean} visible Whether the retained layer is map-visible.
-     * @return {void}
-     */
-    setActiveLayer(label, visible) {
-        this.activeLayerLabel.textContent = visible
-            ? label
-            : `${label} — currently hidden on the map`;
-        this.setStatus("");
     }
 
     /**
@@ -366,14 +356,15 @@ export class RasterAppearanceControlsView {
     #appendRange(range = {minimum: null, maximum: null, color: "#ff00ff", opacity: 1}) {
         const doc = this.documentContext;
         const root = doc.createElement("fieldset");
-        root.className = "raster-category-row";
+        root.className = "raster-rule";
         root.setAttribute("aria-describedby", "raster-range-guidance raster-range-error");
         const legend = doc.createElement("legend");
+        const caption = doc.createElement("span");
         const fields = doc.createElement("div");
         fields.className = "raster-category-fields";
         const inputs = {};
         for (const [key, caption] of Object.entries({
-            minimum: "From (inclusive)", maximum: "Through (inclusive)", color: "Color", opacity: "Opacity %",
+            minimum: "From", maximum: "Through", color: "Color", opacity: "Opacity %",
         })) {
             const label = doc.createElement("label");
             label.textContent = caption;
@@ -394,16 +385,14 @@ export class RasterAppearanceControlsView {
             fields.append(label);
             inputs[key] = input;
         }
-        const actions = doc.createElement("div");
-        actions.className = "raster-category-actions";
         const remove = doc.createElement("button");
         remove.type = "button";
-        remove.className = "secondary-button";
-        remove.textContent = "Remove range";
-        actions.append(remove);
-        root.append(legend, fields, actions);
+        remove.className = "sheet-action";
+        remove.textContent = "Remove";
+        legend.append(caption, remove);
+        root.append(legend, fields);
         this.rangeList.append(root);
-        const row = {root, legend, inputs, remove};
+        const row = {root, caption, inputs, remove};
         this.rangeRows.push(row);
         return row;
     }
@@ -414,7 +403,7 @@ export class RasterAppearanceControlsView {
         this.rangeGuidance.hidden = this.rangeRows.length === 0;
         this.addRange.disabled = this.removeExact.disabled || this.rangeRows.length >= MAX_RASTER_COLOR_RANGES;
         for (const [index, row] of this.rangeRows.entries()) {
-            row.legend.textContent = `Range ${index + 1}`;
+            row.caption.textContent = `Range ${index + 1}`;
             row.remove.setAttribute("aria-label", `Remove range ${index + 1}`);
             row.root.disabled = this.removeExact.disabled;
         }
@@ -563,9 +552,25 @@ export class RasterAppearanceControlsView {
             item.append(swatch, text);
             this.overrideLegend.append(item);
         }
-        for (const thresholdName of ["minimum", "midpoint", "maximum"]) {
-            this.legendLabels[thresholdName].textContent = style[thresholdName];
+        for (const [stop, label] of Object.entries(this.legendLabels)) {
+            label.textContent = String(style[stop]);
         }
+        this.#midpointPercent = legend.midpointPosition;
+        this.#alignLegendMidpoint();
+    }
+
+    /** Align the middle value with its color and give it a second line if an endpoint overlaps.
+     * @returns {void}
+     */
+    #alignLegendMidpoint() {
+        const width = this.legend.clientWidth;
+        if (!width) return;
+        const {minimum, midpoint, maximum} = this.legendLabels;
+        const center = width * this.#midpointPercent / 100;
+        const half = midpoint.offsetWidth / 2;
+        const wraps = center - half < minimum.offsetWidth + 4 || center + half > width - maximum.offsetWidth - 4;
+        midpoint.parentElement.classList.toggle("staggered", wraps);
+        midpoint.style.left = `${Math.max(half, Math.min(width - half, center))}px`;
     }
 
     /**

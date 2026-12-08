@@ -13,7 +13,7 @@
     import "leaflet/dist/leaflet.css";
     import { createSingleWorldMap } from "../src/map.js";
     import { RasterHistogramControlsView } from "../src/raster/histogram-controls-view.js";
-    import { DEFAULT_RASTER_STYLE } from "../src/raster/style.js";
+    import { DEFAULT_RASTER_STYLE, DEFAULT_RASTER_PALETTE_NAME } from "../src/raster/style.js";
     import { RASTER_STATISTICS } from "./raster/fixtures.js";
     import { TemporalScrubber } from "../src/raster/temporal-scrubber.js";
     import { OnMapLegend } from "../src/map-layers/on-map-legend.js";
@@ -23,6 +23,7 @@
     import { SavedMapViewLocalStorage } from "../src/saved-map-view/local-storage.js";
     import { MapInspectionController } from "../src/map-inspection-controller.js";
     import { MapLayerStackView } from "../src/map-layers/layer-stack-view.js";
+    import { RasterAppearanceControlsView } from "../src/raster/appearance-controls-view.js";
     import { MapLayerStyleEditor } from "../src/map-layers/style-editor.js";
     import { ModelsController } from "../src/models/controller.js";
     import { ModelsView } from "../src/models/view.js";
@@ -697,6 +698,42 @@
       name.click();
     }
 
+    /** Check the visible gradient, its scale and editable stop rows in an open raster editor.
+     * @param {HTMLElement} sheet Layer editor showing stops at 100, 700 and 1900.
+     * @returns {void}
+     * @throws {Error} If the controls leave the card, wrap or misrepresent the scale.
+     */
+    function checkRasterCardLayout(sheet) {
+      const reset = sheet.querySelector("#reset-raster-style");
+      const minimum = sheet.querySelector("#raster-minimum");
+      const stops = minimum.closest("details");
+      const ramp = sheet.querySelector("#raster-legend");
+      check(stops.open && stops.querySelector("summary").textContent === "Color stops" && minimum.checkVisibility(),
+        "Opening Style raster must show the editable color stops");
+      check(getComputedStyle(sheet.querySelector("#raster-appearance-controls")).position === "static" &&
+        sheet.scrollWidth <= sheet.clientWidth, "Raster controls must fit inside the layer editor");
+      /** @param {Element} element Rendered control. @returns {DOMRect} Viewport bounds. */
+      const rect = element => element.getBoundingClientRect();
+      /** @param {Element} element Rendered control. @returns {number} Vertical center. */
+      const center = element => rect(element).y + rect(element).height / 2;
+      check(sheet.querySelector("header").innerText.trim() === "Style raster" &&
+        Math.abs(center(sheet.querySelector("#layer-style-title")) - center(reset)) < 2,
+        "The layer name and Reset style must share the row below Style raster");
+      for (const name of ["minimum", "midpoint", "maximum"]) {
+        const cells = [sheet.querySelector('label[for="raster-' + name + '"]'),
+          ...["", "-color", "-opacity"].map(suffix => sheet.querySelector("#raster-" + name + suffix))];
+        check(cells.every((cell, i) => Math.abs(center(cell) - center(cells[0])) < 2 &&
+          (i === 0 || rect(cell).left >= rect(cells[i - 1]).right)), "A color stop wrapped or lost its column");
+      }
+      const middle = sheet.querySelector("#raster-legend-midpoint");
+      check(Math.abs(rect(middle).left + rect(middle).width / 2 - rect(ramp).left - rect(ramp).width / 3) < 2,
+        "The midpoint label must line up with the corresponding gradient color");
+      stops.querySelector("summary").click();
+      check(!stops.open && ramp.checkVisibility() && middle.checkVisibility(),
+        "Collapsing Color stops must keep the gradient and its scale visible");
+      stops.querySelector("summary").click();
+    }
+
     /** Exercise the real layer swatch and companion while Settings stays open on the right.
      * @param {MapInspectionController} inspection Mounted Map tools dock.
      * @param {MapLayerStackView} view Rendered layer list receiving the editor's open state.
@@ -707,11 +744,17 @@
      */
     function checkLayerStyleCompanion(inspection, view, layers, contents) {
       const opener = contents.querySelector('[data-layer-action="style"]');
+      const appearance = new RasterAppearanceControlsView(document);
+      const style = {...DEFAULT_RASTER_STYLE, minimum: 100, midpoint: 700, maximum: 1900};
       let retained = layers;
       const editor = new MapLayerStyleEditor({
         mapLayers: { snapshots: () => retained },
         onTargetChange: key => view.setStyleTarget(key), getDrawingAppearance: () => null,
-        rasterViewer: { openStyle: () => true, refreshStyle() {}, closeStyle() {} },
+        rasterViewer: {
+          openStyle() { appearance.setActiveRasterAvailable(true); appearance.setAppearanceMode("continuous"); return true; },
+          refreshStyle() { appearance.setStyle(style, DEFAULT_RASTER_PALETTE_NAME); },
+          closeStyle() { appearance.setActiveRasterAvailable(false); },
+        },
       });
       view.bind({onStyle: key => editor.toggle(key)});
       try {
@@ -722,6 +765,14 @@
         check(sheet.matches(":popover-open") && document.querySelector("#layer-style-title").textContent === layers[0].label &&
           opener.getAttribute("aria-expanded") === "true" && isReachable(editor.closeButton) && inspection.activeTool === "settings",
           "The swatch did not open the named companion and preserve Settings");
+        checkRasterCardLayout(sheet);
+        appearance.setStyle({...style, midpoint: 100.00001}, DEFAULT_RASTER_PALETTE_NAME);
+        const middle = sheet.querySelector("#raster-legend-midpoint");
+        check(middle.getBoundingClientRect().top >= sheet.querySelector("#raster-legend-minimum").getBoundingClientRect().bottom &&
+          middle.textContent === "100.00001", "A midpoint next to an endpoint must remain legible at full precision");
+        appearance.setAppearanceMode("categorical");
+        editor.refresh();
+        check(!sheet.querySelector("#reset-raster-style").checkVisibility(), "Refreshing the categorical card exposed the continuous ramp reset");
         editor.closeButton.click();
         check(sheet.hidden && document.activeElement === opener && inspection.activeTool === "settings",
           "Closing the style sheet lost its swatch or the active Settings task");

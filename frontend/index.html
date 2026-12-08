@@ -1603,10 +1603,15 @@
       </aside>
       <section id="layer-style-editor" class="layer-style-sheet" popover="manual" data-map-panel data-pixel-picker-obstacle="left" hidden aria-labelledby="layer-style-title">
         <header class="layer-style-header">
-          <div><span class="layer-style-kicker">Layer style</span><h2 id="layer-style-title"></h2></div>
-          <button type="button" id="reset-raster-style" class="sheet-action" hidden>Reset style</button>
-          <button type="button" id="close-layer-style" class="sheet-action" aria-label="Close style editor">Close</button>
+          <strong id="layer-style-heading">Layer style</strong>
+          <button type="button" id="close-layer-style" class="sheet-action" aria-label="Close style editor" title="Close style editor">
+            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
         </header>
+        <div class="layer-style-target">
+          <h2 id="layer-style-title"></h2>
+          <button type="button" id="reset-raster-style" class="sheet-action" hidden>Reset style</button>
+        </div>
         <div id="drawing-style-host"></div>
         <div id="paired-style-host" hidden>
           <h3>Paired raster colors</h3><p id="paired-style-label"></p>
@@ -1827,16 +1832,10 @@
         <div id="layer-raster-style"><section
                         class="raster-appearance-controls"
                         id="raster-appearance-controls"
-                        aria-labelledby="raster-appearance-heading"
+                        aria-label="Raster colors"
                         aria-hidden="true"
                         hidden
                       >
-                        <div class="raster-appearance-heading">
-                          <div>
-                            <h3 id="raster-appearance-heading">Raster appearance</h3>
-                            <p class="raster-appearance-layer" id="raster-appearance-layer" hidden></p>
-                          </div>
-                        </div>
                         <div class="raster-appearance-body">
                           <label class="raster-appearance-mode" for="raster-appearance-mode">
                             <span>Style mode</span>
@@ -1872,74 +1871,70 @@
                             </label>
                             <button id="reverse-raster-colors" class="secondary-button" type="button">Reverse colors</button>
                           </div>
-                          <details class="raster-style-exact-controls">
-                            <summary>Exact values, colors and opacity</summary>
-                            <div class="raster-style-exact-controls-body">
-                              <div class="raster-style-stops">
-                                <label for="raster-minimum">
-                                  <span>Display minimum</span>
-                                  <input id="raster-minimum" type="number" step="any" aria-describedby="raster-style-error" />
-                                </label>
-                                <input id="raster-minimum-color" type="color" aria-label="Minimum color" aria-describedby="raster-style-error" />
-                                <label for="raster-minimum-opacity">
-                                  <span>Opacity %</span>
-                                  <input id="raster-minimum-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Minimum color opacity (%)" aria-describedby="raster-style-error" />
-                                </label>
-                                <label for="raster-midpoint">
-                                  <span>Display midpoint</span>
-                                  <input id="raster-midpoint" type="number" step="any" aria-describedby="raster-style-error" />
-                                </label>
-                                <input id="raster-midpoint-color" type="color" aria-label="Midpoint color" aria-describedby="raster-style-error" />
-                                <label for="raster-midpoint-opacity">
-                                  <span>Opacity %</span>
-                                  <input id="raster-midpoint-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Midpoint color opacity (%)" aria-describedby="raster-style-error" />
-                                </label>
-                                <label for="raster-maximum">
-                                  <span>Display maximum</span>
-                                  <input id="raster-maximum" type="number" step="any" aria-describedby="raster-style-error" />
-                                </label>
-                                <input id="raster-maximum-color" type="color" aria-label="Maximum color" aria-describedby="raster-style-error" />
-                                <label for="raster-maximum-opacity">
-                                  <span>Opacity %</span>
-                                  <input id="raster-maximum-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Maximum color opacity (%)" aria-describedby="raster-style-error" />
-                                </label>
-                              </div>
-                              <div class="raster-legend" id="raster-legend" role="img"></div>
-                              <div class="raster-legend-labels" aria-hidden="true">
-                                <span><small>Minimum</small><span id="raster-legend-minimum"></span></span>
-                                <span><small>Midpoint</small><span id="raster-legend-midpoint"></span></span>
-                                <span><small>Maximum</small><span id="raster-legend-maximum"></span></span>
-                              </div>
-                              <ul id="raster-override-legend" class="map-layer-legend-list" hidden></ul>
-                              <p class="raster-style-error" id="raster-style-error" role="status"></p>
+                          <div class="raster-scale">
+                            <div class="raster-legend" id="raster-legend" role="img"></div>
+                            <div class="raster-legend-labels" aria-hidden="true">
+                              <span id="raster-legend-minimum"></span>
+                              <span id="raster-legend-midpoint"></span>
+                              <span id="raster-legend-maximum"></span>
                             </div>
+                          </div>
+                          <ul id="raster-override-legend" class="map-layer-legend-list" hidden></ul>
+                          <details class="raster-style-exact-controls" open>
+                            <summary>Color stops</summary>
+                            <table class="raster-stop-table" aria-label="Color stops">
+                              <thead>
+                                <tr><th scope="col">Stop</th><th scope="col">Value</th><th scope="col">Color</th><th scope="col">Opacity %</th></tr>
+                              </thead>
+                              <tbody>
+                                <tr>
+                                  <th scope="row"><label for="raster-minimum">Minimum</label></th>
+                                  <td><input id="raster-minimum" type="number" step="any" aria-label="Minimum value" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-minimum-color" type="color" aria-label="Minimum color" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-minimum-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Minimum color opacity (%)" aria-describedby="raster-style-error" /></td>
+                                </tr>
+                                <tr>
+                                  <th scope="row"><label for="raster-midpoint">Midpoint</label></th>
+                                  <td><input id="raster-midpoint" type="number" step="any" aria-label="Midpoint value" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-midpoint-color" type="color" aria-label="Midpoint color" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-midpoint-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Midpoint color opacity (%)" aria-describedby="raster-style-error" /></td>
+                                </tr>
+                                <tr>
+                                  <th scope="row"><label for="raster-maximum">Maximum</label></th>
+                                  <td><input id="raster-maximum" type="number" step="any" aria-label="Maximum value" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-maximum-color" type="color" aria-label="Maximum color" aria-describedby="raster-style-error" /></td>
+                                  <td><input id="raster-maximum-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Maximum color opacity (%)" aria-describedby="raster-style-error" /></td>
+                                </tr>
+                              </tbody>
+                            </table>
                           </details>
-                          <div class="raster-value-override">
+                          <p class="raster-style-error" id="raster-style-error" role="status"></p>
+                          <section class="raster-color-rules" aria-labelledby="raster-color-rules-heading">
                             <div class="color-rule-actions">
-                              <h4>Color rules</h4>
+                              <h4 id="raster-color-rules-heading">Color rules</h4>
                               <button id="add-raster-exact-value" class="sheet-action" type="button" aria-controls="raster-value-override-fields">+ Exact value</button>
-                              <button id="add-raster-color-range" class="sheet-action" type="button">+ Range</button>
+                              <button id="add-raster-color-range" class="sheet-action" type="button" aria-controls="raster-color-ranges">+ Range</button>
                             </div>
-                            <div id="raster-value-override-fields" class="raster-style-stops" hidden>
-                              <label>Pixel value<input id="raster-override-value" type="number" step="any" value="0" aria-describedby="raster-override-error" /></label>
-                              <label>Color<input id="raster-override-color" type="color" value="#e57149" aria-label="Color for matching pixels" /></label>
-                              <label>Opacity %<input id="raster-override-opacity" type="number" min="0" max="100" step="any" value="0" aria-label="Opacity for matching pixels (%)" aria-describedby="raster-override-error" /></label>
-                              <button id="remove-raster-exact-value" class="sheet-action" type="button">Remove exact value</button>
+                            <fieldset id="raster-value-override-fields" class="raster-rule" hidden>
+                              <legend>Exact value <button id="remove-raster-exact-value" class="sheet-action" type="button" aria-label="Remove exact value">Remove</button></legend>
+                              <div class="raster-category-fields">
+                                <label>Pixel value<input id="raster-override-value" type="number" step="any" value="0" aria-describedby="raster-override-error" /></label>
+                                <label>Color<input id="raster-override-color" type="color" value="#e57149" aria-label="Color for matching pixels" /></label>
+                                <label>Opacity %<input id="raster-override-opacity" type="number" min="0" max="100" step="any" value="0" aria-label="Opacity for matching pixels (%)" aria-describedby="raster-override-error" /></label>
+                              </div>
                               <p id="raster-override-error" class="raster-style-error" role="status"></p>
-                            </div>
-                          </div>
-                          <div class="raster-value-override">
-                            <p id="raster-range-guidance" class="raster-category-guidance" hidden>Leave either bound blank for an open-ended range. Add up to 16 ranges. The exact value takes priority, then the first matching range. Other values use the color gradient.</p>
+                            </fieldset>
                             <div id="raster-color-ranges" class="raster-category-rows"></div>
-
+                            <p id="raster-range-guidance" class="raster-category-guidance" hidden>Both ends are inclusive. Leave either end blank for an open range. The exact value takes priority, then the first matching range.</p>
                             <p id="raster-range-error" class="raster-style-error" role="status"></p>
-                          </div>
+                          </section>
                           </div>
                           <section id="raster-categorical-editor" class="raster-categorical-editor" aria-labelledby="raster-category-heading" hidden>
                             <h4 id="raster-category-heading">Categories</h4>
                             <p class="raster-category-guidance">Match exact whole-number values. Add at least one category to apply categorical styling. Incomplete edits keep the last valid style on the map.</p>
-                            <div id="raster-category-csv-import" class="raster-category-csv-import" aria-busy="false">
-                              <label for="raster-category-csv-file">Import categories from CSV</label>
+                            <details id="raster-category-csv-import" class="raster-category-csv-import" aria-busy="false">
+                              <summary>Import categories from CSV</summary>
+                              <label for="raster-category-csv-file">Category CSV file</label>
                               <input id="raster-category-csv-file" type="file" accept=".csv,text/csv" aria-describedby="raster-category-csv-guidance raster-category-csv-status" />
                               <p id="raster-category-csv-guidance" class="raster-category-guidance">Required headers: value, label, color. Optional header: opacity. Opacity values range from 0 to 1; omitted or blank values default to 1. Use #RRGGBB colors. Up to 256 categories and 128 KiB. Preview before replacing the current table; unmapped settings are preserved.</p>
                               <p id="raster-category-csv-status" class="raster-category-guidance" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -1957,7 +1952,7 @@
                                   <button id="cancel-raster-category-csv" class="secondary-button" type="button" disabled>Cancel import</button>
                                 </div>
                               </div>
-                            </div>
+                            </details>
                             <div id="raster-category-rows" class="raster-category-rows"></div>
                             <div class="raster-category-add">
                               <button id="add-raster-category" class="secondary-button" type="button">Add category</button>
