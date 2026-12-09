@@ -119,6 +119,9 @@ class FakeLayoutElement extends EventTarget {
         this.descendants.add(element);
     }
 
+    /** Dismiss the native menu during a workspace transition. @return {void} */
+    hidePopover() { this.popoverOpen = false; }
+
     /**
      * Report whether this element recursively contains a candidate.
      *
@@ -186,6 +189,7 @@ function createLayoutFixture() {
     const collapsePanel = new FakeLayoutElement();
     const openPanel = new FakeLayoutElement();
     openPanel.hidden = true;
+    const menu = new FakeLayoutElement();
     const operationalRegion = new FakeLayoutElement();
     const operationalToggle = new FakeLayoutElement({
         "aria-expanded": "false",
@@ -224,6 +228,8 @@ function createLayoutFixture() {
         ["#control-panel", panel],
         ["#collapse-panel", collapsePanel],
         ["#open-panel", openPanel],
+        ["#open-map-layer-actions", new FakeLayoutElement()],
+        ["#map-layer-actions-menu", menu],
         ["#eomap-operational-status-region", operationalRegion],
         ["#toggle-operational-status", operationalToggle],
         ["#eomap-operational-status-body", operationalBody],
@@ -471,12 +477,16 @@ test("changing map options keeps an available destination and moves focus out of
     assert.equal(fixture.document.activeElement, fixture.renderingTab);
     assert.equal(fixture.catalogRegion.hidden, true);
     layout.setControlPanelCollapsed(true);
+    const menuOpener = fixture.document.querySelector("#open-map-layer-actions");
+    assert.equal(menuOpener.hidden, false);
     layout.setWorkspaceOptions({ allowCatalog: false, allowMapContents: true,
         initialState: { catalog: false, mapContents: true } });
+    assert.equal(menuOpener.hidden, true);
     assert.equal(fixture.document.activeElement, fixture.collapsePanel,
         "reapplying a map layout moves focus away from its now-hidden reopen button");
     layout.setControlPanelCollapsed(true);
     layout.setWorkspaceOptions({ allowCatalog: false, allowMapContents: false });
+    assert.equal(menuOpener.hidden, true);
     assert.equal(fixture.document.activeElement, fixture.document.querySelector("#map"));
     layout.setWorkspaceOptions({ allowCatalog: true, allowMapContents: false,
         initialState: { catalog: true, mapContents: true } });
