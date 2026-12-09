@@ -72,14 +72,14 @@ test("numeric raster analysis does not depend on categorical appearance or prese
     }
 });
 
-test("cursor readout owns only DOM presentation and neutral value formatting", async () => {
+test("cursor readout renders prepared values using only its DOM controls", async () => {
     const source = await readFile(
         new URL("../../src/raster/cursor-values-view.js", import.meta.url),
         "utf8"
     );
     const imports = [...source.matchAll(/from\s+["']([^"']+)["']/g)]
         .map((match) => match[1]).sort();
-    assert.deepEqual(imports, ["./required-control.js", "./value-format.js"]);
+    assert.deepEqual(imports, ["./required-control.js"]);
     const markup = await readFile(new URL("../../index.html", import.meta.url), "utf8");
     assert.match(markup, /id="raster-cursor-marker"[^>]*aria-hidden="true"[^>]*hidden/);
     assert.match(markup, /id="raster-cursor-pending"/);

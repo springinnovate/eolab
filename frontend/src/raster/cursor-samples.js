@@ -7,6 +7,7 @@
  * visibility do not determine whether the supplied analysis client can read a raster.
  */
 import { isCanonicalWgs84Position } from "./geometry.js";
+import { getRasterBandDisplayUnit } from "./value-format.js";
 
 export const RASTER_CURSOR_SAMPLE_DEBOUNCE_MILLISECONDS = 200;
 export const MAXIMUM_RASTER_CURSOR_SAMPLE_PARTICIPANTS = 50;
@@ -214,6 +215,7 @@ export class RasterCursorSamplesController {
         this.results = this.participants.map((participant) => ({
             key: participant.key,
             label: participant.label,
+            unit: getRasterBandDisplayUnit(participant.item),
             state: "loading",
             value: null,
             errorMessage: "",

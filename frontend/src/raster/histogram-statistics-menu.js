@@ -9,22 +9,21 @@ export class HistogramStatisticsMenu {
     /** Build the menu using the same sample as the histogram.
      * @param {Document} doc Owning document.
      * @param {Object} sample Validated raster statistics for the whole sample.
-     * @param {string} valueLabel Chart axis label, including the declared unit when available.
+     * @param {string} valueUnit Display unit of the sampled raster band.
      * @param {Set<string>} selected Choices retained by the histogram view for this raster.
      * @param {()=>void} redraw Repaint the current bins after a marker is toggled.
      */
-    constructor(doc, sample, valueLabel, selected, redraw) {
+    constructor(doc, sample, valueUnit, selected, redraw) {
         this.doc = doc;
         this.selected = selected;
         this.inputs = new Map();
         this.copyAttempt = 0;
-        const unit = /^Raster value \((.+)\)$/.exec(valueLabel)?.[1];
         /** Format a compact readout with the analyzed band's unit.
          * @param {number} value Sample measure in band units.
          * @return {string} Display text, including an unrepresentable range when applicable.
          */
         const format = value => Number.isFinite(value)
-            ? formatHistogramMagnitude(value, 5) + (unit ? " " + unit : "") : "Exceeds numeric range";
+            ? formatHistogramMagnitude(value, 5, valueUnit) : "Exceeds numeric range";
         this.measures = [
             {key:"minimum", label:"Min", name:"Minimum", value:sample.sampleMinimum},
             {key:"mean", label:"Mean", name:"Mean", value:sample.sampleMean},

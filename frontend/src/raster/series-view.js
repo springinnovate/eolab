@@ -1,5 +1,6 @@
 /** Controls and chart presentation for raster formula series. */
 import { formatSeriesNumber } from "../charts/series-chart.js";
+import { formatRasterLabelWithUnit, formatRasterUnit, formatRasterValue } from "./value-format.js";
 import { createStatisticSwatch, RasterSeriesPlotsView, STATISTIC_STYLES } from "./series-plots-view.js";
 import { TemporalPeriodView } from "../temporal-period-view.js";
 import { describeTemporalPeriod } from "../temporal-period.js";
@@ -67,7 +68,7 @@ function setCaption(element, text) {
  * @property {{completed?:number|null,total?:number|null,unit?:string|null}|null} [workProgress] Measured temporal work; absent before the server reports counts.
  * @property {"line"|"scatter"|"bar"} chartType Plot geometry.
  * @property {boolean} canDownload Whether current values can be exported.
- * @property {{formulas:SeriesStatistic[],sources:object[],areaChoice:string,area:object|null,areaLabel:string,hasPendingVectorArea:boolean,canCalculateExactStatistics?:boolean,hasErrors:boolean,recoverable:boolean}} area Selected scope and retry/recovery availability.
+ * @property {{formulas:SeriesStatistic[],sources:object[],areaChoice:string,area:object|null,areaLabel:string,canCalculateExactStatistics?:boolean,hasErrors:boolean,recoverable:boolean}} area Selected scope and retry/recovery availability.
  * @property {SeriesStatistic[]} statistics Statistic presentation.
  * @property {SeriesPlot[]} plots Display numbers and settings in plot order.
  * @property {"forward"|"reverse"} direction Display direction; temporal data and CSV retain observation order.
@@ -92,8 +93,7 @@ export class RasterSeriesView {
         this.locator = locator;
         this.root = documentContext.querySelector("#raster-series");
         this.status = documentContext.querySelector("#raster-series-status");
-        this.sources = documentContext.querySelector("#raster-series-sources");
-        this.sourceSummary = documentContext.querySelector("#raster-series-source-summary");
+        this.ranges = documentContext.querySelector("#raster-series-ranges");
         this.results = documentContext.querySelector("#raster-series-results");
         this.plots = documentContext.querySelector("#raster-series-plots");
         this.plotArea = documentContext.querySelector("#raster-series-plot-area");
@@ -113,7 +113,7 @@ export class RasterSeriesView {
         this.valueCaption = documentContext.querySelector("#raster-series-value-caption");
         this.download = documentContext.querySelector("#raster-series-download");
         this.sourceSignature = null;
-        this.areaChoices = ["selection", "whole", "vector"].map(choice => [choice, documentContext.querySelector("#raster-series-pick-" + choice)]);
+        this.areaChoices = ["point", "selection", "vector"].map(choice => [choice, documentContext.querySelector("#raster-series-pick-" + choice)]);
         this.formulaRows = documentContext.querySelector("#raster-series-formulas");
         /** @type {Map<number, HTMLDivElement>} Retained editor nodes owned by this view. */
         this.formulaNodes = new Map();
@@ -143,23 +143,23 @@ export class RasterSeriesView {
         this.resizeObserver.observe(this.root);
     }
 
-    /** Enable or disable the statistics page's sampling-box choice.
-     * @param {boolean} available Whether the viewer can choose a map sampling box.
+    /** Enable the sampling modes available in this viewer.
+     * @param {{rasterValues:boolean,histogramBox:boolean}} access Permitted map actions.
      * @return {void}
      */
-    setMapSamplingBoxAvailable(available) {
-        this.document.querySelector("#raster-series-pick-selection").disabled = !available;
+    setSamplingAvailability({rasterValues, histogramBox}) {
+        this.document.querySelector("#raster-series-pick-point").disabled = !rasterValues;
+        this.document.querySelector("#raster-series-pick-selection").disabled = !histogramBox;
     }
 
     /**
      * Connect controls to the series owner.
      * @param {Object} actions User actions.
      * @param {()=>void} actions.onClose Close the plot.
-     * @param {(key:string,selected:boolean)=>void} actions.onSelect Change a raster choice.
      * @param {(order:string,direction:string)=>void} actions.onOrder Change plot order.
      * @param {(type:string)=>void} actions.onChartType Change line/scatter presentation.
      * @param {()=>void} actions.onDownload Download the current values.
-     * @param {(choice:string)=>void} actions.onArea Sampling box, whole raster or polygons.
+     * @param {(choice:string)=>void} actions.onArea Point, sampling box or vector layer.
      * @param {(preset:string)=>void} actions.onAddFormula Add statistic.
      * @param {(id:number,change:{label?:string,expression?:string,threshold?:number})=>void} actions.onEditFormula Update formula, threshold or display name.
      * @param {(id:number)=>void} actions.onRemoveFormula Remove statistic.
@@ -179,35 +179,9 @@ export class RasterSeriesView {
     bind(actions) {
         this.actions = actions;
         this.plotsView = new RasterSeriesPlotsView(this.document, actions);
-        const sourceButton = this.document.querySelector("#raster-series-source-button");
-        const areaButton = this.document.querySelector("#raster-series-open-area");
-        const pickers = [[sourceButton, this.document.querySelector("#raster-series-data-inputs")],
-            [areaButton, this.document.querySelector("#raster-series-area-picker")]];
-        /** Open one context picker or close both, optionally returning focus to its trigger.
-         * @param {HTMLElement|null} button Trigger to expand. @param {boolean} [restoreFocus] Return focus when closing. @return {void}
-         */
-        const openPicker = (button, restoreFocus = false) => {
-            for (const [trigger, panel] of pickers) {
-                if (restoreFocus && !panel.hidden) trigger.focus({preventScroll: true});
-                panel.hidden = button !== trigger;
-                trigger.setAttribute("aria-expanded", String(!panel.hidden));
-            }
-        };
-        for (const [trigger, panel] of pickers) {
-            trigger.addEventListener("click", () => openPicker(panel.hidden ? trigger : null));
-        }
-        this.root.addEventListener("keydown", event => {
-            if (event.key === "Escape" && pickers.some(([, panel]) => !panel.hidden)) {
-                event.preventDefault(); event.stopPropagation(); openPicker(null, true);
-            }
-        });
-        this.document.querySelector("#raster-series-sources-done").addEventListener("click", () => openPicker(null, true));
-        this.document.querySelector("#raster-series-area-done").addEventListener("click", () => openPicker(null, true));
         for (const [choice, button] of this.areaChoices) {
             button.addEventListener("click", () => {
-                if (button.disabled) return;
-                if (choice === "whole") openPicker(null, true);
-                if (choice !== this.snapshot.area.areaChoice || !this.snapshot.area.area) actions.onArea(choice);
+                if (!button.disabled) actions.onArea(choice);
             });
         }
         this.document.querySelector("#raster-series-temporal-variable").addEventListener("change", event => actions.onTemporalVariable(event.target.value));
@@ -235,15 +209,6 @@ export class RasterSeriesView {
         for (const input of [order, direction]) input.addEventListener("change", () => actions.onOrder(order.value, direction.value));
         this.document.querySelector("#raster-series-chart-type").addEventListener("change", event => actions.onChartType(event.target.value));
         this.download.addEventListener("click", actions.onDownload);
-        this.document.querySelector("#raster-series-use-current-filter").addEventListener("click", () => {
-            if (this.snapshot.area.areaChoice === "vector") {
-                actions.onArea("vector");
-                this.document.querySelector("#raster-series-open-area").focus({preventScroll: true});
-            } else {
-                openPicker(areaButton);
-                this.document.querySelector("#raster-series-pick-vector").focus({preventScroll: true});
-            }
-        });
         this.document.querySelector("#raster-series-add-formula").addEventListener("change", event => {
             actions.onAddFormula(event.target.value); event.target.value = "";
         });
@@ -270,8 +235,8 @@ export class RasterSeriesView {
         this.snapshot = state;
         const sources = state.sources.filter(source => source.selected);
         this.onContextChange({ source: state.temporal ? state.temporal.item?.properties.title || "Temporal dataset" : sources.length === 1 ? sources[0].label : `${sources.length} selected rasters`,
-            scope: state.area.areaChoice === "whole" ? "Whole raster" : state.area.areaLabel || "No sample area selected",
-            usesSamplingBox: state.area.areaChoice === "selection" && !["catalogSelection", "polygonArea"].includes(state.area.area?.kind) });
+            scope: state.area.areaLabel || "No sample area selected",
+            usesSamplingBox: state.area.areaChoice === "selection" });
         this.pendingState = state;
         if (!state.active) {
             this.locator?.render(null, "");
@@ -296,7 +261,7 @@ export class RasterSeriesView {
      * and NoData remain available in the values table without an empty chart.
      * Pending raster comparisons can set up plots before numeric values arrive.
      * Previous-area values remain plotted while replacements are calculated.
-     * Source columns keep individual checkmarks visible but disabled during time-range analysis.
+     * Time ranges are available for visible temporal layers.
      * @param {SeriesPresentation} state Latest presentation supplied to render().
      * @return {void}
      */
@@ -306,7 +271,6 @@ export class RasterSeriesView {
         if (this.singleResult !== singleResult) {
             this.singleResult = singleResult;
             this.root.classList.toggle("raster-series-single-result", singleResult);
-            this.valuesSelected = false;
         }
         const valueCaption = singleResult ? state.statistics[0].rows[0].label : "";
         if (this.valueCaption.textContent !== valueCaption) this.valueCaption.textContent = valueCaption;
@@ -316,61 +280,23 @@ export class RasterSeriesView {
         const busy = String(state.busy);
         if (this.root.getAttribute("aria-busy") !== busy) this.root.setAttribute("aria-busy", busy);
         const timeRange = Boolean(state.temporal);
-        const signature = JSON.stringify([timeRange, state.sources.map(({ key, label, selected, hasSnapshot, temporalDatasetKey, rangeSelected }) =>
-            [key, label, selected, hasSnapshot, temporalDatasetKey, rangeSelected])]);
+        const ranges = state.sources.filter(source => source.temporalDatasetKey);
+        const signature = JSON.stringify(ranges.map(({key, label, rangeSelected}) => [key, label, rangeSelected]));
         if (signature !== this.sourceSignature) {
             this.sourceSignature = signature;
-            const focusedKey = this.document.activeElement?.dataset?.rasterKey;
-            const focusedChoice = this.document.activeElement?.dataset?.sourceChoice;
-            const hasTemporal = state.sources.some(source => source.temporalDatasetKey);
-            const explanation = "Turn off time-range analysis to select individual rasters.";
-            this.sources.classList.toggle("raster-series-source-columns", hasTemporal);
-            this.sources.replaceChildren();
-            if (hasTemporal) {
-                const headings = this.document.createElement("div"); headings.className = "raster-series-source-headings";
-                for (const caption of ["Include in raster statistics", "Analyze a time range"]) {
-                    const heading = this.document.createElement("span"); heading.textContent = caption; headings.append(heading);
-                }
-                headings.children[0].setAttribute("aria-disabled", String(timeRange));
-                headings.children[0].title = timeRange ? explanation : "";
-                this.sources.append(headings);
-            }
-            this.sources.append(...state.sources.map(source => {
-                const row = this.document.createElement("div"); row.className = "raster-series-source";
-                const label = this.document.createElement(source.hasSnapshot === false ? "span" : "label");
-                label.className = "raster-series-source-name";
-                label.setAttribute("aria-disabled", String(timeRange)); label.title = timeRange ? explanation : "";
-                const name = this.document.createElement("span"); name.textContent = source.label;
-                if (source.hasSnapshot !== false) {
-                    const checkbox = this.document.createElement("input");
-                    checkbox.type = "checkbox"; checkbox.checked = source.selected; checkbox.disabled = timeRange;
-                    checkbox.dataset.rasterKey = source.key; checkbox.dataset.sourceChoice = "raster";
-                    checkbox.setAttribute("aria-label", `Include ${source.label} in raster statistics`);
-                    if (timeRange) checkbox.setAttribute("aria-describedby", "raster-series-source-help");
-                    checkbox.addEventListener("change", () => this.actions.onSelect(source.key, checkbox.checked));
-                    label.append(checkbox);
-                }
-                label.append(name); row.append(label);
-                if (source.temporalDatasetKey) {
-                    const choice = this.document.createElement("label"); choice.className = "raster-series-range-choice";
-                    const range = this.document.createElement("input"); range.type = "checkbox"; range.checked = source.rangeSelected;
-                    range.dataset.rasterKey = source.key; range.dataset.sourceChoice = "range";
-                    range.setAttribute("aria-label", `Analyze a time range for ${source.label}`);
-                    if (timeRange) range.setAttribute("aria-describedby", "raster-series-source-help");
-                    range.addEventListener("change", () => this.actions.onTimeRange(range.checked ? source.key : null));
-                    choice.append(range); row.append(choice);
-                }
-                return row;
+            const focus = this.document.activeElement?.dataset?.rasterKey;
+            this.ranges.hidden = !ranges.length;
+            this.ranges.replaceChildren(...ranges.map(source => {
+                const label = this.document.createElement("label");
+                const input = this.document.createElement("input");
+                input.type = "checkbox"; input.checked = source.rangeSelected;
+                input.dataset.rasterKey = source.key;
+                input.addEventListener("change", () => this.actions.onTimeRange(input.checked ? source.key : null));
+                const caption = this.document.createElement("span"); caption.textContent = "Time range · " + source.label;
+                label.append(input, caption);
+                return label;
             }));
-            if (timeRange) {
-                const help = this.document.createElement("p"); help.id = "raster-series-source-help";
-                help.className = "visually-hidden"; help.textContent = explanation; this.sources.append(help);
-            }
-            if (focusedKey) {
-                for (const input of this.sources.querySelectorAll("input")) {
-                    if (input.dataset.rasterKey === focusedKey && input.dataset.sourceChoice === focusedChoice) input.focus({ preventScroll: true });
-                }
-            }
+            if (focus) [...this.ranges.querySelectorAll("input")].find(input => input.dataset.rasterKey === focus)?.focus({preventScroll: true});
         }
         const showingPrevious = state.showingPrevious && !singleResult;
         const hasPlotValues = state.statistics.some(statistic =>
@@ -426,10 +352,6 @@ export class RasterSeriesView {
         /** @param {string} id Result element's ID suffix. @return {HTMLElement} Mounted result element. */
         const find = id => this.document.querySelector("#raster-series-" + id);
         const statistic = state.statistics.find(item => item.id === this.selectedStatisticId) ?? state.statistics[0];
-        const selected = state.sources.filter(source => source.selected);
-        const source = state.temporal ? state.temporal.item?.properties.title || "Temporal dataset"
-            : selected.length === 1 ? selected[0].label : selected.length ? selected.length + " rasters" : "Choose rasters";
-        setCaption(this.sourceSummary, source);
         const name = statistic.label || statistic.expression || "Custom statistic";
         const variable = state.temporal?.item?.properties["cube:variables"]?.[state.temporal.variable];
         const measure = single || state.statistics.length === 1 ? name : "Selected statistics";
@@ -446,9 +368,9 @@ export class RasterSeriesView {
         if (showReading) {
             const number = row.state === "value" ? formatSeriesNumber(row.value) : row.errorMessage || STATES[row.state];
             setCaption(find("number"), number);
-            setCaption(find("unit"), row.state === "value" ? row.unit || "" : "");
-            setCaption(find("method"), ({estimated: "Estimated", exact: "Exact"})[row.method] || "");
-            setCaption(find("observation"), state.temporal ? row.label : "");
+            setCaption(find("unit"), row.state === "value" ? formatRasterUnit(row.unit) : "");
+            setCaption(find("method"), state.area.areaChoice === "point" && row.state === "value" ? "Exact" : ({estimated: "Estimated", exact: "Exact"})[row.method] || "");
+            setCaption(find("observation"), row.label);
             if (this.reading.classList.contains("is-message") !== (row.state !== "value")) {
                 this.reading.classList.toggle("is-message", row.state !== "value");
             }
@@ -457,7 +379,7 @@ export class RasterSeriesView {
         const exactContainer = showReading && row.method && row.method !== "exact" ? find("precision") : find("run-actions");
         if (exact.parentElement !== exactContainer) exactContainer.append(exact);
         this.locator?.render(showReading ? state : null, statistic.expression);
-        setCaption(this.resultButton, single ? "Result" : "Plot");
+        setCaption(this.resultButton, state.statistics[0].rows.length > 1 ? "Plot" : "Result");
         for (const [button, pressed] of [[this.resultButton, !this.valuesSelected], [this.valuesButton, this.valuesSelected]]) {
             if (button.getAttribute("aria-pressed") !== String(pressed)) button.setAttribute("aria-pressed", String(pressed));
         }
@@ -477,7 +399,7 @@ export class RasterSeriesView {
         const showStatus = rows.some(row => row.state !== "value" || row.errorMessage || row.cached);
         if (this.values.classList.contains("has-status") !== showStatus) this.values.classList.toggle("has-status", showStatus);
         const tableValues = rows.map(row => [row.label, row.statisticLabel,
-            row.state === "value" ? (row.rawValue ?? formatSeriesNumber(row.value)) + (row.unit ? " " + row.unit : "") : "-",
+            row.state === "value" ? formatRasterValue(row.rawValue ?? formatSeriesNumber(row.value), row.unit) : "-",
             row.errorMessage || (row.state === "value" ? (row.cached ? "Cached" : "Value") : STATES[row.state])]);
         const tableSignature = JSON.stringify(tableValues);
         if (this.tableSignature !== tableSignature) {
@@ -508,7 +430,7 @@ export class RasterSeriesView {
         const variable = state.temporal?.item?.properties["cube:variables"][state.temporal.variable];
         const title = state.temporal ? variable?.description || state.temporal.variable || "Temporal dataset"
             : selected.length === 1 ? selected[0].label : "Raster comparison";
-        const scope = state.area.areaChoice === "whole" ? "Whole raster" : state.area.areaLabel || "No sample area selected";
+        const scope = state.area.areaLabel || "No sample area selected";
         const context = state.temporal ? [state.temporal.item?.properties.title, scope, describeTemporalPeriod(state.temporal)].filter(Boolean).join(" · ") : scope;
         if (this.plotTitle.textContent !== title) this.plotTitle.textContent = title;
         if (this.plotContext.textContent !== context) this.plotContext.textContent = context;
@@ -575,7 +497,7 @@ export class RasterSeriesView {
         const variable = this.document.querySelector("#raster-series-temporal-variable");
         variable.parentElement.hidden = !!temporal.variableBound;
         this.setOptions(variable, [{value: "", label: "Choose a variable…"}, ...Object.entries(temporal.item?.properties["cube:variables"] ?? {})
-            .map(([value, metadata]) => ({value, label: `${metadata.description} (${metadata.unit})`}))], temporal.variable);
+            .map(([value, metadata]) => ({value, label: formatRasterLabelWithUnit(metadata.description, metadata.unit)}))], temporal.variable);
         variable.disabled = !temporal.item;
         this.period.render(temporal, {roundToHour: false});
     }
@@ -658,16 +580,8 @@ export class RasterSeriesView {
             if (plot.getAttribute("aria-label") !== label) plot.setAttribute("aria-label", label);
             if (plot.value !== String(formula.plotId)) plot.value = String(formula.plotId);
         }
-        const summary = this.document.querySelector("#raster-series-area-summary");
-        const label = area.areaChoice === "whole" ? "Whole raster" : area.areaLabel || "No area selected";
-        if (summary.textContent !== label) summary.textContent = label;
-        const action = this.document.querySelector("#raster-series-open-area");
-        const actionLabel = `Change sample area: ${label}`;
-        if (action.getAttribute("aria-label") !== actionLabel) action.setAttribute("aria-label", actionLabel);
-        const adopt = this.document.querySelector("#raster-series-use-current-filter");
-        if (adopt.hidden !== !area.hasPendingVectorArea) adopt.hidden = !area.hasPendingVectorArea;
-        const adoptLabel = area.areaChoice === "vector" ? "Use current polygon filter" : "Choose polygon layer";
-        if (adopt.textContent !== adoptLabel) adopt.textContent = adoptLabel;
+        const editor = this.document.querySelector("#raster-series-statistics");
+        if (editor.hidden !== (area.areaChoice === "point")) editor.hidden = area.areaChoice === "point";
         const vector = this.document.querySelector("#raster-series-vector-area");
         if (vector.hidden !== (area.areaChoice !== "vector")) vector.hidden = area.areaChoice !== "vector";
         const addFormula = this.document.querySelector("#raster-series-add-formula");

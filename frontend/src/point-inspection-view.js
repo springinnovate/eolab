@@ -79,7 +79,7 @@ export class PointInspectionView {
     }
 
     /** Display a progressive original-raster read only at its own clicked point.
-     * @param {{position:{longitude:number,latitude:number},samples:ReadonlyArray<Object>,omittedCount?:number}|null} snapshot Raster values and individual outcomes.
+     * @param {Readonly<import("./raster/categorical-presentation.js").RasterPixelPresentationSnapshot>|null} snapshot Prepared raster readouts and individual outcomes.
      * @return {void}
      */
     setRasterSample(snapshot) {
@@ -95,7 +95,7 @@ export class PointInspectionView {
             value.className = "point-result-value";
             label.textContent = sample.label;
             if (sample.state === "value") {
-                value.textContent = (sample.displayValue ?? String(sample.value)) + (sample.unit ? " " + sample.unit : "");
+                value.textContent = sample.displayValue;
             } else {
                 value.textContent = ({loading: "Reading…", nodata: "NoData", outside: "Outside raster", error: sample.errorMessage || "Read failed"})[sample.state];
             }

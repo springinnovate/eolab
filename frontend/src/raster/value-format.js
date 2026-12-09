@@ -28,15 +28,43 @@ export function getRasterDisplayStem(item) {
 }
 
 /**
- * Format one finite raster value in scientific notation.
- *
- * @param {number} value Sampled raster value.
- * @return {string} Value with four significant digits, or zero.
- * @throws {TypeError} If value is not finite.
+ * Read the display unit for the first band of the raster's data asset.
+ * @param {Object|null} item Catalog Item or source descriptor for the sampled raster.
+ * @return {string} Trimmed band unit, or empty for an unspecified unit or the dimensionless unit "1".
  */
-export function formatRasterPixelValue(value) {
-    if (!Number.isFinite(value)) {
-        throw new TypeError("Raster point value must be finite");
-    }
-    return value === 0 ? "0" : value.toExponential(3);
+export function getRasterBandDisplayUnit(item) {
+    return formatRasterUnit(item?.assets?.data?.["raster:bands"]?.[0]?.unit);
+}
+
+/**
+ * Read a unit from band or calculation metadata for a human-readable label.
+ * @param {string|null|undefined} unit Source measurement unit.
+ * @param {string} [dimensionlessLabel=""] Optional name for unit "1" when listing mixed units.
+ * @return {string} Trimmed unit, empty for missing metadata, or the requested dimensionless label.
+ */
+export function formatRasterUnit(unit, dimensionlessLabel = "") {
+    const label = typeof unit === "string" ? unit.trim() : "";
+    return label === "1" ? dimensionlessLabel : label;
+}
+
+/**
+ * Show a raster measurement in its source units, without changing its scale.
+ * @param {number|string} value Original number, or text already formatted for a chart range or category.
+ * @param {string|null|undefined} unit Unit from band or calculation metadata.
+ * @return {string} Readout with the unit once, preserving the supplied precision.
+ */
+export function formatRasterValue(value, unit) {
+    const label = formatRasterUnit(unit);
+    return label ? `${value} ${label}` : String(value);
+}
+
+/**
+ * Add the measurement unit to an axis, input or variable label.
+ * @param {string} name Label identifying the measurement.
+ * @param {string|null|undefined} unit Unit of the underlying measurement.
+ * @return {string} Label with the unit in parentheses when applicable.
+ */
+export function formatRasterLabelWithUnit(name, unit) {
+    const label = formatRasterUnit(unit);
+    return label ? `${name} (${label})` : name;
 }

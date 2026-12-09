@@ -6,6 +6,7 @@
  * returned as immutable snapshots, independently of map rendering and panel visibility.
  */
 import { isCanonicalWgs84Position } from "./geometry.js";
+import { getRasterBandDisplayUnit } from "./value-format.js";
 
 export const MAXIMUM_POINT_SAMPLE_PARTICIPANTS = 50;
 const POINT_SAMPLE_CONCURRENCY = 2;
@@ -25,7 +26,7 @@ const POINT_SAMPLE_CONCURRENCY = 2;
  * @property {"X"|"Y"|null} axis Optional active bivariate axis.
  * @property {"loading"|"value"|"nodata"|"outside"|"error"} state Result state.
  * @property {number|null} value Finite sampled value only in value state.
- * @property {string} unit Band-one source unit at the time of the click, or empty when unspecified.
+ * @property {string} unit Display unit of the sampled band, or empty when dimensionless or unspecified.
  * @property {string} errorMessage Failure detail only in error state.
  */
 
@@ -162,11 +163,10 @@ export class RasterPointSamplesController {
         }
         this.position = Object.freeze({ ...position });
         this.participants = normalized;
-        this.results = normalized.map(({key, label, axis, item}) => {
-            const unit = item.assets?.data?.["raster:bands"]?.[0]?.unit;
-            return {key, label, axis, unit: typeof unit === "string" ? unit.trim() : "",
-                state: "loading", value: null, errorMessage: ""};
-        });
+        this.results = normalized.map(({key, label, axis, item}) => ({
+            key, label, axis, unit: getRasterBandDisplayUnit(item),
+            state: "loading", value: null, errorMessage: "",
+        }));
         const generation = this.generation;
         const abortController = new AbortController();
         this.abortController = abortController;

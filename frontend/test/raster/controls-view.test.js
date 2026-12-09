@@ -283,7 +283,7 @@ test("RasterControlsView labels exact bounded histogram provenance", () => {
     const chart = documentContext.querySelector("#raster-histogram-chart");
     chart.namespaceURI = "http://www.w3.org/2000/svg";
 
-    view.renderHistogram(EXACT_RASTER_STATISTICS, DEFAULT_RASTER_STYLE, "Raster value (K)");
+    view.renderHistogram(EXACT_RASTER_STATISTICS, DEFAULT_RASTER_STYLE, "K");
 
     assert.match(chart.children[0].textContent, /^Exact bounded band 1/);
     assert.match(chart.getAttribute("aria-label"), /^Exact bounded band 1/);

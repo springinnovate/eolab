@@ -1,5 +1,6 @@
 /** Full-sample overview, draggable value window, and its numeric inputs. */
 import { formatHistogramMagnitude } from "./histogram-axes.js";
+import { formatRasterLabelWithUnit, formatRasterValue } from "./value-format.js";
 import { createHistogramPopover } from "./histogram-popover.js";
 
 /** Format a raster limit for compact, editable display without dropping precision.
@@ -26,10 +27,12 @@ export class HistogramRangeNavigator {
     /** Create controls for resizing and panning the window.
      * @param {Document} doc Owning document.
      * @param {{counts:number[],edges:number[]}} histogram Original full distribution.
+     * @param {string} valueUnit Display unit for both limits of the window.
      * @param {(range:number[]|null)=>boolean} onChange Apply limits or restore the full range.
      * @param {()=>void} onInvalid Cancel a pending recount while a numeric edit is incomplete.
      */
-    constructor(doc, histogram, onChange, onInvalid) {
+    constructor(doc, histogram, valueUnit, onChange, onInvalid) {
+        this.valueUnit = valueUnit;
         this.low = histogram.edges[0];
         this.high = histogram.edges.at(-1);
         this.range = [this.low, this.high];
@@ -92,8 +95,8 @@ export class HistogramRangeNavigator {
         for (const [index, value] of limits.entries()) {
             if (index === 1) ticks.append(trigger);
             const tick = doc.createElement("span");
-            tick.textContent = distinct ? labels[index] : String(value);
-            tick.title = formatLimit(value);
+            tick.textContent = formatRasterValue(distinct ? labels[index] : value, valueUnit);
+            tick.title = formatRasterValue(formatLimit(value), valueUnit);
             ticks.append(tick);
         }
         const fields = doc.createElement("div");
@@ -102,11 +105,11 @@ export class HistogramRangeNavigator {
         this.inputs = ["Min", "Max"].map((label, index) => {
             const wrapper = doc.createElement("label");
             const caption = doc.createElement("span");
-            caption.textContent = label;
+            caption.textContent = formatRasterLabelWithUnit(label, valueUnit);
             const input = doc.createElement("input");
             input.type = "text";
             input.inputMode = "decimal";
-            input.setAttribute("aria-label", index === 0 ? "Minimum raster value" : "Maximum raster value");
+            input.setAttribute("aria-label", formatRasterLabelWithUnit(index === 0 ? "Minimum raster value" : "Maximum raster value", valueUnit));
             input.addEventListener("input", () => this.#edit());
             input.addEventListener("blur", () => {
                 if (input.getAttribute("aria-invalid") !== "true") input.value = formatLimit(this.range[index]);
@@ -243,14 +246,14 @@ export class HistogramRangeNavigator {
             grip.setAttribute("aria-valuemin", String(part === "maximum" ? min : this.low));
             grip.setAttribute("aria-valuemax", String(part === "minimum" ? max : part === "pan" ? this.high - (max - min) : this.high));
             grip.setAttribute("aria-valuenow", String(part === "maximum" ? max : min));
-            grip.setAttribute("aria-valuetext", part === "pan" ? `${formatLimit(min)} to ${formatLimit(max)}` :
-                formatLimit(part === "maximum" ? max : min));
+            const text = part === "pan" ? `${formatLimit(min)} to ${formatLimit(max)}` : formatLimit(part === "maximum" ? max : min);
+            grip.setAttribute("aria-valuetext", formatRasterValue(text, this.valueUnit));
         }
         const limits = range.map(value => formatHistogramMagnitude(value, 4));
         this.limitReadouts.forEach((readout, i) => {
             const exact = formatLimit(range[i]);
             readout.textContent = limits[0] === limits[1] ? exact : limits[i];
-            this.inputs[i].title = exact;
+            this.inputs[i].title = formatRasterValue(exact, this.valueUnit);
         });
         if (!this.typing) this.inputs.forEach((input, i) => {
             input.value = formatLimit(range[i]);

@@ -152,7 +152,7 @@ test("pending and failed summaries do not present cached charts as the current s
     const summary = {
         key: "first", label: "drought.tif",
         automatic: true, counts: [1, 4, 2], statistics: RASTER_STATISTICS,
-        style: DEFAULT_RASTER_STYLE, valueLabel: "Raster value (%)",
+        style: DEFAULT_RASTER_STYLE, valueUnit: "%",
     };
     const list = doc.querySelector("#raster-histogram-list");
     for (const state of ["loading", "error", "ready"]) {
@@ -170,6 +170,13 @@ test("pending and failed summaries do not present cached charts as the current s
             assert.deepEqual([left, width, top + height], [0, 640, 177]);
             assert.ok(top < 0, "Reserve space above the plot for the selected statistic labels");
             assert.match(chart.getAttribute("aria-label"), /Horizontal axis: Raster value \(%\)/);
+            const bar = chart.children.find(child => child.getAttribute("data-bin-index") === "32");
+            bar.dispatchEvent(new Event("pointermove"));
+            const tooltip = chart.children.find(child => child.classList.contains("chart-tooltip"));
+            assert.deepEqual(tooltip.children.slice(1).map(line => line.textContent),
+                ["10–10.625 %", "125 pixels · 1.56% of sample"]);
+            assert.match(bar.getAttribute("aria-label"), /Bin midpoint 10\.3125 %/);
+            assert.equal(view.summaryCards.get("first").axisControls.binWidth.textContent, "64 bins · width 0.625 %");
         }
     }
     view.renderLayerHistograms([{ ...summary, state: "error", errorMessage: "No finite pixels in this sample." }], "first");
@@ -338,7 +345,7 @@ test("the Statistics menu follows each raster, groups equal values, and copies t
     const writes = [];
     doc.defaultView.navigator = {clipboard:{writeText:async value => writes.push(value)}};
     const first = {key:"first", label:"Rain", automatic:true, state:"ready", counts:RASTER_STATISTICS.histogram.counts,
-        statistics:RASTER_STATISTICS, style:DEFAULT_RASTER_STYLE, valueLabel:"Raster value (mm)"};
+        statistics:RASTER_STATISTICS, style:DEFAULT_RASTER_STYLE, valueUnit:"mm"};
     const second = {...first, key:"second", label:"Other rain", statistics:{...RASTER_STATISTICS, sampleMean:3}};
     view.renderLayerHistograms([first], first.key);
     const card = view.summaryCards.get(first.key), menu = card.statisticsMenu;
@@ -690,7 +697,7 @@ test("changed sample, units and retry state refresh only that card", () => {
     let previous = view.summaryCards.get("first");
     for (const change of [
         { label: "Renamed raster" },
-        { valueLabel: "Rainfall (mm)" },
+        { valueUnit: "mm" },
         { statistics: { ...RASTER_STATISTICS, validSampleCount: RASTER_STATISTICS.validSampleCount - 1 } },
         { state: "error", errorMessage: "Try again", canRetry: true },
     ]) {
