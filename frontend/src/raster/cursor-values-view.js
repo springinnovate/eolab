@@ -1,5 +1,4 @@
 /** DOM presentation for raster values anchored at the last picked location. */
-import { formatRasterPixelValue } from "./value-format.js";
 import { requireRasterControl } from "./required-control.js";
 
 const POINTER_OFFSET_PIXELS = 14;
@@ -8,18 +7,8 @@ const PANEL_GAP_PIXELS = 5;
 const COPY_FEEDBACK_MILLISECONDS = 1200;
 
 /**
- * @typedef {Object} RasterCursorValueSample
- * @property {string} key Stable raster identity.
- * @property {string} label Readable raster name.
- * @property {"loading"|"value"|"nodata"|"outside"|"error"} state Raw result state.
- * @property {number|null} value Finite value only in value state.
- * @property {string} errorMessage Read failure detail.
- * @property {string} [displayValue] Optional owner-prepared value text.
- *
- * @typedef {Object} RasterCursorValueSnapshot
- * @property {Readonly<{latitude:number,longitude:number}>} position Sample point.
- * @property {ReadonlyArray<Readonly<RasterCursorValueSample>>} samples Results.
- * @property {number} omittedCount Participants omitted by the sampling limit.
+ * Hover readouts include the number of rasters beyond the cursor sampling limit.
+ * @typedef {import("./categorical-presentation.js").RasterPixelPresentationSnapshot & {omittedCount:number}} RasterCursorValueSnapshot
  */
 
 /**
@@ -107,7 +96,7 @@ export function formatRasterCursorValuesForClipboard(snapshot) {
     for (const sample of snapshot.samples) {
         if (sample.state === "outside") continue;
         const value = sample.state === "value"
-            ? sample.displayValue ?? formatRasterPixelValue(sample.value)
+            ? sample.displayValue
             : sample.state === "nodata"
                 ? "No data"
                 : sample.state === "loading"
@@ -259,7 +248,7 @@ export class RasterCursorValuesView {
      * outside-only results disappear.
      *
      * @param {Readonly<RasterCursorValueSnapshot>} snapshot Pixel-picker
-     * snapshot with optional owner-prepared display text for value results.
+     * snapshot with the complete display text for each value result.
      * @return {void}
      * @throws {TypeError} If position, sample list, or omitted count is invalid.
      */
@@ -301,7 +290,7 @@ export class RasterCursorValuesView {
             value.textContent = sample.state === "loading"
                 ? "Reading…"
                 : sample.state === "value"
-                    ? sample.displayValue ?? formatRasterPixelValue(sample.value)
+                    ? sample.displayValue
                     : sample.state === "nodata"
                         ? "No data"
                         : `Unavailable: ${sample.errorMessage}`;

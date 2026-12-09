@@ -20,7 +20,7 @@ test("cursor-value view presents progressive values and omits outside rasters", 
     position: { latitude: -2.75, longitude: 36.8 },
     omittedCount: 2,
     samples: [
-      { label: "temperature", state: "value", value: 12.5, errorMessage: "" },
+      { label: "temperature", state: "value", value: 12.5, displayValue: "12.5", errorMessage: "" },
       { label: "rainfall", state: "loading", value: null, errorMessage: "" },
       { label: "habitat", state: "nodata", value: null, errorMessage: "" },
       { label: "outside", state: "outside", value: null, errorMessage: "" },
@@ -41,7 +41,7 @@ test("cursor-value view presents progressive values and omits outside rasters", 
       row.children[1].textContent,
     ]),
     [
-      ["temperature", "1.250e+1"],
+      ["temperature", "12.5"],
       ["rainfall", "Reading…"],
       ["habitat", "No data"],
       ["broken", "Unavailable: Timed out"],
@@ -80,7 +80,7 @@ test("cursor values and clipboard consume literal prepared text without changing
     samples: [
       { key: "category", label: "Classes", state: "value", value: 0, displayValue, errorMessage: "" },
       { key: "nodata", label: "Missing", state: "nodata", value: null, displayValue: "Ignored", errorMessage: "" },
-      { key: "continuous", label: "Continuous", state: "value", value: 7, errorMessage: "" },
+      { key: "continuous", label: "Continuous", state: "value", value: 7, displayValue: "7", errorMessage: "" },
     ],
   };
   view.render(snapshot);
@@ -88,9 +88,9 @@ test("cursor values and clipboard consume literal prepared text without changing
   assert.equal(list.children[0].children[1].textContent, displayValue);
   assert.equal(list.children[0].children[1].children.length, 0);
   assert.equal(list.children[1].children[1].textContent, "No data");
-  assert.equal(list.children[2].children[1].textContent, "7.000e+0");
+  assert.equal(list.children[2].children[1].textContent, "7");
   assert.equal(formatRasterCursorValuesForClipboard(snapshot),
-    `Latitude\t1\nLongitude\t2\nClasses\t${displayValue}\nMissing\tNo data\nContinuous\t7.000e+0`);
+    `Latitude\t1\nLongitude\t2\nClasses\t${displayValue}\nMissing\tNo data\nContinuous\t7`);
 });
 
 test("presentation refresh preserves a retained pick during new loading and updates its clipboard", async () => {
@@ -106,7 +106,7 @@ test("presentation refresh preserves a retained pick during new loading and upda
   const list = documentContext.querySelector("#raster-cursor-value-list");
   const raw = {
     position: { latitude: 1, longitude: 2 }, omittedCount: 0,
-    samples: [{ key: "land", label: "Land cover", state: "value", value: 7, errorMessage: "" }],
+    samples: [{ key: "land", label: "Land cover", state: "value", value: 7, displayValue: "7", errorMessage: "" }],
   };
   view.move({ clientX: 100, clientY: 100 });
   view.render(raw);
@@ -131,12 +131,12 @@ test("presentation refresh preserves a retained pick during new loading and upda
   await Promise.resolve();
   assert.equal(copied[0], "Latitude\t1\nLongitude\t2\nLand cover\tForest (7)");
   view.refreshPresentation(snapshot => presentRasterPixelSnapshot(snapshot, () => null));
-  assert.equal(list.children[0].children[1].textContent, "7.000e+0");
+  assert.equal(list.children[0].children[1].textContent, "7");
   assert.equal(pending.hidden, false);
   assert.equal(root.getAttribute("aria-busy"), "true");
   documentContext.dispatchEvent(copy);
   await Promise.resolve();
-  assert.equal(copied[1], "Latitude\t1\nLongitude\t2\nLand cover\t7.000e+0");
+  assert.equal(copied[1], "Latitude\t1\nLongitude\t2\nLand cover\t7");
   view.render({ ...raw, position: { latitude: 3, longitude: 4 } });
   assert.equal(marker.style.left, "200px");
   assert.equal(pending.hidden, true);
@@ -151,7 +151,7 @@ test("presentation refresh rejects changing the sampled point or numeric result"
   const view = new RasterCursorValuesView(documentContext);
   const raw = {
     position: { latitude: 1, longitude: 2 }, omittedCount: 0,
-    samples: [{ key: "land", label: "Land", state: "value", value: 7, errorMessage: "" }],
+    samples: [{ key: "land", label: "Land", state: "value", value: 7, displayValue: "7", errorMessage: "" }],
   };
   view.render(raw);
   assert.throws(() => view.refreshPresentation(snapshot => ({
@@ -161,7 +161,7 @@ test("presentation refresh rejects changing the sampled point or numeric result"
     ...snapshot, samples: [{ ...snapshot.samples[0], value: 8 }],
   })), /preserve the retained sample/);
   assert.equal(documentContext.querySelector("#raster-cursor-value-list").children[0].children[1].textContent,
-    "7.000e+0");
+    "7");
 });
 
 test("pixel picker anchors its marker and keeps the readout clear of active filter indicators and viewport edges", () => {
@@ -183,7 +183,7 @@ test("pixel picker anchors its marker and keeps the readout clear of active filt
     position: { latitude: 1, longitude: 2 },
     omittedCount: 0,
     samples: [
-      { label: "elevation", state: "value", value: 50, errorMessage: "" },
+      { label: "elevation", state: "value", value: 50, displayValue: "50", errorMessage: "" },
     ],
   };
   // The 120 px readout reaches the 5 px gap at x = 71. Walk past it and back.
@@ -259,7 +259,7 @@ test("replacement loading keeps the old marker, values, and clipboard until a re
   const list = documentContext.querySelector("#raster-cursor-value-list");
   const old = {
     position: { latitude: 1, longitude: 2 }, omittedCount: 0,
-    samples: [{ label: "rain", state: "value", value: 12, errorMessage: "" }],
+    samples: [{ label: "rain", state: "value", value: 12, displayValue: "12", errorMessage: "" }],
   };
   view.move({ clientX: 100, clientY: 100 });
   view.render(old);
@@ -315,7 +315,7 @@ test("pixel picker shortcuts copy, hide, and restore without owning policy", asy
     position: { latitude: 4.5, longitude: -7.25 },
     omittedCount: 0,
     samples: [
-      { label: "rainfall", state: "value", value: 12.5, errorMessage: "" },
+      { label: "rainfall", state: "value", value: 12.5, displayValue: "12.5", errorMessage: "" },
       { label: "mask", state: "nodata", value: null, errorMessage: "" },
       { label: "outside", state: "outside", value: null, errorMessage: "" },
     ],

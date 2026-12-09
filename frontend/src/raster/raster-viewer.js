@@ -41,7 +41,7 @@ import { MapLayerStackView } from "../map-layers/layer-stack-view.js";
 import { RasterCursorSamplesController } from "./cursor-samples.js";
 import { MAXIMUM_POINT_SAMPLE_PARTICIPANTS, RasterPointSamplesController } from "./point-samples.js";
 import {
-    formatRasterPixelValue,
+    getRasterBandDisplayUnit,
     getRasterDisplayName,
     getRasterDisplayStem,
 } from "./value-format.js";
@@ -55,7 +55,7 @@ import {
 import { rasterStatisticsMatchCategories } from "./categorical-statistics.js";
 import { RasterStatisticsController } from "./statistics-controller.js";
 import { requestRasterStatistics } from "./statistics-request.js";
-import { getHistogramValueLabel } from "./histogram-axes.js";
+import { formatHistogramMagnitude } from "./histogram-axes.js";
 import {
     estimateRasterPairedHistogramPercentile,
     normalizeRasterPairedSamplingArea,
@@ -231,8 +231,8 @@ function canRetryRasterStatistics(error) {
  * that an explicit analysis action should reveal its presentation workspace.
  * @property {(snapshot:{state:"loading"|"error"|"ready",source:string,scope:string}|null)=>void} [onHistogramChange]
  * Receives the histogram activity, participating rasters and sampling area for dock navigation.
- * @property {import("./point-samples.js").RasterPointSamplesChanged} [onPointInspection]
- * Receive exact original pixel values only for the explicit point inspection.
+ * @property {(snapshot:Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null)=>void} [onPointInspection]
+ * Receive the original numbers and their prepared readouts for an explicitly inspected point.
  * @property {(method:"box"|"whole"|"vector"|"selectedFeatures")=>void} [onSamplingMethodChange]
  * Notify composition when the user chooses an area method, so obsolete vector reads can be cancelled.
  * @property {(area:Readonly<Object>|null,change:{waitingForPolygons:boolean,invalidatedArea:Readonly<Object>|null})=>void} [onSamplingAreaChange]
@@ -729,7 +729,7 @@ export function initializeRasterViewer(
         refreshStyle();
         if (session.analysis.rasterStatistics && session.appearanceMode !== "categorical") {
             controlsView.renderHistogram(session.analysis.rasterStatistics, session.rasterStyle,
-                getHistogramValueLabel(session.item), getHistogramPercentileContext(session));
+                getRasterBandDisplayUnit(session.item), getHistogramPercentileContext(session));
         }
         publishHistogramPresentation();
     }
@@ -792,7 +792,7 @@ export function initializeRasterViewer(
     let omittedPointRasters = 0;
     const inspectedPointSamples = new RasterPointSamplesController(samplePixel, snapshot => {
         if (highlightInspectionPoint) highlightPairedHistogramPoint(snapshot);
-        onPointInspection(snapshot ? Object.freeze({...applyPixelCategoryLabels(snapshot), omittedCount: omittedPointRasters}) : null);
+        onPointInspection(snapshot ? Object.freeze({...presentPixelReadouts(snapshot), omittedCount: omittedPointRasters}) : null);
     });
     const cursorSamplesController = new RasterCursorSamplesController(
         sampleCursorPixel,
@@ -1066,7 +1066,7 @@ export function initializeRasterViewer(
      *
      * @param {Object} session Raster-owned retained interaction state.
      * @return {{key:string,sourceKey:string,label:string,state:string,
-     * counts:number[]|null,automatic:boolean,valueLabel:string,
+     * counts:number[]|null,automatic:boolean,valueUnit:string,
      * statistics:Object|null,style:Object,
      * canRetry:boolean,errorMessage:string}} Histogram view model with cached
      * counts, ready-only statistics, coloring and retry state.
@@ -1086,7 +1086,7 @@ export function initializeRasterViewer(
             counts: !categorical && Array.isArray(counts) && (!followsVisibleLayers || presentation.state === "ready")
                 ? [...counts] : null,
             automatic: followsVisibleLayers,
-            valueLabel: getHistogramValueLabel(session.item),
+            valueUnit: getRasterBandDisplayUnit(session.item),
             statistics: !categorical && presentation.state === "ready" ? presentation.statistics : null,
             categorical: categorical && presentation.state === "ready" &&
                 rasterStatisticsMatchCategories(presentation.statistics, sessionCategoryValues(session))
@@ -1910,8 +1910,9 @@ export function initializeRasterViewer(
      * Build the single presentation contract shared by map, legend, histogram,
      * and exact click values.
      *
-     * @return {Object} Current labels, catalog ranges, coordinated styles,
-     * palette identity, and Catalog Items.
+     * @return {{paletteName:string,xLabel:string,yLabel:string,xUnit:string,yUnit:string,
+     * xStyle:import("./style.js").RasterStyle,yStyle:import("./style.js").RasterStyle,xItem:Object,yItem:Object}}
+     * Source items, labels, display units and coordinated styles in the current X/Y order.
      * @throws {Error} If either paired candidate is no longer available.
      */
     function getBivariatePresentation() {
@@ -1928,6 +1929,8 @@ export function initializeRasterViewer(
             paletteName: bivariateMode.paletteName,
             xLabel: mapLayers.getRecord(candidates.xCandidate.key)?.entry.label ?? candidates.xCandidate.label,
             yLabel: mapLayers.getRecord(candidates.yCandidate.key)?.entry.label ?? candidates.yCandidate.label,
+            xUnit: getRasterBandDisplayUnit(candidates.xCandidate.item),
+            yUnit: getRasterBandDisplayUnit(candidates.yCandidate.item),
             xStyle: axisStyles.xStyle,
             yStyle: axisStyles.yStyle,
             xItem: candidates.xCandidate.item,
@@ -4015,7 +4018,7 @@ export function initializeRasterViewer(
             return;
         }
         if (!pixelPickerEnabled || !pointerInspectionEnabled) return;
-        cursorValuesView.render(applyPixelCategoryLabels(snapshot));
+        cursorValuesView.render(presentPixelReadouts(snapshot));
     }
 
     /**
@@ -4035,12 +4038,12 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Attach immutable display text to numeric results without altering values.
+     * Prepare pixel values and units for the map's hover and point inspection views.
      *
-     * @param {Readonly<Object>|null} snapshot Point or cursor result snapshot.
-     * @return {Readonly<Object>|null} Prepared presentation preserving raw results.
+     * @param {Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null} snapshot Point or cursor results.
+     * @return {Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null} Readouts alongside the original numbers.
      */
-    function applyPixelCategoryLabels(snapshot) {
+    function presentPixelReadouts(snapshot) {
         return presentRasterPixelSnapshot(snapshot, categoricalStyleForPixelPresentation);
     }
 
@@ -4052,7 +4055,7 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function refreshRasterPixelPresentation() {
-        cursorValuesView.refreshPresentation?.(applyPixelCategoryLabels);
+        cursorValuesView.refreshPresentation?.(presentPixelReadouts);
     }
 
     /**
@@ -4343,7 +4346,8 @@ export function initializeRasterViewer(
      */
     function updateBivariatePercentileValues() {
         const ranges = {};
-        const available = bivariateMode.active && bivariateStatistics !== null && rasterSampleWindowResizeTimeout === null;
+        const candidates = getBivariatePairCandidates();
+        const available = candidates !== null && bivariateStatistics !== null && rasterSampleWindowResizeTimeout === null;
         for (const axis of ["x", "y"]) {
             const percentiles = getBivariatePercentiles(axis);
             const { lower, middle, upper } = percentiles;
@@ -4358,8 +4362,9 @@ export function initializeRasterViewer(
                 const estimates = [lower, middle, upper].map((percentile) =>
                     estimateRasterPairedHistogramPercentile(bivariateStatistics, axis, percentile));
                 const [minimum, midpoint, maximum] = estimates;
+                const valueUnit = getRasterBandDisplayUnit(candidates[`${axis}Candidate`].item);
                 values = Object.fromEntries(["lower", "middle", "upper"].map((name, index) =>
-                    [name, formatRasterPixelValue(estimates[index])]));
+                    [name, formatHistogramMagnitude(estimates[index], 4, valueUnit)]));
                 if (minimum < midpoint && midpoint < maximum) {
                     ranges[axis] = { minimum, midpoint, maximum };
                     message = `Estimated from pixels valid in both rasters across ${bivariateStatistics.scope === "wholeOverlap" ? "the whole overlap" : "the selected sample area"}.`;

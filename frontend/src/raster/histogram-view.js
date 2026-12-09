@@ -5,13 +5,11 @@
  * validated statistics and a committed raster style. Statistics loading,
  * percentile decisions, and broader controls visibility remain outside it.
  */
-import {
-    formatRasterPixelValue
-} from "./value-format.js";
+import { formatRasterLabelWithUnit, formatRasterValue } from "./value-format.js";
 import { getRasterStyleColor } from "./style.js";
 import { scaleLinear } from "d3";
 import { bindChartInspection, createChartTooltip, drawChartAxes } from "../charts/chart-presentation.js";
-import { formatHistogramTick, histogramScales } from "./histogram-axes.js";
+import { formatHistogramBinRange, formatHistogramTick, histogramScales } from "./histogram-axes.js";
 import { appendHistogramThresholdMarkers } from "./histogram-threshold-markers.js";
 import { drawHistogramStatisticMarkers } from "./histogram-statistic-markers.js";
 
@@ -21,25 +19,6 @@ const HISTOGRAM_PLOT_HEIGHT = 116;
 const chartObservers = new WeakMap();
 
 /**
- * Format one bin's compact hover readout.
- *
- * @param {number} minimum Inclusive lower bin edge.
- * @param {number} maximum Exclusive upper bin edge.
- * @param {number} offset Shared x-axis offset for tightly spaced large values.
- * @return {string} Immediate tooltip text.
- */
-function formatHistogramBinTooltip(
-    minimum,
-    maximum,
-    offset
-) {
-    const precision = (maximum - minimum) / 100;
-    return `${formatHistogramTick(minimum - offset, precision)}–${
-        formatHistogramTick(maximum - offset, precision)
-    }${offset === 0 ? "" : " + axis offset"}`;
-}
-
-/**
  * Draw candidate style thresholds above the plot.
  *
  * @param {SVGSVGElement} chart Histogram chart element.
@@ -47,6 +26,7 @@ function formatHistogramBinTooltip(
  * @param {Object} scales Validated histogram scales.
  * @param {Array<{label:string,value:number,color:string}>} markers Candidate
  * style thresholds.
+ * @param {string} valueUnit Display unit of the sampled raster band.
  * @param {Document} documentContext DOM document; injectable for tests.
  * @return {SVGElement[]} Focusable threshold markers.
  */
@@ -55,6 +35,7 @@ function drawHistogramThresholdMarkers(
     plot,
     scales,
     markers,
+    valueUnit,
     documentContext
 ) {
     if (markers.length === 0) return [];
@@ -65,7 +46,7 @@ function drawHistogramThresholdMarkers(
         const fraction = scales.xAxis.position(marker.value);
         return Number.isFinite(fraction) ? [{
             ...marker, id: String(index), label: marker.label.slice(0, 1).toUpperCase(),
-            description: `${marker.label} at ${formatRasterPixelValue(marker.value)}`,
+            description: `${marker.label} at ${formatRasterValue(marker.value, valueUnit)}`,
             position: Math.max(plot.left, Math.min(right, plot.left + fraction * plot.width)),
         }] : [];
     });
@@ -87,7 +68,7 @@ function drawHistogramThresholdMarkers(
  * @param {Object} style Committed raster color-map style.
  * @param {Document} documentContext DOM document; injectable for tests.
  * @param {number} width Current chart content width in CSS pixels.
- * @param {string} valueLabel X-axis name including known units.
+ * @param {string} valueUnit Display unit of the sampled raster band.
  * @param {Array<{label:string,value:number,color:string}>} markers Candidate
  * style thresholds.
  * @param {Object|null} axes Optional resolved x/y display transforms.
@@ -100,7 +81,7 @@ function drawRasterHistogramChart(
     style,
     documentContext,
     width,
-    valueLabel,
+    valueUnit,
     markers,
     axes,
     annotations
@@ -116,7 +97,7 @@ function drawRasterHistogramChart(
     const yLabels = yTicks.map(fraction => formatHistogramTick(scales.yAxis.valueAt(fraction),
         scales.yAxis.scale === "log" ? scales.yAxis.valueAt(fraction) / 10 : (scales.yAxis.maximum - scales.yAxis.minimum) / 2));
     const caption = [
-        valueLabel === "Raster value" ? "" : valueLabel.replace(/^Raster value \((.*)\)$/, "$1"),
+        valueUnit,
         scales.offset ? `offset ${scales.offset >= 0 ? "+" : ""}${scales.offset}` : "",
         scales.xAxis.scale === "log" ? "log" : "",
     ].filter(Boolean).join(" · ");
@@ -132,19 +113,15 @@ function drawRasterHistogramChart(
     const markerDescription = markers.length === 0
         ? ""
         : " Markers: " + markers.map((marker) =>
-            `${marker.label} at ${formatRasterPixelValue(marker.value)}`
+            `${marker.label} at ${formatRasterValue(marker.value, valueUnit)}`
         ).join(", ") + ".";
     title.textContent =
         `${provenance} band 1 histogram with ${counts.length} bins from ` +
         `${statistics.validSampleCount.toLocaleString()} valid values. ` +
-        `Values range from ${formatRasterPixelValue(
-            statistics.sampleMinimum
-        )} to ${formatRasterPixelValue(statistics.sampleMaximum)}; ` +
-        `the 5th, 50th, and 95th percentiles are ${formatRasterPixelValue(
-            statistics.percentiles.p05
-        )}, ${formatRasterPixelValue(statistics.percentiles.p50)}, and ` +
-        `${formatRasterPixelValue(statistics.percentiles.p95)}. ` +
-        `Horizontal axis: ${valueLabel}${scales.offset === 0 ? "" : `, tick offset ${scales.offset}`}. ` +
+        `Values range from ${formatRasterValue(statistics.sampleMinimum, valueUnit)} to ${formatRasterValue(statistics.sampleMaximum, valueUnit)}. ` +
+        `The 5th, 50th, and 95th percentiles are ${formatRasterValue(statistics.percentiles.p05, valueUnit)}, ` +
+        `${formatRasterValue(statistics.percentiles.p50, valueUnit)}, and ${formatRasterValue(statistics.percentiles.p95, valueUnit)}. ` +
+        `Horizontal axis: ${formatRasterLabelWithUnit("Raster value", valueUnit)}${scales.offset === 0 ? "" : `, tick offset ${scales.offset}`}. ` +
         `Vertical axis: percentage of valid sampled pixels, from ${scales.yAxis.minimum} to ${scales.maximumPercent}%. ` +
         `X scale: ${scales.xAxis.scale}; Y scale: ${scales.yAxis.scale}. ` +
         markerDescription;
@@ -187,11 +164,11 @@ function drawRasterHistogramChart(
         const binMidpoint = edges[binIndex] / 2 + edges[binIndex + 1] / 2;
         bar.style.fill = getRasterStyleColor(style, binMidpoint);
         const binDescription =
-            `Bin midpoint ${formatRasterPixelValue(binMidpoint)}; ` +
+            `Bin midpoint ${formatRasterValue(binMidpoint, valueUnit)}; ` +
             `${samplePercent.toFixed(2)}% of the valid sample ` +
             `(${count.toLocaleString()} pixels). Value range ` +
-            `${formatRasterPixelValue(edges[binIndex])} to ` +
-            `${formatRasterPixelValue(edges[binIndex + 1])}.`;
+            `${formatRasterValue(edges[binIndex], valueUnit)} to ` +
+            `${formatRasterValue(edges[binIndex + 1], valueUnit)}.`;
         bar.setAttribute("aria-label", binDescription);
         chart.append(bar);
         bars.push({ binIndex, bar, center: x + barWidth * 0.45 });
@@ -205,6 +182,7 @@ function drawRasterHistogramChart(
         plot,
         scales,
         markers,
+        valueUnit,
         documentContext
     );
     const tooltip = createChartTooltip(documentContext, chart);
@@ -221,7 +199,7 @@ function drawRasterHistogramChart(
         activeBar.classList.add("is-hovered");
         const {binIndex, center} = inspection;
         const count = counts[binIndex];
-        tooltip.show(formatHistogramBinTooltip(edges[binIndex], edges[binIndex + 1], scales.offset) + "\n" +
+        tooltip.show(formatHistogramBinRange(edges[binIndex], edges[binIndex + 1], valueUnit, scales.offset) + "\n" +
             `${count.toLocaleString()} pixels · ${(count / statistics.validSampleCount * 100).toFixed(2)}% of sample`, center);
     };
     for (const { binIndex, bar, center } of bars) {
@@ -248,7 +226,7 @@ function drawRasterHistogramChart(
  * @param {Object} statistics Validated current statistics, with nonempty bins.
  * @param {Object} style Committed raster color-map style.
  * @param {Document} [documentContext=globalThis.document] Owning DOM document.
- * @param {string} [valueLabel="Raster value"] X-axis label with known units.
+ * @param {string} [valueUnit=""] Display unit of the sampled raster band.
  * @param {Array<{label:string,value:number,color:string}>} [markers=[]]
  * Candidate style thresholds drawn over the distribution.
  * @param {Object|null} [axes=null] Optional resolved x/y display transforms.
@@ -261,7 +239,7 @@ export function renderRasterHistogramChart(
     statistics,
     style,
     documentContext = globalThis.document,
-    valueLabel = "Raster value",
+    valueUnit = "",
     markers = [],
     axes = null,
     annotations = null
@@ -288,7 +266,7 @@ export function renderRasterHistogramChart(
         style,
         documentContext,
         width,
-        valueLabel,
+        valueUnit,
         markers,
         axes,
         annotations
@@ -308,7 +286,7 @@ export function renderRasterHistogramChart(
             style,
             documentContext,
             width,
-            valueLabel,
+            valueUnit,
             markers,
             axes,
             annotations
