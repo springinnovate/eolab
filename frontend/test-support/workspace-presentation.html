@@ -98,6 +98,9 @@
         await settleLayout();
         checkCorners();
         const close = root.querySelector("[data-timeline=close]");
+        const closeTop = close.getBoundingClientRect().top;
+        close.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}));
+        check(close.getBoundingClientRect().top === closeTop, "The timeline’s × moved away from the pointer before release");
         close.click();
         const opener = openButton.getBoundingClientRect();
         const coordinateBox = coordinates.getBoundingClientRect();

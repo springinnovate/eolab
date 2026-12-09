@@ -91,7 +91,9 @@ export class TemporalScrubber {
             if (event.key === "Escape" && !c.picker.hidden) this.picker.close(true);
         }, options);
         root.ownerDocument.addEventListener("pointerdown", event => {
-            if (!c.picker.hidden && !c.picker.contains(event.target) && !c.jump.contains(event.target)) this.picker.close();
+            // Keep the date and close buttons under the pointer until their own click fires.
+            if (!c.picker.hidden && !c.picker.contains(event.target) &&
+                !c.jump.contains(event.target) && !c.close.contains(event.target)) this.picker.close();
         }, options);
         root.ownerDocument.addEventListener("visibilitychange", () => {
             if (root.ownerDocument.hidden) { this.pause(); this.#render(); }
