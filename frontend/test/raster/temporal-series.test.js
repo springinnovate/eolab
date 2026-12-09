@@ -213,7 +213,7 @@ test("temporal stack automatically samples one period and axis edits reuse its e
         assert.equal(h.view.state.workProgress, null);
         assert.deepEqual(h.view.state.statistics[0].rows.map(row => row.xValue), observations.map(row => Date.parse(row.time)));
         assert.equal(h.view.state.rows.length, 9);
-        assert.deepEqual(h.view.state.statistics.map(stat => stat.rows[0].unit), ["", "K", ""]);
+        assert.deepEqual(h.view.state.statistics.map(stat => stat.rows[0].unit), ["K", "K", ""]);
         assert.equal(h.view.state.statistics[0].rows[1].state, "no_valid_data");
         assert.equal(h.view.state.statistics[0].rows[1].value, null);
         assert.equal(h.view.state.statistics[0].rows[0].rawValue, "298.1234567890123456");
@@ -232,8 +232,8 @@ test("temporal stack automatically samples one period and axis edits reuse its e
         const names = {"stat-1": "Average", "stat-2": "Pixel value", "stat-3": "Custom"};
         assert.deepEqual(exported.columns, original.columns);
         assert.deepEqual([...exported], original.map(row => ({...row, calculation: names[row.calculation],
-            unit: row.expression === "pixelValue(a)" ? "K" : row.unit})),
-            "download includes the observed variable's unit for its native pixel and preserves exact decimal text");
+            unit: ["pixelValue(a)", "mean(a)"].includes(row.expression) ? "K" : row.unit})),
+            "download includes the observed variable's unit for its native pixel and mean and preserves exact decimal text");
         assert.equal(h.view.state.temporal.startTime, "2000-01-01T00:00");
         assert.equal(h.submitted.length, 1);
         assert.deepEqual(h.downloads, [job.jobId]);

@@ -62,14 +62,16 @@ function boxStatisticLabel(label, statistic, method) {
     return label === statistic ? description[0].toUpperCase() + description.slice(1) : `${label} (${description})`;
 }
 
-/** Use the source unit for an untransformed pixel when the scalar result omits it.
- * @param {string} expression Calculation that produced the value.
+/** Use the source unit for a native pixel or the built-in mean when the scalar result omits it.
+ * @param {{expression:string,preview?:string|Object}} formula Selected statistic and optional built-in preset.
  * @param {string|null|undefined} rowUnit Unit returned by Processing.
  * @param {string|null|undefined} sourceUnit Native raster band or temporal variable unit.
  * @return {string} Measurement unit, or an empty string when unspecified.
  */
-function statisticUnit(expression, rowUnit, sourceUnit) {
-    return rowUnit || (expression.trim() === SERIES_STATISTICS.pixel.expression ? sourceUnit ?? "" : "");
+function statisticUnit(formula, rowUnit, sourceUnit) {
+    if (rowUnit) return rowUnit;
+    const usesSourceUnit = formula.preview === "mean" || formula.expression.trim() === SERIES_STATISTICS.pixel.expression;
+    return usesSourceUnit ? sourceUnit ?? "" : "";
 }
 
 /** Resolve the displayed scalar, its calculation method, and its owning job.
@@ -87,7 +89,7 @@ function seriesValue(result, formula, item) {
     const definition = formula.preview && result?.calculationInputs.area?.kind === "samplingBox"
         ? samplingBoxFormula(formula.preview) : null;
     if (!definition) {
-        const unit = row && statisticUnit(formula.expression, row.unit, result.job.grid?.storedUnit ?? getRasterBandDisplayUnit(item));
+        const unit = row && statisticUnit(formula, row.unit, result.job.grid?.storedUnit ?? getRasterBandDisplayUnit(item));
         return {row: row && {...row, unit}, label, method: null, job: result?.job ?? null, error: result?.error || ""};
     }
     const preview = result.boxPreview;
@@ -684,7 +686,7 @@ export class RasterSeriesController {
                 return {key, xValue, label,
                     statisticId: formula.id, statisticLabel: formula.label || formula.expression, state: !matches ? "waiting" : row?.state === "ok" ? "value" : row?.state ?? "waiting",
                     value: !matches || row?.value == null ? null : Number(row.value), rawValue: matches ? row?.value : null, valueType: row?.valueType,
-                    unit: statisticUnit(formula.expression, row?.unit, sourceUnit)};
+                    unit: statisticUnit(formula, row?.unit, sourceUnit)};
             });
             return {...formula, ...this.displayFor(formula.id), previousRows: null, rows: seriesRows};
         });
@@ -720,12 +722,12 @@ export class RasterSeriesController {
                 if (!rowsByTime.has(row.time_utc)) rowsByTime.set(row.time_utc, new Map());
                 rowsByTime.get(row.time_utc).set(row.calculation, row);
             }
-            const statistics = this.formulas.map(formula => ({label: getCapturedStatisticLabel(area.temporalResult, formula),
+            const statistics = this.formulas.map(formula => ({formula, label: getCapturedStatisticLabel(area.temporalResult, formula),
                 name: spreadsheetText(formula.label || formula.expression)}));
             const sourceUnit = spreadsheetText(this.temporalResultSourceUnit(area.temporalResult));
-            const exported = [...rowsByTime.values()].flatMap(rowsByCalculationLabel => statistics.map(({label, name}) => {
+            const exported = [...rowsByTime.values()].flatMap(rowsByCalculationLabel => statistics.map(({formula, label, name}) => {
                 const row = rowsByCalculationLabel.get(label);
-                return {...row, calculation: name, unit: row && statisticUnit(row.expression ?? "", row.unit, sourceUnit)};
+                return {...row, calculation: name, unit: row && statisticUnit(formula, row.unit, sourceUnit)};
             }));
             return csvFormat(exported, rows.columns) + "\r\n";
         }

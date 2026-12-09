@@ -245,6 +245,10 @@ test("accepting polygon features automatically starts recoverable background wor
     await h.tick();
     assert.equal(h.requests.filter(([kind]) => kind === "submit").length, 2);
     assert.equal(h.area.hasCapturedInputs, true, "all submitted calculations survive closing the panel");
+    h.grid.storedUnit = "years";
+    await h.finish(); await h.finish();
+    assert.deepEqual(h.view.state.rows.map(row => row.unit), ["years", "years"]);
+    assert.deepEqual(csvParse(h.controller.exportCsv()).map(row => row.unit), ["years", "years"]);
     h.view.actions.onArea("vector");
     assert.equal(h.view.state.area.area, null, "retrying Vector clears the previous selected features");
     assert.deepEqual(choices, ["vector", "vector", "vector"]);
