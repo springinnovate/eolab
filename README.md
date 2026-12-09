@@ -271,6 +271,8 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 
 A drawing stays on this device until you share its layer or save it through **Planning tools**. Anyone with a layer link, published map, or planning tool linked to a saved drawing can read all its saved polygons, including those hidden by a filter. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer.
 
+By default, the site keeps the 1,000 newest layer links. At that limit, creating a new link expires the oldest one. Opening a link or sharing the same settings again keeps its original place in that order. If a link expires, ask the sender to share the layer again. Anyone who already added the layer keeps it on their map.
+
 Private uploads are available to the uploading browser for seven days. **Your uploads** shows the limits for your site. The defaults are 100 files and 500 MiB per browser, including polygon files and reference masks. Uploaded GeoJSON counts toward the limit at its converted GeoPackage size.
 
 </details>

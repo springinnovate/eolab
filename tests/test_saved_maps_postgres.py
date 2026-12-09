@@ -74,27 +74,70 @@ def store(request: pytest.FixtureRequest) -> SavedMapStore:
 def test_layer_links_reuse_settings_across_concurrent_shares_and_restart(
     store: SavedMapStore,
 ) -> None:
-    """Reuse a durable link even at capacity, keeping named-map storage independent.
+    """Reuse identical links and evict by creation order across restarts and concurrent shares.
 
     Args:
         store: Initialized disposable PostgreSQL store.
     """
-    limited = SavedMapStore(store.conninfo, capacity=1)
-    document = SharedLayerDefinition.model_validate(
-        {"layer": map_request()["view"]["layers"][0]}
-    )
+    limited = SavedMapStore(store.conninfo, capacity=2)
+    layer = map_request()["view"]["layers"][0]
+    first, second, third, fourth = [
+        SharedLayerDefinition.model_validate({"layer": {**layer, "opacity": opacity}})
+        for opacity in (0.25, 0.5, 0.75, 1.0)
+    ]
     with ThreadPoolExecutor(max_workers=4) as workers:
-        ids = list(workers.map(limited.save_layer_link, [document] * 4))
+        ids = list(workers.map(limited.save_layer_link, [first] * 4))
     assert len(set(ids)) == 1
-    assert SavedMapStore(store.conninfo).get_linked_layer(ids[0]) == document
-    different = document.model_copy(deep=True)
-    different.layer.opacity = 0.25
-    with pytest.raises(SavedMapError, match="full"):
-        limited.save_layer_link(different)
-    assert (
-        limited.create_saved_map(CreateSavedMap.model_validate(map_request())).slug
-        == "amazon-priorities"
-    )
+    first_id = ids[0]
+    second_id = limited.save_layer_link(second)
+    named_map = limited.create_saved_map(CreateSavedMap.model_validate(map_request()))
+
+    reopened = SavedMapStore(store.conninfo, capacity=2)
+    assert reopened.get_linked_layer(first_id) == first
+    assert reopened.save_layer_link(first) == first_id
+    third_id = reopened.save_layer_link(third)
+    with pytest.raises(SavedMapError) as missing:
+        reopened.get_linked_layer(first_id)
+    assert missing.value.status == 404
+    assert reopened.get_linked_layer(second_id) == second
+    assert reopened.get_linked_layer(third_id) == third
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        replacement_id, fourth_id = workers.map(
+            reopened.save_layer_link, [first, fourth]
+        )
+    assert replacement_id != first_id
+    assert reopened.get_linked_layer(replacement_id) == first
+    assert reopened.get_linked_layer(fourth_id) == fourth
+    for expired_id in (first_id, second_id, third_id):
+        with pytest.raises(SavedMapError) as missing:
+            reopened.get_linked_layer(expired_id)
+        assert missing.value.status == 404
+    assert reopened.get_saved_map(named_map.slug).view == named_map.view
+
+
+def test_lower_layer_link_capacity_applies_when_the_store_starts(
+    store: SavedMapStore,
+) -> None:
+    """Keep the newest existing links when an operator reduces the site's capacity.
+
+    Args:
+        store: Initialized disposable PostgreSQL store.
+    """
+    layer = map_request()["view"]["layers"][0]
+    older, newer = [
+        SharedLayerDefinition.model_validate({"layer": {**layer, "visible": visible}})
+        for visible in (False, True)
+    ]
+    older_id = store.save_layer_link(older)
+    newer_id = store.save_layer_link(newer)
+
+    smaller = SavedMapStore(store.conninfo, capacity=1)
+    smaller.initialize_schema()
+    with pytest.raises(SavedMapError) as missing:
+        smaller.get_linked_layer(older_id)
+    assert missing.value.status == 404
+    assert smaller.get_linked_layer(newer_id) == newer
 
 
 def test_shared_map_publication_and_viewer_permissions(

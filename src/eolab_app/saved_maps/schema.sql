@@ -4,6 +4,9 @@ CREATE TABLE IF NOT EXISTS saved_maps.layer_links (
     definition_digest bytea UNIQUE NOT NULL,
     definition jsonb NOT NULL
 );
+ALTER TABLE saved_maps.layer_links
+    ADD COLUMN IF NOT EXISTS creation_order bigint GENERATED ALWAYS AS IDENTITY;
+CREATE UNIQUE INDEX IF NOT EXISTS layer_links_creation_order ON saved_maps.layer_links (creation_order);
 CREATE TABLE IF NOT EXISTS saved_maps.maps (
     slug text PRIMARY KEY,
     title text NOT NULL,

@@ -116,7 +116,7 @@ class SavedMapStore:
             ) from error
 
     def initialize_schema(self) -> None:
-        """Create the saved-map table while preserving all existing maps.
+        """Initialize saved-map storage and apply the site's capacity to existing layer links.
 
         Raises:
             SavedMapError: If schema initialization cannot complete.
@@ -125,9 +125,25 @@ class SavedMapStore:
             cursor.execute(
                 files("eolab_app.saved_maps").joinpath("schema.sql").read_text()
             )
+            self._remove_excess_layer_links(cursor)
+
+    def _remove_excess_layer_links(
+        self, cursor: psycopg.Cursor[dict[str, Any]]
+    ) -> None:
+        """Expire the oldest layer links until the newest links fit within site capacity.
+
+        Args:
+            cursor: Cursor in the schema setup or link creation transaction.
+        """
+        cursor.execute(
+            "DELETE FROM saved_maps.layer_links WHERE creation_order IN "
+            "(SELECT creation_order FROM saved_maps.layer_links "
+            "ORDER BY creation_order DESC OFFSET %s)",
+            (self.capacity,),
+        )
 
     def save_layer_link(self, definition: SharedLayerDefinition) -> UUID:
-        """Return a permanent link ID for this layer's settings, reusing identical shares.
+        """Reuse a link at its original age or create one and expire the oldest excess links.
 
         Args:
             definition: Validated source identity and presentation for one layer.
@@ -136,7 +152,7 @@ class SavedMapStore:
             Opaque UUID, independent of the named-map namespace and edit tokens.
 
         Raises:
-            SavedMapError: If a new link exceeds capacity or storage is unavailable.
+            SavedMapError: If the database cannot store the link.
         """
         document = definition.model_dump(mode="json", exclude_unset=True)
         digest = sha256(
@@ -153,17 +169,12 @@ class SavedMapStore:
             existing = cursor.fetchone()
             if existing:
                 return existing["id"]
-            cursor.execute("SELECT count(*) AS count FROM saved_maps.layer_links")
-            if cursor.fetchone()["count"] >= self.capacity:
-                raise SavedMapError(
-                    503,
-                    "This site's layer links are full. Contact the site administrator.",
-                )
             link_id = uuid4()
             cursor.execute(
                 "INSERT INTO saved_maps.layer_links (id, definition_digest, definition) VALUES (%s, %s, %s)",
                 (link_id, digest, Jsonb(document)),
             )
+            self._remove_excess_layer_links(cursor)
             return link_id
 
     def get_linked_layer(self, link_id: UUID) -> SharedLayerDefinition:
