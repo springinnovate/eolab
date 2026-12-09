@@ -61,6 +61,7 @@ from eolab_app.processing.model_run_contracts import (
 from eolab_app.routes.processing_events import JobEventResponse
 from eolab_app.routes.model_input_stream import ModelInputStream
 from eolab_app.routes.browser_identity import get_browser_owner_hash
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.raster.errors import RasterFeatureError
 from eolab_app.routes.raster_http import raster_http_exception
 from eolab_app.routes.http_disconnect import wait_for_http_disconnect
@@ -385,6 +386,7 @@ def create_processing_router(
     router = APIRouter(
         prefix="/api/processing",
         tags=["processing"],
+        dependencies=[catalog_read("analyze")],
         route_class=RequestSizeLimitedRoute,
     )
 

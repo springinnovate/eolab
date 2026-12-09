@@ -29,6 +29,7 @@ from eolab_app.processing.models import (
 from eolab_app.processing.model_run_contracts import JobCleanupReceipt
 from eolab_app.processing.service import ProcessingService
 from eolab_app.routes.admin_auth import create_administrator_dependency
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.processing import JobDownloadResponse, RequestSizeLimitedRoute
 
 PreparationJobId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
@@ -250,7 +251,10 @@ def create_habitat_preparation_router(
         prefix="/api/admin/habitat/input-preparations",
         tags=["Ecosystem Condition input administration"],
         route_class=HabitatPreparationRoute,
-        dependencies=[Depends(create_administrator_dependency(password))],
+        dependencies=[
+            Depends(create_administrator_dependency(password)),
+            catalog_read("analyze"),
+        ],
     )
 
     @router.post("", status_code=202, response_model=HabitatPreparationJob)

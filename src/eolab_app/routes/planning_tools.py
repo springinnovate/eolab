@@ -31,6 +31,7 @@ from eolab_app.planning.scenario_models import (
 )
 from eolab_app.planning.scenario_service import PlanningScenarioService
 from eolab_app.routes.browser_identity import get_browser_owner_hash
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.http_disconnect import (
     HttpClientDisconnectedError,
     run_until_http_disconnect,
@@ -176,6 +177,7 @@ def create_planning_tools_router(service: PlanningToolService) -> APIRouter:
 
     router = APIRouter(
         prefix="/api/planning/tools",
+        dependencies=[catalog_read("analyze")],
         tags=["planning"],
         route_class=PlanningRoute,
         lifespan=lifespan,
@@ -292,7 +294,10 @@ def create_planning_scenarios_router(service: PlanningScenarioService) -> APIRou
         Router reusing Planning's browser identity and bounded private responses.
     """
     router = APIRouter(
-        prefix="/api/planning", tags=["planning"], route_class=PlanningRoute
+        prefix="/api/planning",
+        tags=["planning"],
+        route_class=PlanningRoute,
+        dependencies=[catalog_read("analyze")],
     )
     Owner = Annotated[str, Depends(planning_browser_owner)]
 

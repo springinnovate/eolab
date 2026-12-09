@@ -84,19 +84,18 @@ class InstalledOperation:
         )
 
 
-def vector_data_action(operation: str) -> Literal["view", "analyze", "downloads"]:
+def vector_data_action(operation: str) -> Literal["view", "analyze"]:
     """Identify the use a registered operation makes of the original vector data.
 
     Args:
         operation: Installed Jobs operation name.
 
     Returns:
-        Display for outlines, downloads for original feature values, and analysis for statistics.
+        View permission for a display outline and analysis permission for interactive
+        feature selection, inspection, and calculations.
     """
     if operation == "vector.outline.v1":
         return "view"
-    if operation in {"vector.parcel-rows.v1", "vector.parcel-lookup.v1"}:
-        return "downloads"
     return "analyze"
 
 

@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from eolab_app.catalog.public_metadata import copy_public_catalog_metadata
 from eolab_app.routes.browser_identity import get_browser_owner_hash
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.http_disconnect import HttpClientDisconnectedError, run_until_http_disconnect
 from eolab_app.vector.filters import AppliedVectorFilter, CatalogVectorDisplayFilterRequest, VectorFilterCount, VectorDisplayFilterRequest
 
@@ -91,7 +92,11 @@ def create_vector_feature(
     """
     router = APIRouter(prefix="/api/vector-rendering", tags=["rendering"])
 
-    @router.post("/assessments", response_model=dict[str, object])
+    @router.post(
+        "/assessments",
+        response_model=dict[str, object],
+        dependencies=[catalog_read("view")],
+    )
     async def assess_vector(
         request: CatalogVectorRequest, http_request: Request
     ) -> dict[str, object]:
@@ -118,7 +123,9 @@ def create_vector_feature(
         except VectorFeatureError as error:
             raise vector_http_exception(error) from error
 
-    @router.post("/layers", response_model=PublishedVector)
+    @router.post(
+        "/layers", response_model=PublishedVector, dependencies=[catalog_read("view")]
+    )
     async def publish_vector(
         request: CatalogVectorRequest,
     ) -> PublishedVector:
@@ -138,7 +145,11 @@ def create_vector_feature(
         except VectorFeatureError as error:
             raise vector_http_exception(error) from error
 
-    @router.post("/styles", response_model=AppliedVectorStyle)
+    @router.post(
+        "/styles",
+        response_model=AppliedVectorStyle,
+        dependencies=[catalog_read("view")],
+    )
     async def style_vector(
         request: CatalogVectorStyleRequest,
         http_request: Request,
@@ -166,6 +177,7 @@ def create_vector_feature(
 
     @router.post(
         "/category-summaries",
+        dependencies=[catalog_read("analyze")],
         response_model=VectorCategorySummary,
     )
     async def summarize_vector_categories(
@@ -194,6 +206,7 @@ def create_vector_feature(
 
     @router.post(
         "/numeric-classifications",
+        dependencies=[catalog_read("analyze")],
         response_model=VectorNumericClassificationSummary,
     )
     async def classify_vector_numeric_field(
@@ -221,7 +234,11 @@ def create_vector_feature(
         except VectorFeatureError as error:
             raise vector_http_exception(error) from error
 
-    @router.post("/filters", response_model=AppliedVectorFilter)
+    @router.post(
+        "/filters",
+        response_model=AppliedVectorFilter,
+        dependencies=[catalog_read("view")],
+    )
     async def filter_vector(request: CatalogVectorDisplayFilterRequest) -> AppliedVectorFilter:
         """Authorize one per-map attribute filter.
 
@@ -239,7 +256,11 @@ def create_vector_feature(
         except VectorFeatureError as error:
             raise vector_http_exception(error) from error
 
-    @router.post("/filter-counts", response_model=VectorFilterCount)
+    @router.post(
+        "/filter-counts",
+        response_model=VectorFilterCount,
+        dependencies=[catalog_read("analyze")],
+    )
     async def count_vector_filter(request: CatalogVectorDisplayFilterRequest, http_request: Request) -> VectorFilterCount:
         """Wait for capacity and count a filtered layer independently of rendering.
 

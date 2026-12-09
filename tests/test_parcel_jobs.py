@@ -97,7 +97,7 @@ def test_registered_parcel_reader_uses_original_catalog_source(
                 "inputs": inputs,
                 "catalogInputs": fixture_layer_permissions(
                     selection,
-                    "analyze" if operation == "parcel-id-validation" else "downloads",
+                    "analyze",
                 ),
             }
         ).encode(),
