@@ -66,9 +66,11 @@ class TemporalTimeQuery(TemporalVariableSelection):
 
     Omit month to request the latest published month containing this variable.
     An explicit month remains selected even when it contains no observations.
+    Request includeTimeline to browse the whole variable in chronological order.
     """
 
     month: str | None = Field(default=None, strict=True)
+    include_timeline: bool = Field(default=False, strict=True, alias="includeTimeline")
 
     @field_validator("month")
     @classmethod
@@ -90,6 +92,19 @@ class TemporalTimeQuery(TemporalVariableSelection):
 
 
 @dataclass(frozen=True)
+class TemporalTimeline:
+    """Index every observation in order without repeating regularly spaced timestamps.
+
+    Attributes:
+        times: Runs of (first Unix second, spacing in seconds, observation count).
+        starts: Inclusive starts in the same observation order for explicit intervals.
+    """
+
+    times: tuple[tuple[int, int, int], ...]
+    starts: tuple[tuple[int, int, int], ...] | None = None
+
+
+@dataclass(frozen=True)
 class TemporalTimeChoices:
     """Describe available months and exact observation labels for one variable.
 
@@ -99,12 +114,14 @@ class TemporalTimeChoices:
         times: Actual UTC labels within month, preserving gaps, in ISO format
             with milliseconds and a trailing Z.
         interval_starts: For explicit ranges, the inclusive start for each exact end key.
+        timeline: Whole-variable observation index when requested.
     """
 
     months: tuple[str, ...]
     month: str
     times: tuple[str, ...]
     interval_starts: dict[str, str] | None = None
+    timeline: TemporalTimeline | None = None
 
 
 class TemporalRasterSelection(TemporalVariableSelection):

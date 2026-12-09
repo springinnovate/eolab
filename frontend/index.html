@@ -26,26 +26,58 @@
           <span class="sample-click-verb">Click</span><span class="sample-tap-verb">Tap</span> a spot on the raster to see a histogram for that area.
         </p>
         <section id="temporal-scrubber" class="temporal-scrubber" data-map-panel data-pixel-picker-obstacle="bottom" aria-label="Map timeline" hidden>
-          <div class="timeline-settings">
-            <label>Layer <select data-timeline="layer"></select></label>
-            <label><span data-timeline="monthCaption">Month</span> <select data-timeline="month"></select></label>
-            <label>Step <select data-timeline="stride">
-              <option value="observation">Every observation</option>
-              <option value="day">First observation each day</option>
-            </select></label>
+          <div class="timeline-heading">
+            <label class="timeline-layer">
+              <span class="timeline-caption">Layer</span>
+              <select data-timeline="layer"></select>
+            </label>
+            <div class="timeline-date-field">
+              <span class="timeline-caption">On map</span>
+              <button type="button" class="timeline-jump" data-timeline="jump" aria-label="Jump to date" aria-expanded="false" aria-controls="timeline-date-picker">
+                <span class="timeline-date"><strong data-timeline="onDate">Loading…</strong><span data-timeline="onHour"></span></span>
+                <span aria-hidden="true" class="timeline-caret">▾</span>
+              </button>
+            </div>
+            <button type="button" data-timeline="close" class="timeline-close" aria-label="Close map timeline" title="Close map timeline">×</button>
           </div>
-          <div class="timeline-transport">
-            <button type="button" data-timeline="back" aria-label="Previous observation" title="Previous observation">◀</button>
-            <button type="button" data-timeline="play">Play</button>
-            <button type="button" data-timeline="forward" aria-label="Next observation" title="Next observation">▶</button>
-            <input type="range" data-timeline="time" aria-label="Observation time in UTC" list="timeline-ticks">
-            <datalist id="timeline-ticks"></datalist>
+          <div data-timeline="picker" class="timeline-picker" id="timeline-date-picker" role="group" aria-label="Jump to date" hidden>
+            <p class="timeline-count"><span data-timeline="counter"></span></p>
+            <div class="timeline-picker-fields">
+              <label data-timeline="dayField">Date (UTC)<input data-timeline="day" type="date"></label>
+              <label data-timeline="hourField">Time (UTC)<select data-timeline="hour"></select></label>
+              <label data-timeline="yearField" hidden>Year<select data-timeline="year"></select></label>
+              <label data-timeline="monthField" hidden>Month<select data-timeline="month"></select></label>
+            </div>
+            <p data-timeline="pickerError" class="timeline-error" role="status" hidden></p>
+            <div class="timeline-picker-actions">
+              <button type="button" data-timeline="cancel">Cancel</button>
+              <button type="button" class="timeline-primary" data-timeline="apply">Show on map</button>
+            </div>
           </div>
-          <div class="timeline-caption">
-            <output data-timeline="display" aria-live="off"></output>
-            <p data-timeline="status" role="status"></p>
-            <span data-timeline="gap"></span>
+          <div class="timeline-range">
+            <label for="timeline-time-slider" class="timeline-sr">Full time range</label>
+            <div class="timeline-rail" data-timeline="rail">
+              <div class="timeline-track" aria-hidden="true">
+                <span class="timeline-elapsed"></span>
+                <div data-timeline="marks"></div>
+              </div>
+              <input id="timeline-time-slider" data-timeline="time" type="range" step="1" aria-describedby="timeline-scrub-description">
+              <output class="timeline-bubble" data-timeline="bubble" aria-hidden="true" hidden>
+                <span class="timeline-bubble-caption">Preview</span><strong data-timeline="bubbleDate"></strong>
+              </output>
+            </div>
+            <div class="timeline-ticks" data-timeline="ticks"></div>
+            <span class="timeline-sr" id="timeline-scrub-description">Drag to preview a date. Release to show it on the map. The arrow keys follow the selected step.</span>
           </div>
+          <div class="timeline-transport" role="group" aria-label="Playback">
+            <button type="button" data-timeline="back" aria-label="Previous time step" title="Previous time step">‹</button>
+            <button type="button" data-timeline="play" class="timeline-primary timeline-play" aria-label="Play" title="Play"><span data-timeline="playGlyph" aria-hidden="true">▶︎</span></button>
+            <button type="button" data-timeline="forward" aria-label="Next time step" title="Next time step">›</button>
+          </div>
+          <label class="timeline-stride"><span class="timeline-caption">Step</span><select data-timeline="stride" aria-describedby="timeline-step-description"><option value="all">Every observation</option><option value="day">Every day</option><option value="month">Every month</option><option value="year">Every year</option></select></label>
+          <label class="timeline-speed"><span class="timeline-caption">Speed</span><select data-timeline="speed"><option value="1" selected>1 frame/s</option><option value="2">2 frames/s</option><option value="4">4 frames/s</option></select></label>
+          <span class="timeline-sr" id="timeline-step-description">Day, month, and year steps show the first available observation in each UTC period.</span>
+          <p data-timeline="status" class="timeline-status" role="status"></p>
         </section>
         <section id="map-place-search" class="map-place-search" popover="manual" aria-labelledby="map-place-search-heading" hidden>
           <header>
@@ -74,6 +106,8 @@
         title="Review unavailable saved layers"
         hidden
       ><span id="unavailable-map-layers-label">Unavailable layers</span></button>
+      <button id="open-map-timeline" class="secondary-button" type="button" aria-label="Open map timeline"
+        title="Open map timeline" aria-controls="temporal-scrubber" aria-expanded="false" hidden>Timeline</button>
       <section
         class="control-panel"
         id="control-panel"

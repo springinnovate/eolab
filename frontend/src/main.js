@@ -68,6 +68,7 @@ import {
 } from "./catalog-system-state.js";
 import {
     createSingleWorldMap,
+    addBottomLeftMapButton,
     getCatalogItemMapBounds,
     getSingleWorldMapBounds,
     formatSingleWorldPosition
@@ -247,17 +248,9 @@ async function loadAppGlobalConfiguration() {
 function initializeMap(appGlobalConfiguration) {
     const panels = [document.getElementById("control-panel"), document.getElementById("map-inspection")];
     const leafletMap = createSingleWorldMap(L, appGlobalConfiguration, control => { basemapControl = control; }, panels);
-    const recoveryControl = L.control({position: "bottomleft"});
-    /** Keep saved-layer recovery among map controls, independent of workspace availability.
-     * @return {HTMLElement} Existing recovery button owned by Saved Maps.
-     */
-    recoveryControl.onAdd = () => {
-        const button = document.querySelector("#show-unavailable-map-layers");
-        L.DomEvent.disableClickPropagation(button);
-        L.DomEvent.disableScrollPropagation(button);
-        return button;
-    };
-    recoveryControl.addTo(leafletMap);
+    addBottomLeftMapButton(L, leafletMap, document.querySelector("#show-unavailable-map-layers"));
+    // Leaflet prepends bottom controls. Add Coordinates last so Timeline follows it in the same row.
+    addBottomLeftMapButton(L, leafletMap, document.querySelector("#open-map-timeline"));
     addMapCoordinateGuide(L, leafletMap);
 
     const mapPositionElement = document.querySelector("#map-position");
@@ -983,7 +976,8 @@ async function initializeCatalog(
     L.DomEvent.disableScrollPropagation(timelineRoot);
     const timeline = new TemporalScrubber(timelineRoot, {
         selectTime: (key, time) => rasterVisualization.selectTemporalTime(key, time),
-        selectMonth: (key, month, edge) => rasterVisualization.selectTemporalMonth(key, month, edge),
+        openButton: document.querySelector("#open-map-timeline"),
+        storage: new SavedMapViewLocalStorage(undefined, "eolab.timeline-visibility.v1"),
         prepare: async (key, destination, signal) => {
             const frame = await rasterVisualization.prepareTemporalFrame(key, destination, signal);
             if (!frame) return null;
