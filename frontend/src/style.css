@@ -2517,6 +2517,26 @@ div.chart-tooltip {
 .catalog-result-reveal::after { content: "→"; margin-inline-start: 3px; }
 .catalog-result-add:not([aria-busy="true"])::before { content: "+"; margin-inline-end: 3px; }
 .catalog-result-details { margin-inline-start: auto; }
+.catalog-key-context { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 5px; white-space: normal; overflow: visible; }
+.catalog-key-link {
+  border: 0; border-radius: 2px; padding: 0; background: transparent; color: var(--brand-hover);
+  font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.catalog-key-instructions { color: var(--text-2); font-size: var(--font-size-ui); overflow-wrap: anywhere; }
+.catalog-key-instructions p { margin: 2px 0; }
+.catalog-key-instructions span { margin-inline-start: 5px; }
+.catalog-result-key-entry { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 0; }
+.catalog-result-key-entry textarea {
+  width: 100px; height: 20px; padding: 2px 5px; resize: none; scrollbar-width: none;
+  border: 1px solid var(--border-1); border-radius: var(--radius); background: var(--surface-2);
+  color: var(--text-1); font: 400 var(--font-size-ui)/14px var(--font-sans);
+}
+.catalog-result-key-entry textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.catalog-result-unlock { color: var(--brand-hover); }
+@media (pointer: coarse) {
+  .catalog-key-link { min-width: 44px; min-height: 44px; }
+  .catalog-result-key-entry textarea { width: 136px; height: 44px; padding-block: 10px; font-size: 16px; line-height: 22px; }
+}
 .catalog-result-details::after, .catalog-result-layer-actions::after {
   content: "▾"; display: inline-block; font-size: .8em; margin-inline-start: 4px;
 }

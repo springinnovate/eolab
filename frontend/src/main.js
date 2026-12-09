@@ -50,6 +50,7 @@ import { AnnotationSessionsController } from "./annotation-sessions/controller.j
 import "./annotation-sessions/style.css";
 import { CatalogVisualizationCoordinator } from "./catalog-visualization.js";
 import { initializeCatalogKeyForm } from "./catalog-key-form.js";
+import { redeemCatalogKey, rememberCatalogAccess } from "./catalog-access-client.js";
 import { CatalogScanControls } from "./catalog-scan-controls.js";
 import { getCatalogItemKey } from "./catalog-item-identity.js";
 import {
@@ -2732,6 +2733,10 @@ async function initializeCatalog(
                 id: `catalog-result-${catalogState.searchSequence}-${catalogState.resultViews.size}`,
                 onDetails: selectCatalogItem,
                 onMapAction: item => catalogMapActions.toggle(item),
+                onUnlock: async (block, requestedItem) => {
+                    await redeemCatalogKey(block);
+                    await refreshCatalogAccess(requestedItem);
+                },
                 onStyle: item => catalogMapActions.style(item),
                 onZoom: item => catalogMapActions.zoom(item),
                 onReveal: key => {
@@ -2836,9 +2841,10 @@ async function initializeCatalog(
     /** Request the current Catalog results and replace the previously displayed rows.
      * @param {boolean} [reloadCollections=false] Also refresh the available collections.
      * @param {number} [searchSequence] Revision captured when the user typed. An explicit refresh starts a new revision.
+     * @param {number} [restoreResultCount=0] Number of previously visible results to restore after an access change.
      * @return {Promise<void>} Completion after current results or a search error are shown, or the search is superseded.
      */
-    async function loadCatalog(reloadCollections = false, searchSequence = beginCatalogSearch()) {
+    async function loadCatalog(reloadCollections = false, searchSequence = beginCatalogSearch(), restoreResultCount = 0) {
         if (searchSequence !== catalogState.searchSequence) return;
         catalogMapActions.clearTransientState();
         catalogState.searchText = catalogSearchInput.value;
@@ -2871,6 +2877,12 @@ async function initializeCatalog(
             }
             catalogState.collectionsDocument = collectionsDocument;
             appendCatalogPage(itemCollection, true);
+            while (catalogState.resultViews.size < restoreResultCount && resultStream.hasNextPage) {
+                const page = await resultStream.loadNextPage();
+                if (searchSequence !== catalogState.searchSequence) return;
+                if (!page?.features.length) break;
+                appendCatalogPage(page, false);
+            }
             observeNextCatalogPage();
         } catch (catalogError) {
             if (searchSequence !== catalogState.searchSequence) {
@@ -2953,6 +2965,24 @@ async function initializeCatalog(
             rootMargin: CATALOG_LOAD_ROOT_MARGIN,
         }
     );
+
+    /**
+     * Refresh the visible search pages using the server's updated permissions.
+     * @param {Object|null} [item=null] Result where the visitor entered a key, for feedback and focus.
+     * @returns {Promise<void>} Completion after the current search reflects the access change.
+     */
+    async function refreshCatalogAccess(item = null) {
+        const key = item && getCatalogItemKey(item);
+        const scrollTop = catalogResultsScrollElement.scrollTop;
+        const moveFocus = key && catalogState.resultViews.get(key)?.element.contains(document.activeElement);
+        const count = catalogState.resultViews.size;
+        const sequence = beginCatalogSearch();
+        await loadCatalog(false, sequence, count);
+        if (sequence !== catalogState.searchSequence) return;
+        catalogResultsScrollElement.scrollTop = scrollTop;
+        if (key) catalogState.resultViews.get(key)?.showKeyResult(moveFocus && document.activeElement === document.body);
+    }
+    initializeCatalogKeyForm(document, refreshCatalogAccess);
 
     /** Reload Catalog results and explicitly refresh retained temporal choices.
      * Server scans admit changed observations; this reload reads that availability.
@@ -3328,4 +3358,5 @@ async function startApplication() {
 }
 
 startApplication();
-initializeCatalogKeyForm(document);
+// A failed renewal leaves existing grants usable until their recorded expiry.
+void rememberCatalogAccess().catch(() => {});

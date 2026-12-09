@@ -19,7 +19,7 @@ BEGIN = "-----BEGIN EOLAB CATALOG KEY-----"
 END = "-----END EOLAB CATALOG KEY-----"
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 SESSION_COOKIE = "__Host-eolab-catalog"
-SESSION_HOURS = 12
+REMEMBER_BROWSER_DAYS = 365
 
 
 class KeyRequest(BaseModel):
@@ -211,7 +211,18 @@ class CatalogKeyStore:
             return frozenset(row["group_name"] for row in cur)
 
     def redeem(self, block: str, session: str | None) -> tuple[str, str]:
-        """Redeem a live key into this browser, returning its session cookie and group."""
+        """Remember a live key for this browser.
+
+        Args:
+            block: Complete key block pasted by the visitor.
+            session: Existing catalog cookie, if present.
+
+        Returns:
+            The browser cookie and the group granted by this key.
+
+        Raises:
+            CatalogKeyError: If the key is invalid, expired, revoked, or unavailable.
+        """
         token = read_key_block(block)
         with self.transaction() as cur:
             cur.execute(
@@ -238,11 +249,36 @@ class CatalogKeyStore:
                 session = secrets.token_urlsafe(32)
             cur.execute(
                 """INSERT INTO eolab_access.catalog_sessions (session_digest,key_id,expires_at)
-                VALUES (%s,%s,now()+make_interval(hours => %s)) ON CONFLICT (session_digest,key_id)
+                VALUES (%s,%s,now()+make_interval(days => %s)) ON CONFLICT (session_digest,key_id)
                 DO UPDATE SET expires_at=EXCLUDED.expires_at""",
-                (key_digest(session), key["id"], SESSION_HOURS),
+                (key_digest(session), key["id"], REMEMBER_BROWSER_DAYS),
             )
             return session, key["group_name"]
+
+    def remember_browser(self, session: str) -> bool:
+        """Extend live grants when this browser returns to EOLab.
+
+        Args:
+            session: Catalog cookie from the returning browser.
+
+        Returns:
+            Whether the browser has any live grants to remember for another year.
+
+        Raises:
+            CatalogKeyError: If the database is unavailable.
+        """
+        if not TOKEN.fullmatch(session):
+            return False
+        with self.transaction() as cur:
+            cur.execute(
+                """UPDATE eolab_access.catalog_sessions s
+                SET expires_at=now()+make_interval(days => %s)
+                FROM eolab_access.catalog_keys k
+                WHERE s.session_digest=%s AND s.key_id=k.id AND s.expires_at>now()
+                AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>now())""",
+                (REMEMBER_BROWSER_DAYS, key_digest(session)),
+            )
+            return cur.rowcount > 0
 
     def clear_session(self, session: str | None) -> None:
         """Forget all redeemed groups for one browser without revoking its issued keys."""
