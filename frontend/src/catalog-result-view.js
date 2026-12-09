@@ -1,4 +1,5 @@
 /** Compact Catalog result rows with independent map and details actions. */
+import {createCatalogResultKeyEntry} from "./catalog-result-key.js";
 
 /**
  * Create a text action for a Catalog result or its layer-actions disclosure.
@@ -24,16 +25,17 @@ function resultButton(doc, className, label) {
  * @param {string} options.id Unique DOM ID prefix for this result instance.
  * @param {(item:Object,button:HTMLButtonElement)=>void} options.onDetails Open only this Item's inspector.
  * @param {(item:Object)=>void} options.onMapAction Add/remove this Item without navigation.
+ * @param {(block:string,item:Object)=>Promise<void>} options.onUnlock Redeem a key and refresh the result's permissions.
  * @param {(key:string)=>void} options.onReveal Show the topmost matching retained layer in drawing order.
  * @param {(item:Object)=>void} options.onStyle Open the existing editor for this Item.
  * @param {(item:Object)=>void} options.onZoom Fit the map to this Item's bounding box.
  * @param {(item:Object)=>void} options.onPreview Preview the Item footprint.
  * @param {()=>void} options.onClearPreview Clear the transient footprint.
  * @param {Document} [options.documentContext=document] Owning document.
- * @return {{item:Object,element:HTMLDivElement,detailsButton:HTMLButtonElement,update:(state:import("./catalog-map-actions.js").CatalogMapActionState,canReveal:boolean)=>void}} Row, persistent inspector trigger and per-Item state renderer.
+ * @return {{item:Object,element:HTMLDivElement,detailsButton:HTMLButtonElement,showKeyResult:(moveFocus:boolean)=>void,update:(state:import("./catalog-map-actions.js").CatalogMapActionState,canReveal:boolean)=>void}} Row, inspector trigger and actions for the server-authorized Item.
  */
 export function createCatalogResultView({
-    item, presentation, id, onDetails, onMapAction, onStyle, onZoom, onReveal, onPreview, onClearPreview,
+    item, presentation, id, onDetails, onMapAction, onUnlock, onStyle, onZoom, onReveal, onPreview, onClearPreview,
     documentContext = document,
 }) {
     const element = documentContext.createElement("div");
@@ -47,11 +49,18 @@ export function createCatalogResultView({
     title.title = presentation.fullTitle;
     element.append(title);
     const access = item.properties?.["eolab:license-access"];
-    if (access && access.allowed?.view !== true) {
-        const label = documentContext.createElement("small");
-        label.className = "catalog-result-context";
-        label.textContent = access.view === "disabled" ? "Viewing unavailable" : "Key required to open";
-        element.append(label);
+    const keyEntry = access?.view === "key_required" && access.allowed?.view !== true
+        ? createCatalogResultKeyEntry(documentContext, id, [presentation.filename, presentation.context].filter(Boolean).join(" · "),
+            block => onUnlock(block, item))
+        : null;
+    let accessLabel;
+    if (keyEntry) {
+        element.append(keyEntry.label, keyEntry.instructions);
+    } else if (access?.view === "disabled" || access?.view === "key_required") {
+        accessLabel = documentContext.createElement("small");
+        accessLabel.className = "catalog-result-context";
+        accessLabel.textContent = access.view === "disabled" ? "Viewing unavailable" : "Unlocked";
+        element.append(accessLabel);
     }
     if (presentation.context !== null) {
         const context = documentContext.createElement("span");
@@ -67,6 +76,7 @@ export function createCatalogResultView({
         type.textContent = presentation.datasetType;
         actions.append(type);
     }
+    if (keyEntry) actions.append(keyEntry.entry);
     const onMap = documentContext.createElement("span");
     onMap.className = "catalog-on-map catalog-result-on-map";
     onMap.hidden = true;
@@ -146,6 +156,19 @@ export function createCatalogResultView({
     return {
         item, element, detailsButton,
         /**
+         * Report the refreshed Item's view permission after a key was accepted.
+         * @param {boolean} moveFocus Restore keyboard focus to the next available action.
+         * @returns {void}
+         */
+        showKeyResult(moveFocus) {
+            if (keyEntry) keyEntry.message.textContent = "Key remembered. This layer needs a different key.";
+            else if (accessLabel && access?.allowed?.view) {
+                accessLabel.textContent = "Access remembered on this browser.";
+                status.textContent = accessLabel.textContent;
+            }
+            if (moveFocus) (keyEntry?.field ?? (!addButton.hidden && !addButton.disabled ? addButton : detailsButton)).focus();
+        },
+        /**
          * Update the available actions and keep focus in the row when its active control disappears.
          *
          * @param {import("./catalog-map-actions.js").CatalogMapActionState} state Current per-Item map action and removal target.
@@ -165,7 +188,7 @@ export function createCatalogResultView({
                 menu.hidePopover();
             }
             layerActions.hidden = !retained;
-            addButton.hidden = retained || !supported;
+            addButton.hidden = retained || !supported || keyEntry !== null;
             addButton.disabled = Boolean(access && !access.allowed?.view);
             // Keep keyboard focus on a pending Add until its On map shortcut becomes available.
             addButton.setAttribute("aria-disabled", String(addButton.disabled || pendingAction !== null));

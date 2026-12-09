@@ -4,8 +4,13 @@ import { createCatalogResultView } from "../src/catalog-result-view.js";
 import { buildCatalogResultPresentation } from "../src/catalog-result-presentation.js";
 import { getCatalogVisualization, MOUNTED_DATASET_TYPES, NONSPATIAL_COLLECTION_ID } from "../src/catalog.js";
 
-/** Minimal DOM boundary: stable nodes, attributes, focus, and native events. */
-function fixture(presentation = {}) {
+/**
+ * Create a result row with observable native events, focus and commands.
+ * @param {Object} [presentation] Display metadata overrides.
+ * @param {Object|null} [access] Server-projected permissions for the fixture Item.
+ * @returns {Object} Row controls, recorded commands and a map-state update function.
+ */
+function fixture(presentation = {}, access = null) {
   const document = { activeElement: null, createElement: (tag) => new Element(tag) };
   class Element extends EventTarget {
     constructor(tag) {
@@ -36,6 +41,7 @@ function fixture(presentation = {}) {
     focus() { document.activeElement = this; }
   }
   const item = { collection: "rasters", id: "wind" }, calls = [];
+  if (access) item.properties = {"eolab:license-access": access};
   const view = createCatalogResultView({
     item, id: "row-1", documentContext: document,
     presentation: {
@@ -44,6 +50,7 @@ function fixture(presentation = {}) {
       ...presentation,
     },
     onMapAction: (requested) => calls.push(["map", requested]),
+    onUnlock: async (block, requested) => { calls.push(["unlock", block, requested]); },
     onReveal: key => calls.push(["reveal", key]),
     onStyle: (requested) => calls.push(["style", requested]),
     onZoom: (requested) => calls.push(["zoom", requested]),
@@ -80,6 +87,38 @@ test("result row has separate native map/details buttons without nested buttons"
   assert.deepEqual(f.calls, [["map", f.item]]);
   f.view.detailsButton.dispatchEvent(new Event("click"));
   assert.deepEqual(f.calls.at(-1), ["details", f.item, f.view.detailsButton]);
+});
+
+test("a key-guarded result accepts the complete key in the map action slot", async () => {
+  const f = fixture({}, {view: "key_required", allowed: {view: false}});
+  assert.equal(f.addButton.hidden, true);
+  const entry = f.actions.children.find(child => child.className === "catalog-result-key-entry");
+  const [field, unlock] = entry.children;
+  const [label, instructions] = f.view.element.children.slice(1, 3);
+  const [message, help] = label.children;
+  assert.equal(instructions.hidden, true);
+  help.dispatchEvent(new Event("click"));
+  assert.equal(instructions.hidden, false);
+  assert.match(instructions.children[1].textContent, /wind\.tif/);
+  assert.equal(field.tagName, "textarea");
+  assert.equal(field.rows, 1);
+  assert.equal(unlock.textContent, "Unlock");
+  field.value = "EOLab catalog access key\n-----BEGIN EOLAB CATALOG KEY-----\nexample\n-----END EOLAB CATALOG KEY-----";
+  const block = field.value;
+  entry.dispatchEvent(new Event("submit", {cancelable: true}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.calls, [["unlock", block, f.item]]);
+  assert.equal(field.value, "");
+  f.view.showKeyResult(true);
+  assert.match(message.textContent, /different key/);
+  assert.equal(f.document.activeElement, field);
+  const unavailable = fixture({}, {view: "disabled", allowed: {view: false}});
+  assert.equal(unavailable.actions.children.some(child => child.className === entry.className), false);
+  const permitted = fixture({}, {view: "key_required", allowed: {view: true}});
+  assert.equal(permitted.addButton.hidden, false);
+  permitted.view.showKeyResult(true);
+  assert.equal(permitted.document.activeElement, permitted.addButton);
+  assert.equal(permitted.actions.children.some(child => child.className === entry.className), false);
 });
 
 test("result rows display curated titles and distinguish native vector layers", () => {
