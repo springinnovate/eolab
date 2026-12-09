@@ -112,6 +112,7 @@ async function fixture() {
     const dataset = {key: '["eolab-temporal-datasets","weather"]', collectionId: "eolab-temporal-datasets", itemId: "weather", label: "Weather"};
     controller.updateAvailableRasters([], [dataset]);
     controller.setArea({kind: "selectedArea", selectedBounds: {west: -64, south: -5, east: -62, north: -3}}, "Sampling box");
+    controller.chooseArea("selection");
     await controller.chooseTimeRange(dataset.key);
     view.actions.onTemporalEdit({periodMode: "month", startTime: "2026-07-01T00:00", endTime: "2026-08-01T00:00"});
     controller.updateSamplingForPanelVisibility(true); await tick(); await finish("ready");

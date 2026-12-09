@@ -17,17 +17,19 @@ export class VectorSamplingController {
      *
      * @param {Object} dependencies Views, targets, selection transport and composed callbacks.
      * @param {(area:Object)=>void} [dependencies.releaseArea] Release obsolete uploaded inputs.
+     * @param {boolean} [dependencies.selectFirstTarget=true] Preselect the first listed layer for the map sampling controls.
      * @param {Object|Object[]} dependencies.view One or more synchronized selection views.
      * @param {()=>Object[]} dependencies.getTargets Committed, independent layer snapshots with their display labels.
      * @param {(item:Object|null,filter:Object,signal:AbortSignal,target:Object)=>Promise<Object>} dependencies.createArea Prepare exact polygons from the source and accepted filter.
      * @param {(area:Object)=>void} dependencies.onActivate Adopt prepared polygons using the consumer's calculation policy.
      * @param {(selection:Object|undefined,area:Object)=>void} dependencies.onInvalidate Cancel work using an obsolete area.
-     * @param {(key:string)=>void} dependencies.onEditFilter Open the selected layer's filter controls.
+     * @param {(key:string)=>void} [dependencies.onEditFilter] Open the selected layer's filter controls.
      * @param {(state:{phase:string,message:string,explicit:boolean,sequence:number})=>void} [dependencies.onSelectionState] Report progress, user intent and the existing cancellation sequence. Repeated renders retain that sequence; automatic refreshes are passive and choices, retries and explicit clearing are user intent.
      */
-    constructor({ view, getTargets, createArea, onActivate, onInvalidate, onEditFilter, onSelectionState = () => {}, releaseArea = () => {} }) {
+    constructor({ view, getTargets, createArea, onActivate, onInvalidate, onEditFilter, selectFirstTarget = true, onSelectionState = () => {}, releaseArea = () => {} }) {
         Object.assign(this, { view, getTargets, createArea, onActivate, onInvalidate, onEditFilter });
         this.onSelectionState = onSelectionState;
+        this.selectFirstTarget = selectFirstTarget;
         this.releaseArea = releaseArea;
         this.views = Array.isArray(view) ? view : [view];
         this.sequence = 0;
@@ -35,7 +37,7 @@ export class VectorSamplingController {
         this.state = { targets: [], key: "", phase: "idle", area: null, message: "Choose a polygon layer." };
         this.views.forEach(target => target.bind({ onLayer: key => void this.choose(key), onRetry: () => void this.use(),
             onRemove: () => void this.choose(""),
-            onFilter: () => this.onEditFilter(this.state.key) }));
+            onFilter: () => this.onEditFilter?.(this.state.key) }));
         this.refresh();
     }
     /** Follow changed inputs only after the user has selected a vector area.
@@ -55,7 +57,7 @@ export class VectorSamplingController {
                 this.invalidate("The selected polygon layer was removed.");
             }
         } else {
-            if (!next) this.state.key = targets[0]?.key ?? "";
+            if (!next) this.state.key = this.selectFirstTarget ? targets[0]?.key ?? "" : "";
             this.render();
         }
     }

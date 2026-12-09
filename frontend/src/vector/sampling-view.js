@@ -23,7 +23,7 @@ export class VectorSamplingView {
         const on = (element, event, callback) => element.addEventListener(event, callback, { signal: this.abort.signal });
         on(this.elements.layer, "change", () => handlers.onLayer(this.elements.layer.value));
         for (const [name, handler] of [["retry", "onRetry"], ["remove", "onRemove"], ["filter", "onFilter"]]) {
-            on(this.elements[name], "click", () => handlers[handler]());
+            if (this.elements[name]) on(this.elements[name], "click", () => handlers[handler]());
         }
     }
     /**
@@ -41,16 +41,18 @@ export class VectorSamplingView {
         }
         this.elements.layer.value = state.key;
         this.elements.layer.disabled = state.targets.length === 0;
-        this.elements.predicate.textContent = state.filterSummary;
-        const message = state.targets.length ? state.message : "Add a polygon layer to the map first.";
+        this.elements.predicate.textContent = state.key ? state.filterSummary : "";
+        const message = state.targets.length ? (state.key ? state.message : "") : "Add a polygon layer to the map first.";
         this.elements.status.textContent = state.area?.polygonArea && this.polygonAreaHelp
             ? `${message} ${this.polygonAreaHelp}` : message;
         this.elements.status.setAttribute("role", state.phase === "error" ? "alert" : "status");
         this.elements.status.classList.toggle("is-working", state.phase === "reading");
-        this.elements.filter.disabled = !state.key;
+        if (this.elements.filter) this.elements.filter.disabled = !state.key;
         this.elements.retry.hidden = state.phase !== "error" || !state.key;
-        this.elements.remove.hidden = !state.area && state.phase !== "reading";
-        this.elements.remove.textContent = state.phase === "reading" ? "Cancel" : "Clear selection";
+        if (this.elements.remove) {
+            this.elements.remove.hidden = !state.area && state.phase !== "reading";
+            this.elements.remove.textContent = state.phase === "reading" ? "Cancel" : "Clear selection";
+        }
         this.root.setAttribute("aria-busy", String(state.phase === "reading"));
     }
     /** Remove listeners installed by this view. @return {void} */
