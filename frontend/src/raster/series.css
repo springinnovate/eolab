@@ -11,7 +11,7 @@
 }
 #raster-series-measure { margin: 0; font-size: 1.35rem; font-weight: 600; line-height: 1.2; }
 #raster-series-area-picker { display: flex; flex-wrap: wrap; gap: 0.15rem 0.3rem; font-size: var(--font-size-support); }
-#raster-series-box-controls:empty, #raster-series-box-controls:has(> [hidden]) { display: none; }
+#raster-series-box-controls:empty, #raster-series-box-controls:has(#raster-map-box-controls[hidden]) { display: none; }
 #raster-series-box-controls, #raster-series-vector-area:not([hidden]) { margin-top: 5px; }
 #raster-series-results:not([hidden]), #raster-series-status:not(:empty) { margin-top: 10px; }
 #raster-series-ranges label { display: flex; align-items: center; gap: 0.4rem; font-size: var(--font-size-support); }

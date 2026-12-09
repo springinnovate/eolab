@@ -30,6 +30,7 @@ export class RasterSamplingAreaControlsView {
     #placingBox = false;
     /** @type {boolean} Whether current spatial guidance is shown visually. */
     #sampleWindowGuidanceVisible = false;
+    #sampleWindowMessage = "";
 
     /**
      * Resolve the required sampling-area elements once at startup.
@@ -176,6 +177,7 @@ export class RasterSamplingAreaControlsView {
         this.#placingBox = placingBox;
         this.areaContext = context;
         this.#renderSelectedControls();
+        this.#renderWindowStatus();
     }
 
     /** Keep vector-area editing available when there is no active raster.
@@ -229,11 +231,9 @@ export class RasterSamplingAreaControlsView {
      * @return {void}
      */
     setSampleWindowInvalid(isInvalid) {
-        this.sampleWindowStatus.classList.toggle(
-            "visually-hidden", !isInvalid && !this.#sampleWindowGuidanceVisible
-        );
         if (isInvalid) this.sampleWindowNumber.setAttribute("aria-invalid", "true");
         else this.sampleWindowNumber.removeAttribute("aria-invalid");
+        this.#renderWindowStatus();
     }
 
     /**
@@ -246,13 +246,18 @@ export class RasterSamplingAreaControlsView {
      */
     setSampleWindowStatus(message, showMessage = false) {
         this.#sampleWindowGuidanceVisible = showMessage;
-        this.sampleWindowStatus.classList.toggle(
-            "visually-hidden",
-            !showMessage && this.sampleWindowNumber.getAttribute("aria-invalid") !== "true"
-        );
-        if (this.sampleWindowStatus.textContent !== message) {
-            this.sampleWindowStatus.textContent = message;
-        }
+        this.#sampleWindowMessage = message;
+        this.#renderWindowStatus();
+    }
+
+    /** Announce the owning sampler's status. A statistics box shares size and boundary errors only.
+     * @return {void}
+     */
+    #renderWindowStatus() {
+        const guidance = this.#sampleWindowGuidanceVisible || this.sampleWindowNumber.getAttribute("aria-invalid") === "true";
+        const message = !this.areaContext || (this.areaContext.usesSamplingBox && guidance) ? this.#sampleWindowMessage : "";
+        this.sampleWindowStatus.classList.toggle("visually-hidden", !guidance);
+        if (this.sampleWindowStatus.textContent !== message) this.sampleWindowStatus.textContent = message;
     }
 
     /**

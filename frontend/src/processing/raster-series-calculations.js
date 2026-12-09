@@ -283,6 +283,12 @@ export class RasterSeriesCalculations {
      */
     scheduleRemainingCalculations(debounce = false) {
         this.clock.clearTimeout(this.timer);
+        if (!this.area || (!this.temporalMode && !this.sources.length)) {
+            this.message = "";
+            this.busy = false;
+            this.onChange();
+            return;
+        }
         this.paused = false;
         this.message = debounce ? "Waiting for edits to finish…" : "Submitting calculations…";
         this.busy = true;
