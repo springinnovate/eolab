@@ -133,7 +133,9 @@ test("Point opens without submitting an area and samples only the visible raster
     const modes = [];
     const h = fixture({}, new Map(), mode => modes.push(mode), null);
     try {
-        const layers = [source("1"), {...source("2"), visible: false}, source("3")];
+        const third = source("3");
+        third.item.assets = {data: {"raster:bands": [{unit: "m"}]}};
+        const layers = [source("1"), {...source("2"), visible: false}, third];
         h.controller.updateAvailableRasters(layers);
         await h.open();
         assert.equal(h.view.state.area.areaChoice, "point");
@@ -148,6 +150,13 @@ test("Point opens without submitting an area and samples only the visible raster
             assert.deepEqual(request.pixelPoint, point);
             assert.deepEqual(request.calculations.map(row => row.expression), ["pixelValue(a)"]);
         }
+        for (const job of h.server.values()) {
+            job.grid = {...job.grid, storedUnit: job.sources.a.itemId === "1" ? "years" : null};
+        }
+        await h.finish();
+        await h.finish();
+        assert.deepEqual(h.view.state.rows.map(row => row.unit), ["years", "m"]);
+        assert.deepEqual(csvParse(h.controller.exportCsv()).map(row => row.unit), ["years", "m"]);
         h.controller.updateAvailableRasters(layers.map(layer => ({...layer, visible: false})));
         await h.tick();
         assert.deepEqual(h.view.state.rows, []);
