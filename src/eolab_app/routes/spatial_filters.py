@@ -18,6 +18,7 @@ from eolab_app.polygon_areas import PolygonSummaryInput
 from eolab_app.processing.models import ProcessingError
 from eolab_app.rendering.errors import PublishedLayerChangedError, PublishedLayerNotAuthorizedError
 from eolab_app.routes.browser_identity import get_browser_owner_hash
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.http_disconnect import HttpClientDisconnectedError, run_until_http_disconnect
 from eolab_app.routes.vector_http import PrivateVectorRoute
 from eolab_app.vector.display_feature_ids import display_feature_ranges
@@ -60,7 +61,11 @@ def create_spatial_filter_router(
     Returns:
         Private, same-origin map and drawing filter endpoints.
     """
-    router = APIRouter(prefix="/api/vector-filters", route_class=PrivateVectorRoute)
+    router = APIRouter(
+        prefix="/api/vector-filters",
+        route_class=PrivateVectorRoute,
+        dependencies=[catalog_read("analyze")],
+    )
 
     def owners(request: Request, response: Response) -> VectorSourceOwners:
         """Check both browser ownership headers and return the corresponding credentials."""

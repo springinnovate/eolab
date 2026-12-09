@@ -17,6 +17,7 @@ from eolab_app.catalog_selection import (
     VectorSourceOwners,
 )
 from eolab_app.routes.browser_identity import get_browser_owner_hash
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.http_disconnect import (
     HttpClientDisconnectedError,
     run_until_http_disconnect,
@@ -101,6 +102,7 @@ def create_vector_edit_router(
     router = APIRouter(
         prefix="/api/vector-edits",
         tags=["vector editing"],
+        dependencies=[catalog_read("downloads")],
         route_class=PolygonEditRoute,
     )
 

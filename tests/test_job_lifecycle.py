@@ -18,6 +18,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from eolab_app.processing.job_store import PostgresJobStore
+from eolab_app.routes.catalog_permissions import create_jobs_catalog_router
+from eolab_jobs_protocol.catalog import JobCatalogAccess, encode_catalog_request
 from eolab_app.rendering.artifact_preview import (
     ArtifactPreviewError,
     ArtifactPreviewService,
@@ -306,7 +308,7 @@ def test_shared_job_without_scheduler_cannot_run_locally(
 
 
 def test_all_installed_jobs_wait_for_a_processing_slot(
-    boundary: Any, client: TestClient, store: PostgresJobStore
+    boundary: Any, client: TestClient, store: PostgresJobStore, scheduler_api: FastAPI
 ) -> None:
     """Admit every installed operation to PostgreSQL while a clip owns the only slot.
 
@@ -314,7 +316,20 @@ def test_all_installed_jobs_wait_for_a_processing_slot(
         boundary: Processing API and the fixture raster used for the clip.
         client: Running Jobs supervisor connected to the same scheduler.
         store: Disposable PostgreSQL queue with one worker slot.
+        scheduler_api: Private service that checks the catalog inputs of each queued job.
     """
+    area = {
+        "collection": CATALOG_POLYGONS["collectionId"],
+        "id": CATALOG_POLYGONS["itemId"],
+        "properties": {},
+        "assets": {"data": {}},
+    }
+    lookup = AsyncMock(return_value=area)
+    scheduler_api.include_router(
+        create_jobs_catalog_router(
+            SCHEDULER_TOKEN, lookup, lambda _: AsyncMock(return_value=False)
+        )
+    )
     processing, *_ = boundary
     clip = submitted(processing, clip_inputs(processing))
     assert store.limits.worker_count == 1
@@ -324,13 +339,26 @@ def test_all_installed_jobs_wait_for_a_processing_slot(
     assert {op["name"] for op in operations} == JOB_INPUTS.keys()
     expected = set()
     for operation, inputs in JOB_INPUTS.items():
-        reply = client.post(
+        request = client.build_request(
+            "POST",
             BASE,
             headers={**ALICE, "Idempotency-Key": operation},
             json={"operation": operation, "inputs": inputs},
         )
+        if "spatialRead" in inputs:
+            request.headers["X-EOLab-Catalog"] = encode_catalog_request(
+                SCHEDULER_TOKEN,
+                "POST",
+                BASE,
+                request.content,
+                JobCatalogAccess(handoff=True),
+            )
+        reply = client.send(request)
         assert reply.status_code == 202, reply.text
         expected.add((reply.json()["jobId"], operation, "queued"))
+    assert lookup.await_count and all(
+        call.args == (area["collection"], area["id"]) for call in lookup.await_args_list
+    )
     with psycopg.connect(store.conninfo) as connection:
         assert (
             set(

@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 from pydantic import BaseModel
+from eolab_jobs_protocol.catalog import CatalogUse
+from typing import Literal
 
 from job_service.models import Operation
 from job_service.operations.diagnostic import (
@@ -22,6 +24,7 @@ from eolab_app.vector.extent_operation import (
     measure_selected_extent,
 )
 from eolab_app.vector.selection_operation import (
+    selected_catalog_uses,
     ComparisonInput,
     ComparisonResult,
     compare_selected_features,
@@ -79,6 +82,41 @@ class InstalledOperation:
             inputSchema=self.input_model.model_json_schema(),
             resultSchema=self.result_model.model_json_schema(),
         )
+
+
+def vector_data_action(operation: str) -> Literal["view", "analyze"]:
+    """Identify the use a registered operation makes of the original vector data.
+
+    Args:
+        operation: Installed Jobs operation name.
+
+    Returns:
+        View permission for a display outline and analysis permission for interactive
+        feature selection, inspection, and calculations.
+    """
+    if operation == "vector.outline.v1":
+        return "view"
+    return "analyze"
+
+
+def vector_catalog_inputs(operation: str, inputs: BaseModel) -> tuple[CatalogUse, ...]:
+    """Identify catalog layers and spatial predicates in validated native vector inputs.
+
+    Args:
+        operation: Registered operation deciding how the primary layer will be used.
+        inputs: Its installed input model, including exact layer and asset selections.
+
+    Returns:
+        Direct catalog permissions. The submitting app separately identifies the
+        original inputs of private run-file and spatial-read handoffs.
+    """
+    if isinstance(inputs, LayerStatisticsInput):
+        selection = inputs.request.source
+    elif isinstance(inputs, FieldCalculationInput):
+        selection = inputs.source
+    else:
+        selection = getattr(inputs, "selection", None)
+    return selected_catalog_uses(selection, vector_data_action(operation))
 
 
 OPERATIONS = {

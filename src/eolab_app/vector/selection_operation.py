@@ -5,6 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from eolab_jobs_protocol.catalog import CatalogUse, WorkerAction
+from eolab_app.catalog.vector_contract import CatalogVectorRequest
+from eolab_app.catalog_selection import CatalogSelection, referenced_layers
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -37,6 +40,34 @@ SCAN_MOUNT = Path("/scan-source")
 UPLOAD_MOUNT = Path("/vector-uploads")
 PROCESSING_MOUNT = Path("/processing-data")
 SOURCE_FILES_URL = "http://app:8000/api/processing/source-files"
+
+
+def selected_catalog_uses(
+    selection: BaseModel | None, action: WorkerAction
+) -> tuple[CatalogUse, ...]:
+    """Identify the original vector items and assets in a selected layer and its enabled spatial filters.
+
+    Args:
+        selection: Validated vector source from a registered operation.
+        action: Use required for the result produced by the native operation.
+
+    Returns:
+        The exact primary dataset and supporting asset uses to authorize at admission.
+    """
+    if selection is None:
+        return ()
+    predicate = getattr(selection, "filter", None)
+    layers = (selection, *referenced_layers(predicate)) if predicate else (selection,)
+    uses = {}
+    for layer in layers:
+        if isinstance(layer, CatalogVectorRequest):
+            read = CatalogUse(
+                collection=layer.collection_id, item=layer.item_id, action=action
+            )
+            uses[read] = None
+            if isinstance(layer, CatalogSelection):
+                uses[read.model_copy(update={"asset": layer.assetKey})] = None
+    return tuple(uses)
 
 
 class ComparisonInput(BaseModel):

@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from starlette.types import Message, Scope
 
+from eolab_app.catalog.folder_access import FolderRule, permits
 from eolab_app.main import create_app
 from eolab_app.rendering.render_queue import GeoServerRenderQueue
 from eolab_app.diagnostics.tracker import GetMapRequestTracker
@@ -235,7 +236,6 @@ def test_wms_proxy_drains_get_map_after_client_disconnect() -> None:
     assert snapshot.latest_seconds is None
     assert snapshot.recent_failures == 0
     assert snapshot.recent_window_size == 0
-
 
 
 class _FeatureInspectionRequest:
@@ -669,6 +669,16 @@ def test_wms_proxy_forwards_bounded_json_feature_information() -> None:
     forwarded_requests = []
     feature_collection = b'{"type":"FeatureCollection","features":[]}'
 
+    async def authorize(names: tuple[str, ...], request: Request) -> bool:
+        """Allow this browser to inspect its guarded parcels under their provider rules."""
+        assert names == ("eolab:parcels",)
+        rule = FolderRule(groups=("basins",))
+        if not permits(
+            (rule,), request.state.catalog_map_operation, frozenset({"basins"})
+        ):
+            raise HTTPException(403, "The provider does not allow this use.")
+        return True
+
     def geoserver_response(request: httpx2.Request) -> httpx2.Response:
         forwarded_requests.append(request)
         return httpx2.Response(
@@ -678,13 +688,16 @@ def test_wms_proxy_forwards_bounded_json_feature_information() -> None:
         )
 
     application = FastAPI()
-    application.include_router(create_wms_proxy_router(
-        httpx2.AsyncClient(transport=httpx2.MockTransport(geoserver_response)),
-        "http://geoserver:8080/geoserver",
-        (_NoRasterAuthorization(), _FixedVectorAuthorization()),
-        GetMapRequestTracker(2),
-        GeoServerRenderQueue(2),
-    ))
+    application.include_router(
+        create_wms_proxy_router(
+            httpx2.AsyncClient(transport=httpx2.MockTransport(geoserver_response)),
+            "http://geoserver:8080/geoserver",
+            (_NoRasterAuthorization(), _FixedVectorAuthorization()),
+            GetMapRequestTracker(2),
+            GeoServerRenderQueue(2),
+            authorize_layers=authorize,
+        )
+    )
     response = TestClient(application).get(
         "/geoserver/eolab/wms?service=WMS&version=1.3.0"
         "&request=GetFeatureInfo&layers=eolab%3Aparcels"

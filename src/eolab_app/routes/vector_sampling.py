@@ -5,6 +5,7 @@ from typing import Any
 from collections.abc import Callable
 from functools import partial
 
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.http_disconnect import (
     HttpClientDisconnectedError,
     run_until_http_disconnect,
@@ -65,7 +66,11 @@ def create_vector_sampling_router(
         read_vector_source_owners, read_artifact_owner=read_artifact_owner
     )
 
-    @router.post("/parcels/validate-id", response_model=ParcelIdValidationResponse)
+    @router.post(
+        "/parcels/validate-id",
+        response_model=ParcelIdValidationResponse,
+        dependencies=[catalog_read("analyze")],
+    )
     async def validate_parcel_ids(
         payload: ParcelIdRequest, request: Request
     ) -> ParcelIdValidationResponse:
@@ -91,7 +96,11 @@ def create_vector_sampling_router(
         except SelectionUnavailableError as error:
             raise HTTPException(409, error.detail) from error
 
-    @router.post("/parcels/rows", response_model=ParcelRowsResponse)
+    @router.post(
+        "/parcels/rows",
+        response_model=ParcelRowsResponse,
+        dependencies=[catalog_read("analyze")],
+    )
     async def parcel_rows(
         payload: ParcelRowsRequest, request: Request, response: Response
     ) -> ParcelRowsResponse:
@@ -118,7 +127,11 @@ def create_vector_sampling_router(
         except SelectionUnavailableError as error:
             raise HTTPException(409, error.detail) from error
 
-    @router.post("/layer-statistics", response_model=tuple[VectorFieldStatistics, ...])
+    @router.post(
+        "/layer-statistics",
+        response_model=tuple[VectorFieldStatistics, ...],
+        dependencies=[catalog_read("analyze")],
+    )
     async def layer_statistics(
         payload: VectorLayerStatisticsRequest, request: Request, response: Response
     ) -> tuple[VectorFieldStatistics, ...]:
@@ -181,7 +194,7 @@ def create_vector_sampling_router(
         read.result = FeatureMatches.model_validate_json(await request.body())
         return Response(status_code=204)
 
-    @router.post("/areas")
+    @router.post("/areas", dependencies=[catalog_read("analyze")])
     async def select_area(
         payload: (
             CatalogVectorFilterRequest
@@ -219,7 +232,9 @@ def create_vector_sampling_router(
         except SourceFileError as error:
             raise HTTPException(error.status, str(error)) from error
 
-    @router.post("/extent", response_model=FeatureExtent)
+    @router.post(
+        "/extent", response_model=FeatureExtent, dependencies=[catalog_read("analyze")]
+    )
     async def extent(
         payload: (
             CatalogVectorFilterRequest
@@ -256,7 +271,11 @@ def create_vector_sampling_router(
         except SourceFileError as error:
             raise HTTPException(error.status, str(error)) from error
 
-    @router.post("/lasso", response_model=LassoSelectionResult)
+    @router.post(
+        "/lasso",
+        response_model=LassoSelectionResult,
+        dependencies=[catalog_read("analyze")],
+    )
     async def lasso(
         payload: LassoSelectionRequest, request: Request, response: Response
     ) -> LassoSelectionResult:
@@ -287,7 +306,11 @@ def create_vector_sampling_router(
         except SourceFileError as error:
             raise HTTPException(error.status, str(error)) from error
 
-    @router.post("/features", response_model=FeatureAttributesResult)
+    @router.post(
+        "/features",
+        response_model=FeatureAttributesResult,
+        dependencies=[catalog_read("analyze")],
+    )
     async def feature_attributes(
         payload: FeatureAttributesRequest, request: Request, response: Response
     ) -> FeatureAttributesResult:
@@ -315,7 +338,7 @@ def create_vector_sampling_router(
         except SelectionUnavailableError as error:
             raise HTTPException(409, error.detail) from error
 
-    @router.post("/outline")
+    @router.post("/outline", dependencies=[catalog_read("view")])
     async def outline(
         payload: VectorSelection, request: Request, response: Response
     ) -> dict[str, Any]:

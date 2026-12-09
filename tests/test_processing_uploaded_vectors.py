@@ -24,6 +24,7 @@ import pytest
 from rasterio.io import MemoryFile
 from rasterio.transform import from_origin
 
+from app_support import public_fixture_item
 from eolab_app.catalog.geopackage import build_stac_items
 from eolab_app.catalog_selection import (
     VectorSelection,
@@ -288,6 +289,7 @@ def upload_boundary(
     service = ProcessingService(
         store,
         artifacts,
+        catalog_lookup=public_fixture_item,
         model_authorizer=authorizer,
         areas=reader,
         uploads=uploads,
@@ -1033,6 +1035,7 @@ def test_downstream_reads_retained_uploaded_starting_mask(
     service = ProcessingService(
         store,
         existing_worker.artifacts,
+        catalog_lookup=public_fixture_item,
         model_authorizer=existing_worker.authorizer,
         model_registry=ModelRegistry(tuple(definitions)),
         areas=reader,

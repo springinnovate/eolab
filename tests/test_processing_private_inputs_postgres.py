@@ -17,7 +17,29 @@ import numpy
 import psycopg
 import pytest
 import rasterio
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from functools import partial
+from unittest.mock import AsyncMock
+from eolab_app.catalog.data_permissions import CatalogSubject
+from eolab_app.catalog.job_access import recorded_catalog_session
+from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+from eolab_app.catalog_keys import (
+    CatalogKeyStore,
+    KeyRequest,
+    SESSION_COOKIE,
+    key_digest,
+)
+from eolab_app.routes.catalog_permissions import (
+    CatalogPermissionMiddleware,
+    grants_for_catalog_subject,
+)
+from eolab_app.routes.processing import create_processing_router
+from eolab_app.processing.source_access import create_model_source_files
+from eolab_app.raster.publication import RasterPublicationService
+from eolab_app.raster.source_access import RasterSourceAccess
+from eolab_app.source_files import SourceFileError
+from app_support import mounted_geotiff_item
 from pydantic import TypeAdapter
 
 from eolab_app.execution.bounded_process import ProcessResultWriter
@@ -96,6 +118,113 @@ def publish_input(
         },
         path,
     )
+
+
+def test_revoke_key_after_a_chained_model_and_transfer(
+    model_boundary: Any, boundary: Any, store: PostgresJobStore
+) -> None:
+    """Withdraw a real key after two native calculations and an authorized transfer.
+
+    Args:
+        model_boundary: Real Processing service and model worker.
+        boundary: Authoritative test catalog with mutable provider permissions.
+        store: Disposable PostgreSQL database holding keys, jobs and transfer leases.
+    """
+    _, worker, service = model_boundary
+    _, _, source, _, catalog = boundary
+    keys = CatalogKeyStore(store.conninfo)
+    with keys.transaction() as cursor:
+        cursor.execute(
+            (
+                Path(__file__).parents[1]
+                / "catalog/migrations/0010_catalog_access_keys.sql"
+            ).read_text()
+        )
+    group = "basins-" + uuid4().hex
+    key = keys.issue(KeyRequest(group_name=group, recipient="Test recipient"))
+    session, _ = keys.redeem(key.block, None)
+    subject = CatalogSubject(catalog=key_digest(session).hex())
+    item = mounted_geotiff_item(source.as_uri())
+    item["properties"][RULES_KEY] = [
+        FolderRule(
+            groups=(group,), analyze="key_required", downloads="key_required"
+        ).model_dump(mode="json")
+    ]
+    catalog.state.additional_raster_items[SOURCE["itemId"]] = item
+    service.subject_grants = partial(
+        grants_for_catalog_subject, keys, AsyncMock(return_value=False)
+    )
+    app = FastAPI()
+    app.add_middleware(CatalogPermissionMiddleware, keys=keys)
+    app.include_router(create_processing_router(service))
+    with TestClient(app, base_url="https://testserver") as client:
+        client.cookies.set(SESSION_COOKIE, session)
+        _, parent, _ = publish_input((client, worker, service))
+        request = model_request(client)
+        request["inputs"]["raster"] = parent
+        child = submit(client, request)
+        assert client.portal.call(worker.run_once)
+        status_url = f"/api/processing/jobs/{child['jobId']}"
+        completed = client.get(status_url).json()
+        assert completed["status"] == "ready", completed
+        owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
+        published = RasterPublicationService(
+            Mock(),
+            Mock(),
+            Mock(),
+            Mock(),
+            Mock(),
+            source_access=RasterSourceAccess(
+                worker.authorizer, create_model_source_files(service)
+            ),
+        )
+        layer = f"eolab:model_{parent['jobId']}_{parent['artifactId']}"
+        with recorded_catalog_session(subject, service.subject_grants):
+            assert asyncio.run(published.authorize_layers((layer,), owner, None))
+            transfer = asyncio.run(
+                service.download_model_artifact(
+                    owner, parent["jobId"], parent["artifactId"]
+                )
+            )
+        file_url = (
+            f"/api/processing/source-files/{parent['jobId']}/{parent['artifactId']}"
+        )
+        credentials = {"Authorization": "Bearer " + transfer.lease_id}
+        assert client.get(file_url, headers=credentials).status_code == 200
+        assert client.get(completed["result"]["url"]).status_code == 200
+        stored = store.get(child["jobId"], owner)
+        assert {
+            (entry["item"], entry["action"]) for entry in stored["catalog_inputs"]
+        } == {(SOURCE["itemId"], "analyze"), (SOURCE["itemId"], "downloads")}
+        assert session not in str(stored) and key.block not in str(stored)
+        with psycopg.connect(store.conninfo) as connection:
+            connection.execute(
+                "UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=%s",
+                (stored["job_id"],),
+            )
+        assert client.get(status_url).json()["status"] == "ready"
+        assert client.get(completed["result"]["url"]).status_code == 200
+        keys.revoke(key.key.id)
+        with (
+            recorded_catalog_session(subject, service.subject_grants),
+            pytest.raises(SourceFileError) as denied,
+        ):
+            asyncio.run(published.authorize_layers((layer,), owner, None))
+        assert denied.value.status == 403
+        assert (
+            client.post(
+                "/api/processing/model-runs", json=request, headers=HEADERS
+            ).status_code
+            == 403
+        )
+        assert client.get(status_url).status_code == 403
+        assert client.get(completed["result"]["url"]).status_code == 403
+        assert client.get(file_url, headers=credentials).status_code == 403
+        assert not client.portal.call(service.transfer_heartbeat, transfer.lease_id)
+        assert client.get(file_url, headers=credentials).status_code == 404
+        deletion = client.delete(status_url, headers=HEADERS)
+        assert deletion.is_success and deletion.json()["status"] == "deleted"
+        assert "result" not in deletion.json() and "artifacts" not in deletion.json()
 
 
 def input_counts(store: Any) -> tuple[int, int]:

@@ -18,20 +18,27 @@ from shapely.geometry import LineString, Point, box, mapping, shape
 from raster_source_support import LocalReadSlots
 
 from eolab_app.attribute_filter import VectorFilter
+from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+from eolab_app.catalog.geopackage import build_stac_items
+from eolab_app.catalog.job_access import sign_catalog_request
+from eolab_app.catalog_keys import CatalogKeyStore, SESSION_COOKIE
 from eolab_app.bounded_vector import VectorReadLimits
 from eolab_app.catalog_selection import SelectionUnavailableError
 from eolab_app.feature_intersection import iter_original_features, match_features
 from eolab_app.polygon_areas import SummaryPolygon
+from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware
 from eolab_app.routes.vector_sampling import create_vector_sampling_router
 from eolab_app.routes.vector_uploads import create_vector_uploads_router
 from eolab_app.source_files import SourceFileError
 from eolab_app.vector import lasso, selection_operation
+from eolab_app.vector.catalog import StacVectorCatalog
 from eolab_app.vector.errors import VectorConflictError
 from eolab_app.vector.feature_attributes import collect_feature_attributes
 from eolab_app.vector.lasso import LassoSelectionRequest, encode_lasso_highlights
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.sources import MountedVectorResolver
 from eolab_app.vector_uploads import VectorUploadStore
+from eolab_jobs_protocol.catalog import read_catalog_request, worker_catalog_access
 from raster_source_support import LocalReadSlots
 from tests.test_raster_source_access import _vector_result_sampler
 from tests.test_vector_intersections import _spatial_rule, _write_layer
@@ -372,6 +379,118 @@ def test_lasso_highlight_reads_the_matching_feature_by_id(tmp_path: Path) -> Non
         )
     )
     assert attributes == [(2, {"group": "selected"}, None)]
+
+
+def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Select a guarded basin through the browser and read its attributes in the native worker.
+
+    Args:
+        tmp_path: Shared catalog mount for the application and worker.
+        monkeypatch: Supply the active browser group and the worker's test mount.
+    """
+    path = tmp_path / "merged_lev06.gpkg"
+    write_layer(path)
+    (item,) = build_stac_items(tmp_path, path)
+    item["properties"][RULES_KEY] = [FolderRule(groups=("basins",)).model_dump()]
+    stac = httpx2.MockTransport(lambda _: httpx2.Response(200, json=item))
+    app = FastAPI()
+    keys = CatalogKeyStore()
+    holder = "a" * 43
+    monkeypatch.setattr(
+        keys,
+        "active_groups",
+        lambda token: frozenset({"basins"} if token == holder else ()),
+    )
+    app.add_middleware(CatalogPermissionMiddleware, keys=keys)
+    monkeypatch.setattr(selection_operation, "SCAN_MOUNT", tmp_path)
+
+    async def run_job(token: str, execution_seconds: int) -> None:
+        """Open the selected source with the permissions signed by the submitting request.
+
+        Args:
+            token: Request-owned native comparison identifier.
+            execution_seconds: Deadline for the selected features and their outlines.
+        """
+        jobs_path = "/api/jobs"
+        inputs = selection_operation.ComparisonInput(spatialRead=token)
+        body = inputs.model_dump_json().encode()
+        headers = sign_catalog_request("test-service", "POST", jobs_path, body)
+        access = read_catalog_request(
+            "test-service", "POST", jobs_path, body, headers["X-EOLab-Catalog"]
+        )
+        with worker_catalog_access(access.inputs):
+            async with httpx2.AsyncClient(
+                mounts={
+                    "http://app:8000": httpx2.ASGITransport(app=app),
+                    selection_operation.CATALOG_URL: stac,
+                },
+                trust_env=False,
+            ) as client:
+                await selection_operation.deliver_intersection_result(client, inputs)
+
+    selection = {
+        "collectionId": item["collection"],
+        "itemId": item["id"],
+        "assetKey": "data",
+        "layerName": "areas",
+        "filter": {},
+    }
+
+    async def inspect() -> None:
+        """Read the same catalog item through both tools with and without the folder grant."""
+        async with (
+            httpx2.AsyncClient(transport=stac) as catalog_client,
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app), base_url="https://site.test"
+            ) as browser,
+        ):
+            catalog = StacVectorCatalog(catalog_client, selection_operation.CATALOG_URL)
+            service = VectorSamplingService(
+                catalog,
+                MountedVectorResolver(tmp_path),
+                comparison_executor=run_job,
+                attribute_slots=LocalReadSlots(1),
+            )
+            app.include_router(create_vector_sampling_router(service))
+            for session, status in [(holder, 200), ("b" * 43, 403)]:
+                browser.cookies.set(SESSION_COOKIE, session)
+                inspection = await browser.post(
+                    "/api/vector-sampling/features",
+                    json={"selection": selection, "featureIds": "allMatching"},
+                )
+                assert inspection.status_code == status, inspection.text
+                result = await browser.post(
+                    "/api/vector-sampling/lasso",
+                    json={
+                        "selection": selection,
+                        "polygon": mapping(box(-1, -1, 1, 1)),
+                    },
+                )
+                assert result.status_code == status, result.text
+                if status == 200:
+                    assert result.json()["featureIds"] == ["1"]
+                    assert (
+                        result.json()["features"]
+                        == inspection.json()["features"]
+                        == [
+                            {
+                                "id": "1",
+                                "properties": {
+                                    "label": "Café wetlands",
+                                    "count": 7,
+                                    "weight": 2.5,
+                                },
+                            }
+                        ]
+                    )
+                    assert (
+                        result.json()["geometry"]["features"][0]["geometry"]["type"]
+                        == "Polygon"
+                    )
+
+    asyncio.run(inspect())
 
 
 def test_private_lasso_uses_original_source_jobs_without_geoserver(

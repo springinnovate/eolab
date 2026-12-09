@@ -24,6 +24,9 @@ from eolab_jobs.job_notifications import (
     PostgresNotifications,
 )
 import eolab_app.processing.worker as worker_module
+from app_support import mounted_geotiff_item
+from eolab_app.catalog.folder_access import CLOSED, FolderRule, RULES_KEY
+from raster_source_support import SOURCE
 from test_processing_jobs import boundary, store, clip_inputs, HEADERS
 from test_processing_calculations import request_body, ENDPOINT
 
@@ -179,7 +182,7 @@ def test_two_browsers_join_during_preparation_and_download_independently(
         monkeypatch: Observe native calls and join a second browser during preparation.
         operation: Summary CSV or clipped GeoTIFF.
     """
-    first, worker, _, _, app = boundary
+    first, worker, source, _, app = boundary
     endpoint = ENDPOINT if operation == "summary" else "/api/processing/raster-clips"
     inputs = request_body() if operation == "summary" else clip_inputs(first)
     one = first.post(
@@ -209,6 +212,20 @@ def test_two_browsers_join_during_preparation_and_download_independently(
             """
             calls.append(args[0])
             if len(calls) == 1:
+                closed = mounted_geotiff_item(source.as_uri())
+                closed["properties"][RULES_KEY] = [CLOSED.model_dump()]
+                app.state.additional_raster_items[SOURCE["itemId"]] = closed
+                denied = second.post(
+                    endpoint,
+                    json={**other_inputs, "requestId": uuid4().hex},
+                    headers=HEADERS,
+                )
+                assert denied.status_code == 403
+                with psycopg.connect(store.conninfo) as connection:
+                    assert connection.execute(
+                        "SELECT count(*) FROM processing.job_subscribers"
+                    ).fetchone() == (1,)
+                del app.state.additional_raster_items[SOURCE["itemId"]]
                 response = second.post(
                     endpoint,
                     json={**other_inputs, "requestId": uuid4().hex},
@@ -256,6 +273,28 @@ def test_two_browsers_join_during_preparation_and_download_independently(
                     == 416
                 )
             results.append(result)
+        guarded = mounted_geotiff_item(source.as_uri())
+        guarded["properties"][RULES_KEY] = [CLOSED.model_dump()]
+        app.state.additional_raster_items[SOURCE["itemId"]] = guarded
+        assert first.get(results[0]["url"]).status_code == 403
+        assert second.get(f"/api/processing/jobs/{joined['jobId']}").status_code == 403
+        guarded["properties"][RULES_KEY] = [
+            FolderRule(analyze="public", downloads="disabled").model_dump()
+        ]
+        expected = 200 if operation == "summary" else 403
+        assert first.get(results[0]["url"]).status_code == expected
+        assert first.post(
+            endpoint, json={**inputs, "requestId": uuid4().hex}, headers=HEADERS
+        ).status_code == (202 if operation == "summary" else 403)
+        guarded["properties"][RULES_KEY] = [CLOSED.model_dump()]
+        with psycopg.connect(store.conninfo) as connection:
+            connection.execute(
+                "UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=(SELECT job_id FROM processing.job_subscribers WHERE id=%s)",
+                (one["jobId"],),
+            )
+        assert first.get(results[0]["url"]).status_code == 403
+        app.state.additional_raster_items.pop(SOURCE["itemId"])
+        assert first.get(results[0]["url"]).status_code == 200
         first.delete(f"/api/processing/jobs/{one['jobId']}", headers=HEADERS)
         asyncio.run(worker.cleanup())
         assert second.get(results[1]["url"]).status_code == 200

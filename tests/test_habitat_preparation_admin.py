@@ -214,6 +214,7 @@ def test_malformed_saved_preparation_metadata_returns_a_private_failure(
     now = datetime.now(timezone.utc)
     jobs = Mock()
     jobs.get.return_value = {
+        "catalog_inputs": [],
         "id": IDENTIFIER,
         "operation": operation,
         "status": "failed",
@@ -248,6 +249,7 @@ def test_bulk_check_progress_reaches_the_protected_history_response() -> None:
         "unit": "areas",
     }
     jobs.get.return_value = {
+        "catalog_inputs": [],
         "id": IDENTIFIER,
         "operation": "habitat.retry-missing-inputs.v1",
         "status": "running",

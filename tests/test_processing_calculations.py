@@ -50,10 +50,14 @@ def test_submission_returns_committed_warm_worker_result(
     from eolab_app.processing.service import ProcessingService
     from eolab_app.routes.processing import create_processing_router
 
-    _, worker, _, artifacts, _ = boundary
+    _, worker, _, artifacts, catalog_app = boundary
     hub = PostgresJobEvents(store.conninfo)
     service = ProcessingService(
-        store, artifacts, changes=hub, submission_wait_seconds=0
+        store,
+        artifacts,
+        catalog_lookup=catalog_app.state.catalog_lookup,
+        changes=hub,
+        submission_wait_seconds=0,
     )
     app = FastAPI()
     app.include_router(create_processing_router(service))

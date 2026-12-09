@@ -14,6 +14,7 @@ from raster_source_support import LocalReadSlots
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app_support import public_fixture_item
 from eolab_app.catalog_selection import (
     CatalogSelection,
     CatalogSelectionReader,
@@ -146,6 +147,7 @@ def _queued_row(plan: PreparedJobPlan, request_hash: str) -> dict[str, Any]:
     return {
         "id": uuid4().hex,
         "operation": plan.operation,
+        "catalog_inputs": plan.catalog_inputs,
         "request_hash": request_hash,
         "status": "queued",
         "specification": plan.specification,
@@ -276,6 +278,7 @@ def admission_boundary(
     service = ProcessingService(
         jobs,
         Mock(),
+        catalog_lookup=public_fixture_item,
         model_registry=ModelRegistry.load_installed(),
         model_authorizer=raster_authorizer,
         areas=selections,
@@ -498,6 +501,14 @@ def test_forged_selection_is_not_admitted_by_another_areas_cached_tiles(
         changes: One valid alteration to its source or feature predicate.
     """
     boundary = admission_boundary
+    # Both catalog files exist. Only the originally saved selection is eligible for this area.
+    boundary.service.catalog_lookup = AsyncMock(
+        return_value={
+            "collection": _selection().collection_id,
+            "id": changes.get("itemId", _selection().item_id),
+            "assets": {"data": {}, "different-asset": {}},
+        }
+    )
     selection = {**_selection().model_dump(mode="json", by_alias=True), **changes}
     request = _request(
         boundary.service.model_registry,

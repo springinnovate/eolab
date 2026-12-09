@@ -200,13 +200,24 @@ class CatalogKeyStore:
         """Read unexpired groups of a browser cookie, honoring key revocation on every call."""
         if not session or not TOKEN.fullmatch(session):
             return frozenset()
+        return self.groups_for_session_digest(key_digest(session))
+
+    def groups_for_session_digest(self, digest: bytes) -> frozenset[str]:
+        """Return the groups that the recorded session can currently use.
+
+        Args:
+            digest: SHA-256 database identity of a previously presented browser cookie.
+
+        Returns:
+            Active groups after applying current session expiry and key revocation.
+        """
         with self.transaction() as cur:
             cur.execute(
                 """SELECT DISTINCT k.group_name FROM eolab_access.catalog_sessions s
                 JOIN eolab_access.catalog_keys k ON k.id=s.key_id
                 WHERE s.session_digest=%s AND s.expires_at>now() AND k.revoked_at IS NULL
                 AND (k.expires_at IS NULL OR k.expires_at>now())""",
-                (key_digest(session),),
+                (digest,),
             )
             return frozenset(row["group_name"] for row in cur)
 

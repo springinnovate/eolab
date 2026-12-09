@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from shapely.geometry import Polygon, box, mapping
 
 from eolab_app.catalog.geopackage import build_stac_items
+from eolab_jobs_protocol.catalog import WorkerAction
 from eolab_app.catalog_selection import CatalogSelection
 from eolab_app.vector.catalog import StacVectorCatalog
 from eolab_app.vector.filters import CatalogVectorFilterRequest, VectorFilter
@@ -48,6 +49,26 @@ def test_outline_result_display_byte_budget() -> None:
     geometry["padding"] += " "
     with pytest.raises(ValueError, match="Invalid bounded outline result"):
         OutlineResult(geometry=geometry, bbox=(0, 0, 1, 1))
+
+
+def fixture_layer_permissions(
+    selection: CatalogSelection, action: WorkerAction
+) -> list[dict[str, str]]:
+    """Build the item and asset permissions for direct workers reading the fixture layer.
+
+    Args:
+        selection: The test catalog's admitted feature source.
+        action: The operation the test caller permits on this source.
+
+    Returns:
+        The dataset and file permissions a supervisor would pass to its native worker.
+    """
+    item = {
+        "collection": selection.collection_id,
+        "item": selection.item_id,
+        "action": action,
+    }
+    return [item, {**item, "asset": selection.assetKey}]
 
 
 @pytest.fixture
@@ -153,6 +174,7 @@ def test_registered_native_outline_preserves_algorithm_result(
         input=json.dumps(
             {
                 "operation": "vector.outline.v1",
+                "catalogInputs": fixture_layer_permissions(selection, "view"),
                 "inputs": {
                     "selection": descriptor,
                 },

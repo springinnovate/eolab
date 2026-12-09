@@ -5,7 +5,8 @@ import sys
 import traceback
 
 from eolab_jobs_protocol import MAX_RESULT_BYTES, encode_result_json
-from job_service.operations_registry import OPERATIONS
+from job_service.operations_registry import OPERATIONS, vector_data_action
+from eolab_jobs_protocol.catalog import CATALOG_USES, worker_catalog_access
 
 MAX_MESSAGE_BYTES = 65536
 
@@ -26,7 +27,11 @@ def main() -> None:
         request = json.loads(payload)
         operation = OPERATIONS[request["operation"]]
         inputs = operation.input_model.model_validate(request["inputs"])
-        result = operation.execute(inputs)
+        with worker_catalog_access(
+            CATALOG_USES.validate_python(request.get("catalogInputs", [])),
+            vector_data_action(operation.name),
+        ):
+            result = operation.execute(inputs)
         reply = {"ok": True, "value": result.model_dump(mode="json")}
         encoded = encode_result_json(reply)
         if len(encoded) > MAX_RESULT_BYTES:

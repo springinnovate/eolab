@@ -8,6 +8,26 @@ from urllib.parse import unquote, urlsplit
 ASSET_SOURCE_KEY = "eolab:asset-source"
 
 
+def primary_asset_keys(item: dict[str, Any]) -> tuple[str, ...]:
+    """Identify the files making up the catalog layer included in a shared map.
+
+    Args:
+        item: Authoritative item, including the admitted primary asset for a described dataset.
+
+    Returns:
+        Present primary asset keys, including the components of a mounted shapefile.
+    """
+    assets = item.get("assets", {})
+    primary = assets.get("eolab:descriptor-source", {}).get("primary_asset_key")
+    if primary and primary != "shp":
+        keys = (primary,)
+    elif "shp" in assets:
+        keys = ("shp", "shx", "dbf", "prj", "cpg")
+    else:
+        keys = ("data", "archive")
+    return tuple(key for key in keys if key in assets)
+
+
 class CatalogAttachmentNotFound(ValueError):
     """The requested catalog Asset is not an admitted local downloadable file."""
 

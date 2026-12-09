@@ -544,20 +544,70 @@ class JobStore(Protocol):
         """
         ...
 
+    def catalog_parent(self, subscriber_id: str) -> dict[str, Any] | None:
+        """Find the source permissions of a parent referenced by a retained calculation.
+
+        Args:
+            subscriber_id: Run handle read from a stored calculation's private input.
+
+        Returns:
+            The parent calculation ID and its catalog requirements, if still retained.
+        """
+        ...
+
+    def historical_job(self, identifier: str) -> dict[str, Any] | None:
+        """Read the saved worker plan and model invocation for an older calculation.
+
+        Args:
+            identifier: Internal calculation ID obtained from an authorized job,
+                transfer, or a parent of that calculation.
+
+        Returns:
+            The computation record needed to identify its catalog inputs, if retained.
+        """
+        ...
+
+    def transfer_catalog_record(self, lease: str) -> dict[str, Any] | None:
+        """Return a live transfer's originating session and underlying catalog permissions.
+
+        Args:
+            lease: Opaque server-issued transfer identity.
+
+        Returns:
+            Its current job and session references, or None once released or expired.
+        """
+        ...
+
     def acquire_transfer(
-        self, identifier: str, owner: str
+        self, identifier: str, owner: str, catalog_subject: dict[str, str] | None = None
     ) -> tuple[dict[str, Any], str]:
         """Atomically acquire a result lease before worker expiry can remove it.
 
         Args:
             identifier: Owned ready job.
             owner: Current session hash.
+            catalog_subject: Non-redeemable browser session references for checking later reads.
 
         Returns:
             Job metadata and renewable opaque transfer ID.
 
         Raises:
             ProcessingError: If the result is unavailable or transfer capacity is full.
+        """
+        ...
+
+    def get_transferred_result(self, identifier: str, lease: str) -> dict[str, Any]:
+        """Return the unexpired job and originating session for an exact subscription and lease.
+
+        Args:
+            identifier: Public run ID whose file the internal reader requested.
+            lease: Opaque transfer issued for this subscription.
+
+        Returns:
+            Ready result metadata and recorded catalog session references.
+
+        Raises:
+            ProcessingError: The lease, subscription or result is unavailable.
         """
         ...
 

@@ -23,6 +23,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 import pytest
 
+from app_support import public_fixture_item
 from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistry
 from eolab_app.processing.stage_progress import stage_snapshot, stage_start
 from eolab_app.processing import model_runs
@@ -616,6 +617,7 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
         store,
         artifacts,
         model_authorizer=authorizer,
+        catalog_lookup=public_fixture_item,
         model_registry=ModelRegistry(tuple(definitions)),
         upload_storage=uploads,
     )
@@ -923,8 +925,13 @@ def model_boundary(boundary: Any, store: Any) -> Iterator[Any]:
     Yields:
         HTTP client, worker and application service for lifecycle tests.
     """
-    _, worker, _, artifacts, _ = boundary
-    service = ProcessingService(store, artifacts, model_authorizer=worker.authorizer)
+    _, worker, _, artifacts, catalog_app = boundary
+    service = ProcessingService(
+        store,
+        artifacts,
+        model_authorizer=worker.authorizer,
+        catalog_lookup=catalog_app.state.catalog_lookup,
+    )
     app = FastAPI()
     app.include_router(create_processing_router(service))
     with TestClient(app, base_url="https://testserver") as client:
@@ -1009,7 +1016,9 @@ def submit(
     return job
 
 
-def test_raster_calculator_publishes_an_owned_geotiff(model_boundary: Any) -> None:
+def test_raster_calculator_publishes_an_owned_geotiff(
+    model_boundary: Any, store: PostgresJobStore
+) -> None:
     """Submit, execute and download a two-binding formula through model Runs."""
 
     client, worker, _ = model_boundary
@@ -1063,6 +1072,21 @@ def test_raster_calculator_publishes_an_owned_geotiff(model_boundary: Any) -> No
     provenance_download = client.get(result["provenanceUrl"])
     assert provenance_download.status_code == 200, provenance_download.text
     provenance = provenance_download.json()
+    # A pre-migration run retains its checked recipe, including an unused catalog alias.
+    with psycopg.connect(store.conninfo) as connection:
+        connection.execute(
+            "UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=%s",
+            (job["jobId"],),
+        )
+    assert client.get(result["url"]).content == download.content
+    with psycopg.connect(store.conninfo) as connection:
+        connection.execute(
+            "UPDATE processing.jobs SET retained_metadata=NULL WHERE id=%s",
+            (job["jobId"],),
+        )
+    missing_inputs = client.get(result["url"])
+    assert missing_inputs.status_code == 403
+    assert "Run the calculation again" in missing_inputs.text
     assert provenance["grid"]["transform"] == result["grid"]["transform"]
     assert (
         provenance["inputs"]["calculation"]["expression"]
@@ -1724,18 +1748,20 @@ def test_download_lease_keeps_readable_filename_after_result_expiry(
         ).fetchone()[0]
 
     def acquired_before_expiry(
-        identifier: str, requesting_owner: str
+        identifier: str, requesting_owner: str, catalog_subject: dict[str, str]
     ) -> tuple[dict[str, Any], str]:
         """Return the lease already granted before result expiry.
 
         Args:
             identifier: Expected public model-run identity.
             requesting_owner: Original session hash.
+            catalog_subject: Session references to retain with this public download.
 
         Returns:
             The owned result snapshot and active transfer lease.
         """
         assert identifier == job["jobId"] and requesting_owner == owner
+        assert catalog_subject == {}
         return row, lease
 
     monkeypatch.setattr(store, "acquire_transfer", acquired_before_expiry)
@@ -2284,6 +2310,7 @@ def test_model_vector_filter_preserves_catalog_selection(
     tmp_path: Path,
     model_id: str,
     second_source: str | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Clip or summarize selected original polygons and record the exact sources.
 
@@ -2293,6 +2320,7 @@ def test_model_vector_filter_preserves_catalog_selection(
         boundary: Existing vector-selection/catalog API fixture.
         tmp_path: Mounted fixture root.
         second_source: Optional second group member from a catalog layer or a drawing.
+        monkeypatch: Withdraw the second catalog member during admission or worker execution.
     """
     client, worker, _ = model_boundary
     source_client = boundary[0]
@@ -2332,8 +2360,6 @@ def test_model_vector_filter_preserves_catalog_selection(
                 ]
             if second_source == "all-empty":
                 selection["filter"] = east_selection["filter"]
-            if second_source == "missing":
-                east_selection["itemId"] = "missing-member"
         area = {
             "kind": "polygonGroup",
             "name": "Selected basins",
@@ -2350,9 +2376,25 @@ def test_model_vector_filter_preserves_catalog_selection(
             "area": area,
         },
     )
+    if second_source == "missing":
+        with monkeypatch.context() as catalog:
+            catalog.delitem(
+                source_client.app.state.vector_items, east_selection["itemId"]
+            )
+            rejected = post_model_run(client, body, documents)
+            assert rejected.status_code == 422
+            assert rejected.json()["detail"]["code"] == "source_unavailable"
     job = submit(client, body, documents)
-    assert client.portal.call(worker.run_once)
-    status = client.get(f"/api/processing/jobs/{job['jobId']}").json()
+    status_url = f"/api/processing/jobs/{job['jobId']}"
+    with monkeypatch.context() as catalog:
+        if second_source == "missing":
+            catalog.delitem(
+                source_client.app.state.vector_items, east_selection["itemId"]
+            )
+        assert client.portal.call(worker.run_once)
+        if second_source == "missing":
+            assert client.get(status_url).status_code == 403
+    status = client.get(status_url).json()
     if second_source in {"all-empty", "missing"}:
         assert status["status"] == "failed", status
         assert status["error"]["code"] == (

@@ -39,7 +39,7 @@ from eolab_app.vector.selection_source import resolve_selection
 from eolab_app.vector_uploads import VectorUploadStore
 from raster_source_support import LocalReadSlots
 from eolab_jobs.client import JobsClient
-from test_outline_jobs import outline_case
+from test_outline_jobs import fixture_layer_permissions, outline_case
 from tests.test_vector_uploads import HEADERS, write_layer
 
 
@@ -103,6 +103,7 @@ def test_registered_job_reads_every_feature(
         input=json.dumps(
             {
                 "operation": "vector.layer-statistics.v1",
+                "catalogInputs": fixture_layer_permissions(whole_layer, "analyze"),
                 "inputs": {
                     "request": {
                         "source": whole_layer.model_dump(mode="json", by_alias=True),
