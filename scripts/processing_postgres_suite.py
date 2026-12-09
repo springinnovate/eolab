@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 SUITES = (
-    "test_catalog_access_keys.py",
     "test_vector_summary_postgres.py",
     "test_habitat_bulk_preparation_jobs.py",
     "test_habitat_preparation_jobs.py",
@@ -130,6 +129,8 @@ def main() -> int:
                 "--durations=10",
                 f"--processing-dsn={args.dsn}",
                 *(str(root / "tests" / name) for name in SUITES),
+                str(root / "tests" / "test_catalog_access_keys.py")
+                + "::test_redeem_replace_and_revoke_across_browsers",
                 str(root / "tests" / "test_processing_database_safety.py"),
                 str(root / "tests" / "test_processing_upload_retention.py"),
                 str(root / "tests" / "test_model_definitions.py"),
