@@ -9,6 +9,7 @@
 import { samplingBoxBounds } from "../sampling-box.js";
 import { rasterSourceKey, rasterSourceReference } from "../raster-source.js";
 import { publishRasterSource } from "./api.js";
+import { ObservationAxis } from "./observation-axis.js";
 import { loadTemporalTimes } from "./temporal-api.js";
 import { observationDate, observationLabel, observationPeriod } from "../observation-period.js";
 import { formatObservationTime } from "./observation-time.js";
@@ -147,6 +148,8 @@ function canRetryRasterStatistics(error) {
 
 /**
  * @typedef {Object} TemporalMapTimeline
+ * @property {ObservationAxis|null} axis Admitted whole-variable timeline, cleared during refresh.
+ * @property {number} navigationRevision Changes on a manual row selection or availability reload.
  * @property {string} name Dataset title or custom layer name.
  * @property {string} variableLabel Human-readable name of the selected variable.
  * @property {string} variable Catalog variable identifier.
@@ -202,7 +205,7 @@ function canRetryRasterStatistics(error) {
  * @property {(item:Object,selection?:{variable:string,time?:string}|null,presentation?:Object)=>Promise<Object|null>} showTemporal Open a temporal variable or exact observation in an independent layer.
  * @property {(key:string,time:string)=>Promise<void>} selectTemporalTime Show an admitted observation in the named view.
  * @property {(key:string,month:string,edge:"first"|"last"|"firstOfLastDay")=>Promise<void>} selectTemporalMonth Browse to an observation at either end of a populated month.
- * @property {(key:string,destination:string|{month:string},signal:AbortSignal)=>Promise<{descriptor:Object,show:()=>void}|null>} prepareTemporalFrame Prepare a timestamp or the first observation in a populated month without changing the selected source.
+ * @property {(key:string,time:string,signal:AbortSignal)=>Promise<{descriptor:Object,show:()=>void}|null>} prepareTemporalFrame Prepare an admitted timestamp anywhere in the series without changing the selected source.
  * @property {()=>Promise<void>} refreshTemporalLayers Reload retained temporal availability after server refresh.
  * @property {(item:Object)=>string|null} temporalLayerKey Topmost retained view of this Catalog dataset.
  * @property {(item:Object)=>{key:string,label:string,count:number}|null} temporalRemovalTarget Topmost matching temporal view and matching count.
@@ -250,7 +253,7 @@ function canRetryRasterStatistics(error) {
  * adapter created only when the viewer owns its neutral controller.
  * @property {MapLayerController|null} [mapLayerController=null] Neutral shared
  * retained-layer controller supplied by application composition.
- * @property {(item:Object,variable:string,month?:string,signal?:AbortSignal)=>Promise<Object>}
+ * @property {(item:Object,variable:string,month?:string,signal?:AbortSignal,includeTimeline?:boolean)=>Promise<Object>}
  * [loadTimes=loadTemporalTimes] Fetch admitted months and actual observation times.
  * @property {(callbacks:Object)=>TemporalControlsView} [temporalControlsFactory] Create retained variable and time controls.
  * @property {(identity:{collection:string,id:string})=>Promise<Object>} [getTemporalItem] Read refreshed Catalog metadata.
@@ -2270,6 +2273,7 @@ export function initializeRasterViewer(
                         period: record.state.temporal.item.properties["eolab:time_labels"],
                         intervalStart: record.state.item.intervalStart,
                         intervalStarts: record.state.temporal.intervalStarts,
+                        axis: record.state.temporal.axis, navigationRevision: record.state.temporal.navigationRevision,
                         variable: source.variable, time: source.time, months: record.state.temporal.months,
                         month: record.state.temporal.month, times: record.state.temporal.times,
                         loading: record.state.temporal.loading, error: record.state.temporal.error,
@@ -4836,6 +4840,8 @@ export function initializeRasterViewer(
         temporal.times = [];
         temporal.intervalStarts = undefined;
         const sameVariable = variable === selection.variable;
+        temporal.navigationRevision++;
+        if (!sameVariable) temporal.axis = null;
         if (monthChoice && month === undefined) temporal.months = [];
         temporal.month = month ?? "";
         if (selection.time) {
@@ -4845,8 +4851,9 @@ export function initializeRasterViewer(
             selectTemporalObservation(record, {variable}, false);
         }
         try {
-            const choices = await loadTimes(temporal.item, variable, month, request.signal);
+            const choices = await loadTimes(temporal.item, variable, month, request.signal, !temporal.axis);
             if (request.signal.aborted || mapLayers.getRecord(record.entry.key) !== record) return;
+            if (choices.timeline) temporal.axis = new ObservationAxis(choices.timeline, temporal.item.properties["eolab:time_labels"]);
             temporal.months = choices.months;
             temporal.month = choices.month;
             temporal.times = choices.times;
@@ -4895,12 +4902,16 @@ export function initializeRasterViewer(
 
     /** Show an available UTC timestamp through the same selection path as Map contents.
      * @param {string} key Retained temporal view key.
-     * @param {string} time Timestamp in the view's current month.
+     * @param {string} time Timestamp in the admitted variable.
      * @return {Promise<void>} Completion after publication or cancellation.
      */
     async function selectTemporalTime(key, time) {
         const record = mapLayers.getRecord(key);
-        if (record?.state.temporal?.times.includes(time)) await changeTemporalTime(record, time);
+        const temporal = record?.state.temporal;
+        if (temporal && useObservationMonth(temporal, time)) {
+            temporal.navigationRevision++;
+            await changeTemporalTime(record, time);
+        }
     }
 
     /** Jump to a populated month, choosing its first or last observation for continued playback.
@@ -4918,45 +4929,52 @@ export function initializeRasterViewer(
         }
     }
 
-    /** Authorize a future observation and capture its style without changing the current layer or analysis.
-     * @param {string} key Retained temporal view key.
-     * @param {string|{month:string}} destination Admitted UTC timestamp or the next populated month.
-     * @param {AbortSignal} signal Playback request lifetime.
-     * @return {Promise<{descriptor:Object,show:()=>void}|null>} Rendering descriptor and selection action, or null after a change of month, refresh or removal.
-     * @throws {Error} If the month lookup or publication fails.
+    /** Admit an exact selection from the whole series and supply its month to Map contents.
+     * @param {Object} temporal Retained temporal view.
+     * @param {string} time Actual UTC timestamp from the timeline.
+     * @return {boolean} Whether the index contains the requested time.
      */
-    async function prepareTemporalFrame(key, destination, signal) {
-        const record = mapLayers.getRecord(key);
-        const temporal = record?.state.temporal;
-        if (!temporal || signal.aborted) return null;
-        const times = temporal.times, variable = temporal.selection.variable;
-        /** @return {boolean} Whether the original view and admitted month still own this frame. */
-        const current = () => !signal.aborted && mapLayers.getRecord(key) === record && temporal.times === times;
-        let choices = null, time;
-        if (typeof destination === "string") {
-            if (!times.includes(destination)) return null;
-            time = destination;
-        } else {
-            if (!temporal.months.includes(destination.month)) return null;
-            choices = await loadTimes(temporal.item, variable, destination.month, signal);
-            time = choices.times[0];
-            if (!time || !current()) return null;
-        }
-        const starts = choices ? choices.interval_starts : temporal.intervalStarts;
+    function useObservationMonth(temporal, time) {
+        if (temporal.times.includes(time)) return true;
+        const axis = temporal.axis;
+        if (!axis) return false;
+        const index = axis.lower(Date.parse(time));
+        if (index === axis.count || axis.time(index) !== time) return false;
+        const month = observationDate(time, axis.period).slice(0, 7);
+        const choices = axis.monthChoices(month);
+        temporal.month = month;
+        temporal.times = choices.times;
+        temporal.intervalStarts = choices.interval_starts;
+        return true;
+    }
+
+    /** Prepare the exact future selection without changing the current month or source.
+     * @param {string} key Retained temporal view key.
+     * @param {string} time Exact Catalog observation anywhere on the axis.
+     * @param {AbortSignal} signal Lifetime of this buffered frame.
+     * @return {Promise<{descriptor:Object,show:()=>void}|null>} Prepared frame or null after cancellation or manual navigation.
+     * @throws {Error} If publication fails.
+     */
+    async function prepareTemporalFrame(key, time, signal) {
+        const record = mapLayers.getRecord(key), temporal = record?.state.temporal;
+        const axis = temporal?.axis;
+        if (!axis || signal.aborted) return null;
+        const index = axis.lower(Date.parse(time));
+        if (index === axis.count || axis.time(index) !== time) return null;
+        const revision = temporal.navigationRevision, variable = temporal.selection.variable;
+        /** @return {boolean} Whether this view, selection intent and source still own the frame. */
+        const current = () => !signal.aborted && mapLayers.getRecord(key) === record &&
+            temporal.axis === axis && temporal.navigationRevision === revision;
+        const starts = axis.starts ? {[time]: axis.start(index)} : undefined;
         const raster = temporalRaster(temporal.item, {variable, time}, true, starts);
         const publication = await publishRaster(raster, undefined, signal);
         if (!current()) return null;
         return {
             descriptor: rasterMapLayerAdapter.renderDescriptor({...record, publication}),
-            /** Apply this publication through the ordinary observation selection. @return {void} */
+            /** Apply the ready publication through ordinary source selection. @return {void} */
             show() {
                 if (!current()) return;
-                if (choices) {
-                    temporal.months = choices.months;
-                    temporal.month = choices.month;
-                    temporal.times = choices.times;
-                    temporal.intervalStarts = choices.interval_starts;
-                }
+                useObservationMonth(temporal, time);
                 void changeTemporalTime(record, time, publication);
             },
         };
@@ -4974,7 +4992,7 @@ export function initializeRasterViewer(
         if (presentation.isCurrent?.() === false) return null;
         const variable = selection?.variable ?? Object.keys(item.properties["cube:variables"])[0];
         const initial = selection?.time ? {variable, time: selection.time} : {variable};
-        const temporal = {item, selection: initial, unit: item.properties["cube:variables"][variable]?.unit,
+        const temporal = {item, selection: initial, axis: null, navigationRevision: 0, unit: item.properties["cube:variables"][variable]?.unit,
             pendingMonthChoice: initial.time ? undefined : {variable, edge: "first"},
             months: [], month: initial.time ? observationDate(initial.time, item.properties["eolab:time_labels"]).slice(0, 7) : "", times: [], request: null, loading: true, error: null,
             preserveRange: Boolean(presentation.appearance)};
@@ -4982,7 +5000,7 @@ export function initializeRasterViewer(
         temporal.controls = temporalControlsFactory({
             onVariableChange: variable => loadTemporalChoices(record, {variable, edge: "first"}),
             onMonthChange: month => selectTemporalMonth(record.entry.key, month, "first"),
-            onTimeChange: time => changeTemporalTime(record, time),
+            onTimeChange: time => selectTemporalTime(record.entry.key, time),
             onRetry: () => loadTemporalChoices(record),
         });
         const raster = temporalRaster(item, initial, false);
@@ -5007,6 +5025,8 @@ export function initializeRasterViewer(
             const request = temporal.request = new AbortController();
             temporal.loading = true;
             temporal.error = null;
+            temporal.axis = null;
+            temporal.navigationRevision++;
             selectTemporalObservation(record, temporal.selection, false);
             try {
                 const item = await getTemporalItem({collection: temporal.item.collection, id: temporal.item.id});

@@ -1,104 +1,117 @@
-/** Browse and play the published observations of one visible map layer. */
-import { hasExclusiveEnd, observationDate, observationLabel, observationMonthLabel } from "../observation-period.js";
+/** Browse and play the actual observations of one visible temporal map layer. */
+import {dateParts, drawTimeTicks, setOptions, TimelineDatePicker} from "./timeline-date-picker.js";
 
 /** @typedef {{key:string,visible:boolean,opacity:number,timeline?:import("./raster-viewer.js").TemporalMapTimeline|null}} TimelineLayer */
-/** @typedef {{time?:string,month?:string,edge?:"first"|"last"|"firstOfLastDay"}} Destination */
-
 const PLAYBACK_LOOKAHEAD = 5;
 
-/** Return an exact, compact observation label, preserving nonzero seconds.
- * @param {string} time ISO UTC timestamp.
- * @return {string} Timestamp with an explicit UTC suffix.
- */
-function utcLabel(time) {
-    return time.replace("T", " ").replace(/\.0+Z$/, "Z").replace(/:00Z$/, "Z").replace("Z", " UTC");
-}
-
-/** Replace option elements only when their values or labels change, preserving focus.
- * @param {HTMLSelectElement} select Retained control.
- * @param {string[][]} choices Value and label pairs.
- * @return {void}
- */
-function setOptions(select, choices) {
-    if (select.options.length === choices.length && choices.every(([value, label], index) =>
-        select.options[index].value === value && select.options[index].textContent === label)) return;
-    select.replaceChildren(...choices.map(([value, label]) => {
-        const option = select.ownerDocument.createElement("option");
-        option.textContent = label;
-        option.value = value;
-        return option;
-    }));
-}
-
-/** Own the map timeline controls, drag intent and upcoming playback frames. */
+/** Own the map timeline, including the user's preview and the lifetime of buffered frames. */
 export class TemporalScrubber {
-    /** Connect the map control to the same date selections as Map contents.
+    /** Connect the floating playback control to Catalog-backed raster selections.
      * @param {HTMLElement} root Timeline region inside the map.
      * @param {Object} actions Browser composition callbacks.
      * @param {(key:string,time:string)=>Promise<void>} actions.selectTime Show an admitted observation.
-     * @param {(key:string,month:string,edge:"first"|"last"|"firstOfLastDay")=>Promise<void>} actions.selectMonth Browse a populated month.
-     * @param {(key:string,destination:string|{month:string},signal:AbortSignal)=>Promise<(()=>void)|null>} actions.prepare Prepare a timestamp or the first frame of a month and return its display action.
+     * @param {(key:string,time:string,signal:AbortSignal)=>Promise<(()=>void)|null>} actions.prepare Prepare a publication and its viewport tiles.
+     * @param {HTMLButtonElement} [actions.toggleButton] More map tools visibility control.
+     * @param {{read:()=>string|null,write:(value:string)=>boolean}} [actions.storage] Browser visibility preference.
      */
     constructor(root, actions) {
         this.root = root;
         this.actions = actions;
-        this.controls = Object.fromEntries([...root.querySelectorAll("[data-timeline]")].map(node => [node.dataset.timeline, node]));
-        this.ticks = root.querySelector("datalist");
+        this.controls = Object.fromEntries([...root.querySelectorAll("[data-timeline]")].map(n => [n.dataset.timeline, n]));
+        const c = this.controls;
         this.layers = [];
         this.layer = null;
         this.displayed = new Map();
         this.phase = "idle";
         this.frames = new Map();
         this.playing = false;
-        this.playbackError = "";
+        this.replay = false;
+        this.error = "";
         this.clock = null;
         this.action = null;
-        this.dragTime = null;
-        this.dragPreview = null;
-        this.dragTimer = null;
+        this.preview = null;
+        this.enabled = actions.storage?.read() !== "hidden";
         this.events = new AbortController();
         const options = {signal: this.events.signal};
-        const {layer, month, stride, back, forward, play, time} = this.controls;
-        layer.addEventListener("change", () => this.#chooseLayer(layer.value), options);
-        month.addEventListener("change", () => this.#manual({month: month.value, edge: "first"}), options);
-        stride.addEventListener("change", () => { this.pause(); this.#render(); }, options);
-        back.addEventListener("click", () => this.#manual(this.#neighbor(-1)), options);
-        forward.addEventListener("click", () => this.#manual(this.#neighbor(1)), options);
-        play.addEventListener("click", () => {
+        this.picker = new TimelineDatePicker(c, time => this.#select(time), options.signal);
+        c.layer.addEventListener("change", () => this.#chooseLayer(c.layer.value), options);
+        c.stride.addEventListener("change", () => { this.pause(); this.#render(); }, options);
+        c.speed.addEventListener("change", () => { clearTimeout(this.clock); this.clock = null; this.#render(); }, options);
+        c.back.addEventListener("click", () => this.#select(this.#neighbor(-1)), options);
+        c.forward.addEventListener("click", () => this.#select(this.#neighbor(1)), options);
+        c.play.addEventListener("click", () => {
             if (this.playing) this.pause();
-            else { this.playbackError = ""; this.playing = true; }
+            else {
+                this.picker.close();
+                this.error = "";
+                this.playing = true;
+                this.replay = !this.#neighbor(1);
+            }
             this.#render();
         }, options);
-        time.addEventListener("input", () => {
-            if (!this.layer.timeline.times.length) return;
-            if (!this.dragTime) this.pause();
-            this.dragTime = this.#nearest(time.valueAsNumber);
+        c.jump.addEventListener("click", () => {
+            if (!c.picker.hidden) { this.picker.close(true); return; }
+            this.pause();
             this.#render();
-            this.#scheduleDrag();
+            const drawn = this.#drawn();
+            this.picker.open(this.layer.timeline, drawn?.time ?? this.layer.timeline.time, Boolean(drawn));
         }, options);
-        time.addEventListener("change", () => this.#commitDrag(), options);
-        time.addEventListener("keydown", event => {
+        c.time.addEventListener("input", () => {
+            const axis = this.layer?.timeline.axis;
+            if (!axis) return;
+            if (this.preview === null) { this.pause(); this.picker.close(); }
+            this.preview = axis.nearest(c.time.valueAsNumber);
+            this.#render();
+        }, options);
+        c.time.addEventListener("change", () => {
+            const axis = this.layer?.timeline.axis;
+            if (axis) this.#select(axis.time(this.preview ?? axis.nearest(c.time.valueAsNumber)));
+        }, options);
+        c.time.addEventListener("pointercancel", () => { this.preview = null; this.#render(); }, options);
+        c.time.addEventListener("pointermove", event => {
+            if (this.preview !== null || this.playing || !c.picker.hidden || event.pointerType !== "mouse") return;
+            const axis = this.layer?.timeline.axis;
+            if (!axis) return;
+            const box = c.time.getBoundingClientRect(), half = 8;
+            const ratio = (event.clientX - box.left - half) / Math.max(1, box.width - 2 * half);
+            this.#bubble(axis.nearest(axis.keys.at(0) + ratio * (axis.keys.at(axis.count - 1) - axis.keys.at(0))));
+        }, options);
+        c.time.addEventListener("pointerleave", () => { if (this.preview === null) c.bubble.hidden = true; }, options);
+        c.time.addEventListener("keydown", event => {
+            const axis = this.layer?.timeline.axis;
+            if (!axis) return;
             const direction = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1}[event.key];
-            const times = this.layer.timeline.times;
-            const target = direction ? this.#neighbor(direction) : event.key === "Home" ? {time: times[0]}
-                : event.key === "End" ? {time: times.at(-1)} : null;
-            if (direction || target) {
+            if (direction || event.key === "Home" || event.key === "End") {
                 event.preventDefault();
-                this.#manual(target);
+                this.#select(direction ? this.#neighbor(direction) : axis.time(event.key === "Home" ? 0 : axis.count - 1));
             }
         }, options);
-        root.addEventListener("keydown", event => event.stopPropagation(), options);
+        root.addEventListener("keydown", event => {
+            event.stopPropagation();
+            if (event.key === "Escape" && !c.picker.hidden) this.picker.close(true);
+        }, options);
+        root.ownerDocument.addEventListener("pointerdown", event => {
+            if (!c.picker.hidden && !c.picker.contains(event.target) && !c.jump.contains(event.target)) this.picker.close();
+        }, options);
         root.ownerDocument.addEventListener("visibilitychange", () => {
             if (root.ownerDocument.hidden) { this.pause(); this.#render(); }
         }, options);
+        actions.toggleButton?.addEventListener("click", () => {
+            this.enabled = !this.enabled;
+            actions.storage?.write(this.enabled ? "shown" : "hidden");
+            this.pause();
+            this.picker.close();
+            this.#chooseLayer(this.layer?.key);
+        }, options);
         this.resize = new root.ownerDocument.defaultView.ResizeObserver(() => {
             root.parentElement.style.setProperty("--timeline-height", (root.offsetHeight + 22) + "px");
+            if (this.layer?.timeline.axis && !root.hidden && this.tickWidth !== c.rail.clientWidth) this.#ticks();
         });
         this.resize.observe(root);
     }
 
-    /** Follow visible temporal views in drawing order, retaining the user's named view across reorders.
-     * @param {TimelineLayer[]} layers Current Map contents snapshots, topmost first.
+    /** Follow visible temporal views while retaining the chosen view across reorders.
+     * @param {TimelineLayer[]} layers Current Map contents snapshots in drawing order.
      * @return {void}
      */
     setLayers(layers) {
@@ -106,9 +119,9 @@ export class TemporalScrubber {
         this.#chooseLayer(this.layer?.key);
     }
 
-    /** Report the actual loaded map, independently of date availability and raster publication.
+    /** Report what has actually drawn in the viewport, independently of publication.
      * @param {{phase:string}} status Current drawing status.
-     * @param {Map<string,{time:string,variable:string,intervalStart?:string,outsideViewport?:boolean}>} displayed Observations drawn or confirmed outside the viewport, by view.
+     * @param {Map<string,{time:string,variable:string,intervalStart?:string,outsideViewport?:boolean}>} displayed Drawn or out-of-viewport frames.
      * @return {void}
      */
     setMapStatus(status, displayed) {
@@ -117,24 +130,23 @@ export class TemporalScrubber {
         this.#render();
     }
 
-    /** Release speculative work and pending navigation while keeping the selected map observation.
+    /** Cancel the timer and every speculative frame, retaining the selected observation.
      * @return {void}
      */
     pause() {
         this.playing = false;
-        this.playbackError = "";
+        this.replay = false;
+        this.error = "";
         this.action = null;
+        this.preview = null;
         clearTimeout(this.clock);
         this.clock = null;
-        clearTimeout(this.dragTimer);
-        this.dragTimer = null;
-        this.dragTime = null;
-        this.dragPreview = null;
+        this.controls.bubble.hidden = true;
         for (const frame of this.frames.values()) frame.controller.abort();
         this.frames.clear();
     }
 
-    /** Detach DOM observers and release every pending frame. @return {void} */
+    /** Detach controls and release buffered publications and tiles. @return {void} */
     destroy() {
         this.pause();
         this.events.abort();
@@ -142,214 +154,157 @@ export class TemporalScrubber {
         this.root.hidden = true;
     }
 
-    /** Show the selected layer's dates and update navigation when its layer or dates change.
-     * @param {string|undefined} key Preferred visible view key.
+    /** Apply a view change or row selection without interrupting playback's own updates.
+     * @param {string} [key] Preferred temporal view.
      * @return {void}
      */
     #chooseLayer(key) {
-        const previous = this.layer;
-        const layer = this.layers.find(candidate => candidate.key === key) ?? this.layers[0];
-        const before = previous?.timeline, next = layer?.timeline;
-        const changedView = !next || layer.key !== previous?.key || next.variable !== before?.variable;
-        const crossingMonth = this.action?.showing && this.action.month && this.action.month === next?.month;
-        if (changedView ||
-            (!crossingMonth && (next.month !== before.month || next.times !== before.times ||
-                (next.time !== before.time && this.action?.time !== next.time && this.dragPreview !== next.time)))) this.pause();
-        this.layer = layer;
-        this.root.hidden = !layer;
-        if (!layer) return;
-        setOptions(this.controls.layer, this.layers.map((item, i) => [item.key,
-            (this.layers.length > 1 ? (i + 1) + ". " : "") + item.timeline.name + " · " + item.timeline.variableLabel]));
-        this.controls.layer.value = layer.key;
-        this.controls.monthCaption.textContent = ["year", "calendar_year"].includes(next.period) ? "Year" : "Month";
-        const availableMonthsChanged = next.months !== before?.months;
-        if (availableMonthsChanged || next.period !== before?.period) {
-            setOptions(this.controls.month, next.months.map(month => [month, observationMonthLabel(month, next.period)]));
+        const old = this.layer, before = old?.timeline;
+        this.layer = this.layers.find(layer => layer.key === key) ?? this.layers[0];
+        const next = this.layer?.timeline;
+        const changedAxis = next?.axis !== before?.axis || this.layer?.key !== old?.key;
+        if (changedAxis) this.tickWidth = undefined;
+        if (!next || changedAxis || next.navigationRevision !== before?.navigationRevision ||
+            (next.time !== before?.time && this.action?.time !== next.time)) {
+            this.pause(); this.picker.close();
         }
-        if (availableMonthsChanged || next.month !== before?.month) {
-            this.previousMonth = next.months.findLast(month => month < next.month);
-            this.nextMonth = next.months.find(month => month > next.month);
+        const toggle = this.actions.toggleButton;
+        this.root.hidden = !next || !this.enabled;
+        if (toggle) {
+            toggle.hidden = !next;
+            toggle.textContent = this.enabled ? "Hide map timeline" : "Show map timeline";
+            toggle.setAttribute("aria-expanded", String(!this.root.hidden));
         }
-        this.controls.month.value = next.month;
-        if (next.times !== before?.times || next.period !== before?.period) {
-            this.epochs = next.times.map(Date.parse);
-            const offset = hasExclusiveEnd(next.period) ? 1 : 0;
-            let previousDay;
-            this.days = next.times.filter((_, index) => {
-                const day = Math.floor((this.epochs[index] - offset) / 86400000);
-                const first = day !== previousDay;
-                previousDay = day;
-                return first;
-            });
-            this.controls.time.min = this.epochs[0] ?? 0;
-            this.controls.time.max = this.epochs.at(-1) ?? 0;
-            this.ticks.replaceChildren(...(next.times.length <= 31 ? next.times : this.days).map(time => {
-                const mark = this.root.ownerDocument.createElement("option");
-                mark.value = String(Date.parse(time));
-                return mark;
-            }));
-        }
+        if (this.root.hidden) return;
+        const c = this.controls;
+        setOptions(c.layer, this.layers.map((layer, i) => [layer.key, (this.layers.length > 1 ? (i + 1) + ". " : "") +
+            layer.timeline.name + " · " + layer.timeline.variableLabel]));
+        c.layer.value = this.layer.key;
+        if (next.axis && (changedAxis || this.tickWidth !== c.rail.clientWidth)) this.#ticks();
         this.#render();
     }
 
-    /** Find the actual label nearest the thumb's position on the elapsed-time scale.
-     * @param {number} instant UTC epoch milliseconds.
-     * @return {string} Admitted label, favoring the earlier observation on ties.
-     */
-    #nearest(instant) {
-        const after = this.epochs.findIndex(epoch => epoch >= instant);
-        const index = after < 0 ? this.epochs.length - 1 :
-            after > 0 && instant - this.epochs[after - 1] <= this.epochs[after] - instant ? after - 1 : after;
-        return this.layer.timeline.times[index];
+    /** Set elapsed-time bounds and draw the marks that fit the track. @return {void} */
+    #ticks() {
+        const c = this.controls, axis = this.layer.timeline.axis;
+        this.tickWidth = c.rail.clientWidth;
+        c.time.min = axis.keys.at(0);
+        c.time.max = axis.keys.at(axis.count - 1);
+        drawTimeTicks(c, axis, this.tickWidth, time => this.#select(time));
     }
 
-    /** Find the next or previous observation even when the selected month is missing.
-     * @param {-1|1} direction Backward or forward.
-     * @param {string} [from] Starting UTC label, defaulting to the selected observation.
-     * @return {Destination|null} Time, populated month and edge, or end of coverage.
+    /** @return {Object|null} Frame actually visible for the selected variable. */
+    #drawn() {
+        const frame = this.displayed.get(this.layer.key);
+        return frame?.variable === this.layer.timeline.variable && !frame.outsideViewport ? frame : null;
+    }
+
+    /** @param {number} direction Positive for forward, negative for backward.
+     * @param {string} [from] UTC key to step from.
+     * @return {string|null} Adjacent actual time at the selected step.
      */
     #neighbor(direction, from = this.layer.timeline.time) {
-        const {times, period} = this.layer.timeline;
-        const daily = this.controls.stride.value === "day";
-        const candidates = daily ? this.days : times;
-        const coordinate = t => daily ? observationDate(t, period) : t;
-        const origin = coordinate(from);
-        const time = direction > 0 ? candidates.find(t => coordinate(t) > origin)
-            : candidates.findLast(t => coordinate(t) < origin);
-        if (time) return {time};
-        const adjacent = direction > 0 ? this.nextMonth : this.previousMonth;
-        return adjacent ? {month: adjacent, edge: direction > 0 ? "first" : daily ? "firstOfLastDay" : "last"} : null;
+        return this.layer.timeline.axis?.neighbor(from, this.controls.stride.value, direction) ?? null;
     }
 
-    /** Sample a moving thumb without starting another preview until the current one has drawn.
+    /** Select a real time and supersede every pending playback or drag request.
+     * @param {string|null} time Chosen UTC key or null at a range edge.
      * @return {void}
      */
-    #scheduleDrag() {
-        if (this.dragTimer !== null || this.dragPreview || this.dragTime === this.layer.timeline.time) return;
-        this.dragTimer = setTimeout(() => {
-            this.dragTimer = null;
-            if (this.dragTime === this.layer.timeline.time) return;
-            this.dragPreview = this.dragTime;
-            void this.actions.selectTime(this.layer.key, this.dragPreview);
-        }, 70);
-    }
-
-    /** Commit the final thumb position immediately, superseding a slow intermediate preview. @return {void} */
-    #commitDrag() {
-        if (this.dragTime) this.#manual({time: this.dragTime});
-    }
-
-    /** Select a time or month directly, superseding speculative playback and stale drag events.
-     * @param {Destination|null} target Observation or month edge.
-     * @return {void}
-     */
-    #manual(target) {
-        this.pause();
-        if (target?.month) void this.actions.selectMonth(this.layer.key, target.month, target.edge);
-        else if (target?.time && target.time !== this.layer.timeline.time) void this.actions.selectTime(this.layer.key, target.time);
+    #select(time) {
+        this.pause(); this.picker.close();
+        if (time && time !== this.layer.timeline.time) void this.actions.selectTime(this.layer.key, time);
         this.#render();
     }
 
-    /** Test whether playback can leave the selected observation, including an empty viewport.
-     * @return {boolean} Whether the published observation is drawn or has no tiles to draw here.
+    /** Place a preview inside the track while pointing at its exact observation.
+     * @param {number} index Zero-based observation.
+     * @return {void}
      */
+    #bubble(index) {
+        const c = this.controls, {axis, period} = this.layer.timeline;
+        const fraction = (axis.keys.at(index) - axis.keys.at(0)) / (axis.keys.at(axis.count - 1) - axis.keys.at(0) || 1);
+        c.bubbleDate.textContent = dateParts(axis.time(index), period, axis.start(index)).filter(Boolean).join(" · ");
+        c.bubble.hidden = false;
+        const half = c.rail.ownerDocument.defaultView.matchMedia?.("(pointer: coarse)").matches ? 9 : 8;
+        const pin = half + fraction * (c.rail.clientWidth - half * 2), width = c.bubble.offsetWidth;
+        const left = Math.max(0, Math.min(pin - width / 2, c.rail.clientWidth - width));
+        c.bubble.style.left = left + "px";
+        c.bubble.style.setProperty("--timeline-tip-x", Math.max(5, Math.min(pin - left, width - 5)) + "px");
+    }
+
+    /** @return {boolean} Whether the chosen raster has drawn or lies outside this viewport. */
     #selectionReady() {
-        const selected = this.layer.timeline, drawn = this.displayed.get(this.layer.key);
-        return !selected.loading && selected.layerName !== null &&
-            drawn?.variable === selected.variable && drawn.time === selected.time;
+        const t = this.layer.timeline, frame = this.displayed.get(this.layer.key);
+        return !t.loading && t.layerName != null && frame?.variable === t.variable && frame.time === t.time;
     }
 
-    /** Update timeline navigation, loading progress and the time shown on the map after its raster has drawn.
-     * @return {void}
-     */
+    /** Update playback, track and on-map caption from selection and tile readiness. @return {void} */
     #render() {
-        if (!this.layer) return;
-        const t = this.layer.timeline, c = this.controls;
-        const drawn = this.displayed.get(this.layer.key);
-        const onMapTime = drawn?.variable === t.variable && !drawn.outsideViewport ? drawn.time : null;
+        if (!this.layer || this.root.hidden) return;
+        const c = this.controls, t = this.layer.timeline, axis = t.axis;
+        const frame = this.displayed.get(this.layer.key), drawn = this.#drawn();
         const ready = this.#selectionReady();
-        const failed = t.error || (!ready && !t.loading && t.layerName && ["error", "incomplete"].includes(this.phase));
-        if (this.dragPreview === t.time && (ready || failed)) {
-            this.dragPreview = null;
-            this.#scheduleDrag();
-        }
+        const failed = t.error || (!ready && !t.loading && t.layerName && ["incomplete", "error"].includes(this.phase));
         if (failed && this.playing) this.pause();
-        const target = this.dragTime ?? t.time;
-        if (t.times.length) c.time.value = Date.parse(target);
-        c.time.setAttribute("aria-valuetext", observationLabel(target, t.period, t.intervalStarts?.[target]) ?? utcLabel(target));
-        c.month.disabled = !t.months.length;
-        const next = this.#neighbor(1), previous = this.#neighbor(-1);
-        c.time.disabled = t.times.length < 2 && !next && !previous;
-        c.back.disabled = !previous;
-        c.forward.disabled = !next;
-        c.play.disabled = !this.playing && (!next || !ready || Boolean(failed));
-        c.play.textContent = this.playing ? "Pause" : "Play";
-        c.display.textContent = onMapTime ? "On map · " + (observationLabel(onMapTime, t.period, drawn.intervalStart) ?? utcLabel(onMapTime)) : "";
-        const pending = this.dragTime ?? this.action?.time ?? t.time;
-        const dateStatus = t.month ? "Loading dates for " + observationMonthLabel(t.month, t.period) : "Loading available dates…";
-        const message = t.error || this.playbackError || (failed ? "This observation could not be drawn. Retry the map or choose another time." :
-            t.loading && !t.times.length ? dateStatus :
-                (!ready || pending !== t.time || (this.action?.month && this.action.month !== t.month)) ? "Loading raster…" : "");
-        if (c.status.textContent !== message) c.status.textContent = message;
-        if (next?.time) {
-            const seconds = (Date.parse(next.time) - Date.parse(t.time)) / 1000;
-            const unit = seconds % 86400 === 0 ? ["day", 86400] : seconds % 3600 === 0 ? ["hour", 3600] :
-                seconds % 60 === 0 ? ["minute", 60] : ["second", 1];
-            const count = seconds / unit[1];
-            c.gap.textContent = "Next · " + count + " " + unit[0] + (count === 1 ? "" : "s") + " later";
-        } else c.gap.textContent = next ? (t.period ? "Next · " : "Next month · ") +
-            observationMonthLabel(next.month, t.period) : "End of available dates";
-        if (!this.playing || this.action || !ready) return;
-        if (!next) { this.pause(); c.play.textContent = "Play"; c.play.disabled = true; return; }
-        for (let target = next; target && this.frames.size < PLAYBACK_LOOKAHEAD; target = this.#neighbor(1, target.time)) {
-            this.#prepare(target);
-            // The new month's other dates are available once its first observation is shown.
-            if (target.month) break;
-        }
-        this.clock ??= setTimeout(() => { this.clock = null; void this.#advance(); }, 167);
-    }
-
-    /** Reuse a pending frame or prepare a timestamp or the first observation in the next month.
-     * @param {Destination} target Next playback destination.
-     * @return {{controller:AbortController,ready:Promise<(()=>void)|null>}} Cancellable work and its display action.
-     */
-    #prepare(target) {
-        const key = target.time ?? target.month;
-        if (!this.frames.has(key)) {
-            const controller = new AbortController();
-            const destination = target.time ?? {month: target.month};
-            const ready = this.actions.prepare(this.layer.key, destination, controller.signal).catch(() => null);
-            this.frames.set(key, {controller, ready});
-        }
-        return this.frames.get(key);
-    }
-
-    /** Advance after the frame interval and tile readiness, holding the drawn observation during buffering.
-     * @return {Promise<void>} Completion after selection or cancellation.
-     */
-    async #advance() {
-        if (!this.playing || !this.#selectionReady()) return;
-        const target = this.#neighbor(1);
-        if (!target) return;
-        const action = this.action = {...target, showing: false};
-        this.#render();
-        const frame = this.#prepare(target);
-        try {
-            const show = await frame.ready;
-            if (this.action !== action) return;
-            this.frames.delete(target.time ?? target.month);
-            if (show) {
-                action.showing = true;
-                show();
-            } else if (target.time) await this.actions.selectTime(this.layer.key, target.time);
-            else {
-                this.pause();
-                this.playbackError = "Could not load the next month. Press Play to retry or choose another month.";
-                this.#render();
+        const next = this.#neighbor(1);
+        if (this.playing && !next && !this.replay && !this.action && ready) this.pause();
+        const [date, clock] = drawn ? dateParts(drawn.time, t.period, drawn.intervalStart) :
+            [frame?.outsideViewport && ready ? "Outside map area" : failed ? "Unavailable" : "Loading…", ""];
+        c.onDate.textContent = date; c.onHour.textContent = clock; c.onHour.hidden = !clock;
+        c.jump.setAttribute("aria-label", "Jump to date. On map, " + [date, clock].filter(Boolean).join(" "));
+        c.jump.disabled = !axis;
+        c.back.disabled = !this.#neighbor(-1); c.forward.disabled = !next;
+        c.time.disabled = !axis || (axis.count < 2 && t.time === axis.time(0));
+        c.play.disabled = !this.playing && (!axis || !ready || Boolean(failed) || (!next && axis.time(0) === t.time));
+        const action = this.playing ? "Pause" : next ? "Play" : "Replay";
+        c.play.setAttribute("aria-label", action); c.play.title = action;
+        c.playGlyph.textContent = this.playing ? "⏸︎" : "▶︎";
+        c.status.textContent = t.error || this.error || (failed ? "Could not draw this observation. Retry the map or choose another date." : "");
+        if (axis) {
+            const time = this.preview === null ? t.time : axis.time(this.preview);
+            c.time.value = Date.parse(time);
+            c.time.setAttribute("aria-valuetext", dateParts(time, t.period, this.preview === null ?
+                t.intervalStart : axis.start(this.preview)).filter(Boolean).join(" · "));
+            const fraction = (Date.parse(time) - axis.keys.at(0)) / (axis.keys.at(axis.count - 1) - axis.keys.at(0) || 1);
+            c.rail.style.setProperty("--timeline-progress", Math.min(1, Math.max(0, fraction)) * 100 + "%");
+            if (this.preview !== null) this.#bubble(this.preview);
+            for (const label of c.ticks.children) {
+                if (label.value) label.setAttribute("aria-pressed", String(label.value === drawn?.time));
             }
-        } finally {
-            frame.controller.abort();
-            if (this.action === action) { this.action = null; this.#render(); }
         }
+        if (!this.playing || this.action || !ready) return;
+        const target = this.replay ? axis.time(0) : next;
+        for (let time = target; time && this.frames.size < PLAYBACK_LOOKAHEAD; time = this.#neighbor(1, time)) {
+            if (!this.frames.has(time)) {
+                const controller = new AbortController();
+                const ready = this.actions.prepare(this.layer.key, time, controller.signal).catch(() => null);
+                this.frames.set(time, {controller, ready});
+            }
+        }
+        this.clock ??= setTimeout(() => { this.clock = null; void this.#advance(target); }, 1000 / Number(c.speed.value));
+    }
+
+    /** Display the next frame only after its own timer, publication and tiles are ready.
+     * @param {string} time Next chronological UTC key.
+     * @return {Promise<void>} Completion after adoption, cancellation or a retryable error.
+     */
+    async #advance(time) {
+        const frame = this.frames.get(time);
+        if (!frame || !this.playing || !this.#selectionReady()) return;
+        const action = this.action = {time};
+        const show = await frame.ready;
+        if (this.action !== action) return;
+        if (!this.#selectionReady()) { this.action = null; return; }
+        this.frames.delete(time);
+        this.replay = false;
+        if (show) show();
+        else {
+            this.pause();
+            this.error = "Could not load the next observation. Press Play to retry or choose another date.";
+        }
+        frame.controller.abort();
+        if (this.action === action) this.action = null;
+        this.#render();
     }
 }

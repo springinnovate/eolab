@@ -631,6 +631,11 @@ def test_catalog_time_choices_follow_actual_labels_and_explicit_refresh(
             "month": "2000-02",
             "times": ["2000-02-01T00:00:00.000Z", "2000-02-01T02:00:00.000Z"],
         }
+        timeline = api.post(
+            "/api/catalog/temporal-times", json={**query, "includeTimeline": True}
+        )
+        assert timeline.status_code == 200, timeline.text
+        assert timeline.json()["timeline"]["times"] == [[949356000, 7200, 3]]
         assert str(era5_archive) not in latest.text
         january = api.post(
             "/api/catalog/temporal-times", json={**query, "month": "2000-01"}

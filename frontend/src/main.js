@@ -982,7 +982,8 @@ async function initializeCatalog(
     L.DomEvent.disableScrollPropagation(timelineRoot);
     const timeline = new TemporalScrubber(timelineRoot, {
         selectTime: (key, time) => rasterVisualization.selectTemporalTime(key, time),
-        selectMonth: (key, month, edge) => rasterVisualization.selectTemporalMonth(key, month, edge),
+        toggleButton: document.querySelector("#toggle-map-timeline"),
+        storage: new SavedMapViewLocalStorage(undefined, "eolab.timeline-visibility.v1"),
         prepare: async (key, destination, signal) => {
             const frame = await rasterVisualization.prepareTemporalFrame(key, destination, signal);
             if (!frame) return null;

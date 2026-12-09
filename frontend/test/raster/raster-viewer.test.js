@@ -6325,8 +6325,8 @@ test("independent temporal views preserve explicit saved selections and reset ra
 });
 
 test("timeline selections reuse the row, consume only admitted prepared times and browse actual month boundaries", async () => {
-    const jan = ["2020-01-02T00:00:00Z", "2020-01-24T00:00:00Z", "2020-01-24T02:00:00Z"];
-    const may = ["2020-05-06T03:00:00Z"], publications = [];
+    const jan = ["2020-01-02T00:00:00.000Z", "2020-01-24T00:00:00.000Z", "2020-01-24T02:00:00.000Z"];
+    const may = ["2020-05-06T03:00:00.000Z"], publications = [];
     const firstRange = createDeferred();
     let failLookup = false;
     const f = temporalFixture({
@@ -6338,7 +6338,7 @@ test("timeline selections reuse the row, consume only admitted prepared times an
         },
         loadTimes: async (_item, _variable, month = "2020-01") => {
             if (failLookup) throw new Error("Dates temporarily unavailable");
-            return {month, months: ["2020-01", "2020-05"], times: [...(month === "2020-01" ? jan : may)]};
+            return {month, months: ["2020-01", "2020-05"], timeline: {times: [...jan, ...may].map(time => [Date.parse(time) / 1000, 0, 1])}, times: [...(month === "2020-01" ? jan : may)]};
         },
         publishRaster: async raster => {
             publications.push(raster.source.time);
@@ -6348,7 +6348,7 @@ test("timeline selections reuse the row, consume only admitted prepared times an
     try {
         const row = await f.viewer.showTemporal(temporalItem()), key = row.entry.key;
         const signal = new AbortController().signal;
-        assert.equal(await f.viewer.prepareTemporalFrame(key, may[0], signal), null);
+        assert.equal(await f.viewer.prepareTemporalFrame(key, "2020-05-06T04:00:00.000Z", signal), null);
         const frame = await f.viewer.prepareTemporalFrame(key, jan[1], signal);
         assert.equal(f.temporalViews[0].state.time, jan[0], "preparing must leave the original source selected");
         assert.equal(frame.descriptor.layerName, jan[1]);
@@ -6509,20 +6509,17 @@ test("saving, copying and undoing removal during a failed variable switch restor
     } finally { fixture.destroy(); }
 });
 
-test("playback changes the selected month and analysis source only when its prepared frame is shown", async () => {
-    const jan = "2020-01-31T23:59:59Z", may = "2020-05-01T00:00:01Z";
-    const months = ["2020-01", "2020-05"], lookups = [], publications = [];
+test("playback changes month and analysis only when consecutive prepared frames are shown", async () => {
+    const jan = "2020-01-31T23:59:59.000Z", may = "2020-05-01T00:00:01.000Z", july = "2021-07-12T08:00:00.000Z";
+    const dates = [jan, may, july], months = dates.map(time => time.slice(0, 7)), lookups = [], publications = [];
     const f = temporalFixture({
-        loadTimes: async (_item, _variable, month = months[0], signal) => {
-            if (month === months[1]) {
-                const pending = createDeferred();
-                lookups.push({...pending, signal});
-                await pending.promise;
-            }
-            return {months, month, times: [month === months[0] ? jan : may]};
+        loadTimes: async (_item, _variable, month = months[0], _signal, includeTimeline) => {
+            lookups.push(month);
+            assert.equal(includeTimeline, true);
+            return {months, month, times: [jan], timeline: {times: dates.map(time => [Date.parse(time) / 1000, 0, 1])}};
         },
         publishRaster: async (raster, _fetch, signal) => {
-            if (raster.source.time === may) {
+            if (raster.source.time !== jan) {
                 const pending = createDeferred();
                 publications.push({...pending, signal});
                 await pending.promise;
@@ -6531,31 +6528,28 @@ test("playback changes the selected month and analysis source only when its prep
         },
     });
     try {
-        const row = await f.viewer.showTemporal(temporalItem());
-        const target = {month: months[1]}, first = new AbortController();
-        const searching = f.viewer.prepareTemporalFrame(row.entry.key, target, first.signal);
-        assert.equal(lookups.length, 1, "search the next populated month before selecting it");
-        first.abort(); lookups[0].resolve();
-        assert.equal(await searching, null);
-        assert.equal(publications.length, 0, "a cancelled lookup cannot publish its result");
-        const second = new AbortController();
-        const publishing = f.viewer.prepareTemporalFrame(row.entry.key, target, second.signal);
-        lookups[1].resolve(); await flushPromises();
-        second.abort(); publications[0].resolve();
-        assert.equal(await publishing, null);
+        const row = await f.viewer.showTemporal(temporalItem()), key = row.entry.key;
+        const cancelled = new AbortController();
+        const obsolete = f.viewer.prepareTemporalFrame(key, may, cancelled.signal);
+        cancelled.abort(); publications[0].resolve(); assert.equal(await obsolete, null);
+        const signal = new AbortController().signal;
+        const frames = [may, july].map(time => f.viewer.prepareTemporalFrame(key, time, signal));
+        publications[2].resolve(); publications[1].resolve();
+        const [first, second] = await Promise.all(frames);
         assert.equal(f.viewer.exportTemporal(row).temporalSource.time, jan);
         assert.equal(row.publication.layerName, jan);
         assert.equal(f.temporalViews[0].state.month, months[0]);
-        const ready = f.viewer.prepareTemporalFrame(row.entry.key, target, new AbortController().signal);
-        lookups[2].resolve(); await flushPromises(); publications[1].resolve();
-        const frame = await ready;
-        assert.equal(f.viewer.exportTemporal(row).temporalSource.time, jan);
-        frame.show();
+        first.show();
         assert.equal(f.viewer.exportTemporal(row).temporalSource.time, may);
         assert.equal(row.publication.layerName, may);
         assert.equal(f.temporalViews[0].state.month, months[1]);
         assert.deepEqual(f.temporalViews[0].state.times, [may]);
-        assert.equal(publications.length, 2, "showing the prepared frame reuses its publication");
+        second.show();
+        assert.equal(f.viewer.exportTemporal(row).temporalSource.time, july);
+        assert.equal(row.publication.layerName, july);
+        assert.deepEqual(f.temporalViews[0].state.times, [july]);
+        assert.deepEqual(lookups, [months[0]], "both future months were admitted by the initial index");
+        assert.equal(publications.length, 3, "neither adoption republishes its observation");
     } finally { f.destroy(); }
 });
 
@@ -6663,7 +6657,10 @@ test("switching explicit intervals commits pending style with its original frame
     item.properties["eolab:time_labels"] = "explicit";
     const ends = {"2024-02": "2024-03-01T00:00:00.000Z", "2024-03": "2024-04-01T00:00:00.000Z"};
     const h = temporalFixture({clock, loadTimes: async (_item, _variable, month = "2024-02") =>
-        ({months: Object.keys(ends), month, times: [ends[month]], interval_starts: {[ends[month]]: month + "-07T01:14:02.000Z"}})});
+        ({months: Object.keys(ends), month, times: [ends[month]], timeline: {
+            times: Object.values(ends).map(end => [Date.parse(end) / 1000, 0, 1]),
+            starts: Object.keys(ends).map(m => [Date.parse(m + "-07T01:14:02Z") / 1000, 0, 1]),
+        }, interval_starts: {[ends[month]]: month + "-07T01:14:02.000Z"}})});
     t.after(() => h.destroy());
     const row = await h.viewer.showTemporal(item);
     h.viewer.openStyle(row.entry.key);
@@ -6673,7 +6670,7 @@ test("switching explicit intervals commits pending style with its original frame
     assert.equal(row.state.temporal.selection.time, ends["2024-03"]);
     assert.equal(row.state.rasterStyle.midpointOpacity, 0.25);
     assert.equal(h.mapLayers.snapshots()[0].observationPeriod.startTime, "2024-03-07T01:14:02");
-    const prepared = await h.viewer.prepareTemporalFrame(row.entry.key, {month: "2024-02"}, new AbortController().signal);
+    const prepared = await h.viewer.prepareTemporalFrame(row.entry.key, ends["2024-02"], new AbortController().signal);
     prepared.show();
     assert.equal(h.mapLayers.snapshots()[0].observationPeriod.startTime, "2024-02-07T01:14:02");
 });
