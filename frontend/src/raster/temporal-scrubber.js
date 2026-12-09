@@ -11,7 +11,7 @@ export class TemporalScrubber {
      * @param {Object} actions Browser composition callbacks.
      * @param {(key:string,time:string)=>Promise<void>} actions.selectTime Show an admitted observation.
      * @param {(key:string,time:string,signal:AbortSignal)=>Promise<(()=>void)|null>} actions.prepare Prepare a publication and its viewport tiles.
-     * @param {HTMLButtonElement} [actions.toggleButton] More map tools visibility control.
+     * @param {HTMLButtonElement} actions.openButton Map-corner button that reopens a collapsed timeline.
      * @param {{read:()=>string|null,write:(value:string)=>boolean}} [actions.storage] Browser visibility preference.
      */
     constructor(root, actions) {
@@ -30,7 +30,7 @@ export class TemporalScrubber {
         this.clock = null;
         this.action = null;
         this.preview = null;
-        this.enabled = actions.storage?.read() !== "hidden";
+        this.expanded = actions.storage?.read() !== "hidden";
         this.events = new AbortController();
         const options = {signal: this.events.signal};
         this.picker = new TimelineDatePicker(c, time => this.#select(time), options.signal);
@@ -96,15 +96,11 @@ export class TemporalScrubber {
         root.ownerDocument.addEventListener("visibilitychange", () => {
             if (root.ownerDocument.hidden) { this.pause(); this.#render(); }
         }, options);
-        actions.toggleButton?.addEventListener("click", () => {
-            this.enabled = !this.enabled;
-            actions.storage?.write(this.enabled ? "shown" : "hidden");
-            this.pause();
-            this.picker.close();
-            this.#chooseLayer(this.layer?.key);
-        }, options);
+        c.close.addEventListener("click", () => this.#setExpanded(false), options);
+        actions.openButton.addEventListener("click", () => this.#setExpanded(true), options);
+        actions.openButton.addEventListener("keydown", event => event.stopPropagation(), options);
         this.resize = new root.ownerDocument.defaultView.ResizeObserver(() => {
-            root.parentElement.style.setProperty("--timeline-height", (root.offsetHeight + 22) + "px");
+            root.parentElement.style.setProperty("--timeline-height", root.offsetHeight + "px");
             if (this.layer?.timeline.axis && !root.hidden && this.tickWidth !== c.rail.clientWidth) this.#ticks();
         });
         this.resize.observe(root);
@@ -146,12 +142,28 @@ export class TemporalScrubber {
         this.frames.clear();
     }
 
-    /** Detach controls and release buffered publications and tiles. @return {void} */
+    /** Hide both timeline controls, detach listeners and release buffered publications and tiles. @return {void} */
     destroy() {
         this.pause();
         this.events.abort();
         this.resize.disconnect();
         this.root.hidden = true;
+        this.actions.openButton.hidden = true;
+    }
+
+    /** Remember the user's choice and move keyboard focus to the control that is now visible.
+     * @param {boolean} expanded Whether to show the player or its map-corner button.
+     * @return {void}
+     */
+    #setExpanded(expanded) {
+        this.expanded = expanded;
+        this.actions.storage?.write(expanded ? "shown" : "hidden");
+        if (!expanded) {
+            this.pause();
+            this.picker.close();
+        }
+        this.#chooseLayer(this.layer?.key);
+        (expanded ? this.controls.close : this.actions.openButton).focus({preventScroll: true});
     }
 
     /** Apply a view change or row selection without interrupting playback's own updates.
@@ -168,13 +180,9 @@ export class TemporalScrubber {
             (next.time !== before?.time && this.action?.time !== next.time)) {
             this.pause(); this.picker.close();
         }
-        const toggle = this.actions.toggleButton;
-        this.root.hidden = !next || !this.enabled;
-        if (toggle) {
-            toggle.hidden = !next;
-            toggle.textContent = this.enabled ? "Hide map timeline" : "Show map timeline";
-            toggle.setAttribute("aria-expanded", String(!this.root.hidden));
-        }
+        this.root.hidden = !next || !this.expanded;
+        this.actions.openButton.hidden = !next || this.expanded;
+        this.actions.openButton.setAttribute("aria-expanded", String(!this.root.hidden));
         if (this.root.hidden) return;
         const c = this.controls;
         setOptions(c.layer, this.layers.map((layer, i) => [layer.key, (this.layers.length > 1 ? (i + 1) + ". " : "") +

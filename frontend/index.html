@@ -38,6 +38,7 @@
                 <span aria-hidden="true" class="timeline-caret">▾</span>
               </button>
             </div>
+            <button type="button" data-timeline="close" class="timeline-close" aria-label="Close map timeline" title="Close map timeline">×</button>
           </div>
           <div data-timeline="picker" class="timeline-picker" id="timeline-date-picker" role="group" aria-label="Jump to date" hidden>
             <p class="timeline-count"><span data-timeline="counter"></span></p>
@@ -105,6 +106,8 @@
         title="Review unavailable saved layers"
         hidden
       ><span id="unavailable-map-layers-label">Unavailable layers</span></button>
+      <button id="open-map-timeline" class="secondary-button" type="button" aria-label="Open map timeline"
+        title="Open map timeline" aria-controls="temporal-scrubber" aria-expanded="false" hidden>Timeline</button>
       <section
         class="control-panel"
         id="control-panel"
@@ -841,7 +844,6 @@
           <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning tools</button>
           <button id="open-raster-clips" class="workspace-tool-action" type="button" aria-controls="raster-clips-panel">Download raster clip</button>
           <button id="toggle-place-search" class="workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>Show place search</button>
-          <button id="toggle-map-timeline" class="workspace-tool-action" type="button" aria-controls="temporal-scrubber" aria-expanded="false" hidden>Hide map timeline</button>
           <button id="toggle-map-legend" class="workspace-tool-action" type="button" aria-pressed="true">Hide legend</button>
           <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Settings</button>
         </details>

@@ -12,6 +12,21 @@ export const SINGLE_WORLD_BOUNDS = [
     [90, 180]
 ];
 
+/** Place a workspace button in Leaflet's bottom-left corner without forwarding clicks or scrolling to the map.
+ * @param {typeof import("leaflet")} leaflet Leaflet namespace.
+ * @param {import("leaflet").Map} map Map to attach the button to.
+ * @param {HTMLButtonElement} button Existing action with its own label and event handlers.
+ * @return {void}
+ */
+export function addBottomLeftMapButton(leaflet, map, button) {
+    const control = leaflet.control({position: "bottomleft"});
+    leaflet.DomEvent.disableClickPropagation(button);
+    leaflet.DomEvent.disableScrollPropagation(button);
+    /** @return {HTMLButtonElement} The button mounted by this Leaflet control. */
+    control.onAdd = () => button;
+    control.addTo(map);
+}
+
 /**
  * Convert WGS 84 bounding coordinates to Leaflet's latitude/longitude corners.
  *
