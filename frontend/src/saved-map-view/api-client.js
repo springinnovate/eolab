@@ -1,8 +1,9 @@
 /** Same-site publication, retrieval and editing of named maps. */
-import { parseSavedMapView, MAX_SAVED_MAP_VIEW_BYTES } from "./model.js";
+import { parseSavedMapView, MAX_SAVED_MAP_VIEW_BYTES, validateLinkedLayer } from "./model.js";
 
 export const MAP_LINK_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAP_EDIT_TOKEN_PATTERN = /^[0-9a-f]{64}$/;
+const LAYER_LINK_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /**
  * Suggest a readable URL name while leaving the creator free to edit it.
@@ -119,6 +120,30 @@ export class SavedMapApiClient {
     }
 
     /**
+     * Save a single layer's settings and return its reusable link identifier.
+     * @param {Object} layer Detached source reference and presentation.
+     * @return {Promise<string>} Opaque same-site link ID.
+     * @throws {Error} If sharing is unavailable, denied, or returns an invalid link.
+     */
+    async createLayerLink(layer) {
+        const result = await this.#postMapSharing("/api/saved-maps/layers", {layer: validateLinkedLayer(layer)});
+        if (!LAYER_LINK_ID_PATTERN.test(result?.id)) throw new Error("The site could not create a layer link. Try again.");
+        return result.id;
+    }
+
+    /**
+     * Read one shared view using the recipient's own catalog permissions.
+     * @param {string} id Opaque identifier from the addLayer URL parameter.
+     * @return {Promise<Readonly<Object>>} Validated settings for exactly one layer.
+     * @throws {Error} If the link is invalid, unavailable or access is denied.
+     */
+    async getLinkedLayer(id) {
+        if (!LAYER_LINK_ID_PATTERN.test(id)) throw new Error("This layer link is incomplete. Ask the sender for the full link.");
+        const result = await this.#readJson(`/api/saved-maps/layers/${id}`, {method: "GET", redirect: "error"});
+        return validateLinkedLayer(result?.layer);
+    }
+
+    /**
      * Look up licenses and viewer permissions for the captured map.
      * @param {Object} view Captured map including layers initially switched off.
      * @return {Promise<Object>} Review identifying datasets, blocking terms and password requirements.
@@ -142,9 +167,9 @@ export class SavedMapApiClient {
 
     /**
      * Send a same-origin map sharing request without retaining the request or following redirects.
-     * @param {string} path Dataset review or map unlock endpoint.
-     * @param {Object} body Map view or password form.
-     * @return {Promise<Object|null>} License review or an empty unlock acknowledgement.
+     * @param {string} path Layer link, dataset review or map unlock endpoint.
+     * @param {Object} body Layer settings, map view or password form.
+     * @return {Promise<Object|null>} Link identifier, license review or empty unlock acknowledgement.
      * @throws {Error} If the service rejects the request.
      */
     async #postMapSharing(path, body) {
@@ -220,6 +245,29 @@ export class SavedMapApiClient {
      * @throws {Error} For HTTP, timeout, size, JSON or response-contract failures.
      */
     async #request(path, options, slug, responseType = "map") {
+        const record = await this.#readJson(path, options);
+        const fields = validateMapPublication(record);
+        if (fields.slug !== slug) throw new Error("Saved-map service returned a different map.");
+        if (responseType === "edit" && (!Number.isSafeInteger(record.revision) || record.revision < 1)) {
+            throw new Error("Saved-map service returned an invalid revision. Reload before editing.");
+        }
+        if (responseType === "publication" &&
+            (typeof record.editToken !== "string" || !MAP_EDIT_TOKEN_PATTERN.test(record.editToken))) {
+            throw new Error("The map was published, but its private edit link could not be read. Ask a site administrator for a new link.");
+        }
+        return { ...fields, view: parseSavedMapView(JSON.stringify(record.view)),
+            ...(responseType === "edit" ? { revision: record.revision } : {}),
+            ...(responseType === "publication" ? { editToken: record.editToken } : {}) };
+    }
+
+    /**
+     * Read bounded JSON from the same-site saved-map service.
+     * @param {string} path Map or layer endpoint.
+     * @param {RequestInit} options Request method, headers and optional body.
+     * @return {Promise<Object>} Decoded response for the endpoint's contract.
+     * @throws {Error} For HTTP, timeout, size or JSON failures.
+     */
+    async #readJson(path, options) {
         const response = await this.fetch(path, {
             ...options, cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(15000),
         });
@@ -244,17 +292,6 @@ export class SavedMapApiClient {
         if (!response.ok) {
             throw Object.assign(new Error(typeof record?.detail === "string" ? record.detail : `Saved-map request failed (${response.status}). Try again shortly.`), { status: response.status });
         }
-        const fields = validateMapPublication(record);
-        if (fields.slug !== slug) throw new Error("Saved-map service returned a different map.");
-        if (responseType === "edit" && (!Number.isSafeInteger(record.revision) || record.revision < 1)) {
-            throw new Error("Saved-map service returned an invalid revision. Reload before editing.");
-        }
-        if (responseType === "publication" &&
-            (typeof record.editToken !== "string" || !MAP_EDIT_TOKEN_PATTERN.test(record.editToken))) {
-            throw new Error("The map was published, but its private edit link could not be read. Ask a site administrator for a new link.");
-        }
-        return { ...fields, view: parseSavedMapView(JSON.stringify(record.view)),
-            ...(responseType === "edit" ? { revision: record.revision } : {}),
-            ...(responseType === "publication" ? { editToken: record.editToken } : {}) };
+        return record;
     }
 }

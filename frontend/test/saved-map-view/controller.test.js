@@ -31,7 +31,8 @@ function additiveCatalogFixture(options = {}) {
     customName: "Restoration parcels", legendIncluded: false, style: {kind: "vector", definition: {}},
     filter: {enabled: true, match: "all", rules: [{field: "region", operator: "eq", value: "north"}]},
     calculatedFields: [{version: 1, name: "Scaled", expression: "'score' * 2", numericText: false}]};
-  const existing = {entry: {key: "existing", item: {collection: "local", id: "existing"}}};
+  const existing = {entry: {key: "existing", item: {collection: "local", id: "existing"}, visible: true, opacity: 1, isCustom: false},
+    adapter: {exportSavedState: () => ({kind: "vector", definition: {color: "#224477"}})}};
   const records = [existing], staged = [], discarded = [], removed = [], order = [];
   const mapLayers = {retainedRecords: records,
     restoreStagedLayer(value, index) {
@@ -43,7 +44,8 @@ function additiveCatalogFixture(options = {}) {
     restoreOrder(keys) { records.splice(0, records.length, ...keys.map(key => records.find(record => record.entry.key === key))); },
   };
   const controller = createController({view: createView(), viewerVersion: "1", viewerOrigin: "https://viewer.example",
-    viewport: {restore() { assert.fail("Additive layer restore must not move the map"); }}, mapLayers,
+    viewport: {snapshot: () => ({center: {latitude: 44, longitude: -120}, zoom: 7}),
+      restore() { assert.fail("Additive layer restore must not move the map"); }}, mapLayers,
     catalogItems: {get: async identity => { await options.beforeRead?.(identity); return identity; }},
     catalogVisualization: {clear() { assert.fail("Additive layer restore must retain existing layers"); }, prepare: async item => item,
       stage: async (item, presentation) => {
@@ -95,6 +97,87 @@ function drawingDefinition(customName = "Priority parcels") {
     appearance: {color: "#1686b0", outline: "#202020", weight: 2, fillOpacity: 0.4, labels: true},
     filter: {enabled: true, match: "all", rules: [{field: "name", operator: "eq", value: "Priority"}]}};
 }
+
+test("a layer link carries one configured view, opens above existing layers and survives an immediate reload", async () => {
+  const id = "c3cc0729-bf7c-4230-9b2f-af598f80c816";
+  let shared;
+  const source = additiveCatalogFixture({configuration: {publicationApi: {
+    async createLayerLink(layer) { shared = structuredClone(layer); return id; },
+  }}});
+  const [added] = await source.controller.restoreLayers([source.definition], () => true);
+  source.records[0].filterViewId = "7d4702f9-111f-4378-aa09-0080513e03f8";
+  let copied;
+  source.controller.view.showLayerLink = async value => { copied = value; };
+  await source.controller.shareLayerLink(added.key, async () => {});
+  assert.equal(copied, id);
+  assert.deepEqual(shared, source.definition);
+
+  const storage = createStorage();
+  const recipient = additiveCatalogFixture({configuration: {
+    storage, publicationApi: {getLinkedLayer: async link => { assert.equal(link, id); return shared; }},
+  }});
+  const opened = await recipient.controller.openLayerLink(id);
+  assert.ok(opened?.remembered, recipient.controller.view.error?.message);
+  assert.deepEqual(recipient.records.map(record => record.entry.key), [opened.key, "existing"]);
+  assert.deepEqual(recipient.controller.exportLayer(opened.key), shared);
+  const remembered = JSON.parse(storage.read());
+  assert.deepEqual(remembered.layers.map(layer => layer.catalogItem.id), ["parcels", "existing"]);
+  assert.deepEqual(remembered.viewport, {center: {latitude: 44, longitude: -120}, zoom: 7});
+  assert.deepEqual(await recipient.controller.openLayerLink(id), opened);
+  assert.equal(recipient.records.length, 2);
+});
+
+test("a missing shared layer leaves the recipient's map available for a retry", async () => {
+  const storage = createStorage();
+  const recipient = additiveCatalogFixture({configuration: {
+    storage, publicationApi: {getLinkedLayer: async () => { throw new Error("Check your catalog key"); }},
+  }});
+  assert.equal(await recipient.controller.openLayerLink("unavailable"), null);
+  assert.match(recipient.controller.view.error.message, /catalog key/);
+  assert.deepEqual(recipient.records, [recipient.existing]);
+  assert.deepEqual(storage.writes, []);
+});
+
+test("a shared temporal layer opens the recorded variable and instant using its own appearance", async () => {
+  const layer = {temporalSource: {collectionId: "weather", itemId: "rain", variable: "precip",
+    time: "2026-08-17T10:00:00.000Z"}, customName: "Morning rain", visible: true, isCustom: false,
+    opacity: 0.45, legendIncluded: false, style: {kind: "raster", appearanceVersion: 1, mode: "continuous",
+      continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null}};
+  const recipient = additiveCatalogFixture({configuration: {
+    storage: createStorage(), publicationApi: {getLinkedLayer: async () => layer},
+    exportTemporal: record => record.observation ?? null,
+    restoreTemporal: async (definition, isCurrent) => {
+      assert.deepEqual(definition, layer);
+      assert.ok(isCurrent());
+      recipient.records.unshift({entry: {key: "morning", isCustom: false, item: null}, observation: definition});
+      return "morning";
+    },
+  }});
+  assert.deepEqual(await recipient.controller.openLayerLink("observation"), {key: "morning", remembered: true});
+  assert.deepEqual(recipient.controller.exportLayer("morning"), layer);
+  assert.deepEqual(recipient.records.map(record => record.entry.key), ["morning", "existing"]);
+});
+
+test("a link applies the shared view to an existing collaborative drawing once", async () => {
+  const layer = {sharedAnnotation: {id: "11111111-1111-4111-8111-111111111111", joinCode: "ABCDEFGH"},
+    visible: true, isCustom: true, opacity: 0.4, legendIncluded: false,
+    appearance: {outline: "#202020", weight: 1, fillOpacity: 0.25, labels: false},
+    filter: {enabled: true, match: "all", rules: [{field: "note", operator: "contains", value: "survey"}]}};
+  const drawing = {entry: {key: "survey", item: null, isCustom: true}, saved: {...layer, opacity: 1}};
+  let restores = 0;
+  const recipient = additiveCatalogFixture({configuration: {
+    storage: createStorage(), publicationApi: {getLinkedLayer: async () => layer},
+    exportAnnotation: record => record.saved,
+    restoreAnnotation: async definition => { restores++; drawing.saved = definition; return drawing.entry.key; },
+  }});
+  recipient.records.push(drawing);
+  const expected = {key: "survey", remembered: true};
+  assert.deepEqual(await recipient.controller.openLayerLink("survey-link"), expected);
+  assert.deepEqual(await recipient.controller.openLayerLink("survey-link"), expected);
+  assert.deepEqual(recipient.records, [recipient.existing, drawing]);
+  assert.deepEqual(recipient.controller.exportLayer("survey"), layer);
+  assert.equal(restores, 1);
+});
 
 /** Connect drawing callbacks to the same retained map used by additive Catalog restoration.
  * @param {Object} [options] Catalog failures and a drawing source read callback.

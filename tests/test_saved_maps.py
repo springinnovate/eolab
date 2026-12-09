@@ -14,7 +14,11 @@ from eolab_app.routes.saved_maps import (
     create_saved_maps_admin_router,
     create_saved_maps_router,
 )
-from eolab_app.saved_maps.models import CreateSavedMap, MAX_REQUEST_BYTES
+from eolab_app.saved_maps.models import (
+    CreateSavedMap,
+    MAX_REQUEST_BYTES,
+    SharedLayerDefinition,
+)
 from eolab_app.saved_maps.store import SavedMapStore
 from eolab_app.settings import load_settings
 
@@ -50,6 +54,74 @@ def test_browser_document_round_trip() -> None:
             request["view"].pop("basemap", None)
         with pytest.raises(ValidationError, match="schemaVersion"):
             CreateSavedMap.model_validate(request)
+
+
+def test_layer_links_admit_single_portable_views_and_field_filters() -> None:
+    """Keep exact temporal and vector settings while excluding private or map-local inputs."""
+    raster, vector = map_request()["view"]["layers"]
+    temporal = {
+        **raster,
+        "temporalSource": {
+            "collectionId": "weather",
+            "itemId": "stations",
+            "variable": "rain",
+            "time": "2026-08-17T10:00:00.000Z",
+        },
+    }
+    del temporal["catalogItem"]
+    vector["filter"] = {
+        "enabled": True,
+        "match": "all",
+        "rules": [{"field": "ISO3", "operator": "eq", "value": "PER"}],
+    }
+    for layer in (raster, vector, temporal):
+        document = {"layer": layer}
+        assert (
+            SharedLayerDefinition.model_validate(document).model_dump(
+                mode="json", exclude_unset=True
+            )
+            == document
+        )
+    view_id = "f138bde4-7fef-435b-8915-82394b36242f"
+    for invalid in (
+        {"layers": [raster, vector]},
+        {"layer": raster, "viewport": VIEW["viewport"]},
+        {"layer": {**vector, "filterViewId": view_id}},
+        {
+            "layer": {
+                **vector,
+                "filter": {
+                    "enabled": True,
+                    "match": "all",
+                    "rules": [{"operator": "intersects", "layerId": view_id}],
+                },
+            }
+        },
+        {"layer": {**vector, "filter": {"featureIds": [1]}}},
+        {
+            "layer": {
+                k: v
+                for k, v in dict(raster, uploadId=view_id).items()
+                if k != "catalogItem"
+            }
+        },
+        {
+            "layer": {
+                k: v
+                for k, v in dict(
+                    vector,
+                    runArtifact={
+                        "jobId": "1" * 32,
+                        "artifactId": "2" * 32,
+                        "layerName": "results",
+                    },
+                ).items()
+                if k != "catalogItem"
+            }
+        },
+    ):
+        with pytest.raises(ValidationError):
+            SharedLayerDefinition.model_validate(invalid)
 
 
 def test_calculated_fields_and_private_results_round_trip() -> None:
@@ -393,6 +465,15 @@ def test_shared_annotation_reference_contract() -> None:
         (Path(__file__).parent / "fixtures" / "saved-map-shared.json").read_text()
     )
     request = {"title": "Shared map", "slug": "shared-map", "view": view}
+    drawing = deepcopy(view["layers"][0])
+    rule = {"field": "name", "operator": "eq", "value": "Wetland"}
+    drawing["filter"] = {"enabled": True, "match": "all", "rules": [rule]}
+    assert SharedLayerDefinition.model_validate({"layer": drawing}).model_dump(
+        mode="json", exclude_unset=True
+    ) == {"layer": drawing}
+    rule["field"] = "unavailable"
+    with pytest.raises(ValidationError):
+        SharedLayerDefinition.model_validate({"layer": drawing})
     assert (
         CreateSavedMap.model_validate(request).model_dump(
             mode="json", exclude_unset=True

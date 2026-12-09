@@ -109,6 +109,25 @@ function viewFixture() {
   };
 }
 
+test("the layer link opens the personal map and is selectable when clipboard access fails", async () => {
+  const {view, elements} = viewFixture();
+  view.location.href = "https://viewer.example/maps/project/edit?viewer=shared#private-editor";
+  const id = "48b52c91-c1fd-4318-ab60-73820bfb48c3";
+  const expected = `https://viewer.example/?addLayer=${id}`;
+  const copied = [];
+  view.clipboard = {writeText: async url => copied.push(url)};
+  await view.showLayerLink(id);
+  assert.deepEqual(copied, [expected]);
+  assert.match(elements.get("#saved-map-view-dialog-summary").textContent, /Link copied/);
+  view.clipboard = {writeText: async () => { throw new Error("Clipboard unavailable"); }};
+  await view.showLayerLink(id);
+  const field = elements.get("#saved-map-view-dialog-url");
+  assert.equal(field.hidden, false);
+  assert.equal(field.value, expected);
+  assert.equal(elements.get("#saved-map-view-dialog").open, true);
+  assert.match(elements.get("#saved-map-view-dialog-summary").textContent, /Copy this link/);
+});
+
 test("published-map editing shows fixed URL, explicit save, busy state and retained errors", () => {
   const { view, elements } = viewFixture();
   const el = name => elements.get(`#published-map-${name}`);

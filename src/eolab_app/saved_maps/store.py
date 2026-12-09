@@ -7,8 +7,10 @@ from dataclasses import dataclass
 from hashlib import sha256
 from hmac import compare_digest
 from importlib.resources import files
+import json
 from secrets import token_hex
 from typing import Any, cast
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import dict_row
@@ -28,6 +30,7 @@ from eolab_app.saved_maps.models import (
     PublishedSavedMap,
     SavedMap,
     SavedMapError,
+    SharedLayerDefinition,
     UpdateSavedMap,
 )
 
@@ -78,7 +81,7 @@ class SavedMapStore:
 
         Args:
             conninfo: PostgreSQL connection string; empty uses the standard PG environment.
-            capacity: Maximum saved maps on this site, including maps from other users.
+            capacity: Site-wide maximum for named maps and, separately, for distinct layer links.
 
         Raises:
             ValueError: If capacity is not positive.
@@ -122,6 +125,69 @@ class SavedMapStore:
             cursor.execute(
                 files("eolab_app.saved_maps").joinpath("schema.sql").read_text()
             )
+
+    def save_layer_link(self, definition: SharedLayerDefinition) -> UUID:
+        """Return a permanent link ID for this layer's settings, reusing identical shares.
+
+        Args:
+            definition: Validated source identity and presentation for one layer.
+
+        Returns:
+            Opaque UUID, independent of the named-map namespace and edit tokens.
+
+        Raises:
+            SavedMapError: If a new link exceeds capacity or storage is unavailable.
+        """
+        document = definition.model_dump(mode="json", exclude_unset=True)
+        digest = sha256(
+            json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+        ).digest()
+        with self.transaction() as cursor:
+            cursor.execute(
+                "LOCK TABLE saved_maps.layer_links IN SHARE ROW EXCLUSIVE MODE"
+            )
+            cursor.execute(
+                "SELECT id FROM saved_maps.layer_links WHERE definition_digest=%s",
+                (digest,),
+            )
+            existing = cursor.fetchone()
+            if existing:
+                return existing["id"]
+            cursor.execute("SELECT count(*) AS count FROM saved_maps.layer_links")
+            if cursor.fetchone()["count"] >= self.capacity:
+                raise SavedMapError(
+                    503,
+                    "This site's layer links are full. Contact the site administrator.",
+                )
+            link_id = uuid4()
+            cursor.execute(
+                "INSERT INTO saved_maps.layer_links (id, definition_digest, definition) VALUES (%s, %s, %s)",
+                (link_id, digest, Jsonb(document)),
+            )
+            return link_id
+
+    def get_linked_layer(self, link_id: UUID) -> SharedLayerDefinition:
+        """Read the stored view settings for one layer link.
+
+        Args:
+            link_id: Opaque identifier issued by this site.
+
+        Returns:
+            Validated layer definition for the route to authorize before delivery.
+
+        Raises:
+            SavedMapError: If the link is unknown or storage cannot supply its definition.
+        """
+        with self.transaction() as cursor:
+            cursor.execute(
+                "SELECT definition FROM saved_maps.layer_links WHERE id=%s", (link_id,)
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise SavedMapError(
+                    404, "This layer link was not found. Ask the sender for a new link."
+                )
+            return SharedLayerDefinition.model_validate(row["definition"])
 
     def create_saved_map(
         self, request: CreateSavedMap, *, sharing: ReviewedMapSharing | None = None

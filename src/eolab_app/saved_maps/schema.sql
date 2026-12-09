@@ -1,4 +1,9 @@
 CREATE SCHEMA IF NOT EXISTS saved_maps;
+CREATE TABLE IF NOT EXISTS saved_maps.layer_links (
+    id uuid PRIMARY KEY,
+    definition_digest bytea UNIQUE NOT NULL,
+    definition jsonb NOT NULL
+);
 CREATE TABLE IF NOT EXISTS saved_maps.maps (
     slug text PRIMARY KEY,
     title text NOT NULL,

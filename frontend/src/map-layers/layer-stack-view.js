@@ -94,6 +94,7 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(key: string) => void} onZoom Fit the map to one retained layer.
  * @property {(key: string) => void} onSourceInfo Open the source owner for a local result or upload.
  * @property {(layer: MapLayerStackSnapshot) => void} onInfo Open information for the displayed view.
+ * @property {(layer: MapLayerStackSnapshot) => void} [onShareLayer] Share this catalog view or drawing with another person's map.
  * @property {(id:string)=>void} [onGroupAction] Open the owner-supplied group action through composition.
  * @property {(key: string) => void} onCopyStyle Copy one retained layer style.
  * @property {(key: string) => void} onPasteStyle Paste onto one retained layer.
@@ -667,6 +668,12 @@ export class MapLayerStackView {
         const informationLabel = `${typeLabel} information`;
         layerActions.append(this.#button(informationLabel, `${informationLabel} for ${accessibleName}`,
             layer.key, "info", () => this.handlers?.onInfo(layer), focusTargets));
+        if (this.handlers?.onShareLayer && (layer.item || layer.sourceOrigin === "catalog" || layer.datasetKind === "annotation")) {
+            const share = this.#button("Share layer link", `Share layer link for ${layer.label}`,
+                layer.key, "share", () => this.handlers.onShareLayer(layer), focusTargets);
+            if (layer.datasetKind === "annotation") share.title = "People with the link can read all saved polygons in this drawing, including those hidden by its filter.";
+            layerActions.append(share);
+        }
         if (layer.item === null && layer.canInfo && !layer.detailsControl) {
             const sourceLabel = layer.sourceOrigin === "upload" ? "Manage upload" :
                 layer.sourceOrigin === "runArtifact" || layer.group ? "View source run" : "Source information";

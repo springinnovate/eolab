@@ -23,7 +23,12 @@ from eolab_app.routes.saved_maps import (
     create_saved_maps_router,
     create_saved_maps_admin_router,
 )
-from eolab_app.saved_maps.models import CreateSavedMap, SavedMapError, UpdateSavedMap
+from eolab_app.saved_maps.models import (
+    CreateSavedMap,
+    SavedMapError,
+    SharedLayerDefinition,
+    UpdateSavedMap,
+)
 from eolab_app.saved_maps.store import SavedMapStore
 from eolab_app.saved_maps.migrate import main as migrate_main
 from test_saved_maps import BASE, HEADERS, map_request
@@ -31,7 +36,7 @@ from test_saved_maps import BASE, HEADERS, map_request
 
 @pytest.fixture
 def store(request: pytest.FixtureRequest) -> SavedMapStore:
-    """Empty only the saved-map table in an explicitly selected test database.
+    """Empty the saved-map and layer-link tables in an explicitly selected test database.
 
     Args:
         request: Pytest configuration containing the disposable database DSN.
@@ -61,9 +66,35 @@ def store(request: pytest.FixtureRequest) -> SavedMapStore:
     result.initialize_schema()
     with result.transaction() as cursor:
         cursor.execute(
-            "TRUNCATE saved_maps.workshop_sessions, saved_maps.workshop_attempts, saved_maps.maps"
+            "TRUNCATE saved_maps.workshop_sessions, saved_maps.workshop_attempts, saved_maps.maps, saved_maps.layer_links"
         )
     return result
+
+
+def test_layer_links_reuse_settings_across_concurrent_shares_and_restart(
+    store: SavedMapStore,
+) -> None:
+    """Reuse a durable link even at capacity, keeping named-map storage independent.
+
+    Args:
+        store: Initialized disposable PostgreSQL store.
+    """
+    limited = SavedMapStore(store.conninfo, capacity=1)
+    document = SharedLayerDefinition.model_validate(
+        {"layer": map_request()["view"]["layers"][0]}
+    )
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        ids = list(workers.map(limited.save_layer_link, [document] * 4))
+    assert len(set(ids)) == 1
+    assert SavedMapStore(store.conninfo).get_linked_layer(ids[0]) == document
+    different = document.model_copy(deep=True)
+    different.layer.opacity = 0.25
+    with pytest.raises(SavedMapError, match="full"):
+        limited.save_layer_link(different)
+    assert (
+        limited.create_saved_map(CreateSavedMap.model_validate(map_request())).slug
+        == "amazon-priorities"
+    )
 
 
 def test_shared_map_publication_and_viewer_permissions(
@@ -153,11 +184,41 @@ def test_shared_map_publication_and_viewer_permissions(
         assert guest.post(BASE, json=public).status_code == 201
         assert guest.get(BASE + "/public-map").status_code == 200
         assert author.post(BASE, json=candidate).status_code == 403
+        layer_endpoint = BASE + "/layers"
+        linked = {
+            "layer": {
+                **layers[1],
+                "filter": {
+                    "enabled": True,
+                    "match": "all",
+                    "rules": [{"field": "ISO3", "operator": "eq", "value": "PER"}],
+                },
+            }
+        }
+        assert guest.post(layer_endpoint, json=linked).status_code == 403
         assert author.post(
             "/api/catalog/access-session",
             headers={"X-EOLab-Catalog": "1"},
             json={"block": key.block},
         ).is_success
+        created = author.post(layer_endpoint, json=linked)
+        assert created.status_code == 200, created.text
+        layer_url = layer_endpoint + "/" + created.json()["id"]
+        assert author.get(layer_url).json() == linked
+        assert guest.get(layer_url).status_code == 403
+        public_link = guest.post(
+            layer_endpoint, json={"layer": public["view"]["layers"][0]}
+        )
+        assert public_link.status_code == 200
+        assert guest.get(layer_endpoint + "/" + public_link.json()["id"]).json() == {
+            "layer": public["view"]["layers"][0]
+        }
+        assert (
+            author.post(
+                layer_endpoint, json=linked, headers={"Origin": "https://other.example"}
+            ).status_code
+            == 403
+        )
         review = author.post(BASE + "/review", json=candidate["view"]).json()
         assert review["password_required"] and len(review["datasets"]) == 2
         restricted = review["datasets"][1]
@@ -192,6 +253,7 @@ def test_shared_map_publication_and_viewer_permissions(
             unlocked.status_code == 204 and "HttpOnly" in unlocked.headers["set-cookie"]
         )
         opened = guest.get(url)
+        assert guest.get(layer_url, headers=context).status_code == 403
         assert opened.status_code == 200 and "editToken" not in opened.json()
         invalid_password = "invalid-private-input" * 20
         rejected = guest.post(url + "/unlock", json={"password": invalid_password})
@@ -342,21 +404,26 @@ def test_create_retrieve_restart_and_http_errors(store: SavedMapStore) -> None:
         )
 
 
-def test_private_edit_link_checks_map_access_and_revision(store: SavedMapStore) -> None:
+@pytest.mark.parametrize("slug", ["amazon-priorities", "layers"])
+def test_private_edit_link_checks_map_access_and_revision(
+    store: SavedMapStore, slug: str
+) -> None:
     """Save at the public URL with a map-scoped credential and current revision.
 
     Args:
         store: Empty disposable PostgreSQL store.
+        slug: Published map name, including the layer-link collection's path segment.
     """
     app = FastAPI()
     app.include_router(create_saved_maps_router(store))
     app.include_router(create_saved_maps_admin_router(store, "test-admin-password"))
     client = TestClient(app, headers=HEADERS)
-    request = map_request()
+    request = map_request(slug)
     url = f"{BASE}/{request['slug']}"
     editor_url = url + "/edit"
     published = client.post(BASE, json=request).json()
     headers = {"Authorization": f"Bearer {published.pop('editToken')}"}
+    assert client.get(editor_url, headers=headers).json() == published
     second = map_request("second-map")
     assert client.post(BASE, json=second).status_code == 201
     other_editor_url = BASE + "/second-map/edit"
