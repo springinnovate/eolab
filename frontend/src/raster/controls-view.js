@@ -295,13 +295,13 @@ export class RasterControlsView {
      *
      * @param {Object} statistics Validated raster statistics.
      * @param {Object} style Committed raster style.
-     * @param {string} [valueLabel="Raster value"] Axis label with known units.
+     * @param {string} [valueUnit=""] Display unit of the sampled raster band.
      * @param {{key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings,
      * canRescale:boolean,message:string}|null} [percentileContext=null] View identity and rescaling availability.
      * @return {void}
      */
-    renderHistogram(statistics, style, valueLabel = "Raster value", percentileContext = null) {
-        this.#histogramView.renderHistogram(statistics, style, valueLabel, percentileContext);
+    renderHistogram(statistics, style, valueUnit = "", percentileContext = null) {
+        this.#histogramView.renderHistogram(statistics, style, valueUnit, percentileContext);
     }
 
     /**

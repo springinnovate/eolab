@@ -37,7 +37,7 @@ import { requireRasterControl } from "./required-control.js";
  * @property {string} [errorMessage] Reason the current sample is unavailable.
  * @property {string} [unavailableMessage] Presentation-only explanation replacing
  * the continuous chart, axes, and bin preview without changing statistics state.
- * @property {string} [valueLabel] X-axis name with explicit source units.
+ * @property {string} [valueUnit] Display unit of the sampled raster band.
  * @property {import("./categorical-presentation.js").CategoricalAreaPresentation|null} [categorical] Prepared category rows.
  * @property {boolean} [automatic] Show the full chart within this card.
  * @property {Object|null} [statistics] Validated statistics for the full chart.
@@ -381,17 +381,17 @@ export class RasterHistogramControlsView {
      *
      * @param {Object} statistics Validated raster statistics.
      * @param {Object} style Committed raster style.
-     * @param {string} [valueLabel="Raster value"] Axis label with known units.
+     * @param {string} [valueUnit=""] Display unit of the sampled raster band.
      * @param {{key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings,
      * canRescale:boolean,message:string}|null} [percentileContext=null] View identity and optional color-rescaling controls.
      * @return {void}
      */
-    renderHistogram(statistics, style, valueLabel = "Raster value", percentileContext = null) {
+    renderHistogram(statistics, style, valueUnit = "", percentileContext = null) {
         this.categoryHost.replaceChildren();
         this.histogramChart.hidden = false;
         const key = percentileContext?.key ?? JSON.stringify([statistics.collectionId, statistics.itemId]);
         const previous = this.detailPresentation;
-        if (previous?.key === key && previous.statistics === statistics && previous.valueLabel === valueLabel &&
+        if (previous?.key === key && previous.statistics === statistics && previous.valueUnit === valueUnit &&
             Boolean(this.detailPercentileControls) === (percentileContext !== null)) {
             previous.style = style;
             this.detailPercentileControls?.render(statistics, style, percentileContext.settings,
@@ -402,18 +402,18 @@ export class RasterHistogramControlsView {
         this.detailAxisControls?.dispose();
         this.detailStatisticsMenu?.dispose();
         this.detailPercentileControls?.dispose();
-        const presentation = { key, statistics, style, valueLabel, redraw: null };
+        const presentation = { key, statistics, style, valueUnit, redraw: null };
         this.detailPresentation = presentation;
         this.detailPercentileControls = percentileContext === null ? null
             : new RasterPercentileControlsView(this.documentContext, settings => {
                 presentation.redraw();
                 this.handlers?.onHistogramPercentiles(key, settings);
-            });
+            }, valueUnit);
         this.detailPercentileControls?.setStyleEditingEnabled(this.styleEditingEnabled);
         this.detailPercentileControls?.render(statistics, style, percentileContext.settings,
             percentileContext.canRescale, percentileContext.message);
         const { controls, redraw, statisticsMenu } = this.#createAxisControls(key, this.histogramChart, statistics,
-            () => presentation.style, valueLabel, () => this.detailPercentileControls?.markers ?? []);
+            () => presentation.style, valueUnit, () => this.detailPercentileControls?.markers ?? []);
         this.detailStatisticsMenu = statisticsMenu;
         this.detailStatisticsHost.append(statisticsMenu.root);
         this.detailAxisControls = controls;
@@ -498,7 +498,7 @@ export class RasterHistogramControlsView {
         return JSON.stringify([
             summary.sourceKey, summary.label, summary.state, summary.counts,
             summary.errorMessage ?? "", summary.unavailableMessage,
-            summary.valueLabel ?? "Raster value", summary.categorical,
+            summary.valueUnit ?? "", summary.categorical,
             Boolean(summary.automatic), summary.statistics,
             Boolean(summary.percentileSettings),
             Boolean(summary.canRetry),
@@ -558,7 +558,7 @@ export class RasterHistogramControlsView {
             card.percentileControls = new RasterPercentileControlsView(this.documentContext, settings => {
                 card.redraw?.();
                 this.handlers?.onHistogramPercentiles(card.key, settings);
-            });
+            }, summary.valueUnit);
             card.percentileControls.setStyleEditingEnabled(this.styleEditingEnabled);
             card.percentileControls.render(summary.statistics, summary.style,
                 summary.percentileSettings, summary.canRescale, summary.percentileMessage);
@@ -576,7 +576,7 @@ export class RasterHistogramControlsView {
             );
             chart.classList.add("raster-histogram-chart");
             const { controls, redraw, statisticsMenu } = this.#createAxisControls(
-                summary.key, chart, summary.statistics, () => card.style, summary.valueLabel,
+                summary.key, chart, summary.statistics, () => card.style, summary.valueUnit,
                 () => card.percentileControls?.markers ?? []
             );
             card.axisControls = controls;
@@ -642,19 +642,19 @@ export class RasterHistogramControlsView {
      * @param {SVGSVGElement} chart Target SVG.
      * @param {Object} statistics Validated sample.
      * @param {()=>import("./style.js").RasterStyle} getStyle Return the current committed raster style.
-     * @param {string} valueLabel Value-axis units.
+     * @param {string} valueUnit Value-axis units.
      * @param {()=>Array<{label:string,value:number,color:string}>} [getMarkers] Current percentile inspection markers.
      * @return {{controls:ContinuousHistogramControls,redraw:()=>void,statisticsMenu:HistogramStatisticsMenu}} Chart controls, sample measures and a repaint using the current style.
      */
-    #createAxisControls(key, chart, statistics, getStyle, valueLabel = "Raster value", getMarkers = () => []) {
+    #createAxisControls(key, chart, statistics, getStyle, valueUnit = "", getMarkers = () => []) {
         if (!this.axisStates.has(key)) this.axisStates.set(key, {measures:new Set(["minimum","mean","median","maximum"])});
         const state = this.axisStates.get(key);
-        const statisticsMenu = new HistogramStatisticsMenu(this.documentContext, statistics, valueLabel, state.measures, () => controls.redraw());
+        const statisticsMenu = new HistogramStatisticsMenu(this.documentContext, statistics, valueUnit, state.measures, () => controls.redraw());
         const controls = new ContinuousHistogramControls(
-            this.documentContext, statistics, state,
+            this.documentContext, statistics, valueUnit, state,
             (range, signal) => this.handlers.onLoadHistogramRange(statistics, range, signal),
             (histogram, axes) => renderRasterHistogramChart(chart, {...statistics, histogram},
-                getStyle(), this.documentContext, valueLabel, getMarkers(), axes, {
+                getStyle(), this.documentContext, valueUnit, getMarkers(), axes, {
                     measures: statisticsMenu.visibleMeasures(axes.x.minimum, axes.x.maximum),
                     copy: (value, target) => statisticsMenu.copy(value, target),
                 }),

@@ -18,8 +18,10 @@ export class RasterPercentileControlsView {
      * Create controls that report edits without requesting data or applying styles.
      * @param {Document} documentContext Document owning the histogram.
      * @param {(settings:HistogramPercentileSettings)=>void} onInput Report each slider or checkbox edit.
+     * @param {string} [valueUnit=""] Display unit of percentile estimates for this band.
      */
-    constructor(documentContext, onInput) {
+    constructor(documentContext, onInput, valueUnit = "") {
+        this.valueUnit = valueUnit;
         this.root = documentContext.createElement("fieldset");
         this.root.className = "raster-percentile-controls raster-histogram-percentiles";
         const legend = documentContext.createElement("legend");
@@ -140,7 +142,7 @@ export class RasterPercentileControlsView {
             const value = this.statistics === null ? null
                 : estimateRasterHistogramPercentile(this.statistics, this.settings[name]);
             this.estimates[name] = value;
-            const text = `${this.settings[name]}% ≈ ${value === null ? "—" : formatHistogramMagnitude(value, 4)}`;
+            const text = `${this.settings[name]}% ≈ ${value === null ? "—" : formatHistogramMagnitude(value, 4, this.valueUnit)}`;
             this.values[name].textContent = text;
             this.inputs[name].disabled = this.statistics === null;
             this.inputs[name].setAttribute("aria-valuetext", text);

@@ -10,12 +10,14 @@ export class ContinuousHistogramControls {
     /** Create a full-range chart and restore any range retained by this layer.
      * @param {Document} doc Owning document.
      * @param {Object} statistics Full statistics for the active sample.
+     * @param {string} valueUnit Display unit of the sampled raster band.
      * @param {{scale?:"linear"|"log",range?:number[]|null}} state Per-layer bar scale and zoom interval.
      * @param {(range:number[],signal:AbortSignal)=>Promise<HistogramBins>} loadWindow Recount this source and area.
      * @param {(bins:HistogramBins,axes:Object)=>void} draw Paint bins with current colors and markers.
      */
-    constructor(doc, statistics, state, loadWindow, draw) {
+    constructor(doc, statistics, valueUnit, state, loadWindow, draw) {
         this.state = state;
+        this.valueUnit = valueUnit;
         this.document = doc;
         this.enabled = true;
         this.scaleButtons = [];
@@ -27,7 +29,7 @@ export class ContinuousHistogramControls {
         this.loadWindow = loadWindow;
         this.draw = draw;
         this.request = null;
-        this.navigator = new HistogramRangeNavigator(doc, this.full, range => this.setValueWindow(range), () => this.#cancel());
+        this.navigator = new HistogramRangeNavigator(doc, this.full, valueUnit, range => this.setValueWindow(range), () => this.#cancel());
         this.binWidth = doc.createElement("span");
         this.binWidth.className = "histogram-bin-width";
         this.#select();
@@ -97,7 +99,7 @@ export class ContinuousHistogramControls {
     redraw() {
         const {edges, counts} = this.bins;
         const width = (edges.at(-1) - edges[0]) / counts.length;
-        this.binWidth.textContent = `${counts.length} bins · width ${formatHistogramMagnitude(width, 4)}`;
+        this.binWidth.textContent = `${counts.length} bins · width ${formatHistogramMagnitude(width, 4, this.valueUnit)}`;
         this.draw(this.bins, {x: this.valueAxis, y: this.heightAxis});
     }
 

@@ -1036,7 +1036,7 @@ async function initializeCatalog(
             }
             annotations?.observeLayerOrder(layers);
             refreshSpatialFilters?.();
-            rasterSeries?.updateAvailableRasters(calculationLayers, temporalDatasets(layers), layers.map(layer => layer.key));
+            rasterSeries?.updateAvailableRasters(calculationLayers, temporalDatasets(layers.filter(layer => layer.visible)));
             rasterVisualization?.syncVisibleLayers();
             layerStyleEditor?.refresh();
             vectorFeatureInspector?.syncVisibleLayers();
@@ -1176,13 +1176,11 @@ async function initializeCatalog(
         canEditStyle,
         areaStatistics: rasterAreaSeries,
         getTemporalItem: source => catalogItemClient.get({collection: source.collectionId, id: source.itemId}),
-        onAreaChoice: choice => {
+        onAreaChoice: (choice, explicit) => {
+            mapInteractionTools?.restoreMode({point: "pixel", selection: "box", vector: "pan"}[choice]);
+            if (!explicit) return;
             if (choice === "vector") void summarySampling.use();
-            else {
-                summarySampling.invalidate("");
-                if (choice === "selection") rasterVisualization.selectSamplingBox();
-                else rasterVisualization.selectWholeRaster();
-            }
+            else summarySampling.invalidate("");
         },
         view: new RasterSeriesView(document, {
             locator: resultLocator,
@@ -1190,7 +1188,7 @@ async function initializeCatalog(
         }),
         onClose: () => { mapInspection.hideRasterSeries(); leafletMap.getContainer().focus(); },
     });
-    rasterSeries.setMapSamplingBoxAvailable(visitorAvailability.histogramBox);
+    rasterSeries.setSamplingAvailability(visitorAvailability);
     rasterClips = new RasterClipsController({
         api: processingApi, jobs: processingJobs, view: new RasterClipsView(document, {
             onContextChange: context => presentSamplingContext("raster-clips", context),
@@ -1220,13 +1218,7 @@ async function initializeCatalog(
         rasterClips.toggleLayer(key, describeCalculationSource(layer.source, layer.label),
             {viewport, viewportError, selection: rasterVisualization?.getSelectedArea()});
     };
-    mapLayerController.onCalculate = (key) => {
-        const record = mapLayerController.getRecord(key);
-        if (record) {
-            rasterSeries.selectSource(describeCalculationSource(mapLayerController.snapshots().find(layer => layer.key === key).source, record.entry.label), undefined, key);
-            mapInspection.showRasterSeries();
-        }
-    };
+    mapLayerController.onCalculate = () => mapInspection.showRasterSeries();
     void rasterClips.start();
 
     rasterVisualization = initializeRasterViewer({
@@ -1630,7 +1622,6 @@ async function initializeCatalog(
         };
     }
     /** @type {symbol} Distinguish explicit statistics-area edits from passive map-filter updates. */
-    const statisticsAreaFilterIntent = Symbol("statistics-area-filter");
     vectorFilterControls = new VectorFilterControls({
         inspection: mapInspection,
         getPolygonLayers: key => spatialPolygonLayers(true).filter(layer => layer.key !== key)
@@ -1650,24 +1641,19 @@ async function initializeCatalog(
                 source: record.adapter.describeSource(record).selection ?? record.adapter.describeSource(record).source,
                 ...record.adapter.describeFilter(record),
                 ...(record.requestedSpatialFilter ? {filter: record.requestedSpatialFilter} : {}),
-                /** Commit the map view's filter while retaining any captured statistics polygons.
+                /** Commit this map layer's filter and discard superseded edits.
                  * @param {Object} candidate Complete field conditions.
-                 * @param {unknown} context Opaque caller context; statistics-area edits commit their own explicit intent.
                  * @return {Promise<Object|null>} Accepted rules, or null when superseded.
                  * @throws {Error} If the vector owner cannot apply these conditions.
                  */
-                apply: async (candidate, context) => {
-                    const release = context === statisticsAreaFilterIntent ? null : rasterSeries.preserveCapturedVectorArea();
+                apply: async candidate => {
                     const attempt = Symbol();
                     record.filterEdit = attempt;
-                    try {
-                        const filter = candidate.rules.some(rule => rule.operator === "intersects") ? await spatialViews.bind(key, candidate) : candidate;
-                        if (record.filterEdit !== attempt || mapLayerController.getRecord(key) !== record) return null;
-                        delete record.requestedSpatialFilter;
-                        delete record.spatialFilterError;
-                        return await record.adapter.applyFilterState(record, filter);
-                    }
-                    finally { release?.(); }
+                    const filter = candidate.rules.some(rule => rule.operator === "intersects") ? await spatialViews.bind(key, candidate) : candidate;
+                    if (record.filterEdit !== attempt || mapLayerController.getRecord(key) !== record) return null;
+                    delete record.requestedSpatialFilter;
+                    delete record.spatialFilterError;
+                    return record.adapter.applyFilterState(record, filter);
                 },
                 cancelPending: () => {
                     delete record.filterEdit;
@@ -1936,11 +1922,6 @@ async function initializeCatalog(
         createArea: createPolygonSamplingArea,
         releaseArea: releasePolygonSamplingArea,
         onEditFilter: key => vectorFilterControls.open(key),
-        onSelectionState: selection => {
-            if (selection.phase !== "reading" || vectorSampling?.getSelectedTarget()?.item) {
-                rasterSeries.setVectorSelectionState({...selection, explicit: false}, "map");
-            }
-        },
         /** Adopt filtered polygons through the interactive histogram lifecycle.
          * @param {Object} area Authoritative vector descriptor or private polygon reference and selection metadata.
          * @return {void}
@@ -1957,21 +1938,14 @@ async function initializeCatalog(
                 models.refreshMapArea();
             }
             rasterVisualization.setVectorSelection(null);
-            if (selection) rasterSeries.invalidateArea({kind: "catalogSelection", catalogSelection: selection}, "map");
         },
     });
     summarySampling = new VectorSamplingController({
         view: new VectorSamplingView(document, { root: "#raster-series-vector-area" }),
+        selectFirstTarget: false,
         getTargets: getSamplingPolygonTargets,
         createArea: createPolygonSamplingArea,
         releaseArea: releasePolygonSamplingArea,
-        onEditFilter: key => vectorFilterControls.open(key, null, {
-            // Editing the statistics area's filter is an explicit new area choice.
-            // Map-origin edits keep the existing background calculation untouched.
-            applyContext: statisticsAreaFilterIntent,
-            onApplied: () => rasterSeries.chooseArea("vector"),
-        }),
-        onSelectionState: selection => rasterSeries.setVectorSelectionState(selection),
         onActivate: area => {
             const label = `${area.label} · ${area.matched} of ${area.total} features`;
             if (area.selection) void showSamplingOutline(area);
@@ -1980,10 +1954,7 @@ async function initializeCatalog(
                 : {kind: "catalogSelection", catalogSelection: area.selection}, label);
             rasterSeries.setVectorSamplingArea({ selection: area.selection, polygonArea: area.polygonArea, label });
         },
-        onInvalidate: (selection, area) => {
-            rasterSeries.invalidateArea(area.polygonArea ? {kind: "polygonArea", polygonArea: area.polygonArea}
-                : {kind: "catalogSelection", catalogSelection: selection});
-        },
+        onInvalidate: () => rasterSeries.clearVectorSamplingArea(),
     });
     const vectorStyleControls = new VectorStyleControls();
     layerStyleEditor = new MapLayerStyleEditor({
@@ -2075,8 +2046,8 @@ async function initializeCatalog(
             });
             const { rasterValues, histogramBox } = visitorAvailability;
             rasterVisualization.setMapInspectionAvailability({ rasterValues, histogramBox });
-            rasterSeries.setMapSamplingBoxAvailable(histogramBox);
             mapInteractionTools?.setAvailability(visitorAvailability);
+            rasterSeries.setSamplingAvailability(visitorAvailability);
             featureAnalysis?.refresh();
         },
         basemap: basemapControl,
@@ -2239,7 +2210,7 @@ async function initializeCatalog(
     void rasterSeries.start();
     const initialLayers = mapLayerController.snapshots();
     rasterSeries.updateAvailableRasters(initialLayers.filter(layer => layer.capabilities?.calculations),
-        temporalDatasets(initialLayers), initialLayers.map(layer => layer.key));
+        temporalDatasets(initialLayers.filter(layer => layer.visible)));
     mapInspection.subscribeActiveTool(tool => rasterSeries.updateSamplingForPanelVisibility(tool === "raster-series"));
     for (const id of ["open-raster-series", "open-raster-series-dock"]) {
         document.querySelector(`#${id}`).addEventListener("click",
@@ -2582,6 +2553,10 @@ async function initializeCatalog(
         editing: mapLayerEditing,
         getTargets: retainedVectorInspectionTargets,
         onModeRequested: (mode, fromShortcut) => {
+            if (fromShortcut && mode === "pixel" && mapInspection.activeTool === "raster-series" && visitorAvailability.rasterValues) {
+                rasterSeries.chooseArea("point");
+                return;
+            }
             if (fromShortcut && !["home", "pan", "point", "histogram", "histogram-placement", "lasso"].includes(mapInspection.activeTool)) {
                 if (mapInteractionTools.mode !== mode) mapInspection.rememberPointerChange();
                 return;

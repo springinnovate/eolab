@@ -37,7 +37,7 @@ function pixelSnapshot(values) {
         position: { longitude: 1, latitude: 2 },
         samples: values.map((value, index) => ({
             key: `raster-${index}`, label: "Raster", axis: null,
-            state: "value", value, errorMessage: "",
+            state: "value", value, unit: "", errorMessage: "",
         })),
     };
 }
@@ -104,8 +104,9 @@ test("unmapped numbers expand exponents without rounding fractional values", () 
     assert.deepEqual(codes.map(Number), values);
 });
 
-test("only committed categorical value results receive overrides and reprojection removes stale text", () => {
+test("presented pixel values keep their units when a style changes and discard stale text", () => {
     const input = pixelSnapshot([7, 7]);
+    input.samples[0].unit = "%";
     input.omittedCount = 3;
     input.samples.push(...["nodata", "outside", "loading", "error"].map(state => ({
         key: state, label: state, state, value: null, errorMessage: state === "error" ? "Failed" : "",
@@ -117,12 +118,13 @@ test("only committed categorical value results receive overrides and reprojectio
         return key === "raster-0" ? categoryStyle() : null;
     });
     assert.deepEqual(resolvedKeys, ["raster-0", "raster-1"]);
-    assert.equal(result.samples[0].displayValue, "Forest (7)");
-    assert.ok(result.samples.slice(1).every(sample => !Object.hasOwn(sample, "displayValue")));
+    assert.deepEqual(result.samples.slice(0, 2).map(sample => sample.displayValue), ["Forest (7) %", "7"]);
+    assert.ok(result.samples.slice(2).every(sample => !Object.hasOwn(sample, "displayValue")));
     assert.deepEqual(result.samples.slice(2).map(sample => sample.state), ["nodata", "outside", "loading", "error"]);
     assert.equal(result.omittedCount, 3);
     const continuous = presentRasterPixelSnapshot(result, () => null);
-    assert.ok(continuous.samples.every(sample => !Object.hasOwn(sample, "displayValue")));
+    assert.deepEqual(continuous.samples.slice(0, 2).map(sample => sample.displayValue), ["7 %", "7"]);
+    assert.ok(continuous.samples.slice(2).every(sample => !Object.hasOwn(sample, "displayValue")));
     assert.deepEqual(continuous.samples.map(sample => sample.value), result.samples.map(sample => sample.value));
     assert.equal(presentRasterPixelSnapshot(null, () => assert.fail("No sample to resolve")), null);
 });

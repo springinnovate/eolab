@@ -17,6 +17,7 @@ import {
 } from "../../src/raster/raster-viewer.js";
 import { loadRasterStatistics, RasterAnalysisRequestError } from "../../src/raster/analysis-api.js";
 import { RasterCursorValuesView } from "../../src/raster/cursor-values-view.js";
+import { PointInspectionView } from "../../src/point-inspection-view.js";
 import { TemporalControlsView } from "../../src/raster/temporal-controls-view.js";
 import { RasterAppearanceControlsView } from "../../src/raster/appearance-controls-view.js";
 import { RasterSamplingAreaControlsView } from "../../src/raster/sampling-area-controls-view.js";
@@ -318,10 +319,10 @@ function createFakeControlsView() {
         setStatisticsStatus(message) {
             this.statisticsStatus = message;
         },
-        renderHistogram(statistics, _style, valueLabel, context) {
+        renderHistogram(statistics, _style, valueUnit, context) {
             this.histogramPercentileContext = context;
             this.displayedStatistics = statistics;
-            this.histogramValueLabel = valueLabel;
+            this.histogramValueUnit = valueUnit;
             this.renderedStatistics.push(statistics);
         },
         /** Record unavailable state and remove both kinds of prior distribution.
@@ -805,8 +806,11 @@ test("retained custom names reach histograms and paired axes without new calcula
     const h = visibleLayerFixture(async item => { reads++; return createLayerStatistics(item); }, {
         loadPairedStatistics: async () => { pairReads++; return pairedStatistics(); },
     });
-    await h.viewer.show(createRasterItem("named-a"));
-    await h.viewer.show(createRasterItem("named-b"));
+    const flood = createRasterItem("named-a"), cyclone = createRasterItem("named-b");
+    flood.assets.data["raster:bands"] = [{unit: "%"}];
+    cyclone.assets.data["raster:bands"] = [{unit: "1"}];
+    await h.viewer.show(flood);
+    await h.viewer.show(cyclone);
     h.viewer.exploreAt({ lng: 78, lat: 22 });
     await flushPromises();
     const record = h.mapLayers.retainedRecords[0];
@@ -820,6 +824,13 @@ test("retained custom names reach histograms and paired axes without new calcula
     h.mapLayers.renameLayer(record.entry.key, "Annual rainfall");
     assert.ok([h.controlsView.pairedPresentation.xLabel, h.controlsView.pairedPresentation.yLabel].includes("Annual rainfall"));
     assert.equal(pairReads, priorPairs);
+    const before = h.controlsView.pairedPresentation;
+    assert.deepEqual({[before.xItem.id]: before.xUnit, [before.yItem.id]: before.yUnit}, {[flood.id]: "%", [cyclone.id]: ""});
+    h.controlsView.handlers.onBivariateSwapAxes();
+    await flushPromises();
+    const after = h.controlsView.pairedPresentation;
+    assert.deepEqual([after.xItem.id, after.xUnit, after.yItem.id, after.yUnit],
+        [before.yItem.id, before.yUnit, before.xItem.id, before.xUnit]);
     h.destroy();
 });
 
@@ -1147,8 +1158,8 @@ test('histogram axis units follow each analyzed data asset', async () => {
     } } };
     await h.viewer.show(item);
     await flushPromises();
-    assert.equal(h.controlsView.histogramValueLabel, "Raster value (%)");
-    assert.equal(h.controlsView.layerHistograms[0].valueLabel, "Raster value (%)");
+    assert.equal(h.controlsView.histogramValueUnit, "%");
+    assert.equal(h.controlsView.layerHistograms[0].valueUnit, "%");
     h.destroy();
 });
 
@@ -1596,7 +1607,7 @@ test("committed categories refresh retained pixels and clipboard without resampl
     assert.equal(list.children[0].children[1].textContent, "Woodland (41)");
     h.controlsView.categoricalStyle = renamed;
     h.controlsView.handlers.onAppearanceModeChange("continuous");
-    assert.equal(list.children[0].children[1].textContent, "4.100e+1");
+    assert.equal(list.children[0].children[1].textContent, "41");
     h.controlsView.handlers.onAppearanceModeChange("categorical");
     assert.equal(h.mapLayers.copyStyle(key), true);
     h.controlsView.handlers.onAppearanceModeChange("continuous");
@@ -2673,7 +2684,7 @@ test('cursor sampling and DOM hand off positions atomically and reject stale rea
     assert.equal(marker.style.left, '103px');
     assert.equal(root.style.left, '117px');
     assert.equal(position.textContent, 'Lat 1.00000 · Lng 3.00000');
-    assert.equal(list.children[0].children[1].textContent, '3.300e+1');
+    assert.equal(list.children[0].children[1].textContent, '33');
 
     move(4);
     clock.runNext();
@@ -5383,6 +5394,49 @@ test("histogram clicks use visible coverage without requesting unused pixel valu
     assert.equal(areaRequests.length, 0);
     assert.deepEqual(h.viewer.getSelectedArea(), previousArea);
     h.destroy();
+});
+
+test("hover, click and copy show the same original pixel value with its band unit", async t => {
+    const document = new FakeRasterControlDocument(), clock = createManualClock(), copied = [];
+    const cursor = new RasterCursorValuesView(document, {writeText: async text => copied.push(text)});
+    const point = new PointInspectionView(document, () => false);
+    const layers = [
+        {name: "Flood SSP1-2.6", unit: "%", value: 10, expected: "10 %"},
+        {name: "Flood SSP3-7.0", unit: "%", value: 30, expected: "30 %"},
+        {name: "Cyclone", unit: "1", value: 0, expected: "0"},
+        {name: "Ratio", unit: " 1 ", value: 0.01234567, expected: "0.01234567"},
+        {name: "Wind", unit: "m/s", value: 1, expected: "1 m/s"},
+    ];
+    const pixels = new Map();
+    const h = visibleLayerFixture(undefined, {
+        clock, cursorValuesView: cursor,
+        samplePixel: async item => ({inBounds: true, value: pixels.get(item.id)}),
+    }, {onPointInspection: snapshot => point.setRasterSample(snapshot)});
+    t.after(() => h.destroy());
+    for (const layer of layers.toReversed()) {
+        const item = createRasterItem(layer.name);
+        item.assets.data["raster:bands"] = [{unit: layer.unit}, {unit: "K"}];
+        pixels.set(item.id, layer.value);
+        await h.viewer.show(item);
+    }
+    const position = {lng: 10, lat: 20};
+    point.setAvailability({rasterValues: true, featurePicking: false});
+    point.begin(position, false);
+    h.viewer.exploreAt(position, {histogram: false, inspectPoint: true});
+    h.leafletMap.emit("mousemove", {latlng: position, originalEvent: {clientX: 100, clientY: 100}});
+    clock.flush();
+    await flushPromises();
+    document.dispatchEvent(Object.assign(new Event("keydown", {cancelable: true}), {key: "c", ctrlKey: true}));
+    await flushPromises();
+
+    const expected = layers.map(layer => [layer.name, layer.expected]);
+    const rows = id => document.querySelector(id).children.map(row => row.children.map(cell => cell.textContent));
+    assert.deepEqual({
+        hover: rows("#raster-cursor-value-list"), click: rows("#point-raster-results"), copied,
+    }, {
+        hover: expected, click: expected,
+        copied: [["Latitude\t20", "Longitude\t10", ...expected.map(row => row.join("\t"))].join("\n")],
+    });
 });
 
 test("Inspect point keeps all visible pixel layers at the clicked position across later map movement and box selection", async () => {

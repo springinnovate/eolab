@@ -12,9 +12,9 @@ import {
     findRasterPairedHistogramCell,
     getHighestDensityPairedCell,
 } from "./paired-statistics.js";
-import { formatHistogramTick } from "./histogram-axes.js";
+import { formatHistogramBinRange, formatHistogramMagnitude } from "./histogram-axes.js";
 import { appendHistogramThresholdMarkers } from "./histogram-threshold-markers.js";
-import { formatRasterPixelValue } from "./value-format.js";
+import { formatRasterLabelWithUnit, formatRasterValue } from "./value-format.js";
 import { clampHistogramPercentileInput } from "./percentile-slider-input.js";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -49,29 +49,15 @@ function svgElement(documentContext, name, attributes = {}) {
 }
 
 /**
- * Format one closed numeric range for accessible paired summaries.
+ * Show inclusive limits in the display unit of the measured axis.
  *
  * @param {number} minimum Finite lower value.
  * @param {number} maximum Finite upper value.
- * @return {string} Readable inclusive range.
+ * @param {string} unit Display unit of this axis's raster band.
+ * @return {string} Readable interval in the source band's units.
  */
-function formatRange(minimum, maximum) {
-    return `${formatRasterPixelValue(minimum)} to ` +
-        formatRasterPixelValue(maximum);
-}
-
-/**
- * Format one histogram bin with the compact precision used by 1D hover text.
- *
- * @param {number} minimum Inclusive lower bin edge.
- * @param {number} maximum Exclusive upper bin edge.
- * @return {string} Readable compact range.
- */
-function formatHistogramBinRange(minimum, maximum) {
-    const precision = (maximum - minimum) / 100;
-    return `${formatHistogramTick(minimum, precision)}–${
-        formatHistogramTick(maximum, precision)
-    }`;
+function formatRange(minimum, maximum, unit) {
+    return formatRasterValue(`${minimum} to ${maximum}`, unit);
 }
 
 /**
@@ -501,8 +487,8 @@ export class BivariateRasterControlsView {
         this.statisticsHeading.title = this.statisticsHeading.textContent;
         this.statisticsXLabel.textContent = state.xLabel;
         this.statisticsYLabel.textContent = state.yLabel;
-        this.rangeControls.x.label.textContent = state.xLabel;
-        this.rangeControls.y.label.textContent = state.yLabel;
+        this.rangeControls.x.label.textContent = formatRasterLabelWithUnit(state.xLabel, state.xUnit);
+        this.rangeControls.y.label.textContent = formatRasterLabelWithUnit(state.yLabel, state.yUnit);
         this.swapButton.setAttribute(
             "aria-label",
             `Swap X axis ${state.xLabel} with Y axis ${state.yLabel}`
@@ -596,18 +582,18 @@ export class BivariateRasterControlsView {
         const summary =
             `${presentation.xLabel}, horizontal range ${formatRange(
                 statistics.xMinimum,
-                statistics.xMaximum
+                statistics.xMaximum, presentation.xUnit
             )}. ${presentation.yLabel}, vertical range ${formatRange(
                 statistics.yMinimum,
-                statistics.yMaximum
+                statistics.yMaximum, presentation.yUnit
             )}. ${statistics.pairedSampleCount.toLocaleString()} paired ` +
             `pixels. ${provenance}; the vertical raster uses nearest-neighbor ` +
             "alignment. " +
             `Densest bin: ${highestDescription}. ` +
-            `Displayed X: ${formatRange(xAxis.minimum, xAxis.maximum)} (${xAxis.scale}); ` +
-            `Y: ${formatRange(yAxis.minimum, yAxis.maximum)} (${yAxis.scale}).`;
-        const xAxisTitleLines = wrapAxisTitle(presentation.xLabel + (xAxis.scale === "log" ? " · log" : ""));
-        const yAxisTitleLines = wrapAxisTitle(presentation.yLabel + (yAxis.scale === "log" ? " · log" : ""));
+            `Displayed X: ${formatRange(xAxis.minimum, xAxis.maximum, presentation.xUnit)} (${xAxis.scale}); ` +
+            `Y: ${formatRange(yAxis.minimum, yAxis.maximum, presentation.yUnit)} (${yAxis.scale}).`;
+        const xAxisTitleLines = wrapAxisTitle(formatRasterLabelWithUnit(presentation.xLabel, presentation.xUnit) + (xAxis.scale === "log" ? " · log" : ""));
+        const yAxisTitleLines = wrapAxisTitle(formatRasterLabelWithUnit(presentation.yLabel, presentation.yUnit) + (yAxis.scale === "log" ? " · log" : ""));
         const xAxisTitleY = HISTOGRAM_PLOT_Y + HISTOGRAM_PLOT_SIZE + 58;
         const viewBoxHeight = Math.max(
             HISTOGRAM_BASE_VIEWBOX_HEIGHT,
@@ -790,11 +776,11 @@ export class BivariateRasterControlsView {
                 const tooltipLines = [
                     `X: ${formatHistogramBinRange(
                         histogram.xEdges[xBin],
-                        histogram.xEdges[xBin + 1]
+                        histogram.xEdges[xBin + 1], this.labels.xUnit
                     )}`,
                     `Y: ${formatHistogramBinRange(
                         histogram.yEdges[yBin],
-                        histogram.yEdges[yBin + 1]
+                        histogram.yEdges[yBin + 1], this.labels.yUnit
                     )}`,
                     formatPairedSampleCount(
                         count,
@@ -860,7 +846,7 @@ export class BivariateRasterControlsView {
                 "aria-label",
                 `${presentation.xLabel} ${formatRange(
                     histogram.xEdges[xBin],
-                    histogram.xEdges[xBin + 1]
+                    histogram.xEdges[xBin + 1], this.labels.xUnit
                 )}; ${formatPairedSampleCount(
                     count,
                     statistics.pairedSampleCount
@@ -869,7 +855,7 @@ export class BivariateRasterControlsView {
             const tooltipLines = [
                 `X: ${formatHistogramBinRange(
                     histogram.xEdges[xBin],
-                    histogram.xEdges[xBin + 1]
+                    histogram.xEdges[xBin + 1], this.labels.xUnit
                 )}`,
                 formatPairedSampleCount(
                     count,
@@ -913,7 +899,7 @@ export class BivariateRasterControlsView {
                 "aria-label",
                 `${presentation.yLabel} ${formatRange(
                     histogram.yEdges[yBin],
-                    histogram.yEdges[yBin + 1]
+                    histogram.yEdges[yBin + 1], this.labels.yUnit
                 )}; ${formatPairedSampleCount(
                     count,
                     statistics.pairedSampleCount
@@ -922,7 +908,7 @@ export class BivariateRasterControlsView {
             const tooltipLines = [
                 `Y: ${formatHistogramBinRange(
                     histogram.yEdges[yBin],
-                    histogram.yEdges[yBin + 1]
+                    histogram.yEdges[yBin + 1], this.labels.yUnit
                 )}`,
                 formatPairedSampleCount(
                     count,
@@ -969,7 +955,7 @@ export class BivariateRasterControlsView {
                 class: "raster-bivariate-axis",
             }));
             axisLabels.push([
-                formatRasterPixelValue(value),
+                formatHistogramMagnitude(value, 4),
                 x,
                 plotBottom + 25,
                 anchor,
@@ -989,7 +975,7 @@ export class BivariateRasterControlsView {
                 class: "raster-bivariate-axis",
             }));
             axisLabels.push([
-                formatRasterPixelValue(value),
+                formatHistogramMagnitude(value, 4),
                 HISTOGRAM_PLOT_X - 12,
                 y + 5,
                 "end",
@@ -1095,7 +1081,7 @@ export class BivariateRasterControlsView {
                         : HISTOGRAM_PLOT_Y + (1 - fraction) * HISTOGRAM_PLOT_SIZE;
                     return [{
                         id: name, label, position, value, color: style[`${name}Color`],
-                        description: `${description} threshold for ${this.labels[`${axis}Label`]} (${axis.toUpperCase()}) at ${formatRasterPixelValue(value)}`,
+                        description: `${description} threshold for ${this.labels[`${axis}Label`]} (${axis.toUpperCase()}) at ${formatRasterValue(value, this.labels[`${axis}Unit`])}`,
                     }];
                 });
             const targets = appendHistogramThresholdMarkers(this.documentContext, group, markers, {
@@ -1200,10 +1186,10 @@ export class BivariateRasterControlsView {
             `Bivariate additive color encoding. Horizontal X axis ` +
             `${state.xLabel}, range ${formatRange(
                 state.xStyle.minimum,
-                state.xStyle.maximum
+                state.xStyle.maximum, state.xUnit
             )}. Vertical Y axis ${state.yLabel}, range ${formatRange(
                 state.yStyle.minimum,
-                state.yStyle.maximum
+                state.yStyle.maximum, state.yUnit
             )}. Channel clipping and finite RGB precision can make different ` +
             "value pairs share a displayed color.";
         const title = svgElement(this.documentContext, "title");
@@ -1213,12 +1199,12 @@ export class BivariateRasterControlsView {
         this.legendXRange.textContent =
             `${state.xLabel}: ${formatRange(
                 state.xStyle.minimum,
-                state.xStyle.maximum
+                state.xStyle.maximum, state.xUnit
             )}`;
         this.legendYRange.textContent =
             `${state.yLabel}: ${formatRange(
                 state.yStyle.minimum,
-                state.yStyle.maximum
+                state.yStyle.maximum, state.yUnit
             )}`;
     }
 
@@ -1235,10 +1221,10 @@ export class BivariateRasterControlsView {
         const percentage = count / this.statistics.pairedSampleCount * 100;
         return `${this.labels.xLabel} ${formatRange(
             histogram.xEdges[xBin],
-            histogram.xEdges[xBin + 1]
+            histogram.xEdges[xBin + 1], this.labels.xUnit
         )}; ${this.labels.yLabel} ${formatRange(
             histogram.yEdges[yBin],
-            histogram.yEdges[yBin + 1]
+            histogram.yEdges[yBin + 1], this.labels.yUnit
         )}; ${count.toLocaleString()} pixels (${percentage.toFixed(2)}%).`;
     }
 
@@ -1255,10 +1241,10 @@ export class BivariateRasterControlsView {
         const percentage = count / this.statistics.pairedSampleCount * 100;
         return `X ${formatHistogramBinRange(
             histogram.xEdges[xBin],
-            histogram.xEdges[xBin + 1]
+            histogram.xEdges[xBin + 1], this.labels.xUnit
         )} · Y ${formatHistogramBinRange(
             histogram.yEdges[yBin],
-            histogram.yEdges[yBin + 1]
+            histogram.yEdges[yBin + 1], this.labels.yUnit
         )} · ` +
             `${count.toLocaleString()} pixels (${percentage.toFixed(1)}%)`;
     }

@@ -51,71 +51,46 @@ function controlsFixture() {
     const state = { active: true, busy: true, sources: [source], rows: formula.rows, previousRows: null,
         showingPrevious: false, message: "Preparing", canDownload: false, chartType: "line",
         statistics: [formula], plots: [{ id: 1, displayNumber: 1, scale: "linear" }],
-        area: { formulas: [formula], sources: [source], results: new Map(), areaChoice: "whole",
+        area: { formulas: [formula], sources: [source], results: new Map(), areaChoice: "selection", areaLabel: "Sampling box",
             hasErrors: false, recoverable: false } };
     const draw = () => { h.view.render(state); h.frame(); };
     return { ...h, plots, state, draw };
 }
 
-test("raster and area pickers sit above the result, with statistics and plot options below", async () => {
+test("Point, Sampling box and Vector layer sit directly above results with no source or area disclosure", async () => {
     const html = await readFile(new URL("../../index.html", import.meta.url), "utf8");
-    const panel = html.slice(html.indexOf('<section id="raster-series"'), html.indexOf('<section id="annotations-panel"'));
-    const positions = ['id="raster-series-result-button"', 'id="raster-series-source-button"', 'id="raster-series-open-area"',
-        'id="raster-series-data-inputs"', 'id="raster-series-area-picker"', 'id="raster-series-reading"', 'id="raster-series-plots"',
-        'id="raster-series-values"', 'id="raster-series-statistics"', 'id="raster-series-data-settings"']
-        .map(name => panel.indexOf(name));
-    assert.ok(positions.every((position, index) => position >= 0 && (!index || position > positions[index - 1])));
-    assert.match(panel, /id="raster-series-source-button"[^>]+aria-expanded="false"/);
-    assert.match(panel, /id="raster-series-open-area"[^>]+aria-expanded="false"/);
-    assert.match(panel, />Choose statistics<\/summary>/);
-    assert.ok(!panel.includes('id="raster-series-calculate"'));
-    assert.ok(!panel.includes('id="raster-series-edit-area"'));
-    assert.match(panel, /id="raster-series-area-picker"[\s\S]*?id="raster-series-box-controls"[\s\S]*?id="raster-series-vector-area"/);
-    assert.match(panel, />Plot options<\/summary>/);
-    assert.ok(!panel.includes("raster-series-source-mode"));
-    assert.ok(!panel.includes("raster-series-temporal-dataset"));
-    for (const id of ["temporal-variable", "period", "sources",
-        "status", "open-area", "retry", "cancel", "recover", "add-plot"]) {
-        const attribute = `id="raster-series-${id}"`;
-        assert.equal(panel.split(attribute).length - 1, 1, `${id} has one control`);
-    }
+    const panel = html.slice(html.indexOf('<section id="raster-series"'), html.indexOf('<template id="raster-series-formula-help"'));
+    const ids = ["result-button", "area-picker", "pick-point", "pick-selection", "pick-vector", "box-controls",
+        "vector-area", "results", "measure", "reading", "plots", "values", "statistics", "data-settings"];
+    const positions = ids.map(id => panel.indexOf(`id="raster-series-${id}"`));
+    assert.ok(positions.every((pos, index) => pos >= 0 && (!index || pos > positions[index - 1])));
+    assert.match(panel, /id="raster-series-pick-point"[^>]*aria-pressed="true">Point</);
+    assert.match(panel, /id="raster-series-area-picker"[^>]*aria-label="Choose sample area">/);
+    assert.doesNotMatch(panel, /sources-done|area-done|pick-whole|source-button|open-area|data-vector-sampling="filter"/);
 });
 
-test("named sources align individual raster and time-range checkboxes without repeating timestamps", () => {
+test("only temporal layers offer a time range and changing it retains keyboard focus", () => {
     const h = controlsFixture(), events = [];
-    h.view.actions = {onSelect: (...args) => events.push(["snapshot", ...args]), onTimeRange: key => events.push(["range", key])};
-    h.state.sources = [h.state.sources[0], {key: "pressure-view", label: "Weather · Pressure", selected: true,
-        temporalDatasetKey: "weather", rangeSelected: false},
-    {key: "other-dataset", label: "Other weather", hasSnapshot: false, temporalDatasetKey: "other-dataset", rangeSelected: false}];
+    h.view.actions = {onTimeRange: key => events.push(key)};
+    h.state.sources.push({key: "pressure", label: "Pressure", selected: true, temporalDatasetKey: "weather"});
     h.draw();
-    /** @return {Object[]} Current named source rows, excluding headings and guidance. */
-    const rows = () => [...h.view.sources.children].filter(node => node.className === "raster-series-source");
-    const row = rows()[1];
-    const [checkbox, range] = row.querySelectorAll("input");
-    assert.deepEqual([...h.view.sources.children[0].children].map(node => node.textContent),
-        ["Include in raster statistics", "Analyze a time range"]);
-    assert.equal(row.querySelector("small"), null);
-    assert.equal(range.getAttribute("aria-label"), "Analyze a time range for Weather · Pressure");
-    assert.equal(range.checked, false);
-    checkbox.checked = false; checkbox.dispatchEvent(new Event("change"));
-    range.focus(); range.checked = true; range.dispatchEvent(new Event("change"));
+    const input = h.view.ranges.querySelector("input");
+    assert.equal(h.view.ranges.querySelectorAll("input").length, 1);
+    input.focus(); input.checked = true; input.dispatchEvent(new Event("change"));
     h.state.sources[1].rangeSelected = true; h.draw();
-    assert.equal(h.document.activeElement.dataset.sourceChoice, "range");
+    assert.equal(h.document.activeElement.dataset.rasterKey, "pressure");
     assert.equal(h.document.activeElement.checked, true);
-    const dataset = rows()[2];
-    assert.equal(dataset.querySelectorAll("input").length, 1, "a retained dataset needs no published snapshot");
-    dataset.querySelector("input").checked = true; dataset.querySelector("input").dispatchEvent(new Event("change"));
-    assert.deepEqual(events, [["snapshot", "pressure-view", false], ["range", "pressure-view"], ["range", "other-dataset"]]);
+    assert.deepEqual(events, ["pressure"]);
 });
 
 test("series publishes selected raster and owned area context while inactive without drawing", () => {
     const h = controlsFixture(), contexts = [];
     const view = new RasterSeriesView(h.document, { onContextChange: context => contexts.push(context) });
     view.render({ ...h.state, active: false });
-    assert.deepEqual(contexts.at(-1), { source: "Raster A", scope: "Whole raster", usesSamplingBox: false });
+    assert.deepEqual(contexts.at(-1), { source: "Raster A", scope: "Sampling box", usesSamplingBox: true });
     assert.equal(h.frames.size, 0);
     view.render({ ...h.state, active: false, sources: [...h.state.sources, { label: "Raster B", selected: true }],
-        area: { ...h.state.area, areaChoice: "selection", area: {kind: "catalogSelection"}, areaLabel: "Selected watershed polygons" } });
+        area: { ...h.state.area, areaChoice: "vector", area: {kind: "catalogSelection"}, areaLabel: "Selected watershed polygons" } });
     assert.deepEqual(contexts.at(-1), { source: "2 selected rasters", scope: "Selected watershed polygons", usesSamplingBox: false });
     assert.equal(h.frames.size, 0);
     view.render({ ...h.state, active: false, area: { ...h.state.area, areaChoice: "selection",
@@ -178,7 +153,7 @@ test("changed controls remain current without overwriting a focused formula edit
     assert.equal(row.querySelector("select").value, "5");
     assert.deepEqual(row.querySelector("select").children.map(option => option.textContent), ["Plot 1", "Plot 2"]);
     assert.equal(row.querySelector("select").getAttribute("aria-label"), "Plot for Average");
-    assert.equal(h.view.sources.children[0].children[0].children[1].textContent, "Renamed raster");
+    assert.equal(h.document.querySelector("#raster-series-plot-title").textContent, "Renamed raster");
     assert.equal(h.view.root.getAttribute("aria-busy"), "false");
     assert.equal(h.view.download.disabled, false);
     assert.equal(h.document.querySelector("#raster-series-retry").hidden, true);
@@ -205,7 +180,8 @@ test("retry is available only for failed work, not ordinary pending inputs", () 
 test("one raster leads with its statistic and Values retains full precision for every formula", () => {
     const h = controlsFixture();
     h.state.rows = [{label:"Raster A",statisticLabel:"Pixel value",state:"value",value:3,rawValue:"3"},
-        {label:"Raster A",statisticLabel:"Mean",state:"value",value:2.5,rawValue:"2.5000000000000001",unit:"K"}];
+        {label:"Raster A",statisticLabel:"Mean",state:"value",value:2.5,rawValue:"2.5000000000000001",unit:"K"},
+        {label:"Raster A",statisticLabel:"Cyclone frequency",state:"value",value:0,rawValue:"0",unit:"1"}];
     h.state.statistics[0].rows = [h.state.rows[1]];
     h.draw();
     assert.equal(h.view.reading.hidden, false);
@@ -218,8 +194,13 @@ test("one raster leads with its statistic and Values retains full precision for 
     assert.equal(h.view.values.hidden,false);
     assert.equal(h.view.root.classList.contains("raster-series-single-result"),true);
     assert.deepEqual(h.view.table.children.map(row=>row.children.map(cell=>cell.textContent)),[
-        ["Raster A","Pixel value","3","Value"],["Raster A","Mean","2.5000000000000001 K","Value"]]);
+        ["Raster A","Pixel value","3","Value"],["Raster A","Mean","2.5000000000000001 K","Value"],
+        ["Raster A","Cyclone frequency","0","Value"]]);
     assert.equal(h.view.valueCaption.textContent,"Raster A");
+    h.state.statistics[0].rows = [h.state.rows[2]];
+    h.view.resultButton.dispatchEvent(new Event("click"));
+    assert.equal(h.document.querySelector("#raster-series-number").textContent, "0");
+    assert.equal(h.document.querySelector("#raster-series-unit").textContent, "");
 });
 
 test("result presentation counts requested positions, including waiting, failed and NoData values", () => {
@@ -372,7 +353,8 @@ test("one temporal observation shows its timestamp and scalar; several observati
         [row.label, "Mean", "280.5 K", "Value"]);
     rows.push({...row, label: "2000-01-01 01:00 UTC", state: "no_valid_data", value: null, rawValue: null});
     h.draw();
-    assert.equal(h.view.values.hidden, true);
+    assert.equal(h.view.values.hidden, false);
+    h.view.resultButton.dispatchEvent(new Event("click"));
     assert.equal(h.plots.at(-1), h.state);
     h.view.valuesButton.dispatchEvent(new Event("click"));
     assert.equal(h.view.table.children.length, 2);
@@ -440,7 +422,7 @@ test("the first temporal calculation opens a prominent plot progress area with m
     assert.equal(h.view.reading.hidden, false, "one returned observation displays the scalar");
 });
 
-test("progress preserves the values disclosure and focus; changing result count restores the presentation", () => {
+test("progress and layer visibility changes preserve the selected Values view and focus", () => {
     const h = controlsFixture(); h.draw();
     const row = h.state.statistics[0].rows[0];
     h.view.resultButton.dispatchEvent(new Event("click"));
@@ -452,7 +434,7 @@ test("progress preserves the values disclosure and focus; changing result count 
     h.view.valuesButton.dispatchEvent(new Event("click")); h.draw();
     assert.equal(h.view.values.hidden, false, "multi-result table also retains the user's choice");
     h.state.statistics[0].rows.pop(); h.draw();
-    assert.equal(h.view.values.hidden, true);
+    assert.equal(h.view.values.hidden, false);
     assert.equal(h.plots.length, 0, "pending and single-result updates never create an empty plot");
     h.state.showingPrevious = true; h.draw();
     assert.equal(h.view.chartNote.hidden, true, "the current-values table does not claim to show previous-area plots");
@@ -492,24 +474,18 @@ test("removing a focused statistic returns focus to Add statistic", () => {
     assert.equal(h.document.activeElement, h.document.querySelector("#raster-series-add-formula"));
 });
 
-test("the selected area name opens the existing sample control", () => {
-    const h = controlsFixture();
-    h.document.querySelector("#raster-series-order").value = "name";
-    h.document.querySelector("#raster-series-direction").value = "reverse";
-    h.state.chartType = "scatter";
-    h.state.sources.push({ key: "b", label: "Raster B", selected: false });
-    h.draw();
-    h.state.sources[1].selected = true;
-    h.state.area.areaChoice = "selection"; h.state.area.areaLabel = "Watershed polygons";
-    h.draw();
-    h.state.chartType = "bar";
-    h.draw();
-    for (const [area, label] of [[null, "No area selected"], [{kind: "selectedArea"}, "Sampling box"],
-        [{kind: "catalogSelection"}, "Selected polygons"], [{kind: "polygonArea"}, "Selected polygons"]]) {
-        h.state.area.area = area; h.draw();
-        assert.equal(h.document.querySelector("#raster-series-area-summary").textContent, "Watershed polygons");
-        assert.equal(h.document.querySelector("#raster-series-open-area").getAttribute("aria-label"), "Change sample area: Watershed polygons");
+test("the active mode is pressed and its controls stay visible across result updates", () => {
+    const h = controlsFixture(), calls = [];
+    h.view.bind({onArea: mode => calls.push(mode)});
+    for (const mode of ["point", "selection", "vector"]) {
+        h.state.area.areaChoice = mode;
+        h.draw();
+        const button = h.document.querySelector("#raster-series-pick-" + mode);
+        assert.equal(button.getAttribute("aria-pressed"), "true");
+        assert.equal(h.document.querySelector("#raster-series-vector-area").hidden, mode !== "vector");
+        button.dispatchEvent(new Event("click"));
     }
+    assert.deepEqual(calls, ["point", "selection", "vector"]);
 });
 
 test("graph context identifies its rasters, variable, period and area independently of Inputs", () => {
@@ -521,7 +497,7 @@ test("graph context identifies its rasters, variable, period and area independen
     h.draw();
     assert.equal(h.view.plotHeading.hidden, false);
     assert.equal(title.textContent, "Raster A");
-    assert.equal(context.textContent, "Whole raster");
+    assert.equal(context.textContent, "Sampling box");
     h.state.sources.push({key: "b", label: "Raster B", selected: true});
     h.state.area.areaChoice = "vector"; h.state.area.areaLabel = "Selected county polygons";
     h.draw();
@@ -557,18 +533,6 @@ test("temporal controls reuse the period editor and preserve focused input while
     };
     h.view.bind(actions);
     h.view.plotsView = {renderPlots() {}};
-    const inputBody = h.document.querySelector("#raster-series-data-inputs");
-    const inputToggle = h.document.querySelector("#raster-series-source-button");
-    inputBody.hidden = true;
-    inputToggle.focus();
-    inputToggle.dispatchEvent(new Event("click"));
-    assert.equal(inputBody.hidden, false);
-    assert.equal(inputToggle.getAttribute("aria-expanded"), "true");
-    h.draw();
-    assert.equal(inputBody.hidden, false, "updates preserve an open source picker");
-    h.document.querySelector("#raster-series-sources-done").dispatchEvent(new Event("click"));
-    assert.equal(h.document.activeElement, inputToggle);
-    assert.equal(inputToggle.getAttribute("aria-expanded"), "false");
     h.state.busy = false;
     h.state.area.area = {kind: "wholeRaster"};
     h.state.temporal = {datasets: [{key: "observations", label: "Weather observations"}], datasetKey: "observations",
@@ -579,15 +543,9 @@ test("temporal controls reuse the period editor and preserve focused input while
     h.state.sources = [h.state.sources[0], {key: "weather-view", label: "Weather · Jan 1, 2000 00:00 UTC",
         selected: true, temporalDatasetKey: "observations", rangeSelected: true}];
     h.draw();
-    /** @return {Object[]} Current individual-raster and time-range controls. */
-    const inputs = () => h.view.sources.querySelectorAll("input");
-    assert.equal(inputs()[0].disabled, true, "ordinary rasters are disabled during time-range analysis");
-    assert.equal(inputs()[1].disabled, true, "temporal snapshots are disabled too");
-    assert.equal(inputs()[1].checked, true, "the ordinary checklist retains its selections");
-    assert.equal(inputs()[2].disabled, false);
-    assert.equal(inputs()[1].parentElement.title, "Turn off time-range analysis to select individual rasters.");
-    assert.equal(inputs()[1].getAttribute("aria-describedby"), "raster-series-source-help");
-    assert.match([...h.view.sources.children].find(node => node.id === "raster-series-source-help").textContent, /Turn off time-range analysis/);
+    const inputs = () => h.view.ranges.querySelectorAll("input");
+    assert.equal(inputs().length, 1);
+    assert.equal(inputs()[0].checked, true);
     const field = id => h.document.querySelector("#raster-series-" + id);
     assert.notEqual(field("data-settings").open, true, "choosing a temporal source does not open optional chart settings");
     assert.equal(field("order").parentElement.hidden, true);
@@ -604,14 +562,11 @@ test("temporal controls reuse the period editor and preserve focused input while
     assert.equal(h.document.activeElement, h.view.period.startTime);
     assert.equal(h.view.period.startTime.value, "03:15");
     assert.equal(h.view.period.startTime.step, "any");
-    inputs()[2].focus(); inputs()[2].checked = false; inputs()[2].dispatchEvent(new Event("change"));
-    assert.equal(inputs()[0].disabled, false);
-    assert.equal(inputs()[1].disabled, false);
-    assert.equal(inputs()[1].checked, true);
-    assert.equal(h.document.activeElement, inputs()[2], "focus stays on the range toggle when it is turned off");
+    inputs()[0].focus(); inputs()[0].checked = false; inputs()[0].dispatchEvent(new Event("change"));
+    assert.equal(h.document.activeElement, inputs()[0], "focus stays on the range toggle when it is turned off");
     assert.equal(field("temporal").hidden, true);
     assert.equal(field("order").parentElement.hidden, false);
-    assert.equal(field("sources").hidden, false);
+    assert.equal(field("ranges").hidden, false);
     assert.equal(field("value-source").textContent, "Raster");
 });
 
@@ -832,6 +787,15 @@ test("temporal plots use actual UTC spacing and retain NoData gaps through prese
     assert.equal(chart.querySelector(".series-chart-axis-title").textContent, "Raster");
     const ordinalX = chart.querySelectorAll(".series-chart-point").map(point => Number(point.getAttribute("cx")));
     assert.ok(Math.abs((ordinalX[1] - ordinalX[0]) / (ordinalX[2] - ordinalX[0]) - 1 / 3) < 1e-12);
+    for (const row of rows) row.unit = "1";
+    view.renderPlots(state);
+    assert.equal(chart.querySelectorAll(".series-chart-axis-title")[1].textContent, "Value · log");
+    chart.querySelector(".series-chart-point").dispatchEvent(new Event("focus"));
+    assert.match(view.cards.get(1).tooltip.element.textContent, /1\.0000000000000001$/);
+    rows[1].unit = "%";
+    view.renderPlots(state);
+    assert.match(view.cards.get(1).note.textContent, /Mixed units: dimensionless, %/);
+    assert.match(chart.querySelectorAll(".series-chart-point")[1].getAttribute("aria-label"), /2\.0000000000000001 %$/);
 });
 
 test("axis editors redraw retained observations and preserve the valid plot during incomplete edits", () => {

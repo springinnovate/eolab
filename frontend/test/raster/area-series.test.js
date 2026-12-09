@@ -68,8 +68,10 @@ function fixture(overrides = {}, data = new Map(), onAreaChoice = () => {}, init
     const calculationRequests=new CalculationRequests({api,jobs,storage,requestId:()=>"request-"+String(++serial).padStart(16,"0")});
     const area=new RasterSeriesCalculations({requests:calculationRequests,clock,readBoxPreview: overrides.readBoxPreview});
     const view={bind(actions){this.actions=actions;},render(state){this.state=state;},downloadCsv(csv){this.csv=csv;}};
-    const controller=new RasterSeriesController({view,areaStatistics:area,onClose(){},onEditArea(){},onAreaChoice,canEditStyle});
+    const controller=new RasterSeriesController({view,areaStatistics:area,onClose(){},canEditStyle});
     controller.updateAvailableRasters([source("1"),source("2")]); controller.setArea(initialArea,"First box");
+    if (initialArea) controller.chooseArea("selection");
+    controller.onAreaChoice = onAreaChoice;
     const tick=async(delay=0)=>{for(const[id,t]of [...timers])if(t.delay===delay){timers.delete(id);t.fn();}await flush();};
     /** Advance the browser clock and execute only callbacks whose deadlines passed.
      * @param {number} milliseconds Elapsed time. @return {Promise<void>} Settled lifecycle callbacks.
@@ -127,62 +129,56 @@ function stackOpeners(h, area = null) {
     return callbacks;
 }
 
-test("opening with no map selection calculates whole rasters, while an explicit empty box waits for a map click", async () => {
-    for (const explicitBox of [false, true]) {
-        const h = fixture({}, new Map(), () => {}, null);
+test("Point opens without submitting an area and samples only the visible rasters at the clicked coordinates", async () => {
+    const modes = [];
+    const h = fixture({}, new Map(), mode => modes.push(mode), null);
+    try {
+        const third = source("3");
+        third.item.assets = {data: {"raster:bands": [{unit: "m"}]}};
+        const layers = [source("1"), {...source("2"), visible: false}, third];
+        h.controller.updateAvailableRasters(layers);
+        await h.open();
+        assert.equal(h.view.state.area.areaChoice, "point");
+        assert.deepEqual(modes, ["point"]);
+        assert.equal(h.requests.length, 0);
+        const point = {longitude: 4.5, latitude: -3.25};
+        h.controller.setPosition(point);
+        await h.tick();
+        const submitted = h.requests.filter(([kind]) => kind === "submit").map(([, request]) => request);
+        assert.deepEqual(submitted.map(request => request.source.itemId), ["1", "3"]);
+        for (const request of submitted) {
+            assert.deepEqual(request.pixelPoint, point);
+            assert.deepEqual(request.calculations.map(row => row.expression), ["pixelValue(a)"]);
+        }
+        for (const job of h.server.values()) {
+            job.grid = {...job.grid, storedUnit: job.sources.a.itemId === "1" ? "years" : null};
+        }
+        await h.finish();
+        await h.finish();
+        assert.deepEqual(h.view.state.rows.map(row => row.unit), ["years", "m"]);
+        assert.deepEqual(csvParse(h.controller.exportCsv()).map(row => row.unit), ["years", "m"]);
+        h.controller.updateAvailableRasters(layers.map(layer => ({...layer, visible: false})));
+        await h.tick();
+        assert.deepEqual(h.view.state.rows, []);
+        assert.equal(h.view.state.canDownload, false);
+    } finally { h.close(); }
+});
+
+test("both stack openers activate Point and keep duplicate visible views in map order", async () => {
+    for (const id of ["open-raster-series", "open-raster-series-dock"]) {
+        const modes = [];
+        const h = fixture({}, new Map(), mode => modes.push(mode), null);
         try {
-            if (explicitBox) h.view.actions.onArea("selection");
-            await h.open();
-            const submissions = h.requests.filter(([kind]) => kind === "submit").map(([, request]) => request);
-            if (explicitBox) assert.equal(submissions.length, 0);
-            else assert.deepEqual(submissions.map(request => request.area), [{kind: "wholeRaster"}, {kind: "wholeRaster"}]);
+            const layers = [source("1"), {...source("1"), key: "copy", label: "Second view"}, {...source("2"), visible: false}];
+            h.controller.updateAvailableRasters(layers);
+            h.controller.setArea(box(10), "Background map selection");
+            stackOpeners(h).get(`#${id}`)(); await h.tick();
+            assert.deepEqual(modes, ["point"]);
+            assert.equal(h.requests.length, 0);
+            assert.deepEqual(h.view.state.rows.map(row => row.label), ["Raster 1", "Second view"]);
         } finally { h.close(); }
     }
 });
-
-test("normal stack openers preserve a deliberate whole-raster choice through background area changes", async () => {
-    for (const id of ["open-raster-series", "open-raster-series-dock"]) {
-        const h = fixture(); h.controller.chooseArea("whole"); h.controller.setArea(box(10), "Background map selection");
-        stackOpeners(h, box(10)).get(`#${id}`)(); await h.tick();
-        assert.equal(h.view.state.area.areaChoice, "whole");
-        assert.ok(h.requests.filter(([kind]) => kind === "submit").every(([, intent]) => intent.area.kind === "wholeRaster"));
-        h.close();
-    }
-});
-
-test("layer and histogram actions select one hidden source and preserve the requested area", async () => {
-    const h = fixture();
-    const selected = {collectionId: "catalog", itemId: "hidden", label: "Hidden raster"};
-    h.controller.chooseArea("whole");
-    h.controller.selectSource(selected); h.controller.updateSamplingForPanelVisibility(true); h.view.actions.onRetry(); await flush();
-    const first = h.requests.find(([kind]) => kind === "submit")[1];
-    assert.deepEqual(first.source, selected); assert.deepEqual(first.area, {kind: "wholeRaster"});
-    h.controller.selectSource(selected, box(10)); await flush();
-    assert.equal(h.requests.filter(([kind]) => kind === "cancel").length, 1);
-    await h.finish("cancelled"); h.view.actions.onRetry(); await flush();
-    assert.deepEqual(h.requests.filter(([kind]) => kind === "submit").at(-1)[1].area, box(10));
-    assert.equal(h.view.state.area.sources.length, 1);
-    h.close();
-});
-
-test("a histogram source selects an existing view without adding another statistics input", async () => {
-    const h = fixture();
-    const first = {...source("1"), key: "local:view:first", label: "First view"};
-    const second = {...source("1"), key: "local:view:second", label: "Second view"};
-    h.controller.updateAvailableRasters([first, second]);
-
-    h.controller.selectSource({collectionId: "catalog", itemId: "1", label: "Second view"}, undefined, second.key);
-    h.controller.updateSamplingForPanelVisibility(true); h.view.actions.onRetry(); await flush();
-
-    assert.deepEqual(h.controller.sources.map(item => item.key), [first.key, second.key]);
-    assert.deepEqual([...h.controller.selectedKeys], [second.key]);
-    const submissions = h.requests.filter(([kind]) => kind === "submit");
-    assert.equal(submissions.length, 1);
-    assert.equal(submissions[0][1].source.itemId, "1");
-    assert.equal(submissions[0][1].source.label, "Second view");
-    h.close();
-});
-
 
 test("changing a live snapshot replaces automatic work under its retained view key", async () => {
     const h = fixture();
@@ -198,7 +194,7 @@ test("changing a live snapshot replaces automatic work under its retained view k
         const submissions = h.requests.filter(([kind]) => kind === "submit");
         assert.equal(submissions.length, 2);
         assert.equal(submissions[1][1].source.time, "2000-01-01T01:00:00Z");
-        assert.deepEqual([...h.controller.selectedKeys], [snapshot.key]);
+        assert.deepEqual(h.controller.orderedSources().map(layer => layer.key), [snapshot.key]);
     } finally { h.close(); }
 });
 
@@ -208,7 +204,6 @@ test("catalog, upload and drawing selections preserve captured background work w
         {polygonArea: {id: "a".repeat(32), sha256: "b".repeat(64)}}]) {
         const h = fixture(); h.controller.updateSamplingForPanelVisibility(true);
         h.view.actions.onArea("vector");
-        h.controller.setVectorSelectionState({phase: "reading", explicit: false, sequence: 1});
         assert.equal(h.view.state.area.area, null);
         h.controller.setVectorSamplingArea({...info, label: "Reviewed polygons"});
         h.view.actions.onRetry(); await flush();
@@ -216,10 +211,10 @@ test("catalog, upload and drawing selections preserve captured background work w
             : {kind: "catalogSelection", catalogSelection: info.selection};
         assert.deepEqual(h.requests.filter(([kind]) => kind === "submit").map(([, request]) => request.area), [expected, expected]);
         h.controller.updateSamplingForPanelVisibility(false);
-        h.controller.setVectorSelectionState({phase: "reading", explicit: false, sequence: 2});
+        h.controller.clearVectorSamplingArea();
         assert.deepEqual(h.area.area, expected, "passive selection progress preserves hidden explicit inputs");
         assert.equal(h.requests.filter(([kind]) => kind === "cancel").length, 0);
-        h.controller.invalidateArea(expected); await flush();
+        h.controller.clearVectorSamplingArea(); await flush();
         assert.equal(h.requests.filter(([kind]) => kind === "cancel").length, 0);
         await h.finish(); await h.finish();
         assert.equal(h.area.results.size, 2, "results retain the polygons captured when Calculate was chosen");
@@ -232,7 +227,7 @@ test("invalidating the active automatic vector area cancels its work and ignores
     h.view.actions.onArea("vector");
     h.controller.setVectorSamplingArea({selection: CATALOG_SELECTION, label: "Selected countries"});
     await h.open();
-    h.controller.invalidateArea({kind: "catalogSelection", catalogSelection: CATALOG_SELECTION});
+    h.controller.clearVectorSamplingArea();
     await flush();
     assert.equal(h.requests.filter(([kind]) => kind === "cancel").length, 2);
     await h.finish(); await h.finish();
@@ -250,16 +245,21 @@ test("accepting polygon features automatically starts recoverable background wor
     await h.tick();
     assert.equal(h.requests.filter(([kind]) => kind === "submit").length, 2);
     assert.equal(h.area.hasCapturedInputs, true, "all submitted calculations survive closing the panel");
+    h.grid.storedUnit = "years";
+    await h.finish(); await h.finish();
+    assert.deepEqual(h.view.state.rows.map(row => row.unit), ["years", "years"]);
+    assert.deepEqual(csvParse(h.controller.exportCsv()).map(row => row.unit), ["years", "years"]);
     h.view.actions.onArea("vector");
     assert.equal(h.view.state.area.area, null, "retrying Vector clears the previous selected features");
-    assert.deepEqual(choices, ["vector", "vector"]);
+    assert.deepEqual(choices, ["vector", "vector", "vector"]);
     h.close();
 });
 
 test("changing area mode cancels polygon selection and ignores its late reply", async () => {
     const read = deferred();
     let sampling, signal;
-    const h = fixture({}, new Map(), choice => {
+    const h = fixture({}, new Map(), (choice, explicit) => {
+        if (!explicit) return;
         if (choice === "vector") void sampling.use();
         else sampling.invalidate("Selection cancelled");
     });
@@ -268,19 +268,18 @@ test("changing area mode cancels polygon selection and ignores its late reply", 
         getTargets: () => [{key: "counties", label: "Counties", item: CATALOG_SELECTION, filter: CATALOG_SELECTION.filter}],
         createArea: async (_item, _filter, requestedSignal) => { signal = requestedSignal; return read.promise; },
         onActivate: area => h.controller.setVectorSamplingArea({selection: area.selection, label: area.label}),
-        onInvalidate: selection => h.controller.invalidateArea({kind: "catalogSelection", catalogSelection: selection}),
+        onInvalidate: () => h.controller.clearVectorSamplingArea(),
         onEditFilter() {},
     });
     h.view.actions.onArea("vector"); await h.open();
-    h.view.actions.onArea("whole"); await h.tick();
+    h.view.actions.onArea("point"); await h.tick();
     assert.equal(signal.aborted, true);
     read.resolve({selection: CATALOG_SELECTION, label: "Counties", matched: 2, total: 10,
         bbox: [-120, 30, -70, 50], filter: CATALOG_SELECTION.filter});
     await flush(); await h.tick();
-    assert.equal(h.view.state.area.areaChoice, "whole");
+    assert.equal(h.view.state.area.areaChoice, "point");
     const submissions = h.requests.filter(([kind]) => kind === "submit");
-    assert.equal(submissions.length, 2);
-    assert.ok(submissions.every(([, request]) => request.area.kind === "wholeRaster"));
+    assert.equal(submissions.length, 0);
     sampling.destroy(); h.close();
 });
 
@@ -312,7 +311,6 @@ test("explicit calculations keep their sources, point and area while hidden and 
     h.controller.updateSamplingForPanelVisibility(false);
     h.controller.setArea(box(10), "Another map box");
     h.controller.setVectorSamplingArea({selection: CATALOG_SELECTION, label: "A different polygon area"});
-    h.controller.setVectorSelectionState({phase: "reading", explicit: false, sequence: 1});
     h.controller.setPosition({longitude: 10.5, latitude: 0.5});
     h.controller.updateAvailableRasters([source("3")]);
     await flush();
@@ -539,7 +537,7 @@ test("opening area statistics and changing selected rasters require no editing p
     await h.advance(0);
     assert.equal(h.requests.filter(([kind])=>kind==="submit").length,2);
     await h.finish();await h.finish();
-    h.controller.selectRaster("2",false);await h.advance(0);
+    h.controller.updateAvailableRasters([source("1"), {...source("2"), visible: false}]);await h.advance(0);
     const submissions=h.requests.filter(([kind])=>kind==="submit");
     assert.equal(submissions.length,3);
     assert.equal(submissions.at(-1)[1].source.itemId,"1");
@@ -617,43 +615,22 @@ test("retained raster visibility refreshes stack defaults and subsequent map-cli
     h.close();
 });
 
-test("explicit raster choices survive visibility, rename, reorder, clicks and panel switches", async () => {
-    const h = fixture();
-    h.controller.updateAvailableRasters([source("1"), source("2"), { ...source("hidden"), visible: false }]);
-    h.view.actions.onSelect("1", false);
-    h.view.actions.onSelect("hidden", true);
-    h.controller.updateAvailableRasters([], [], ["1", "2", "hidden"]);
-    assert.deepEqual(h.area.sources, [], "unavailable retained views cannot be submitted");
-    h.controller.updateAvailableRasters([
-        { ...source("hidden"), label: "Renamed hidden raster", visible: false },
-        { ...source("2"), visible: false }, source("1"), source("new"),
-    ]);
-    assert.deepEqual(h.controller.orderedSources().map(raster => raster.key), ["hidden", "new"]);
-    h.controller.setPosition({ longitude: 5, latitude: 6 });
-    await h.open();
-    assert.deepEqual(h.area.sources.map(raster => raster.key), ["hidden", "new"]);
-    await h.finish("ready", false, "hidden"); await h.finish("ready", false, "new");
-    assert.deepEqual(h.requests.filter(([kind]) => kind === "submit").map(([, request]) => request.source.itemId), ["hidden", "new"]);
-    h.controller.updateSamplingForPanelVisibility(false);
-    h.controller.updateAvailableRasters([source("1"), source("2"), source("hidden"), source("new")]);
-    h.controller.setPosition({ longitude: 7, latitude: 8 });
-    await h.open();
-    assert.deepEqual(h.area.sources.map(raster => raster.key), ["hidden", "new"], "opening preserves the captured calculation");
-    h.view.actions.onSelect("2",true); await h.tick();
-    assert.deepEqual(h.area.sources.map(raster => raster.key), ["2", "hidden", "new"]);
-    assert.equal(h.view.state.sources.find(raster => raster.key === "1").selected, false);
-    h.close();
-});
-
-test("removing a source clears its checklist override and re-adding uses current visibility", () => {
-    const h = fixture();
-    h.view.actions.onSelect("1", false);
-    h.view.actions.onSelect("2", true);
-    h.controller.updateAvailableRasters([]);
-    h.controller.updateAvailableRasters([source("1"), { ...source("2"), visible: false }]);
-    assert.deepEqual(h.controller.orderedSources().map(raster => raster.key), ["1"]);
-    assert.equal(h.requests.length, 0, "source changes in an inactive panel submit no work");
-    h.close();
+test("reopening follows current visibility, names and order at the same point", async () => {
+    const h = fixture({}, new Map(), () => {}, null);
+    try {
+        const location = {longitude: 5, latitude: 6};
+        h.controller.setPosition(location); await h.open();
+        await h.finish(); await h.finish();
+        h.controller.updateSamplingForPanelVisibility(false);
+        h.controller.updateAvailableRasters([{...source("2"), label: "Renamed raster"}, source("3"), {...source("1"), visible: false}]);
+        await h.open();
+        assert.deepEqual(h.view.state.rows.map(row => row.label), ["Renamed raster", "Raster 3"]);
+        assert.deepEqual(h.area.pixelPoint, location);
+        await h.finish(); await h.finish();
+        h.controller.updateAvailableRasters([source("3"), {...source("2"), label: "Renamed raster"}]);
+        assert.deepEqual(csvParse(h.controller.exportCsv()).map(row => row.raster), ["Raster 3", "Renamed raster"]);
+        assert.equal(h.requests.filter(([kind]) => kind === "submit").length, 4);
+    } finally { h.close(); }
 });
 
 test("visibility replacement cancels old jobs and ignores their late values", async () => {
@@ -671,14 +648,14 @@ test("visibility replacement cancels old jobs and ignores their late values", as
     h.close();
 });
 
-test("source removal cancels older work and hidden rasters may be explicitly selected",async()=>{
+test("source removal cancels older work and showing a layer samples it again",async()=>{
     const h=fixture();await h.open();
     h.controller.updateAvailableRasters([{...source("hidden"),visible:false}]);await h.advance(0);
     assert.equal(h.requests.filter(([kind])=>kind==="cancel").length,2);
     assert.equal(h.requests.filter(([kind])=>kind==="submit").length,2,"hidden sources start unchecked");
-    assert.match(h.view.state.message,/Select at least one raster/);
+    assert.match(h.view.state.message,/No visible rasters/);
     await h.finish("cancelled");await h.finish("cancelled");
-    h.view.actions.onSelect("hidden",true);await h.advance(0);
+    h.controller.updateAvailableRasters([source("hidden")]);await h.advance(0);
     assert.equal(h.requests.filter(([kind])=>kind==="submit").at(-1)[1].source.itemId,"hidden");
     await h.finish();
     assert.deepEqual(h.view.state.rows.map(row=>row.key),["hidden"]);
@@ -715,7 +692,7 @@ test("Pixel value uses the same jobs as area formulas and captures the exact cli
 });
 
 test("changing the click affects pixel formulas but leaves unchanged area-only work cached",async()=>{
-    const h=fixture();h.controller.chooseArea("whole");await h.open();await h.finish();await h.finish();
+    const h=fixture();h.controller.chooseArea("selection");await h.open();await h.finish();await h.finish();
     h.controller.setPosition({longitude:1,latitude:2});await h.advance(0);
     assert.equal(h.requests.filter(([kind])=>kind==="submit").length,2);
     assert.ok(h.requests.filter(([kind])=>kind==="submit").every(([,value])=>!Object.hasOwn(value,"pixelPoint")));
@@ -783,7 +760,8 @@ test("reload recovers automatically started work without cancelling or resubmitt
 test("catalog predicates and annotation uploads remain exact per-raster inputs",async()=>{
     for (const area of [{kind:"catalogSelection",catalogSelection:CATALOG_SELECTION},
         {kind:"polygonArea",polygonArea:{id:"a".repeat(32),sha256:"b".repeat(64)}}]) {
-        const h=fixture();h.controller.setArea(area,"Selected polygons");await h.open();
+        const h=fixture();h.controller.chooseArea("vector");
+        h.controller.setVectorSamplingArea({selection: area.catalogSelection, polygonArea: area.polygonArea, label:"Selected polygons"});await h.open();
 
         await h.area.calculateRemainingRasters();await flush();await h.finish();await h.finish();
         for(const [,intent]of h.requests.filter(([kind])=>kind==="submit"))assert.deepEqual(intent.area,area);
@@ -806,7 +784,7 @@ test("inline cached completions retain all source positions without queuing extr
         const ready={...job,status:"ready",result:{cacheHit:true,rows:job.calculations.map(row=>({...row,value:"0",state:"ok",valueType:"float",aggregates:[]}))}};
         h.server.set(job.jobId,ready);return ready;
     };
-    h.controller.chooseArea("whole");await h.open();await flush();
+    h.controller.chooseArea("selection");await h.open();await flush();
     assert.equal(h.area.complete,true);
     assert.deepEqual(h.view.state.rows.map(row=>row.value),[0,0]);
     assert.equal(h.requests.filter(([kind])=>kind==="submit").length,2);h.close();
@@ -1201,7 +1179,8 @@ function samplingComposition(h, drawings = []) {
         }},
         {refreshMapArea() {}}, EMPTY_VECTOR_FILTER, annotationSummaryPolygons,
         {setSelection: area => clipAreas.push(area)}, {setPolygon() {}});
-    h.controller.onAreaChoice = choice => {
+    h.controller.onAreaChoice = (choice, explicit) => {
+        if (!explicit) return;
         if (choice === "vector") void composed.summarySampling.use();
         else composed.summarySampling.invalidate("");
     };
@@ -1268,238 +1247,44 @@ test("the map picker prepares filtered drawings without replacing independent st
     } finally { c.close(); h.close(); }
 });
 
-test("statistics-origin filter commits replace captured inputs through both production workflow instances", async () => {
+test("Vector layer follows its own map filter, including edits accepted while statistics is closed", async () => {
     const h = fixture(), c = samplingComposition(h);
     try {
-        await h.open(); await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries"); await h.tick();
-        const initial = h.requests.filter(([kind]) => kind === "submit").length;
-        assert.equal(c.samplingControls.samplingAreaSummary.textContent, "Countries · 253 of 253 features");
-        c.summarySampling.views[0].elements.filter.dispatchEvent(new Event("click"));
-        assert.equal(c.foreground, "filter");
-        await c.apply("PER");
-        assert.equal(h.controller.active, false, "an explicit area choice does not fake panel visibility");
-        assert.equal(c.records[0].filter.rules[0].value, "PER");
-        assert.equal(c.records[1].filter.rules.length, 0, "another retained view keeps its independent accepted predicate");
-        assert.equal(c.vectorSampling.views[0].elements.status.textContent, "Sampling 1 of 253 features.");
-        assert.equal(c.summarySampling.views[0].elements.status.textContent, "Sampling 1 of 253 features.");
-        assert.equal(c.samplingControls.samplingAreaSummary.textContent, "Countries · 1 of 253 features");
-        assert.equal(h.view.state.area.area.catalogSelection.filter.rules[0].value, "PER");
-        assert.equal(h.requests.filter(([kind]) => kind === "submit").length, initial, "hidden editing schedules no replacement jobs");
-        assert.ok(h.requests.some(([kind]) => kind === "cancel"), "committed explicit intent cancels the superseded calculation");
-        c.vectorFilterControls.close(); await h.finish("cancelled"); await h.finish("cancelled"); await h.tick();
-        const replacements = h.requests.filter(([kind]) => kind === "submit").slice(initial);
-        assert.equal(replacements.length, 2);
-        assert.ok(replacements.every(([, intent]) => intent.area.catalogSelection.filter.rules[0].value === "PER"));
-        const count = h.requests.length;
-        c.summarySampling.views[0].elements.filter.dispatchEvent(new Event("click")); await c.apply("PER");
-        assert.equal(h.requests.length, count, "reapplying the same predicate does not restart captured work");
-    } finally {c.close(); h.close();}
-});
-
-test("map-origin edits retain captured counts and explain different predicates even with equal totals", async () => {
-    const h = fixture(), c = samplingComposition(h);
-    try {
-        c.records[0].filter = {enabled: true, match: "all", rules: [{field: "iso3", operator: "eq", value: "PER"}]};
-        c.vectorSampling.refresh(); c.summarySampling.refresh();
-        await h.open(); await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries"); await h.tick();
-        const captured = h.view.state.area.area, count = h.requests.length;
-        c.vectorFilterControls.open("countries"); await c.apply("ECU");
-        assert.deepEqual(h.view.state.area.area, captured);
-        assert.equal(h.requests.length, count, "outside filter changes neither cancel nor submit captured calculations");
-        assert.match(h.view.state.message, /These statistics use the previous filter/);
-        assert.match(h.view.state.message, /Use current polygon filter/);
-        assert.equal(c.samplingControls.samplingAreaSummary.textContent, "Countries · 1 of 253 features");
-        c.vectorFilterControls.close(); await h.tick();
-        assert.deepEqual(h.view.state.area.area, captured, "reopening preserves the captured predicate");
-        c.records[0].entry.label = "Renamed countries"; c.vectorSampling.refresh(); c.summarySampling.refresh();
-        assert.equal(h.requests.length, count, "renaming does not become a new calculation intent");
-        c.presentation.renderAreaControls(h.view.state);
-        const adopt = c.document.querySelector("#raster-series-use-current-filter");
-        assert.equal(adopt.hidden, false);
-        adopt.dispatchEvent(new Event("click")); await flush();
-        assert.equal(c.document.activeElement, c.document.querySelector("#raster-series-open-area"));
-        assert.equal(h.view.state.area.area.catalogSelection.filter.rules[0].value, "ECU");
-        c.presentation.renderAreaControls(h.view.state); assert.equal(adopt.hidden, true);
-        assert.doesNotMatch(h.view.state.message, /previous filter/);
-    } finally {c.close(); h.close();}
-});
-
-test("failed stats filters preserve captured jobs and cleared selections ignore late prepared areas", async () => {
-    const h = fixture(), c = samplingComposition(h);
-    try {
-        await h.open(); await c.summarySampling.choose("countries"); await h.tick();
-        const captured = h.view.state.area.area, count = h.requests.length;
-        c.delayFilters(); c.summarySampling.views[0].elements.filter.dispatchEvent(new Event("click"));
-        const applying = c.apply("PER"); await flush(); c.pendingFilters.at(-1).reject(Error("Filter unavailable")); await applying; await flush();
-        assert.deepEqual(h.view.state.area.area, captured); assert.equal(h.requests.length, count);
-        assert.match(c.vectorFilterControls.status.textContent, /previous applied filter remains/);
-        c.vectorFilterControls.close(); c.delayReads();
-        h.view.actions.onArea("vector"); await flush();
-        h.view.actions.onArea("whole"); await h.tick();
-        c.pendingReads.at(-1).resolve(); await flush();
-        assert.equal(h.view.state.area.areaChoice, "whole");
-        assert.deepEqual(h.view.state.area.area, {kind: "wholeRaster"});
-    } finally {c.close(); h.close();}
-});
-
-
-test("closing an in-flight statistics filter respects subsequent explicit area choices", async () => {
-    for (const chooseWhole of [false, true]) {
-        const h = fixture(), c = samplingComposition(h);
-        try {
-            await h.open(); await c.summarySampling.choose("countries"); await h.tick();
-            c.delayFilters(); c.summarySampling.views[0].elements.filter.dispatchEvent(new Event("click"));
-            await c.apply("PER"); c.vectorFilterControls.close();
-            if (chooseWhole) h.view.actions.onArea("whole");
-            c.pendingFilters.at(-1).resolve(); await flush();
-            if (chooseWhole) {
-                assert.deepEqual(h.view.state.area.area, {kind: "wholeRaster"}, "a closed editor cannot override the later whole-raster intent");
-            } else {
-                assert.equal(h.view.state.area.area.catalogSelection.filter.rules[0].value, "PER",
-                    "the foreground workflow follows the accepted filter through its ordinary selection lifecycle");
-                assert.equal(c.samplingControls.samplingAreaSummary.textContent, "Countries · 1 of 253 features");
-            }
-        } finally {c.close(); h.close();}
-    }
-});
-
-
-test("passive polygon reads preserve their captured area when statistics reopens before the reply", async () => {
-    for (const areaChoice of ["vector", "selection"]) {
-        const h = fixture(), c = samplingComposition(h);
-        try {
-            await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries");
-            if (areaChoice === "selection") h.controller.selectSource({collectionId: "catalog", itemId: "1"}, h.view.state.area.area);
-            await h.open();
-            const captured = h.view.state.area.area, count = h.requests.length;
-            const scope = c.samplingControls.samplingAreaSummary.textContent;
-            c.delayReads(); c.vectorFilterControls.open("countries"); await c.apply("PER");
-            assert.equal(c.pendingReads.length, 2);
-            c.vectorFilterControls.close();
-            c.summarySampling.refresh();
-            for (const read of c.pendingReads) read.resolve(); await flush();
-            assert.deepEqual(h.view.state.area.area, captured, "both preceding map-area publication and vector adoption preserve the captured descriptor");
-            assert.equal(h.requests.length, count, "reopening during passive preparation never cancels or resubmits work");
-            assert.equal(h.view.state.area.hasPendingVectorArea, true);
-            assert.equal(c.samplingControls.samplingAreaSummary.textContent, scope);
-        } finally {c.close(); h.close();}
-    }
-});
-
-test("late map-filter acceptance preserves capture or respects a newer explicit polygon/whole choice", async () => {
-    for (const laterChoice of ["none", "whole", "copy"]) {
-        const h = fixture(), c = samplingComposition(h);
-        try {
-            await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries"); await h.open();
-            const captured = h.view.state.area.area;
-            c.delayFilters(); c.vectorFilterControls.open("countries"); await c.apply("PER");
-            c.vectorFilterControls.close();
-            if (laterChoice === "whole") h.view.actions.onArea("whole");
-            if (laterChoice === "copy") {
-                const layer = c.summarySampling.views[0].elements.layer;
-                layer.value = "copy"; layer.dispatchEvent(new Event("change")); await flush();
-                assert.equal(h.view.state.area.areaLabel, "Other countries view · 253 of 253 features");
-            }
-            const count = h.requests.length;
-            c.pendingFilters.at(-1).resolve(); await flush();
-            assert.equal(h.requests.length, count, "the late passive filter does not replace the selected calculation");
-            if (laterChoice === "whole") assert.deepEqual(h.view.state.area.area, {kind: "wholeRaster"});
-            else if (laterChoice === "copy") {
-                assert.equal(c.summarySampling.views[0].elements.layer.value, "copy");
-                assert.equal(h.view.state.area.areaLabel, "Other countries view · 253 of 253 features");
-                assert.equal(h.view.state.area.area.catalogSelection.filter.rules.length, 0);
-            } else {
-                assert.deepEqual(h.view.state.area.area, captured);
-                assert.equal(h.view.state.area.hasPendingVectorArea, true);
-                assert.match(h.view.state.message, /Use current polygon filter/);
-            }
-        } finally {c.close(); h.close();}
-    }
-});
-
-
-test("explicit Clear selection supersedes delayed passive filter and area replies without reviving work", async () => {
-    for (const delay of ["filter", "area"]) {
-        const h = fixture(), c = samplingComposition(h);
-        try {
-            await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries"); await h.open();
-            if (delay === "filter") c.delayFilters(); else c.delayReads();
-            c.vectorFilterControls.open("countries"); await c.apply("PER"); c.vectorFilterControls.close();
-            c.summarySampling.views[0].elements.remove.dispatchEvent(new Event("click")); await flush();
-            assert.equal(c.summarySampling.views[0].elements.layer.value, "");
-            assert.equal(h.view.state.area.area, null);
-            assert.equal(h.view.state.area.hasPendingVectorArea, false);
-            const count = h.requests.length;
-            if (delay === "filter") c.pendingFilters.at(-1).resolve();
-            else for (const read of c.pendingReads) read.resolve();
-            await flush(); await h.tick();
-            assert.equal(h.view.state.area.area, null);
-            assert.equal(h.requests.length, count, "late replies never restart a cleared calculation");
-        } finally {c.close(); h.close();}
-    }
-});
-
-
-test("an older map-filter operation keeps its passive origin after explicitly selecting its view", async () => {
-    for (const initiallyCaptured of [true, false]) for (const choices of [["copy"], ["copy", "countries"]]) {
-        const h = fixture(), c = samplingComposition(h);
-        try {
-            await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries");
-            if (initiallyCaptured) await h.open();
-            c.delayFilters(); c.vectorFilterControls.open(choices.at(-1)); await c.apply("PER"); c.vectorFilterControls.close();
-            for (const key of choices) {
-                const layer = c.summarySampling.views[0].elements.layer;
-                layer.value = key; layer.dispatchEvent(new Event("change")); await flush();
-                while ([...h.server.values()].some(job => job.status === "cancelling")) await h.finish("cancelled");
-                await h.tick();
-            }
-            const captured = h.view.state.area.area, count = h.requests.length;
-            assert.equal(captured.catalogSelection.filter.rules.length, 0);
-            assert.equal(h.area.hasCapturedInputs, true);
-            c.pendingFilters.at(-1).resolve(); await flush();
-            assert.deepEqual(h.view.state.area.area, captured);
-            assert.equal(h.requests.length, count, "the older passive operation cannot cancel work captured before or after its request began");
-            assert.equal(c.summarySampling.views[0].elements.layer.value, choices.at(-1));
-            assert.equal(h.view.state.area.hasPendingVectorArea, true);
-        } finally {c.close(); h.close();}
-    }
-});
-
-
-test("a histogram-owned pending area opens choices without adopting another statistics layer", async () => {
-    const h = fixture(), c = samplingComposition(h);
-    try {
-        c.records[0].filter = {enabled: true, match: "all", rules: [{field: "iso3", operator: "eq", value: "PER"}]};
-        c.records[1].filter = {enabled: true, match: "all", rules: [{field: "iso3", operator: "eq", value: "ECU"}]};
-        c.vectorSampling.refresh(); c.summarySampling.refresh();
-        await c.vectorSampling.choose("copy"); await c.summarySampling.choose("countries");
-        h.controller.selectSource({collectionId: "catalog", itemId: "1"},
-            {kind: "catalogSelection", catalogSelection: c.vectorSampling.state.area.selection});
         await h.open();
-        c.vectorFilterControls.open("copy"); await c.apply("MEX"); c.vectorFilterControls.close();
-        const captured = h.view.state.area.area, count = h.requests.length;
-        assert.equal(captured.catalogSelection.filter.rules[0].value, "ECU");
-        assert.equal(h.view.state.area.areaChoice, "selection");
-        c.presentation.renderAreaControls(h.view.state);
-        const button = c.document.querySelector("#raster-series-use-current-filter");
-        button.dispatchEvent(new Event("click")); await flush();
-        assert.deepEqual(h.view.state.area.area, captured, "opening choices cannot silently substitute statistics layer A/PER for pending map layer B/MEX");
-        assert.equal(h.requests.length, count);
-        assert.equal(c.document.querySelector("#raster-series-area-picker").hidden, false);
-        assert.equal(c.document.activeElement, c.document.querySelector("#raster-series-pick-vector"));
-        assert.equal(button.textContent, "Choose polygon layer");
-        assert.match(h.view.state.message, /Choose polygon layer/);
-        assert.equal(c.summarySampling.views[0].elements.layer.value, "countries");
-        c.document.querySelector("#raster-series-pick-vector").dispatchEvent(new Event("click")); await flush();
-        const layer = c.summarySampling.views[0].elements.layer;
-        layer.value = "copy"; layer.dispatchEvent(new Event("change")); await flush();
-        assert.equal(h.view.state.area.area.catalogSelection.filter.rules[0].value, "MEX");
-        assert.equal(h.view.state.area.areaChoice, "vector");
-    } finally {c.close(); h.close();}
+        h.view.actions.onArea("vector"); await flush(); await h.tick();
+        assert.equal(h.view.state.area.area, null);
+        assert.equal(c.reads.length, 0);
+        await c.summarySampling.choose("countries"); await h.tick();
+        assert.equal(h.view.state.area.area.catalogSelection.filter.rules.length, 0);
+        c.vectorFilterControls.open("countries");
+        await c.apply("PER");
+        assert.equal(h.area.area.catalogSelection.filter.rules.length, 0, "submitted work keeps its original polygons in the background");
+        c.vectorFilterControls.close(); await h.tick();
+        assert.equal(h.area.area.catalogSelection.filter.rules[0].value, "PER");
+        assert.equal(h.requests.filter(([kind]) => kind === "cancel").length, 2);
+        c.vectorFilterControls.open("copy"); await c.apply("ECU"); c.vectorFilterControls.close(); await h.tick();
+        assert.equal(h.area.area.catalogSelection.filter.rules[0].value, "PER", "another map view has its own filter");
+        await c.summarySampling.choose("copy"); await h.tick();
+        assert.equal(h.area.area.catalogSelection.filter.rules[0].value, "ECU");
+    } finally { c.close(); h.close(); }
 });
 
+test("a superseded or failed polygon read cannot change a later point or box", async () => {
+    for (const choice of ["point", "selection"]) {
+        const h = fixture(), c = samplingComposition(h);
+        try {
+            await h.open(); c.delayReads(); h.view.actions.onArea("vector");
+            void c.summarySampling.choose("countries"); await flush();
+            h.view.actions.onArea(choice);
+            assert.equal(c.reads.at(-1).signal.aborted, true);
+            c.pendingReads.shift().reject(new Error("Obsolete polygons")); await flush(); await h.tick();
+            assert.equal(h.view.state.area.areaChoice, choice);
+            assert.deepEqual(h.view.state.area.area, choice === "point" ? null : box(0));
+        } finally { c.close(); h.close(); }
+    }
+});
 
-test("composed filtered zoom preserves statistics filter intent and rejects obsolete fits", async () => {
+test("zooming to filtered features preserves statistics inputs and rejects obsolete fits", async () => {
     const h = fixture(), c = samplingComposition(h), pendingExtents = [];
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (url, options) => {
@@ -1507,9 +1292,9 @@ test("composed filtered zoom preserves statistics filter intent and rejects obso
         return new Promise(resolve => pendingExtents.push({input: JSON.parse(options.body), signal: options.signal, resolve}));
     };
     try {
-        await h.open(); await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries"); await h.tick();
+        await h.open(); h.view.actions.onArea("vector"); await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries"); await h.tick();
         const captured = h.view.state.area.area, initialCalls = h.requests.length;
-        c.summarySampling.views[0].elements.filter.dispatchEvent(new Event("click"));
+        c.vectorFilterControls.open("countries");
         c.vectorFilterControls.zoomButton.dispatchEvent(new Event("click")); await flush();
         assert.deepEqual(pendingExtents[0].input.filter, EMPTY_VECTOR_FILTER);
         assert.deepEqual(h.view.state.area.area, captured);
@@ -1517,9 +1302,8 @@ test("composed filtered zoom preserves statistics filter intent and rejects obso
 
         await c.apply("PER");
         assert.equal(pendingExtents[0].signal.aborted, true, "accepted filter replacement cancels its old extent");
-        assert.equal(h.view.state.area.area.catalogSelection.filter.rules[0].value, "PER");
-        assert.equal(h.requests.filter(([kind]) => kind === "cancel").length, 2,
-            "the statistics-origin commit still replaces its two captured jobs");
+        assert.equal(h.controller.getSelectedArea().catalogSelection.filter.rules[0].value, "PER");
+        assert.deepEqual(h.area.area, captured, "the hidden calculation keeps its input during the map filter edit");
         pendingExtents[0].resolve(Response.json({matched: 253, bbox: [-180, -85, 180, 85]})); await flush();
         assert.equal(c.fits.length, 0, "obsolete pre-commit bounds cannot move the map");
 
@@ -1713,8 +1497,8 @@ test("reloading an exact box calculation restores the chosen threshold, units an
     restored.close();
 });
 
-test("reload keeps hidden, duplicate, empty and outside rasters beside native results", async () => {
-    const layers = [source("2"), {...source("3"), visible: false}, source("1"), {...source("3"), key: "copy", label: "Second view"}, source("empty"), source("outside")];
+test("reload keeps visible duplicate, empty and outside rasters beside native results", async () => {
+    const layers = [source("2"), source("3"), source("1"), {...source("3"), key: "copy", label: "Second view"}, source("empty"), source("outside")];
     const reads = [];
     const previews = {readBoxPreview: async (layer, box) => {
         reads.push([layer.key, box.center.longitude]);
@@ -1726,7 +1510,6 @@ test("reload keeps hidden, duplicate, empty and outside rasters beside native re
     const h = fixture(previews);
     h.grid.storedUnit = "m";
     h.controller.updateAvailableRasters(layers);
-    h.controller.selectRaster("3", true);
     h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 1255}});
     await h.open();
     h.view.actions.onExactStatistics(); await h.tick();

@@ -246,6 +246,16 @@ test("RasterControlsView updates histogram availability without hiding vector-ar
     assert.equal(histogram.hidden, false);
     assert.equal(histogram.getAttribute("aria-busy"), "true");
     assert.equal(samplingStatus.textContent, "Selected geographic map window.");
+    view.setSamplingAreaContext({scope: "Point", usesSamplingBox: false});
+    assert.equal(samplingStatus.textContent, "", "Point must never announce the histogram's scope");
+    view.setSamplingAreaContext({scope: "Sampling box", usesSamplingBox: true});
+    assert.equal(samplingStatus.textContent, "");
+    view.setSampleWindowStatus("The box extends beyond the map.", true);
+    assert.equal(samplingStatus.textContent, "The box extends beyond the map.");
+    view.setSamplingAreaContext({scope: "Vector layer", usesSamplingBox: false});
+    assert.equal(samplingStatus.textContent, "");
+    view.setSamplingAreaContext(null);
+    assert.equal(samplingStatus.textContent, "The box extends beyond the map.");
 });
 
 test("RasterControlsView reveals a successful histogram presentation", () => {
@@ -283,7 +293,7 @@ test("RasterControlsView labels exact bounded histogram provenance", () => {
     const chart = documentContext.querySelector("#raster-histogram-chart");
     chart.namespaceURI = "http://www.w3.org/2000/svg";
 
-    view.renderHistogram(EXACT_RASTER_STATISTICS, DEFAULT_RASTER_STYLE, "Raster value (K)");
+    view.renderHistogram(EXACT_RASTER_STATISTICS, DEFAULT_RASTER_STYLE, "K");
 
     assert.match(chart.children[0].textContent, /^Exact bounded band 1/);
     assert.match(chart.getAttribute("aria-label"), /^Exact bounded band 1/);

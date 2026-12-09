@@ -64,7 +64,7 @@ To sample selected polygons, open **Analyze selected features** and choose **Ins
 
 ### Calculate statistics for an area
 
-Open **Raster statistics** to see a value for one raster or compare several rasters in a plot. The raster name or count opens the layer choices, including hidden rasters. The area name opens choices for a sampling box, selected polygons, or each raster’s full extent. **Values** shows the underlying numbers, and **Download CSV** exports them.
+Open **Raster statistics** to sample the visible raster layers. **Point** starts active. Click the map to read a pixel from each layer. Choose **Sampling box** to place a box and change its width with the slider, the kilometer field, or Alt + scroll over the map. **Vector layer** uses a polygon layer’s filter from Map layers. **Values** shows the numbers behind the plot, and **Download CSV** exports them.
 
 For one row per polygon, run **Data tools → Calculate raster statistics for each polygon**. Choose a raster and a polygon layer, apply the desired layer filter, and download the CSV. Each row has the source feature ID, valid pixel count, mean, minimum, maximum, and sum. Overlapping polygons each include their own pixels. The state column distinguishes polygons with no included cell centers from polygons containing only missing values. Rerun after changing the source selection or filter.
 
