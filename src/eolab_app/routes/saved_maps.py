@@ -271,7 +271,8 @@ def create_saved_maps_router(
             x_eolab_saved_maps: Required marker for a same-origin write.
 
         Returns:
-            The same opaque ID for repeated shares of the same settings.
+            The existing ID if the site still retains these settings, otherwise a
+            new ID. At capacity, creating a new link expires the oldest one.
 
         Raises:
             HTTPException: For a cross-site write.
@@ -297,7 +298,7 @@ def create_saved_maps_router(
             Current source reference and the sender's captured presentation.
 
         Raises:
-            SavedMapError: If the link is unknown, inaccessible or unavailable.
+            SavedMapError: If the link has expired, is unknown or cannot be accessed.
         """
         if map_access is None:
             raise SavedMapError(503, "Layer sharing is unavailable.")
