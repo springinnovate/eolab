@@ -732,13 +732,10 @@
       check(key.width > 0 && pencil.width > 0 && key.right <= pencil.left &&
         Math.abs((key.top + key.bottom - pencil.top - pencil.bottom) / 2) <= 1,
         "The layer color and its edit pencil must sit side by side");
-      const [heading, styleHeading, nextRow, kind] = [
-        document.querySelector(".layer-columns"), document.querySelector(".layer-columns > :last-child"),
-        row.nextElementSibling, row.querySelector(".map-layer-kind"),
-      ].map(element => element.getBoundingClientRect());
+      const [toolbar, nextRow, kind] = [document.querySelector("#map-layers-toolbar"), row.nextElementSibling,
+        row.querySelector(".map-layer-kind")].map(element => element.getBoundingClientRect());
       const rowBounds = row.getBoundingClientRect();
-      check(Math.abs(rowBounds.top - heading.bottom) <= 1 && Math.abs(styleHeading.left + styleHeading.right -
-        style.left - style.right) <= 2, "The layer list has a gap below its heading or a misaligned Style column");
+      check(Math.abs(rowBounds.top - toolbar.bottom) <= 1, "The first layer must sit directly below the toolbar");
       check(kind.top >= title.bottom - 1, "The layer type takes space away from the layer name");
       const pitch = nextRow.top - rowBounds.top;
       check(matchMedia("(pointer: coarse)").matches ? pitch >= 44 : Math.abs(pitch - 34) <= 1,

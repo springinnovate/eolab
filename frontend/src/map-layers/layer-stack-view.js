@@ -160,15 +160,26 @@ export class MapLayerStackView {
             documentContext,
             "#map-layer-counts"
         );
-        this.showAll = requireLayerStackElement(documentContext, "#map-layers-show-all");
-        this.hideAll = requireLayerStackElement(documentContext, "#map-layers-hide-all");
-        this.showAll.addEventListener("click", () => this.handlers?.onAllVisibility(true));
-        this.hideAll.addEventListener("click", () => this.handlers?.onAllVisibility(false));
+        this.visibilityControls = ["#map-layers", "#map-menu"].map(prefix => ({
+            show: requireLayerStackElement(documentContext, `${prefix}-show-all`),
+            hide: requireLayerStackElement(documentContext, `${prefix}-hide-all`),
+        }));
+        for (const {show, hide} of this.visibilityControls) {
+            show.addEventListener("click", () => this.handlers?.onAllVisibility(true));
+            hide.addEventListener("click", () => this.handlers?.onAllVisibility(false));
+        }
         this.sort = requireLayerStackElement(documentContext, "#map-layers-sort");
-        this.sort.addEventListener("change", () => {
-            const order = this.sort.value;
-            this.sort.value = "";
-            if (order) this.handlers?.onSort(order);
+        this.sortChoices = requireLayerStackElement(documentContext, "#map-layer-sort-choices");
+        this.visibleCount = requireLayerStackElement(documentContext, "#map-layer-visible-count");
+        for (const choice of this.sortChoices.querySelectorAll("button")) {
+            choice.addEventListener("click", () => this.handlers?.onSort(choice.value));
+        }
+        const actionsMenu = requireLayerStackElement(documentContext, "#map-layer-actions-menu");
+        actionsMenu.addEventListener("toggle", event => {
+            if (event.newState === "open") {
+                const firstAction = Array.from(actionsMenu.querySelectorAll("button:enabled")).find(button => button.checkVisibility());
+                firstAction?.focus({preventScroll: true});
+            }
         });
         /** @type {Map<LayerRemoval,RemovalCard>} Card shells in display order, detached from source controls. */
         this.removalCards = new Map();
@@ -408,6 +419,7 @@ export class MapLayerStackView {
         }
         this.#renderVisibilityActions(layers);
         this.sort.disabled = layers.length < 2;
+        this.sortChoices.disabled = this.sort.disabled;
         this.#renderCounts(layers);
         this.#renderFilters(layers);
         if (
@@ -488,19 +500,20 @@ export class MapLayerStackView {
     }
 
     /**
-     * Disable actions with no changes to make and retain keyboard focus nearby.
+     * Show how many layers are visible and keep focus on the available action in the same toolbar or menu.
      *
      * @param {Array<{visible:boolean}>} layers Current retained-layer snapshots.
      * @return {void}
      */
     #renderVisibilityActions(layers) {
         const focused = this.documentContext.activeElement;
-        this.showAll.disabled = !layers.some((layer) => !layer.visible);
-        this.hideAll.disabled = !layers.some((layer) => layer.visible);
-        if (focused === this.showAll && this.showAll.disabled && !this.hideAll.disabled) {
-            this.hideAll.focus();
-        } else if (focused === this.hideAll && this.hideAll.disabled && !this.showAll.disabled) {
-            this.showAll.focus();
+        const visibleCount = layers.filter(layer => layer.visible).length;
+        this.visibleCount.textContent = `${visibleCount} of ${layers.length} visible`;
+        for (const {show, hide} of this.visibilityControls) {
+            show.disabled = visibleCount === layers.length;
+            hide.disabled = visibleCount === 0;
+            if (focused === show && show.disabled && !hide.disabled) hide.focus();
+            if (focused === hide && hide.disabled && !show.disabled) show.focus();
         }
     }
 
