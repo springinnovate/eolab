@@ -26,12 +26,31 @@ SESSION = "/api/catalog/access-session"
 
 
 def test_same_origin_and_administrator_routes() -> None:
-    """Reject a foreign browser write and keep an anonymous catalog session public."""
+    """Accept same-origin catalog writes across TLS termination and protect admin routes."""
     app = FastAPI()
     app.include_router(create_catalog_keys_router(CatalogKeyStore(), "test-admin"))
+    remember = SESSION + "/remember"
     with TestClient(app, base_url="https://example.test") as client:
         assert client.get(SESSION).json() == []
         assert client.get(API).status_code == 401
+        assert (
+            client.post(
+                remember,
+                headers={"X-EOLab-Catalog": "1", "Origin": "https://example.test"},
+            ).status_code
+            == 204
+        )
+        assert (
+            client.post(
+                remember,
+                headers={
+                    "X-EOLab-Catalog": "1",
+                    "Origin": "http://example.test",
+                    "Sec-Fetch-Site": "same-origin",
+                },
+            ).status_code
+            == 403
+        )
         assert (
             client.post(
                 SESSION,
@@ -45,6 +64,28 @@ def test_same_origin_and_administrator_routes() -> None:
                 API,
                 auth=("admin", "test-admin"),
                 json={"group_name": "one", "recipient": "Person"},
+            ).status_code
+            == 403
+        )
+    # The proxy preserves the public Host, but the application receives HTTP.
+    with TestClient(app, base_url="http://example.test:8443") as proxied:
+        headers = {
+            "X-EOLab-Catalog": "1",
+            "Origin": "https://example.test:8443",
+            "Sec-Fetch-Site": "same-origin",
+        }
+        assert proxied.post(remember, headers=headers).status_code == 204
+        for change in (
+            {"Origin": "https://other.test:8443"},
+            {"Origin": "https://example.test"},
+            {"Sec-Fetch-Site": "same-site"},
+            {"Sec-Fetch-Site": "cross-site"},
+            {"X-EOLab-Catalog": "0"},
+        ):
+            assert proxied.post(remember, headers=headers | change).status_code == 403
+        assert (
+            proxied.post(
+                remember, headers={"X-EOLab-Catalog": "1", "Origin": headers["Origin"]}
             ).status_code
             == 403
         )
