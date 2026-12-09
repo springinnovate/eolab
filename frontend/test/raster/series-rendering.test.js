@@ -205,7 +205,8 @@ test("retry is available only for failed work, not ordinary pending inputs", () 
 test("one raster leads with its statistic and Values retains full precision for every formula", () => {
     const h = controlsFixture();
     h.state.rows = [{label:"Raster A",statisticLabel:"Pixel value",state:"value",value:3,rawValue:"3"},
-        {label:"Raster A",statisticLabel:"Mean",state:"value",value:2.5,rawValue:"2.5000000000000001",unit:"K"}];
+        {label:"Raster A",statisticLabel:"Mean",state:"value",value:2.5,rawValue:"2.5000000000000001",unit:"K"},
+        {label:"Raster A",statisticLabel:"Cyclone frequency",state:"value",value:0,rawValue:"0",unit:"1"}];
     h.state.statistics[0].rows = [h.state.rows[1]];
     h.draw();
     assert.equal(h.view.reading.hidden, false);
@@ -218,8 +219,13 @@ test("one raster leads with its statistic and Values retains full precision for 
     assert.equal(h.view.values.hidden,false);
     assert.equal(h.view.root.classList.contains("raster-series-single-result"),true);
     assert.deepEqual(h.view.table.children.map(row=>row.children.map(cell=>cell.textContent)),[
-        ["Raster A","Pixel value","3","Value"],["Raster A","Mean","2.5000000000000001 K","Value"]]);
+        ["Raster A","Pixel value","3","Value"],["Raster A","Mean","2.5000000000000001 K","Value"],
+        ["Raster A","Cyclone frequency","0","Value"]]);
     assert.equal(h.view.valueCaption.textContent,"Raster A");
+    h.state.statistics[0].rows = [h.state.rows[2]];
+    h.view.resultButton.dispatchEvent(new Event("click"));
+    assert.equal(h.document.querySelector("#raster-series-number").textContent, "0");
+    assert.equal(h.document.querySelector("#raster-series-unit").textContent, "");
 });
 
 test("result presentation counts requested positions, including waiting, failed and NoData values", () => {
@@ -832,6 +838,15 @@ test("temporal plots use actual UTC spacing and retain NoData gaps through prese
     assert.equal(chart.querySelector(".series-chart-axis-title").textContent, "Raster");
     const ordinalX = chart.querySelectorAll(".series-chart-point").map(point => Number(point.getAttribute("cx")));
     assert.ok(Math.abs((ordinalX[1] - ordinalX[0]) / (ordinalX[2] - ordinalX[0]) - 1 / 3) < 1e-12);
+    for (const row of rows) row.unit = "1";
+    view.renderPlots(state);
+    assert.equal(chart.querySelectorAll(".series-chart-axis-title")[1].textContent, "Value · log");
+    chart.querySelector(".series-chart-point").dispatchEvent(new Event("focus"));
+    assert.match(view.cards.get(1).tooltip.element.textContent, /1\.0000000000000001$/);
+    rows[1].unit = "%";
+    view.renderPlots(state);
+    assert.match(view.cards.get(1).note.textContent, /Mixed units: dimensionless, %/);
+    assert.match(chart.querySelectorAll(".series-chart-point")[1].getAttribute("aria-label"), /2\.0000000000000001 %$/);
 });
 
 test("axis editors redraw retained observations and preserve the valid plot during incomplete edits", () => {

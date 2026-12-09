@@ -319,10 +319,10 @@ function createFakeControlsView() {
         setStatisticsStatus(message) {
             this.statisticsStatus = message;
         },
-        renderHistogram(statistics, _style, valueLabel, context) {
+        renderHistogram(statistics, _style, valueUnit, context) {
             this.histogramPercentileContext = context;
             this.displayedStatistics = statistics;
-            this.histogramValueLabel = valueLabel;
+            this.histogramValueUnit = valueUnit;
             this.renderedStatistics.push(statistics);
         },
         /** Record unavailable state and remove both kinds of prior distribution.
@@ -806,8 +806,11 @@ test("retained custom names reach histograms and paired axes without new calcula
     const h = visibleLayerFixture(async item => { reads++; return createLayerStatistics(item); }, {
         loadPairedStatistics: async () => { pairReads++; return pairedStatistics(); },
     });
-    await h.viewer.show(createRasterItem("named-a"));
-    await h.viewer.show(createRasterItem("named-b"));
+    const flood = createRasterItem("named-a"), cyclone = createRasterItem("named-b");
+    flood.assets.data["raster:bands"] = [{unit: "%"}];
+    cyclone.assets.data["raster:bands"] = [{unit: "1"}];
+    await h.viewer.show(flood);
+    await h.viewer.show(cyclone);
     h.viewer.exploreAt({ lng: 78, lat: 22 });
     await flushPromises();
     const record = h.mapLayers.retainedRecords[0];
@@ -821,6 +824,13 @@ test("retained custom names reach histograms and paired axes without new calcula
     h.mapLayers.renameLayer(record.entry.key, "Annual rainfall");
     assert.ok([h.controlsView.pairedPresentation.xLabel, h.controlsView.pairedPresentation.yLabel].includes("Annual rainfall"));
     assert.equal(pairReads, priorPairs);
+    const before = h.controlsView.pairedPresentation;
+    assert.deepEqual({[before.xItem.id]: before.xUnit, [before.yItem.id]: before.yUnit}, {[flood.id]: "%", [cyclone.id]: ""});
+    h.controlsView.handlers.onBivariateSwapAxes();
+    await flushPromises();
+    const after = h.controlsView.pairedPresentation;
+    assert.deepEqual([after.xItem.id, after.xUnit, after.yItem.id, after.yUnit],
+        [before.yItem.id, before.yUnit, before.xItem.id, before.xUnit]);
     h.destroy();
 });
 
@@ -1148,8 +1158,8 @@ test('histogram axis units follow each analyzed data asset', async () => {
     } } };
     await h.viewer.show(item);
     await flushPromises();
-    assert.equal(h.controlsView.histogramValueLabel, "Raster value (%)");
-    assert.equal(h.controlsView.layerHistograms[0].valueLabel, "Raster value (%)");
+    assert.equal(h.controlsView.histogramValueUnit, "%");
+    assert.equal(h.controlsView.layerHistograms[0].valueUnit, "%");
     h.destroy();
 });
 

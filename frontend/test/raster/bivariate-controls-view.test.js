@@ -334,6 +334,16 @@ test("bivariate controls render labeled legend and inspectable ESOS-C histogram"
   view.highlightPair(6.5, 4.5);
   assert.equal(cell.classList.contains("is-sampled"), true);
   assert.match(view.histogramSummary.textContent, /Probe/);
+
+  for (const [xUnit, yUnit] of [["%", "m/s"], ["m/s", "%"]]) {
+    view.renderStatistics(pairedStatistics(), {...PRESENTATION, xUnit, yUnit});
+    const bin = view.cells.get("6:4");
+    bin.dispatchEvent(new Event("pointerenter"));
+    const readout = view.histogram.children.find(child => child.classList.contains("raster-bivariate-tooltip"));
+    assert.deepEqual(readout.children.slice(1, 4).map(line => line.textContent),
+      [`X: 6–7 ${xUnit}`, `Y: 4–5 ${yUnit}`, "9 pixels · 100.00% of sample"]);
+    assert.ok(bin.getAttribute("aria-label").includes(`6 to 7 ${xUnit}`));
+  }
 });
 
 test("bivariate histogram wraps long raster basenames clear of Y ticks", () => {
@@ -480,7 +490,7 @@ test("the 2D legend uses actual threshold spacing including an off-center midpoi
   assert.equal(view.legend.children[1].style.fill, getBivariateColorForValues(
     state.paletteName, state.xStyle, state.yStyle, 2 + 18 / 24, 100 + 32 / 24,
   ));
-  assert.equal(view.legendXRange.textContent, "temperature.tif: 2.000e+0 to 2.000e+1");
+  assert.equal(view.legendXRange.textContent, "temperature.tif: 2 to 20");
 });
 
 test("bivariate projection guides remain transient and pointer-transparent", () => {

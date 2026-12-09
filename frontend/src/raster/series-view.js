@@ -1,5 +1,6 @@
 /** Controls and chart presentation for raster formula series. */
 import { formatSeriesNumber } from "../charts/series-chart.js";
+import { formatRasterLabelWithUnit, formatRasterUnit, formatRasterValue } from "./value-format.js";
 import { createStatisticSwatch, RasterSeriesPlotsView, STATISTIC_STYLES } from "./series-plots-view.js";
 import { TemporalPeriodView } from "../temporal-period-view.js";
 import { describeTemporalPeriod } from "../temporal-period.js";
@@ -446,7 +447,7 @@ export class RasterSeriesView {
         if (showReading) {
             const number = row.state === "value" ? formatSeriesNumber(row.value) : row.errorMessage || STATES[row.state];
             setCaption(find("number"), number);
-            setCaption(find("unit"), row.state === "value" ? row.unit || "" : "");
+            setCaption(find("unit"), row.state === "value" ? formatRasterUnit(row.unit) : "");
             setCaption(find("method"), ({estimated: "Estimated", exact: "Exact"})[row.method] || "");
             setCaption(find("observation"), state.temporal ? row.label : "");
             if (this.reading.classList.contains("is-message") !== (row.state !== "value")) {
@@ -477,7 +478,7 @@ export class RasterSeriesView {
         const showStatus = rows.some(row => row.state !== "value" || row.errorMessage || row.cached);
         if (this.values.classList.contains("has-status") !== showStatus) this.values.classList.toggle("has-status", showStatus);
         const tableValues = rows.map(row => [row.label, row.statisticLabel,
-            row.state === "value" ? (row.rawValue ?? formatSeriesNumber(row.value)) + (row.unit ? " " + row.unit : "") : "-",
+            row.state === "value" ? formatRasterValue(row.rawValue ?? formatSeriesNumber(row.value), row.unit) : "-",
             row.errorMessage || (row.state === "value" ? (row.cached ? "Cached" : "Value") : STATES[row.state])]);
         const tableSignature = JSON.stringify(tableValues);
         if (this.tableSignature !== tableSignature) {
@@ -575,7 +576,7 @@ export class RasterSeriesView {
         const variable = this.document.querySelector("#raster-series-temporal-variable");
         variable.parentElement.hidden = !!temporal.variableBound;
         this.setOptions(variable, [{value: "", label: "Choose a variable…"}, ...Object.entries(temporal.item?.properties["cube:variables"] ?? {})
-            .map(([value, metadata]) => ({value, label: `${metadata.description} (${metadata.unit})`}))], temporal.variable);
+            .map(([value, metadata]) => ({value, label: formatRasterLabelWithUnit(metadata.description, metadata.unit)}))], temporal.variable);
         variable.disabled = !temporal.item;
         this.period.render(temporal, {roundToHour: false});
     }

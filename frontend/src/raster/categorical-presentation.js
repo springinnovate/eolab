@@ -1,4 +1,5 @@
 /** Prepare raster pixel readouts, category legends and category area summaries. */
+import { formatRasterValue } from "./value-format.js";
 
 /** @typedef {import("./categorical-style.js").CategoricalRasterStyle} CategoricalRasterStyle */
 /** @typedef {import("../map-layers/layer-stack-view.js").LayerLegend} LayerLegend */
@@ -112,12 +113,9 @@ export function presentRasterPixelSnapshot(snapshot, resolveStyle) {
         const { displayValue: _previousDisplayValue, ...result } = sample;
         if (sample.state === "value") {
             const style = resolveStyle(sample.key);
-            let text = String(sample.value);
-            if (style !== null) {
-                const category = style.categories.find((row) => row.value === sample.value);
-                text = `${category?.label ?? "Unmapped"} (${formatExactRasterCode(sample.value)})`;
-            }
-            result.displayValue = sample.unit ? `${text} ${sample.unit}` : text;
+            const category = style?.categories.find((row) => row.value === sample.value);
+            const text = style === null ? sample.value : `${category?.label ?? "Unmapped"} (${formatExactRasterCode(sample.value)})`;
+            result.displayValue = formatRasterValue(text, sample.unit);
         }
         return Object.freeze(result);
     });

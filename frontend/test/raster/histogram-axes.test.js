@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatHistogramTick, getHistogramValueLabel, histogramScales } from "../../src/raster/histogram-axes.js";
+import { formatHistogramTick, histogramScales } from "../../src/raster/histogram-axes.js";
+import { getRasterBandDisplayUnit } from "../../src/raster/value-format.js";
 import { RASTER_STATISTICS } from "../../test-support/raster/fixtures.js";
 
 /** Build consistent histogram edges and counts for scale edge cases. */
@@ -42,9 +43,9 @@ test("y scale is a zero-based percentage of valid pixels with a readable ceiling
 });
 
 test("units come only from explicit metadata on the analyzed first data band", () => {
-    assert.equal(getHistogramValueLabel(null), "Raster value");
-    assert.equal(getHistogramValueLabel({ assets: { data: { "raster:bands": [{ unit: " % " }] } } }), "Raster value (%)");
-    assert.equal(getHistogramValueLabel({ assets: { data: { "raster:bands": [{ unit: " 1 " }] } } }), "Raster value");
-    assert.equal(getHistogramValueLabel({ assets: { thumbnail: { "raster:bands": [{ unit: "K" }] } } }), "Raster value");
-    assert.equal(getHistogramValueLabel({ assets: { data: { "raster:bands": [{ unit: " " }, { unit: "K" }] } } }), "Raster value");
+    assert.equal(getRasterBandDisplayUnit(null), "");
+    assert.equal(getRasterBandDisplayUnit({ assets: { data: { "raster:bands": [{ unit: " % " }] } } }), "%");
+    assert.equal(getRasterBandDisplayUnit({ assets: { data: { "raster:bands": [{ unit: " 1 " }] } } }), "");
+    assert.equal(getRasterBandDisplayUnit({ assets: { thumbnail: { "raster:bands": [{ unit: "K" }] } } }), "");
+    assert.equal(getRasterBandDisplayUnit({ assets: { data: { "raster:bands": [{ unit: " " }, { unit: "K" }] } } }), "");
 });

@@ -1,19 +1,21 @@
-/** Compute scales, tick text and unit labels for single-band histograms. */
+/** Compute histogram scales and format the measured values shown on their axes and bins. */
 
 import { createHistogramAxis } from "./histogram-axis-scale.js";
-import { getRasterBandDisplayUnit } from "./value-format.js";
+import { formatRasterValue } from "./value-format.js";
 
 /** Format a histogram limit or bin width for a compact panel.
  * @param {number} value Finite raster value or interval width.
  * @param {number} precision Maximum number of significant digits to display.
- * @return {string} Grouped decimal label, or scientific notation for extreme magnitudes.
+ * @param {string} [unit=""] Display unit of the measured raster value.
+ * @return {string} Compact measurement in grouped decimal or scientific notation with its unit.
  */
-export function formatHistogramMagnitude(value, precision) {
+export function formatHistogramMagnitude(value, precision, unit = "") {
     const magnitude = Math.abs(value);
-    return value.toLocaleString("en-US", {
+    const number = value.toLocaleString("en-US", {
         maximumSignificantDigits: precision,
         notation: magnitude >= 1e9 || (magnitude > 0 && magnitude < 1e-4) ? "scientific" : "standard",
     });
+    return formatRasterValue(number, unit);
 }
 
 /**
@@ -35,14 +37,17 @@ export function formatHistogramTick(value, step) {
 }
 
 /**
- * Name the value axis from the analyzed data asset's explicit band metadata.
- * Never infer units from a filename or from unrelated assets.
- * @param {Object|null} item Catalog Item; only its first data band is analyzed.
- * @return {string} Axis label with the band's display unit when it has one.
+ * Show both edges of a histogram bin with enough precision to distinguish them.
+ * @param {number} minimum Lower bin edge in the source band's units.
+ * @param {number} maximum Upper bin edge in the source band's units.
+ * @param {string} unit Display unit for this axis.
+ * @param {number} [offset=0] Shared offset printed on the axis for closely spaced values.
+ * @return {string} Compact bin interval and its unit, with an offset hint when applicable.
  */
-export function getHistogramValueLabel(item) {
-    const unit = getRasterBandDisplayUnit(item);
-    return unit ? `Raster value (${unit})` : "Raster value";
+export function formatHistogramBinRange(minimum, maximum, unit, offset = 0) {
+    const step = (maximum - minimum) / 100;
+    const range = `${formatHistogramTick(minimum - offset, step)}–${formatHistogramTick(maximum - offset, step)}`;
+    return formatRasterValue(range, unit) + (offset ? " + axis offset" : "");
 }
 
 /**
