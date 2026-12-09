@@ -101,6 +101,8 @@ select:hover:not(:disabled) {
 }
 
 #map {
+  --timeline-bottom: 64px;
+  --timeline-clearance: calc(var(--timeline-bottom) + var(--timeline-height, 0px));
   position: absolute;
   inset: var(--workspace-edge);
   min-width: 0;
@@ -131,13 +133,13 @@ select:hover:not(:disabled) {
   color: var(--timeline-ink);
   font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   font-variant-numeric: tabular-nums; isolation: isolate;
-  position: absolute; z-index: 801; inset: auto auto 22px 50%; transform: translateX(-50%);
+  position: absolute; z-index: 801; inset: auto auto var(--timeline-bottom) 50%; transform: translateX(-50%);
   width: min(392px, calc(100% - 12px)); display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content;
   grid-template-areas: "heading heading heading" "picker picker picker" "range range range" "transport stride speed";
   align-items: end; column-gap: 8px; margin: 0; padding: 7px 9px 8px;
   border: 1px solid var(--timeline-line); border-radius: 4px; background: var(--timeline-paper); box-shadow: 0 1px 4px var(--timeline-shadow);
 }
-#temporal-scrubber .timeline-heading { grid-area: heading; display: grid; grid-template-columns: minmax(0, .91fr) minmax(0, 1.09fr); gap: 8px; align-items: end; }
+#temporal-scrubber .timeline-heading { grid-area: heading; display: grid; grid-template-columns: minmax(0, .91fr) minmax(0, 1.09fr) auto; gap: 8px; align-items: end; }
 #temporal-scrubber :is(.timeline-layer, .timeline-date-field, .timeline-stride, .timeline-speed, .timeline-picker label) { display: grid; min-width: 0; gap: 2px; }
 #temporal-scrubber .timeline-caption, #temporal-scrubber .timeline-picker label { color: var(--timeline-muted); font-size: 12px; }
 #temporal-scrubber button, #temporal-scrubber select, #temporal-scrubber input:not([type=range]) {
@@ -146,6 +148,7 @@ select:hover:not(:disabled) {
 }
 #temporal-scrubber select, #temporal-scrubber input:not([type=range]) { width: 100%; height: 29px; padding: 2px 5px; }
 #temporal-scrubber button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 29px; padding: 3px 7px; }
+#temporal-scrubber .timeline-close { width: 29px; padding: 0; font-size: 19px; line-height: 1; }
 #temporal-scrubber .timeline-jump { display: flex; justify-content: space-between; width: 100%; text-align: left; color: var(--timeline-action); }
 #temporal-scrubber .timeline-date { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; }
 #temporal-scrubber .timeline-date > * { white-space: nowrap; }
@@ -195,8 +198,9 @@ select:hover:not(:disabled) {
 #temporal-scrubber .timeline-error { margin: 0; color: light-dark(#982e25, #ffb3a9); font-size: 12px; }
 #temporal-scrubber .timeline-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 365px), (pointer: coarse) {
-  #temporal-scrubber { grid-template-columns: max-content minmax(0, 1fr) max-content; grid-template-areas: "layer layer speed" "date date date" "picker picker picker" "range range range" "transport stride stride"; column-gap: 4px; padding-inline: 6px; }
+  #temporal-scrubber { grid-template-columns: max-content minmax(0, 1fr) max-content auto; grid-template-areas: "layer layer speed close" "date date date date" "picker picker picker picker" "range range range range" "transport stride stride stride"; column-gap: 4px; padding-inline: 6px; }
   #temporal-scrubber .timeline-heading { display: contents; }
+  #temporal-scrubber .timeline-close { grid-area: close; }
   #temporal-scrubber .timeline-layer { grid-area: layer; }
   #temporal-scrubber .timeline-speed { justify-self: end; }
   #temporal-scrubber .timeline-heading .timeline-date-field { grid-area: date; display: flex; align-items: center; gap: 6px; margin-top: 5px; }
@@ -206,7 +210,9 @@ select:hover:not(:disabled) {
   #temporal-scrubber .timeline-tick.timeline-minor { visibility: hidden; }
 }
 @media (pointer: coarse) {
+  #map { --timeline-bottom: 76px; }
   #temporal-scrubber { --timeline-thumb: 18px; }
+  #temporal-scrubber .timeline-close { width: 44px; }
   #temporal-scrubber :is(button, select, input:not([type=range])) { min-height: 44px; }
   #temporal-scrubber :is(select, input:not([type=range])) { font-size: 16px; }
   #temporal-scrubber .timeline-transport button, #temporal-scrubber .timeline-transport .timeline-play { min-width: 44px; }
@@ -218,9 +224,7 @@ select:hover:not(:disabled) {
   #temporal-scrubber .timeline-picker-fields { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 }
 #temporal-scrubber[hidden], #temporal-scrubber [hidden], #temporal-scrubber .timeline-picker label[hidden] { display: none; }
-#map:has(> .temporal-scrubber:not([hidden])) .leaflet-bottom.leaflet-left { bottom: var(--timeline-height); }
-#map:has(> .temporal-scrubber:not([hidden])) .leaflet-bottom .eolab-basemap-control { margin-bottom: var(--timeline-height); }
-#map:has(> .temporal-scrubber:not([hidden])) > #raster-first-sample-hint { bottom: calc(var(--timeline-height) + 24px); }
+#map:has(> .temporal-scrubber:not([hidden])) > #raster-first-sample-hint { bottom: calc(var(--timeline-clearance) + 24px); }
 
 #map > #raster-first-sample-hint {
   margin: 0;
@@ -5563,7 +5567,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .map-place-search [hidden],
 #toggle-place-search[hidden] { display: none; }
 #map:has(> .temporal-scrubber:not([hidden])) .map-place-search {
-  --place-search-timeline-height: var(--timeline-height);
+  --place-search-timeline-height: var(--timeline-clearance);
 }
 .map-place-search-status:empty { position: absolute; }
 .map-place-search header,
@@ -5633,7 +5637,8 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .coordinate-crosshair line { stroke: rgb(30 65 90 / 45%); stroke-width: 1; stroke-dasharray: 3 4; }
 .coordinate-crosshair rect { fill: rgb(255 255 255 / 94%); }
 .coordinate-crosshair text { fill: #164d70; }
-.coordinate-guide-toggle { padding: 3px 6px; font-size: 0.75rem; }
+.coordinate-guide-toggle, #open-map-timeline { padding: 3px 6px; font-size: 0.75rem; }
+.leaflet-left #open-map-timeline { clear: none; margin-left: 4px; }
 .coordinate-guide-toggle[aria-pressed="true"] { border-color: var(--brand); }
 .has-coordinate-guide .map-position { display: none; }
 

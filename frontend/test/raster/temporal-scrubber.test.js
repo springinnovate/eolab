@@ -29,10 +29,10 @@ function fixture(actions = {}, times = [...jan, ...may], period) {
     controls.rail.clientWidth = 370;
     controls.speed.value = "1"; controls.stride.value = "all"; controls.picker.hidden = true;
     root.querySelectorAll = () => Object.values(controls);
-    const calls = [], toggleButton = doc.createElement("button");
+    const calls = [], openButton = doc.createElement("button");
     const widget = new TemporalScrubber(root, {
         selectTime: async (...args) => { calls.push(args); },
-        toggleButton, prepare: async () => null, ...actions,
+        openButton, prepare: async () => null, ...actions,
     });
     const axis = new ObservationAxis({times: times.map(time => [Date.parse(time) / 1000, 0, 1])}, period);
     const months = [...new Set(times.map(time => time.slice(0, 7)))];
@@ -42,7 +42,7 @@ function fixture(actions = {}, times = [...jan, ...may], period) {
     }};
     widget.setLayers([layer]);
     const drawn = (time, extra = {}) => widget.setMapStatus({phase: "complete"}, new Map([["rain", {variable: "rain", time, ...extra}]]));
-    return {root, controls, widget, layer, calls, drawn, toggleButton};
+    return {root, controls, widget, layer, calls, drawn, openButton};
 }
 
 test("daily playback groups midnight ends by the covered day", t => {
@@ -156,11 +156,11 @@ for (const [step, dates] of [
     });
 }
 
-test("five prepared frames play in order after drawing and hide cancels the queue", async t => {
+test("five prepared frames play in order and closing the timeline cancels the queue until reopened", async t => {
     t.mock.timers.enable({apis: ["setTimeout"]});
     const prepared = [], shown = [], saved = [];
     const times = [...jan, ...may, "2001-01-01T00:00:00.000Z"];
-    const {widget, controls, layer, root, drawn, toggleButton} = fixture({
+    const {widget, controls, layer, root, drawn, openButton} = fixture({
         storage: {read: () => null, write: value => saved.push(value)},
         prepare: async (_key, time, signal) => {
             await new Promise(finish => prepared.push({time, signal, finish}));
@@ -178,11 +178,19 @@ test("five prepared frames play in order after drawing and hide cancels the queu
     assert.deepEqual(shown, [jan[1]]); t.mock.timers.tick(5000);
     assert.equal(prepared.length, 5);
     drawn(jan[1]); assert.equal(prepared.length, 6);
-    toggleButton.dispatchEvent(new Event("click")); assert.equal(root.hidden, true);
+    assert.equal(openButton.hidden, true, "the reopen button is hidden while the timeline is open");
+    controls.close.click(); assert.equal(root.hidden, true);
     assert.ok(prepared.every(frame => frame.signal.aborted));
-    assert.equal(toggleButton.textContent, "Show map timeline");
+    assert.equal(openButton.hidden, false);
+    assert.equal(root.ownerDocument.activeElement, openButton);
+    widget.setLayers([{key: "ordinary", visible: true, opacity: 1}, {...layer, visible: false}]);
+    assert.equal(openButton.hidden, true); assert.equal(root.hidden, true);
+    widget.setLayers([{...layer, opacity: 0}]); assert.equal(openButton.hidden, true);
     widget.setLayers([layer]); assert.equal(root.hidden, true);
-    toggleButton.dispatchEvent(new Event("click")); assert.equal(root.hidden, false);
+    assert.equal(openButton.hidden, false);
+    openButton.click(); assert.equal(root.hidden, false); assert.equal(openButton.hidden, true);
+    assert.equal(root.ownerDocument.activeElement, controls.close);
+    assert.equal(controls.play.getAttribute("aria-label"), "Play");
     assert.deepEqual(saved, ["hidden", "shown"]);
 });
 
