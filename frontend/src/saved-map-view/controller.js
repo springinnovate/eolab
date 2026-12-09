@@ -564,6 +564,94 @@ export class SavedMapViewController {
         return structuredClone(layer);
     }
 
+    /** Create a link to this view after its drawing owner has saved any committed polygons.
+     * @param {string} key Retained map row selected by the sender.
+     * @param {()=>Promise<void>} prepareSource Save a device drawing if needed.
+     * @return {Promise<void>} Completion after showing the link or the sharing error.
+     */
+    async shareLayerLink(key, prepareSource) {
+        if (this.busy || this.destroyed) return;
+        this.#setBusy(true);
+        try {
+            await prepareSource();
+            const layer = this.exportLayer(key);
+            delete layer.filterViewId;
+            const id = await this.publicationApi.createLayerLink(layer);
+            if (!this.destroyed) await this.view.showLayerLink(id);
+        } catch (error) {
+            if (!this.destroyed) this.view.showError(asError(error), "shareLayer");
+        } finally {
+            this.#setBusy(false);
+        }
+    }
+
+    /** Add one linked view to the restored personal map and remember the result immediately.
+     * @param {string} id Opaque layer link from this site's personal workspace URL.
+     * @return {Promise<{key:string,remembered:boolean}|null>} Row to reveal and whether
+     * reload can use the remembered map, or null after an error or cancellation.
+     */
+    async openLayerLink(id) {
+        if (this.destroyed || this.busy || this.namedMapSlug !== null || this.restoreSharedMap) return null;
+        this.#setBusy(true);
+        const generation = this.restoreGeneration;
+        const isCurrent = () => !this.destroyed && generation === this.restoreGeneration;
+        try {
+            if (this.keepUnsupportedMap) throw new Error("Your remembered map could not be opened. Use Reset view before adding this shared layer.");
+            const layer = await this.publicationApi.getLinkedLayer(id);
+            if (!isCurrent()) return null;
+            let key = this.#matchingLinkedLayer(layer);
+            if (key === null) {
+                const current = this.#snapshotCurrentView();
+                if ((layer.drawingLayerId || layer.sharedAnnotation) && current.viewer.origin !== this.viewerOrigin) {
+                    throw new Error("Remove the unavailable layers from the other EOLab site before adding this drawing.");
+                }
+                // A collaborative drawing has one row per invitation, even when two links use different styles.
+                const otherLayers = layer.sharedAnnotation
+                    ? current.layers.filter(saved => saved.sharedAnnotation?.id !== layer.sharedAnnotation.id)
+                    : current.layers;
+                serializeSavedMapView(createSavedMapView({...current, layers: [layer, ...otherLayers]}));
+                if (layer.catalogItem || layer.drawingLayerId) {
+                    const [result] = await this.restoreLayers([layer], isCurrent);
+                    if (result.error) throw new Error(result.error);
+                    key = result.key;
+                } else {
+                    const result = await this.#restoreLayer(layer, this.viewerOrigin, isCurrent);
+                    if (result.detail) throw new Error(result.detail);
+                    key = result.key;
+                    if (key && isCurrent()) this.mapLayers.setLegendIncluded(key, layer.legendIncluded !== false);
+                }
+            }
+            if (!key || !isCurrent()) return null;
+            try {
+                const remembered = this.storage?.write(serializeSavedMapView(this.#snapshotCurrentView())) === true;
+                return {key, remembered};
+            } catch {
+                // The layer is already on the map. Keep its link when a concurrent edit prevents saving.
+                return {key, remembered: false};
+            }
+        } catch (error) {
+            if (isCurrent()) this.view.showError(asError(error), "openLayer");
+            return null;
+        } finally {
+            this.#setBusy(false);
+        }
+    }
+
+    /** Find a retained view with the same source and saved presentation.
+     * @param {Object} layer Validated settings read from the layer link.
+     * @return {string|null} Existing row key, or null to add an independent view.
+     */
+    #matchingLinkedLayer(layer) {
+        const signature = layerSettingsJson(layer);
+        for (const record of this.mapLayers.retainedRecords) {
+            const saved = this.#exportRetainedLayer(record);
+            if (!saved) continue;
+            delete saved.filterViewId;
+            if (layerSettingsJson(saved) === signature) return record.entry.key;
+        }
+        return null;
+    }
+
     /** Add portable Catalog and drawing views without replacing the map or changing its viewport.
      * All views remain detached until every source is ready. Failure or cancellation
      * discards this addition while preserving existing map layers and edits.
@@ -1003,6 +1091,17 @@ export class SavedMapViewController {
             this.rememberTimer = null;
         }
     }
+}
+
+/** Compare portable settings independently of the database's JSON object key order.
+ * @param {Object} layer One detached view with map-local identifiers removed.
+ * @return {string} JSON with ordered object keys and the original array order.
+ */
+function layerSettingsJson(layer) {
+    return JSON.stringify(layer, (_key, value) => {
+        if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+        return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+    });
 }
 
 /**

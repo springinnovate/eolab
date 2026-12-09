@@ -261,14 +261,17 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 
 - **Sketch a boundary.** Choose **Map layers → New drawing layer**, name the layer, then choose **Add polygon**. Draw the outline, add notes, and save. Use **Download** on the layer card to keep a GeoJSON copy.
 - **Bring a project boundary.** Under **Your uploads**, add a GeoJSON file or a GeoPackage containing one polygon layer to keep its attributes. Filter the layer to a country, watershed, or project group and use that selection for statistics or a model.
+- **Share one layer.** In **Map layers**, open the layer’s **More actions** (•••) menu and choose **Share layer link**. Opening the link adds that view to the recipient’s map with its style, field filters, and selected observation. Catalog layers use the recipient’s own catalog access. Sharing a drawing saves its committed polygons on this site. If a filter uses another polygon layer, use **Publish map** to share the layers together.
 - **Reshape a copy.** In **Map layers**, duplicate a GeoPackage polygon layer, choose **Edit geometry**, then click a polygon. Drag its vertices, click an edge to insert one, or hover or focus a vertex and press **Delete**. **Save changes** keeps the edited layer in your browser’s private uploads. Each save uses a file slot for seven days.
-- **Collect observations together.** Create a shared polygon layer or join one with a share code and contributor name. Everyone can see saved contributions and edit their own. **Share layer** makes a private drawing available for collaboration. Saved drawings and their filters can also define an analysis area.
+- **Collect observations together.** Create a shared polygon layer or join one with a share code and contributor name. Everyone can see saved contributions and edit their own. **Invite contributors** makes a private drawing available for collaboration. On a shared drawing, choose **Copy join code** to invite someone else. Saved drawings and their filters can also define an analysis area.
 - **Publish a map.** Choose **Publish map**, enter a title and link name, and choose what visitors can use, including **Style editing** and **Run models**. Select **Review and publish** to check the datasets and their licenses, then share the **Shared map link**. Keep the **Private edit link** safe. Anyone with it can edit the map and use **Save changes for everyone** to update the map at the same link.
 
 <details>
 <summary>Which files stay private, what expires, and what a download includes</summary>
 
-A drawing stays on this device until you share its layer or save it through **Planning tools**. A published map or planning tool linked to a saved drawing lets others read the latest polygons. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer, even those hidden by its filter.
+A drawing stays on this device until you share its layer or save it through **Planning tools**. Anyone with a layer link, published map, or planning tool linked to a saved drawing can read all its saved polygons, including those hidden by a filter. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer.
+
+By default, the site keeps the 1,000 newest layer links. At that limit, creating a new link expires the oldest one. Opening a link or sharing the same settings again keeps its original place in that order. If a link expires, ask the sender to share the layer again. Anyone who already added the layer keeps it on their map.
 
 Private uploads are available to the uploading browser for seven days. **Your uploads** shows the limits for your site. The defaults are 100 files and 500 MiB per browser, including polygon files and reference masks. Uploaded GeoJSON counts toward the limit at its converted GeoPackage size.
 

@@ -167,7 +167,7 @@ class Settings:
         initial_latitude: Initial map-center latitude.
         initial_longitude: Initial map-center longitude.
         initial_zoom: Initial map zoom level.
-        saved_map_capacity: Maximum named maps retained on this site.
+        saved_map_capacity: Maximum named maps and, independently, distinct layer links retained here.
         shared_layer_capacity: Maximum retained shared layers, including deleted layers.
         shared_layer_creation_limit: Successful layer creations per site in one window.
         shared_layer_creation_window_seconds: Duration of a site-wide creation window.

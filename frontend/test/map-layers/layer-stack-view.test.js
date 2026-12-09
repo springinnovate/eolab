@@ -1039,6 +1039,26 @@ test("compact rows expose Zoom directly, inspect by name and reserve More for la
   assert.throws(() => actionControl(rasterRow, "edit-field-display"));
 });
 
+test("More shares the chosen catalog view, temporal observation or drawing and omits private sources", () => {
+  const view = new MapLayerStackView(new FakeLayerStackDocument()), shared = [];
+  view.bind({onShareLayer: layer => shared.push(layer.key)});
+  const layers = [LAYERS[0], {...LAYERS[0], key: "second-view"},
+    {...LAYERS[0], key: "july", item: null, sourceOrigin: "catalog"},
+    {...LAYERS[0], key: "boundary", item: null, datasetKind: "annotation"},
+    ...["upload", "runArtifact"].map(sourceOrigin => ({...LAYERS[0], item: null, key: sourceOrigin, sourceOrigin}))];
+  view.render(layers, null);
+  for (const [index, layer] of layers.entries()) {
+    const row = view.list.children[index];
+    if (index >= 4) { assert.throws(() => actionControl(row, "share")); continue; }
+    actionControl(row, "details").dispatchEvent(new Event("click"));
+    const button = actionControl(row, "share");
+    assert.ok(button.closest(".map-layer-details"));
+    assert.equal(button.getAttribute("aria-label"), `Share layer link for ${layer.label}`);
+    button.dispatchEvent(new Event("click"));
+  }
+  assert.deepEqual(shared, layers.slice(0, 4).map(layer => layer.key));
+});
+
 test("Download opens the requested raster view from its own More actions", () => {
   const doc = new FakeLayerStackDocument();
   const view = new MapLayerStackView(doc);

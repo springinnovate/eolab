@@ -470,6 +470,19 @@ export class SavedMapViewDomView {
         return this.copyUrl(new URL(`/maps/${encodeURIComponent(slug)}`, this.location.href).href);
     }
 
+    /** Copy the link to a layer and present a selectable URL for manual sharing.
+     * @param {string} id Validated same-site layer link identifier.
+     * @return {Promise<void>} Completion after showing the clipboard result.
+     */
+    async showLayerLink(id) {
+        const url = new URL("/", this.location.href);
+        url.searchParams.set("addLayer", id);
+        const {copied} = await this.copyUrl(url.href);
+        this.#showSelectableLink(url.href, "Layer link",
+            copied ? "Link copied. Opening it adds this layer to the recipient’s map."
+                : "Copy this link to share the layer. Opening it adds the layer to the recipient’s map.");
+    }
+
     /**
      * Copy a complete link, returning it for a manual fallback when clipboard access fails.
      * @param {string} url Complete map URL.
@@ -508,13 +521,20 @@ export class SavedMapViewDomView {
      * @return {void}
      */
     showCopyFallback(url) {
+        this.#showSelectableLink(url, "Copy map link", "Your browser could not copy automatically. Copy this link:");
+    }
+
+    /** Present a share URL with a task-specific label and keyboard selection.
+     * @param {string} url Absolute link on this site.
+     * @param {string} title Dialog heading and accessible name for the link field.
+     * @param {string} message Clipboard outcome or manual copying instructions.
+     * @return {void}
+     */
+    #showSelectableLink(url, title, message) {
         this.#setCancelBlocked(false);
-        this.#prepareDialog(
-            "Copy map link",
-            "Your browser could not copy automatically. Copy this link:",
-            []
-        );
+        this.#prepareDialog(title, message, []);
         this.dialogUrl.hidden = false;
+        this.dialogUrl.setAttribute("aria-label", title);
         this.dialogUrl.value = url;
         this.cancelButton.textContent = "Close";
         this.cancelButton.value = "close";
@@ -582,12 +602,14 @@ export class SavedMapViewDomView {
      * Present a link creation or validation error without changing map state.
      *
      * @param {Error} error User-facing failure.
-     * @param {"copy"|"open"|"reset"|"undo"} operation Failed operation.
+     * @param {"copy"|"open"|"reset"|"undo"|"shareLayer"|"openLayer"} operation Failed operation.
      * @return {void}
      */
     showError(error, operation) {
         this.#setCancelBlocked(false);
         const titles = {
+            shareLayer: "Layer link could not be created",
+            openLayer: "Shared layer could not be added",
             copy: "Map link could not be created",
             open: "Shared map view could not be opened",
             reset: "Map view could not be reset",

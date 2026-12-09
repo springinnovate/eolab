@@ -250,11 +250,13 @@ export class AnnotationController {
 
     /** Apply a saved map's local appearance without changing polygons or shared colors.
      * @param {string} id Local annotation layer identifier.
-     * @param {Object} savedLayer Validated portable visibility, opacity and appearance.
+     * @param {Object} savedLayer Validated portable visibility, opacity, appearance and optional polygon filter.
      * @return {string} Retained map-layer key.
+     * @throws {TypeError} If the saved filter or appearance is invalid for this drawing.
      */
     restoreMapAppearance(id, savedLayer) {
         const layer = this.model.layers.find(layer => layer.id === id);
+        if (savedLayer.filter) layer.filter = annotationFilterRules(savedLayer.filter);
         layer.style = validateAnnotationStyle({ ...layer.style, ...savedLayer.appearance });
         const key = `local:annotation:${id}`;
         this.mapLayers.setVisible(key, savedLayer.visible);
@@ -465,6 +467,8 @@ export class AnnotationController {
                 }
             },
             info: () => this.openControls(key, "info"),
+            /** Read the drawing's applied conditions for portable view settings. @return {Object} Current read-only filter. */
+            exportFilterState: () => layer.filter,
             exportSavedState: () => ({ kind: "annotation", style: { ...layer.style } }),
             checkSavedStateCompatibility: (_record, saved) => {
                 if (saved?.kind !== "annotation") return "Copy a style from a shared layer first.";

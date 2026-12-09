@@ -108,6 +108,7 @@ import { SavedMapApiClient, namedMapSlugFromPath, editableMapSlugFromPath, priva
 import { SavedMapViewDomView } from "./saved-map-view/dom-view.js";
 import { createSavedMapLeafletViewport } from "./saved-map-view/leaflet-viewport.js";
 import { SavedMapViewLocalStorage } from "./saved-map-view/local-storage.js";
+import { requireIndependentLayerFilter } from "./saved-map-view/model.js";
 import { PlanningController } from "./planning/controller.js";
 import { PlanningView } from "./planning/view.js";
 import { showFeatureLocation } from "./vector/leaflet.js";
@@ -1065,6 +1066,13 @@ async function initializeCatalog(
         onOrderChange: layers => { annotations?.observeLayerOrder(layers, true); mapFeatureHover?.hide(); },
         onItemZoom: zoomRetainedMapLayer,
         onLayerInfo: inspectRetainedMapLayer,
+        onShareLayer: layer => void savedMapViewController.shareLayerLink(layer.key, async () => {
+            const drawing = layer.datasetKind === "annotation" && annotations.drawingLayers().find(view => view.key === layer.key);
+            if (drawing) {
+                requireIndependentLayerFilter(drawing.filter);
+                await annotations.ensureDrawingSource(layer.key);
+            }
+        }),
         restoreRemovedLayer: async (snapshot, isCurrent) => snapshot.local?.kind === "model-output-preview"
             ? outputLayers.restore(snapshot, isCurrent).then(() => {
                 if (isCurrent()) {
@@ -2162,7 +2170,9 @@ async function initializeCatalog(
             const sharedAnnotation = annotationSessions?.getMapReference(record.state.id);
             if (!sharedAnnotation) return null;
             const { outline, weight, fillOpacity, labels } = record.adapter.exportSavedState(record).style;
+            const filter = record.adapter.exportFilterState(record);
             return { sharedAnnotation, visible: record.entry.visible, opacity: record.entry.opacity,
+                filter: viewFilter(filter),
                 appearance: { outline, weight, fillOpacity, labels } };
         },
         restoreAnnotation: async (layer, isCurrent) => {
@@ -2559,12 +2569,26 @@ async function initializeCatalog(
             summarySampling.refresh();
         });
         const restoringMap = savedMapViewController.restoreStartupView();
-        void Promise.all([annotationsReady, restoringMap]).then(() => {
+        void Promise.all([annotationsReady, restoringMap]).then(async () => {
             annotations.restoreLayerOrder({ useSavedPositions: !isSharedViewer && editableMapSlug === null,
                 mapOrderedLayerIds: [...annotationSessions.bookmarkedLayerIds(),
                     ...annotations.drawingLayers().filter(layer => layer.drawingLayerId).map(layer => layer.localLayerId)] });
             void annotationSessions.refresh();
-            const toolId = new URL(globalThis.location.href).searchParams.get("planningTool");
+            const url = new URL(globalThis.location.href);
+            if (!isSharedViewer && namedMapSlug === null && url.pathname === "/" && url.searchParams.has("addLayer")) {
+                const added = await savedMapViewController.openLayerLink(url.searchParams.get("addLayer"));
+                if (added) {
+                    onRenderingWorkspaceRequested();
+                    mapLayerStackView.revealLayer(added.key);
+                    if (added.remembered) {
+                        url.searchParams.delete("addLayer");
+                        globalThis.history.replaceState(globalThis.history.state, "", url);
+                    } else {
+                        mapLayerStackView.setStatus("The layer is open. Keep the link to reopen it because this browser could not save your map.");
+                    }
+                }
+            }
+            const toolId = url.searchParams.get("planningTool");
             if (toolId && planning) void planning.openParticipant(toolId);
         });
         if (isSharedViewer) await restoringMap;

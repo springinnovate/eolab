@@ -109,6 +109,7 @@ export class MapLayerController {
      * @param {(item:Object)=>void} [configuration.onItemZoom] Requests that a
      * higher-level consumer fit the map to one authoritative Catalog Item.
      * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onLayerInfo] Open information for the exact retained view, including local layers.
+     * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onShareLayer] Request a link to this view through composition.
      * @param {(snapshot:RemovedMapLayer,isCurrent:()=>boolean)=>Promise<void>} [configuration.restoreRemovedLayer]
      * Composition callback that restores a snapshot through its owning component.
      * @param {MapLayerStack} [configuration.stack] Pure retained-layer state.
@@ -123,6 +124,7 @@ export class MapLayerController {
         onOrderChange = () => {},
         onItemZoom = () => {},
         onLayerInfo = () => {},
+        onShareLayer,
         restoreRemovedLayer = async () => { throw new Error("Layer restoration is unavailable."); },
         stack = new MapLayerStack(),
         leafletLayers = new LeafletLayerSet(leafletMap),
@@ -172,6 +174,7 @@ export class MapLayerController {
                 else this.onItemZoom(record.entry.item);
             },
             onInfo: onLayerInfo,
+            onShareLayer,
             onSourceInfo: key => {
                 const record = this.#requireRecord(key);
                 record.adapter.info?.(record);
