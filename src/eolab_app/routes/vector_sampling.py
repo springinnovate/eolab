@@ -5,7 +5,7 @@ from typing import Any
 from collections.abc import Callable
 from functools import partial
 
-from eolab_app.routes.catalog_permissions import catalog_read
+from eolab_app.routes.catalog_permissions import catalog_read, catalog_read_scope
 from eolab_app.routes.http_disconnect import (
     HttpClientDisconnectedError,
     run_until_http_disconnect,
@@ -338,11 +338,11 @@ def create_vector_sampling_router(
         except SelectionUnavailableError as error:
             raise HTTPException(409, error.detail) from error
 
-    @router.post("/outline", dependencies=[catalog_read("view")])
+    @router.post("/outline")
     async def outline(
         payload: VectorSelection, request: Request, response: Response
     ) -> dict[str, Any]:
-        """Return optional display geometry independently of analysis.
+        """Draw the selected polygons, comparing original features for spatial filters.
 
         Args:
             payload: Immutable catalog or upload selection descriptor.
@@ -357,9 +357,14 @@ def create_vector_sampling_router(
         """
         source_owner = read_source_owner(payload, request, response)
         try:
-            return await run_until_http_disconnect(
-                request, service.outline(payload, source_owner)
-            )
+            # Spatial filters first calculate membership. The outline worker
+            # separately requires view permission to draw the selected polygons.
+            with catalog_read_scope(
+                "analyze" if payload.filter.needs_spatial_read else "view"
+            ):
+                return await run_until_http_disconnect(
+                    request, service.outline(payload, source_owner)
+                )
         except HttpClientDisconnectedError as error:
             raise HTTPException(499, "Outline canceled") from error
         except VectorFeatureError as error:

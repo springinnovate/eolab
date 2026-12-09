@@ -1,7 +1,8 @@
 """Bind active browser grants and the HTTP operation to catalog source authorization."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from hmac import compare_digest
 import httpx2
@@ -76,6 +77,28 @@ def grants_for_catalog_subject(
     return allows
 
 
+@contextmanager
+def catalog_read_scope(action: Action) -> Iterator[None]:
+    """Authorize catalog reads for one operation using the requesting session.
+
+    Args:
+        action: Provider permission required by the operation.
+
+    Yields:
+        The declared use for source reads and their signed worker handoffs.
+        A caller outside an HTTP request retains its existing access context.
+    """
+    context = current_catalog_request.get()
+    if context is None:
+        yield
+        return
+    token = current_catalog_request.set(replace(context, action=action))
+    try:
+        yield
+    finally:
+        current_catalog_request.reset(token)
+
+
 def catalog_read(action: Action) -> params.Depends:
     """Declare how a route uses catalog data for the duration of its request.
 
@@ -89,15 +112,8 @@ def catalog_read(action: Action) -> params.Depends:
 
     async def bind_catalog_read() -> AsyncIterator[None]:
         """Run the endpoint with its declared use and restore the previous context on exit."""
-        context = current_catalog_request.get()
-        if context is None:
+        with catalog_read_scope(action):
             yield
-            return
-        token = current_catalog_request.set(replace(context, action=action))
-        try:
-            yield
-        finally:
-            current_catalog_request.reset(token)
 
     return Depends(bind_catalog_read)
 

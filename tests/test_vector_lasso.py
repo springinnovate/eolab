@@ -4,6 +4,7 @@ import asyncio
 import json
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -23,7 +24,7 @@ from eolab_app.catalog.geopackage import build_stac_items
 from eolab_app.catalog.job_access import sign_catalog_request
 from eolab_app.catalog_keys import CatalogKeyStore, SESSION_COOKIE
 from eolab_app.bounded_vector import VectorReadLimits
-from eolab_app.catalog_selection import SelectionUnavailableError
+from eolab_app.catalog_selection import SelectionUnavailableError, VectorSelection
 from eolab_app.feature_intersection import iter_original_features, match_features
 from eolab_app.polygon_areas import SummaryPolygon
 from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware
@@ -34,12 +35,14 @@ from eolab_app.vector import lasso, selection_operation
 from eolab_app.vector.catalog import StacVectorCatalog
 from eolab_app.vector.errors import VectorConflictError
 from eolab_app.vector.feature_attributes import collect_feature_attributes
+from eolab_app.vector.geometry import build_outline
 from eolab_app.vector.lasso import LassoSelectionRequest, encode_lasso_highlights
 from eolab_app.vector.sampling import VectorSamplingService
+from eolab_app.vector.selection_source import resolve_selection
 from eolab_app.vector.sources import MountedVectorResolver
+from eolab_app.vector.spatial_read import load_spatial_read
 from eolab_app.vector_uploads import VectorUploadStore
 from eolab_jobs_protocol.catalog import read_catalog_request, worker_catalog_access
-from raster_source_support import LocalReadSlots
 from tests.test_raster_source_access import _vector_result_sampler
 from tests.test_vector_intersections import _spatial_rule, _write_layer
 from tests.test_vector_publication import StaticCatalog
@@ -384,7 +387,7 @@ def test_lasso_highlight_reads_the_matching_feature_by_id(tmp_path: Path) -> Non
 def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Select a guarded basin through the browser and read its attributes in the native worker.
+    """Inspect, lasso and outline the same guarded basin through its native readers.
 
     Args:
         tmp_path: Shared catalog mount for the application and worker.
@@ -439,7 +442,7 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
     }
 
     async def inspect() -> None:
-        """Read the same catalog item through both tools with and without the folder grant."""
+        """Read the same catalog item through each tool with and without the folder grant."""
         async with (
             httpx2.AsyncClient(transport=stac) as catalog_client,
             httpx2.AsyncClient(
@@ -447,13 +450,43 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
             ) as browser,
         ):
             catalog = StacVectorCatalog(catalog_client, selection_operation.CATALOG_URL)
+            resolver = MountedVectorResolver(tmp_path)
+
+            async def draw_outline(
+                selection: VectorSelection,
+                upload_owner: str | None,
+                read_lease: str | None = None,
+                spatial_read: str | None = None,
+            ) -> dict[str, Any]:
+                """Draw the requested catalog polygons after the comparison returns their IDs.
+
+                Args:
+                    selection: Original polygons and their selection predicate.
+                    upload_owner: Unused for a catalog source.
+                    read_lease: Unused for a catalog source.
+                    spatial_read: Request-owned comparison result for a spatial filter.
+
+                Returns:
+                    Display geometry and bounds of the selected features.
+                """
+                uses = selection_operation.selected_catalog_uses(selection, "view")
+                with worker_catalog_access(uses, "view"):
+                    original = await resolve_selection(catalog, resolver, selection)
+                    return build_outline(
+                        await load_spatial_read(browser, original, spatial_read)
+                    )
+
             service = VectorSamplingService(
                 catalog,
-                MountedVectorResolver(tmp_path),
+                resolver,
                 comparison_executor=run_job,
+                outline_executor=draw_outline,
                 attribute_slots=LocalReadSlots(1),
             )
             app.include_router(create_vector_sampling_router(service))
+            lasso_filter = {"lasso": mapping(box(-1, -1, 1, 1))}
+            intersection = _spatial_rule().model_dump(mode="json")
+            intersection["rules"][0]["source"] = selection
             for session, status in [(holder, 200), ("b" * 43, 403)]:
                 browser.cookies.set(SESSION_COOKIE, session)
                 inspection = await browser.post(
@@ -489,6 +522,25 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
                         result.json()["geometry"]["features"][0]["geometry"]["type"]
                         == "Polygon"
                     )
+                for predicate in ({}, lasso_filter, intersection):
+                    outline = await browser.post(
+                        "/api/vector-sampling/outline",
+                        json={**selection, "filter": predicate},
+                    )
+                    assert outline.status_code == status, outline.text
+                    if status == 200:
+                        (basin,) = outline.json()["geometry"]["features"]
+                        assert shape(basin["geometry"]).covers(Point(0.001, 0.001))
+
+            browser.cookies.set(SESSION_COOKIE, holder)
+            item["properties"][RULES_KEY][0]["analyze"] = "disabled"
+            plain = await browser.post("/api/vector-sampling/outline", json=selection)
+            assert plain.status_code == 200, plain.text
+            filtered = await browser.post(
+                "/api/vector-sampling/outline",
+                json={**selection, "filter": lasso_filter},
+            )
+            assert filtered.status_code == 403
 
     asyncio.run(inspect())
 
