@@ -64,7 +64,7 @@ function fixture({view: realView = null, server = new Map(), saved = new Map(), 
             return {collection: source.collectionId, id: source.itemId, properties: {title: "Weather", "cube:variables": variables}};
         },
     });
-    controller.updateAvailableRasters([ORDINARY], [DATASET]); controller.setArea(AREA, "Selected box");
+    controller.updateAvailableRasters([ORDINARY], [DATASET]); controller.setArea(AREA, "Selected box"); controller.chooseArea("selection");
     /** Advance scheduled input edits without running status-poll timers.
      * @return {Promise<void>} Input dispatch and its lifecycle callbacks have settled.
      */
@@ -133,7 +133,7 @@ test("accepting a vector area automatically calculates its complete temporal per
         h.view.actions.onTemporalEdit({periodMode: "month", startTime: "2000-01-01T00:00", endTime: "2000-02-01T00:00"});
         h.view.actions.onArea("vector");
         h.controller.updateSamplingForPanelVisibility(true);
-        h.controller.setVectorSamplingArea({selection: CATALOG_SELECTION, label: "Selected counties"});
+        h.controller.chooseArea("vector"); h.controller.setVectorSamplingArea({selection: CATALOG_SELECTION, label: "Selected counties"});
         await h.tick();
         assert.equal(h.submitted.length, 1);
         assert.equal(h.calculations.hasCapturedInputs, true);
@@ -327,20 +327,16 @@ test("named temporal views supply their variables and retain ordinary multi-rast
     }});
     const snapshot = {key: "pressure-view", label: "Weather - Pressure", sourceName: "Weather - Pressure", item: null, visible: true,
         source: {...DATASET, variable: "pressure", time: "2000-01-01T00:00:00Z"}};
-    const independent = {...snapshot, key: "other-view", label: "Other pressure view", visible: false};
+    const independent = {...snapshot, key: "other-view", label: "Other pressure view", visible: true};
     try {
         h.controller.updateAvailableRasters([ORDINARY, snapshot, independent], [DATASET]);
-        h.view.actions.onSelect(independent.key, true);
-        h.controller.selectSource(snapshot.source, undefined, snapshot.key);
-        h.view.actions.onSelect(ORDINARY.key, true);
-        h.view.actions.onSelect(independent.key, true);
         await h.controller.chooseTimeRange(snapshot.key);
         assert.equal(h.view.state.temporal.datasetKey, DATASET.key);
         assert.equal(h.view.state.temporal.variable, "pressure", "the named view supplies the initial variable despite multiple variables");
         assert.equal(h.view.state.temporal.startTime, "2000-01-01T00:00", "the selected view supplies its initial month");
         assert.equal(h.view.state.temporal.endTime, "2000-02-01T00:00");
         assert.deepEqual(h.view.state.sources.map(source => source.selected), [true, true, true],
-            "range mode preserves the ordinary checklist choices while the view disables them");
+            "range mode preserves the visible map stack");
         assert.equal(h.view.state.sources.find(source => source.key === snapshot.key).rangeSelected, true);
         assert.equal(h.view.state.sources.find(source => source.key === independent.key).rangeSelected, false);
         assert.equal(h.view.state.temporal.variableBound, true);
@@ -355,7 +351,7 @@ test("named temporal views supply their variables and retain ordinary multi-rast
         await h.controller.chooseTimeRange(null);
         assert.equal(h.view.state.temporal, undefined);
         assert.deepEqual(h.view.state.sources.filter(source => source.selected).map(source => source.key),
-            [ORDINARY.key, snapshot.key, independent.key], "the ordinary mixed-view checklist survives the range intent");
+            [ORDINARY.key, snapshot.key, independent.key], "returning from a range restores the visible map stack");
         await h.controller.chooseTimeRange(snapshot.key);
         assert.equal(h.view.state.temporal.variable, "pressure", "returning to a named view uses its variable");
         assert.equal(h.view.state.temporal.endTime, "2000-01-03T02:00");
@@ -503,7 +499,10 @@ for (const change of ["area", "predicate", "period", "variable", "dataset", "pix
             h.view.actions.onTemporalVariable("temperature");
             h.view.actions.onTemporalEdit({periodMode: "month", startTime: "2000-01-01T00:00", endTime: "2000-02-01T00:00"});
             h.controller.setPosition({longitude: -63, latitude: -4}); h.view.actions.onAddFormula("pixel");
-            if (change === "predicate") h.controller.setVectorSamplingArea({selection: CATALOG_SELECTION, label: "Selected counties"});
+            if (change === "predicate") {
+                h.controller.chooseArea("vector");
+                h.controller.setVectorSamplingArea({selection: CATALOG_SELECTION, label: "Selected counties"});
+            }
             h.controller.updateSamplingForPanelVisibility(true); await h.tick();
             const first = [...h.server.values()][0], request = h.submitted[0];
             const observations = [{time: "2000-01-01T00:00:00Z", rows: request.calculations.map(calculation =>

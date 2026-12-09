@@ -1,5 +1,5 @@
 #raster-series h2 { margin: 0; font-size: var(--font-size-ui); }
-.raster-series-bar, .raster-series-picker-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.4rem; }
+.raster-series-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.4rem; }
 .raster-series-bar { padding: 0.35rem 0 0.55rem; }
 .raster-series-field {
   min-width: 0;
@@ -10,19 +10,11 @@
   overflow-wrap: anywhere;
 }
 #raster-series-measure { margin: 0; font-size: 1.35rem; font-weight: 600; line-height: 1.2; }
-.raster-series-context { display: flex; align-items: center; flex-wrap: wrap; gap: 0 0.4rem; margin-top: 0.15rem; color: var(--text-2); font-size: var(--font-size-support); }
-.raster-series-context button { max-width: 100%; text-align: left; padding: 0.2rem 0; overflow-wrap: anywhere; }
-.raster-series-context button::after { content: "⌄"; padding-left: 0.25em; }
-.raster-series-context button:is(:hover,[aria-expanded="true"]) { text-decoration: underline; text-underline-offset: 3px; }
-.raster-series-picker {
-  margin: 0.25rem 0;
-  padding: 0.55rem 0.7rem;
-  border: 1px solid var(--border-2);
-  border-radius: var(--radius);
-  background: var(--surface-3);
-  font-size: var(--font-size-support);
-}
-#raster-series-area-picker:not([hidden]) { display: flex; gap: 0.15rem 0.3rem; flex-wrap: wrap; }
+#raster-series-area-picker { display: flex; flex-wrap: wrap; gap: 0.15rem 0.3rem; font-size: var(--font-size-support); }
+#raster-series-box-controls:empty, #raster-series-box-controls:has(> [hidden]) { display: none; }
+#raster-series-box-controls, #raster-series-vector-area:not([hidden]) { margin-top: 5px; }
+#raster-series-results:not([hidden]), #raster-series-status:not(:empty) { margin-top: 10px; }
+#raster-series-ranges label { display: flex; align-items: center; gap: 0.4rem; font-size: var(--font-size-support); }
 #raster-series-reading:not([hidden]) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.7rem; }
 .raster-series-readout { flex: 1 1 8rem; min-width: 0; }
 .raster-series-readout p { margin: 0; font-variant-numeric: tabular-nums; line-height: 1.1; }
@@ -54,6 +46,7 @@
 .raster-series-refine > details { border: 0; }
 .raster-series-refine > details[open] { flex-basis: 100%; }
 .raster-series-refine > button { margin-left: auto; font-size: 0.78rem; }
+#raster-series-download:disabled { display: none; }
 #raster-series [hidden] { display: none; }
 #raster-series-status, #raster-series-chart-note {
   font-size: 0.78rem;
@@ -80,15 +73,6 @@
 #raster-series-plot-context { margin: 0.2rem 0 0; font-size: 0.75rem; color: var(--text-2); }
 #raster-series button, #raster-series select, #raster-series summary, .raster-series-formula-legend { min-height: 24px; }
 #raster-series summary { line-height: 24px; }
-#raster-series-sources { margin-top: 0.3rem; }
-#raster-series-sources .raster-series-source { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0; }
-#raster-series-sources .raster-series-source-name { display: flex; align-items: start; gap: 0.5rem; flex: 1; min-width: 0; }
-#raster-series-sources.raster-series-source-columns .raster-series-source,
-#raster-series-sources .raster-series-source-headings { display: grid; grid-template-columns: minmax(0, 1fr) 7rem; gap: 0.5rem; }
-#raster-series-sources .raster-series-source-headings { font-weight: 600; padding-bottom: 0.25rem; }
-#raster-series-sources .raster-series-source-headings span:last-child { text-align: center; }
-#raster-series-sources .raster-series-range-choice { display: flex; align-items: center; justify-content: center; min-height: 24px; cursor: pointer; }
-#raster-series-sources span { overflow-wrap: anywhere; min-width: 0; }
 .raster-series-table-scroll { max-height: min(24rem, 50dvh); overflow: auto; overscroll-behavior: contain; }
 .raster-series-table-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 #raster-series table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
@@ -104,7 +88,6 @@
 
 #raster-series summary { cursor: pointer; font-size: 0.78rem; }
 .raster-series-controls select { max-width: 100%; min-width: 0; }
-#raster-series-sources { font-size: 0.78rem; }
 
 .raster-series-help { font-size: 0.75rem; overflow-wrap: anywhere; }
 .raster-series-formula { display: grid; grid-template-columns: minmax(0, 1fr) auto auto 1.5rem; gap: 0.35rem; margin: 0.35rem 0; align-items: center; }
@@ -159,7 +142,7 @@
 
 @media (pointer: coarse) {
   #raster-series button, #raster-series select, #raster-series summary { min-width: 44px; min-height: 44px; }
-  #raster-series-sources label, .raster-series-formula-legend { min-height: 44px; }
+  #raster-series-ranges label, .raster-series-formula-legend { min-height: 44px; }
   #raster-series select, .raster-series-formula input:not([type="checkbox"]), .raster-series-axis-bounds input { font-size: 16px; min-height: 44px; }
   #raster-series summary { line-height: 44px; }
   .raster-series-formula { grid-template-columns: minmax(0, 1fr) auto auto 44px; }
@@ -175,6 +158,6 @@
 .raster-series-formula-editor input[type="color"] { width: 3rem; height: 1.75rem; padding: 0.1rem; }
 #raster-series-values { border-top: 0; padding-top: 0; }
 
-#raster-series-area-summary { overflow-wrap: anywhere; }
 #raster-series-box-controls, #raster-series-vector-area { flex-basis: 100%; min-width: 0; }
 #raster-series-vector-area { margin: 0; border: 0; padding: 0; font-size: 0.72rem; }
+#raster-series-vector-area :is(small, p):empty { display: none; }

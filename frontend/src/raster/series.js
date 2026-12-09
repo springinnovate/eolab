@@ -1,7 +1,6 @@
 /** Plot Processing formulas across original raster sources. */
 import { rasterSourceReference, rasterSourceKey } from "../raster-source.js";
 import { samplingBoxFormula } from "../sampling-box-statistics.js";
-import { vectorSelectionsEqual } from "../selected-area.js";
 import { isCanonicalWgs84Position } from "./geometry.js";
 import { getTemporalMonthBoundaries, temporalPeriodError } from "../temporal-period.js";
 import { observationLabel } from "../observation-period.js";
@@ -93,21 +92,13 @@ function seriesValue(result, formula) {
     return {label, method: null, row: undefined, job: null, error: result.exactBox ? result.error || "" : ""};
 }
 
-/** Compare immutable polygon-area or original-source selection identities.
- * Labels and feature counts do not identify a predicate.
- * @param {Object|null|undefined} left Catalog-selection or polygon-area descriptor.
- * @param {Object|null|undefined} right Catalog-selection or polygon-area descriptor.
- * @return {boolean} Whether both descriptors select the same polygons.
- * @throws {TypeError} If a catalog selection violates its descriptor contract.
- */
-function vectorAreasEqual(left, right) {
-    return left?.kind === "polygonArea" ? left.polygonArea.id === right?.polygonArea?.id
-        : left?.kind === "catalogSelection" && vectorSelectionsEqual(left.catalogSelection, right?.catalogSelection);
-}
+/** Point mode always reads one native pixel, including across temporal observations. */
+const POINT_STATISTIC = Object.freeze([{id: 1, ...SERIES_STATISTICS.pixel}]);
 
-/** Own raster choices, formulas and presentation settings for Raster series. */
+/** Sample the visible raster stack at a point, in a box or over filtered polygons. */
 export class RasterSeriesController {
     #mapSamplingBoxAvailable = true;
+    #pointAvailable = true;
 
     /**
      * Connect the plot to Processing calculations and its own view.
@@ -116,7 +107,7 @@ export class RasterSeriesController {
      * @param {import("./series-view.js").RasterSeriesView} options.view Plot controls.
      * @param {import("../processing/raster-series-calculations.js").RasterSeriesCalculations} options.areaStatistics Area formulas and Processing client.
      * @param {()=>void} options.onClose Request that composition close this tool.
-     * @param {(choice:"selection"|"vector"|"whole")=>void} [options.onAreaChoice] Start or cancel polygon selection after an explicit area choice.
+     * @param {(choice:"point"|"selection"|"vector",explicit:boolean)=>void} [options.onAreaChoice] Activate the matching map interaction while keeping the panel open.
      * @param {(source:Object)=>Promise<Object>} options.getTemporalItem Read Catalog metadata for a selected dataset.
      */
     constructor({ view, onClose, areaStatistics, onAreaChoice = () => {}, getTemporalItem, canEditStyle = () => true }) {
@@ -126,10 +117,9 @@ export class RasterSeriesController {
         this.areaStatistics = areaStatistics;
         this.onAreaChoice = onAreaChoice;
         this.areaStatistics.setProgressListener(() => this.render());
-        this.formulas = [{ id: 1, ...SERIES_STATISTICS.mean }];
+        this.areaFormulas = [{ id: 1, ...SERIES_STATISTICS.mean }];
         this.formulaSerial = 1;
-        this.areaChoice = "selection";
-        this.useOpeningArea = true;
+        this.areaChoice = "point";
         /** @type {import("./series-view.js").SeriesPlot[]} Plots in creation order. */
         this.plots = [{ id: 1, displayNumber: 1, scale: "linear", bounds: null, xBounds: null }];
         this.plotSerial = 1;
@@ -138,18 +128,7 @@ export class RasterSeriesController {
         this.selectedAreaLabel = "";
         this.vectorArea = null;
         this.vectorAreaLabel = "";
-        /** @type {{area:Object,label:string}|null} Latest selection ignored while preserving captured work. */
-        this.pendingVectorArea = null;
-        /** @type {Set<object>} In-flight map filter updates that must not replace captured polygons. */
-        this.vectorFilterHolds = new Set();
-        /** @type {Set<"map"|"vector">} Passive preparations preserving captured polygon inputs. */
-        this.preservedVectorPreparations = new Set();
-        /** @type {Map<"map"|"vector",number>} Last start sequence from each existing selection producer. */
-        this.vectorPreparationSequences = new Map();
         this.sources = [];
-        this.selectedKeys = new Set();
-        /** @type {Map<string, boolean>} Explicit checklist choices for retained rasters. */
-        this.selectionOverrides = new Map();
         this.position = null;
         this.active = false;
         this.order = "map";
@@ -172,7 +151,6 @@ export class RasterSeriesController {
             onExactStatistics: () => this.areaStatistics.calculateExactBoxStatistics(),
             onCancel: () => this.areaStatistics.cancelRemainingRasters(true),
             onRecover: () => void this.areaStatistics.retryInterruptedCalculations(),
-            onSelect: (key, selected) => this.selectRaster(key, selected),
             onTimeRange: key => void this.chooseTimeRange(key),
             onTemporalVariable: variable => {
                 this.temporal.variable = variable; this.updateAreaInputs();
@@ -191,39 +169,48 @@ export class RasterSeriesController {
         this.render();
     }
 
-    /** Restore submitted calculations and their results after reload.
-     * Recovered inputs
-     * remain selected even if their sources are no longer in Map contents.
-     * @return {Promise<void>} Saved jobs and any temporal metadata have been retrieved.
+    /** Statistics for the current mode. Area edits survive a visit to Point.
+     * @return {Object[]} Calculations to display and submit.
+     */
+    get formulas() {
+        return this.areaChoice === "point" ? POINT_STATISTIC : this.areaFormulas;
+    }
+
+    /** Restore submitted work. On opening, reconcile it with the visible layers.
+     * @return {Promise<void>} Saved jobs and their results have been retrieved.
      */
     async start() {
         const area = this.areaStatistics;
         const started = area.start();
         if (area.hasCapturedInputs) {
-            this.useOpeningArea = false;
-            this.formulas = area.formulas.map(formula => ({...formula}));
-            this.formulaSerial = Math.max(...this.formulas.map(formula => formula.id));
-            this.statisticDisplay = new Map(this.formulas.map((formula, index) =>
-                [formula.id, {plotId: 1, visible: true, styleIndex: index}]));
-            this.selectedArea = area.area;
-            this.selectedAreaLabel = area.areaLabel;
-            this.areaChoice = {wholeRaster: "whole", selectedArea: "selection", samplingBox: "selection", catalogSelection: "vector", polygonArea: "vector"}[area.area.kind];
-            if (this.areaChoice === "vector") {
-                this.vectorArea = area.area; this.vectorAreaLabel = area.areaLabel;
+            const kind = area.area.kind;
+            this.areaChoice = ["catalogSelection", "polygonArea"].includes(kind) ? "vector"
+                : ["samplingBox", "selectedArea"].includes(kind) ? "selection" : "point";
+            if (this.areaChoice !== "point") {
+                this.areaFormulas = area.formulas.map(formula => ({...formula}));
+                this.formulaSerial = Math.max(...this.formulas.map(formula => formula.id));
+                this.statisticDisplay = new Map(this.formulas.map((formula, index) =>
+                    [formula.id, {plotId: 1, visible: true, styleIndex: index}]));
+                if (this.areaChoice === "vector") {
+                    this.vectorArea = area.area; this.vectorAreaLabel = area.areaLabel;
+                } else {
+                    this.selectedArea = area.area; this.selectedAreaLabel = area.areaLabel;
+                }
             }
             this.position = area.pixelPoint;
-            this.sources = area.sources;
-            this.selectedKeys = new Set(area.sources.map(source => source.key));
-            this.selectionOverrides = new Map(area.sources.map(source => [source.key, true]));
             if (area.temporalMode) {
-                this.sourceMode = "temporal";
                 const source = area.temporalSource;
-                const dataset = {key: rasterSourceKey({collectionId: source.collectionId, itemId: source.itemId}),
-                    ...source, label: source.itemId};
-                Object.assign(this.temporal, {datasets: [dataset], datasetKey: dataset.key, variable: source.variable,
-                    periodMode: "times", startTime: source.startTime.replace(/Z$/, ""), endTime: source.endTime.replace(/Z$/, "")});
-                try { this.temporal.item = await this.getTemporalItem(dataset); }
-                catch (error) { this.temporal.error = `Dataset could not be loaded: ${error.message} Refresh to try again.`; }
+                this.sourceMode = "temporal";
+                Object.assign(this.temporal, {datasetKey: rasterSourceKey({collectionId: source.collectionId, itemId: source.itemId}),
+                    variable: source.variable, periodMode: "times", startTime: source.startTime.replace(/Z$/, ""),
+                    endTime: source.endTime.replace(/Z$/, "")});
+                const key = this.temporal.datasetKey;
+                try {
+                    const item = await this.getTemporalItem(source);
+                    if (this.temporal.datasetKey === key) this.temporal.item = item;
+                } catch (error) {
+                    if (this.temporal.datasetKey === key) this.temporal.error = `Dataset could not be loaded: ${error.message}`;
+                }
             }
         }
         await started;
@@ -234,168 +221,57 @@ export class RasterSeriesController {
      * @return {void} Results arrive through the existing progress listener.
      */
     retryFailedCalculations() {
-        this.selectionOverrides = new Map(this.sources.map(source => [source.key, this.selectedKeys.has(source.key)]));
         this.updateAreaInputs();
         this.areaStatistics.calculateRemainingRasters();
     }
 
-    /** Select an existing view of an original raster, or add the source when it is not listed.
-     * @param {Object} source Labeled original-source descriptor, including hidden sources.
-     * @param {Object} [area] Explicit histogram area; omission retains the chosen scope.
-     * @param {string|null} [viewKey=null] Originating retained view, when the action came from Map contents or its histogram.
-     * @return {void}
-     */
-    selectSource(source, area, viewKey = null) {
-        const sourceKey = rasterSourceKey(source);
-        const existing = this.sources.find(item => item.key === viewKey) ??
-            this.sources.find(item => rasterSourceKey(item) === sourceKey);
-        const key = existing?.key ?? sourceKey;
-        if (!existing) this.sources.push({key, source, label: source.label});
-        this.sourceMode = "layers";
-        this.selectedKeys = new Set([key]);
-        this.selectionOverrides = new Map(this.sources.map(item => [item.key, item.key === key]));
-        if (area !== undefined) {
-            this.useOpeningArea = false;
-            this.areaChoice = area?.kind === "wholeRaster" ? "whole" : "selection";
-            this.selectedArea = area;
-            this.selectedAreaLabel = "Selected histogram area";
-        }
-        this.updateAreaInputs();
-    }
-
-    /** Adopt polygon features, or explain a newer filter while captured work is hidden.
-     * Captured background inputs remain unchanged until an explicit area choice.
-     * @param {Object} info Catalog selection or owned polygon-area reference and display label.
+    /** Adopt the selected vector layer's current filter, including changes made in Map layers.
+     * @param {{selection?:Object,polygonArea?:Object,label:string}} info Prepared polygon reference and display name.
      * @return {void}
      */
     setVectorSamplingArea(info) {
-        const keepCalculation = this.keepCapturedVectorInputs;
-        const area = info.polygonArea ? {kind: "polygonArea", polygonArea: info.polygonArea}
+        if (this.areaChoice !== "vector") return;
+        this.vectorArea = info.polygonArea ? {kind: "polygonArea", polygonArea: info.polygonArea}
             : {kind: "catalogSelection", catalogSelection: info.selection};
-        if (keepCalculation) {
-            this.pendingVectorArea = {area, label: info.label};
-            this.render(); return;
-        }
-        this.pendingVectorArea = null;
-        this.vectorArea = area;
         this.vectorAreaLabel = info.label;
-        this.areaChoice = "vector";
-        this.updateAreaInputs();
+        if (this.active || !this.areaStatistics.hasCapturedInputs) this.updateAreaInputs();
     }
 
-    /** Retain a map filter's passive origin until composition finishes committing it.
-     * The policy applies to polygon calculations captured now or before the reply;
-     * it does not affect whole-raster or box inputs. Call the returned release in
-     * the filter operation's finally block, including after failure or cancellation.
-     * @return {()=>void} Release this operation's hold, including after failure or cancellation.
-     */
-    preserveCapturedVectorArea() {
-        const hold = {};
-        this.vectorFilterHolds.add(hold);
-        return () => { this.vectorFilterHolds.delete(hold); };
-    }
-
-    /** Whether an incoming map/vector update must leave captured inputs unchanged.
-     * A passive read retains the policy established when it began, even if this
-     * panel is reopened before its filter or area response arrives.
-     * @return {boolean} Captured inputs must be retained for this update.
-     */
-    get keepCapturedVectorInputs() {
-        const polygon = ["catalogSelection", "polygonArea"].includes(this.getSelectedArea()?.kind);
-        return this.areaStatistics.hasCapturedInputs && (!this.active || polygon &&
-            (this.preservedVectorPreparations.size > 0 || this.vectorFilterHolds.size > 0));
-    }
-
-    /** Apply a producer's explicit area choice or retain a passive preparation's captured inputs.
-     * Map preparations affect selectedArea and are passive for statistics. Vector
-     * choices affect this panel's vectorArea; a new explicit sequence supersedes
-     * passive preparations. In-flight map filters retain their own origin until
-     * they settle. Repeated progress renders are not new intent.
-     * @param {{phase:string,explicit:boolean,sequence:number}} selection Preparation state, user intent and the producer's existing cancellation sequence.
-     * @param {"map"|"vector"} [channel="vector"] Existing area-input owner supplied by composition.
+    /** Clear the previous filter while the vector owner prepares its replacement or removes the layer.
      * @return {void}
      */
-    setVectorSelectionState(selection, channel = "vector") {
-        const newSequence = selection.sequence !== this.vectorPreparationSequences.get(channel);
-        if (newSequence && (selection.phase === "reading" || selection.explicit)) {
-            this.vectorPreparationSequences.set(channel, selection.sequence);
-            if (channel === "vector" && selection.explicit) {
-                this.preservedVectorPreparations.clear();
-                this.pendingVectorArea = null;
-                if (this.areaChoice === "vector") {
-                    this.vectorArea = null; this.vectorAreaLabel = "";
-                    this.updateAreaInputs();
-                    return;
-                }
-            } else if (selection.phase === "reading" && this.keepCapturedVectorInputs &&
-                ["catalogSelection", "polygonArea"].includes(this.getSelectedArea()?.kind)) {
-                this.preservedVectorPreparations.add(channel);
-            }
-        }
-        if (selection.phase !== "reading") { this.preservedVectorPreparations.delete(channel); return; }
-        if (channel === "vector" && this.areaChoice === "vector") {
-            if (this.keepCapturedVectorInputs) { this.render(); return; }
-            this.vectorArea = null;
-            this.updateAreaInputs();
-        }
+    clearVectorSamplingArea() {
+        this.vectorArea = null;
+        this.vectorAreaLabel = "";
+        if (this.active && this.areaChoice === "vector") this.updateAreaInputs();
     }
 
-    /** Release changed polygons through the caller's existing area-input channel.
-     * Captured passive updates survive foreground changes; other active inputs
-     * using the invalidated area are cancelled.
-     * @param {Object} area Catalog-selection or polygon-area descriptor being invalidated.
-     * @param {"all"|"map"} [channel="all"] Map updates invalidate selectedArea only; the statistics owner also invalidates vectorArea.
+    /** Follow map order and visibility. Submitted background work is reconciled on return.
+     * @param {Object[]} sources Ordered retained raster views with calculation capability and visibility.
+     * @param {Object[]} [datasets=[]] Visible temporal datasets, including those awaiting an observation.
      * @return {void}
      */
-    invalidateArea(area, channel = "all") {
-        const keepCalculation = this.keepCapturedVectorInputs;
-        if (vectorAreasEqual(area, this.pendingVectorArea?.area)) this.pendingVectorArea = null;
-        if (keepCalculation) { this.render(); return; }
-        if (channel !== "map" && vectorAreasEqual(area, this.vectorArea)) this.vectorArea = null;
-        if (vectorAreasEqual(area, this.selectedArea)) this.selectedArea = null;
-        this.updateAreaInputs();
-    }
-
-    /**
-     * Update available rasters and reconcile their default selections.
-     * Untouched sources follow map visibility; explicit checklist choices override
-     * that default. Background calculations retain their captured inputs through map
-     * changes; hidden rasters remain selectable.
-     * @param {Object[]} sources Ordered map snapshots with original-source references.
-     * @param {Object[]} [datasets=[]] Distinct temporal Catalog identities retained in Map contents.
-     * @param {string[]} [retainedKeys] Map view keys, including sources temporarily unavailable for calculations.
-     * @return {void}
-     */
-    updateAvailableRasters(sources, datasets = [], retainedKeys = sources.map(source => source.key)) {
-        if (this.areaStatistics.hasCapturedInputs && !this.active) {
-            sources = [...sources, ...this.sources.filter(source => this.selectedKeys.has(source.key) && !sources.some(item => item.key === source.key))];
-            datasets = [...datasets, ...this.temporal.datasets.filter(dataset => dataset.key === this.temporal.datasetKey && !datasets.some(item => item.key === dataset.key))];
-        }
+    updateAvailableRasters(sources, datasets = []) {
+        this.sources = sources.filter(source => source.visible);
         this.temporal.datasets = datasets;
-        if (this.temporal.datasetKey && !datasets.some(dataset => dataset.key === this.temporal.datasetKey)) {
+        const temporal = this.temporal;
+        if (temporal.datasetKey && (!datasets.some(dataset => dataset.key === temporal.datasetKey) ||
+            (temporal.viewKey && temporal.viewKey !== temporal.datasetKey && !this.sources.some(source => source.key === temporal.viewKey)))) {
             this.temporalAbort?.abort();
-            Object.assign(this.temporal, {datasetKey: "", item: null, variable: "", loading: false, error: ""});
+            Object.assign(temporal, {datasetKey: "", viewKey: "", item: null, variable: "", loading: false, error: ""});
             this.sourceMode = "layers";
         }
-        const retained = new Set(retainedKeys);
-        this.selectionOverrides = new Map([...this.selectionOverrides].filter(([key]) => retained.has(key)));
-        this.selectedKeys = new Set(sources.filter(source => this.selectionOverrides.get(source.key) ?? source.visible)
-            .map(source => source.key));
-        this.sources = sources.map(source => ({ ...source }));
-        const snapshot = this.sourceMode === "temporal" && this.sources.find(source => source.key === this.temporal.viewKey);
-        const variable = snapshot && rasterSourceReference(snapshot).variable;
-        if (this.active && variable && variable !== this.temporal.variable) {
-            this.temporal.variable = variable;
-            this.updateAreaInputs();
-        } else if (this.areaStatistics.hasCapturedInputs && !this.active) this.render();
+        const view = this.sourceMode === "temporal" && this.sources.find(source => source.key === temporal.viewKey);
+        if (view) temporal.variable = rasterSourceReference(view).variable;
+        if (this.areaStatistics.hasCapturedInputs && !this.active) this.render();
         else this.updateAreaInputs();
     }
 
     /** Select a named source's time range, initially using its displayed variable.
      * Named views supply their variable; choosing another view preserves the
      * requested period. A dataset without a snapshot keeps its own variable choice.
-     * Turning the range off restores the remembered individual raster choices.
-     * @param {string|null} key Retained raster view or dataset key; null returns to the individual raster choices.
+     * Turning the range off shows the currently visible raster stack.
+     * @param {string|null} key Visible raster view or temporal dataset key. Null returns to the map stack.
      * @return {Promise<void>} Selected variable metadata has finished loading.
      */
     async chooseTimeRange(key) {
@@ -405,6 +281,7 @@ export class RasterSeriesController {
         const dataset = reference ? this.temporal.datasets.find(source =>
             source.collectionId === reference.collectionId && source.itemId === reference.itemId) :
             this.temporal.datasets.find(source => source.key === key);
+        if (!dataset) return;
         const sameDataset = this.temporal.datasetKey === dataset.key;
         const sameView = this.temporal.viewKey === key;
         this.sourceMode = "temporal";
@@ -422,8 +299,8 @@ export class RasterSeriesController {
     }
 
     /** Describe named snapshot and time-range choices without changing their selections.
-     * Retained datasets remain usable even when no displayed observation is available.
-     * Individual checkmarks remain selected while disabled. A recovered range
+     * Visible datasets remain usable even when no displayed observation is available.
+     * A recovered range
      * marks the first matching view when the job has no map-view identity.
      * @return {import("./series-view.js").SeriesPresentation["sources"]} Named snapshot and dataset rows with their active intent.
      */
@@ -433,7 +310,7 @@ export class RasterSeriesController {
             const reference = rasterSourceReference(source);
             const dataset = this.temporal.datasets.find(item => item.collectionId === reference.collectionId && item.itemId === reference.itemId);
             if (dataset) represented.add(dataset.key);
-            return {...source, selected: this.selectedKeys.has(source.key),
+            return {...source, selected: true,
                 temporalDatasetKey: dataset?.key, rangeSelected: false};
         });
         choices.push(...this.temporal.datasets.filter(dataset => !represented.has(dataset.key)).map(dataset =>
@@ -498,42 +375,19 @@ export class RasterSeriesController {
         this.updateAreaInputs();
     }
 
-    /**
-     * Start automatic calculations with the selected area, using the full raster on
-     * first open if the user has not chosen an area. Closing keeps submitted work
-     * running and preserves completed values, settings and explicit area choices.
-     * @param {boolean} panelVisible Whether Raster series is the visible, active tool.
+    /** Activate the selected pointer and calculate using the current map layers. Closing lets submitted work finish.
+     * @param {boolean} panelVisible Whether Raster statistics is the active task.
      * @return {void}
      */
     updateSamplingForPanelVisibility(panelVisible) {
         if (this.active === panelVisible) return;
         this.active = panelVisible;
-        if (panelVisible && this.useOpeningArea) {
-            this.useOpeningArea = false;
-            if (this.areaChoice === "selection" && !this.selectedArea) {
-                this.areaChoice = "whole";
-                this.updateAreaInputs();
-            }
+        if (panelVisible) {
+            this.onAreaChoice(this.areaChoice, false);
+            this.updateAreaInputs();
         }
         this.areaStatistics.updateCalculationForPanelVisibility(panelVisible);
         this.render();
-    }
-
-    /**
-     * Include or exclude one raster explicitly and refresh calculations.
-     * The choice overrides the map-visibility default while this source is retained.
-     * Selecting a snapshot returns from a time range to the retained raster checklist.
-     * @param {string} key Available raster identity.
-     * @param {boolean} selected Whether to include this raster.
-     * @return {void}
-     */
-    selectRaster(key, selected) {
-        if (!this.sources.some(source => source.key === key)) return;
-        this.sourceMode = "layers";
-        this.selectionOverrides.set(key, selected);
-        if (selected) this.selectedKeys.add(key);
-        else this.selectedKeys.delete(key);
-        this.updateAreaInputs();
     }
 
     /**
@@ -541,7 +395,7 @@ export class RasterSeriesController {
      * @return {{key:string,label:string,item:Object,visible:boolean}[]} Plot sources.
      */
     orderedSources() {
-        const sources = this.sources.filter(source => this.selectedKeys.has(source.key));
+        const sources = [...this.sources];
         if (this.order === "name") sources.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
         if (this.direction === "reverse") sources.reverse();
         return sources;
@@ -557,73 +411,39 @@ export class RasterSeriesController {
         });
     }
 
-    /** Adopt a committed map area without forgetting this calculation's area during map refresh.
-     * A null map snapshot means no new selection. Explicit source invalidation
-     * clears affected polygon areas through invalidateArea(). Hidden work and
-     * passive polygon preparations retain their captured inputs through foreground changes.
-     * @param {Object|null} area Newly selected Processing area, or null when the map has no selection to publish.
-     * @param {string} [label="Current sampling area"] Area description. @return {void}
+    /** Remember a committed map box. A histogram's polygon or full extent cannot supply a statistics box.
+     * @param {Object|null} area Latest map area.
+     * @param {string} [label="Sampling box"] Display name for the box.
+     * @return {void}
      */
-    setArea(area, label = "Current sampling area") {
-        const keepCalculation = this.keepCapturedVectorInputs;
-        if (area === null || keepCalculation) {
-            if (keepCalculation && this.areaChoice === "selection" && ["catalogSelection", "polygonArea"].includes(area?.kind)) this.pendingVectorArea = {area, label};
-            this.render(); return;
-        }
-        this.selectedArea = area; this.selectedAreaLabel = label;
-        this.updateAreaInputs();
+    setArea(area, label = "Sampling box") {
+        if (!["selectedArea", "samplingBox"].includes(area?.kind)) return;
+        this.selectedArea = area;
+        this.selectedAreaLabel = label;
+        if (this.areaChoice === "selection" && (this.active || !this.areaStatistics.hasCapturedInputs)) this.updateAreaInputs();
     }
 
-    /** Whether a map click should select a box for this series.
-     * @return {boolean} True when the user chose a map box as the sampling area.
-     */
-    get usesMapSamplingBox() {
-        return this.areaChoice === "selection" && !["catalogSelection", "polygonArea"].includes(this.selectedArea?.kind);
-    }
+    /** @return {boolean} Whether a map click should place the statistics box. */
+    get usesMapSamplingBox() { return this.areaChoice === "selection"; }
 
-    /** Read the latest area selected for the next calculation.
-     * @return {Object|null} Whole raster, polygon selection, map area, or no selection.
+    /** Return the Processing area for this mode. Point uses the source grid only to locate its single native pixel.
+     * @return {Object|null} Area descriptor, or null until the spatial input is available.
      */
     getSelectedArea() {
-        return this.areaChoice === "whole" ? {kind: "wholeRaster"}
-            : this.areaChoice === "vector" ? this.vectorArea : this.selectedArea;
+        if (this.areaChoice === "point") return this.position ? {kind: "wholeRaster"} : null;
+        return this.areaChoice === "vector" ? this.vectorArea : this.selectedArea;
     }
 
-    /** Whether live map observations differ from captured raster inputs.
-     * @return {boolean} The controls differ from the captured calculation inputs.
-     */
-    get hasPendingInputs() {
-        if (this.sourceMode !== "layers" || !this.areaStatistics.hasCapturedInputs) return false;
-        const identities = [this.orderedSources(), this.areaStatistics.sources]
-            .map(sources => sources.map(source => [source.key, rasterSourceKey(source)]).sort());
-        return JSON.stringify(identities[0]) !== JSON.stringify(identities[1]);
-    }
-
-    /** Whether a prepared source/predicate differs from this calculation's captured polygons.
-     * @return {boolean} The latest polygon filter needs an explicit area choice.
-     */
-    get hasPendingVectorArea() {
-        const pending = this.pendingVectorArea, selected = this.getSelectedArea();
-        return !!pending && ["catalogSelection", "polygonArea"].includes(selected?.kind) && !vectorAreasEqual(pending.area, selected);
-    }
-
-    /** Explain a newer polygon filter without relabeling captured calculation inputs.
-     * @return {string} Guidance for explicitly adopting the latest filter, or empty when unchanged.
-     */
-    get pendingVectorAreaMessage() {
-        if (!this.hasPendingVectorArea) return "";
-        const pending = this.pendingVectorArea;
-        const label = this.areaChoice === "vector" ? this.vectorAreaLabel : this.selectedAreaLabel;
-        const action = this.areaChoice === "vector" ? "Use current polygon filter to update these statistics."
-            : "Choose polygon layer, then select the layer and filter for these statistics.";
-        return `These statistics use the previous filter: ${label}. The polygon layer now selects ${pending.label}. ${action}`;
+    /** @return {string} Display name for the selected location or area. */
+    get areaLabel() {
+        if (this.areaChoice === "point") return "Point";
+        return this.areaChoice === "vector" ? this.vectorAreaLabel : this.selectedAreaLabel;
     }
 
     /** Supply the area calculator with chosen original sources, independent of chart order. @return {void} */
     updateAreaInputs() {
         const area = this.getSelectedArea();
-        const label = this.areaChoice === "whole" ? "Whole raster"
-            : this.areaChoice === "vector" ? this.vectorAreaLabel : this.selectedAreaLabel;
+        const label = this.areaLabel;
         if (this.sourceMode === "temporal") {
             const temporal = this.temporal;
             const source = this.temporalSelectionError() ? null : {collectionId: temporal.item.collection, itemId: temporal.item.id,
@@ -631,47 +451,44 @@ export class RasterSeriesController {
             this.areaStatistics.updateTemporalInputs(source, area, label, this.formulas, this.position);
             return;
         }
-        this.areaStatistics.updateCalculationInputs(this.sources.filter(source => this.selectedKeys.has(source.key)),
+        this.areaStatistics.updateCalculationInputs(this.sources,
             area, label, this.formulas, this.position);
     }
 
-    /** Allow or block new map boxes without changing the series' retained calculation area.
-     * @param {boolean} available Whether the viewer can create a map sampling box.
+    /** Reflect the viewer's allowed map interactions, clearing an unavailable pointer choice.
+     * @param {{rasterValues:boolean,histogramBox:boolean}} access Effective visitor choices.
      * @return {void}
      */
-    setMapSamplingBoxAvailable(available) {
-        this.#mapSamplingBoxAvailable = available;
-        this.view.setMapSamplingBoxAvailable(available);
+    setSamplingAvailability({rasterValues, histogramBox}) {
+        this.#pointAvailable = rasterValues;
+        this.#mapSamplingBoxAvailable = histogramBox;
+        this.view.setSamplingAvailability({rasterValues, histogramBox});
+        if (!rasterValues) this.position = null;
+        if ((this.areaChoice === "point" && !rasterValues) || (this.areaChoice === "selection" && !histogramBox)) {
+            this.areaChoice = rasterValues ? "point" : histogramBox ? "selection" : "vector";
+            if (this.active) this.onAreaChoice(this.areaChoice, false);
+        }
+        if (this.active) this.updateAreaInputs();
     }
 
-    /** Commit an available area choice and start or cancel polygon selection through composition.
-     * This intent replaces captured inputs even while a filter editor hides this panel.
-     * Replacement calculations start when the panel is active. Choosing Vector again
-     * retries selection without reusing the previous polygons.
-     * @param {"selection"|"vector"|"whole"} choice Area source. @return {void}
+    /** Select the sampling mode and activate its map interaction without changing task.
+     * @param {"point"|"selection"|"vector"} choice Point, sampling box or vector layer.
+     * @return {void}
      */
     chooseArea(choice) {
-        if (choice === "selection" && !this.#mapSamplingBoxAvailable) return;
-        this.useOpeningArea = false;
-        this.preservedVectorPreparations.clear();
-        this.pendingVectorArea = null;
+        if ((choice === "point" && !this.#pointAvailable) || (choice === "selection" && !this.#mapSamplingBoxAvailable)) return;
         this.areaChoice = choice;
         if (choice === "vector") this.vectorArea = null;
-        if (choice === "selection" && !["selectedArea", "samplingBox"].includes(this.selectedArea?.kind)) {
-            this.selectedArea = null; this.selectedAreaLabel = "";
-        }
-        // Present the new sampling intent before composition selects a map box.
         this.render();
-        this.onAreaChoice(choice);
+        this.onAreaChoice(choice, true);
         this.updateAreaInputs();
-        this.preservedVectorPreparations.clear();
     }
 
     /** Add one editable formula, up to the backend's five-calculation limit.
      * @param {string} preset Key in SERIES_STATISTICS. @return {void}
      */
     addFormula(preset) {
-        if (!SERIES_STATISTICS[preset] || this.formulas.length === 5) return;
+        if (this.areaChoice === "point" || !SERIES_STATISTICS[preset] || this.formulas.length === 5) return;
         this.formulas.push({ id: ++this.formulaSerial, ...SERIES_STATISTICS[preset] });
         const usedStyles = new Set([...this.statisticDisplay.values()].map(display => display.styleIndex));
         this.statisticDisplay.set(this.formulaSerial, {
@@ -686,7 +503,7 @@ export class RasterSeriesController {
      * @return {void}
      */
     editFormula(id, change) {
-        const formula = this.formulas.find(item => item.id === id);
+        const formula = this.areaChoice !== "point" && this.formulas.find(item => item.id === id);
         if (!formula) return;
         if (change.threshold !== undefined) {
             const previous = samplingBoxFormula(formula.preview);
@@ -711,7 +528,7 @@ export class RasterSeriesController {
      */
     removeFormula(id) {
         if (this.formulas.length === 1) return;
-        this.formulas = this.formulas.filter(formula => formula.id !== id);
+        this.areaFormulas = this.formulas.filter(formula => formula.id !== id);
         this.statisticDisplay.delete(id);
         this.updateAreaInputs();
     }
@@ -727,6 +544,13 @@ export class RasterSeriesController {
         if (!display || (change.plotId !== undefined && !this.plots.some(plot => plot.id === change.plotId))) return;
         Object.assign(display, change);
         this.render();
+    }
+
+    /** Look up a statistic's plot settings, including the fixed pixel readout.
+     * @param {number} id Statistic identity. @return {Object} Plot assignment and style.
+     */
+    displayFor(id) {
+        return this.areaChoice === "point" ? {plotId: 1, visible: true, styleIndex: 0} : this.statisticDisplay.get(id);
     }
 
     /** Add an empty plot numbered after the last remaining plot.
@@ -786,7 +610,7 @@ export class RasterSeriesController {
                     (!row ? area.progress.get(source.key)?.message || "Waiting" : ""),
                 cached: !!value.job?.result?.cacheHit};
         });
-        const statistics = this.formulas.map(formula => ({ ...formula, ...this.statisticDisplay.get(formula.id), rows: rowsFor(area.results, formula) }));
+        const statistics = this.formulas.map(formula => ({ ...formula, ...this.displayFor(formula.id), rows: rowsFor(area.results, formula) }));
         const rows = sources.flatMap((source, index) => statistics.map(statistic => statistic.rows[index]));
         const completedRasters = sources.filter((_, index) => statistics.every(statistic => statistic.rows[index].state !== "waiting")).length;
         const completedSuccessfully = area.complete && !area.hasErrors && !area.commonError && !area.needsRecovery;
@@ -796,8 +620,8 @@ export class RasterSeriesController {
         this.view.render({
             active: this.active, styleEditingEnabled: this.canEditStyle(),
             area: { formulas: this.formulas, sources: area.sources, areaChoice: this.areaChoice,
-                area: this.getSelectedArea(), areaLabel: this.areaChoice === "vector" ? this.vectorAreaLabel : this.selectedAreaLabel,
-                results: area.results, hasPendingVectorArea: this.hasPendingVectorArea,
+                area: this.getSelectedArea(), areaLabel: this.areaLabel,
+                results: area.results,
                 canCalculateExactStatistics: area.previewFormulas.length > 0 && [...area.results.values()].some(({boxPreview}) =>
                     boxPreview && boxPreview.method !== "exact" && !boxPreview.outside),
                 recoverable: area.needsRecovery, hasErrors: area.hasErrors }, statistics, plots: this.plots,
@@ -806,10 +630,9 @@ export class RasterSeriesController {
             showingPrevious, busy: area.busy, chartType: this.chartType, direction: this.direction,
             pixelPoint: area.pixelPoint,
             resultBounds: sources.length === 1 ? sources[0].bounds : null,
-            message: [showProgress ? completedRasters + " of " + sources.length + " rasters complete." : "",
-                completedSuccessfully ? "" : area.message,
-                this.hasPendingInputs ? "Results use the previous inputs." : "", this.pendingVectorAreaMessage].filter(Boolean).join(" "),
-            canDownload: area.results.size > 0 && !area.busy,
+            message: !sources.length ? "No visible rasters." : !this.getSelectedArea() ? "" : [showProgress ? completedRasters + " of " + sources.length + " rasters complete." : "",
+                completedSuccessfully ? "" : area.message].filter(Boolean).join(" "),
+            canDownload: sources.length > 0 && area.results.size > 0 && !area.busy,
         });
     }
 
@@ -836,19 +659,19 @@ export class RasterSeriesController {
                     statisticId: formula.id, statisticLabel: formula.label || formula.expression, state: !matches ? "waiting" : row?.state === "ok" ? "value" : row?.state ?? "waiting",
                     value: !matches || row?.value == null ? null : Number(row.value), rawValue: matches ? row?.value : null, valueType: row?.valueType, unit: row?.unit ?? ""};
             });
-            return {...formula, ...this.statisticDisplay.get(formula.id), previousRows: null, rows: seriesRows};
+            return {...formula, ...this.displayFor(formula.id), previousRows: null, rows: seriesRows};
         });
         if (showingPrevious) for (const statistic of statistics) {statistic.previousRows = statistic.rows; statistic.rows = [];}
         this.view.render({active: this.active, styleEditingEnabled: this.canEditStyle(), temporal: {...this.temporal,
             variableBound: this.sources.some(source => source.key === this.temporal.viewKey), selectionError: this.temporalSelectionError()},
             area: {formulas: this.formulas, sources: [], areaChoice: this.areaChoice, area: this.getSelectedArea(),
-                areaLabel: this.areaChoice === "vector" ? this.vectorAreaLabel : this.selectedAreaLabel,
-                results: area.results, hasPendingVectorArea: this.hasPendingVectorArea, recoverable: area.needsRecovery, hasErrors: area.hasErrors},
+                areaLabel: this.areaLabel,
+                results: area.results, recoverable: area.needsRecovery, hasErrors: area.hasErrors},
             statistics, plots: this.plots, sources: this.sourceChoices(), rows: showingPrevious ? [] : observations.flatMap((_, index) => statistics.map(statistic => statistic.rows[index])),
             previousRows: showingPrevious ? statistics.flatMap(statistic => statistic.previousRows) : null,
             showingPrevious, busy: area.busy, workProgress: area.temporalWork, chartType: this.chartType, direction: this.direction,
             pixelPoint: area.pixelPoint, resultBounds: this.temporal.item?.bbox,
-            message: [this.temporalSelectionError() || (area.complete ? "" : area.message), this.pendingVectorAreaMessage].filter(Boolean).join(" "),
+            message: this.temporalSelectionError() || (!this.getSelectedArea() || area.complete ? "" : area.message),
             canDownload: !!result && !area.busy});
     }
 
@@ -888,7 +711,7 @@ export class RasterSeriesController {
                 const scalar = row?.value == null ? "" : { scalar: row.value };
                 lines.push([source.label, reference.collectionId ?? "", reference.itemId ?? "", measurement.label, formula.expression,
                     scalar, row?.unit ?? "", row?.state ?? (measurement.error ? "error" : "waiting"), measurement.error,
-                    JSON.stringify(result?.calculationInputs.area ?? (this.areaChoice === "whole" ? {kind:"wholeRaster"} : area.area)),
+                    JSON.stringify(this.areaChoice === "point" ? {kind: "point"} : result?.calculationInputs.area ?? area.area),
                     job?.jobId ?? "", job?.result?.cacheHit ? "true" : "false",
                     result?.calculationInputs.pixelPoint ? JSON.stringify(result.calculationInputs.pixelPoint) : "", JSON.stringify(reference), measurement.method ?? ""]);
             }

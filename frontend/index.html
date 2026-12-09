@@ -902,43 +902,29 @@
               </div>
             </header>
             <div class="raster-series-field">
-              <h3 id="raster-series-measure">Mean</h3>
-              <div class="raster-series-context">
-                <button id="raster-series-source-button" class="summary-text-button" type="button" aria-expanded="false" aria-controls="raster-series-data-inputs"><span id="raster-series-source-summary">Choose rasters</span></button>
-                <span aria-hidden="true">·</span>
-                <button id="raster-series-open-area" class="summary-text-button" type="button" aria-expanded="false" aria-controls="raster-series-area-picker"><span id="raster-series-area-summary">Sample area</span></button>
-              </div>
-              <div id="raster-series-data-inputs" class="raster-series-picker" hidden>
-                <div class="raster-series-picker-heading"><strong>Rasters</strong><button id="raster-series-sources-done" class="summary-text-button" type="button">Done</button></div>
-                <div id="raster-series-sources" aria-label="Raster sources"></div>
-                <div id="raster-series-temporal" class="temporal-period" hidden>
-                  <p id="raster-series-temporal-title"></p>
-                  <div class="raster-series-controls">
-                    <label>Variable <select id="raster-series-temporal-variable"></select></label>
-                  </div>
-                  <div id="raster-series-period"></div>
-                </div>
-              </div>
-              <div id="raster-series-area-picker" class="raster-series-picker" role="group" aria-label="Choose sample area" hidden>
-                <button id="raster-series-pick-selection" class="secondary-button" type="button">Sampling box</button>
-                <button id="raster-series-pick-vector" class="secondary-button" type="button">Selected polygons</button>
-                <button id="raster-series-pick-whole" class="secondary-button" type="button">Whole raster</button>
+              <div id="raster-series-area-picker" class="raster-series-picker" role="group" aria-label="Choose sample area">
+                <button id="raster-series-pick-point" class="secondary-button" type="button" aria-pressed="true">Point</button>
+                <button id="raster-series-pick-selection" class="secondary-button" type="button" aria-pressed="false">Sampling box</button>
+                <button id="raster-series-pick-vector" class="secondary-button" type="button" aria-pressed="false">Vector layer</button>
                 <div id="raster-series-box-controls"></div>
-                <section id="raster-series-vector-area" class="vector-selection-card summary-vector-area" aria-label="Polygon sample area for raster statistics" hidden>
-                  <label>Polygon layer <select data-vector-sampling="layer" aria-label="Sample polygon layer"></select></label>
+                <section id="raster-series-vector-area" class="vector-selection-card summary-vector-area" aria-label="Vector layer for raster statistics" hidden>
+                  <label>Layer <select data-vector-sampling="layer" aria-label="Vector layer to sample"></select></label>
                   <small data-vector-sampling="predicate"></small>
-                  <div class="downloads-actions">
-                    <button type="button" class="secondary-button" data-vector-sampling="filter">Edit filter</button>
-                    <button type="button" class="secondary-button" data-vector-sampling="retry" hidden>Retry</button>
-                    <button type="button" class="secondary-button" data-vector-sampling="remove" hidden>Clear selection</button>
-                  </div>
+                  <button type="button" class="secondary-button" data-vector-sampling="retry" hidden>Retry</button>
                   <p data-vector-sampling="status" role="status"></p>
                 </section>
-                <button id="raster-series-area-done" class="summary-text-button" type="button">Done</button>
               </div>
-              <button id="raster-series-use-current-filter" class="secondary-button" type="button" hidden>Use current polygon filter</button>
+              <div id="raster-series-ranges" hidden></div>
+              <div id="raster-series-temporal" class="temporal-period" hidden>
+                <p id="raster-series-temporal-title"></p>
+                <div class="raster-series-controls">
+                  <label>Variable <select id="raster-series-temporal-variable"></select></label>
+                </div>
+                <div id="raster-series-period"></div>
+              </div>
               <p id="raster-series-chart-note" hidden></p>
               <div id="raster-series-results" role="region" aria-label="Statistic results" hidden>
+                <h3 id="raster-series-measure">Pixel value</h3>
                 <div id="raster-series-reading" hidden>
                   <div class="raster-series-readout">
                     <p><output id="raster-series-number" aria-labelledby="raster-series-measure"></output> <span id="raster-series-unit"></span></p>
