@@ -3,7 +3,7 @@
 import json
 import sqlite3
 from calendar import monthrange
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +21,7 @@ from eolab_app.raster.source_models import (
     TemporalRasterSelection,
     TemporalTimeChoices,
     TemporalTimeQuery,
+    TemporalTimeline,
     TemporalVariableSelection,
 )
 from eolab_app.raster.temporal import TemporalObservation
@@ -172,6 +173,29 @@ def get_temporal_observations(
     return tuple(observations)
 
 
+def _time_runs(seconds: Iterable[int]) -> Iterator[tuple[int, int, int]]:
+    """Group consecutive timestamps with equal spacing, preserving every gap.
+
+    Args:
+        seconds: Unix seconds in observation order.
+
+    Yields:
+        First Unix second, spacing in seconds and number of entries in each run.
+    """
+    first = spacing = count = 0
+    for instant in seconds:
+        if count == 0:
+            first = instant
+        elif count == 1:
+            spacing = instant - first
+        elif instant != first + spacing * count:
+            yield first, spacing, count
+            first, spacing, count = instant, 0, 0
+        count += 1
+    if count:
+        yield first, spacing, count
+
+
 def get_temporal_time_choices(
     item: dict[str, Any], query: TemporalTimeQuery, mount: Path
 ) -> TemporalTimeChoices:
@@ -255,4 +279,19 @@ def get_temporal_time_choices(
                     .isoformat(timespec="milliseconds")
                     .replace("+00:00", "Z")
                 )
-    return TemporalTimeChoices(months, selected_month, tuple(times), interval_starts)
+        timeline = None
+        if query.include_timeline:
+            ordered = " FROM observations WHERE variable = ? ORDER BY valid_time"
+            keys = connection.execute("SELECT valid_time" + ordered, (query.variable,))
+            starts = None
+            if period == "explicit":
+                rows = connection.execute(
+                    "SELECT interval_start" + ordered, (query.variable,)
+                )
+                starts = tuple(_time_runs(start for (start,) in rows))
+            timeline = TemporalTimeline(
+                tuple(_time_runs(time for (time,) in keys)), starts
+            )
+    return TemporalTimeChoices(
+        months, selected_month, tuple(times), interval_starts, timeline
+    )

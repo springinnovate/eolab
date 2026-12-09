@@ -15,6 +15,7 @@
     import { RasterHistogramControlsView } from "../src/raster/histogram-controls-view.js";
     import { DEFAULT_RASTER_STYLE, DEFAULT_RASTER_PALETTE_NAME } from "../src/raster/style.js";
     import { RASTER_STATISTICS } from "./raster/fixtures.js";
+    import { ObservationAxis } from "../src/raster/observation-axis.js";
     import { TemporalScrubber } from "../src/raster/temporal-scrubber.js";
     import { OnMapLegend } from "../src/map-layers/on-map-legend.js";
     import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
@@ -51,10 +52,11 @@
       const play = root.querySelector('[data-timeline="play"]');
       const dates = ["2000-01-02T01:00:00Z", "2000-01-02T02:00:00Z"];
       const timeline = new TemporalScrubber(root, {
-        selectTime: async () => {}, selectMonth: async () => {}, prepare: async () => null,
+        selectTime: async () => {}, prepare: async () => null,
       });
       try {
         timeline.setLayers([{key: "rain", visible: true, opacity: 1, timeline: {
+          axis: new ObservationAxis({times: [[Date.parse(dates[0]) / 1000, 3600, 2]]}),
           name: "Rainfall", variable: "rain", variableLabel: "Rain", times: dates, time: dates[0],
           months: ["2000-01"], month: "2000-01", loading: false, error: null, layerName: "first",
         }}]);
