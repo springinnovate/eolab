@@ -552,7 +552,6 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
     from eolab_app.vector.models import ResolvedVectorSource
     from eolab_app.vector.sampling import VectorSamplingService
 
-    pytest.importorskip("ecoshard.geoprocessing.routing")
     sources, request, _ = downstream_fixture(tmp_path / "sources")
     references = {
         "values": request.values,
@@ -699,6 +698,20 @@ def test_downstream_http_captures_sources_and_publishes_owned_files(
     )
     job = submit(client, body, documents)
     identifier = job["jobId"]
+    owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
+    admitted = store.get(identifier, owner)["catalog_inputs"]
+    assert any(
+        use["item"] == request.hydrology.watersheds.item_id
+        and use["action"] == "analyze"
+        for use in admitted
+    )
+    assert (
+        not any(
+            use["item"] == request.values.item_id and use["action"] == "downloads"
+            for use in admitted
+        )
+        or change_source == "private_values"
+    )
     pending = parse_yaml(
         client.get(f"/api/processing/jobs/{identifier}/run-yaml").content, run=True
     )
@@ -710,6 +723,7 @@ def test_downstream_http_captures_sources_and_publishes_owned_files(
         {"dem"} if change_source == "drawn_mask" else {"dem", "starting_mask"}
     )
     assert set(pending["execution"]["additionalSources"]) == expected_rasters
+    pytest.importorskip("ecoshard.geoprocessing.routing")
     assert client.portal.call(worker.run_once)
     ready = client.get(f"/api/processing/jobs/{identifier}").json()
     assert ready["status"] == "ready", ready
@@ -1491,6 +1505,62 @@ def test_outlet_run_publishes_catchment_and_locations(
     provenance = client.get(files["provenance"]["url"]).json()
     assert provenance["upstreamCells"] == 2
     assert provenance["outlet"]["distance_m"] > 600
+    from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+
+    service = model_boundary[2]
+    owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
+    protected_lease = client.portal.call(
+        service.download_model_artifact, owner, job_id, files["locations"]["artifactId"]
+    )
+    public_lease = client.portal.call(
+        service.download_model_artifact, owner, job_id, files["catchment"]["artifactId"]
+    )
+    child_request = {
+        **body,
+        "requestId": uuid4().hex,
+        "inputs": {
+            **body["inputs"],
+            "outlet": {
+                "selection": {
+                    "kind": "runArtifact",
+                    "jobId": job_id,
+                    "artifactId": files["locations"]["artifactId"],
+                    "layerName": "outlets",
+                    "filter": {"featureIds": ["1"]},
+                },
+                "fields": {},
+            },
+        },
+    }
+    child = submit(client, child_request, documents)
+    item["properties"][RULES_KEY] = [
+        FolderRule(
+            view="public", analyze="public", downloads="key_required"
+        ).model_dump(mode="json")
+    ]
+    assert client.get(url).json()["result"]["rows"] == rows
+    assert client.get(files["catchment"]["url"]).status_code == 200
+    for protected in (
+        files["locations"]["url"],
+        files["provenance"]["url"],
+        url + "/provenance",
+    ):
+        assert client.get(protected).status_code == 403, protected
+    assert not client.portal.call(service.transfer_heartbeat, protected_lease.lease_id)
+    assert client.portal.call(service.transfer_heartbeat, public_lease.lease_id)
+    assert client.portal.call(service.transfer_heartbeat, public_lease.lease_id, True)
+    assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 403
+    # Earlier editions stored only job-wide analysis access for this outlet.
+    with psycopg.connect(service.jobs.conninfo) as connection:
+        connection.execute(
+            "UPDATE processing.jobs SET catalog_input_version=1, summary=summary-'catalogOutputUses', "
+            "catalog_inputs=jsonb_path_query_array(catalog_inputs, '$[*] ? (@.action != \"downloads\")') "
+            "WHERE id=ANY(%s)",
+            ([job_id, child["jobId"]],),
+        )
+    assert client.get(url).json()["result"]["rows"] == rows
+    assert client.get(files["locations"]["url"]).status_code == 403
+    assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 403
 
 
 @pytest.mark.parametrize("source_origin", ["catalog", "drawing", "collaborative"])
@@ -1748,7 +1818,10 @@ def test_download_lease_keeps_readable_filename_after_result_expiry(
         ).fetchone()[0]
 
     def acquired_before_expiry(
-        identifier: str, requesting_owner: str, catalog_subject: dict[str, str]
+        identifier: str,
+        requesting_owner: str,
+        catalog_subject: dict[str, str],
+        catalog_output: str,
     ) -> tuple[dict[str, Any], str]:
         """Return the lease already granted before result expiry.
 
@@ -1756,6 +1829,7 @@ def test_download_lease_keeps_readable_filename_after_result_expiry(
             identifier: Expected public model-run identity.
             requesting_owner: Original session hash.
             catalog_subject: Session references to retain with this public download.
+            catalog_output: Selected file identity retained by the transfer.
 
         Returns:
             The owned result snapshot and active transfer lease.

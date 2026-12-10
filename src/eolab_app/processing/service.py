@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 import httpx2
 from pydantic import TypeAdapter
+from eolab_app.catalog.vector_contract import CatalogVectorRequest
 from eolab_app.catalog.data_permissions import CatalogPermissionDenied, CatalogSubject
 from eolab_jobs_protocol.catalog import CATALOG_USES, CatalogUse
 from eolab_app.catalog.job_access import (
@@ -24,7 +25,9 @@ from eolab_app.catalog.job_access import (
 from eolab_app.processing.catalog_access import (
     calculation_catalog_inputs,
     historical_catalog_inputs,
-    parent_run_ids,
+    model_output_catalog_uses,
+    parent_artifacts,
+    stored_output_catalog_uses,
 )
 from eolab_app.processing.artifact_manifest import read_artifact_manifest
 
@@ -452,11 +455,14 @@ class ProcessingService:
                 "catalog_unavailable", "Dataset permissions are unavailable.", 503
             ) from error
 
-    async def _job_inputs(self, row: dict[str, Any]) -> tuple[CatalogUse, ...]:
+    async def _job_inputs(
+        self, row: dict[str, Any], selector: str | None = None
+    ) -> tuple[CatalogUse, ...]:
         """Check current access to the original datasets of an owned job or leased result.
 
         Args:
             row: Job returned by the ownership or transfer boundary.
+            selector: Requested file ID or reserved result/provenance selector when serving a file.
 
         Returns:
             The permissions a calculation using this result must inherit.
@@ -465,6 +471,10 @@ class ProcessingService:
             ProcessingError: Access was withdrawn or an older result has unknown sources.
         """
         inputs = await self._stored_catalog_inputs(row)
+        if selector is not None:
+            inputs = tuple(
+                dict.fromkeys((*inputs, *stored_output_catalog_uses(row, selector)))
+            )
         await self._require_catalog_inputs(inputs)
         return inputs
 
@@ -482,8 +492,6 @@ class ProcessingService:
         Raises:
             ProcessingError: A pre-migration calculation no longer identifies all its sources.
         """
-        if row["catalog_inputs"] is not None:
-            return CATALOG_USES.validate_python(row["catalog_inputs"])
         unavailable = ProcessingError(
             "catalog_permission_denied",
             "The original dataset permissions for this older result are unavailable. Run the calculation again.",
@@ -497,26 +505,32 @@ class ProcessingService:
             if current["job_id"] in visited:
                 continue
             visited.add(current["job_id"])
-            if current["catalog_inputs"] is not None:
-                uses.update(
-                    dict.fromkeys(
-                        CATALOG_USES.validate_python(current["catalog_inputs"])
-                    )
-                )
+            recorded = current["catalog_inputs"]
+            # Jobs from before per-file permissions may have inherited a different
+            # file from a model. Recover that file from their original inputs.
+            if recorded is not None and current["catalog_input_version"] >= 2:
+                uses.update(dict.fromkeys(CATALOG_USES.validate_python(recorded)))
                 continue
             job = await asyncio.to_thread(self.jobs.historical_job, current["job_id"])
             try:
                 dependencies = historical_catalog_inputs(job) if job else None
             except (ValueError, KeyError, TypeError, ProcessingError) as error:
                 raise unavailable from error
+            if recorded is not None and dependencies is None:
+                # Older Habitat fit lineage is already included in its durable admission.
+                uses.update(dict.fromkeys(CATALOG_USES.validate_python(recorded)))
+                continue
             if dependencies is None:
                 raise unavailable
             direct, parent_ids = dependencies
             uses.update(dict.fromkeys(direct))
-            for identifier in parent_ids:
+            for identifier, artifact_id in parent_ids:
                 parent = await asyncio.to_thread(self.jobs.catalog_parent, identifier)
                 if parent is None:
                     raise unavailable
+                uses.update(
+                    dict.fromkeys(stored_output_catalog_uses(parent, artifact_id))
+                )
                 pending.append(parent)
         return tuple(uses)
 
@@ -589,9 +603,7 @@ class ProcessingService:
         rasters: tuple[RasterAnalysisSourceReference | TemporalIntervalSelection, ...],
         selections: dict[str, ModelVectorSelection],
         *,
-        primary_raster: (
-            RasterAnalysisSourceReference | TemporalIntervalSelection | None
-        ) = None,
+        configured_vectors: tuple[CatalogVectorRequest, ...] = (),
     ) -> tuple[CatalogUse, ...]:
         """Authorize direct datasets and inherit permissions from selected private run files.
 
@@ -600,7 +612,7 @@ class ProcessingService:
             operation: Installed operation whose outputs will be shared.
             rasters: All primary and additional raster inputs.
             selections: Vector inputs and selections referenced by spatial predicates.
-            primary_raster: The main raster for operations with additional inputs.
+            configured_vectors: Catalog layers fixed by the installed operation.
 
         Returns:
             Catalog permissions inherited by this calculation and any run using its outputs.
@@ -609,13 +621,16 @@ class ProcessingService:
             ProcessingError: A selected dataset or parent run is unavailable.
         """
         direct = calculation_catalog_inputs(
-            operation, rasters, selections.values(), primary_raster=primary_raster
+            operation,
+            rasters,
+            selections.values(),
+            configured_vectors=configured_vectors,
         )
         await self._require_catalog_inputs(direct, admission=True)
         uses = dict.fromkeys(direct)
-        for identifier in parent_run_ids(rasters, selections.values()):
+        for identifier, artifact_id in parent_artifacts(rasters, selections.values()):
             row = await asyncio.to_thread(self.jobs.get, identifier, owner)
-            uses.update(dict.fromkeys(await self._job_inputs(row)))
+            uses.update(dict.fromkeys(await self._job_inputs(row, artifact_id)))
         return tuple(sorted(uses, key=lambda use: (use.collection, use.item, use.action, use.asset or "")))
 
     async def _recover_habitat_preparation_request(
@@ -1157,7 +1172,11 @@ class ProcessingService:
             operation.id,
             raster_sources,
             selections,
-            primary_raster=source,
+            configured_vectors=(
+                operation.configured_vectors(calculation)
+                if operation.configured_vectors
+                else ()
+            ),
         )
         timing_work = None
         if operation.before_queue is not None:
@@ -1234,6 +1253,15 @@ class ProcessingService:
         prepared = replace(
             prepared,
             catalog_inputs=catalog_inputs,
+            summary={
+                **prepared.summary,
+                "catalogOutputUses": {
+                    name: [use.model_dump(exclude_none=True) for use in uses]
+                    for name, uses in model_output_catalog_uses(
+                        operation, calculation, prepared.summary["outputs"]
+                    ).items()
+                },
+            },
             presentation={"utcOffsetMinutes": request.utcOffsetMinutes},
             urgency=Urgency.BACKGROUND,
         )
@@ -2404,14 +2432,16 @@ class ProcessingService:
         Raises:
             ProcessingError: If the job is unavailable, unsupported or expired, or transfer capacity is full.
         """
+        selector = "$provenance" if provenance else "$result"
         row, lease = await asyncio.to_thread(
             self.jobs.acquire_transfer,
             identifier,
             owner,
             current_catalog_subject().model_dump(exclude_none=True),
+            selector,
         )
         try:
-            await self._job_inputs(row)
+            await self._job_inputs(row, selector)
             operation = get_stored_job_operation(row)
             artifact = row["artifact"]
             path = await asyncio.to_thread(
@@ -2507,9 +2537,10 @@ class ProcessingService:
             identifier,
             owner,
             current_catalog_subject().model_dump(exclude_none=True),
+            artifact_id,
         )
         try:
-            await self._job_inputs(row)
+            await self._job_inputs(row, artifact_id)
             require_operation(row, MODEL_OPERATION)
             stored = row["artifact"].get("manifest")
             manifest = read_artifact_manifest(stored) if stored else None
@@ -2590,7 +2621,7 @@ class ProcessingService:
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner)
         require_operation(row, MODEL_OPERATION)
-        await self._job_inputs(row)
+        await self._job_inputs(row, artifact_id)
         if serialize_model_artifacts(row)["availability"] != "available":
             raise ProcessingError(
                 "result_unavailable", "This result is no longer available.", 409
@@ -2627,7 +2658,7 @@ class ProcessingService:
             CatalogSubject.model_validate(row.get("catalog_subject") or {}),
             self.subject_grants,
         ):
-            await self._job_inputs(row)
+            await self._job_inputs(row, artifact_id)
         source = await self._resolve_model_artifact_file(row, artifact_id)
         return {
             "relativePath": source.path.relative_to(self.artifacts.root).as_posix(),
@@ -2678,18 +2709,12 @@ class ProcessingService:
             ProcessingError: If the session, run or file is no longer available.
             ValidationError: If persisted file metadata is malformed.
         """
-        manifest = await self.list_model_artifacts(owner, identifier)
-        if manifest["availability"] != "available":
+        row = await asyncio.to_thread(self.jobs.get, identifier, owner)
+        require_operation(row, MODEL_OPERATION)
+        await self._job_inputs(row, artifact_id)
+        if serialize_model_artifacts(row)["availability"] != "available":
             raise ProcessingError(
                 "result_unavailable", "This result is no longer available.", 409
-            )
-        file = next(
-            (file for file in manifest["files"] if file["artifactId"] == artifact_id),
-            None,
-        )
-        if file is None:
-            raise ProcessingError(
-                "artifact_not_found", "This result file is unavailable.", 404
             )
 
     async def transfer_heartbeat(self, lease: str, release: bool = False) -> bool:
@@ -2711,7 +2736,7 @@ class ProcessingService:
                 self.subject_grants,
             ):
                 try:
-                    await self._job_inputs(row)
+                    await self._job_inputs(row, row.get("catalog_output") or "$legacy")
                 except ProcessingError as error:
                     if error.status != 403:
                         raise
