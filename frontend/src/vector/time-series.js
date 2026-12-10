@@ -598,6 +598,7 @@ export class VectorTimeSeriesController {
         const request = new AbortController();
         this.zoomRequest = request;
         const waiting = setTimeout(() => {
+            if (request.signal.aborted) return;
             this.zoomMessage = "Locating feature…";
             this.#showReading();
         }, 220);

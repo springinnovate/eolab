@@ -396,3 +396,23 @@ test("a missing feature location is reported beside the reading and another feat
   assert.equal(c("selection").hidden,true);
   controller.destroy();
 });
+
+test("a slow previous zoom cannot label the next feature as still being located", async () => {
+  let finish;
+  const {controller,documentContext:doc} = fixture(() => new Promise(resolve => { finish = resolve; }));
+  try {
+    controller.setSample({state:"ready",observations:observations(),message:"Ready"});
+    controller.open();
+    chooseComparisonField(doc,"x","year");
+    const points = compareChart(doc).querySelectorAll(".series-chart-point");
+    points[0].click();
+    doc.querySelector("#zoom-vector-time-series-feature").click();
+    points[2].click();
+    await new Promise(resolve => setTimeout(resolve, 260));
+    assert.equal(compareControl(doc,"selection-text").textContent, "");
+  } finally {
+    finish?.(false);
+    await nextTurn();
+    controller.destroy();
+  }
+});
