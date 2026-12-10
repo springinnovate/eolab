@@ -296,8 +296,8 @@ class MapLegendAppearance(MapDocumentPart):
 class MapVisitorChoices(MapDocumentPart):
     """Keep the publisher's visitor choices, even beneath a disabled parent.
 
-    An omitted choice in an explicit configuration is disabled. The viewer
-    resolves effective availability without changing these stored values.
+    Polygon and raster uploads default on. Other omitted choices are disabled.
+    The viewer applies parent choices when opening the map.
     """
 
     inspectAndSelect: bool = False
@@ -308,6 +308,8 @@ class MapVisitorChoices(MapDocumentPart):
     workspacePanels: bool = False
     catalog: bool = False
     mapContents: bool = False
+    polygonUploads: bool = True
+    rasterUploads: bool = True
     styleEditing: bool = False
     runModels: bool = False
 
@@ -366,8 +368,8 @@ class SavedMapView(MapDocumentPart):
     complete document must fit within 512 KiB.
     The basemap is stored as a provider ID such as `"maptiler-streets"`.
     Omitting mapLegend leaves the legend visible and expanded.
-    Omitting visitorControls preserves style editing, all Data tools, inspection tools and open Map contents,
-    with Catalog unavailable. Explicit settings leave omitted capabilities off.
+    Omitting visitorControls enables uploads, style editing, all Data tools,
+    inspection tools and open Map contents, with Catalog unavailable.
     """
 
     format: Literal["eolab-map-view"]

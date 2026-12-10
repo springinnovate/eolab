@@ -119,7 +119,7 @@ test("uploaded polygons use ordinary vector styling, filtering and local removal
         filter }], "Hidden uploads remain selectable with their applied filter");
     // Exercise the composition callbacks with the real layer and vector owners.
     const callbacksSource = main.slice(main.indexOf("function getUploadedLayerKeys("),
-        main.indexOf("const showDataSource = initializeDataSources(", main.indexOf("function removeDeletedUpload(")));
+        main.indexOf("const dataSources = initializeDataSources(", main.indexOf("function removeDeletedUpload(")));
     const callbacks = new Function(
         "mapLayerController", "vectorMapLayerAdapter", "getUpload",
         `${callbacksSource}; return {restoreUploadedVector, restoreSavedUpload, removeDeletedUpload, getUploadedLayerKeys};`

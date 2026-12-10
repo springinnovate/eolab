@@ -1403,7 +1403,7 @@ async function initializeCatalog(
                 calculations: true, modelInput: true}};
         const record = await rasterVisualization.showSource(raster, {
             /** Open the file manager for this private source. @return {void} */
-            info: uploadsDialog === null ? undefined : () => showDataSource("uploads"),
+            info: visitorAvailability.rasterUploads ? () => dataSources.open("uploads") : undefined,
             /** Capture the original upload identity and ordinary raster style for Undo.
              * @param {Object} appearance Current raster style.
              * @return {Object} Private restoration descriptor without bytes or credentials.
@@ -1535,33 +1535,32 @@ async function initializeCatalog(
             snapshot.local?.kind === "uploaded-raster" && snapshot.local.uploadId === uploadId);
         for (const key of getUploadedLayerKeys(uploadId)) mapLayerController.removeKey(key);
     }
-    const showDataSource = initializeDataSources(document, isSharedViewer, name => {
+    const dataSources = initializeDataSources(document, name => {
         onCatalogWorkspaceRequested();
         if (name === "catalog") catalogPaneControls.showResults();
         if (name === "uploads") void uploadsDialog.loadUploads();
         if (name === "shared") void annotationSessions.showYourLayers();
     });
-    if (!isSharedViewer) {
-        uploadsDialog = new UploadsDialog({
-            document, appTitle: appGlobalConfiguration.appTitle,
-            /** Display an upload at the user's request and reveal its available controls.
-             * @param {import("./uploads/api.js").UploadSummary} upload Selected private file.
-             * @return {Promise<void>} Completion after attachment and disclosure.
-             * @throws {Error} If metadata, publication or display fails.
-             */
-            addToMap: async upload => {
-                if (getUploadedLayerKeys(upload.id).length) return;
-                if (upload.kind === "raster") {
-                    await addUploadedRaster(await getRasterUpload(upload.id));
-                } else await addUploadedVector(await getUpload(upload.id));
-            },
-            isOnMap: id => getUploadedLayerKeys(id).length > 0,
-            revealOnMap: id => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(getUploadedLayerKeys(id)[0]); },
-            removeFromMap: id => mapLayerController.removeWithUndo(getUploadedLayerKeys(id)[0]),
-            onDeleted: removeDeletedUpload,
-        });
-        void uploadsDialog.refreshUsage();
-    }
+    uploadsDialog = new UploadsDialog({
+        document, appTitle: appGlobalConfiguration.appTitle, availability: visitorAvailability,
+        /** Display a browser-owned file through its ordinary raster or vector layer loader.
+         * @param {import("./uploads/api.js").UploadSummary} upload Selected private file.
+         * @return {Promise<void>} Completion after the file is attached to the visitor's map.
+         * @throws {Error} If metadata, publication or display fails.
+         */
+        addToMap: async upload => {
+            if (getUploadedLayerKeys(upload.id).length) return;
+            if (upload.kind === "raster") {
+                await addUploadedRaster(await getRasterUpload(upload.id));
+            } else await addUploadedVector(await getUpload(upload.id));
+        },
+        isOnMap: id => getUploadedLayerKeys(id).length > 0,
+        revealOnMap: id => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(getUploadedLayerKeys(id)[0]); },
+        removeFromMap: id => mapLayerController.removeWithUndo(getUploadedLayerKeys(id)[0]),
+        onDeleted: removeDeletedUpload,
+    });
+    dataSources.setAvailableSources({catalog: !isSharedViewer, uploads: !isSharedViewer, shared: !isSharedViewer});
+    if (!isSharedViewer) void uploadsDialog.refreshUsage();
     /** List every retained polygon view with an identity independent of its name and visibility.
      * @param {boolean} [withCounts=false] Include the human-readable counts shown by the polygon picker.
      * @return {Object[]} Current source, filter, committed polygons and known whole-layer count.
@@ -2047,10 +2046,16 @@ async function initializeCatalog(
             vectorFeatureInspector.setStyleEditingEnabled(styleEditing);
             annotations.setStyleEditingEnabled(styleEditing);
             models.setAllowedModelIds(visitorAvailability.allowedModelIds);
+            const {catalog, polygonUploads, rasterUploads} = visitorAvailability;
+            const uploads = polygonUploads || rasterUploads;
+            dataSources.setAvailableSources({catalog, uploads, shared: false});
+            uploadsDialog.setAvailability(visitorAvailability);
+            if (uploads) void uploadsDialog.refreshUsage();
+            const initialPanels = visitorInitialPanels(settings);
             onWorkspaceOptionsChange({
-                allowCatalog: visitorAvailability.catalog,
+                allowAddData: catalog || uploads,
                 allowMapContents: visitorAvailability.mapContents,
-                initialState: visitorInitialPanels(settings),
+                initialState: {...initialPanels, catalog: catalog && initialPanels.catalog},
             });
             const { rasterValues, histogramBox } = visitorAvailability;
             rasterVisualization.setMapInspectionAvailability({ rasterValues, histogramBox });
@@ -3336,7 +3341,7 @@ async function startApplication() {
         documentContext: document,
         schedule: window.setTimeout.bind(window),
         invalidateMapSize: () => leafletMap.invalidateSize(),
-        allowCatalog: !isSharedViewer,
+        allowAddData: !isSharedViewer,
         allowMapContents: !isSharedViewer,
         allowOperationalStatus: !isSharedViewer,
         workspaceStorage: isSharedViewer || editableMapSlug !== null

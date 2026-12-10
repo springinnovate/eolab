@@ -1,5 +1,21 @@
 /** Store, reopen and delete this browser's polygon and raster uploads. */
 
+/** Filename extensions accepted by the polygon and raster upload endpoints. */
+export const UPLOAD_EXTENSIONS = Object.freeze({
+    vector: [".gpkg", ".geojson", ".json"],
+    raster: [".tif", ".tiff"],
+});
+
+/** Identify the upload endpoint for a user-selected filename.
+ * @param {string} filename Name from the file picker.
+ * @return {"vector"|"raster"|undefined} Accepted upload kind, or undefined for an unsupported extension.
+ */
+export function uploadKindForFilename(filename) {
+    const extension = filename.slice(filename.lastIndexOf(".")).toLowerCase();
+    if (UPLOAD_EXTENSIONS.vector.includes(extension)) return "vector";
+    if (UPLOAD_EXTENSIONS.raster.includes(extension)) return "raster";
+}
+
 /**
  * @typedef {Object} VectorUpload
  * @property {string} id Opaque upload identifier.
@@ -141,8 +157,9 @@ export async function deleteRasterUpload(uploadId, fetchImplementation = globalT
  * @throws {Error} If the file type is unsupported or admission fails.
  */
 export async function uploadFile(file, name, fetchImplementation = globalThis.fetch) {
-    if (/\.(gpkg|geojson|json)$/i.test(file.name)) return uploadPolygons(file, name, fetchImplementation);
-    if (/\.tiff?$/i.test(file.name)) return uploadRasterMask(file, name, fetchImplementation);
+    const kind = uploadKindForFilename(file.name);
+    if (kind === "vector") return uploadPolygons(file, name, fetchImplementation);
+    if (kind === "raster") return uploadRasterMask(file, name, fetchImplementation);
     throw new Error("Choose a polygon GeoPackage (.gpkg), GeoJSON (.geojson or .json), or raster mask GeoTIFF (.tif or .tiff).");
 }
 
