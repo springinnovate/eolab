@@ -133,7 +133,7 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   const el = name => elements.get(`#published-map-${name}`);
   let submitted;
   view.bind({ onSavePublishedMap: fields => { submitted = fields; } });
-  const visitorControls = { version: 1, choices: { inspectAndSelect: false, featurePicking: true, lasso: false } };
+  const visitorControls = { version: 1, choices: { inspectAndSelect: false, featurePicking: true, lasso: false, polygonUploads: false } };
   const controls = el("visitor-controls");
   const children = controls.querySelector("[data-visitor-inspection-children]");
   const [parent, rasterValues, featurePicking, histogramBox, lasso] = [...controls.querySelectorAll()];
@@ -152,7 +152,8 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   el("editor").dispatch("submit", { preventDefault() {} });
   assert.deepEqual(submitted, { title: "New title", subtitle: "Habitat", visitorControls: { version: 1,
     choices: { inspectAndSelect: true, rasterValues: false, featurePicking: true, histogramBox: false, lasso: false,
-      workspacePanels: false, catalog: false, mapContents: false, styleEditing: true, runModels: false }, modelIds: [],
+      workspacePanels: false, catalog: false, mapContents: false, polygonUploads: false, rasterUploads: true,
+      styleEditing: true, runModels: false }, modelIds: [],
       initialPanels: { catalog: false, mapContents: false } } });
   view.setPublishedMapSaving(true);
   assert.equal(el("cancel").hidden, true);
@@ -232,6 +233,10 @@ test("publication dialog shows separate public and private links after a success
   assert.equal(el("slug").value, "amazon-priorities");
   const controls = el("visitor-controls");
   const runModels = controls.querySelector('[data-visitor-control="runModels"]');
+  assert.equal(controls.querySelector('[data-visitor-control="polygonUploads"]').checked, true);
+  const rasterUploads = controls.querySelector('[data-visitor-control="rasterUploads"]');
+  assert.equal(rasterUploads.checked, true);
+  rasterUploads.checked = false;
   assert.match(runModels.validationMessage, /Loading/);
   runModels.checked = false;
   controls.dispatch("change");
@@ -260,7 +265,8 @@ test("publication dialog shows separate public and private links after a success
   el("form").dispatch("submit", { preventDefault() {} });
   assert.deepEqual(submitted, { title: "New title", subtitle: "", slug: "my-map", visitorControls: { version: 1,
     choices: { inspectAndSelect: false, rasterValues: true, featurePicking: true, histogramBox: true, lasso: true,
-      workspacePanels: true, catalog: false, mapContents: true, styleEditing: true, runModels: true }, modelIds: ["raster-clip"],
+      workspacePanels: true, catalog: false, mapContents: true, polygonUploads: true, rasterUploads: false,
+      styleEditing: true, runModels: true }, modelIds: ["raster-clip"],
       initialPanels: { catalog: false, mapContents: true } } });
   view.setPublicationBusy(true);
   assert.equal(el("fields").disabled, true);

@@ -3079,7 +3079,7 @@ div.chart-tooltip {
 .workspace-disclosure:hover { background: var(--surface-hover); }
 #map-layer-counts { font-size: .72rem; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 10px; background: var(--surface-selected); }
 .add-data-actions { display: flex; flex: 1; min-width: 0; }
-.add-data-actions:has(.workspace-disclosure[hidden]), .data-source-toggle[hidden],
+.add-data-actions:has(.workspace-disclosure[hidden]), .data-source-toggle[hidden], #data-source-options button[hidden],
 :is(.data-source-pane, .catalog-layout)[hidden] { display: none; }
 .add-data-actions .workspace-disclosure { flex: 1; white-space: nowrap; }
 .data-source-toggle {

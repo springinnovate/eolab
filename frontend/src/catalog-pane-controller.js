@@ -215,11 +215,11 @@ export function initializeCatalogPaneControls(
 
 /** Bind the Add data shortcut and source picker, keeping each source's search and results mounted.
  * @param {Document} doc Map viewer document.
- * @param {boolean} published Whether visitors can use only the catalog source.
  * @param {(name:AddDataSourceName)=>void} onSelect Reveal the workspace and prepare the chosen source before focusing its search.
- * @return {(name:AddDataSourceName)=>void} Open a source and focus its search from an explicit layer action.
+ * @return {{open:(name:AddDataSourceName)=>void,setAvailableSources:(sources:Record<AddDataSourceName,boolean>)=>void}}
+ * Controls to apply the map's available sources or open one from a layer action.
  */
-export function initializeDataSources(doc, published, onSelect) {
+export function initializeDataSources(doc, onSelect) {
     const bar = doc.querySelector("#add-data-actions");
     const shortcut = doc.querySelector("#toggle-catalog-workspace");
     const picker = doc.querySelector("#choose-data-source");
@@ -228,15 +228,13 @@ export function initializeDataSources(doc, published, onSelect) {
     const choices = Array.from(menu.querySelectorAll("button"));
     const panes = {catalog: doc.querySelector("#catalog-layout"), uploads: doc.querySelector("#source-uploads"),
         shared: doc.querySelector("#source-shared")};
-    picker.hidden = published;
+    let availableChoices = [];
 
-    /** Open the chosen source at its existing search field.
-     * @param {AddDataSourceName} name Source requested by the user.
+    /** Display one source without opening the workspace or moving focus during map startup.
+     * @param {string} name Source to show, or an empty string when none are available.
      * @return {void}
      */
-    function openSource(name) {
-        if (shortcut.disabled || (published && name !== "catalog")) return;
-        menu.hidePopover();
+    function showPane(name) {
         for (const [key, pane] of Object.entries(panes)) pane.hidden = key !== name;
         for (const choice of choices) {
             const current = choice.value === name;
@@ -244,6 +242,16 @@ export function initializeDataSources(doc, published, onSelect) {
             choice.autofocus = current;
             if (current) label.textContent = choice.textContent;
         }
+    }
+
+    /** Select an available source and focus its search after revealing the workspace.
+     * @param {AddDataSourceName} name Source requested by the user.
+     * @return {void}
+     */
+    function openSource(name) {
+        if (shortcut.disabled || !availableChoices.some(choice => choice.value === name)) return;
+        menu.hidePopover();
+        showPane(name);
         onSelect(name);
         panes[name].querySelector('input[type="search"]').focus({preventScroll: true});
     }
@@ -253,7 +261,7 @@ export function initializeDataSources(doc, published, onSelect) {
         if (choice) openSource(choice.value);
     });
     bar.addEventListener("keydown", event => {
-        if (event.target === picker && event.key === "ArrowDown") {
+        if (event.target === picker && !picker.hidden && event.key === "ArrowDown") {
             event.preventDefault();
             menu.showPopover({source: picker});
             return;
@@ -267,8 +275,24 @@ export function initializeDataSources(doc, published, onSelect) {
         } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             const step = event.key === "ArrowDown" ? 1 : -1;
-            choices[(choices.indexOf(doc.activeElement) + step + choices.length) % choices.length].focus();
+            const index = availableChoices.indexOf(doc.activeElement);
+            availableChoices[(index + step + availableChoices.length) % availableChoices.length].focus();
         }
     });
-    return openSource;
+    return {
+        open: openSource,
+        /** Choose the primary Add data destination and the alternatives offered in its menu.
+         * @param {Record<AddDataSourceName,boolean>} sources Source availability for this map.
+         * @return {void}
+         */
+        setAvailableSources(sources) {
+            menu.hidePopover();
+            for (const choice of choices) choice.hidden = !sources[choice.value];
+            availableChoices = choices.filter(choice => !choice.hidden);
+            picker.hidden = availableChoices.length < 2;
+            shortcut.value = availableChoices[0]?.value ?? "";
+            shortcut.title = shortcut.value === "uploads" ? "Open your uploads" : "Search catalog";
+            showPane(shortcut.value);
+        },
+    };
 }

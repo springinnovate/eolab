@@ -145,7 +145,7 @@ function bindPanelActivity(doc, app) {
 
 /**
  * @typedef {Object} WorkspacePanelOptions
- * @property {boolean} allowCatalog Expose the Catalog workspace.
+ * @property {boolean} allowAddData Expose the Add data workspace for the map's available sources.
  * @property {boolean} allowMapContents Expose the Map layers destination.
  * @property {{catalog:boolean,mapContents:boolean}} [initialState] Initial disclosure
  * choices, independent of availability. Omission retains the current disclosures.
@@ -157,7 +157,7 @@ function bindPanelActivity(doc, app) {
  * @property {Document} [documentContext=globalThis.document] Layout document.
  * @property {(callback: () => void, delay: number) => *} [schedule]
  * Transition scheduler; defaults to the browser timer.
- * @property {boolean} [allowCatalog=true] Expose the catalog workspace.
+ * @property {boolean} [allowAddData=true] Expose the Add data workspace for the map's available sources.
  * @property {boolean} [allowMapContents=true] Expose the Map layers destination.
  * @property {{catalog:boolean,mapContents:boolean}} [initialState] Published initial
  * disclosures. When supplied, these take precedence over remembered layout.
@@ -183,7 +183,7 @@ export class EomapLayoutController {
         invalidateMapSize,
         documentContext = globalThis.document,
         schedule = globalThis.setTimeout.bind(globalThis),
-        allowCatalog = true,
+        allowAddData = true,
         allowMapContents = true,
         initialState,
         allowOperationalStatus = true,
@@ -198,7 +198,7 @@ export class EomapLayoutController {
         this.invalidateMapSize = invalidateMapSize;
         this.documentContext = documentContext;
         this.schedule = schedule;
-        this.allowCatalog = allowCatalog;
+        this.allowAddData = allowAddData;
         this.allowMapContents = allowMapContents;
         this.allowOperationalStatus = allowOperationalStatus;
         this.workspaceStorage = workspaceStorage;
@@ -274,10 +274,10 @@ export class EomapLayoutController {
      * @param {WorkspacePanelOptions} options Resolved layout choices from browser composition.
      * @return {void}
      */
-    setWorkspaceOptions({ allowCatalog, allowMapContents, initialState }) {
-        this.allowCatalog = allowCatalog;
+    setWorkspaceOptions({ allowAddData, allowMapContents, initialState }) {
+        this.allowAddData = allowAddData;
         this.allowMapContents = allowMapContents;
-        for (const [index, available] of [allowCatalog, allowMapContents].entries()) {
+        for (const [index, available] of [allowAddData, allowMapContents].entries()) {
             this.workspaceDisclosures[index].isAvailable = available;
         }
         this.#applyInitialWorkspace(initialState);
@@ -305,7 +305,7 @@ export class EomapLayoutController {
     #applyInitialWorkspace(choice) {
         if (choice) {
             this.activeWorkspace = choice.mapContents ? "map-layers" : choice.catalog ? "catalog" : "map-layers";
-            this.controlPanelIsCollapsed = !(this.allowCatalog && choice.catalog || this.allowMapContents && choice.mapContents);
+            this.controlPanelIsCollapsed = !(this.allowAddData && choice.catalog || this.allowMapContents && choice.mapContents);
         }
         if (!this.workspaceDisclosures.some(({ configuration, isAvailable }) =>
             isAvailable && configuration.name === this.activeWorkspace)) {
@@ -326,7 +326,7 @@ export class EomapLayoutController {
      * @return {void}
      */
     setControlPanelCollapsed(isCollapsed) {
-        if (!this.allowCatalog && !this.allowMapContents) return;
+        if (!this.allowAddData && !this.allowMapContents) return;
         if (isCollapsed === this.controlPanelIsCollapsed) {
             return;
         }
@@ -492,7 +492,7 @@ export class EomapLayoutController {
             configuration,
             toggle,
             panel,
-            isAvailable: configuration.name === "catalog" ? this.allowCatalog : this.allowMapContents,
+            isAvailable: configuration.name === "catalog" ? this.allowAddData : this.allowMapContents,
             handleClick: () => this.#selectWorkspace(index, true),
         };
         toggle.addEventListener("click", workspaceDisclosure.handleClick);
@@ -586,7 +586,7 @@ export class EomapLayoutController {
      */
     #synchronizeControlPanelPresentation() {
         const focused = this.documentContext.activeElement;
-        const unavailable = !this.allowCatalog && !this.allowMapContents;
+        const unavailable = !this.allowAddData && !this.allowMapContents;
         const collapsed = this.controlPanelIsCollapsed || unavailable;
         const compactLayerActions = collapsed && this.allowMapContents;
         const focusOnLayerActions = this.layerActionsMenu.contains(focused) || focused === this.layerActionsOpener;
