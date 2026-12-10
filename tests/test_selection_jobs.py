@@ -18,7 +18,9 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 from starlette.responses import Response
 
+from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
 from eolab_app.catalog.job_access import recorded_catalog_session, sign_catalog_request
+from eolab_app.catalog_keys import CatalogKeyStore, SESSION_COOKIE
 from eolab_app.catalog.stac_api import read_access_item
 from eolab_app.catalog_selection import CatalogSelection
 from eolab_app.routes.catalog_permissions import create_jobs_catalog_router
@@ -157,6 +159,7 @@ def test_measurement_contract_rejects_paths_and_inconsistent_results(
     "outcome",
     [
         "success",
+        "guarded",
         "empty",
         "full",
         "unauthorized",
@@ -220,8 +223,28 @@ def test_application_selects_only_through_jobs(
         )
         return httpx2.Response(202, json={"jobId": job_id, "status": status})
 
-    app = create_app(version_file_path, jobs_transport=httpx2.MockTransport(respond))
+    catalog_transport = None
+    if outcome == "guarded":
+        item = httpx2.get(
+            f"{catalog_url}/collections/{selection.collection_id}/items/{selection.item_id}"
+        ).json()
+        item["properties"][RULES_KEY] = [FolderRule(groups=("basins",)).model_dump()]
+        catalog_transport = httpx2.MockTransport(
+            lambda _: httpx2.Response(200, json=item)
+        )
+        monkeypatch.setattr(
+            CatalogKeyStore,
+            "active_groups",
+            lambda self, token: frozenset({"basins"} if token == "holder" else ()),
+        )
+    app = create_app(
+        version_file_path,
+        jobs_transport=httpx2.MockTransport(respond),
+        catalog_transport=catalog_transport,
+    )
     with TestClient(app) as browser:
+        if outcome == "guarded":
+            browser.cookies.set(SESSION_COOKIE, "holder")
         response = browser.post(
             "/api/vector-sampling/areas",
             json={
@@ -230,6 +253,8 @@ def test_application_selects_only_through_jobs(
                 "filter": selection.filter.model_dump(mode="json"),
             },
         )
+    if outcome in {"success", "guarded"}:
+        assert response.status_code == 200, response.text
     payload = json.loads(calls[0].content)
     assert payload["operation"] == "vector.selection-measurement.v1"
     assert payload["inputs"] == {
@@ -240,8 +265,7 @@ def test_application_selects_only_through_jobs(
     assert payload["executionTimeoutSeconds"] == 15
     assert payload["queueTimeoutSeconds"] == 30
     assert TOKEN not in response.text and str(tmp_path) not in response.text
-    if outcome == "success":
-        assert response.status_code == 200, response.text
+    if outcome in {"success", "guarded"}:
         assert response.json() == {
             **MEASUREMENTS,
             "selection": selection.model_dump(mode="json", by_alias=True),

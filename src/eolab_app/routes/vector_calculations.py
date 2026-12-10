@@ -15,6 +15,7 @@ from eolab_app.calculated_fields import (
     validate_calculated_fields,
 )
 from eolab_app.routes.browser_identity import get_browser_owner_hash
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.http_disconnect import (
     HttpClientDisconnectedError,
     run_until_http_disconnect,
@@ -184,6 +185,7 @@ def create_vector_calculation_router(
     router = APIRouter(
         prefix="/api/vector-calculations",
         tags=["vector calculations"],
+        dependencies=[catalog_read("analyze")],
         route_class=PrivateVectorRoute,
     )
 

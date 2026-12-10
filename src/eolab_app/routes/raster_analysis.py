@@ -14,6 +14,7 @@ from eolab_app.catalog_selection import (
 )
 from eolab_app.polygon_areas import PolygonAreaReference
 from eolab_app.routes.browser_identity import get_browser_owner_hash
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.vector_uploads import VectorUploadError
 
 from eolab_app.raster.errors import RasterFeatureError
@@ -67,6 +68,7 @@ def create_raster_analysis_router(
     router = APIRouter(
         prefix="/api/raster-analysis",
         tags=["raster-analysis"],
+        dependencies=[catalog_read("analyze")],
     )
 
     def owner_context(

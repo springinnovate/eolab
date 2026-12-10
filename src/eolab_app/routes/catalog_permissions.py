@@ -1,11 +1,13 @@
 """Bind active browser grants and the HTTP operation to catalog source authorization."""
 
 import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from hmac import compare_digest
 import httpx2
-from collections.abc import Awaitable, Callable
 
-from fastapi import APIRouter, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, params
 from fastapi.responses import JSONResponse
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -75,42 +77,45 @@ def grants_for_catalog_subject(
     return allows
 
 
-def catalog_operation(path: str) -> Action | None:
-    """Classify existing public routes by the data they can return.
+@contextmanager
+def catalog_read_scope(action: Action) -> Iterator[None]:
+    """Authorize catalog reads for one operation using the requesting session.
 
     Args:
-        path: The application's resolved HTTP path.
+        action: Provider permission required by the operation.
+
+    Yields:
+        The declared use for source reads and their signed worker handoffs.
+        A caller outside an HTTP request retains its existing access context.
+    """
+    context = current_catalog_request.get()
+    if context is None:
+        yield
+        return
+    token = current_catalog_request.set(replace(context, action=action))
+    try:
+        yield
+    finally:
+        current_catalog_request.reset(token)
+
+
+def catalog_read(action: Action) -> params.Depends:
+    """Declare how a route uses catalog data for the duration of its request.
+
+    Args:
+        action: Provider permission required when the route opens a catalog source.
 
     Returns:
-        The permitted kind of use. Unknown data capabilities have no implicit
-        access to guarded inputs. WMS uses the validated operation after parsing
-        both form and query parameters.
+        FastAPI dependency that keeps the browser's session and the catalog reads
+        recorded for its workers together. Undeclared reads of guarded data fail closed.
     """
-    if path in {
-        "/api/rendering/layers",
-        "/api/vector-rendering/layers",
-        "/api/vector-rendering/assessments",
-        "/api/vector-rendering/styles",
-        "/api/vector-rendering/filters",
-        "/api/catalog/temporal-times",
-    }:
-        return "view"
-    if path.startswith(
-        ("/api/raster-analysis/", "/api/processing/", "/api/admin/habitat/")
-    ) or path in {
-        "/api/catalog/vector-field-values",
-        "/api/vector-rendering/category-summaries",
-        "/api/vector-rendering/numeric-classifications",
-        "/api/vector-rendering/filter-counts",
-        "/api/vector-sampling/layer-statistics",
-        "/api/vector-sampling/extent",
-        "/api/vector-sampling/parcels/validate-id",
-        "/api/vector-sampling/features",
-    }:
-        return "analyze"
-    if path == "/api/catalog/asset" or path.startswith("/api/vector-sampling/"):
-        return "downloads"
-    return None
+
+    async def bind_catalog_read() -> AsyncIterator[None]:
+        """Run the endpoint with its declared use and restore the previous context on exit."""
+        with catalog_read_scope(action):
+            yield
+
+    return Depends(bind_catalog_read)
 
 
 def create_jobs_catalog_router(
@@ -178,8 +183,6 @@ class CatalogPermissionMiddleware:
         subject = catalog_subject(request)
         private = False
         active_groups: frozenset[str] | None = None
-        # A submission can observe a completed result after waiting for its worker.
-        check_live_groups = scope["path"].startswith(("/api/processing/", "/api/admin/habitat/"))
 
         async def allows(
             identity: CatalogIdentity,
@@ -190,7 +193,12 @@ class CatalogPermissionMiddleware:
             """Check this request's live group or permission to use this dataset through a shared map."""
             nonlocal private, active_groups
             private = True
-            if active_groups is None or check_live_groups:
+            # Catalog discovery can reuse one group lookup for a page of metadata.
+            # Data requests can check again after waiting for a worker.
+            context = current_catalog_request.get()
+            if active_groups is None or (
+                context is not None and context.action is not None
+            ):
                 try:
                     active_groups = await asyncio.to_thread(
                         self.keys.active_groups, request.cookies.get(SESSION_COOKIE)
@@ -214,7 +222,7 @@ class CatalogPermissionMiddleware:
 
         token = current_catalog_request.set(
             CatalogDataRequest(
-                catalog_operation(scope["path"]),
+                None,
                 allows,
                 subject,
                 observed=set(),
