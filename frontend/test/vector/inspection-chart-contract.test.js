@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import {chooseComparisonField, compareCard, compareChart, compareControl, displayedText, setComparisonY} from "../../test-support/comparison-controls.js";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
@@ -66,6 +67,7 @@ function composition(fetchImplementation = null) {
       return {
         ...options,
         showResult: index => mapActions.push({highlight: index}),
+        highlightFeature: index => mapActions.push({highlight: index}),
         navigateSelection: direction => selectionDirections.push(direction),
       };
     },
@@ -170,8 +172,7 @@ test("inspection composition delivers distinct observations to both chart consum
   inspector.onTimeSeriesRequested();
   documentContext.querySelector("#vector-time-series-values-button").dispatchEvent(new Event("click"));
   assert.deepEqual(documentContext.querySelector("#vector-time-series-table-body")
-    .children.map(row => [row.children[0].textContent, row.children[0].children[0].textContent, row.children[1].children[0].textContent]),
-    [["Habitat", "Habitat · habitat.1", "1"], ["Habitat", "Habitat · habitat.9", "9"]]);
+    .children.map(row => row.children.map(displayedText)), [["habitat.1", "1"], ["habitat.9", "9"]]);
   assert.deepEqual(status.feature, {state: "ready", message: "2 features returned across 1 layer · Ready", position: null});
   assert.deepEqual(status.count, {count: 2, loading: false});
   assert.deepEqual(mapActions, [{zoom: { center: [20, 10], bounds: [20, 10, 20, 10] }}]);
@@ -179,9 +180,11 @@ test("inspection composition delivers distinct observations to both chart consum
   assert.equal(Object.isFrozen(observations[1].properties), true);
 
   documentContext.querySelector("#vector-time-series-plot-button").dispatchEvent(new Event("click"));
-  const chart = documentContext.querySelector("#vector-time-series-chart");
+  const chart = compareChart(documentContext);
   chart.querySelectorAll(".series-chart-point")[0].dispatchEvent(new Event("click"));
-  assert.deepEqual(mapActions.slice(1), [{highlight: 0}, {zoom: observations[0].focus}]);
+  assert.deepEqual(mapActions.slice(1), [{highlight: 0}]);
+  documentContext.querySelector("#zoom-vector-time-series-feature").click();
+  assert.deepEqual(mapActions.at(-1), {zoom: observations[0].focus});
   assert.equal(documentContext.querySelector("#vector-time-series").hidden, false);
 
   const compareValues = documentContext.querySelector("#vector-time-series-table-body");
@@ -204,7 +207,8 @@ test("inspection composition delivers distinct observations to both chart consum
   assert.equal(documentContext.querySelector("#vector-feature-profile-selection-text").textContent, "R2000 · 10");
   inspector.onTimeSeriesRequested();
   assert.equal(compareValues.children[1].children[1].children[0].getAttribute("aria-pressed"), "true");
-  assert.match(documentContext.querySelector("#vector-time-series-selection-text").textContent, /Wetlands · habitat\.9/);
+  assert.equal(compareControl(documentContext,"label-button").textContent, "habitat.9");
+  assert.match(compareControl(documentContext,"source").textContent, /Wetlands/);
 });
 
 test("a new inspection replaces the prior chart and communicates partial results", t => {
@@ -227,7 +231,7 @@ test("a new inspection replaces the prior chart and communicates partial results
 
   inspector.onSampleChange({state: "ready", message: "Partial results", observations: [observation(9)], failedLayers: 1});
   assert.deepEqual(documentContext.querySelector("#vector-time-series-table-body")
-    .children.map(row => [row.children[0].children[0].textContent, row.children[1].children[0].textContent]), [["Habitat · habitat.9", "9"]]);
+    .children.map(row => [row.children[0].children[0].textContent, row.children[1].children[0].textContent]), [["habitat.9", "9"]]);
   assert.deepEqual(status.feature, {state: "error", message: "1 feature returned across 1 layer · 1 layer unavailable", position: null});
   assert.deepEqual(status.count, {count: 1, loading: false});
 
@@ -237,36 +241,25 @@ test("a new inspection replaces the prior chart and communicates partial results
   assert.deepEqual(status.feature, {state: "invalidated", message: "Source removed", position: null});
 });
 
-test("comparison history controls request the adjacent selection through composition", t => {
-  const {inspector, profile, series, documentContext, status, mapActions, selectionDirections} = composition();
+test("the history picker restores the inspector's chosen map selection without moving the camera", t => {
+  const {inspector, profile, series, documentContext:doc, status, mapActions, selectionDirections} = composition();
   t.after(() => { profile.destroy(); series.destroy(); });
   series.open();
-  const previous = documentContext.querySelector("#vector-time-series-previous-selection");
-  const next = documentContext.querySelector("#vector-time-series-next-selection");
-  assert.equal(previous.disabled, true);
-  assert.equal(next.disabled, true);
-
-  inspector.onSampleChange({state: "empty", message: "No features", observations: []});
-  inspector.onSelectionNavigationChange({canPrevious: true, canNext: false});
-  previous.dispatchEvent(new Event("click"));
-  assert.deepEqual(selectionDirections, ["previous"]);
-
-  const position = {lng: 21, lat: 11};
-  const restoredObservations = [observation(1), observation(9)];
-  inspector.onSampleChange({state: "ready", message: "Ready", observations: restoredObservations, position});
-  inspector.onSelectionNavigationChange({canPrevious: false, canNext: true});
-  assert.deepEqual(status.feature.position, position);
-  documentContext.querySelector("#vector-time-series-values-button").dispatchEvent(new Event("click"));
-  assert.deepEqual(documentContext.querySelector("#vector-time-series-table-body")
-    .children.map(row => row.children[1].children[0].textContent), ["1", "9"]);
-  documentContext.querySelector("#vector-time-series-plot-button").dispatchEvent(new Event("click"));
-  const chart = documentContext.querySelector("#vector-time-series-chart");
-  chart.querySelectorAll(".series-chart-point")[1].dispatchEvent(new Event("click"));
-  assert.deepEqual(mapActions, [{highlight: 1}, {zoom: restoredObservations[1].focus}]);
-  assert.equal(mapActions[1].zoom, restoredObservations[1].focus);
-  assert.equal(documentContext.querySelector("#vector-time-series").hidden, false);
-  next.dispatchEvent(new Event("click"));
-  assert.deepEqual(selectionDirections, ["previous", "next"]);
+  const c=name=>compareControl(doc,name);
+  assert.equal(c("history").disabled,true);
+  const entries=[{id:12,label:"Map click · two features"},{id:8,label:"Lasso · first feature"}];
+  inspector.onSelectionNavigationChange({entries,currentId:12,canPrevious:true,canNext:false});
+  assert.equal(c("history").disabled,false);
+  c("history-list").children[1].click(); assert.deepEqual(selectionDirections,[8]);
+  const position={lng:21,lat:11}; const restored=[observation(1),observation(9)];
+  inspector.onSampleChange({state:"ready",message:"Ready",observations:restored,position},{kind:"restore",featureIndex:1});
+  assert.deepEqual(status.feature.position,position);
+  assert.equal(c("label-button").textContent,"habitat.9");
+  assert.equal(compareChart(doc).querySelectorAll(".series-chart-point")[1].getAttribute("aria-pressed"),"true");
+  c("jump-view").click();
+  assert.deepEqual(c("table-body").children.map(row=>displayedText(row.children.at(-1))),["1","9"]);
+  assert.equal(c("table-body").children[1].getAttribute("aria-current"),"true");
+  assert.deepEqual(mapActions,[]); assert.equal(doc.querySelector("#vector-time-series").hidden,false);
 });
 
 test("Lasso attributes feed real scatterplots and remain available after closing Features", async t => {
@@ -286,10 +279,8 @@ test("Lasso attributes feed real scatterplots and remain available after closing
   assert.equal(status.feature.state, "ready");
   assert.equal(status.feature.position, null);
   assert.equal(status.display.geometry, null);
-  const chart = doc.querySelector("#vector-time-series-chart");
-  assert.equal(chart.querySelectorAll(".series-chart-point").length, 0, "A Lasso does not draw a closed comparison");
+  assert.equal(compareControl(doc,"plots").children.length, 0, "A Lasso does not draw a closed comparison");
   assert.equal(doc.querySelector("#vector-time-series-table-body").children.length, 0);
-  assert.equal(doc.querySelector("#vector-time-series-feature-list").children.length, 0);
   assert.equal(doc.querySelector("#vector-feature-profile-feature-list").children.length, 0);
   assert.equal(doc.querySelector("#vector-feature-field-display").hidden, false,
     "A hidden source still supplies editable field display settings");
@@ -304,9 +295,8 @@ test("Lasso attributes feed real scatterplots and remain available after closing
   const formattedArea = new Intl.NumberFormat(undefined, {minimumFractionDigits: 1, maximumFractionDigits: 1}).format(1.25) + " ha";
   assert.ok(doc.querySelector("#vector-feature-attributes").children.some(element => element.textContent === formattedArea));
   doc.querySelector("#open-vector-time-series").dispatchEvent(new Event("click"));
-  series.settings = {xField: "x", yFields: ["y"], direction: "ascending", chartType: "scatter"};
-  series.render();
-  const marks = chart.querySelectorAll(".series-chart-point");
+  chooseComparisonField(doc,"x","x"); setComparisonY(doc,"y");
+  const marks = compareChart(doc).querySelectorAll(".series-chart-point");
   assert.equal(marks.length, 2, "The missing Y stays absent from the scatterplot");
   assert.deepEqual(series.observations.map(observation => observation.properties.x), [1.25, 2.5, -3],
     "Inspector formatting preserves the original values used by plots");
@@ -324,8 +314,8 @@ test("Lasso attributes feed real scatterplots and remain available after closing
   doc.querySelector("#vector-time-series-plot-button").dispatchEvent(new Event("click"));
   doc.querySelector("#close-vector-inspector").dispatchEvent(new Event("click"));
   assert.equal(inspector.results.length, 3);
-  chart.querySelectorAll(".series-chart-point")[0].dispatchEvent(new Event("click"));
-  assert.equal(profile.currentObservation.featureId, rows[2].id);
+  compareChart(doc).querySelectorAll(".series-chart-point")[0].dispatchEvent(new Event("click"));
+  assert.equal(compareControl(doc,"label-button").textContent, rows[2].id);
   assert.deepEqual(mapActions, [], "Attribute-only observations must not invent a zoom point");
   doc.querySelector("#vector-time-series-one").dispatchEvent(new Event("click"));
   assert.deepEqual(profile.currentObservation.properties, rows[2].properties);
@@ -347,33 +337,35 @@ for (const action of ["rename", "restore"]) {
     const control = name => doc.querySelector("#vector-time-series-" + name);
     await lasso();
     series.open();
-    series.settings = {xField:"x", yFields:["y"], direction:"ascending", chartType:"scatter"};
-    series.render();
+    chooseComparisonField(doc,"x","x"); setComparisonY(doc,"y");
     const range = control("row-range");
     range.value = "1000";
     range.dispatchEvent(new Event("change"));
     if (action === "rename") {
       control("values-button").dispatchEvent(new Event("click"));
-      control("table-body").children[0].children[1].children[0].dispatchEvent(new Event("click"));
-      assert.equal(profile.currentObservation.featureId, "1", "The selected table cell is local to Compare");
+      control("table-body").children[0].children[2].children[0].dispatchEvent(new Event("click"));
+      assert.equal(control("label-button").textContent, "2");
       records[0].entry.label = "Renamed watershed";
       inspector.syncVisibleLayers();
       assert.equal(range.value, "1000");
-      assert.match(control("selection-text").textContent, /Renamed watershed · 2 · 1001 · y = 11/);
+      assert.equal(control("label-button").textContent, "2");
+      assert.equal(control("source").textContent,"Renamed watershed");
+      assert.deepEqual(control("reading-fields").querySelectorAll("dd").map(c=>c.textContent),["1001","11"]);
       assert.equal(control("table-body").children[0].getAttribute("aria-current"), "true");
     } else {
-      control("chart").querySelectorAll(".series-chart-point")[0].dispatchEvent(new Event("click"));
-      assert.equal(profile.currentObservation.featureId, "2");
+      compareChart(doc).querySelectorAll(".series-chart-point")[0].dispatchEvent(new Event("click"));
+      assert.equal(control("label-button").textContent, "2");
       rows = rows.slice(2);
       await lasso();
-      assert.equal(range.value, "0", "A replacement starts on the first page");
+      assert.equal(control("row-range-label").hidden,true,"The replacement fits on one page");
+      assert.equal(compareChart(doc).querySelectorAll(".series-chart-point").length,1000);
       assert.equal(control("selection").hidden, true);
       inspector.navigateSelection("previous");
       assert.equal(profile.currentObservation.featureId, "2");
       assert.equal(range.value, "1000");
-      const mark = control("chart").querySelectorAll(".series-chart-point")[0];
+      const mark = compareChart(doc).querySelectorAll(".series-chart-point")[0];
       assert.equal(mark.getAttribute("aria-pressed"), "true");
-      assert.match(control("selection-text").textContent, /habitat · 2$/);
+      assert.equal(control("label-button").textContent, "2");
     }
   });
 }
@@ -421,7 +413,6 @@ test("oversized JSON integers keep exact Values and explain unavailable absolute
   await inspector.inspectSelection(inspector.getSelectionTargets()[0],
     {type:"Polygon", coordinates:[[[0,0],[3,0],[3,1],[0,0]]]}, new AbortController().signal);
   const profileChart = doc.querySelector("#vector-feature-profile-chart");
-  const comparisonChart = doc.querySelector("#vector-time-series-chart");
   const unavailable = /too large.*plot.*Values/i;
   /** Check that a visible numeric abbreviation retains both ends of its reading.
    * @param {SVGElement} label Painted label.
@@ -456,72 +447,45 @@ test("oversized JSON integers keep exact Values and explain unavailable absolute
   assert.ok(profileChart.querySelector(".series-chart-point").getAttribute("aria-label").includes(rows[0].properties.huge.integer));
   assert.ok(profileChart.querySelector(".series-chart-point").querySelector("title").textContent.includes(rows[0].properties.huge.integer));
 
-  assert.doesNotThrow(() => inspector.onTimeSeriesRequested(), "The default comparison must explain its unavailable plot");
-  assert.equal(comparisonChart.querySelectorAll(".series-chart-point").length, 0);
-  assert.match(series.firstPlot.querySelector("p").textContent, unavailable);
-  series.settings = {xField:"x", yFields:["huge", "ordinary"], direction:"ascending", chartType:"bar"};
-  series.render();
-  assert.equal(comparisonChart.querySelectorAll(".series-chart-point").length, 0);
-  assert.equal(series.extraPlots.querySelectorAll(".series-chart-point").length, 2,
-    "A separately plotted ordinary field remains usable");
-  series.settings.chartType = "stacked";
-  series.render();
-  assert.equal(comparisonChart.querySelectorAll(".series-chart-point").length, 0);
-  assert.match(doc.querySelector("#vector-time-series-status").textContent, unavailable);
-  doc.querySelector("#vector-time-series-values-button").dispatchEvent(new Event("click"));
-  const values = doc.querySelector("#vector-time-series-table-body").children;
-  assert.deepEqual(values.map(row => row.children[1].children[0].textContent), rows.map(row => row.properties.huge.integer));
-  values[1].children[1].children[0].dispatchEvent(new Event("click"));
-  doc.querySelector("#vector-time-series-one").dispatchEvent(new Event("click"));
-  assert.equal(profile.currentObservation.featureId, "2", "Exact Values still select their original feature");
-
   inspector.onTimeSeriesRequested();
-  series.settings.yFields = ["huge"];
-  series.settings.chartType = "scatter";
-  doc.querySelector("#vector-time-series-plot-button").dispatchEvent(new Event("click"));
-  series.plotPanel.width = 242;
-  for (const chartType of ["scatter", "line"]) {
-    series.settings.chartType = chartType;
-    series.render();
-    const origin = comparisonChart.querySelectorAll(".series-chart-axis-title").find(label => label.textContent.startsWith("100000"));
-    assertAbbreviatedValue(origin, String(base));
-    assert.equal(origin.querySelector("title").textContent, String(base));
-    assert.ok(comparisonChart.getAttribute("aria-label").includes(String(base)), "The complete relative reference stays accessible");
-    assertAbbreviatedValue(comparisonChart.querySelector(".vector-plot-value"), String(base + 2n));
-    const marks = comparisonChart.querySelectorAll(".series-chart-point");
-    assert.equal(marks.length, 2, "Finite relative distances remain plottable");
-    marks.forEach((mark, index) => {
+  chooseComparisonField(doc,"x","x"); setComparisonY(doc,"huge","ordinary");
+  assert.equal(compareChart(doc,"ordinary").querySelectorAll(".series-chart-point").length,2);
+  const c=name=>compareControl(doc,name);
+  c("values-button").click();
+  const values=c("table-body").children;
+  const hugeColumn=c("table-head").children.findIndex(cell=>displayedText(cell)==="huge");
+  assert.deepEqual(values.map(row=>displayedText(row.children[hugeColumn])), rows.map(row=>row.properties.huge.integer));
+  values[1].children[hugeColumn].querySelector("button").click();
+  c("one").click(); assert.equal(profile.currentObservation.featureId,"2");
+  inspector.onTimeSeriesRequested();c("plot-button").click();
+  series.plotPanel.width=242;
+  setComparisonY(doc,"huge");
+  for (const style of ["points","connected"]) {
+    c(style).click();
+    const chart=compareChart(doc,"huge");
+    const origin=chart.querySelectorAll(".series-chart-axis-title").find(label=>label.textContent.startsWith("100000"));
+    assertAbbreviatedValue(origin,String(base)); assert.equal(origin.querySelector("title").textContent,String(base));
+    assert.ok(chart.getAttribute("aria-label").includes(String(base)));
+    const marks=chart.querySelectorAll(".series-chart-point"); assert.equal(marks.length,2);
+    for(const [index,mark] of marks.entries()){
       assert.ok(mark.getAttribute("aria-label").includes(rows[index].properties.huge.integer));
-      assert.ok(mark.querySelector("title").textContent.includes(rows[index].properties.huge.integer));
-    });
-    assert.ok(Number(marks[0].getAttribute("cy")) > Number(marks[1].getAttribute("cy")));
-    assert.ok(marks.every(mark => ["cx", "cy"].every(axis => Number.isFinite(Number(mark.getAttribute(axis))))));
-    assert.equal(doc.querySelector("#vector-time-series-status").textContent, "");
+      mark.dispatchEvent(new Event("pointermove"));
+      assert.ok(compareCard(doc,"huge").children.some(child=>child.textContent.includes(rows[index].properties.huge.integer)));
+    }
+    assert.ok(Number(marks[0].getAttribute("cy"))>Number(marks[1].getAttribute("cy")));
   }
-  series.settings = {xField:"zFar", yFields:["ordinary"], direction:"ascending", chartType:"bar"};
-  series.render();
-  assert.equal(comparisonChart.querySelectorAll(".series-chart-point").length, 0,
-    "Bar spacing must not turn finite exact X coordinates into an infinite domain");
-  assert.match(series.firstPlot.querySelector("p").textContent, unavailable);
-  series.settings = {xField:"x", yFields:["zFar"], direction:"ascending", chartType:"bar"};
-  series.render();
-  const largeBars = comparisonChart.querySelectorAll(".series-chart-point");
-  assert.equal(largeBars.length, 2, "A finite absolute Y range remains supported");
-  assertAbbreviatedValue(comparisonChart.querySelector(".vector-plot-value"), rows[1].properties.zFar.integer);
-  assert.ok(largeBars[1].getAttribute("aria-label").includes(rows[1].properties.zFar.integer));
-  assert.ok(largeBars[1].querySelector("title").textContent.includes(rows[1].properties.zFar.integer));
-  assert.ok(largeBars.every(mark => ["x", "y", "width", "height"].every(attribute =>
-    Number.isFinite(Number(mark.getAttribute(attribute))))));
-  for (const field of ["opposite", "mixed"]) {
-    for (const axis of ["x", "y"]) {
-      series.settings = {xField:axis === "x" ? field : "x", yFields:[axis === "y" ? field : "ordinary"],
-        direction:"ascending", chartType:"scatter"};
-      series.render();
-      assert.equal(comparisonChart.querySelectorAll(".series-chart-point").length, 0,
-        "An overflowing relative coordinate must not produce an invalid SVG mark");
-      assert.match(series.firstPlot.querySelector("p").textContent, unavailable);
+  for (const field of ["opposite","mixed"]) {
+    for(const axis of ["x","y"]){
+      chooseComparisonField(doc,"x",axis==="x"?field:"x"); setComparisonY(doc,axis==="y"?field:"ordinary");
+      assert.equal(compareChart(doc).querySelectorAll(".series-chart-point").length,0);
+      assert.match(displayedText(compareCard(doc)),unavailable);
     }
   }
+  chooseComparisonField(doc,"x","x");setComparisonY(doc,"zFar");
+  const large=compareChart(doc).querySelectorAll(".series-chart-point");
+  assert.equal(large.length,2);
+  assert.ok(large[1].getAttribute("aria-label").includes(rows[1].properties.zFar.integer));
+  assert.ok(large.every(mark=>["cx","cy"].every(a=>Number.isFinite(Number(mark.getAttribute(a))))));
 });
 
 test("wide parcel attributes keep their exact values and numeric spacing in both plots", async t => {
@@ -549,9 +513,8 @@ test("wide parcel attributes keep their exact values and numeric spacing in both
     assert.ok(mark.getAttribute("aria-label").includes("-9007199254740992"));
   }
   doc.querySelector("#open-vector-time-series").dispatchEvent(new Event("click"));
-  series.settings = {xField:"x", yFields:["y"], direction:"ascending", chartType:"scatter"};
-  series.render();
-  const marks = doc.querySelector("#vector-time-series-chart").querySelectorAll(".series-chart-point");
+  chooseComparisonField(doc,"x","x"); setComparisonY(doc,"y");
+  const marks = compareChart(doc).querySelectorAll(".series-chart-point");
   assert.equal(marks.length, 3);
   assert.equal(series.observations[2].properties.code, "9007199254740993", "Numeric-looking text keeps its source type");
   const labels = marks.map(mark => mark.getAttribute("aria-label"));
@@ -562,30 +525,19 @@ test("wide parcel attributes keep their exact values and numeric spacing in both
   }
   doc.querySelector("#vector-time-series-values-button").dispatchEvent(new Event("click"));
   const table = doc.querySelector("#vector-time-series-table-body").children;
-  assert.deepEqual(table.map(row => row.children[1].children[0].textContent),
+  assert.deepEqual(table.map(row => displayedText(row.children.at(-1))),
     ["-9007199254740996","-9007199254740995","-9007199254740992"]);
   doc.querySelector("#vector-time-series-plot-button").dispatchEvent(new Event("click"));
   series.plotPanel.width = 242; // Chart width in the 320-pixel dock.
-  series.settings.xField = "signedCode";
-  series.settings.yFields = ["signedCode"];
-  series.render();
-  const compact = doc.querySelector("#vector-time-series-chart");
-  const ticks = compact.querySelector(".series-chart-x-axis").querySelectorAll("text");
-  assert.deepEqual(ticks.map(tick => tick.textContent), [0n, 1n, 4n].map(offset => String(minimumInt64 + offset)));
-  assert.ok(Number(compact.querySelector(".series-chart-point").getAttribute("cx")) >= 100,
-    "The leftmost rotated integer tick needs room for its sign and all 19 digits");
-  const captions = compact.querySelectorAll(".series-chart-axis-title");
-  const origin = captions.find(label => label.textContent === String(minimumInt64));
-  assert.ok(origin, "The complete reference number has a line of its own");
-  assert.ok(Number(origin.getAttribute("x")) < 10, "The reference uses the full chart width");
-  assert.ok(Number(origin.getAttribute("y")) > Number(captions.find(label =>
-    label.textContent === "Value relative to").getAttribute("y")));
-  const peakLabel = compact.querySelector(".vector-plot-value");
-  assert.ok(Number(peakLabel.getAttribute("y")) - Number(origin.getAttribute("y")) >= 16,
-    "The topmost point's reading must leave one full text line below the reference number");
-  series.settings.chartType = "stacked";
-  series.render();
-  assert.equal(doc.querySelector("#vector-time-series-chart").querySelectorAll(".series-chart-point").length, 3);
+  chooseComparisonField(doc,"x","signedCode"); setComparisonY(doc,"signedCode");
+  const compact=compareChart(doc);
+  const readable=compact.querySelectorAll(".series-chart-point").map(p=>p.getAttribute("aria-label"));
+  assert.deepEqual(readable.map((label,i)=>label.includes(String(minimumInt64 + [0n,1n,4n][i]))),[true,true,true]);
+  const origin=compact.querySelectorAll(".series-chart-axis-title").find(label=>label.textContent===String(minimumInt64));
+  assert.ok(origin,"The exact integer reference must stay visible on the narrow graph");
+  assert.equal(compact.querySelectorAll(".series-chart-point").length,3);
+  compareControl(doc,"connected").click();
+  assert.equal(compareChart(doc).querySelectorAll(".series-chart-point").length,3);
 });
 
 test("feature plot benchmarks follow the original layer and ignore obsolete results", async t => {
@@ -640,65 +592,42 @@ test("feature plot benchmarks follow the original layer and ignore obsolete resu
   assert.equal(control("table-body").children[0].children[2].textContent, "9");
 });
 
-test("comparison displays each layer's chosen benchmarks alongside exact feature values", async t => {
-  const {inspector, profile, series, documentContext, mapActions} = composition();
-  t.after(() => { profile.destroy(); series.destroy(); });
-  const requests = t.mock.method(globalThis, "fetch", async (url, options) => {
-    const {source, fields} = JSON.parse(options.body);
-    assert.equal(url, "/api/vector-sampling/layer-statistics");
-    assert.deepEqual(fields, ["R1999"]);
-    const minimum = source.itemId === "habitat" ? -12 : 0;
-    return Response.json([{field: "R1999", count: 20, minimum, mean: 50, maximum: 100}]);
+test("each field shows measured selection and separate original-layer statistics beside its plotted values", async t => {
+  const {inspector,profile,series,documentContext:doc,mapActions}=composition();
+  t.after(()=>{profile.destroy();series.destroy();});
+  const fetch=t.mock.method(globalThis,"fetch", async (url,options)=>{
+    const {source,fields}=JSON.parse(options.body);assert.equal(url,"/api/vector-sampling/layer-statistics");
+    assert.deepEqual(fields,["R1999"]);
+    const minimum=source.itemId==="habitat"?-12:0;
+    return Response.json([{field:"R1999",count:20,minimum,mean:50,maximum:100}]);
   });
-  const observations = [observation(1), observation(3), observation(9, "watersheds")];
-  inspector.onSampleChange({
-    state: "ready", message: "Ready",
-    observations,
-  });
+  const samples=[observation(1),observation(3),observation(9,"watersheds")];
+  inspector.onSampleChange({state:"ready",message:"Ready",observations:samples});
   inspector.onTimeSeriesRequested();
-  const control = suffix => documentContext.querySelector("#vector-time-series-" + suffix);
-  control("statistics-minimum").checked = true;
-  control("statistics-minimum").dispatchEvent(new Event("change"));
-  await nextTurn();
-  assert.equal(requests.mock.callCount(), 2);
-  const groups = control("statistics-results").children;
-  assert.deepEqual(groups.map(group => [group.children[0].textContent, group.querySelector("dd").textContent]),
-    [["Habitat", "-12"], ["Watersheds", "0"]]);
-  control("chart-type").value = "stacked";
-  control("chart-type").dispatchEvent(new Event("change"));
-  const watershedsBar = control("chart").querySelectorAll(".series-chart-bar")
-    .find(mark => mark.getAttribute("aria-label").startsWith("Watersheds ·"));
-  watershedsBar.dispatchEvent(new Event("click"));
-  assert.deepEqual(mapActions, [{highlight: 2}, {zoom: observations[2].focus}]);
-  assert.equal(mapActions[1].zoom, observations[2].focus);
-  assert.equal(control("statistics").hidden, false);
-  assert.equal(documentContext.querySelector("#vector-time-series").hidden, false);
-  control("values-button").dispatchEvent(new Event("click"));
-  assert.equal(control("statistics").hidden, false);
-  assert.equal(control("values").hidden, false);
-  assert.deepEqual(control("table-body").children.map(row => row.children[1].children[0].textContent), ["1", "3", "9"]);
-  inspector.onSampleChange({state: "ready", message: "Ready", observations: observations.map(result =>
-    result.sourceId === "catalog|habitat" ? {...result, layerLabel: "Wetlands"} : result)}, "labels");
-  assert.equal(requests.mock.callCount(), 2, "renaming one layer must reuse both completed statistics results");
-  assert.deepEqual(control("statistics-results").children.map(group => [group.children[0].textContent, group.querySelector("dd").textContent]),
-    [["Wetlands", "-12"], ["Watersheds", "0"]]);
-  assert.equal(control("table-body").children[0].getAttribute("aria-current"), "true",
-    "the selected Watersheds feature moved to the first row");
-  for (const [sample, expected] of [
-    [[observation(11)], [["Habitat", "-12"]]],
-    [[observation(12, "watersheds"), observation(8)], [["Watersheds", "0"], ["Habitat", "-12"]]],
-  ]) {
-    inspector.onSampleChange({state: "loading", message: "Reading features", observations: []});
-    inspector.onSampleChange({state: "ready", message: "Ready", observations: sample});
-    await nextTurn();
-    assert.deepEqual(control("statistics-results").children.map(group =>
-      [group.children[0].textContent, group.querySelector("dd").textContent]), expected);
+  const card=()=>compareCard(doc,"R1999"), c=name=>compareControl(doc,name);
+  const statistics=()=>card().querySelectorAll("button").find(button=>button.textContent==="Statistics");
+  const rows=()=>card().querySelector("tbody").children.map(row=>row.children.map(displayedText));
+  statistics().click();await nextTurn();
+  assert.equal(fetch.mock.callCount(),2);
+  assert.deepEqual(rows(),[["Selected features","1",String(13/3),"9","3"],["Whole layer · Habitat","-12","50","100","20"],["Whole layer · Watersheds","0","50","100","20"]]);
+  const check=card().querySelectorAll("input").find(i=>i.getAttribute("aria-label")==="Show whole-layer mean for Watersheds");
+  check.checked=true;check.dispatchEvent(new Event("change"));
+  assert.match(displayedText(card()),/50 \(outside plot range\)/);
+  compareChart(doc).querySelectorAll(".series-chart-point")[2].click();
+  assert.deepEqual(mapActions,[{highlight:2}]);
+  doc.querySelector("#zoom-vector-time-series-feature").click();await nextTurn();
+  assert.deepEqual(mapActions.at(-1),{zoom:samples[2].focus});
+  c("jump-view").click();assert.deepEqual(c("table-body").children.map(row=>displayedText(row.children.at(-1))),["1","3","9"]);
+  inspector.onSampleChange({state:"ready",message:"Ready",observations:samples.map(o=>o.sourceId==="catalog|habitat"?{...o,layerLabel:"Wetlands"}:o)},"labels");
+  c("plot-button").click();statistics().click();await nextTurn();
+  assert.deepEqual(rows().slice(1).map(row=>row[0]),["Whole layer · Wetlands","Whole layer · Watersheds"]);
+  assert.equal(fetch.mock.callCount(),2,"Layer renames, selected features and views reuse cached benchmarks");
+  for(const [features,expected] of [[[observation(11)],["Whole layer · Habitat"]],[[observation(12,"watersheds"),observation(8)],["Whole layer · Watersheds","Whole layer · Habitat"]]]){
+    inspector.onSampleChange({state:"loading",message:"Reading",observations:[]});
+    inspector.onSampleChange({state:"ready",message:"Ready",observations:features});
+    await nextTurn();assert.deepEqual(rows().slice(1).map(row=>row[0]),expected);
   }
-  assert.deepEqual(requests.mock.calls.map(call => JSON.parse(call.arguments[1].body).source.itemId),
-    ["habitat", "watersheds"], "three overlapping map clicks need only two whole-layer reads");
-  control("statistics-minimum").checked = false;
-  control("statistics-minimum").dispatchEvent(new Event("change"));
-  assert.equal(control("statistics").hidden, true);
+  assert.equal(fetch.mock.callCount(),2);
 });
 
 test("overlapping clicks keep pending layer reads and retry only a failed layer", async t => {
@@ -712,24 +641,24 @@ test("overlapping clicks keep pending layer reads and retry only a failed layer"
   const show = observations => inspector.onSampleChange({state: "ready", message: "Ready", observations});
   const loading = () => inspector.onSampleChange({state: "loading", message: "Reading", observations: []});
   const response = mean => Response.json([{field: "R1999", count: 1, mean, minimum: mean, maximum: mean}]);
-  const control = suffix => documentContext.querySelector("#vector-time-series-statistics" + suffix);
+  const card=()=>compareCard(documentContext,"R1999");
+  const sourceRows=()=>card().querySelector("tbody").children.slice(1).map(row=>row.children.map(displayedText));
   show(samples);
   inspector.onTimeSeriesRequested();
-  control("-mean").checked = true;
-  control("-mean").dispatchEvent(new Event("change"));
+  card().querySelectorAll("button").find(button=>button.textContent==="Statistics").click();
   loading();
-  assert.equal(control("").hidden, true);
+  assert.equal(compareControl(documentContext,"plots").children.length,0);
   show([samples[0]]);
   assert.deepEqual(requests.map(request => request.itemId), ["habitat", "watersheds"]);
   assert.deepEqual(requests.map(request => request.signal.aborted), [false, true]);
   requests[0].resolve(response(14));
   await nextTurn();
-  assert.equal(control("-results").querySelector("dd").textContent, "14");
+  assert.equal(sourceRows()[0][2],"14");
 
   show(samples);
   requests[2].resolve(Response.json({}, {status: 503}));
   await nextTurn();
-  assert.match(control("-results").children[1].querySelector("p").textContent, /Could not read/);
+  assert.match(sourceRows()[1][1],/Could not read/);
   loading();
   show(samples);
   assert.deepEqual(requests.map(request => request.itemId), ["habitat", "watersheds", "watersheds", "watersheds"]);
@@ -743,5 +672,5 @@ test("overlapping clicks keep pending layer reads and retry only a failed layer"
   requests[3].resolve(response(98));
   requests[1].resolve(response(99));
   await nextTurn();
-  assert.deepEqual(control("-results").querySelectorAll("dd").map(cell => cell.textContent), ["14", "27"]);
+  assert.deepEqual(sourceRows().map(row=>row[2]),["14","27"]);
 });

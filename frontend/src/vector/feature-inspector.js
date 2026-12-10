@@ -1,6 +1,7 @@
 /** Own selected vector attributes and history acquired by map clicks or Lasso. */
 
 import { getFeatureInfoViewport } from "./feature-info-viewport.js";
+import { getVectorFilterExtent } from "./api.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
 import { readSelectedFeatures } from "./lasso.js";
 import { DEFAULT_FIELD_FORMATS } from "../feature-field-formats.js";
@@ -35,7 +36,7 @@ const MAX_SELECTION_HISTORY_ENTRIES = 20;
  * Retained view identity and path-free original source with its applied predicate.
  * @typedef {{polygon:Object,geometry:Object|null,count:number,label:string}} FeatureSelectionDisplay
  * Optional Lasso display, independent of attributes and plotting eligibility.
- * @typedef {{kind:"click",signature:string,key?:string}|{kind:"lasso"|"filter",key:string,signature:string,selection:Object}} FeatureSelectionContext
+ * @typedef {{kind:"click",signature:string,key?:string,label?:string}|{kind:"lasso"|"filter",key:string,label:string,signature:string,selection:Object}} FeatureSelectionContext
  * Source context used to reject stale reads and history after a source or predicate changes.
  * @typedef {{feature:Object,target:{sourceId:string,label:string,primaryGeometry?:string|null,
  * publication?:Object,geometryKind?:string},inspectionPosition:InspectionPosition|null}} InspectedVectorFeature
@@ -43,17 +44,19 @@ const MAX_SELECTION_HISTORY_ENTRIES = 20;
  */
 
 /**
- * @typedef {{clickIdentity:string|null,results:InspectedVectorFeature[],position:InspectionPosition|null,
+ * @typedef {{id:number,clickIdentity:string|null,results:InspectedVectorFeature[],position:InspectionPosition|null,
  * context:FeatureSelectionContext,display:FeatureSelectionDisplay|null,
  * resultIndex:number,state:"ready"|"empty",message:string,failedLayers:number}} FeatureSelection
  * A completed inspection with its last highlighted feature.
+ * @typedef {{canPrevious:boolean,canNext:boolean,entries:ReadonlyArray<{id:number,label:string}>,currentId:number|null}} FeatureSelectionNavigation
+ * Newest-first choices for the history menu. An unfinished or invalidated selection has no current saved ID.
  */
 
 /**
  * Decide whether the latest inspection can replace the current history entry.
  * Lasso returns native IDs in numeric order within one retained view and predicate.
  * @param {FeatureSelection|undefined} previous Currently displayed history entry, if any.
- * @param {FeatureSelection} next Newly completed inspection.
+ * @param {Omit<FeatureSelection,"id">} next Newly completed inspection.
  * @return {boolean} Whether both represent the same selected features.
  */
 function sameFeatureSelection(previous, next) {
@@ -95,7 +98,7 @@ function formatInspectionDuration(elapsedMilliseconds) {
  * geographic bounds validated at the response boundary.
  * @param {{lng:number,lat:number}|null} configuration.inspectionPosition Accepted
  * WGS 84 map-click position, or null for attributes acquired without a point.
- * @return {Readonly<Object>|null} Feature center and optional geographic bounds,
+ * @return {import("./inspection-observation.js").VectorInspectionObservation["focus"]} Feature center and optional geographic bounds,
  * or null when the read supplies neither bounds nor a click.
  * Without bounds the click is retained only as context, never a zoom destination.
  * @throws {TypeError} If the inspection position is outside WGS 84.
@@ -110,13 +113,19 @@ function vectorFeatureFocus({ feature, inspectionPosition }) {
     ) {
         throw new TypeError("Invalid vector feature inspection position.");
     }
-    const bounds = feature.bbox == null ? null : [...feature.bbox];
-    const center = bounds === null
-        ? [longitude, latitude]
-        : [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
+    if (feature.bbox != null) return focusForFeatureBounds(feature.bbox);
+    return Object.freeze({center: Object.freeze([longitude, latitude]), bounds: null});
+}
+
+/** Return a map target centered on the feature's full geographic envelope.
+ * @param {readonly number[]} bounds Validated west, south, east and north coordinates.
+ * @return {NonNullable<import("./inspection-observation.js").VectorInspectionObservation["focus"]>} Detached, immutable map target.
+ */
+function focusForFeatureBounds(bounds) {
+    const [west, south, east, north] = bounds;
     return Object.freeze({
-        center: Object.freeze(center),
-        bounds: bounds === null ? null : Object.freeze(bounds),
+        center: Object.freeze([(west + east) / 2, (south + north) / 2]),
+        bounds: Object.freeze([...bounds]),
     });
 }
 
@@ -256,6 +265,8 @@ export function vectorFeatureAttributes(
 export class VectorFeatureInspectorController {
     /** @type {FeatureSelection[]} */
     #selectionHistory = [];
+    /** @type {number} Next history ID. Removed entries are never reused by a later selection. */
+    #nextSelectionId = 1;
     /** @type {Pick<FeatureSelection,"results"|"context"|"position">|null} All returned layers at the last completed map point. */
     #completedPoint = null;
     /** @type {MapPointInspection|null} The latest point page result stays tied to its source layers after reading finishes. */
@@ -286,9 +297,8 @@ export class VectorFeatureInspectorController {
      * @param {(sample:Readonly<import("./inspection-observation.js").VectorInspectionSample>,
      * update?:import("./inspection-observation.js").VectorInspectionUpdate)=>void} configuration.onSampleChange
      * Publishes observations and identifies layer renames and history restores for the plots.
-     * @param {(navigation:Readonly<{canPrevious:boolean,canNext:boolean}>)=>void}
-     * configuration.onSelectionNavigationChange Publishes available directions
-     * between completed map selections.
+     * @param {(navigation:Readonly<FeatureSelectionNavigation>)=>void}
+     * configuration.onSelectionNavigationChange Publishes labeled history choices, the current saved ID and adjacent navigation.
      * @param {(observation:Readonly<import("./inspection-observation.js").VectorInspectionObservation>|null,navigation:Readonly<Object>|null,change:import("./inspection-observation.js").VectorInspectionChange)=>void}
      * configuration.onCurrentObservationChange Publishes the current paged
      * result and its immutable position within the inspector-owned result set.
@@ -738,7 +748,7 @@ export class VectorFeatureInspectorController {
         const abort = new AbortController();
         this.abortController = abort;
         const selection = polygon ? {...target.selection, filter: {...target.selection.filter, lasso: polygon}} : target.selection;
-        this.#selectionContext = {kind: polygon ? "lasso" : "filter", key: target.key,
+        this.#selectionContext = {kind: polygon ? "lasso" : "filter", key: target.key, label: target.label,
             signature: JSON.stringify(target.selection), selection: structuredClone(selection)};
         this.#inspectionPosition = null;
         this.#selectionDisplay = null;
@@ -776,6 +786,7 @@ export class VectorFeatureInspectorController {
             if (generation === this.requestGeneration) this.abortController = null;
         }
         const rows = selected.features;
+        this.#selectionContext.label = currentTarget.label;
         this.results = rows.map(row => ({
             feature: {...row, geometry: null},
             target: {sourceId: target.key, label: currentTarget.label},
@@ -1031,14 +1042,17 @@ export class VectorFeatureInspectorController {
      */
     #finishSelection(state, message, failedLayers = 0) {
         if (state === "ready" || failedLayers === 0) {
-            const selection = {
+            const completed = {
                 clickIdentity: this.#selectionContext.kind === "click" ? this.#identifyClickFeatures(this.results) : null,
                 results: this.results, resultIndex: this.resultIndex,
                 position: this.#inspectionPosition, state, message, failedLayers,
                 context: this.#selectionContext, display: this.#selectionDisplay,
             };
+            const previous = this.#selectionHistory[this.#selectionHistoryIndex];
+            const replace = sameFeatureSelection(previous, completed);
+            const selection = {...completed, id: replace ? previous.id : this.#nextSelectionId++};
             if (selection.context.kind === "click" && !selection.context.key) this.#completedPoint = selection;
-            if (sameFeatureSelection(this.#selectionHistory[this.#selectionHistoryIndex], selection)) {
+            if (replace) {
                 this.#selectionHistory[this.#selectionHistoryIndex] = selection;
             } else {
                 this.#selectionHistory.splice(this.#selectionHistoryIndex + 1, this.#selectionHistory.length, selection);
@@ -1061,12 +1075,12 @@ export class VectorFeatureInspectorController {
         const results = point.results.filter(row => row.target.sourceId === sourceId);
         if (!results.length) return false;
         this.#cancelInspection();
-        this.#selectionContext = {...point.context, key: sourceId};
+        const label = results[0].target.label;
+        this.#selectionContext = {...point.context, key: sourceId, label};
         this.#inspectionPosition = point.position;
         this.#selectionDisplay = null;
         this.results = results;
         this.resultIndex = 0;
-        const label = results[0].target.label;
         const message = `${results.length} ${results.length === 1 ? "feature" : "features"} selected in ${label}.`;
         this.#updateTimeSeriesAction(results.length);
         this.#finishSelection("ready", message);
@@ -1090,13 +1104,23 @@ export class VectorFeatureInspectorController {
     }
 
     /**
-     * Enable the available history directions in Features and publish them to the plot.
+     * Publish the current and saved selections, including readable labels and available directions.
      * @return {void}
      */
     #publishSelectionNavigation() {
+        const entries = this.#selectionHistory.map(({id, context, position, results}) => {
+            const count = results.length.toLocaleString() + (results.length === 1 ? " feature" : " features");
+            const method = {click: "Map click", lasso: "Lasso", filter: "Layer filter"}[context.kind];
+            const place = context.kind === "click" && !context.key
+                ? `${position.lat.toFixed(3)}°, ${position.lng.toFixed(3)}°` : context.label;
+            return Object.freeze({id, label: [`Selection ${id}`, method, place, count].filter(Boolean).join(" · ")});
+        }).reverse();
+        const current = this.#selectionHistory[this.#selectionHistoryIndex];
         const navigation = Object.freeze({
             canPrevious: this.#adjacentSelectionIndex("previous") >= 0,
             canNext: this.#adjacentSelectionIndex("next") >= 0,
+            entries: Object.freeze(entries),
+            currentId: current?.results === this.results ? current.id : null,
         });
         this.previousSelection.hidden = this.previousSelection.disabled = !navigation.canPrevious;
         this.nextSelection.hidden = this.nextSelection.disabled = !navigation.canNext;
@@ -1104,16 +1128,24 @@ export class VectorFeatureInspectorController {
     }
 
     /**
-     * Restore the features, location and active highlight from one adjacent
-     * selection. Supersede unfinished inspection without moving the map.
+     * Restore a named or adjacent selection with its original features and active highlight.
+     * A choice discarded after a filter change or history replacement has no effect.
      *
-     * @param {"previous"|"next"} direction History direction.
+     * @param {"previous"|"next"|number} destination History direction or a published saved ID.
      * @return {void}
-     * @throws {TypeError} If direction is invalid.
+     * @throws {TypeError} If the destination is neither a direction nor a numeric ID.
      */
-    navigateSelection(direction) {
+    navigateSelection(destination) {
+        if (typeof destination === "number") {
+            const index = this.#selectionHistory.findIndex(selection => selection.id === destination);
+            if (index < 0 || this.#selectionHistory[index].results === this.results) return;
+            this.#cancelInspection();
+            this.#restoreSelection(index, {cancelGesture:true});
+            return;
+        }
+        const direction = destination;
         if (direction !== "previous" && direction !== "next") {
-            throw new TypeError("Selection navigation direction must be previous or next.");
+            throw new TypeError("Choose a saved selection ID, previous or next.");
         }
         const index = this.#adjacentSelectionIndex(direction);
         if (index < 0) return;
@@ -1155,12 +1187,15 @@ export class VectorFeatureInspectorController {
     }
 
     /**
-     * Update selected attributes and optional Lasso display labels without changing identities.
+     * Update saved source labels, selected attributes and optional lasso display labels after a layer rename.
      * @param {Array<{sourceId:string,label:string}>} targets Current source display names.
      * @return {boolean} Whether any result name changed.
      */
     #refreshResultNames(targets) {
         const names = new Map(targets.map(target => [target.sourceId, target.label]));
+        for (const {context} of this.#selectionHistory) {
+            if (names.has(context.key)) context.label = names.get(context.key);
+        }
         let changed = false;
         for (const result of this.results) {
             const label = names.get(result.target.sourceId);
@@ -1244,6 +1279,41 @@ export class VectorFeatureInspectorController {
         this.showResult(nextIndex);
     }
 
+    /** Read the original bounds of one feature selected by lasso or layer filter, when requested for zoom.
+     * The retained native ID narrows the exact captured predicate. A layer change,
+     * history restore or cancelled comparison makes the completed bounds obsolete.
+     * @param {number} index Original inspection row in the current selection.
+     * @param {AbortSignal} signal Cancellation when the requested feature or view changes.
+     * @return {Promise<import("./inspection-observation.js").VectorInspectionObservation["focus"]>} Map target, or null for an obsolete request or feature without bounds.
+     * @throws {Error} If the authorized original-source read fails.
+     * @throws {DOMException} If the in-flight request is aborted.
+     */
+    async readSelectedFeatureFocus(index, signal) {
+        const context = this.#selectionContext;
+        const result = this.results[index];
+        if (!result || !context || context.kind === "click" || signal.aborted) return null;
+        const generation = this.requestGeneration;
+        const selection = context.selection;
+        const {bbox} = await getVectorFilterExtent(selection, {...selection.filter, featureIds: [result.feature.id]},
+            signal, this.fetchImplementation);
+        if (signal.aborted || generation !== this.requestGeneration || result !== this.results[index] || bbox === null) return null;
+        return focusForFeatureBounds(bbox);
+    }
+
+    /** Select a plotted feature in the current inspection and remember its original row for history restoration.
+     * A lasso may supply an exact or simplified highlight. Choosing the row keeps the current panel and camera in place.
+     * @param {number} index Original inspection row to highlight.
+     * @return {void}
+     */
+    highlightFeature(index) {
+        const result = this.results[index];
+        if (!result) return;
+        const shape = this.#selectionDisplay?.geometry?.features?.find(candidate =>
+            (typeof candidate.id === "string" || Number.isSafeInteger(candidate.id)) &&
+            String(candidate.id) === result.feature.id);
+        this.showResult(index, "inspection", shape);
+    }
+
     /**
      * Present one result with its returned feature ID and replace its map highlight.
      * Results without an ID retain the plain inspector heading.
@@ -1252,9 +1322,10 @@ export class VectorFeatureInspectorController {
      * @param {number} index Zero-based result index.
      * @param {import("./inspection-observation.js").VectorInspectionChange} [change="inspection"]
      * A layer rename updates the displayed name and preserves the map highlight and plot selection.
+     * @param {Object|null} [displayFeature=null] Optional lasso feature already returned for highlighting the same native row.
      * @return {void}
      */
-    showResult(index, change = "inspection") {
+    showResult(index, change = "inspection", displayFeature = null) {
         if (this.results.length === 0) {
             return;
         }
@@ -1292,6 +1363,16 @@ export class VectorFeatureInspectorController {
         this.next.disabled = !navigation.canNext;
         this.featureProfileButton.disabled = !Object.values(observation.properties).some(isNumericFeatureValue);
         this.#showAttributes(this.results[this.resultIndex]);
+        this.#drawFeatureHighlight(target, displayFeature ?? feature);
+        this.onCurrentObservationChange(observation, navigation, change);
+    }
+
+    /** Replace the map highlight using the published feature ID or an already delivered geographic shape.
+     * @param {InspectedVectorFeature["target"]} target Source and optional WMS publication.
+     * @param {InspectedVectorFeature["feature"]} feature Identified result or lasso display geometry.
+     * @return {void}
+     */
+    #drawFeatureHighlight(target, feature) {
         this.clearHighlight();
         if (target.publication && typeof feature.id === "string" && feature.id.length > 0) {
             const highlightLayer = this.leaflet.tileLayer.wms(this.wmsUrl, {
@@ -1311,7 +1392,6 @@ export class VectorFeatureInspectorController {
                     this.leaflet.circleMarker(latlng, HIGHLIGHT_STYLE),
             }).addTo(this.map);
         }
-        this.onCurrentObservationChange(observation, navigation, change);
     }
 
     /**

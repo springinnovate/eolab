@@ -1246,109 +1246,85 @@
           </section>
           <section id="vector-time-series" role="region"
             aria-labelledby="map-inspection-tab-time-series" hidden>
-            <header class="vector-time-series-header">
-              <div class="vector-plot-modes" role="group" aria-label="What to plot">
-                <button id="vector-time-series-one" class="summary-text-button" type="button" aria-pressed="false">One feature</button>
-                <button id="vector-time-series-compare" class="summary-text-button" type="button" aria-pressed="true">Compare features</button>
-              </div>
-            </header>
-            <div class="vector-plot-heading">
-              <h2 id="vector-time-series-heading">Compare features</h2>
-              <div class="vector-plot-switch" role="group" aria-label="Result view">
+            <header class="histogram-task-header">
+              <h2 id="vector-time-series-heading" class="task-heading" tabindex="-1">Compare features</h2>
+              <div class="vector-plot-switch" role="group" aria-label="Comparison view">
                 <button id="vector-time-series-plot-button" class="secondary-button" type="button" aria-pressed="true">Plot</button>
                 <button id="vector-time-series-values-button" class="secondary-button" type="button" aria-pressed="false">Values</button>
               </div>
+            </header>
+            <div class="comparison-context">
+              <span id="vector-time-series-context" class="comparison-origin"><span id="vector-time-series-source"></span><span id="vector-time-series-count"></span></span>
+              <button id="vector-time-series-history" class="histogram-text-action" type="button"
+                popovertarget="vector-time-series-history-picker">Selection history</button>
             </div>
-            <div class="vector-plot-context">
-              <button id="vector-time-series-features-button" class="summary-text-button" type="button" aria-controls="vector-time-series-features-picker" aria-expanded="false">Features</button>
-              <button id="vector-time-series-fields-button" class="summary-text-button" type="button" aria-controls="vector-time-series-fields-picker" aria-expanded="false">Choose fields</button>
-              <button id="vector-time-series-statistics-button" class="summary-text-button" type="button" aria-controls="vector-time-series-statistics-picker" aria-expanded="false" disabled>Layer stats</button>
+            <div id="vector-time-series-history-picker" class="histogram-popover comparison-picker" popover
+              role="dialog" aria-label="Selection history">
+              <strong>Map selections</strong>
+              <div id="vector-time-series-history-list" class="comparison-choices"></div>
+            </div>
+            <div class="comparison-axes" role="group" aria-label="Comparison fields">
+              <div><span id="comparison-x-caption">X axis</span>
+                <button id="vector-time-series-x-button" class="histogram-text-action comparison-choice" type="button"
+                  popovertarget="vector-time-series-x-picker" aria-describedby="comparison-x-caption">Feature order</button></div>
+              <div><span id="comparison-y-caption">Y axis</span>
+                <button id="vector-time-series-fields-button" class="histogram-text-action comparison-choice" type="button"
+                  popovertarget="vector-time-series-fields-picker" aria-describedby="comparison-y-caption">Choose fields</button></div>
+            </div>
+            <div id="vector-time-series-x-picker" class="histogram-popover comparison-picker" popover role="dialog" aria-label="X axis">
+              <label for="vector-time-series-x-search">Find X axis field</label>
+              <input id="vector-time-series-x-search" type="search" autocomplete="off">
+              <div id="vector-time-series-x-list" class="comparison-choices" role="group" aria-label="X axis field"></div>
+            </div>
+            <div id="vector-time-series-fields-picker" class="histogram-popover comparison-picker" popover role="dialog" aria-label="Y axis">
+              <label for="vector-time-series-field-search">Find Y axis fields</label>
+              <input id="vector-time-series-field-search" type="search" autocomplete="off">
+              <div class="comparison-field-actions">
+                <button id="vector-time-series-select-matching" class="histogram-text-action" type="button">Add matches</button>
+                <button id="vector-time-series-clear-fields" class="histogram-text-action" type="button">Clear selection</button></div>
+              <div id="vector-time-series-field-list" class="comparison-choices" role="group" aria-label="Numeric fields to plot"></div>
+              <p id="vector-time-series-field-empty" hidden>No matching fields.</p>
+            </div>
+            <div id="vector-time-series-style" class="comparison-style">
+              <span id="comparison-style-caption">Plot style</span>
+              <div class="histogram-bar-height-scale" role="group" aria-labelledby="comparison-style-caption">
+                <button id="vector-time-series-points" class="secondary-button" type="button" aria-pressed="true">Points</button>
+                <button id="vector-time-series-connected" class="secondary-button" type="button" aria-pressed="false">Connected points</button>
+              </div>
             </div>
             <label id="vector-time-series-row-range-label" hidden>Features shown
               <select id="vector-time-series-row-range"></select>
             </label>
-            <div id="vector-time-series-features-picker" class="vector-plot-picker" hidden>
-              <div class="vector-plot-picker-heading"><strong>Selected features</strong>
-                <button id="vector-time-series-features-done" class="summary-text-button" type="button">Done</button></div>
-              <p id="vector-time-series-context" class="vector-series-context" hidden></p>
-              <label id="vector-time-series-feature-range-label" hidden>Feature numbers
-                <select id="vector-time-series-feature-range"></select>
-              </label>
-              <label for="vector-time-series-feature-list">Inspect feature</label>
-              <select id="vector-time-series-feature-list"></select>
-            </div>
-            <div id="vector-time-series-fields-picker" class="vector-plot-picker" hidden>
-              <div class="vector-plot-picker-heading"><strong>Choose fields</strong>
-                <button id="vector-time-series-fields-done" class="summary-text-button" type="button">Done</button></div>
-              <label for="vector-time-series-field-search">Find fields</label>
-              <input id="vector-time-series-field-search" type="search" autocomplete="off">
-              <div class="vector-feature-profile-field-actions">
-                <button id="vector-time-series-select-matching" class="summary-text-button" type="button">Select matching</button>
-                <button id="vector-time-series-clear-fields" class="summary-text-button" type="button">Clear selection</button>
-              </div>
-              <div id="vector-time-series-field-list" class="vector-feature-profile-field-list" role="group" aria-label="Numeric fields to plot"></div>
-              <p id="vector-time-series-field-empty" class="vector-series-context" hidden>No matching fields.</p>
-            </div>
-            <div class="vector-selection-history" role="group" aria-label="Selection history">
-              <button id="vector-time-series-previous-selection" class="secondary-button" type="button"
-                aria-controls="vector-time-series-plots vector-time-series-values" disabled><span aria-hidden="true">←</span> Previous selection</button>
-              <button id="vector-time-series-next-selection" class="secondary-button" type="button"
-                aria-controls="vector-time-series-plots vector-time-series-values" disabled>Next selection <span aria-hidden="true">→</span></button>
-            </div>
-            <div id="vector-time-series-statistics-picker" class="vector-plot-picker" hidden>
-              <div class="vector-plot-picker-heading"><strong>Layer stats</strong>
-                <button id="vector-time-series-statistics-done" class="summary-text-button" type="button">Done</button></div>
-              <p class="vector-series-context">Across all features in each source layer.</p>
-              <div class="vector-plot-statistics-choices" role="group" aria-label="Statistics to show">
-                <label><input id="vector-time-series-statistics-mean" type="checkbox"> Mean</label>
-                <label><input id="vector-time-series-statistics-minimum" type="checkbox"> Minimum</label>
-                <label><input id="vector-time-series-statistics-maximum" type="checkbox"> Maximum</label>
-              </div>
-            </div>
-            <div class="vector-plot-comparison">
-              <div class="vector-plot-measurements">
-                <div id="vector-time-series-plots" class="vector-plot-results">
-                  <div class="vector-plot-figure" id="vector-time-series-first">
-                    <h3 id="vector-time-series-chart-title"></h3>
-                    <ul id="vector-time-series-legend" class="series-chart-legend" aria-label="Stacked fields" hidden></ul>
-                    <svg id="vector-time-series-chart" class="vector-time-series-chart" role="group" aria-label="Compared features" hidden></svg>
-                  </div>
-                  <div id="vector-time-series-extra-charts"></div>
+            <div id="vector-time-series-results">
+              <div id="vector-time-series-plots"></div>
+              <div id="vector-time-series-values" hidden>
+                <div class="comparison-find">
+                  <label for="vector-time-series-find">Find feature</label>
+                  <input id="vector-time-series-find" type="search" placeholder="Feature ID or label" autocomplete="off">
+                  <span id="vector-time-series-found"></span>
                 </div>
-                <div id="vector-time-series-values" hidden>
-                  <div id="vector-time-series-table" class="vector-time-series-table" hidden>
-                    <div class="vector-time-series-table-scroll"><table aria-label="Values across features">
-                      <thead><tr id="vector-time-series-table-head"></tr></thead>
-                      <tbody id="vector-time-series-table-body"></tbody>
-                    </table></div>
-                  </div>
-                </div>
+                <div class="vector-time-series-table comparison-table"><table aria-label="Exact values for selected features">
+                  <thead><tr id="vector-time-series-table-head"></tr></thead>
+                  <tbody id="vector-time-series-table-body"></tbody>
+                </table></div>
               </div>
-              <aside id="vector-time-series-statistics" class="vector-plot-statistics" aria-labelledby="vector-time-series-statistics-heading" hidden>
-                <h3 id="vector-time-series-statistics-heading">Whole-layer statistics</h3>
-                <p id="vector-time-series-statistics-status" role="status"></p>
-                <div id="vector-time-series-statistics-results" aria-live="polite"></div>
-              </aside>
+              <p id="vector-time-series-status" class="vector-time-series-status" role="status"></p>
             </div>
-            <p id="vector-time-series-status" class="vector-time-series-status" role="status" aria-live="polite" aria-atomic="true"></p>
-            <div id="vector-time-series-selection" class="vector-time-series-selection" hidden>
-              <span id="vector-time-series-selection-text" role="status"></span>
-            </div>
-            <div class="vector-plot-footer">
-              <details class="vector-plot-options">
-                <summary>Plot options</summary>
-                <div class="vector-plot-options-grid">
-                  <label for="vector-time-series-chart-type">Chart style
-                    <select id="vector-time-series-chart-type"><option value="line">Line</option><option value="scatter">Scatter</option><option value="bar" selected>Bars</option><option value="stacked">Stacked bars</option></select>
-                  </label>
-                  <label for="vector-time-series-direction">Order
-                    <select id="vector-time-series-direction"><option value="ascending">Ascending</option><option value="descending">Descending</option></select>
-                  </label>
-                  <label for="vector-time-series-x"><span id="vector-time-series-x-label">X axis</span><select id="vector-time-series-x"></select></label>
-                </div>
-              </details>
-              <button id="zoom-vector-time-series-feature" class="summary-text-button vector-plot-zoom" type="button"
-                aria-controls="map" disabled>Zoom to feature</button>
+            <section id="vector-time-series-selection" class="comparison-reading" aria-label="Selected feature" hidden>
+              <strong>Feature <button id="vector-time-series-label-button" class="histogram-text-action comparison-choice"
+                type="button" popovertarget="vector-time-series-label-picker" title="Label features by"></button></strong>
+              <div class="comparison-reading-actions">
+                <button id="zoom-vector-time-series-feature" class="histogram-text-action" type="button" aria-controls="map">Zoom to feature</button>
+                <button id="vector-time-series-jump-view" class="histogram-text-action" type="button">View in Values</button>
+              </div>
+              <dl id="vector-time-series-reading-fields"></dl>
+              <p id="vector-time-series-selection-text" role="status"></p>
+            </section>
+            <div id="vector-time-series-label-picker" class="histogram-popover comparison-picker" popover role="dialog" aria-label="Label features by">
+              <label for="vector-time-series-label-search">Label features by</label>
+              <input id="vector-time-series-label-search" type="search" autocomplete="off">
+              <div id="vector-time-series-label-list" class="comparison-choices" role="group" aria-label="Feature label"></div>
+              <button id="vector-time-series-one" class="histogram-text-action" type="button">Open in One feature</button>
             </div>
           </section>
           <section id="vector-feature-profile" role="region"

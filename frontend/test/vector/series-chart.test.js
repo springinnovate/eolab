@@ -61,6 +61,23 @@ test("compact plots reserve axis space for the displayed tick labels", () => {
   const [standard, shortLabels, longLabels] = axisPositions;
   assert.ok(shortLabels > standard, "short ticks leave more space for data in the dock");
   assert.ok(shortLabels > longLabels, "long ticks have room below the plotting area");
+
+  const doc = new FakeRasterControlDocument();
+  const chart = doc.querySelector("#comparison");
+  const clustered = [1, 2, 3, 4, 1000].map(value => ({
+    xLabel: String(value), xValue: value, yValue: value * 2,
+  }));
+  const rendered = renderOrdinalSeriesChart({
+    documentContext: doc, chart, points: clustered, width: 320, height: 240,
+    chartType: "scatter", xScale: "numeric", horizontalTicks: true,
+    xAxisLabel: "Distance", yAxisLabel: "Area", ariaLabel: "Area by distance",
+    pointAccessibleLabel: point => point.xLabel, pointTooltip: point => point.xLabel,
+  });
+  const positions = chart.querySelector(".series-chart-x-axis").querySelectorAll(".tick")
+    .map(tick => Number(tick.getAttribute("transform").match(/translate\(([^,]+)/)[1]));
+  assert.ok(positions.length >= 2 && positions.every((x, i) => !i || x - positions[i - 1] >= 32),
+    "numeric tick labels must have room even when observations cluster at one end");
+  assert.equal(rendered.pointElements.length, 5, "all values retain their actual numerical coordinates");
 });
 
 test("equal numeric observations share a safe centered coordinate", () => {

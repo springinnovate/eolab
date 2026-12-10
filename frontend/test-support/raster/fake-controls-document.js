@@ -6,6 +6,14 @@ export class FakeRasterControlElement extends EventTarget {
     /** Dismiss the native popover without moving focus. @return {void} */
     hidePopover() { this.popoverOpen = false; }
 
+    /** Check the native open state used by anchored popover controls.
+     * @param {string} selector CSS pseudo-class or tag name.
+     * @return {boolean} Whether this element currently matches.
+     */
+    matches(selector) {
+        return selector === ":popover-open" ? Boolean(this.popoverOpen) : this.tagName === selector;
+    }
+
     /**
      * Create an element with mutable DOM-like presentation state.
      *
