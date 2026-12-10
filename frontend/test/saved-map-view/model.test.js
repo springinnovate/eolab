@@ -214,19 +214,24 @@ test("saved map model round trips the versioned bounded contract", () => {
   assert.equal(Object.isFrozen(parsed.layers), true);
 });
 
-test("saved map model preserves more than two visible layers", () => {
-  const candidate = savedMapCandidate();
-  for (const id of ["temperature", "vegetation"]) {
-    candidate.layers.push({
-      ...structuredClone(candidate.layers[0]),
-      catalogItem: { collection: "rasters", id },
-    });
+test("reopening a saved map preserves every visible layer in order", () => {
+  for (const extraIds of [
+    ["temperature", "vegetation"],
+    Array.from({ length: 50 }, (_, index) => `raster-${index + 1}`),
+  ]) {
+    const candidate = savedMapCandidate();
+    for (const id of extraIds) {
+      candidate.layers.push({
+        ...candidate.layers[0],
+        catalogItem: { collection: "rasters", id },
+      });
+    }
+
+    const saved = createSavedMapView(candidate);
+    const reopened = parseSavedMapView(serializeSavedMapView(saved));
+    assert.deepEqual(reopened.layers.map(layer => layer.catalogItem.id), ["rainfall", ...extraIds]);
+    assert.ok(reopened.layers.every(layer => layer.visible));
   }
-
-  const saved = createSavedMapView(candidate);
-
-  assert.equal(saved.layers.length, 3);
-  assert.ok(saved.layers.every((layer) => layer.visible));
 });
 
 test("saved map model rejects incompatible and unbounded input", () => {
