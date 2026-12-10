@@ -7,7 +7,7 @@ const PLAYBACK_LOOKAHEAD = 5;
 /** Own the map timeline, including the user's preview and the lifetime of buffered frames. */
 export class TemporalScrubber {
     /** Connect the floating playback control to Catalog-backed raster selections.
-     * @param {HTMLElement} root Timeline region inside the map.
+     * @param {HTMLElement} root Timeline panel positioned over the map.
      * @param {Object} actions Browser composition callbacks.
      * @param {(key:string,time:string)=>Promise<void>} actions.selectTime Show an admitted observation.
      * @param {(key:string,time:string,signal:AbortSignal)=>Promise<(()=>void)|null>} actions.prepare Prepare a publication and its viewport tiles.

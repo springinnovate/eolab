@@ -100,12 +100,18 @@ select:hover:not(:disabled) {
   cursor: progress;
 }
 
-#map {
+/* The timeline shares the map's bounds while its pointer events stay outside Leaflet. */
+.map-frame {
   --timeline-bottom: 64px;
   --timeline-clearance: calc(var(--timeline-bottom) + var(--timeline-height, 0px));
   position: absolute;
   inset: var(--workspace-edge);
   min-width: 0;
+}
+
+#map {
+  position: absolute;
+  inset: 0;
   background: var(--surface-1);
 }
 
@@ -210,7 +216,7 @@ select:hover:not(:disabled) {
   #temporal-scrubber .timeline-tick.timeline-minor { visibility: hidden; }
 }
 @media (pointer: coarse) {
-  #map { --timeline-bottom: 76px; }
+  .map-frame { --timeline-bottom: 76px; }
   #temporal-scrubber { --timeline-thumb: 18px; }
   #temporal-scrubber .timeline-close { width: 44px; }
   #temporal-scrubber :is(button, select, input:not([type=range])) { min-height: 44px; }
@@ -224,7 +230,7 @@ select:hover:not(:disabled) {
   #temporal-scrubber .timeline-picker-fields { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 }
 #temporal-scrubber[hidden], #temporal-scrubber [hidden], #temporal-scrubber .timeline-picker label[hidden] { display: none; }
-#map:has(> .temporal-scrubber:not([hidden])) > #raster-first-sample-hint { bottom: calc(var(--timeline-clearance) + 24px); }
+#map:has(~ .temporal-scrubber:not([hidden])) > #raster-first-sample-hint { bottom: calc(var(--timeline-clearance) + 24px); }
 
 #map > #raster-first-sample-hint {
   margin: 0;
@@ -2812,10 +2818,10 @@ div.chart-tooltip {
   pointer-events: none;
 }
 @media (min-width: 1200px) {
-  #app:not(.is-control-panel-collapsed):is(.is-expanded-catalog-workspace, .is-expanded-map-layers-workspace) #map {
+  #app:not(.is-control-panel-collapsed):is(.is-expanded-catalog-workspace, .is-expanded-map-layers-workspace) .map-frame {
     --map-controls-left: calc(var(--active-workspace-width) + var(--workspace-gap));
   }
-  #map {
+  .map-frame {
     --map-controls-max-width: calc(100vw - 2 * var(--workspace-edge) - var(--map-controls-left, 0px) - var(--inspection-space) - 20px);
   }
   #map .leaflet-control-container {
@@ -2823,7 +2829,7 @@ div.chart-tooltip {
     right: var(--inspection-space);
   }
   #map > #raster-first-sample-hint,
-  #map > .temporal-scrubber {
+  #temporal-scrubber {
     left: calc((100% + var(--map-controls-left, 0px) - var(--inspection-space)) / 2);
     max-width: var(--map-controls-max-width);
   }
@@ -3537,7 +3543,7 @@ article.raster-histogram-summary {
 
 @media (max-width: 1199px) {
 
-  #map {
+  .map-frame {
     --map-tools-top-offset: 16px;
     inset: 0;
   }
@@ -5602,7 +5608,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .map-place-search[hidden],
 .map-place-search [hidden],
 #toggle-place-search[hidden] { display: none; }
-#map:has(> .temporal-scrubber:not([hidden])) .map-place-search {
+#map:has(~ .temporal-scrubber:not([hidden])) .map-place-search {
   --place-search-timeline-height: var(--timeline-clearance);
 }
 .map-place-search-status:empty { position: absolute; }
