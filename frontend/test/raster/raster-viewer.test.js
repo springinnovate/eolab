@@ -6320,7 +6320,7 @@ test("editing a raster range keeps it through new polygon histograms until match
         },
     });
     t.after(() => h.destroy());
-    const row = await h.viewer.showTemporal(temporalItem());
+    const row = await h.viewer.showTemporal(temporalItem(), {variable: "temperature", time: "2100-01-01T00:00:00Z"});
     const key = row.entry.key;
     h.viewer.setVectorSelection({selection, label: "Peru and Bolivia"}, {fromSelectedFeatures: true});
     await flushPromises();
