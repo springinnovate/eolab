@@ -6322,6 +6322,7 @@ test("editing a raster range keeps it through new polygon histograms until match
     t.after(() => h.destroy());
     const row = await h.viewer.showTemporal(temporalItem());
     const key = row.entry.key;
+    await h.viewer.selectTemporalMonth(key, months[1], "first");
     h.viewer.setVectorSelection({selection, label: "Peru and Bolivia"}, {fromSelectedFeatures: true});
     await flushPromises();
     const matching = {lower: 5, middle: 50, upper: 95, rescale: true};
