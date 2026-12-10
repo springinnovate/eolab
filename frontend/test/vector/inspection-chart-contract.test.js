@@ -268,7 +268,7 @@ test("Lasso attributes feed real scatterplots and remain available after closing
     {id: "2147483648", properties: {name: "Second CO2", x: 2.5, y: null}},
     {id: "9007199254740993", properties: {name: "Café", x: -3, y: 0.5}},
   ];
-  const {inspector, profile, series, documentContext: doc, status, mapActions} = composition(async url => {
+  const {inspector, profile, series, documentContext: doc, status, mapActions, records} = composition(async url => {
     assert.equal(url, "/api/vector-sampling/lasso");
     return Response.json({matched: 3, featureIds: rows.map(row => row.id), geometry: null, features: rows});
   });
@@ -279,6 +279,11 @@ test("Lasso attributes feed real scatterplots and remain available after closing
   assert.equal(status.feature.state, "ready");
   assert.equal(status.feature.position, null);
   assert.equal(status.display.geometry, null);
+  assert.equal(status.display.key, records[0].entry.key);
+  assert.equal(inspector.getSelectionTargets()[0].visible, false);
+  records[0].entry.visible = true;
+  assert.equal(inspector.getSelectionTargets()[0].visible, true);
+  records[0].entry.visible = false;
   assert.equal(compareControl(doc,"plots").children.length, 0, "A Lasso does not draw a closed comparison");
   assert.equal(doc.querySelector("#vector-time-series-table-body").children.length, 0);
   assert.equal(doc.querySelector("#vector-feature-profile-feature-list").children.length, 0);

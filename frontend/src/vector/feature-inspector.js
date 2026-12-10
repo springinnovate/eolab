@@ -5,6 +5,7 @@ import { getVectorFilterExtent } from "./api.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
 import { readSelectedFeatures } from "./lasso.js";
 import { DEFAULT_FIELD_FORMATS } from "../feature-field-formats.js";
+import { setMapOverlayVisible } from "../map.js";
 import { VectorFeatureFieldDisplay } from "./feature-field-display.js";
 
 import {
@@ -32,10 +33,10 @@ const MAX_SELECTION_HISTORY_ENTRIES = 20;
  */
 
 /**
- * @typedef {{key:string,label:string,selection:Object}} VectorSelectionTarget
- * Retained view identity and path-free original source with its applied predicate.
- * @typedef {{polygon:Object,geometry:Object|null,count:number,label:string}} FeatureSelectionDisplay
- * Optional Lasso display, independent of attributes and plotting eligibility.
+ * @typedef {{key:string,label:string,visible:boolean,selection:Object}} VectorSelectionTarget
+ * Retained view identity, map visibility and path-free original source with its applied predicate.
+ * @typedef {{key:string,polygon:Object,geometry:Object|null,count:number,label:string}} FeatureSelectionDisplay
+ * Optional Lasso outlines for one retained view, independent of attributes and plotting eligibility.
  * @typedef {{kind:"click",signature:string,key?:string,label?:string}|{kind:"lasso"|"filter",key:string,label:string,signature:string,selection:Object}} FeatureSelectionContext
  * Source context used to reject stale reads and history after a source or predicate changes.
  * @typedef {{feature:Object,target:{sourceId:string,label:string,primaryGeometry?:string|null,
@@ -564,7 +565,7 @@ export class VectorFeatureInspectorController {
     }
 
     /**
-     * Invalidate removed or changed sources without coupling Lasso to map visibility.
+     * Refresh Lasso highlights when visibility changes and invalidate selections whose source or filter changed.
      * Click history retains its published-view context; Lasso retains its original
      * source and predicate. Valid history remains available after an invalidation.
      * Refresh display names without repeating feature queries or discarding results.
@@ -616,6 +617,7 @@ export class VectorFeatureInspectorController {
             this.status.textContent = "The selected layer or filter changed. Select the features again.";
             this.#publishSample("invalidated", [], this.status.textContent);
         }
+        this.#syncLassoHighlight(retainedTargets);
         this.#publishSelectionNavigation();
     }
 
@@ -794,7 +796,7 @@ export class VectorFeatureInspectorController {
             target: {sourceId: target.key, label: currentTarget.label},
             inspectionPosition: null,
         }));
-        this.#selectionDisplay = polygon ? {polygon, geometry: selected.geometry, count: selected.matched, label: currentTarget.label} : null;
+        this.#selectionDisplay = polygon ? {key: target.key, polygon, geometry: selected.geometry, count: selected.matched, label: currentTarget.label} : null;
         this.#updateTimeSeriesAction(rows.length);
         this.status.textContent = polygon ? formatLassoSelectionStatus(this.#selectionDisplay) :
             currentTarget.label + " \u00b7 Layer filter \u00b7 " + rows.length.toLocaleString() + " matching features.";
@@ -1373,7 +1375,7 @@ export class VectorFeatureInspectorController {
         this.onCurrentObservationChange(observation, navigation, change);
     }
 
-    /** Replace the map highlight using the published feature ID or an already delivered geographic shape.
+    /** Draw a clicked feature or retain a focused Lasso shape that follows its view's visibility.
      * @param {InspectedVectorFeature["target"]} target Source and optional WMS publication.
      * @param {InspectedVectorFeature["feature"]} feature Identified result or lasso display geometry.
      * @return {void}
@@ -1396,8 +1398,20 @@ export class VectorFeatureInspectorController {
                 style: HIGHLIGHT_STYLE,
                 pointToLayer: (_pointFeature, latlng) =>
                     this.leaflet.circleMarker(latlng, HIGHLIGHT_STYLE),
-            }).addTo(this.map);
+            });
+            if (this.#selectionDisplay) this.#syncLassoHighlight(this.getSelectionTargets());
+            else this.highlightLayer.addTo(this.map);
         }
+    }
+
+    /** Show the focused Lasso feature only while its retained view is visible.
+     * @param {VectorSelectionTarget[]} targets Current selectable views, including hidden ones.
+     * @return {void}
+     */
+    #syncLassoHighlight(targets) {
+        if (!this.#selectionDisplay || !this.highlightLayer) return;
+        const visible = targets.some(target => target.key === this.#selectionDisplay.key && target.visible);
+        setMapOverlayVisible(this.map, this.highlightLayer, visible);
     }
 
     /**

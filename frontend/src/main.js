@@ -2339,8 +2339,8 @@ async function initializeCatalog(
                 };
             });
     }
-    /** Return retained original vector views for selection, including hidden layers.
-     * @return {import("./vector/feature-inspector.js").VectorSelectionTarget[]} Path-free sources and applied predicates.
+    /** Return each selectable vector view with its eye-toggle state for displaying outlines.
+     * @return {(import("./vector/feature-inspector.js").VectorSelectionTarget & {filterSummary:string})[]} Retained views, including hidden ones, with their applied predicates.
      */
     function retainedVectorInspectionTargets() {
         return mapLayerController.retainedRecords.flatMap(record => {
@@ -2348,7 +2348,7 @@ async function initializeCatalog(
             const source = record.adapter.describeSource(record);
             if (!source.selection) return [];
             const filter = record.adapter.exportFilterState(record);
-            return [{key: record.entry.key, label: record.entry.label, filterSummary: vectorFilterSummary(filter),
+            return [{key: record.entry.key, label: record.entry.label, visible: record.entry.visible, filterSummary: vectorFilterSummary(filter),
                 selection: {...source.selection, filter}}];
         });
     }
