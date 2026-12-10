@@ -134,6 +134,15 @@ test("generated vectors use run-owned metadata, rendering, values and extent end
         assert.equal(options.headers["X-EOLab-Processing"], "1");
         return Response.json({matched: 2, bbox: [0, 0, 1, 1]});
     });
+    const selected = {enabled: true, match: "all", rules: [], featureIds: ["9007199254740993"]};
+    let selectedRequest;
+    await getVectorFilterExtent(metadata, selected, undefined, async (url, options) => {
+        selectedRequest = {url, options};
+        return Response.json({matched: 1, bbox: [2, 2, 2, 2]});
+    });
+    assert.equal(selectedRequest.url, "/api/vector-sampling/extent");
+    assert.deepEqual(JSON.parse(selectedRequest.options.body), {...source, layerName: "processed", filter: selected});
+    assert.equal(selectedRequest.options.headers["X-EOLab-Processing"], "1");
     await assert.rejects(describeVectorArtifact(source, undefined, async () => Response.json({...metadata, artifactId: "c".repeat(32)})), /invalid vector/);
     await assert.rejects(describeVectorArtifact(source, undefined, async () => Response.json({detail: "This result expired."}, {status: 404})), /expired/);
 });

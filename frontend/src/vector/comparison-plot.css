@@ -1,0 +1,169 @@
+/* Independent field plots in the Compare features dock. */
+.comparison-plot {
+  position: relative;
+  min-width: 0;
+  padding-top: 9px;
+}
+.comparison-plot + .comparison-plot {
+  margin-top: 8px;
+  border-top: 1px solid var(--border-1);
+}
+.comparison-plot-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 0;
+}
+.comparison-plot-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-ui);
+  font-weight: 600;
+}
+.comparison-plot-count {
+  order: 1;
+  flex-basis: 100%;
+  font-size: var(--font-size-support);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.comparison-plot-statistics, .comparison-plot-grip {
+  border: 0;
+  background: transparent;
+  color: var(--brand-hover);
+  font: inherit;
+}
+.comparison-plot-statistics {
+  flex: none;
+  min-height: 24px;
+  padding: 2px 4px;
+  cursor: pointer;
+  font-size: var(--font-size-support);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.comparison-plot-statistics:is(:hover, :focus-visible), .comparison-plot-grip:is(:hover, :focus-visible) {
+  background: var(--surface-selected);
+}
+.comparison-plot-chart { display: block; width: 100%; height: auto; }
+.comparison-plot-chart :is(.series-chart-x-axis, .series-chart-y-axis) text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.comparison-plot-chart .series-chart-axis-title { fill: var(--text-2); font-weight: 400; }
+.comparison-plot-chart[hidden], .comparison-plot .chart-tooltip[hidden] { display: none; }
+.comparison-plot-chart .domain, .comparison-plot-chart .series-chart-x-axis .tick line {
+  stroke: var(--border-1);
+}
+.comparison-plot-chart .series-chart-y-axis .tick line {
+  stroke: var(--border-1);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+.comparison-plot-chart .series-chart-point {
+  fill: var(--brand-hover);
+  stroke: var(--surface-2);
+  stroke-width: 1;
+}
+.comparison-plot-chart .series-chart-point:is(.is-selected, :focus-visible) {
+  fill: var(--surface-2);
+  stroke: var(--text-1);
+  stroke-width: 3;
+}
+.comparison-plot > .chart-tooltip {
+  position: absolute;
+  inset: 40px 8px auto auto;
+  z-index: 1;
+  max-width: calc(100% - 16px);
+  padding: 5px 8px;
+  border-radius: var(--radius);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.comparison-plot-size {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0 3px;
+}
+.comparison-plot-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 25px;
+  margin: 0;
+  padding: 2px 8px;
+  color: var(--brand-hover);
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  font-size: var(--font-size-support);
+  white-space: nowrap;
+}
+.comparison-plot-size::before, .comparison-plot-size::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-2);
+}
+.comparison-plot-popover {
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 10px;
+  margin: auto;
+  color: var(--text-1);
+  background: var(--surface-2);
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  box-shadow: var(--elevation-panel);
+  font: var(--font-size-support)/1.45 var(--font-sans);
+}
+@supports (position-area: bottom) {
+  .comparison-plot-popover {
+    inset: auto;
+    margin: 4px 0;
+    position-area: bottom span-left;
+    justify-self: end;
+    position-try-fallbacks: flip-block, flip-inline;
+  }
+  .comparison-plot-height-controls { position-area: top center; justify-self: center; }
+}
+.comparison-plot-height-controls label {
+  display: grid;
+  min-width: min(16rem, 80vw);
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+.comparison-plot-height-controls input { grid-row: 2; grid-column: 1 / -1; width: 100%; margin: 0; }
+.comparison-plot-height-controls output { grid-row: 1; grid-column: 2; font-variant-numeric: tabular-nums; }
+.comparison-plot-height-controls button { margin-top: 6px; }
+.comparison-plot-statistics-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.comparison-plot-statistics-table :is(th, td) {
+  padding: 3px 6px;
+  text-align: end;
+  border-bottom: 1px solid var(--border-2);
+}
+.comparison-plot-statistics-table :is(th, td):first-child { padding-inline-start: 0; }
+.comparison-plot-statistics-table th:first-child { min-width: 5rem; text-align: start; overflow-wrap: anywhere; }
+.comparison-plot-statistics-table + div label { display: block; padding-top: 6px; }
+.comparison-plot-note, .comparison-plot-mean-note {
+  margin: 4px 10px;
+  white-space: pre-line;
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  overflow-wrap: anywhere;
+}
+.comparison-plot-mean-note:empty { display: none; }
+.comparison-plot-mean-guide { stroke: var(--text-2); stroke-width: 1.25; stroke-dasharray: 5 3; }
+@media (pointer: coarse) {
+  .comparison-plot-statistics, .comparison-plot-grip, .comparison-plot-height-controls input {
+    min-height: 44px;
+  }
+}

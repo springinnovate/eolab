@@ -11,72 +11,29 @@ const STYLESHEET = readFileSync(
   "utf8",
 );
 
-test("vector time-series controls and accessible outputs are present", () => {
-  for (const identifier of [
-    "open-vector-time-series",
-    "open-selected-feature-details",
-    "vector-feature-inspector-details",
-    "zoom-inspected-vector-feature",
-    "vector-time-series",
-    "vector-time-series-heading",
-    "vector-time-series-context",
-    "vector-time-series-previous-selection",
-    "vector-time-series-next-selection",
-    "close-vector-time-series",
-    "vector-time-series-x",
-    "vector-time-series-fields-picker",
-    "vector-time-series-field-list",
-    "vector-time-series-direction",
-    "vector-time-series-chart-type",
-    "vector-time-series-legend",
-    "vector-time-series-status",
-    "vector-time-series-chart",
-    "vector-time-series-selection",
-    "vector-time-series-selection-text",
-    "zoom-vector-time-series-feature",
-    "vector-time-series-table",
-    "vector-time-series-table-body",
-  ]) {
-    assert.match(MARKUP, new RegExp(`id="${identifier}"`));
+test("Compare features exposes the axes, chart style, history, exact values and explicit main-map zoom", () => {
+  const comparison = MARKUP.split('<section id="vector-time-series"')[1].split('<section id="vector-feature-profile"')[0];
+  for (const control of ["x-button","fields-button","x-search","field-search","x-list","field-list",
+    "select-matching","points","connected","history","history-list","plots","values","find","table-body",
+    "selection","label-button","label-search","label-list","reading-fields","jump-view"]) {
+    assert.match(comparison, new RegExp('id="vector-time-series-' + control + '"'));
   }
-  assert.match(
-    MARKUP,
-    /id="open-vector-time-series"[^>]+aria-controls="vector-time-series"/,
-  );
-  assert.match(
-    MARKUP,
-    /id="open-selected-feature-details"[^>]+aria-controls="vector-feature-details-page"/,
-  );
-  assert.match(
-    MARKUP,
-    /id="zoom-inspected-vector-feature"[^>]+aria-controls="map"[^>]*>Zoom to feature</,
-  );
-  assert.match(
-    MARKUP,
-    /id="zoom-vector-time-series-feature"[^>]+aria-controls="map"[^>]*>Zoom to feature</,
-  );
-  assert.match(MARKUP, /<label for="vector-time-series-x">/);
-  assert.match(MARKUP, /<label for="vector-time-series-field-search">/);
-  assert.match(MARKUP, /<label for="vector-time-series-direction">/);
-  assert.match(MARKUP, /<label for="vector-time-series-chart-type">/);
-  assert.match(MARKUP, /<select id="vector-time-series-chart-type">.*<option value="bar" selected>Bars<\/option>.*<option value="stacked">Stacked bars<\/option>/);
-  assert.match(MARKUP, />Compare features<\/button>/);
-  assert.match(MARKUP, />Compare features<\/h2>/);
-  assert.match(MARKUP, /aria-label="Selection history"/);
-  assert.match(MARKUP, /<\/span> Previous selection<\/button>/);
-  assert.match(MARKUP, /disabled>Next selection <span aria-hidden="true">→<\/span>/);
-  assert.doesNotMatch(MARKUP, />Time series<\/button>/);
-  assert.match(MARKUP, /id="vector-time-series-chart"[^>]+role="group"/);
-  assert.match(STYLESHEET, /#vector-time-series\[hidden\]/);
+  for (const [id, title] of [["x","X axis"],["fields","Y axis"],["history","Selection history"],["label","Label features by"]]) {
+    assert.match(comparison, new RegExp('popovertarget="vector-time-series-' + id + '-picker"'));
+    assert.match(comparison, new RegExp('id="vector-time-series-' + id + '-picker"[^>]*popover[^>]*role="dialog"[^>]*aria-label="' + title + '"'));
+  }
+  assert.match(comparison, /id="vector-time-series-points"[^>]+aria-pressed="true">Points</);
+  assert.match(comparison, /id="vector-time-series-connected"[^>]+aria-pressed="false">Connected points</);
+  assert.match(comparison, />Add matches<\/button>/);
+  assert.match(comparison, /id="zoom-vector-time-series-feature"[^>]+aria-controls="map"[^>]*>Zoom to feature</);
+  assert.match(comparison, /id="vector-time-series-jump-view"[^>]*>View in Values</);
+  assert.doesNotMatch(comparison, />Bars<|>Stacked bars<|>Plot options<|>Filename or layer</);
+  assert.match(MARKUP, /id="open-vector-time-series"[^>]+aria-controls="vector-time-series"/);
+  assert.match(MARKUP, /id="open-selected-feature-details"[^>]+aria-controls="vector-feature-details-page"/);
+  assert.match(MARKUP, /id="zoom-inspected-vector-feature"[^>]+aria-controls="map"[^>]*>Zoom to feature</);
   assert.match(MARKUP, /id="vector-feature-details-page"[^>]*hidden>[\s\S]*?id="vector-feature-inspector-details"/);
-  assert.match(
-    STYLESHEET,
-    /\.vector-time-series-chart\[hidden\]\s*\{\s*display:\s*none;/,
-  );
-  assert.match(STYLESHEET, /\.series-chart-axis/);
+  assert.match(STYLESHEET, /#vector-time-series\[hidden\]/);
   assert.match(STYLESHEET, /\.series-chart-point\.is-selected/);
-  assert.match(STYLESHEET, /\.vector-time-series-selection\[hidden\]/);
-  assert.match(STYLESHEET, /\.vector-series-context\[hidden\]/);
 });
 
 test("feature-field plotting has searchable, accessible series controls", () => {

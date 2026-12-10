@@ -8,13 +8,132 @@ import { getVectorLayerStatistics } from "./api.js";
 /** @typedef {"mean"|"minimum"|"maximum"} Statistic */
 /** @typedef {(id:string) => {selection:VectorStatisticsSource, fields:ReadonlyArray<{name:string}>}|null} DescribeStatisticsSource */
 /** @typedef {{summaries:VectorFieldStatistics[]}|{message:string}} LayerStatistics */
-/** @typedef {{label:string, key:string}|{label:string, message:string}} PlotLayer */
+/** @typedef {{id:string,label:string,key:string}|{id:string,label:string,message:string}} PlotLayer */
+/** @typedef {{id:string,label:string} & ({summaries:VectorFieldStatistics[]}|{message:string}|{pending:true})} PlotLayerResult */
 
 // All displayed layers remain available. Keep only recent successful reads from other clicks.
 const MAX_INACTIVE_LAYER_RESULTS = 32;
 
 /** @type {Readonly<Record<Statistic,string>>} */
 const STATISTICS_LABELS = Object.freeze({ mean: "Mean", minimum: "Minimum", maximum: "Maximum" });
+
+/** Reuse or cancel whole-layer statistic reads by original source and the requested fields. */
+export class VectorLayerBenchmarks {
+    /** Connect original vector sources to the plot that displays their statistics.
+     * @param {DescribeStatisticsSource} describeSource Resolve a retained layer to its original source and numeric schema.
+     * @param {()=>void} onChange Refresh the displayed statistics when a request settles.
+     */
+    constructor(describeSource, onChange) {
+        this.describeSource = describeSource;
+        this.onChange = onChange;
+        /** @type {PlotLayer[]} Headings and request keys in the current map click's order. */
+        this.layers = [];
+        /** @type {Map<string,AbortController>} One active whole-layer read per request. */
+        this.pending = new Map();
+        /** @type {Map<string,LayerStatistics>} Finished reads ordered by most recent use. */
+        this.completed = new Map();
+        /** @type {Set<string>} Reads with a currently visible consumer for errors. */
+        this.requested = new Set();
+    }
+
+    /** Get the latest result, pending state or error for each requested source.
+     * @return {PlotLayerResult[]} Current layers in selection order.
+     */
+    get results() {
+        return this.layers.map(layer => ({
+            id: layer.id, label: layer.label,
+            ...("key" in layer ? this.completed.get(layer.key) ?? {pending:true} : {message:layer.message}),
+        }));
+    }
+
+    /** Match requests to the selected original layers and fields.
+     * @param {ReadonlyArray<VectorInspectionObservation>} observations Retained features identifying the current sources.
+     * @param {string[]} fields Fields whose benchmarks are visible or requested.
+     * @param {boolean} [awaitingLayers=false] Keep pending work until a new inspection identifies its sources.
+     * @return {void}
+     */
+    update(observations, fields, awaitingLayers = false) {
+        const labels = new Map();
+        if (fields.length) for (const {sourceId, layerLabel} of observations) labels.set(sourceId, layerLabel);
+        const requested = this.requested;
+        requested.clear();
+        this.layers = Array.from(labels, ([id, label]) => this.#prepareLayerStatistics(id, label, fields, requested));
+        if (!awaitingLayers) {
+            for (const [key, controller] of this.pending) {
+                if (!requested.has(key)) {
+                    controller.abort();
+                    this.pending.delete(key);
+                }
+            }
+        }
+        const inactive = [];
+        for (const [key, result] of this.completed) {
+            if (requested.has(key)) continue;
+            if ("message" in result) this.completed.delete(key);
+            else if (!awaitingLayers) inactive.push(key);
+        }
+        const excess = inactive.length - MAX_INACTIVE_LAYER_RESULTS;
+        for (let index = 0; index < excess; index++) this.completed.delete(inactive[index]);
+    }
+
+    /**
+     * Resolve a visible layer's benchmark request and reuse its pending or completed read.
+     * @param {string} id Retained vector view identity.
+     * @param {string} label Current heading for this view.
+     * @param {string[]} chosenFields Requested chart fields.
+     * @param {Set<string>} requested Request keys needed by the current plot.
+     * @return {PlotLayer} Heading and result key, or a message when this layer cannot be read.
+     */
+    #prepareLayerStatistics(id, label, chosenFields, requested) {
+        const description = this.describeSource(id);
+        if (!description) return { id, label, message: "The original layer is unavailable." };
+        const available = new Set(description.fields.map(({ name }) => name));
+        const fields = chosenFields.filter(field => available.has(field));
+        if (!fields.length) return { id, label, message: "This layer has none of the plotted numeric fields." };
+        const key = JSON.stringify([description.selection, fields]);
+        requested.add(key);
+        const result = this.completed.get(key);
+        if (result) {
+            this.completed.delete(key);
+            this.completed.set(key, result);
+        } else if (!this.pending.has(key)) {
+            void this.#readLayer(key, description.selection, fields);
+        }
+        return { id, label, key };
+    }
+
+    /**
+     * Read one original layer and notify its plot of the current result.
+     * @param {string} key Identity of the source and ordered fields.
+     * @param {VectorStatisticsSource} source Original catalog layer, upload or run result.
+     * @param {string[]} fields Numeric fields in display order.
+     * @return {Promise<void>} Settles after completion, failure or cancellation.
+     */
+    async #readLayer(key, source, fields) {
+        const controller = new AbortController();
+        this.pending.set(key, controller);
+        /** @type {LayerStatistics} */
+        let result;
+        try {
+            result = { summaries: await getVectorLayerStatistics(source, fields, controller.signal) };
+        } catch {
+            result = { message: "Could not read whole-layer statistics." };
+        }
+        if (controller.signal.aborted) return;
+        this.pending.delete(key);
+        if (this.requested.has(key) || "summaries" in result) this.completed.set(key, result);
+        this.onChange();
+    }
+
+    /** Release outstanding reads and cached results when the plot closes. @return {void} */
+    destroy() {
+        for (const controller of this.pending.values()) controller.abort();
+        this.pending.clear();
+        this.completed.clear();
+        this.requested.clear();
+        this.layers = [];
+    }
+}
 
 /** Own the statistic choices and source reads for one feature plot panel. */
 export class VectorPlotStatistics {
@@ -26,7 +145,6 @@ export class VectorPlotStatistics {
      */
     constructor(documentContext, prefix, describeSource) {
         this.document = documentContext;
-        this.describeSource = describeSource;
         const element = suffix => documentContext.querySelector("#" + prefix + "-statistics" + suffix);
         this.button = element("-button");
         this.panel = element("");
@@ -37,12 +155,7 @@ export class VectorPlotStatistics {
         this.observations = [];
         this.fields = [];
         this.waitingForFeatures = false;
-        /** @type {PlotLayer[]} Headings and request keys in the current map click's order. */
-        this.layers = [];
-        /** @type {Map<string,AbortController>} One active whole-layer read per request. */
-        this.pending = new Map();
-        /** @type {Map<string,LayerStatistics>} Finished reads ordered by most recent use. */
-        this.completed = new Map();
+        this.benchmarks = new VectorLayerBenchmarks(describeSource, () => this.#showResults());
         this.controls = new AbortController();
         for (const [, checkbox] of this.choices) {
             checkbox.addEventListener("change", () => this.#refresh(), { signal: this.controls.signal });
@@ -77,84 +190,20 @@ export class VectorPlotStatistics {
         const statistics = this.#selectedStatistics();
         this.button.disabled = this.observations.length === 0 || this.fields.length === 0;
         this.panel.hidden = this.button.disabled || statistics.length === 0;
-        const labels = new Map();
-        if (!this.panel.hidden) {
-            for (const {sourceId, layerLabel} of this.observations) labels.set(sourceId, layerLabel);
-        }
-        const requested = new Set();
-        this.layers = Array.from(labels, ([id, label]) => this.#prepareLayerStatistics(id, label, requested));
-        const awaitingLayers = this.waitingForFeatures && this.fields.length > 0 && statistics.length > 0;
-        if (!awaitingLayers) {
-            for (const [key, controller] of this.pending) {
-                if (!requested.has(key)) {
-                    controller.abort();
-                    this.pending.delete(key);
-                }
-            }
-        }
-        const inactive = [];
-        for (const [key, result] of this.completed) {
-            if (requested.has(key)) continue;
-            if ("message" in result) this.completed.delete(key);
-            else if (!awaitingLayers) inactive.push(key);
-        }
-        const excess = inactive.length - MAX_INACTIVE_LAYER_RESULTS;
-        for (let index = 0; index < excess; index++) this.completed.delete(inactive[index]);
+        this.benchmarks.update(this.panel.hidden ? [] : this.observations, this.fields,
+            this.waitingForFeatures && this.fields.length > 0 && statistics.length > 0);
+        this.#showResults();
+    }
+
+    /** Show results or pending feedback for the current indicator choices. @return {void} */
+    #showResults() {
         if (this.panel.hidden) return;
-        if (this.pending.size) {
+        if (this.benchmarks.pending.size) {
             this.status.textContent = "Reading whole-layer statistics…";
             this.results.replaceChildren();
         } else {
-            this.#render(statistics);
+            this.#render(this.#selectedStatistics());
         }
-    }
-
-    /**
-     * Resolve a visible layer's benchmark request and reuse its pending or completed read.
-     * @param {string} id Retained vector view identity.
-     * @param {string} label Current heading for this view.
-     * @param {Set<string>} requested Request keys needed by the current plot.
-     * @return {PlotLayer} Heading and result key, or a message when this layer cannot be read.
-     */
-    #prepareLayerStatistics(id, label, requested) {
-        const description = this.describeSource(id);
-        if (!description) return { label, message: "The original layer is unavailable." };
-        const available = new Set(description.fields.map(({ name }) => name));
-        const fields = this.fields.filter(field => available.has(field));
-        if (!fields.length) return { label, message: "This layer has none of the plotted numeric fields." };
-        const key = JSON.stringify([description.selection, fields]);
-        requested.add(key);
-        const result = this.completed.get(key);
-        if (result) {
-            this.completed.delete(key);
-            this.completed.set(key, result);
-        } else if (!this.pending.has(key)) {
-            void this.#readLayer(key, description.selection, fields);
-        }
-        return { label, key };
-    }
-
-    /**
-     * Read one original layer and display its statistics once the current plot's reads finish.
-     * @param {string} key Identity of the source and ordered fields.
-     * @param {VectorStatisticsSource} source Original catalog layer, upload or run result.
-     * @param {string[]} fields Numeric fields in display order.
-     * @return {Promise<void>} Settles after completion, failure or cancellation.
-     */
-    async #readLayer(key, source, fields) {
-        const controller = new AbortController();
-        this.pending.set(key, controller);
-        /** @type {LayerStatistics} */
-        let result;
-        try {
-            result = { summaries: await getVectorLayerStatistics(source, fields, controller.signal) };
-        } catch {
-            result = { message: "Could not read whole-layer statistics." };
-        }
-        if (controller.signal.aborted) return;
-        this.pending.delete(key);
-        if (!this.panel.hidden || "summaries" in result) this.completed.set(key, result);
-        if (!this.pending.size && !this.panel.hidden) this.#render(this.#selectedStatistics());
     }
 
     /**
@@ -164,11 +213,10 @@ export class VectorPlotStatistics {
      */
     #render(statistics) {
         const documentContext = this.document;
-        const groups = this.layers.map(layer => {
-            const result = "key" in layer ? this.completed.get(layer.key) : layer;
+        const groups = this.benchmarks.results.map(result => {
             const group = documentContext.createElement("div");
             const heading = documentContext.createElement("h4");
-            heading.textContent = layer.label;
+            heading.textContent = result.label;
             group.append(heading);
             if ("message" in result) {
                 const note = documentContext.createElement("p");
@@ -207,8 +255,6 @@ export class VectorPlotStatistics {
     /** Release the picker listeners, cached results and outstanding layer reads. @return {void} */
     destroy() {
         this.controls.abort();
-        for (const controller of this.pending.values()) controller.abort();
-        this.pending.clear();
-        this.completed.clear();
+        this.benchmarks.destroy();
     }
 }

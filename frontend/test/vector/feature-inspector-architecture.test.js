@@ -104,7 +104,11 @@ test("feature-field analysis is a sibling behind neutral observation and chart c
     assert.equal(FEATURE_PROFILE_SOURCE.includes(forbiddenSibling), false);
   }
   assert.match(FEATURE_PROFILE_SOURCE, /from "\.\.\/charts\/series-chart\.js"/);
-  assert.match(TIME_SERIES_SOURCE, /from "\.\.\/charts\/series-chart\.js"/);
+  const comparisonPlot = readFileSync(new URL("../../src/vector/comparison-plot.js", import.meta.url), "utf8");
+  const vectorPlot = readFileSync(new URL("../../src/vector/plot-panel.js", import.meta.url), "utf8");
+  assert.match(TIME_SERIES_SOURCE, /from "\.\/comparison-plot\.js"/);
+  assert.match(comparisonPlot, /renderVectorFieldChart[\s\S]*?from "\.\/plot-panel\.js"/);
+  assert.match(vectorPlot, /renderOrdinalSeriesChart[\s\S]*?from "\.\.\/charts\/series-chart\.js"/);
   for (const forbiddenOwner of [
     "feature-inspector",
     "time-series",

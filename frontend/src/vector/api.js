@@ -122,8 +122,8 @@ export async function getVectorFieldValues(source, query, signal, fetchImplement
 
 /**
  * Read the complete accepted filter's original-source extent independently of rendering.
- * @param {VectorFieldValueSource} source Path-free Catalog, upload or owned run-result identity.
- * @param {ReturnType<typeof import("./filter.js").normalizeVectorFilter>} filter Complete accepted predicate.
+ * @param {VectorFieldValueSource & {layerName?:string}} source Path-free Catalog, upload or owned run-result identity. A selected run feature includes its native layer name.
+ * @param {ReturnType<typeof import("./filter.js").normalizeVectorFilter> & {featureIds?:readonly string[],lasso?:Object}} filter Complete accepted predicate, including a captured lasso or native IDs when supplied.
  * @param {AbortSignal} signal Cancellation when the view, predicate or map changes.
  * @param {typeof fetch} [fetchImplementation=globalThis.fetch] HTTP transport.
  * @return {Promise<{matched:number,bbox:[number,number,number,number]|null}>} Combined WGS84 original-feature envelopes with densified native edges, including a valid point or empty result.
@@ -136,7 +136,7 @@ export async function getVectorFilterExtent(source, filter, signal, fetchImpleme
     let response;
     try {
         const spatial = filter.rules?.some(rule => rule.operator === "intersects");
-        const artifactEndpoint = artifact && !spatial;
+        const artifactEndpoint = artifact && !spatial && filter.featureIds == null && filter.lasso == null;
         response = await fetchImplementation(artifactEndpoint ? `/api/vector-rendering/artifacts/${encodeURIComponent(source.jobId)}/${encodeURIComponent(source.artifactId)}/extent` : "/api/vector-sampling/extent", {
             method: "POST", signal, credentials: "same-origin", cache: "no-store",
             headers: { Accept: "application/json", "Content-Type": "application/json",
