@@ -1,8 +1,9 @@
 """Authorize use of an authoritative catalog item or attachment before serving its contents."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -48,6 +49,28 @@ class CatalogDataRequest:
 current_catalog_request: ContextVar[CatalogDataRequest | None] = ContextVar(
     "current_catalog_request", default=None
 )
+
+
+@contextmanager
+def catalog_read_scope(action: Action) -> Iterator[None]:
+    """Authorize catalog reads for one operation using the requesting session.
+
+    Args:
+        action: Provider permission required by the operation.
+
+    Yields:
+        The declared use for source reads and their signed worker handoffs.
+        A caller outside an HTTP request retains its existing access context.
+    """
+    context = current_catalog_request.get()
+    if context is None:
+        yield
+        return
+    token = current_catalog_request.set(replace(context, action=action))
+    try:
+        yield
+    finally:
+        current_catalog_request.reset(token)
 
 
 def reserved_source(href: str | None) -> bool:

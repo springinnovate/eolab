@@ -12,7 +12,7 @@ from typing import Literal
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
-from shapely import get_num_coordinates
+from shapely import get_dimensions, get_num_coordinates
 from shapely.geometry import mapping
 from shapely.geometry.base import BaseGeometry
 
@@ -267,7 +267,7 @@ def encode_lasso_highlights(
             )
             for fid, geometry in shapes:
                 if locations_only:
-                    if geometry.geom_type in {"Point", "MultiPoint"}:
+                    if get_dimensions(geometry) == 0:
                         return None
                     geometry = geometry.representative_point()
                 else:

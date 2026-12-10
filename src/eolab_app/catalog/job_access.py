@@ -6,6 +6,7 @@ from typing import Any
 
 from eolab_jobs_protocol.catalog import JobCatalogAccess, encode_catalog_request
 
+from eolab_app.catalog.asset_access import primary_asset_keys
 from eolab_app.catalog.data_permissions import (
     CatalogDataRequest,
     CatalogIdentity,
@@ -123,3 +124,6 @@ async def check_catalog_inputs(
                 "An input file used by this calculation is unavailable."
             )
         await require_catalog_use(items[identity], use.action, use.asset)
+        if use.asset is None:
+            for asset in primary_asset_keys(items[identity]):
+                await require_catalog_use(items[identity], use.action, asset)

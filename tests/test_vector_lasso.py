@@ -15,19 +15,29 @@ import pytest
 from pydantic import ValidationError
 from pyproj import Transformer
 from shapely import transform
-from shapely.geometry import LineString, Point, box, mapping, shape
+from shapely.geometry import (
+    GeometryCollection,
+    LineString,
+    MultiPoint,
+    Point,
+    box,
+    mapping,
+    shape,
+)
 from raster_source_support import LocalReadSlots
 
 from eolab_app.attribute_filter import VectorFilter
 from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
 from eolab_app.catalog.geopackage import build_stac_items
 from eolab_app.catalog.job_access import sign_catalog_request
+from eolab_app.catalog.selection_permissions import selected_catalog_uses
 from eolab_app.catalog_keys import CatalogKeyStore, SESSION_COOKIE
 from eolab_app.bounded_vector import VectorReadLimits
 from eolab_app.catalog_selection import SelectionUnavailableError, VectorSelection
 from eolab_app.feature_intersection import iter_original_features, match_features
 from eolab_app.polygon_areas import SummaryPolygon
 from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware
+from eolab_app.routes.vector_edits import create_vector_edit_router
 from eolab_app.routes.vector_sampling import create_vector_sampling_router
 from eolab_app.routes.vector_uploads import create_vector_uploads_router
 from eolab_app.source_files import SourceFileError
@@ -387,14 +397,16 @@ def test_lasso_highlight_reads_the_matching_feature_by_id(tmp_path: Path) -> Non
     assert attributes == [(2, {"group": "selected"}, None)]
 
 
+@pytest.mark.parametrize("workflow", ["basins", "filtered-edit", "filter-expiry"])
 def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workflow: str
 ) -> None:
     """Inspect, lasso and outline the same guarded basin through its native readers.
 
     Args:
         tmp_path: Shared catalog mount for the application and worker.
         monkeypatch: Supply the active browser group and the worker's test mount.
+        workflow: Compare the ordinary basin tools, edit a filtered target, or expire the boundary grant during Lasso.
     """
     path = tmp_path / "merged_lev06.gpkg"
     write_layer(path)
@@ -402,7 +414,20 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
     item["properties"][RULES_KEY] = [
         FolderRule(groups=("basins",), downloads="key_required").model_dump()
     ]
-    stac = httpx2.MockTransport(lambda _: httpx2.Response(200, json=item))
+    boundary_path = tmp_path / "filter.gpkg"
+    write_layer(boundary_path)
+    (boundary_item,) = build_stac_items(tmp_path, boundary_path)
+    boundary_item["properties"][RULES_KEY] = [FolderRule(analyze="public").model_dump()]
+    stac = httpx2.MockTransport(
+        lambda request: httpx2.Response(
+            200,
+            json=(
+                boundary_item
+                if request.url.path.endswith("/" + boundary_item["id"])
+                else item
+            ),
+        )
+    )
     app = FastAPI()
     keys = CatalogKeyStore()
     holder = "a" * 43
@@ -440,6 +465,11 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
                 await selection_operation.deliver_intersection_result(client, inputs)
         if revoke_download_on_completion:
             item["properties"][RULES_KEY][0]["downloads"] = "disabled"
+        if (
+            workflow == "filter-expiry"
+            and execution_seconds == lasso.LASSO_EXECUTION_SECONDS
+        ):
+            boundary_item["properties"][RULES_KEY][0]["analyze"] = "disabled"
 
     selection = {
         "collectionId": item["collection"],
@@ -481,7 +511,7 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
                 Returns:
                     Display geometry and bounds of the selected features.
                 """
-                uses = selection_operation.selected_catalog_uses(selection, "view")
+                uses = selected_catalog_uses(selection, "view")
                 with worker_catalog_access(uses, "view"):
                     original = await resolve_selection(catalog, resolver, selection)
                     return build_outline(
@@ -497,6 +527,42 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
                 attribute_slots=LocalReadSlots(1),
             )
             app.include_router(create_vector_sampling_router(service))
+            if workflow != "basins":
+                browser.cookies.set(SESSION_COOKIE, holder)
+                predicate = _spatial_rule().model_dump(mode="json")
+                predicate["rules"][0]["source"] = {
+                    **selection,
+                    "itemId": boundary_item["id"],
+                }
+                filtered = {**selection, "filter": predicate}
+                if workflow == "filtered-edit":
+                    app.include_router(
+                        create_vector_edit_router(
+                            service.open_selection,
+                            VectorUploadStore(tmp_path / "uploads", max_bytes=None),
+                            lambda request, response: "unused",
+                            slots=LocalReadSlots(1),
+                        )
+                    )
+                    response = await browser.post(
+                        "/api/vector-edits/feature",
+                        json={
+                            "source": filtered,
+                            "target": {"featureId": "1"},
+                        },
+                    )
+                    assert response.status_code == 200, response.text
+                    assert response.json()["featureIds"] == ["1"]
+                else:
+                    response = await browser.post(
+                        "/api/vector-sampling/lasso",
+                        json={
+                            "selection": filtered,
+                            "polygon": mapping(box(-1, -1, 1, 1)),
+                        },
+                    )
+                    assert response.status_code == 403, response.text
+                return
             lasso_filter = {"lasso": mapping(box(-1, -1, 1, 1))}
             intersection = _spatial_rule().model_dump(mode="json")
             intersection["rules"][0]["source"] = selection
@@ -599,6 +665,28 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
             assert revoked.json()["geometry"] is None
 
     asyncio.run(inspect())
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        Point(1, 2),
+        MultiPoint([(1, 2), (3, 4)]),
+        GeometryCollection([Point(1, 2), Point(3, 4)]),
+    ],
+)
+def test_location_highlights_omit_point_features(tmp_path: Path, points: Any) -> None:
+    """A location-only highlight must preserve point membership without sending the original point.
+
+    Args:
+        tmp_path: Isolated GeoPackage directory.
+        points: One supported native representation of point-only geometry.
+    """
+    source = _write_layer(tmp_path / "locations.gpkg", [(points, "observation")])
+    assert (
+        encode_lasso_highlights(source, (1,), VectorReadLimits(), locations_only=True)
+        is None
+    )
 
 
 def test_private_lasso_uses_original_source_jobs_without_geoserver(

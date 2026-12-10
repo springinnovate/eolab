@@ -70,7 +70,11 @@ from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
 from eolab_app.catalog.reconciliation import MissingItemReconciler
 from eolab_app.catalog.scanner import ScanManager
 from eolab_app.catalog.search_counts import number_matched_is_estimated
-from eolab_app.catalog.asset_access import CatalogAttachment, resolve_catalog_attachment
+from eolab_app.catalog.asset_access import (
+    CatalogAttachment,
+    primary_asset_keys,
+    resolve_catalog_attachment,
+)
 from eolab_app.catalog.job_access import sign_catalog_request
 from eolab_app.catalog.stac_api import StacApiWriter, read_access_item
 from eolab_app.diagnostics.service import RenderingDiagnosticsService
@@ -542,23 +546,43 @@ def create_app(
             drawings = {drawing for inputs in vector_inputs for drawing in inputs.drawings}
             has_raster_uploads = any(uploaded_raster_source(name) for name in layer_names)
             private = bool(upload_ids or drawings) or has_raster_uploads
-            catalog_items = {identity for inputs in vector_inputs for identity in inputs.catalog_items}
-            vector_targets = {inputs.primary_catalog_item for inputs in vector_inputs}
+            predicates = {
+                identity
+                for inputs in vector_inputs
+                for identity in inputs.predicate_catalog_items
+            }
+            vector_targets = {
+                inputs.primary_catalog_item
+                for inputs in vector_inputs
+                if inputs.primary_catalog_item
+            }
+            targets = vector_targets | {
+                identity
+                for name in layer_names
+                if (identity := published_rasters.catalog_item(name))
+            }
             operation = getattr(request.state, "catalog_map_operation", "view")
-            catalog_items.update(identity for name in layer_names if (identity := published_rasters.catalog_item(name)))
-            for collection, item_id in catalog_items:
+            for collection, item_id in targets | predicates:
                 try:
                     item = await read_access_item(catalog_client, app_global_configuration.catalog_internal_url, collection, item_id)
                 except (httpx2.HTTPError, ValueError) as error:
                     raise HTTPException(503, "Catalog access is temporarily unavailable.") from error
                 if item is None:
                     raise CatalogPermissionDenied("This dataset is no longer available.")
-                guarded = await require_catalog_use(item, operation)
-                if operation == "analyze" and (collection, item_id) in vector_targets:
-                    request.state.vector_feature_bounds_only = (
-                        not await can_download_catalog_source(item)
-                    )
-                private = private or guarded
+                identity = (collection, item_id)
+                actions = {operation} if identity in targets else set()
+                if identity in predicates:
+                    actions.add("analyze")
+                for action in actions:
+                    for asset in (None, *primary_asset_keys(item)):
+                        guarded = await require_catalog_use(item, action, asset)
+                        private = private or guarded
+                if (
+                    operation == "analyze"
+                    and identity in vector_targets
+                    and not await can_download_catalog_source(item)
+                ):
+                    request.state.vector_feature_bounds_only = True
             upload_owner = None
             if upload_ids or has_raster_uploads:
                 upload_owner = get_browser_owner_hash(

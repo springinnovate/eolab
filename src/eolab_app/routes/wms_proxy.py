@@ -374,11 +374,12 @@ def create_wms_proxy_router(
                 if (
                     operation == "getfeatureinfo"
                     and getattr(request.state, "vector_feature_bounds_only", False)
-                    and "vector_feature_bounds" not in normalized_query
                 ):
-                    # The existing bounds formatter emits scalar fields and omits source geometry.
-                    query_entries.append(("vector_feature_bounds", "true"))
-                    normalized_query["vector_feature_bounds"] = "true"
+                    if "vector_feature_bounds" not in normalized_query:
+                        query_entries.append(("vector_feature_bounds", "true"))
+                        normalized_query["vector_feature_bounds"] = "true"
+                    # Only the proxy can request this private formatter option.
+                    query_entries.append(("omit_point_bounds", "true"))
                 query_entries = authorization.prepare_query(operation, query_entries)
             except PublishedLayerRequestError as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error

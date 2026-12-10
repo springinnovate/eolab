@@ -91,8 +91,22 @@ def test_catalog_inspection_chooses_geometry_from_current_asset_permissions(
         layer,
         VectorFilter(
             enabled=True,
-            rules=[{"field": "name", "operator": "eq", "value": "Habitat"}],
+            rules=[
+                {"field": "name", "operator": "eq", "value": "Habitat"},
+                {
+                    "operator": "intersects",
+                    "layerId": "050b3219-bcc2-490f-914a-105f3ddffef8",
+                    "source": {
+                        "collectionId": identity[0],
+                        "itemId": "boundary",
+                        "assetKey": "data",
+                        "layerName": "mask",
+                        "filter": {"rules": []},
+                    },
+                },
+            ],
         ),
+        spatial_ranges="7",
     )
     monkeypatch.setattr("eolab_app.main.PublishedVectorRegistry", lambda: registry)
     monkeypatch.setattr(
@@ -128,7 +142,15 @@ def test_catalog_inspection_chooses_geometry_from_current_asset_permissions(
             if request.content
             else dict(request.url.params)
         )
+        if query["request"].lower() == "getmap":
+            return httpx2.Response(
+                200, headers={"content-type": "image/png"}, content=b"fixture"
+            )
         media_type = query["info_format"]
+        if media_type == "application/vnd.eolab.feature-info+json":
+            assert "eolabOmitPointBounds:true" in query.get("format_options", "").split(
+                ";"
+            )
         geometry = source_shape if media_type == "application/json" else None
         return httpx2.Response(
             200,
@@ -149,12 +171,47 @@ def test_catalog_inspection_chooses_geometry_from_current_asset_permissions(
     app = create_app(
         version_file_path,
         catalog_transport=httpx2.MockTransport(
-            lambda _: httpx2.Response(200, json=item)
+            lambda request: httpx2.Response(
+                200,
+                json=(
+                    {
+                        **item,
+                        "id": "boundary",
+                        "properties": {
+                            RULES_KEY: [
+                                FolderRule(
+                                    view="disabled", analyze="public"
+                                ).model_dump()
+                            ]
+                        },
+                    }
+                    if request.url.path.endswith("/boundary")
+                    else item
+                ),
+            )
         ),
         geoserver_transport=httpx2.MockTransport(feature_info),
     )
     query = _feature_info_query(layer, include_bounds=False)
     with TestClient(app, base_url="https://site.test") as browser:
+        map_query = {
+            key: query[key]
+            for key in (
+                "service",
+                "version",
+                "layers",
+                "styles",
+                "srs",
+                "bbox",
+                "width",
+                "height",
+                "format",
+            )
+        }
+        mapped = browser.get(
+            "/geoserver/eolab/wms", params={**map_query, "request": "GetMap"}
+        )
+        assert mapped.status_code == 200, mapped.text
         for token, expected in [
             (None, None),
             ("holder", source_shape),

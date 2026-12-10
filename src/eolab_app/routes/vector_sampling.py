@@ -5,7 +5,8 @@ from typing import Any
 from collections.abc import Callable
 from functools import partial
 
-from eolab_app.routes.catalog_permissions import catalog_read, catalog_read_scope
+from eolab_app.catalog.data_permissions import catalog_read_scope
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.http_disconnect import (
     HttpClientDisconnectedError,
     run_until_http_disconnect,

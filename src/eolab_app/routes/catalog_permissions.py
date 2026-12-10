@@ -1,9 +1,7 @@
 """Bind active browser grants and the HTTP operation to catalog source authorization."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import contextmanager
-from dataclasses import replace
+from collections.abc import AsyncIterator, Awaitable, Callable
 from hmac import compare_digest
 import httpx2
 
@@ -23,6 +21,7 @@ from eolab_app.routes.catalog_session import catalog_subject
 from eolab_app.catalog_keys import CatalogKeyError, CatalogKeyStore, SESSION_COOKIE
 from eolab_app.catalog.data_permissions import (
     CatalogDataRequest,
+    catalog_read_scope,
     CatalogIdentity,
     CatalogSubject,
     GrantLookup,
@@ -75,28 +74,6 @@ def grants_for_catalog_subject(
         )
 
     return allows
-
-
-@contextmanager
-def catalog_read_scope(action: Action) -> Iterator[None]:
-    """Authorize catalog reads for one operation using the requesting session.
-
-    Args:
-        action: Provider permission required by the operation.
-
-    Yields:
-        The declared use for source reads and their signed worker handoffs.
-        A caller outside an HTTP request retains its existing access context.
-    """
-    context = current_catalog_request.get()
-    if context is None:
-        yield
-        return
-    token = current_catalog_request.set(replace(context, action=action))
-    try:
-        yield
-    finally:
-        current_catalog_request.reset(token)
 
 
 def catalog_read(action: Action) -> params.Depends:

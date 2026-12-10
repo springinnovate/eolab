@@ -362,14 +362,14 @@ class MountedVectorResolver:
 class PrivateVectorInputs:
     """Identify the target catalog layer separately from the sources used to filter its map view.
 
-    The primary catalog item supplies the returned geometry. All catalog items,
+    The primary catalog item supplies the returned geometry. Predicate catalog items,
     private uploads, artifacts and drawings still require their normal access checks.
     """
 
     uploads: frozenset[UUID]
     artifacts: frozenset[tuple[str, str]]
     drawings: frozenset[DrawingReference]
-    catalog_items: frozenset[tuple[str, str]] = frozenset()
+    predicate_catalog_items: frozenset[tuple[str, str]] = frozenset()
     primary_catalog_item: tuple[str, str] | None = None
 
     @property
@@ -420,8 +420,6 @@ class PublishedVectorRegistry:
             artifacts.add(artifact)
         catalog_items = {(source.collection_id, source.item_id) for source in references if isinstance(source, CatalogSelection)}
         identity = self._catalog_items.get(layer_name)
-        if identity:
-            catalog_items.add(identity)
         return PrivateVectorInputs(
             frozenset(uploads),
             frozenset(artifacts),

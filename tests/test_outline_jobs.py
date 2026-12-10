@@ -33,6 +33,40 @@ from eolab_app.vector.selection_source import resolve_selection
 from eolab_app.vector.errors import VectorConflictError
 from job_service.operations_registry import vector_catalog_inputs
 
+
+def test_outline_only_displays_the_target_of_an_intersection(
+    outline_case: tuple[CatalogSelection, dict[str, Any], str],
+) -> None:
+    """An outline uses analysis rights for its boundary and display rights for its target.
+
+    Args:
+        outline_case: A public catalog polygon descriptor.
+    """
+    selection, _, _ = outline_case
+    boundary = selection.model_copy(update={"item_id": "analysis-boundary"})
+    predicate = VectorFilter.model_validate(
+        {
+            "rules": [
+                {
+                    "operator": "intersects",
+                    "layerId": str(uuid4()),
+                    "source": boundary,
+                }
+            ]
+        }
+    )
+    inputs = OutlineInput(
+        selection=selection.model_copy(update={"filter": predicate}), locationsOnly=True
+    )
+    uses = [
+        use.model_dump(exclude_none=True)
+        for use in vector_catalog_inputs("vector.outline.v1", inputs)
+    ]
+    assert uses == fixture_layer_permissions(
+        selection, "view"
+    ) + fixture_layer_permissions(boundary, "analyze")
+
+
 def test_outline_result_display_byte_budget() -> None:
     """Accept the producer's exact byte boundary and reject one extra byte."""
     from eolab_app.vector.display_geometry import MAX_DISPLAY_BYTES
