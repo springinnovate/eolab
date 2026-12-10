@@ -1,7 +1,6 @@
 """Manage administrator-issued catalog keys and the browser's catalog access session."""
 
 from collections.abc import Awaitable, Callable
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -53,23 +52,28 @@ class CatalogKeyRoute(APIRoute):
 
 
 def require_catalog_write(request: Request) -> None:
-    """Require an explicitly same-site catalog session mutation.
+    """Check that a browser is changing catalog access from this site's Catalog.
+
+    Behind an HTTPS proxy the application may receive HTTP. Accept the public
+    HTTPS origin for that host and port when the browser confirms a same-origin
+    request.
 
     Args:
-        request: Browser request to change remembered catalog access.
+        request: Request to redeem, remember or forget catalog access.
 
     Raises:
-        HTTPException: If the browser origin differs or the custom header is absent.
+        HTTPException: If the catalog header is missing, the browser reports a
+            cross-site request, or the supplied origin does not match this site.
     """
     origin = request.headers.get("origin")
+    fetch_site = request.headers.get("sec-fetch-site")
+    allowed_origins = {f"{request.url.scheme}://{request.url.netloc}"}
+    if fetch_site == "same-origin" and request.url.scheme == "http":
+        allowed_origins.add(f"https://{request.url.netloc}")
     if (
         request.headers.get("x-eolab-catalog") != "1"
-        or request.headers.get("sec-fetch-site") == "cross-site"
-        or (
-            origin
-            and (urlsplit(origin).scheme, urlsplit(origin).netloc)
-            != (request.url.scheme, request.url.netloc)
-        )
+        or fetch_site == "cross-site"
+        or (origin is not None and origin not in allowed_origins)
     ):
         raise HTTPException(403, "Use the Catalog on this site to change access.")
 
