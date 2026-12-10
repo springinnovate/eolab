@@ -9,6 +9,7 @@ import {
 import { labelVectorPlotValues, renderVectorFieldChart, VECTOR_PLOT_RANGE_MESSAGE, VectorPlotFields, VectorPlotPanel, vectorFeatureLabel } from "./plot-panel.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
 import { VectorPlotStatistics } from "./plot-statistics.js";
+import { BasinMeasurements, isBasinObservation } from "./basin-measurements.js";
 
 export const FEATURE_PROFILE_TITLE_NONE = "__eolab_no_title__";
 export const FEATURE_PROFILE_TITLE_LAYER = "__eolab_layer_title__";
@@ -277,6 +278,7 @@ export class VectorFeatureProfileController {
      * @param {import("./plot-statistics.js").DescribeStatisticsSource} [configuration.describeStatisticsSource]
      * Look up the original layer and schema for whole-layer benchmarks.
      * @param {Document} [configuration.documentContext=document] DOM owner.
+     * @param {(sourceId:string)=>{formats:import("../feature-field-formats.js").FeatureFieldFormats}|null} [configuration.getFieldDisplay] Layer-specific names and units.
      */
     constructor({
         onVisibilityChange,
@@ -286,6 +288,7 @@ export class VectorFeatureProfileController {
         onCompareFeatures,
         onFeatureZoom,
         describeStatisticsSource = () => null,
+        getFieldDisplay = () => null,
         documentContext = document,
     }) {
         if (typeof onVisibilityChange !== "function") {
@@ -368,6 +371,8 @@ export class VectorFeatureProfileController {
         this.xHeading = documentContext.querySelector("#vector-feature-profile-x-heading");
         this.selectedField = null;
         this.abort = new AbortController();
+        this.basins = new BasinMeasurements(documentContext, describeStatisticsSource, getFieldDisplay,
+            onNavigateFeature, onCompareFeatures, this.abort.signal);
         const listen = { signal: this.abort.signal };
         this.plotPanel.featureList.addEventListener("change", () => {
             onSelectFeature(Number(this.plotPanel.featureList.value));
@@ -408,6 +413,7 @@ export class VectorFeatureProfileController {
             }
             event.preventDefault();
             event.stopPropagation();
+            if (this.basins.dismissPicker()) return;
             if (!this.plotPanel.closePicker()) this.close({ moveFocus: true });
         };
         this.closeButton.addEventListener("click", this.onClose);
@@ -433,7 +439,7 @@ export class VectorFeatureProfileController {
         this.modeActive = true;
         this.onVisibilityChange(true, false);
         this.setActive(true);
-        this.document.querySelector("#vector-feature-profile-one").focus();
+        this.document.querySelector(isBasinObservation(this.currentObservation) ? "#basin-heading" : "#vector-feature-profile-one").focus();
     }
 
     /**
@@ -517,6 +523,7 @@ export class VectorFeatureProfileController {
     setFeatureChoices(observations) {
         this.plotPanel.setFeatureChoices(observations);
         this.compare.disabled = observations.length < 2;
+        if (isBasinObservation(this.currentObservation)) this.render();
     }
 
     /** Update navigation and show the requested chart, exact values, or an unavailable-range message. @return {void} */
@@ -532,8 +539,12 @@ export class VectorFeatureProfileController {
         this.selection.hidden = true;
         this.status.textContent = "";
         this.#renderNavigation();
+        const basin = isBasinObservation(this.currentObservation);
+        this.panel.classList.toggle("has-basin-profile", basin);
+        this.basins.update(basin && this.active ? this.currentObservation : null,
+            this.plotPanel.observations, this.currentNavigation);
         const settings = this.#currentSettings();
-        this.statistics.update(this.active && this.currentObservation ? [this.currentObservation] : [], settings?.selectedFields ?? []);
+        this.statistics.update(this.active && !basin && this.currentObservation ? [this.currentObservation] : [], settings?.selectedFields ?? []);
         if (this.currentObservation === null || settings === null) {
             this.#renderPresentation(null);
             this.titleField.replaceChildren();
@@ -546,7 +557,7 @@ export class VectorFeatureProfileController {
             settings.titleField
         );
         this.#renderPresentation(presentation);
-        if (!this.active) return;
+        if (!this.active || basin) return;
         this.#renderTitleOptions(settings);
         this.direction.value = settings.direction;
         this.chartType.value = settings.chartType;
@@ -795,6 +806,7 @@ export class VectorFeatureProfileController {
         this.plotPanel.destroy();
         this.chooser.destroy();
         this.statistics.destroy();
+        this.basins.destroy();
         this.document.removeEventListener("keydown", this.onKeydown);
         this.onPresentationChange(null);
         this.onVisibilityChange(false, false);

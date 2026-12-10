@@ -1,0 +1,76 @@
+/* The basin profile uses the inspection dock's colors, typeface and native popovers. */
+#vector-feature-profile.has-basin-profile { padding: 12px 13px 10px; background: var(--surface-2); }
+#vector-feature-profile.has-basin-profile > :not(#basin-profile), #basin-profile [hidden] { display: none; }
+#basin-profile { container: basin / inline-size; min-width: 0; color: var(--text-1); font: 400 14px/1.45 var(--font-sans); }
+#basin-profile :is(h2, p) { margin: 0; }
+#basin-profile button { cursor: pointer; font-family: inherit; }
+#basin-profile button:disabled { cursor: default; opacity: var(--disabled-opacity); }
+#basin-profile :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.basin-heading, .basin-identity, .basin-detail-head, .basin-source { display: flex; justify-content: space-between; align-items: center; gap: 4px 10px; }
+#map-inspection #basin-heading { margin: 0; font: 600 15px/1.25 var(--font-sans); }
+.basin-segment { display: inline-flex; border: 1px solid var(--border-1); border-radius: var(--radius); overflow: hidden; }
+.basin-segment button { min-height: 25px; margin: 0; padding: 2px 9px; border: 0; background: var(--surface-2); color: var(--text-2); font-size: 12px; }
+.basin-segment button + button { border-inline-start: 1px solid var(--border-1); }
+.basin-segment button[aria-pressed="true"] { background: var(--brand-hover); color: var(--surface-2); }
+#basin-profile .basin-segment button:focus-visible { outline-offset: -2px; }
+.basin-source { margin: 2px 0 9px; font-size: 12px; color: var(--text-3); }
+#basin-source { overflow-wrap: anywhere; }
+#basin-compare { flex: none; }
+.basin-identity { min-height: 29px; margin-bottom: 6px; }
+.basin-identity strong { font-weight: 600; }
+.basin-choice, .basin-action { padding: 2px 1px; border: 0; border-radius: 2px; background: transparent; color: var(--brand-hover); font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.basin-choice { min-height: 24px; font-weight: 600; text-decoration-style: dotted; }
+.basin-choice::after { content: "▾"; display: inline-block; margin-inline-start: 4px; font-size: 10px; }
+.basin-action { font-size: 12px; }
+#basin-profile :is(.basin-choice, .basin-action):hover { background: var(--surface-hover); }
+.basin-stepper { display: flex; align-items: center; gap: 3px; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.basin-stepper button { width: 27px; min-height: 26px; padding: 0 5px; border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--surface-2); color: var(--brand-hover); font: 400 19px/1 var(--font-sans); }
+#basin-position { padding: 0 4px; }
+.basin-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 18px; padding: 5px 0; margin-bottom: 8px; border-block: 1px solid var(--border-2); font-size: 12px; }
+.basin-controls label, .basin-search { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+.basin-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; line-height: 1.35; }
+.basin-table :is(td, th) { padding: 8px 5px; text-align: end; border-bottom: 1px solid var(--border-2); vertical-align: middle; font-weight: 400; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.basin-table th { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.basin-table :is(td, th):first-child { width: 44%; padding-inline-start: 6px; text-align: start; }
+.basin-table tr[aria-current="true"] { background: var(--surface-selected); }
+.basin-table tbody tr:hover { background: var(--surface-hover); cursor: pointer; }
+.basin-table td button { min-height: 23px; padding: 0; border: 0; background: transparent; color: var(--brand-hover); font: 500 13px/1.35 var(--font-sans); text-align: start; overflow-wrap: anywhere; }
+.basin-key { display: block; color: var(--text-3); font: 11px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace; }
+#basin-range { margin-top: 10px; padding-top: 7px; }
+.basin-detail-head { align-items: baseline; flex-wrap: wrap; }
+.basin-detail-head strong { font-size: 13px; font-weight: 600; }
+.basin-muted, .basin-limits { font-size: 12px; color: var(--text-3); }
+#basin-status:not(:empty) { margin-block: 8px; }
+#basin-rail { position: relative; height: 2px; background: var(--border-1); margin: 17px 6px 8px; }
+#basin-dot, #basin-mean-mark { position: absolute; top: 50%; transform: translate(-50%, -50%); }
+#basin-dot, #basin-current-key::before { width: 10px; height: 10px; border-radius: 50%; background: var(--brand-hover); }
+#basin-mean-mark, #basin-mean-key::before { width: 2px; height: 15px; background: var(--text-1); }
+.basin-limits, .basin-legend { display: flex; gap: 4px 15px; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.basin-limits { justify-content: space-between; }
+.basin-legend { margin-top: 11px; flex-wrap: wrap; color: var(--text-2); }
+.basin-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.basin-legend span::before { content: ""; display: inline-block; }
+.basin-menu { width: min(244px, calc(100vw - 14px)); font-size: 12px; }
+.basin-menu strong { display: block; margin-bottom: 4px; }
+.basin-menu > div :is(button, label) { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 27px; padding: 5px 3px; border: 0; background: transparent; color: var(--text-1); font: inherit; text-align: start; cursor: pointer; }
+.basin-menu > div :is(button, label):hover { background: var(--surface-hover); }
+.basin-menu button[aria-current="true"] { background: var(--surface-selected); font-weight: 600; }
+#basin-profile input[type="search"] { min-width: 0; padding: 4px 6px; border: 1px solid var(--border-1); border-radius: var(--radius); background: var(--surface-2); color: var(--text-1); font: inherit; }
+#basin-field-search { width: 100%; margin-bottom: 5px; }
+#basin-fields-done { display: block; margin-inline-start: auto; }
+#basin-values { border-top: 1px solid var(--border-2); }
+.basin-search { margin: 7px 0; font-size: 12px; }
+.basin-scroll { max-height: 282px; overflow: auto; overscroll-behavior: contain; margin-bottom: 8px; }
+.basin-scroll th { position: sticky; top: 0; background: var(--surface-2); }
+@container basin (max-width: 405px) {
+  .basin-controls { gap: 4px 12px; }
+  .basin-table :is(td,th) { padding: 6px 3px; }
+  .basin-table :is(td,th):first-child { width: 40%; }
+  .basin-table td { font-size: 12px; }
+  .basin-stepper { gap: 0; }
+}
+@media (pointer: coarse) {
+  #basin-profile :is(button,.basin-menu label) { min-height: 44px; }
+  .basin-stepper button { min-width: 44px; }
+  #basin-profile input[type="search"] { font-size: 16px; }
+}

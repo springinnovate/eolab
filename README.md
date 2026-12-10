@@ -85,6 +85,8 @@ In **Selected features and vector statistics**, pick or lasso features on the ma
 
 In **Features**, **Plot this feature** graphs numeric fields from one feature. Its **Stacked bars** option combines checked fields that use the same units. In **Compare features**, choose an **X axis** and one or more **Y axis** fields. Each Y field gets its own plot. A numeric X axis also supports **Connected points**. Switch to **Values** to read exact measurements, including missing values.
 
+For HydroBASINS, **Plot this feature** opens a basin profile. Choose a measurement to see its range across the selected basins or the whole layer. Click the basin number to change its identifier, or switch to **Values** for exact source attributes.
+
 Select a point or a Values row, then use **Zoom to feature** beside the feature ID to fit it on the main map and continue comparing. For large selections, use **Features shown** to page through the comparison or **Plot all** to draw every feature.
 
 In **Compare features**, use **Selection history** to revisit a map selection. In **Features**, **Previous selection** and **Next selection** revisit selections, and **Previous** and **Next** step through features within one selection.

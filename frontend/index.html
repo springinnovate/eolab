@@ -1330,6 +1330,65 @@
           </section>
           <section id="vector-feature-profile" role="region"
             aria-labelledby="map-inspection-tab-feature-profile" hidden>
+            <section id="basin-profile" aria-labelledby="basin-heading" hidden>
+              <header class="basin-heading">
+                <h2 id="basin-heading" tabindex="-1">One feature</h2>
+                <div class="basin-segment" role="group" aria-label="Feature view">
+                  <button id="basin-show-profile" type="button" aria-pressed="true">Profile</button>
+                  <button id="basin-show-values" type="button" aria-pressed="false">Values</button>
+                </div>
+              </header>
+              <div class="basin-source"><span id="basin-source"></span>
+                <button id="basin-compare" type="button" class="basin-action">Compare features</button>
+              </div>
+              <div class="basin-identity">
+                <strong>Basin <button id="basin-id" type="button" class="basin-choice" popovertarget="basin-identifiers" aria-haspopup="dialog"></button></strong>
+                <nav class="basin-stepper" aria-label="Features in this selection">
+                  <button id="basin-previous" type="button" aria-label="Previous feature">‹</button>
+                  <span id="basin-position" role="status"></span><button id="basin-next" type="button" aria-label="Next feature">›</button>
+                </nav>
+              </div>
+              <div id="basin-identifiers" class="histogram-popover basin-menu" popover role="dialog" aria-label="Label this feature by">
+                <strong>Label this feature by</strong><div id="basin-id-options"></div>
+              </div>
+              <div id="basin-measurements">
+                <div class="basin-controls">
+                  <label>Fields <button id="basin-fields" type="button" class="basin-choice" popovertarget="basin-measure-picker" aria-haspopup="dialog"></button></label>
+                  <label>Reference <button id="basin-reference" type="button" class="basin-choice" popovertarget="basin-reference-picker" aria-haspopup="dialog"></button></label>
+                </div>
+                <div id="basin-measure-picker" class="histogram-popover basin-menu" popover role="dialog" aria-label="Choose measurements">
+                  <strong>Choose measurements</strong>
+                  <input id="basin-field-search" type="search" aria-label="Find measurements" placeholder="Find a measurement">
+                  <div id="basin-field-options"></div><button id="basin-fields-done" type="button" class="basin-action">Done</button>
+                </div>
+                <div id="basin-reference-picker" class="histogram-popover basin-menu" popover role="dialog" aria-label="Choose reference">
+                  <strong>Compare this basin with</strong><div>
+                    <button id="basin-selection-reference" type="button">Selected basins</button>
+                    <button id="basin-layer-reference" type="button">Whole layer</button>
+                  </div>
+                </div>
+                <table id="basin-table" class="basin-table" aria-label="Measurements and reference means">
+                  <thead><tr><th scope="col">Measurement</th><th scope="col">This basin</th><th id="basin-mean-heading" scope="col">Selection mean</th></tr></thead>
+                  <tbody id="basin-rows"></tbody>
+                </table>
+                <p id="basin-status" class="basin-muted" role="status"></p>
+                <section id="basin-range" aria-label="Measurement range">
+                  <div class="basin-detail-head"><strong id="basin-active-name"></strong><button id="basin-view-field" class="basin-action" type="button">View in Values</button></div>
+                  <p id="basin-range-caption" class="basin-muted"></p>
+                  <div id="basin-rail" aria-hidden="true"><i id="basin-mean-mark"></i><i id="basin-dot"></i></div>
+                  <div class="basin-limits"><span id="basin-min"></span><span id="basin-max"></span></div>
+                  <div class="basin-legend"><span id="basin-current-key"></span><span id="basin-mean-key"></span></div>
+                </section>
+              </div>
+              <section id="basin-values" aria-label="Source field values" hidden>
+                <label class="basin-search">Find a field <input id="basin-values-search" type="search" placeholder="Field name"></label>
+                <div class="basin-scroll"><table class="basin-table" aria-label="Exact source values">
+                  <thead><tr><th scope="col">Field</th><th scope="col">Value</th></tr></thead><tbody id="basin-values-rows"></tbody>
+                </table></div>
+                <div class="basin-detail-head"><span id="basin-value-detail" class="basin-muted"></span>
+                  <button id="basin-show-field" class="basin-action" type="button">Show in profile</button></div>
+              </section>
+            </section>
             <header class="vector-time-series-header">
               <div class="vector-plot-modes" role="group" aria-label="What to plot">
                 <button id="vector-feature-profile-one" class="summary-text-button" type="button" aria-pressed="true">One feature</button>
