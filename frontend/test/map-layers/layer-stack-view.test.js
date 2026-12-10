@@ -748,11 +748,14 @@ test("filter count and error updates retain the persistent editing control and f
   assert.deepEqual(opened, [layer.key]);
 });
 
-test("filter strips retain independent actions while layers reorder, hide or clear filters", () => {
+test("filter strips retain independent edit and zoom actions while layers reorder, hide or clear filters", () => {
   const documentContext = new FakeLayerStackDocument();
   const view = new MapLayerStackView(documentContext);
-  const opened = [];
-  view.bind({ onFilter: key => opened.push(key) });
+  const opened = [], zoomed = [];
+  view.bind({ onFilter: key => opened.push(key), onZoomFiltered: (key, report) => {
+    zoomed.push(key);
+    report("Finding filtered features…", () => report("Zoom cancelled.", null));
+  } });
   const first = {...LAYERS[0], canFilter: true, filterActive: true, filterStatus: "1 of 100 features match"};
   const second = {...first, key: "second-filter", label: "Second catchment layer", filterStatus: "2 of 200 features match"};
   view.render([first, second], first.key);
@@ -762,8 +765,22 @@ test("filter strips retain independent actions while layers reorder, hide or cle
   const secondEdit = elementsByClass(secondStrip, "map-filter-edit")[0];
   secondEdit.focus();
   view.render([second, first], first.key);
-  assert.deepEqual(slot.children, [secondStrip, firstStrip]);
   assert.equal(documentContext.activeElement, secondEdit);
+  view.render([first, second], first.key);
+  const secondZoom = elementsByClass(secondStrip, "map-filter-zoom")[0];
+  assert.ok(secondZoom, "the filtered layer has a direct zoom action");
+  assert.equal(secondZoom.textContent, "Zoom to matches");
+  secondZoom.focus();
+  view.render([second, first], first.key);
+  assert.deepEqual(slot.children, [secondStrip, firstStrip]);
+  assert.equal(documentContext.activeElement, secondZoom);
+  secondZoom.dispatchEvent(new Event("click"));
+  assert.deepEqual(zoomed, [second.key]);
+  assert.deepEqual(opened, []);
+  assert.equal(secondZoom.textContent, "Cancel zoom");
+  secondZoom.dispatchEvent(new Event("click"));
+  assert.equal(secondZoom.textContent, "Zoom to matches");
+  assert.equal(elementsByClass(secondStrip, "map-filter-zoom-status")[0].textContent, "Zoom cancelled.");
   firstEdit.dispatchEvent(new Event("click"));
   secondEdit.dispatchEvent(new Event("click"));
   assert.deepEqual(opened, [first.key, second.key]);

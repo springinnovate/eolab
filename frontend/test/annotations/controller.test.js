@@ -578,6 +578,7 @@ test("combined shared polygons are filterable summary inputs but never become ed
     annotations.model.savePolygon();
     const peer = exportAnnotationGeoJSON(layer);
     peer.features[0].id = "peer-polygon";
+    peer.features[0].geometry.coordinates = [[[30, 40], [33, 40], [31, 42], [30, 40]]];
     peer.features[0].properties = { name: "Maria's polygon", note: "River", contributor: "Maria" };
     let rendered = 0;
     annotations.shared = new Map();
@@ -595,8 +596,16 @@ test("combined shared polygons are filterable summary inputs but never become ed
     await annotations.save();
     assert.equal(annotations.sharableLayers()[0].collection.features.length, 1);
     layer.filter = { enabled: true, match: "all", rules: [{ field: "name", operator: "contains", value: "Maria" }] };
-    assert.match(annotations.filterTarget(`local:annotation:${layer.id}`).status, /1 of 2/);
     const key = `local:annotation:${layer.id}`;
+    const target = annotations.filterTarget(key);
+    assert.match(target.status, /1 of 2/);
+    annotations.leaflet = {latLngBounds: () => {
+        const latitudes = [], longitudes = [];
+        return {extend: ([lat, lng]) => { latitudes.push(lat); longitudes.push(lng); }, isValid: () => latitudes.length > 0,
+            getWest: () => Math.min(...longitudes), getSouth: () => Math.min(...latitudes),
+            getEast: () => Math.max(...longitudes), getNorth: () => Math.max(...latitudes)};
+    }};
+    assert.deepEqual(target.getFilteredExtent(), {matched: 1, bbox: [30, 40, 33, 42]});
     assert.equal(annotations.exportVectorLayer(key).features.length, 2);
     Object.defineProperty(layer.polygons[0], "vertices", {get() { throw Error("Picker read drawing geometry"); }});
     const [description] = annotations.describeVectorLayers();

@@ -11,6 +11,20 @@ import { createAnnotationDownloadFilename } from "./download-filename.js";
 import { AnnotationDownloadDialog } from "./download-dialog.js";
 import { exportDrawingCollection, serializeDrawingContent, readDrawingView } from "./source-document.js";
 
+/**
+ * Enclose all vertices of the supplied saved polygons for a map zoom.
+ * @param {typeof import("leaflet")} leaflet Leaflet namespace.
+ * @param {import("./model.js").AnnotationPolygon[]} polygons Committed polygons chosen by the caller.
+ * @return {import("leaflet").LatLngBounds} Geographic bounds, empty when there are no polygons.
+ */
+function getSavedPolygonBounds(leaflet, polygons) {
+    const bounds = leaflet.latLngBounds([]);
+    for (const polygon of polygons) {
+        for (const [longitude, latitude] of polygon.vertices) bounds.extend([latitude, longitude]);
+    }
+    return bounds;
+}
+
 /** Own local and linked drawing views, isolated polygon drafts and serialized saves. */
 export class AnnotationController {
     /**
@@ -336,10 +350,7 @@ export class AnnotationController {
         if (!layer || !contributor) return;
         const polygons = contributor.own ? layer.polygons
             : sharing.polygons.filter(polygon => polygon.contributorId === contributorId);
-        const bounds = this.leaflet.latLngBounds([]);
-        for (const polygon of polygons) {
-            for (const [longitude, latitude] of polygon.vertices) bounds.extend([latitude, longitude]);
-        }
+        const bounds = getSavedPolygonBounds(this.leaflet, polygons);
         if (bounds.isValid()) this.map.fitBounds(bounds, { padding: [40, 40], maxZoom: 12 });
     }
 
@@ -634,15 +645,24 @@ export class AnnotationController {
         return {name, polygons: features.map(feature => feature.geometry)};
     }
 
-    /** Return annotation fields and callbacks for the existing filter dialog.
+    /** Describe the drawing's applied filter and the committed polygons it includes.
      * @param {string} key Map-layer identity.
-     * @return {Object|null} Field editor target, or null for a different owner.
+     * @return {{key:string,label:string,fields:typeof ANNOTATION_FIELDS,filter:Object,status:string,
+     * getFilteredExtent:()=>{matched:number,bbox:[number,number,number,number]|null},
+     * apply:(candidate:Object)=>void,cancelPending:()=>void}|null} Filter controls and local extent lookup, or null for a different owner.
      */
     filterTarget(key) {
         const layer = this.model.layers.find(layer => `local:annotation:${layer.id}` === key);
         if (!layer) return null;
+        const displayed = this.displayLayer(layer);
+        const matches = matchingAnnotationPolygons(displayed);
         return { key, label: layer.name, fields: ANNOTATION_FIELDS, filter: annotationFilterRules(layer.filter),
-            status: `${matchingAnnotationPolygons(this.displayLayer(layer)).length} of ${this.displayLayer(layer).polygons.length} polygons match`,
+            status: `${matches.length} of ${displayed.polygons.length} polygons match`,
+            getFilteredExtent: () => {
+                const bounds = getSavedPolygonBounds(this.leaflet, matches);
+                return {matched: matches.length, bbox: bounds.isValid()
+                    ? [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()] : null};
+            },
             apply: candidate => {
                 layer.filter = annotationFilterRules(candidate);
                 this.clearedFilterLayerIds.delete(layer.id);

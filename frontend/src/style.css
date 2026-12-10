@@ -5225,8 +5225,9 @@ article.raster-histogram-summary {
   font-size: 0.74rem;
 }
 .map-filter-information { flex: 1 1 180px; min-width: 0; }
-.map-filter-layer, .map-filter-summary { display: block; }
+.map-filter-layer, .map-filter-summary, .map-filter-zoom-status { display: block; }
 .map-filter-summary { margin-top: 2px; color: var(--text-2); }
+.map-filter-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 #raster-clips-panel {
     padding: 1rem;
     overflow-wrap: anywhere;
