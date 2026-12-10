@@ -1,8 +1,7 @@
 -- A live transfer rechecks the exact file it is sending when catalog permissions change.
 ALTER TABLE processing.transfers ADD COLUMN catalog_output text;
--- Preserve the distinction between job-wide permissions and per-file lineage on existing runs.
+-- Existing rows and older writers carry job-wide permissions. The new writer explicitly records version 2.
 ALTER TABLE processing.jobs ADD COLUMN catalog_input_version smallint NOT NULL DEFAULT 1;
-ALTER TABLE processing.jobs ALTER COLUMN catalog_input_version SET DEFAULT 2;
 CREATE OR REPLACE VIEW processing.subscribed_jobs AS
 SELECT s.id,s.owner,s.request_key,s.request_hash,s.presentation,s.job_id,
        j.created_at,s.created_at AS subscribed_at,
