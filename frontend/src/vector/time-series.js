@@ -227,6 +227,8 @@ export class VectorTimeSeriesController {
         this.readings = element("reading-fields");
         this.locationMessage = element("selection-text");
         this.zoomButton = documentContext.querySelector("#zoom-vector-time-series-feature");
+        this.selectionHint = element("selection-hint");
+        this.selectedFeatureHeading = element("feature");
         this.jumpButton = element("jump-view");
 
         this.observations = [];
@@ -505,10 +507,16 @@ export class VectorTimeSeriesController {
         this.#showReading();
     }
 
-    /** Display and highlight the chosen observation using the same identity as the marks and table. @return {void} */
+    /** Keep zoom visible and explain how to pick a feature, or display its identity and exact readings. @return {void} */
     #showReading() {
-        this.selection.hidden = !this.selected;
+        this.selection.hidden = !this.observations.length;
+        this.selectionHint.hidden = Boolean(this.selected);
+        this.selectedFeatureHeading.hidden = this.readings.hidden = this.jumpButton.hidden = !this.selected;
+        this.zoomButton.disabled = !this.selected || this.zoomRequest !== null;
+        this.locationMessage.textContent = this.zoomMessage;
         if (!this.selected) {
+            this.selectionHint.textContent = this.plotPanel.values.hidden
+                ? "Select a point to inspect a feature." : "Select a row to inspect a feature.";
             this.plots.select(null);
             return;
         }
@@ -535,8 +543,6 @@ export class VectorTimeSeriesController {
             pair.append(term, reading);
             this.readings.append(pair);
         }
-        this.locationMessage.textContent = this.zoomMessage;
-        this.zoomButton.disabled = this.zoomRequest !== null;
         this.jumpButton.textContent = this.plotPanel.values.hidden ? "View in Values" : "Show on plot";
         const canPlot = (xField === null || isOrderableValue(observation.properties[xField])) &&
             yFields.some(name => isNumericFeatureValue(observation.properties[name]));

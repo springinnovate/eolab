@@ -171,6 +171,14 @@ test("two measurements share X positions and retain exact rows, distinct labels 
   controller.open();
   setComparisonY(doc,"runoff_mm","temp_c");
   const control = name => compareControl(doc,name);
+  const zoom = doc.querySelector("#zoom-vector-time-series-feature");
+  assert.equal(control("selection").hidden, false, "the plot keeps the zoom action visible before a point is picked");
+  assert.equal(zoom.disabled, true);
+  assert.match(control("selection-hint").textContent, /Select a point/);
+  control("values-button").click();
+  assert.match(control("selection-hint").textContent, /Select a row/);
+  assert.equal(control("selection").hidden, false);
+  control("plot-button").click();
   assert.match(control("fields-button").textContent,/\+1/);
   const points = field => compareChart(doc,field).querySelectorAll(".series-chart-point");
   assert.deepEqual(points("runoff_mm").map(mark=>mark.getAttribute("data-source-index")),["0","2"]);
@@ -180,6 +188,8 @@ test("two measurements share X positions and retain exact rows, distinct labels 
   assert.match(displayedText(compareCard(doc,"temp_c")), /2 of 3 features plotted/);
   points("temp_c")[0].click();
   assert.deepEqual(zoomRequests,[]);
+  assert.equal(zoom.disabled, false);
+  assert.equal(control("selection-hint").hidden, true);
   assert.equal(control("label-button").textContent,"131");
   chooseComparisonField(doc,"label","HYBAS_ID");
   const label=control("label-button").textContent;

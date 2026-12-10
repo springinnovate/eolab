@@ -83,13 +83,13 @@ Use **Data tools → Calculate a raster statistic within an area** to calculate 
 
 In **Selected features and vector statistics**, pick or lasso features on the map, or choose **Select features matching the layer filter**. To summarize a numeric field, select **Selected features** or **Whole layer** and choose **Summarize field**. The result identifies the layer and scope so you can tell which features contributed.
 
-In **Features**, **Plot this feature** graphs numeric fields from one feature. **Compare features** plots one or more fields across features selected by Picker or Lasso. To plot X against Y after a Lasso selection, open **Compare features**, use **Choose fields** to select Y, then choose **Scatter** and the X field under **Plot options**. Line, scatter, and bar comparisons give each field its own scale and share the same X axis. In either plot, choose **Stacked bars** under **Plot options** to put the checked fields into one horizontal bar per feature. Stack fields that use the same units. Switch between **Plot** and **Values** to read exact measurements, including missing values.
+In **Features**, **Plot this feature** graphs numeric fields from one feature. Its **Stacked bars** option combines checked fields that use the same units. In **Compare features**, choose an **X axis** and one or more **Y axis** fields. Each Y field gets its own plot. A numeric X axis also supports **Connected points**. Switch to **Values** to read exact measurements, including missing values.
 
-For large selections, use **Features shown** to page through the comparison or **Plot all** to draw every feature. Select a mark to inspect its feature. In **Values**, use **Zoom to feature** to find it on the map when a location is available.
+Select a point or a Values row, then use **Zoom to feature** beside the feature ID to fit it on the main map and continue comparing. For large selections, use **Features shown** to page through the comparison or **Plot all** to draw every feature.
 
-In **Features** or **Compare features**, use **Previous selection** and **Next selection** to revisit a Picker or Lasso selection. **Previous** and **Next** step through features within it.
+In **Compare features**, use **Selection history** to revisit a map selection. In **Features**, **Previous selection** and **Next selection** revisit selections, and **Previous** and **Next** step through features within one selection.
 
-Use **Layer stats** to show the mean, minimum, or maximum of each plotted field beside the selected values. Each statistic uses all numeric values in its original layer, including features outside the current view or filter.
+In **Compare features**, **Statistics** expands above its graph to compare the selection with each original layer. **Show whole-layer mean on plot** draws that reference even with Statistics closed. Whole-layer summaries include features outside the current view or filter.
 
 ![One feature selected on a South American map with 25 fields plotted in a line chart.](docs/images/eolab-series-one-feature.jpg)
 

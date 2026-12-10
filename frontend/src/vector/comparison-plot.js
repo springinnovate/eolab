@@ -1,6 +1,6 @@
 /** Plot the selected fields against a shared X axis in Compare features. */
 import { createChartTooltip, createSvgElement } from "../charts/chart-presentation.js";
-import { appendPlotHeightControl, appendPlotStatisticsControl, COMPARISON_HEIGHT, showFieldStatistics } from "./comparison-plot-controls.js";
+import { appendPlotHeightControl, appendPlotStatisticsControl, COMPARISON_HEIGHT, formatPlotStatistic, showFieldStatistics, showMeanChoices } from "./comparison-plot-controls.js";
 import { summarizeSelectedField } from "./field-statistics.js";
 import { renderVectorFieldChart, VECTOR_PLOT_RANGE_MESSAGE } from "./plot-panel.js";
 import { VectorLayerBenchmarks } from "./plot-statistics.js";
@@ -27,13 +27,15 @@ import { VectorLayerBenchmarks } from "./plot-statistics.js";
  * @property {HTMLElement} title Field name and known unit.
  * @property {HTMLElement} count Current plotted/selected feature counts.
  * @property {SVGSVGElement} chart SVG of the currently rendered points.
- * @property {HTMLDivElement} menu Anchored selection and whole-layer statistics.
+ * @property {HTMLDivElement} statistics Inline selection and whole-layer statistics.
+ * @property {HTMLDivElement} meanChoices Always-visible whole-layer mean switches.
  * @property {HTMLElement} note Missing or unrepresentable data message.
  * @property {HTMLElement} meanNote Readable mean-guide results.
  * @property {ReturnType<typeof createChartTooltip>} tooltip Point inspection popover.
  * @property {FieldPlot} plot Current field readings.
  * @property {ReturnType<typeof renderVectorFieldChart>} rendered Current mark identities and guide coordinates.
  * @property {SVGGElement|null} guides Current horizontal mean lines.
+ * @property {SVGElement|null} halo Outer ring identifying the selected feature above the other marks.
  */
 
 /** Retain independent plot heights, source benchmarks and chart controls across comparison edits. */
@@ -54,8 +56,12 @@ export class ComparisonPlotsView {
         this.cards = new Map();
         /** @type {Map<string,number>} This comparison's remembered field heights. */
         this.heights = new Map();
-        /** @type {Map<string,Set<string>>} Fields that have requested statistics, with their visible layer means. */
-        this.statistics = new Map();
+        /** @type {Set<string>} Fields with an expanded statistics table. */
+        this.expanded = new Set();
+        /** @type {Map<string,Set<string>>} Independently selected layer means for each field. */
+        this.meanSources = new Map();
+        /** @type {Map<string,string>} IDs and distinct display labels of the sources in the current selection. */
+        this.sourceLabels = new Map();
         /** @type {Map<string,ReturnType<typeof summarizeSelectedField>>} Summaries of the current full selection. */
         this.selectionSummaries = new Map();
         /** @type {import("./plot-statistics.js").PlotLayerResult[]} Source readouts with unambiguous display names. */
@@ -71,7 +77,17 @@ export class ComparisonPlotsView {
      * @return {void}
      */
     render(state) {
-        if (this.state?.observations !== state.observations) this.selectionSummaries.clear();
+        const newSelection = this.state?.observations !== state.observations;
+        if (newSelection) {
+            this.selectionSummaries.clear();
+            this.sourceLabels.clear();
+            for (const {sourceId,layerLabel} of state.observations) this.sourceLabels.set(sourceId, layerLabel);
+            const counts = new Map();
+            for (const label of this.sourceLabels.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
+            for (const [id,label] of this.sourceLabels) {
+                if (counts.get(label) > 1) this.sourceLabels.set(id, label + " · " + id);
+            }
+        }
         this.state = state;
         const fields = new Set(state.plots.map(plot => plot.field));
         for (const [field, card] of this.cards) {
@@ -81,9 +97,20 @@ export class ComparisonPlotsView {
         }
         for (const [index, plot] of state.plots.entries()) {
             let card = this.cards.get(plot.field);
+            const existing = Boolean(card);
             if (!card) {
                 card = this.#createCard(plot);
                 this.cards.set(plot.field, card);
+            }
+            if (!existing || newSelection) {
+                const field = plot.field;
+                if (!this.meanSources.has(field)) this.meanSources.set(field, new Set());
+                const selected = this.meanSources.get(field);
+                showMeanChoices(card.meanChoices, this.sourceLabels, selected, (id, checked) => {
+                    if (checked) selected.add(id);
+                    else selected.delete(id);
+                    this.#requestStatistics();
+                });
             }
             if (this.host.children[index] !== card.root) this.host.insertBefore(card.root, this.host.children[index] ?? null);
             card.plot = plot;
@@ -108,18 +135,24 @@ export class ComparisonPlotsView {
         const count = doc.createElement("span");
         count.className = "comparison-plot-count";
         heading.append(title, count);
-        const menu = appendPlotStatisticsControl(heading, plot.field, () => {
-            if (!this.statistics.has(plot.field)) this.statistics.set(plot.field, new Set());
+        const statistics = appendPlotStatisticsControl(root, heading, plot.field, this.expanded.has(plot.field), open => {
+            if (open) this.expanded.add(plot.field);
+            else this.expanded.delete(plot.field);
             this.#requestStatistics();
         });
+        const meanChoices = doc.createElement("div");
+        meanChoices.className = "comparison-plot-mean-choices";
         const chart = createSvgElement(doc, "svg", {class:"comparison-plot-chart", role:"group"});
         const note = doc.createElement("p");
         note.className = "comparison-plot-note";
         const meanNote = doc.createElement("p");
         meanNote.className = "comparison-plot-mean-note";
-        root.append(heading, chart, note, meanNote);
-        const tooltip = createChartTooltip(doc, root);
-        const card = {root, title, count, menu, chart, note, meanNote, tooltip, plot, rendered:null, guides:null};
+        const plotArea = doc.createElement("div");
+        plotArea.className = "comparison-plot-area";
+        plotArea.append(chart);
+        root.append(heading, meanChoices, statistics, plotArea, note, meanNote);
+        const tooltip = createChartTooltip(doc, plotArea);
+        const card = {root, title, count, statistics, meanChoices, chart, note, meanNote, tooltip, plot, rendered:null, guides:null, halo:null};
         appendPlotHeightControl(root, plot.field, this.heights.get(plot.field) ?? COMPARISON_HEIGHT.initial, height => {
             this.heights.set(plot.field, height);
             this.#draw(card);
@@ -146,6 +179,7 @@ export class ComparisonPlotsView {
         card.tooltip.hide();
         card.rendered = null;
         card.guides = null;
+        card.halo = null;
         if (plot.finiteCount) {
             chart.removeAttribute("hidden");
             const height = this.heights.get(plot.field) ?? COMPARISON_HEIGHT.initial;
@@ -163,7 +197,8 @@ export class ComparisonPlotsView {
                 chartType: state.connected && state.xScale === "numeric" ? "line" : "scatter",
                 xReverse: state.xScale === "numeric" && state.descending,
                 width: chart.clientWidth || state.width || undefined, height, horizontalTicks:true,
-                xTickLabelLimit: 12, axisFontSize: 11, yAxisLabelPosition:"top", pointSize:8,
+                xTickLabelLimit:12, axisFontSize:11, yTickCount:Math.max(3, Math.round((height - 50) / 52)), pointSize:8,
+                yAxisLabelPosition:"top",
                 xAxisLabel:state.xLabel, yAxisLabel:"", ariaLabel:title + " by " + state.xLabel,
                 pointAccessibleLabel:describe, pointTooltip:describe,
                 onInspect: value => value?.point ? card.tooltip.show(describe(value.point)) : card.tooltip.hide(),
@@ -180,20 +215,28 @@ export class ComparisonPlotsView {
         }
         for (const {circle,point} of card.rendered.pointElements) {
             circle.setAttribute("data-source-index", String(point.sourceIndex));
-            this.#highlight(circle, point.sourceIndex);
             if (focused === String(point.sourceIndex)) circle.focus({preventScroll:true});
         }
+        this.#highlight(card);
     }
 
-    /** Mark a reading as selected based on its original inspection index.
-     * @param {SVGElement} mark Selectable point.
-     * @param {number} index Original feature position.
+    /** Highlight the same feature in each graph, with a visible ring even among overlapping points.
+     * @param {PlotCard} card Chart to update without changing its plotted coordinates.
      * @return {void}
      */
-    #highlight(mark, index) {
-        const selected = index === this.selected;
-        mark.classList.toggle("is-selected", selected);
-        mark.setAttribute("aria-pressed", String(selected));
+    #highlight(card) {
+        card.halo?.remove();
+        card.halo = null;
+        for (const {circle, point} of card.rendered?.pointElements ?? []) {
+            const selected = point.sourceIndex === this.selected;
+            circle.classList.toggle("is-selected", selected);
+            circle.setAttribute("aria-pressed", String(selected));
+            if (selected) {
+                card.halo = createSvgElement(this.document, "circle", {class:"comparison-plot-halo",
+                    cx:circle.getAttribute("cx"), cy:circle.getAttribute("cy"), r:7.2, "aria-hidden":"true"});
+                card.chart.append(card.halo);
+            }
+        }
     }
 
     /** Highlight the same original observation in every visible field plot.
@@ -202,9 +245,7 @@ export class ComparisonPlotsView {
      */
     select(sourceIndex) {
         this.selected = sourceIndex;
-        for (const card of this.cards.values()) {
-            for (const {circle, point} of card.rendered?.pointElements ?? []) this.#highlight(circle, point.sourceIndex);
-        }
+        for (const card of this.cards.values()) this.#highlight(card);
     }
 
     /** Reveal a feature chosen in Values and focus its mark in the preferred field when available.
@@ -229,31 +270,24 @@ export class ComparisonPlotsView {
         return false;
     }
 
-    /** Start or reuse only the fields that have requested original-layer benchmarks. @return {void} */
+    /** Request benchmarks only for an expanded table or a mean enabled for a current source. @return {void} */
     #requestStatistics() {
-        const fields = [...this.cards.keys()].filter(field => this.statistics.has(field));
+        const fields = [...this.cards.keys()].filter(field => this.expanded.has(field) ||
+            [...this.meanSources.get(field)].some(id => this.sourceLabels.has(id)));
         this.benchmarks.update(this.state.observations, fields);
         this.#showStatistics();
     }
 
     /** Update readouts and guides without redrawing points or dispatching a calculation. @return {void} */
     #showStatistics() {
-        const layers = this.benchmarks.results;
-        const names = new Map();
-        for (const layer of layers) names.set(layer.label, (names.get(layer.label) ?? 0) + 1);
-        this.layers = layers.map(layer => names.get(layer.label) === 1
-            ? layer : {...layer, label:layer.label + " · " + layer.id});
+        this.layers = this.benchmarks.results.map(layer => ({...layer, label:this.sourceLabels.get(layer.id)}));
         for (const [field,card] of this.cards) {
-            const guides = this.statistics.get(field);
-            if (!guides) continue;
-            if (!this.selectionSummaries.has(field)) {
-                this.selectionSummaries.set(field, summarizeSelectedField(this.state.observations, field));
+            if (this.expanded.has(field)) {
+                if (!this.selectionSummaries.has(field)) {
+                    this.selectionSummaries.set(field, summarizeSelectedField(this.state.observations, field));
+                }
+                showFieldStatistics(card.statistics, field, this.selectionSummaries.get(field), this.layers);
             }
-            showFieldStatistics(card.menu, field, this.selectionSummaries.get(field), this.layers, guides, (id, checked) => {
-                if (checked) guides.add(id);
-                else guides.delete(id);
-                this.#drawGuides(card);
-            });
             this.#drawGuides(card);
         }
     }
@@ -266,22 +300,43 @@ export class ComparisonPlotsView {
         card.guides?.remove();
         card.guides = null;
         const notes = [];
-        const selected = this.statistics.get(card.plot.field);
-        if (selected?.size && card.rendered) {
+        const selected = this.meanSources.get(card.plot.field);
+        if (selected?.size) {
             const lines = createSvgElement(this.document, "g", {"aria-hidden":"true", "pointer-events":"none"});
             for (const layer of this.layers) {
-                if (!selected.has(layer.id) || !("summaries" in layer)) continue;
+                if (!selected.has(layer.id)) continue;
+                const prefix = this.layers.length > 1 ? layer.label + " · " : "";
+                if (!("summaries" in layer)) {
+                    notes.push(prefix + ("message" in layer ? layer.message : "Reading whole-layer mean…"));
+                    continue;
+                }
                 const summary = layer.summaries.find(row => row.field === card.plot.field);
-                if (!summary?.count) continue;
-                const guide = card.rendered.horizontalGuide(summary.mean);
-                const name = "Whole-layer mean · " + layer.label + " · " + String(summary.mean);
-                notes.push(guide ? name : name + " (outside plot range)");
-                if (guide) lines.append(createSvgElement(this.document, "line", {
+                if (!summary?.count) {
+                    notes.push(prefix + "No whole-layer mean is available for this field.");
+                    continue;
+                }
+                const guide = card.rendered?.horizontalGuide(summary.mean);
+                const name = prefix + "Whole-layer mean " + formatPlotStatistic(summary.mean);
+                if (!guide) {
+                    notes.push(name + (card.rendered ? " (outside plot range)" : " (no plotted values)"));
+                    continue;
+                }
+                lines.append(createSvgElement(this.document, "line", {
                     class:"comparison-plot-mean-guide", x1:guide.x1, x2:guide.x2, y1:guide.y, y2:guide.y,
                 }));
+                if (this.layers.length === 1) {
+                    lines.removeAttribute("aria-hidden");
+                    lines.setAttribute("role", "img");
+                    lines.setAttribute("aria-label", name);
+                    const caption = createSvgElement(this.document, "text", {class:"comparison-plot-mean-label",
+                        x:guide.x2 - 3, y:guide.y < 30 ? guide.y + 14 : guide.y - 5, "text-anchor":"end"}, name);
+                    lines.append(caption);
+                } else notes.push(name);
             }
-            card.chart.insertBefore(lines, card.chart.querySelector("defs"));
-            card.guides = lines;
+            if (lines.children.length) {
+                card.chart.insertBefore(lines, card.chart.querySelector("defs"));
+                card.guides = lines;
+            }
         }
         card.meanNote.textContent = notes.join("\n");
         card.meanNote.hidden = !notes.length;
@@ -305,6 +360,8 @@ export class ComparisonPlotsView {
         this.clear();
         this.benchmarks.destroy();
         this.heights.clear();
-        this.statistics.clear();
+        this.expanded.clear();
+        this.meanSources.clear();
+        this.sourceLabels.clear();
     }
 }

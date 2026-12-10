@@ -359,7 +359,9 @@ for (const action of ["rename", "restore"]) {
       await lasso();
       assert.equal(control("row-range-label").hidden,true,"The replacement fits on one page");
       assert.equal(compareChart(doc).querySelectorAll(".series-chart-point").length,1000);
-      assert.equal(control("selection").hidden, true);
+      assert.equal(control("selection").hidden, false);
+      assert.equal(doc.querySelector("#zoom-vector-time-series-feature").disabled, true);
+      assert.equal(control("feature").hidden, true, "replacing a selection clears the previous feature");
       inspector.navigateSelection("previous");
       assert.equal(profile.currentObservation.featureId, "2");
       assert.equal(range.value, "1000");
@@ -470,7 +472,8 @@ test("oversized JSON integers keep exact Values and explain unavailable absolute
     for(const [index,mark] of marks.entries()){
       assert.ok(mark.getAttribute("aria-label").includes(rows[index].properties.huge.integer));
       mark.dispatchEvent(new Event("pointermove"));
-      assert.ok(compareCard(doc,"huge").children.some(child=>child.textContent.includes(rows[index].properties.huge.integer)));
+      const tooltip = chart.parentElement.children.find(child => child.classList.contains("chart-tooltip"));
+      assert.ok(tooltip.textContent.includes(rows[index].properties.huge.integer));
     }
     assert.ok(Number(marks[0].getAttribute("cy"))>Number(marks[1].getAttribute("cy")));
   }
@@ -609,8 +612,10 @@ test("each field shows measured selection and separate original-layer statistics
   const rows=()=>card().querySelector("tbody").children.map(row=>row.children.map(displayedText));
   statistics().click();await nextTurn();
   assert.equal(fetch.mock.callCount(),2);
-  assert.deepEqual(rows(),[["Selected features","1",String(13/3),"9","3"],["Whole layer · Habitat","-12","50","100","20"],["Whole layer · Watersheds","0","50","100","20"]]);
-  const check=card().querySelectorAll("input").find(i=>i.getAttribute("aria-label")==="Show whole-layer mean for Watersheds");
+  assert.deepEqual(rows(),[["Minimum","1","-12","0"],["Mean","4.33333","50","50"],
+    ["Maximum","9","100","100"],["Valid readings","3","20","20"]]);
+  assert.equal(card().querySelector("tbody").children[1].children[1].title,String(13/3));
+  const check=card().querySelectorAll("input").find(i=>i.getAttribute("aria-label")==="Show whole-layer mean on plot · Watersheds");
   check.checked=true;check.dispatchEvent(new Event("change"));
   assert.match(displayedText(card()),/50 \(outside plot range\)/);
   compareChart(doc).querySelectorAll(".series-chart-point")[2].click();
@@ -619,13 +624,17 @@ test("each field shows measured selection and separate original-layer statistics
   assert.deepEqual(mapActions.at(-1),{zoom:samples[2].focus});
   c("jump-view").click();assert.deepEqual(c("table-body").children.map(row=>displayedText(row.children.at(-1))),["1","3","9"]);
   inspector.onSampleChange({state:"ready",message:"Ready",observations:samples.map(o=>o.sourceId==="catalog|habitat"?{...o,layerLabel:"Wetlands"}:o)},"labels");
-  c("plot-button").click();statistics().click();await nextTurn();
-  assert.deepEqual(rows().slice(1).map(row=>row[0]),["Whole layer · Wetlands","Whole layer · Watersheds"]);
+  c("plot-button").click();await nextTurn();
+  assert.equal(statistics().getAttribute("aria-expanded"),"true");
+  assert.deepEqual(card().querySelector("thead").children[0].children.slice(2).map(displayedText),
+    ["Whole layer · Wetlands","Whole layer · Watersheds"]);
   assert.equal(fetch.mock.callCount(),2,"Layer renames, selected features and views reuse cached benchmarks");
   for(const [features,expected] of [[[observation(11)],["Whole layer · Habitat"]],[[observation(12,"watersheds"),observation(8)],["Whole layer · Watersheds","Whole layer · Habitat"]]]){
     inspector.onSampleChange({state:"loading",message:"Reading",observations:[]});
     inspector.onSampleChange({state:"ready",message:"Ready",observations:features});
-    await nextTurn();assert.deepEqual(rows().slice(1).map(row=>row[0]),expected);
+    await nextTurn();
+    const headers=card().querySelector("thead").children[0].children.slice(2);
+    assert.deepEqual(headers.map(th=>th.title ? "Whole layer · "+th.title : th.textContent),expected);
   }
   assert.equal(fetch.mock.callCount(),2);
 });
@@ -642,7 +651,7 @@ test("overlapping clicks keep pending layer reads and retry only a failed layer"
   const loading = () => inspector.onSampleChange({state: "loading", message: "Reading", observations: []});
   const response = mean => Response.json([{field: "R1999", count: 1, mean, minimum: mean, maximum: mean}]);
   const card=()=>compareCard(documentContext,"R1999");
-  const sourceRows=()=>card().querySelector("tbody").children.slice(1).map(row=>row.children.map(displayedText));
+  const statisticRow=index=>card().querySelector("tbody").children[index].children.slice(2).map(displayedText);
   show(samples);
   inspector.onTimeSeriesRequested();
   card().querySelectorAll("button").find(button=>button.textContent==="Statistics").click();
@@ -653,12 +662,12 @@ test("overlapping clicks keep pending layer reads and retry only a failed layer"
   assert.deepEqual(requests.map(request => request.signal.aborted), [false, true]);
   requests[0].resolve(response(14));
   await nextTurn();
-  assert.equal(sourceRows()[0][2],"14");
+  assert.deepEqual(statisticRow(1),["14"]);
 
   show(samples);
   requests[2].resolve(Response.json({}, {status: 503}));
   await nextTurn();
-  assert.match(sourceRows()[1][1],/Could not read/);
+  assert.match(statisticRow(0)[1],/Could not read/);
   loading();
   show(samples);
   assert.deepEqual(requests.map(request => request.itemId), ["habitat", "watersheds", "watersheds", "watersheds"]);
@@ -672,5 +681,5 @@ test("overlapping clicks keep pending layer reads and retry only a failed layer"
   requests[3].resolve(response(98));
   requests[1].resolve(response(99));
   await nextTurn();
-  assert.deepEqual(sourceRows().map(row=>row[2]),["14","27"]);
+  assert.deepEqual(statisticRow(1),["14","27"]);
 });

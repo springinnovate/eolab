@@ -64,7 +64,7 @@ test("field plots align X coordinates across separate Y scales, retain exact wid
   const exactLabel = marks[1][1].getAttribute("aria-label");
   assert.ok(exactLabel.includes("Basin 101") && exactLabel.includes(String(first + 1n)));
   marks[1][1].dispatchEvent(new Event("focus"));
-  const tooltip = limit.children.find(child => child.classList.contains("chart-tooltip"));
+  const tooltip = charts[1].parentElement.children.find(child => child.classList.contains("chart-tooltip"));
   assert.equal(tooltip.textContent, exactLabel);
   marks[1][1].dispatchEvent(new Event("click"));
   assert.deepEqual(selected, [[1,"Limit"]]);
@@ -74,7 +74,7 @@ test("field plots align X coordinates across separate Y scales, retain exact wid
   assert.equal(doc.activeElement, marks[1][1]);
 
   const box = charts.map(c => c.getAttribute("viewBox"));
-  const slider = area.querySelector("input");
+  const slider = area.querySelectorAll("input").find(input => input.type === "range");
   assert.deepEqual([slider.min,slider.value,slider.max], ["224","304","672"]);
   slider.value = "448";
   slider.dispatchEvent(new Event("input"));
@@ -109,16 +109,30 @@ test("statistics use all selected Y values and preserve distinct original-source
   const chart = card.querySelector("svg");
   assert.equal(chart.querySelectorAll(".series-chart-point").length, 2);
   assert.equal(calls.length, 0);
-  card.querySelectorAll("button").find(button => button.textContent === "Statistics").click();
+  const statistics = card.querySelectorAll("button").find(button => button.textContent === "Statistics");
+  assert.equal(statistics.getAttribute("aria-expanded"), "false", "Statistics is an inline disclosure");
+  const guides = card.querySelectorAll("input").filter(input => input.type === "checkbox");
+  assert.equal(guides.length, 2, "both original layers offer a mean directly on the plot before opening Statistics");
+  guides[0].checked = true;
+  guides[0].dispatchEvent(new Event("change"));
   await nextTurn();
   assert.deepEqual(calls.map(source => [source.itemId, source.filter]), [["riverA",{}],["riverB",{}]]);
+  assert.equal(chart.querySelectorAll(".comparison-plot-mean-guide").length, 1);
+  assert.equal(statistics.getAttribute("aria-expanded"), "false");
+  statistics.click();
+  assert.equal(statistics.getAttribute("aria-expanded"), "true");
+  const disclosure = card.children.find(child => child.id === statistics.getAttribute("aria-controls"));
+  assert.equal(disclosure.hidden, false);
+  assert.equal(disclosure.getAttribute("popover"), null);
+  assert.ok(card.children.indexOf(disclosure) < card.children.indexOf(chart.parentElement));
   const table = card.querySelector("table");
   const rows = table.querySelector("tbody").children.map(row => row.children.map(cell => cell.textContent));
   assert.deepEqual(rows, [
-    ["Selected features","2","40","122","4"],
-    ["Whole layer · River · riverA","1","4","104","10"],
-    ["Whole layer · River · riverB","1","90","104","10"],
+    ["Minimum","2","1","1"], ["Mean","40","4","90"],
+    ["Maximum","122","104","104"], ["Valid readings","4","10","10"],
   ]);
+  assert.deepEqual(table.querySelector("thead").children[0].children.map(cell => cell.textContent),
+    ["", "Selection", "Whole layer · River · riverA", "Whole layer · River · riverB"]);
   const checkboxes = card.querySelectorAll("input").filter(input => input.type === "checkbox");
   for (const checkbox of checkboxes) {
     checkbox.checked = true;
@@ -129,11 +143,14 @@ test("statistics use all selected Y values and preserve distinct original-source
   const firstForm = card.querySelectorAll("button").find(button => button.textContent === "Statistics");
   firstForm.click();
   await nextTurn();
+  assert.equal(disclosure.hidden, true);
+  assert.equal(chart.querySelectorAll(".comparison-plot-mean-guide").length, 1, "closing the statistics keeps the guide on the plot");
   assert.equal(calls.length, 2, "reopening Statistics reuses original layer reads");
 
   view.render(comparison([{distance:20, Area:6}, {distance:null, Area:50}], ["Area"]));
-  const replacement = card.querySelector("table").querySelector("tbody").children[0];
-  assert.deepEqual(replacement.children.map(cell => cell.textContent), ["Selected features","6","28","50","2"],
+  firstForm.click();
+  const replacement = card.querySelector("table").querySelector("tbody").children;
+  assert.deepEqual(replacement.map(row => row.children[1].textContent), ["6","28","50","2"],
     "a new selection replaces the field summary even when both original sources and the Y field stay the same");
   assert.equal(calls.length, 2, "the original whole-layer numbers remain reusable");
 });
