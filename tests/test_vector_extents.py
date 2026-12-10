@@ -34,7 +34,7 @@ from eolab_app.source_files import (
 from eolab_app.vector.extents import read_selected_extent
 from eolab_jobs.client import JobResult, JobsClient
 
-from test_outline_jobs import outline_case
+from test_outline_jobs import fixture_layer_permissions, outline_case
 
 TOKEN = "test-outline-" + "a" * 40
 EXTENT = {"matched": 1, "bbox": [0.0, 0.0, 4.0, 4.0]}
@@ -76,6 +76,7 @@ def test_registered_extent_reads_original_filtered_features(
         input=json.dumps(
             {
                 "operation": "vector.selection-extent.v1",
+                "catalogInputs": fixture_layer_permissions(selection, "analyze"),
                 "inputs": {
                     "selection": descriptor,
                 },

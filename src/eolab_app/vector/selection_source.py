@@ -7,6 +7,7 @@ are checked against the source fields; feature readers apply them later.
 
 import asyncio
 
+from eolab_app.catalog.data_permissions import require_catalog_use
 from eolab_app.catalog_selection import (
     CatalogSelection,
     ResolvedCatalogSelection,
@@ -35,6 +36,8 @@ async def resolve_selection(
     ),
     uploads: VectorUploadStore | None = None,
     upload_owner: str | None = None,
+    *,
+    require_download: bool = False,
 ) -> ResolvedCatalogSelection:
     """Locate an authorized vector dataset and prepare its attribute filter.
 
@@ -50,6 +53,8 @@ async def resolve_selection(
             Callers never supply a filesystem path; the server locates the file.
         uploads: Browser-owned storage, required for uploaded selections.
         upload_owner: Server-derived browser identity for private uploads.
+        require_download: Also authorize the catalog item and its primary asset for
+            operations that deliver reusable original data.
 
     Returns:
         Server-only dataset path, driver, layer/filter selection, compiled OGR
@@ -58,6 +63,7 @@ async def resolve_selection(
     Raises:
         VectorFeatureError: If identity, calculated fields, source or predicate is invalid.
         VectorUploadError: If the upload is unavailable to this browser.
+        CatalogPermissionDenied: If the caller lacks the required catalog item or file permission.
     """
     if isinstance(request, UploadedVectorFilterRequest):
         if uploads is None or upload_owner is None:
@@ -94,6 +100,9 @@ async def resolve_selection(
         )
     item = await catalog.get_item(request)
     source = resolver.resolve(item)
+    if require_download:
+        await require_catalog_use(item, "downloads")
+        await require_catalog_use(item, "downloads", source.asset_key)
     if (
         source.source_format not in {"geopackage", "shapefile"}
         or source.source_path is None

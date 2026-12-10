@@ -5,17 +5,26 @@ import hashlib
 import json
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 from starlette.responses import Response
 
+from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+from eolab_app.catalog.job_access import recorded_catalog_session, sign_catalog_request
+from eolab_app.catalog_keys import CatalogKeyStore, SESSION_COOKIE
+from eolab_app.catalog.stac_api import read_access_item
 from eolab_app.catalog_selection import CatalogSelection
+from eolab_app.routes.catalog_permissions import create_jobs_catalog_router
+from eolab_jobs_protocol.catalog import CatalogSubject
 from eolab_app.main import create_app
 from eolab_app.routes.vector_sampling import create_vector_sampling_router
 from eolab_app.settings import load_settings
@@ -34,11 +43,16 @@ from eolab_app.vector.sources import MountedVectorResolver
 from eolab_jobs.client import JobsClient
 from job_service.configuration import Settings
 from job_service.executor import ExecutionResult
-from scheduled_jobs_support import ScheduledJobsApp, scheduled_jobs_app, scheduler_api
+from scheduled_jobs_support import (
+    SCHEDULER_TOKEN,
+    ScheduledJobsApp,
+    scheduled_jobs_app,
+    scheduler_api,
+)
 from test_processing_jobs import store
 
 # Real HTTP Catalog and two polygon features, including a hole and a typed filter.
-from test_outline_jobs import outline_case
+from test_outline_jobs import fixture_layer_permissions, outline_case
 
 TOKEN = "test-outline-" + "a" * 40
 MEASUREMENTS = {
@@ -47,7 +61,7 @@ MEASUREMENTS = {
 }
 
 
-@pytest.mark.parametrize("case", ["valid", "empty", "wrong-layer"])
+@pytest.mark.parametrize("case", ["valid", "empty", "wrong-layer", "unadmitted"])
 def test_registered_measurement_counts_original_filtered_features(
     outline_case: tuple,
     tmp_path: Path,
@@ -58,7 +72,7 @@ def test_registered_measurement_counts_original_filtered_features(
     Args:
         outline_case: HTTP Catalog and mounted polygons used by outline tests too.
         tmp_path: Readable fixture mount, injected only as deployment configuration.
-        case: Valid selection, empty predicate, or wrong native layer.
+        case: Valid selection, empty predicate, wrong native layer, or missing worker permission.
     """
     selection, _, url = outline_case
     if case == "empty":
@@ -83,6 +97,11 @@ def test_registered_measurement_counts_original_filtered_features(
         input=json.dumps(
             {
                 "operation": "vector.selection-measurement.v1",
+                "catalogInputs": (
+                    []
+                    if case == "unadmitted"
+                    else fixture_layer_permissions(selection, "analyze")
+                ),
                 "inputs": {
                     "selection": descriptor,
                 },
@@ -93,7 +112,13 @@ def test_registered_measurement_counts_original_filtered_features(
     )
     assert result.returncode == 0, result.stderr.decode()
     reply = json.loads(result.stdout)
-    if case == "wrong-layer":
+    if case == "unadmitted":
+        assert reply == {"ok": False}
+        assert (
+            "This dataset was not admitted for the calculation"
+            in result.stderr.decode()
+        )
+    elif case == "wrong-layer":
         assert reply["ok"]
         assert reply["value"]["measurements"] is None
         assert "identity changed" in reply["value"]["error"]
@@ -134,6 +159,7 @@ def test_measurement_contract_rejects_paths_and_inconsistent_results(
     "outcome",
     [
         "success",
+        "guarded",
         "empty",
         "full",
         "unauthorized",
@@ -197,8 +223,28 @@ def test_application_selects_only_through_jobs(
         )
         return httpx2.Response(202, json={"jobId": job_id, "status": status})
 
-    app = create_app(version_file_path, jobs_transport=httpx2.MockTransport(respond))
+    catalog_transport = None
+    if outcome == "guarded":
+        item = httpx2.get(
+            f"{catalog_url}/collections/{selection.collection_id}/items/{selection.item_id}"
+        ).json()
+        item["properties"][RULES_KEY] = [FolderRule(groups=("basins",)).model_dump()]
+        catalog_transport = httpx2.MockTransport(
+            lambda _: httpx2.Response(200, json=item)
+        )
+        monkeypatch.setattr(
+            CatalogKeyStore,
+            "active_groups",
+            lambda self, token: frozenset({"basins"} if token == "holder" else ()),
+        )
+    app = create_app(
+        version_file_path,
+        jobs_transport=httpx2.MockTransport(respond),
+        catalog_transport=catalog_transport,
+    )
     with TestClient(app) as browser:
+        if outcome == "guarded":
+            browser.cookies.set(SESSION_COOKIE, "holder")
         response = browser.post(
             "/api/vector-sampling/areas",
             json={
@@ -207,6 +253,8 @@ def test_application_selects_only_through_jobs(
                 "filter": selection.filter.model_dump(mode="json"),
             },
         )
+    if outcome in {"success", "guarded"}:
+        assert response.status_code == 200, response.text
     payload = json.loads(calls[0].content)
     assert payload["operation"] == "vector.selection-measurement.v1"
     assert payload["inputs"] == {
@@ -217,8 +265,7 @@ def test_application_selects_only_through_jobs(
     assert payload["executionTimeoutSeconds"] == 15
     assert payload["queueTimeoutSeconds"] == 30
     assert TOKEN not in response.text and str(tmp_path) not in response.text
-    if outcome == "success":
-        assert response.status_code == 200, response.text
+    if outcome in {"success", "guarded"}:
         assert response.json() == {
             **MEASUREMENTS,
             "selection": selection.model_dump(mode="json", by_alias=True),
@@ -407,13 +454,18 @@ def test_lasso_respects_jobs_timeout_ceiling(
             httpx2.AsyncClient(transport=httpx2.ASGITransport(app=jobs)) as client,
         ):
             await compare_selection_job(
-                JobsClient(client, settings.jobs_token),
+                JobsClient(
+                    client,
+                    settings.jobs_token,
+                    data_headers=partial(sign_catalog_request, SCHEDULER_TOKEN),
+                ),
                 "a" * 64,
                 LASSO_EXECUTION_SECONDS,
                 max_timeout_seconds=settings.jobs_max_timeout_seconds,
             )
 
-    asyncio.run(select())
+    with recorded_catalog_session(CatalogSubject(), None):
+        asyncio.run(select())
     assert execution_timeouts == [expected_timeout]
 
 
@@ -421,6 +473,7 @@ def test_users_queue_selections_ahead_of_waiting_outlines(
     outline_case: tuple,
     monkeypatch: pytest.MonkeyPatch,
     scheduled_jobs_app: ScheduledJobsApp,
+    scheduler_api: FastAPI,
 ) -> None:
     """Use the real Jobs HTTP manager to queue users, cancel one, and order work.
 
@@ -428,8 +481,9 @@ def test_users_queue_selections_ahead_of_waiting_outlines(
         outline_case: Valid path-free selection and expected outline.
         monkeypatch: Replaces only native execution with a controlled slow worker.
         scheduled_jobs_app: Jobs service connected to the shared scheduler.
+        scheduler_api: Private Jobs endpoint that checks the fixture catalog.
     """
-    selection, outline, _ = outline_case
+    selection, outline, url = outline_case
 
     async def scenario() -> None:
         """Hold one execution while several independent callers submit work."""
@@ -465,7 +519,15 @@ def test_users_queue_selections_ahead_of_waiting_outlines(
         async with (
             jobs_app.router.lifespan_context(jobs_app),
             httpx2.AsyncClient(transport=httpx2.ASGITransport(app=jobs_app)) as http,
+            httpx2.AsyncClient() as stac,
         ):
+            scheduler_api.include_router(
+                create_jobs_catalog_router(
+                    SCHEDULER_TOKEN,
+                    partial(read_access_item, stac, url),
+                    lambda _: AsyncMock(return_value=False),
+                )
+            )
             adapter = SelectionJobs(JobsClient(http, TOKEN))
             display = OutlineJobs(JobsClient(http, TOKEN))
             first = asyncio.create_task(adapter(selection))

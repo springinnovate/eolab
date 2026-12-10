@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from threading import Barrier
 from datetime import datetime, timedelta, timezone
 import asyncio
@@ -23,6 +24,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 import pytest
 
+from app_support import public_fixture_item
 from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistry
 from eolab_app.processing.stage_progress import stage_snapshot, stage_start
 from eolab_app.processing import model_runs
@@ -525,8 +527,8 @@ def test_application_starts_with_model_hydrology_without_registration(
     assert not list(sources.iterdir())
 
 
-@pytest.fixture
-def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
+@contextmanager
+def downstream_test_app(tmp_path: Path, store: Any) -> Iterator[Any]:
     """Compose downstream HTTP, real source readers, PostgreSQL and the native worker.
 
     Args:
@@ -551,7 +553,6 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
     from eolab_app.vector.models import ResolvedVectorSource
     from eolab_app.vector.sampling import VectorSamplingService
 
-    pytest.importorskip("ecoshard.geoprocessing.routing")
     sources, request, _ = downstream_fixture(tmp_path / "sources")
     references = {
         "values": request.values,
@@ -612,14 +613,36 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
                 "value": request.hydrology.model_dump(mode="json", by_alias=True)
             }
         definitions.append(ModelDefinition.model_validate(document))
+
+    async def lookup(collection: str, identifier: str) -> dict[str, Any]:
+        """Return the live fixture policy for an admitted catalog item.
+
+        Args:
+            collection: Catalog collection being checked.
+            identifier: Catalog item ID recorded by the recipe.
+
+        Returns:
+            The registered raster item, or the public policy for a configured vector.
+        """
+        return items.get(identifier) or await public_fixture_item(
+            collection, identifier
+        )
+
     service = ProcessingService(
         store,
         artifacts,
         model_authorizer=authorizer,
+        catalog_lookup=lookup,
         model_registry=ModelRegistry(tuple(definitions)),
         upload_storage=uploads,
     )
+    from eolab_app.catalog_keys import CatalogKeyStore
+    from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware
+
     app = FastAPI()
+    app.add_middleware(
+        CatalogPermissionMiddleware, keys=CatalogKeyStore(store.conninfo)
+    )
     app.include_router(create_processing_router(service))
     app.include_router(create_raster_uploads_router(RasterUploadStore(uploads, slots)))
     with TestClient(app, base_url="https://testserver") as client:
@@ -629,6 +652,70 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
             client.portal.call(slots.close)
             client.portal.call(native.close)
             client.portal.call(catalog.aclose)
+
+
+@pytest.fixture
+def downstream_boundary(tmp_path: Path, store: PostgresJobStore) -> Iterator[Any]:
+    """Provide the downstream HTTP and worker boundary for native routing tests.
+
+    Args:
+        tmp_path: Temporary source and result directory.
+        store: Disposable Processing database.
+
+    Yields:
+        The test client, native worker, bound inputs, catalog items and source paths.
+    """
+    pytest.importorskip("ecoshard.geoprocessing.routing")
+    with downstream_test_app(tmp_path, store) as boundary:
+        yield boundary
+
+
+def test_downstream_admits_analysis_using_configured_watersheds(
+    tmp_path: Path, store: PostgresJobStore
+) -> None:
+    """Queue downstream statistics on a values raster whose original pixels require a key.
+
+    Args:
+        tmp_path: Temporary mounted raster sources.
+        store: Real worker queue exposing the immutable input permissions.
+    """
+    from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+
+    with downstream_test_app(tmp_path, store) as (client, _, request, items, _):
+        items[request.values.item_id]["properties"][RULES_KEY] = [
+            FolderRule(
+                view="public", analyze="public", downloads="key_required"
+            ).model_dump(mode="json")
+        ]
+        body = model_request(
+            client,
+            "downstream-beneficiaries",
+            inputs={
+                "starting_mask": request.starting_mask.model_dump(
+                    mode="json", by_alias=True
+                ),
+                "values": request.values.model_dump(by_alias=True),
+            },
+            parameters={
+                "buffer_m": 0,
+                "wgs84_pixel_size": 1,
+                "travel_time_pixel_size_m": 100000,
+            },
+        )
+        job = submit(client, body)
+        owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
+        admitted = store.get(job["jobId"], owner)["catalog_inputs"]
+        assert job["status"] == "queued"
+        assert any(
+            use["item"] == request.hydrology.watersheds.item_id
+            and use["action"] == "analyze"
+            and use.get("asset") == "data"
+            for use in admitted
+        )
+        assert not any(
+            use["item"] == request.values.item_id and use["action"] == "downloads"
+            for use in admitted
+        )
 
 
 @pytest.mark.parametrize("change_source", [None, "private_values", "drawn_mask"])
@@ -923,8 +1010,13 @@ def model_boundary(boundary: Any, store: Any) -> Iterator[Any]:
     Yields:
         HTTP client, worker and application service for lifecycle tests.
     """
-    _, worker, _, artifacts, _ = boundary
-    service = ProcessingService(store, artifacts, model_authorizer=worker.authorizer)
+    _, worker, _, artifacts, catalog_app = boundary
+    service = ProcessingService(
+        store,
+        artifacts,
+        model_authorizer=worker.authorizer,
+        catalog_lookup=catalog_app.state.catalog_lookup,
+    )
     app = FastAPI()
     app.include_router(create_processing_router(service))
     with TestClient(app, base_url="https://testserver") as client:
@@ -1009,7 +1101,9 @@ def submit(
     return job
 
 
-def test_raster_calculator_publishes_an_owned_geotiff(model_boundary: Any) -> None:
+def test_raster_calculator_publishes_an_owned_geotiff(
+    model_boundary: Any, store: PostgresJobStore
+) -> None:
     """Submit, execute and download a two-binding formula through model Runs."""
 
     client, worker, _ = model_boundary
@@ -1063,6 +1157,21 @@ def test_raster_calculator_publishes_an_owned_geotiff(model_boundary: Any) -> No
     provenance_download = client.get(result["provenanceUrl"])
     assert provenance_download.status_code == 200, provenance_download.text
     provenance = provenance_download.json()
+    # A pre-migration run retains its checked recipe, including an unused catalog alias.
+    with psycopg.connect(store.conninfo) as connection:
+        connection.execute(
+            "UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=%s",
+            (job["jobId"],),
+        )
+    assert client.get(result["url"]).content == download.content
+    with psycopg.connect(store.conninfo) as connection:
+        connection.execute(
+            "UPDATE processing.jobs SET retained_metadata=NULL WHERE id=%s",
+            (job["jobId"],),
+        )
+    missing_inputs = client.get(result["url"])
+    assert missing_inputs.status_code == 403
+    assert "Run the calculation again" in missing_inputs.text
     assert provenance["grid"]["transform"] == result["grid"]["transform"]
     assert (
         provenance["inputs"]["calculation"]["expression"]
@@ -1467,6 +1576,62 @@ def test_outlet_run_publishes_catchment_and_locations(
     provenance = client.get(files["provenance"]["url"]).json()
     assert provenance["upstreamCells"] == 2
     assert provenance["outlet"]["distance_m"] > 600
+    from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+
+    service = model_boundary[2]
+    owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
+    protected_lease = client.portal.call(
+        service.download_model_artifact, owner, job_id, files["locations"]["artifactId"]
+    )
+    public_lease = client.portal.call(
+        service.download_model_artifact, owner, job_id, files["catchment"]["artifactId"]
+    )
+    child_request = {
+        **body,
+        "requestId": uuid4().hex,
+        "inputs": {
+            **body["inputs"],
+            "outlet": {
+                "selection": {
+                    "kind": "runArtifact",
+                    "jobId": job_id,
+                    "artifactId": files["locations"]["artifactId"],
+                    "layerName": "outlets",
+                    "filter": {"featureIds": ["1"]},
+                },
+                "fields": {},
+            },
+        },
+    }
+    child = submit(client, child_request, documents)
+    item["properties"][RULES_KEY] = [
+        FolderRule(
+            view="public", analyze="public", downloads="key_required"
+        ).model_dump(mode="json")
+    ]
+    assert client.get(url).json()["result"]["rows"] == rows
+    assert client.get(files["catchment"]["url"]).status_code == 200
+    for protected in (
+        files["locations"]["url"],
+        files["provenance"]["url"],
+        url + "/provenance",
+    ):
+        assert client.get(protected).status_code == 403, protected
+    assert not client.portal.call(service.transfer_heartbeat, protected_lease.lease_id)
+    assert client.portal.call(service.transfer_heartbeat, public_lease.lease_id)
+    assert client.portal.call(service.transfer_heartbeat, public_lease.lease_id, True)
+    assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 403
+    # Earlier editions stored only job-wide analysis access for this outlet.
+    with psycopg.connect(service.jobs.conninfo) as connection:
+        connection.execute(
+            "UPDATE processing.jobs SET catalog_input_version=1, summary=summary-'catalogOutputUses', "
+            "catalog_inputs=jsonb_path_query_array(catalog_inputs, '$[*] ? (@.action != \"downloads\")') "
+            "WHERE id=ANY(%s)",
+            ([job_id, child["jobId"]],),
+        )
+    assert client.get(url).json()["result"]["rows"] == rows
+    assert client.get(files["locations"]["url"]).status_code == 403
+    assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 403
 
 
 @pytest.mark.parametrize("source_origin", ["catalog", "drawing", "collaborative"])
@@ -1724,18 +1889,24 @@ def test_download_lease_keeps_readable_filename_after_result_expiry(
         ).fetchone()[0]
 
     def acquired_before_expiry(
-        identifier: str, requesting_owner: str
+        identifier: str,
+        requesting_owner: str,
+        catalog_subject: dict[str, str],
+        catalog_output: str,
     ) -> tuple[dict[str, Any], str]:
         """Return the lease already granted before result expiry.
 
         Args:
             identifier: Expected public model-run identity.
             requesting_owner: Original session hash.
+            catalog_subject: Session references to retain with this public download.
+            catalog_output: Selected file identity retained by the transfer.
 
         Returns:
             The owned result snapshot and active transfer lease.
         """
         assert identifier == job["jobId"] and requesting_owner == owner
+        assert catalog_subject == {}
         return row, lease
 
     monkeypatch.setattr(store, "acquire_transfer", acquired_before_expiry)
@@ -2284,6 +2455,7 @@ def test_model_vector_filter_preserves_catalog_selection(
     tmp_path: Path,
     model_id: str,
     second_source: str | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Clip or summarize selected original polygons and record the exact sources.
 
@@ -2293,6 +2465,7 @@ def test_model_vector_filter_preserves_catalog_selection(
         boundary: Existing vector-selection/catalog API fixture.
         tmp_path: Mounted fixture root.
         second_source: Optional second group member from a catalog layer or a drawing.
+        monkeypatch: Withdraw the second catalog member during admission or worker execution.
     """
     client, worker, _ = model_boundary
     source_client = boundary[0]
@@ -2332,8 +2505,6 @@ def test_model_vector_filter_preserves_catalog_selection(
                 ]
             if second_source == "all-empty":
                 selection["filter"] = east_selection["filter"]
-            if second_source == "missing":
-                east_selection["itemId"] = "missing-member"
         area = {
             "kind": "polygonGroup",
             "name": "Selected basins",
@@ -2350,9 +2521,25 @@ def test_model_vector_filter_preserves_catalog_selection(
             "area": area,
         },
     )
+    if second_source == "missing":
+        with monkeypatch.context() as catalog:
+            catalog.delitem(
+                source_client.app.state.vector_items, east_selection["itemId"]
+            )
+            rejected = post_model_run(client, body, documents)
+            assert rejected.status_code == 422
+            assert rejected.json()["detail"]["code"] == "source_unavailable"
     job = submit(client, body, documents)
-    assert client.portal.call(worker.run_once)
-    status = client.get(f"/api/processing/jobs/{job['jobId']}").json()
+    status_url = f"/api/processing/jobs/{job['jobId']}"
+    with monkeypatch.context() as catalog:
+        if second_source == "missing":
+            catalog.delitem(
+                source_client.app.state.vector_items, east_selection["itemId"]
+            )
+        assert client.portal.call(worker.run_once)
+        if second_source == "missing":
+            assert client.get(status_url).status_code == 403
+    status = client.get(status_url).json()
     if second_source in {"all-empty", "missing"}:
         assert status["status"] == "failed", status
         assert status["error"]["code"] == (

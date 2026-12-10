@@ -62,7 +62,8 @@ def test_summary_admission_preserves_validated_formulas() -> None:
         wholeRaster=True,
         calculations=[{"label": "Total", "expression": "sum(a)"}],
     )
-    service = ProcessingService(Mock(), Mock())
+    from app_support import public_fixture_item
+    service = ProcessingService(Mock(), Mock(), catalog_lookup=public_fixture_item)
     with patch(
         "eolab_app.processing.aggregate_models.compile_expression",
         side_effect=AssertionError("Already validated"),

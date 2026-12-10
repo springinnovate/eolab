@@ -1,6 +1,8 @@
 """Run admitted temporal data through real Processing jobs and raster publication."""
 
 import asyncio
+from functools import partial
+from eolab_app.catalog.stac_api import read_access_item
 from collections.abc import Iterator
 from contextlib import closing
 from copy import deepcopy
@@ -133,7 +135,12 @@ def temporal_boundary(
     )
     artifacts = LocalJobArtifacts(era5_archive.parent / "outputs", (era5_archive,))
     artifacts.initialize()
-    service = ProcessingService(store, artifacts, model_authorizer=authorizer)
+    service = ProcessingService(
+        store,
+        artifacts,
+        model_authorizer=authorizer,
+        catalog_lookup=partial(read_access_item, catalog_client, "http://catalog"),
+    )
     worker = ProcessingWorker(authorizer, store, artifacts, store.limits)
     app = FastAPI()
     app.include_router(create_processing_router(service))
@@ -336,6 +343,25 @@ def test_period_map_outputs_are_owned_reusable_rasters(
     child = client.get(f"/api/processing/jobs/{child['jobId']}").json()
     assert child["status"] == "ready", child
     assert float(child["result"]["rows"][0]["value"]) == 27
+
+    from unittest.mock import AsyncMock
+    from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+
+    service = temporal_boundary[2]
+    item = client.portal.call(service.catalog_lookup, *ITEM_KEY)
+    item["properties"][RULES_KEY] = [
+        FolderRule(
+            view="public", analyze="public", downloads="key_required"
+        ).model_dump(mode="json")
+    ]
+    service.catalog_lookup = AsyncMock(return_value=item)
+    status = client.get(f"/api/processing/jobs/{identifier}")
+    assert status.status_code == 200, status.text
+    assert status.json()["result"]["temporalCoverage"]["observationCount"] == 2
+    assert client.get(rasters["count"]["url"]).status_code == 200
+    assert client.get(rasters["raster"]["url"]).status_code == 403
+    assert client.get(f"/api/processing/jobs/{identifier}/result").status_code == 403
+    assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 403
 
 
 def test_new_run_reads_refreshed_values_without_changing_completed_outputs(

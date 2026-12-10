@@ -15,6 +15,7 @@ from eolab_app.catalog.asset_access import (
     CatalogAttachmentUnavailable,
 )
 from eolab_app.catalog.public_metadata import public_catalog_result
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.raster.errors import RasterFeatureError
 from eolab_app.raster.source_models import TemporalTimeChoices, TemporalTimeQuery
 from eolab_app.routes.http_disconnect import (
@@ -217,6 +218,7 @@ def create_catalog_router(
 
     @router.post(
         "/temporal-times",
+        dependencies=[catalog_read("view")],
         response_model=TemporalTimeChoices,
         response_model_exclude_none=True,
     )

@@ -11,6 +11,7 @@ from eolab_app.processing.aggregate_models import AggregateJobRequest
 from eolab_app.processing.job_events import PostgresJobEvents
 from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.service import ProcessingService
+from app_support import public_fixture_item
 from raster_source_support import SOURCE
 
 
@@ -27,6 +28,13 @@ def queued_row(identifier: str) -> dict[str, Any]:
     return dict(
         id=identifier,
         operation="raster.aggregate.v1",
+        catalog_inputs=[
+            {
+                "collection": SOURCE["collectionId"],
+                "item": SOURCE["itemId"],
+                "action": "analyze",
+            }
+        ],
         status="queued",
         spec={},
         created_at=now,
@@ -76,7 +84,11 @@ def test_submission_observes_committed_state_and_releases_capacity(mode: str) ->
 
         store.read_owned_jobs.side_effect = read
         service = ProcessingService(
-            store, Mock(), changes=hub, submission_wait_seconds=0.03
+            store,
+            Mock(),
+            catalog_lookup=public_fixture_item,
+            changes=hub,
+            submission_wait_seconds=0.03,
         )
         request = AggregateJobRequest(
             requestId="submission-wait-fixture",

@@ -13,6 +13,10 @@ from pydantic import (
     model_validator,
 )
 
+# Installed vector operations expose this catalog contract to the separate Jobs service.
+from eolab_app.catalog.selection_permissions import (
+    selected_catalog_uses as selected_catalog_uses,
+)
 from eolab_app.catalog_selection import (
     ArtifactVectorSelection,
     FeatureMatches,
@@ -368,7 +372,12 @@ async def deliver_intersection_result(
                 original, {}, VectorFilter(), required_area=shape(data["lasso"])
             )
         await deliver_lasso_features(
-            client, SPATIAL_READ_URL, headers, original, tuple(sorted(matches.ids))
+            client,
+            SPATIAL_READ_URL,
+            headers,
+            original,
+            tuple(sorted(matches.ids)),
+            locations_only=data["locationsOnly"],
         )
         return
     with _limit_memory():

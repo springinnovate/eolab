@@ -13,6 +13,9 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from eolab_app.calculated_fields import CalculatedField
+from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+from eolab_app.catalog_keys import CatalogKeyStore, SESSION_COOKIE
+from eolab_app.main import create_app
 from eolab_app.diagnostics.tracker import GetMapRequestTracker
 from eolab_app.rendering.render_queue import GeoServerRenderQueue
 from eolab_app.rendering.errors import PublishedLayerRequestError
@@ -57,6 +60,172 @@ def _feature_info_query(
     if include_bounds:
         query["vector_feature_bounds"] = "true"
     return query
+
+
+def test_catalog_inspection_chooses_geometry_from_current_asset_permissions(
+    configured_environment: None,
+    tmp_path: Path,
+    version_file_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Inspect the same filtered publication with and without its original-file permission.
+
+    Args:
+        configured_environment: Settings for the application and its internal services.
+        tmp_path: Location for the published test source.
+        version_file_path: Application version fixture.
+        monkeypatch: Supply a published layer and a matching browser group.
+    """
+    registry = PublishedVectorRegistry()
+    identity = ("eolab-mounted-vectors", "basins")
+    layer = "eolab:parcels"
+    registry.authorize(
+        layer,
+        ResolvedVectorSource(
+            "mounted", "geopackage", tmp_path / "basins.gpkg", "data", "parcels"
+        ),
+        "vector-polygon",
+        catalog_item=identity,
+    )
+    layer = registry.authorize_filter(
+        layer,
+        VectorFilter(
+            enabled=True,
+            rules=[
+                {"field": "name", "operator": "eq", "value": "Habitat"},
+                {
+                    "operator": "intersects",
+                    "layerId": "050b3219-bcc2-490f-914a-105f3ddffef8",
+                    "source": {
+                        "collectionId": identity[0],
+                        "itemId": "boundary",
+                        "assetKey": "data",
+                        "layerName": "mask",
+                        "filter": {"rules": []},
+                    },
+                },
+            ],
+        ),
+        spatial_ranges="7",
+    )
+    monkeypatch.setattr("eolab_app.main.PublishedVectorRegistry", lambda: registry)
+    monkeypatch.setattr(
+        CatalogKeyStore,
+        "active_groups",
+        lambda self, token: frozenset({"basins"}) if token == "holder" else frozenset(),
+    )
+    rule = FolderRule(
+        view="public", analyze="public", downloads="key_required", groups=("basins",)
+    ).model_dump()
+    item = {
+        "collection": identity[0],
+        "id": identity[1],
+        "properties": {},
+        "assets": {"data": {RULES_KEY: [rule]}},
+    }
+    source_shape = {
+        "type": "Polygon",
+        "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]],
+    }
+
+    def feature_info(request: httpx2.Request) -> httpx2.Response:
+        """Return the representation selected by the application's upstream WMS request.
+
+        Args:
+            request: Proxy-approved feature inspection.
+
+        Returns:
+            A synthetic GeoServer response with the requested fields and representation.
+        """
+        query = (
+            dict(parse_qsl(request.content.decode()))
+            if request.content
+            else dict(request.url.params)
+        )
+        if query["request"].lower() == "getmap":
+            return httpx2.Response(
+                200, headers={"content-type": "image/png"}, content=b"fixture"
+            )
+        media_type = query["info_format"]
+        if media_type == "application/vnd.eolab.feature-info+json":
+            assert "eolabOmitPointBounds:true" in query.get("format_options", "").split(
+                ";"
+            )
+        geometry = source_shape if media_type == "application/json" else None
+        return httpx2.Response(
+            200,
+            headers={"content-type": media_type},
+            json={
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "id": "parcels.7",
+                        "geometry": geometry,
+                        "properties": {"name": "Habitat"},
+                    }
+                ],
+            },
+        )
+
+    app = create_app(
+        version_file_path,
+        catalog_transport=httpx2.MockTransport(
+            lambda request: httpx2.Response(
+                200,
+                json=(
+                    {
+                        **item,
+                        "id": "boundary",
+                        "properties": {
+                            RULES_KEY: [
+                                FolderRule(
+                                    view="disabled", analyze="public"
+                                ).model_dump()
+                            ]
+                        },
+                    }
+                    if request.url.path.endswith("/boundary")
+                    else item
+                ),
+            )
+        ),
+        geoserver_transport=httpx2.MockTransport(feature_info),
+    )
+    query = _feature_info_query(layer, include_bounds=False)
+    with TestClient(app, base_url="https://site.test") as browser:
+        map_query = {
+            key: query[key]
+            for key in (
+                "service",
+                "version",
+                "layers",
+                "styles",
+                "srs",
+                "bbox",
+                "width",
+                "height",
+                "format",
+            )
+        }
+        mapped = browser.get(
+            "/geoserver/eolab/wms", params={**map_query, "request": "GetMap"}
+        )
+        assert mapped.status_code == 200, mapped.text
+        for token, expected in [
+            (None, None),
+            ("holder", source_shape),
+            ("other", None),
+        ]:
+            if token:
+                browser.cookies.set(SESSION_COOKIE, token)
+            response = browser.get("/geoserver/eolab/wms", params=query)
+            assert response.status_code == 200, response.text
+            (feature,) = response.json()["features"]
+            assert feature["geometry"] == expected
+            assert feature["id"] == "parcels.7" and feature["properties"] == {
+                "name": "Habitat"
+            }
 
 
 @pytest.mark.parametrize(

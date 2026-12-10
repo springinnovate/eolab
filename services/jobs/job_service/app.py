@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from job_service.configuration import Settings, load_settings
+from eolab_jobs_protocol.catalog import JobCatalogAccess, read_catalog_request
 from job_service.manager import JobError, JobManager
 from job_service.scheduler import SchedulerClient
 from job_service.operations_registry import OPERATIONS
@@ -136,9 +137,48 @@ def create_app(
         transport=scheduler_transport,
         trust_env=False,
     )
+    async def check_catalog(access: JobCatalogAccess) -> None:
+        """Require the app to authorize the job's original datasets against current policy.
+
+        Args:
+            access: Exact original sources and the current caller's session references.
+
+        Raises:
+            JobError: Source access is denied or the catalog authority is unavailable.
+        """
+        try:
+            response = await scheduler_http.post(
+                "http://app:8000/_internal/jobs/catalog-access",
+                json=access.model_dump(exclude_defaults=True),
+            )
+            if response.status_code == 403:
+                raise JobError(
+                    "forbidden",
+                    "Your current access does not allow this use of the dataset.",
+                )
+            response.raise_for_status()
+        except httpx2.HTTPError as error:
+            raise JobError(
+                "capacity", "Dataset permissions are unavailable."
+            ) from error
+
+    async def catalog_context(request: Request) -> JobCatalogAccess:
+        """Read only session references authenticated for this exact Jobs request."""
+        try:
+            return read_catalog_request(
+                configuration.scheduler_token,
+                request.method,
+                request.url.path,
+                await request.body(),
+                request.headers.get("X-EOLab-Catalog"),
+            )
+        except ValueError as error:
+            raise HTTPException(403, "Invalid catalog delegation") from error
+
     manager = JobManager(
         configuration,
         SchedulerClient(scheduler_http) if configuration.scheduler_token else None,
+        check_catalog,
     )
 
     @asynccontextmanager
@@ -215,6 +255,7 @@ def create_app(
         """
         status = {
             "not_found": 404,
+            "forbidden": 403,
             "conflict": 409,
             "capacity": 503,
             "invalid_request": 422,
@@ -357,7 +398,12 @@ def create_app(
             except ValueError:
                 raise HTTPException(403, "Invalid scheduling credentials") from None
         snapshot = await manager.submit(
-            owner, idempotency_key, payload, scheduling_group=group, urgency=urgency
+            owner,
+            idempotency_key,
+            payload,
+            scheduling_group=group,
+            urgency=urgency,
+            catalog_access=await catalog_context(request),
         )
         response.headers["Location"] = f"{PREFIX}/{snapshot.jobId}"
         return snapshot
@@ -437,7 +483,7 @@ def create_app(
         return manager.cancel(owner, job_id)
 
     @app.get(f"{PREFIX}/{{job_id}}/result", response_model=JobResult, responses=errors)
-    async def result(job_id: UUID, owner: Owner) -> JobResult:
+    async def result(job_id: UUID, owner: Owner, request: Request) -> JobResult:
         """Retrieve owned successful output.
 
         Args:
@@ -450,7 +496,7 @@ def create_app(
         Raises:
             JobError: If unavailable or not succeeded.
         """
-        return manager.result(owner, job_id)
+        return await manager.result(owner, job_id, await catalog_context(request))
 
     @app.delete(f"{PREFIX}/{{job_id}}", status_code=204, responses=errors)
     async def delete_job(job_id: UUID, owner: Owner) -> Response:

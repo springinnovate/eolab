@@ -5,7 +5,7 @@ import json
 import logging
 import math
 import re
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 from uuid import UUID, uuid4
 
 import httpx2
@@ -109,6 +109,7 @@ class JobsClient:
         token: str,
         *,
         scheduler_token: str = "",
+        data_headers: Callable[[str, str, bytes], dict[str, str]] | None = None,
         urgency: Urgency = Urgency.NORMAL,
     ) -> None:
         """Bind transport and credentials for the internal Compose Jobs service.
@@ -116,11 +117,13 @@ class JobsClient:
         Args:
             client: Dedicated HTTP pool, closed by its composition owner.
             token: Private caller credential, never an operation input.
+            data_headers: Sign this request's data-access context in the calling application.
             scheduler_token: Server credential permitting trusted scheduling metadata on admission.
             urgency: Start class selected by the feature that owns this client.
         """
         self.client = client
         self._token = token
+        self._data_headers = data_headers
         self._scheduler_token = scheduler_token
         self._urgency = urgency
 
@@ -148,6 +151,10 @@ class JobsClient:
             ValueError: For malformed JSON or oversized responses.
         """
         headers = {"Authorization": f"Bearer {self._token}"}
+        if self._data_headers:
+            headers.update(
+                self._data_headers(method, "/api/jobs" + suffix, body or b"")
+            )
         if body is not None:
             headers["Content-Type"] = "application/json"
         if key is not None:

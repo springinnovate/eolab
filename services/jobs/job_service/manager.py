@@ -4,6 +4,8 @@ import asyncio
 import hashlib
 import json
 from itertools import islice
+from collections.abc import Awaitable, Callable
+from eolab_jobs_protocol.catalog import JobCatalogAccess, CatalogUse
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -23,7 +25,7 @@ from job_service.models import (
     JobStatus,
     SubmitJob,
 )
-from job_service.operations_registry import OPERATIONS
+from job_service.operations_registry import OPERATIONS, vector_catalog_inputs
 from job_service.runner import MAX_MESSAGE_BYTES
 from job_service.scheduler import SchedulerClient, WorkerGrant
 
@@ -60,6 +62,7 @@ class JobRecord:
         sequence: Submission order used to break priority ties and paginate jobs.
         queue_deadline: Monotonic time after which a waiting job expires.
         execution_seconds: Maximum duration of the child process.
+        catalog_inputs: Original catalog datasets and allowed operations retained with the result.
         cancellation: Signal requesting termination of a running operation.
         result: Validated output, present only after successful execution.
         finished_clock: Monotonic completion time used to expire retained results.
@@ -73,6 +76,7 @@ class JobRecord:
     sequence: int
     queue_deadline: float
     execution_seconds: float
+    catalog_inputs: tuple[CatalogUse, ...] = ()
     cancellation: asyncio.Event = field(default_factory=asyncio.Event)
     result: JobResult | None = None
     finished_clock: float | None = None
@@ -91,14 +95,19 @@ class JobManager:
     """
 
     def __init__(
-        self, settings: Settings, scheduler: SchedulerClient | None = None
+        self,
+        settings: Settings,
+        scheduler: SchedulerClient | None = None,
+        check_catalog: Callable[[JobCatalogAccess], Awaitable[None]] | None = None,
     ) -> None:
         """Initialize empty, non-durable state.
 
         Args:
             settings: Validated deployment capacity and timeout policy.
+            check_catalog: Live catalog policy check for the exact datasets and requesting session.
             scheduler: Authenticated scheduler. Without it, submissions return a capacity error.
         """
+        self.check_catalog = check_catalog
         self.settings = settings
         self.scheduler = scheduler
         self.claim_lock = asyncio.Lock()
@@ -165,6 +174,13 @@ class JobManager:
             raise JobError("not_found", "Job not found")
         return record
 
+    async def _authorize(self, access: JobCatalogAccess) -> None:
+        """Require current permissions before queueing work or serving an owned vector result."""
+        if access.inputs:
+            if self.check_catalog is None:
+                raise JobError("capacity", "Dataset permissions are unavailable.")
+            await self.check_catalog(access)
+
     async def submit(
         self,
         owner: str,
@@ -173,6 +189,7 @@ class JobManager:
         *,
         scheduling_group: str | None = None,
         urgency: int = 1,
+        catalog_access: JobCatalogAccess = JobCatalogAccess(),
     ) -> JobSnapshot:
         """Queue an operation or return the job from an identical submission retry.
 
@@ -186,6 +203,7 @@ class JobManager:
             request: Validated HTTP request.
             scheduling_group: Server-derived browser group, or the authenticated caller's own turn.
             urgency: Trusted start class, defaulting to normal for direct calls.
+            catalog_access: Authenticated caller context, anonymous for direct Jobs clients.
 
         Returns:
             A copy of the new or previously accepted job's current status.
@@ -199,6 +217,28 @@ class JobManager:
                 request.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
             ).encode()
         ).hexdigest()
+        operation = OPERATIONS.get(request.operation)
+        if operation is None:
+            raise JobError("invalid_request", "Unknown installed operation")
+        try:
+            inputs = operation.input_model.model_validate(request.inputs)
+        except ValidationError:
+            raise JobError(
+                "invalid_request", "Invalid operation inputs; see the operation schema"
+            ) from None
+        if self.scheduler is None:
+            raise JobError(
+                "capacity", "The shared job scheduler is unavailable; retry later"
+            )
+        uses = vector_catalog_inputs(request.operation, inputs)
+        if getattr(inputs, "readLease", None) or getattr(inputs, "spatialRead", None):
+            if not catalog_access.handoff:
+                raise JobError(
+                    "forbidden",
+                    "This source must be submitted by its owning application.",
+                )
+            uses = tuple(dict.fromkeys((*uses, *catalog_access.inputs)))
+        await self._authorize(catalog_access.model_copy(update={"inputs": uses}))
         request_key = (owner, key)
         while pending := self.pending_admissions.get(request_key):
             pending_fingerprint, done = pending
@@ -215,22 +255,25 @@ class JobManager:
                 raise JobError(
                     "conflict", "Idempotency key already used for different inputs"
                 )
+            await self._authorize(
+                catalog_access.model_copy(update={"inputs": record.catalog_inputs})
+            )
             return record.snapshot.model_copy(deep=True)
-        operation = OPERATIONS.get(request.operation)
-        if operation is None:
-            raise JobError("invalid_request", "Unknown installed operation")
-        try:
-            inputs = operation.input_model.model_validate(request.inputs)
-        except ValidationError:
-            raise JobError(
-                "invalid_request", "Invalid operation inputs; see the operation schema"
-            ) from None
         # The child validates the same operation inputs and supplies omitted defaults.
         # Bound the exact private message before reserving a scheduler ticket.
         try:
             payload = json.dumps(
                 {
                     "operation": request.operation,
+                    **(
+                        {
+                            "catalogInputs": [
+                                use.model_dump(exclude_none=True) for use in uses
+                            ]
+                        }
+                        if uses
+                        else {}
+                    ),
                     "inputs": inputs.model_dump(
                         mode="json", by_alias=True, exclude_unset=True
                     ),
@@ -268,10 +311,6 @@ class JobManager:
             >= self.settings.record_capacity
         ):
             raise JobError("capacity", "Job capacity is busy; retry later")
-        if self.scheduler is None:
-            raise JobError(
-                "capacity", "The shared job scheduler is unavailable; retry later"
-            )
         job_id = uuid4()
         snapshot = JobSnapshot(
             jobId=job_id,
@@ -325,6 +364,7 @@ class JobManager:
             self.sequence,
             queue_deadline,
             execution,
+            catalog_inputs=uses,
         )
         self.keys[request_key] = job_id
         self.wake.set()
@@ -431,12 +471,15 @@ class JobManager:
         self.wake.set()
         return record.snapshot.model_copy(deep=True)
 
-    def result(self, owner: str, job_id: UUID) -> JobResult:
-        """Return a successful retained result.
+    async def result(
+        self, owner: str, job_id: UUID, catalog_access: JobCatalogAccess
+    ) -> JobResult:
+        """Return a successful retained result after checking current access to its datasets.
 
         Args:
             owner: Authenticated principal.
             job_id: Job identity.
+            catalog_access: Authenticated current session supplied by the application.
 
         Returns:
             Result copy.
@@ -449,6 +492,9 @@ class JobManager:
             raise JobError(
                 "conflict", "Job has no successful result; inspect its status"
             )
+        await self._authorize(
+            catalog_access.model_copy(update={"inputs": record.catalog_inputs})
+        )
         return record.result.model_copy(deep=True)
 
     def delete(self, owner: str, job_id: UUID) -> None:

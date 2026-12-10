@@ -40,10 +40,10 @@ from eolab_app.saved_maps.sharing import (
     MapRevisionRequest,
     PublicationReview,
 )
+from eolab_app.routes.catalog_session import map_session_cookie_name
 from eolab_app.routes.shared_map_access import (
     SharedMapAccess,
     MapPassword,
-    map_session_cookie_name,
 )
 
 

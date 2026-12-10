@@ -189,6 +189,7 @@ class PostgresJobStore:
         Version 27 records whether each attempt started as interactive.
         Version 28 allows live executor requests to wait for capacity without a deadline.
         Version 29 keeps private reusable attachments outside the public result metadata.
+        Version 30 retains catalog permissions independently of input files and scratch data.
         An up-to-date database is checked without changing its contents.
 
         Raises:
@@ -197,7 +198,7 @@ class PostgresJobStore:
         """
 
         resources = files("eolab_jobs")
-        latest_version = 29
+        latest_version = 31
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("SELECT to_regnamespace('processing') AS namespace")
             if cursor.fetchone()["namespace"] is None:
@@ -673,7 +674,7 @@ class PostgresJobStore:
                         (owner, [item.request_key for item in submissions]),
                     )
                     work_cursor.execute(
-                        "SELECT id,work_key,status,(status='queued' OR "
+                        "SELECT id,work_key,status,catalog_inputs,(status='queued' OR "
                         "(lease_until>now())) AS can_join "
                         "FROM processing.jobs WHERE work_key=ANY(%s) AND status IN ('queued','running')",
                         (work_keys,),
@@ -682,6 +683,14 @@ class PostgresJobStore:
                 requests = {row["request_key"]: row for row in existing_rows}
                 work = {row["work_key"]: row for row in work_cursor.fetchall()}
             for item in submissions:
+                if isinstance(
+                    item.prepared, ProcessingError
+                ) and item.prepared.code in {
+                    "catalog_permission_denied",
+                    "catalog_unavailable",
+                }:
+                    outcomes.append(item.prepared)
+                    continue
                 existing = requests.get(item.request_key)
                 if existing:
                     if (
@@ -723,6 +732,21 @@ class PostgresJobStore:
                     outcomes.append(error)
                     continue
                 shared = work.get(expected.work_key)
+                catalog_inputs = [
+                    use.model_dump(exclude_none=True) for use in expected.catalog_inputs
+                ]
+                if shared and (
+                    shared["catalog_inputs"] is None
+                    or shared["catalog_inputs"] != catalog_inputs
+                ):
+                    outcomes.append(
+                        ProcessingError(
+                            "previous_attempt_stopping",
+                            "A calculation with different source permissions is still active. Try again shortly.",
+                            409,
+                        )
+                    )
+                    continue
                 if shared and not shared["can_join"]:
                     outcomes.append(
                         ProcessingError(
@@ -772,6 +796,7 @@ class PostgresJobStore:
                             retained_seconds or self.limits.metadata_ttl_seconds,
                             retained_seconds,
                             Jsonb(expected.input_uploads),
+                            Jsonb(catalog_inputs),
                         )
                     )
 
@@ -780,6 +805,7 @@ class PostgresJobStore:
                             "id": job_id,
                             "status": "queued",
                             "can_join": True,
+                            "catalog_inputs": catalog_inputs,
                         }
                 group = expected.scheduling_group
                 if (
@@ -813,8 +839,8 @@ class PostgresJobStore:
             with cursor.connection.pipeline():
                 if new_jobs:
                     cursor.executemany(
-                        "INSERT INTO processing.jobs(id,expires_at,status,spec,reserved_bytes,summary,operation,work_key,retained_metadata,metadata_ttl_seconds,result_ttl_seconds,input_uploads) "
-                        "VALUES (%s,now()+%s*interval '1 second','queued',%s,0,%s,%s,%s,%s,%s,%s,%s)",
+                        "INSERT INTO processing.jobs(id,expires_at,status,spec,reserved_bytes,summary,operation,work_key,retained_metadata,metadata_ttl_seconds,result_ttl_seconds,input_uploads,catalog_inputs,catalog_input_version) "
+                        "VALUES (%s,now()+%s*interval '1 second','queued',%s,0,%s,%s,%s,%s,%s,%s,%s,%s,2)",
                         new_jobs,
                     )
                 if new_subscribers:
@@ -1529,6 +1555,7 @@ class PostgresJobStore:
                 WHERE consumer.id=%s AND consumer.attempt_id=%s AND consumer.status='running'
                   AND consumer.lease_until>clock_timestamp() AND consumer.work_key IS NULL
                   AND p.status='ready' AND p.expires_at>clock_timestamp() AND p.work_key IS NULL
+                  AND consumer.catalog_inputs @> p.catalog_inputs
                   AND p.private_attachment IS NOT NULL AND p.private_attachment->>'request_key'=%s
                 ORDER BY p.private_attachment->>'training_key', p.updated_at DESC, p.id
                 ), grants AS (
@@ -1705,14 +1732,72 @@ class PostgresJobStore:
             )
             return {row["cache_key"]: row["payload"] for row in cursor.fetchall()}
 
+    def catalog_parent(self, subscriber_id: str) -> dict[str, Any] | None:
+        """Find the source permissions of a parent referenced by a retained calculation.
+
+        Args:
+            subscriber_id: Run handle read from a stored calculation's private input.
+
+        Returns:
+            The parent calculation ID and its catalog requirements, if still retained.
+        """
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT j.id AS job_id,j.operation,j.summary,j.artifact,j.retained_metadata,j.catalog_inputs,j.catalog_input_version FROM processing.job_subscribers s "
+                "JOIN processing.jobs j ON j.id=s.job_id WHERE s.id=%s",
+                (subscriber_id,),
+            )
+            return cursor.fetchone()
+
+    def historical_job(self, identifier: str) -> dict[str, Any] | None:
+        """Read the saved worker plan and model invocation for an older calculation.
+
+        Args:
+            identifier: Internal calculation ID obtained from an authorized job,
+                transfer, or a parent of that calculation.
+
+        Returns:
+            The computation record needed to identify its catalog inputs, if retained.
+        """
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT id,operation,spec,retained_metadata FROM processing.jobs WHERE id=%s",
+                (identifier,),
+            )
+            return cursor.fetchone()
+
+    def transfer_catalog_record(self, lease: str) -> dict[str, Any] | None:
+        """Return a live transfer's originating session and underlying catalog permissions.
+
+        Args:
+            lease: Opaque server-issued transfer identity.
+
+        Returns:
+            Its current job and session references, or None once released or expired.
+        """
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT j.id AS job_id,j.operation,j.summary,j.artifact,j.retained_metadata,j.catalog_inputs,j.catalog_input_version,t.catalog_subject,t.catalog_output "
+                "FROM processing.transfers t JOIN processing.jobs j ON j.id=t.job_id "
+                "WHERE t.id=%s AND t.expires_at>now()",
+                (lease,),
+            )
+            return cursor.fetchone()
+
     def acquire_transfer(
-        self, identifier: str, owner: str
+        self,
+        identifier: str,
+        owner: str,
+        catalog_subject: dict[str, str] | None = None,
+        catalog_output: str | None = None,
     ) -> tuple[dict[str, Any], str]:
         """Atomically acquire a result lease before worker expiry can remove it.
 
         Args:
             identifier: Owned ready job.
             owner: Current session hash.
+            catalog_subject: Non-redeemable browser session references for checking later reads.
+            catalog_output: Opaque file ID or result/provenance selector to recheck when renewing.
 
         Returns:
             Job metadata and renewable opaque transfer ID.
@@ -1754,8 +1839,15 @@ class PostgresJobStore:
                 )
             lease = uuid4().hex
             cursor.execute(
-                "INSERT INTO processing.transfers VALUES (%s,%s,now()+%s*interval '1 second')",
-                (lease, row["job_id"], self.limits.transfer_seconds),
+                "INSERT INTO processing.transfers(id,job_id,expires_at,catalog_subject,subscriber_id,catalog_output) VALUES (%s,%s,now()+%s*interval '1 second',%s,%s,%s)",
+                (
+                    lease,
+                    row["job_id"],
+                    self.limits.transfer_seconds,
+                    Jsonb(catalog_subject or {}),
+                    identifier,
+                    catalog_output,
+                ),
             )
             return row, lease
 
@@ -1778,8 +1870,8 @@ class PostgresJobStore:
         """
         with self._transaction() as cursor:
             cursor.execute(
-                "SELECT j.* FROM processing.subscribed_jobs j "
-                "JOIN processing.transfers t ON t.job_id=j.job_id "
+                "SELECT j.*,t.catalog_subject FROM processing.subscribed_jobs j "
+                "JOIN processing.transfers t ON t.job_id=j.job_id AND t.subscriber_id=j.id "
                 "WHERE j.id=%s AND t.id=%s AND t.expires_at>now() "
                 "AND j.status='ready' AND j.expires_at>now()",
                 (identifier, lease),

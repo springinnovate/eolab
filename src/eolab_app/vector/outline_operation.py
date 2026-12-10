@@ -36,10 +36,15 @@ MAX_OUTLINE_GEOMETRY_BYTES = 256 * 1024
 
 
 class OutlineInput(BaseModel):
-    """Identify a vector selection and its private owner when outlining an upload."""
+    """Request polygon outlines or location markers for one authorized vector selection.
+
+    locationsOnly keeps polygon coordinates in the worker. Returning polygon
+    outlines requires download access to the target catalog item and its asset.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     selection: VectorSelection
+    locationsOnly: bool = False
     uploadOwner: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     spatialRead: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     readLease: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
@@ -167,6 +172,7 @@ async def _calculate_outline(inputs: OutlineInput) -> OutlineResult:
                 inputs.selection,
                 VectorUploadStore(UPLOAD_MOUNT, max_bytes=None),
                 inputs.uploadOwner,
+                require_download=not inputs.locationsOnly,
             )
         from eolab_app.vector.spatial_read import load_spatial_read
         resolved = await load_spatial_read(client, resolved, inputs.spatialRead)
@@ -175,6 +181,9 @@ async def _calculate_outline(inputs: OutlineInput) -> OutlineResult:
                 "The selected vector identity changed; select it again."
             )
         result = OutlineResult.model_validate_json(
-            json.dumps(build_outline(resolved), allow_nan=False)
+            json.dumps(
+                build_outline(resolved, locations_only=inputs.locationsOnly),
+                allow_nan=False,
+            )
         )
         return result

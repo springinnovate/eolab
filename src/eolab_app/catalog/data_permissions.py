@@ -1,14 +1,20 @@
 """Authorize use of an authoritative catalog item or attachment before serving its contents."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from pydantic import TypeAdapter, ValidationError
+from eolab_jobs_protocol.catalog import (
+    CatalogUse,
+    CatalogSubject,
+    current_worker_catalog,
+)
 
-from eolab_app.catalog.asset_access import get_asset_source_href
+from eolab_app.catalog.asset_access import get_asset_source_href, primary_asset_keys
 from eolab_app.catalog.folder_access import (
     Action,
     CLOSED,
@@ -36,11 +42,35 @@ class CatalogDataRequest:
 
     action: Action | None
     allows: GrantLookup
+    subject: CatalogSubject = CatalogSubject()
+    observed: set[CatalogUse] | None = None
 
 
 current_catalog_request: ContextVar[CatalogDataRequest | None] = ContextVar(
     "current_catalog_request", default=None
 )
+
+
+@contextmanager
+def catalog_read_scope(action: Action) -> Iterator[None]:
+    """Authorize catalog reads for one operation using the requesting session.
+
+    Args:
+        action: Provider permission required by the operation.
+
+    Yields:
+        The declared use for source reads and their signed worker handoffs.
+        A caller outside an HTTP request retains its existing access context.
+    """
+    context = current_catalog_request.get()
+    if context is None:
+        yield
+        return
+    token = current_catalog_request.set(replace(context, action=action))
+    try:
+        yield
+    finally:
+        current_catalog_request.reset(token)
 
 
 def reserved_source(href: str | None) -> bool:
@@ -117,35 +147,111 @@ async def require_catalog_use(
     Raises:
         CatalogPermissionDenied: If policy, credentials or the action cannot grant access.
     """
+    request = current_catalog_request.get()
+    worker = current_worker_catalog.get()
+    use = action or (worker[0] if worker else request.action if request else None)
     rules = catalog_rules(item, asset_key)
+    if worker:
+        if (
+            use == "shared_maps"
+            or CatalogUse(
+                collection=item["collection"],
+                item=item["id"],
+                action=use,
+                asset=asset_key,
+            )
+            not in worker[1]
+        ):
+            raise CatalogPermissionDenied(
+                "This dataset was not admitted for the calculation."
+            )
+        if any(getattr(rule, use) == "disabled" for rule in rules):
+            raise CatalogPermissionDenied(
+                "The provider has disabled this use of the dataset."
+            )
+        return bool(rules)
+    if (
+        request
+        and request.observed is not None
+        and use in {"analyze", "view", "downloads"}
+    ):
+        request.observed.add(
+            CatalogUse(
+                collection=item["collection"],
+                item=item["id"],
+                action=use,
+                asset=asset_key,
+            )
+        )
     if not rules:
         return False
-    request = current_catalog_request.get()
-    use = action or (request.action if request else None)
     if use is not None:
-        if permits(rules, use, frozenset()):
-            return True
-        if request and await request.allows(
-            (item["collection"], item["id"]), use, rules, asset_key
+        # The published layer grants mapping and analysis of its primary files.
+        # Each original download still needs a grant for that specific asset.
+        grant_asset = asset_key
+        if (
+            asset_key
+            and use in {"view", "analyze"}
+            and asset_key in primary_asset_keys(item)
         ):
+            grant_asset = None
+        if await _allows_catalog_action(item, use, rules, grant_asset):
             return True
     raise CatalogPermissionDenied(
         "Your current access does not allow this use of the dataset."
     )
 
 
+async def _allows_catalog_action(
+    item: dict[str, Any],
+    action: Action,
+    rules: tuple[FolderRule, ...],
+    asset_key: str | None,
+) -> bool:
+    """Check one browser permission without adding it to a calculation's required inputs.
+
+    Args:
+        item: Authoritative catalog item whose identity scopes any session grant.
+        action: Use being considered for this response.
+        rules: Effective folder rules for the item or attachment.
+        asset_key: Specific attachment for an asset-scoped permission.
+
+    Returns:
+        Whether public access or this session permits the action.
+    """
+    request = current_catalog_request.get()
+    return permits(rules, action, frozenset()) or bool(
+        request
+        and await request.allows(
+            (item["collection"], item["id"]), action, rules, asset_key
+        )
+    )
+
+
+async def can_download_catalog_source(item: dict[str, Any]) -> bool:
+    """Decide whether this browser may receive original data from the layer's primary files.
+
+    Args:
+        item: Authoritative catalog item contributing the data being delivered.
+
+    Returns:
+        True when both the item and each file making up its primary dataset permit
+        downloads. Checking an optional representation adds no required worker grant.
+    """
+    for asset_key in (None, *primary_asset_keys(item)):
+        if not await _allows_catalog_action(
+            item, "downloads", catalog_rules(item, asset_key), asset_key
+        ):
+            return False
+    return True
+
+
 async def catalog_action_choices(
     item: dict[str, Any], rules: tuple[FolderRule, ...], asset_key: str | None = None
 ) -> dict[str, bool]:
     """Return the four choices available to this browser for these admitted folder rules."""
-    request = current_catalog_request.get()
     allowed: dict[str, bool] = {}
     actions: tuple[Action, ...] = ("view", "analyze", "downloads", "shared_maps")
     for action in actions:
-        allowed[action] = permits(rules, action, frozenset()) or bool(
-            request
-            and await request.allows(
-                (item["collection"], item["id"]), action, rules, asset_key
-            )
-        )
+        allowed[action] = await _allows_catalog_action(item, action, rules, asset_key)
     return allowed

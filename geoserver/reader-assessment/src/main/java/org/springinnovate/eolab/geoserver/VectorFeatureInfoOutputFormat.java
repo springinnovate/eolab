@@ -106,7 +106,9 @@ public final class VectorFeatureInfoOutputFormat extends GetFeatureInfoOutputFor
             collections.add(new RetypingFeatureCollection(simple,
                     SimpleFeatureTypeBuilder.retype(schema, fields)));
         }
-        new FeatureBoundsWriter(geoServer).write(collections, output,
+        boolean omitPointBounds = Boolean.parseBoolean(String.valueOf(
+                request.getGetMapRequest().getFormatOptions().get("eolabOmitPointBounds")));
+        new FeatureBoundsWriter(geoServer, omitPointBounds).write(collections, output,
                 results.getNumberOfFeatures(), false);
     }
 
@@ -141,13 +143,17 @@ public final class VectorFeatureInfoOutputFormat extends GetFeatureInfoOutputFor
     /** Preserve GeoServer attribute encoding while replacing geometry with geographic bounds. */
     private static final class FeatureBoundsWriter
             extends GeoJSONFeatureWriter<SimpleFeatureType, SimpleFeature> {
+        private final boolean omitPointBounds;
+
         /**
          * Connect the standard GeoJSON encoder to the current formatting settings.
          *
          * @param geoServer current GeoServer configuration
+         * @param omitPointBounds omit extents that disclose original point coordinates
          */
-        FeatureBoundsWriter(GeoServer geoServer) {
+        FeatureBoundsWriter(GeoServer geoServer, boolean omitPointBounds) {
             super(geoServer);
+            this.omitPointBounds = omitPointBounds;
         }
 
         /** @return false because geographic feature bounds are written explicitly */
@@ -186,7 +192,7 @@ public final class VectorFeatureInfoOutputFormat extends GetFeatureInfoOutputFor
          */
         @Override
         protected void writeExtraFeatureProperties(Feature feature, GeoJSONBuilder writer) {
-            ReferencedEnvelope bounds = getGeographicBounds((SimpleFeature) feature);
+            ReferencedEnvelope bounds = getGeographicBounds((SimpleFeature) feature, omitPointBounds);
             if (bounds == null) {
                 writer.key("bbox").value(null);
             } else {
@@ -206,11 +212,12 @@ public final class VectorFeatureInfoOutputFormat extends GetFeatureInfoOutputFor
      * deliberately favors including the feature over choosing the wrong wrapped half.
      *
      * @param feature current feature with its result CRS, which may differ from the source CRS
+     * @param omitPointBounds withhold the original locations of point-only features
      * @return geographic bounds, or null for missing, invalid or unprojectable coordinates
      */
-    private static ReferencedEnvelope getGeographicBounds(SimpleFeature feature) {
+    private static ReferencedEnvelope getGeographicBounds(SimpleFeature feature, boolean omitPointBounds) {
         Geometry geometry = (Geometry) feature.getDefaultGeometry();
-        if (geometry == null || geometry.isEmpty()) return null;
+        if (geometry == null || geometry.isEmpty() || (omitPointBounds && geometry.getDimension() == 0)) return null;
         boolean[] finite = {true};
         geometry.apply(new CoordinateSequenceFilter() {
             @Override

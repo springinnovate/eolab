@@ -20,6 +20,7 @@ from eolab_app.processing.habitat_earth_engine import HabitatInterpolation
 from eolab_app.processing.models import ProcessingError
 from eolab_jobs.scheduling import RequestSlots
 from eolab_app.routes.admin_auth import create_administrator_dependency
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.http_disconnect import (
     HttpClientDisconnectedError,
     run_until_http_disconnect,
@@ -143,7 +144,10 @@ def create_habitat_admin_router(
     router = APIRouter(
         tags=["Ecosystem Condition administration"],
         route_class=HabitatAdminRoute,
-        dependencies=[Depends(create_administrator_dependency(password))],
+        dependencies=[
+            Depends(create_administrator_dependency(password)),
+            catalog_read("analyze"),
+        ],
     )
 
     @router.post("/api/admin/habitat/cache-coverage")

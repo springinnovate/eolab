@@ -9,7 +9,26 @@ from datetime import datetime, timezone
 from pathlib import PurePath
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
+import httpx2
 from pydantic import TypeAdapter
+from eolab_app.catalog.vector_contract import CatalogVectorRequest
+from eolab_app.catalog.data_permissions import CatalogPermissionDenied, CatalogSubject
+from eolab_jobs_protocol.catalog import CATALOG_USES, CatalogUse
+from eolab_app.catalog.job_access import (
+    CatalogInputUnavailable,
+    CatalogLookup,
+    SubjectGrants,
+    check_catalog_inputs,
+    current_catalog_subject,
+    recorded_catalog_session,
+)
+from eolab_app.processing.catalog_access import (
+    calculation_catalog_inputs,
+    historical_catalog_inputs,
+    model_output_catalog_uses,
+    parent_artifacts,
+    stored_output_catalog_uses,
+)
 from eolab_app.processing.artifact_manifest import read_artifact_manifest
 
 from eolab_app.processing.shared_calculations import (
@@ -340,6 +359,8 @@ class ProcessingService:
         jobs: JobStore,
         artifacts: JobArtifactStore,
         *,
+        catalog_lookup: CatalogLookup | None = None,
+        subject_grants: SubjectGrants | None = None,
         changes: JobChanges | None = None,
         submission_wait_seconds: float = 0.45,
         model_registry: ModelRegistry | None = None,
@@ -348,13 +369,18 @@ class ProcessingService:
         upload_storage: UploadStorage | None = None,
         areas: CatalogSelectionReader | None = None,
         operation_submission_dependencies: Mapping[str, object] | None = None,
-        read_filter_drawing: Callable[[str, DrawingReference], Awaitable[tuple[SummaryPolygon, ...]]] | None = None,
+        read_filter_drawing: (
+            Callable[[str, DrawingReference], Awaitable[tuple[SummaryPolygon, ...]]]
+            | None
+        ) = None,
     ) -> None:
         """Configure job storage, source access and the installed model library.
 
         Args:
             jobs: Durable job and admission adapter.
             artifacts: Confined result-file adapter.
+            subject_grants: Resolve live session permissions when an internal reader presents a transfer lease.
+            catalog_lookup: Read current catalog policies for the admitted input identities.
             changes: Lifecycle-managed owned-job notification provider.
             submission_wait_seconds: Observation budget per calculation submission,
                 finite and non-negative; zero gives immediate acknowledgement. The final
@@ -377,6 +403,8 @@ class ProcessingService:
         """
         if submission_wait_seconds < 0 or not math.isfinite(submission_wait_seconds):
             raise ValueError("Submission wait must be finite and non-negative")
+        self.subject_grants = subject_grants
+        self.catalog_lookup = catalog_lookup
         self.jobs = jobs
         self.artifacts = artifacts
         self.changes = changes
@@ -395,6 +423,216 @@ class ProcessingService:
             operation_submission_dependencies or {}
         )
         self._upload_admission_lock = asyncio.Lock()
+
+    async def _require_catalog_inputs(
+        self, inputs: tuple[CatalogUse, ...], *, admission: bool = False
+    ) -> tuple[CatalogUse, ...]:
+        """Require the current session to have each recorded catalog permission.
+
+        Args:
+            inputs: The underlying catalog items and the operations performed on them.
+            admission: Report a missing source as an invalid new input, preserving the model submission contract.
+
+        Returns:
+            Exact permitted item and primary file uses for the worker or output reader.
+
+        Raises:
+            ProcessingError: A dataset is unavailable, its policy denies access, or the catalog is offline.
+        """
+        if not inputs:
+            return ()
+        if self.catalog_lookup is None:
+            raise ProcessingError(
+                "catalog_unavailable", "Dataset permissions are unavailable.", 503
+            )
+        try:
+            return await check_catalog_inputs(inputs, self.catalog_lookup)
+        except CatalogPermissionDenied as error:
+            if admission and isinstance(error, CatalogInputUnavailable):
+                raise ProcessingError("source_unavailable", str(error), 422) from error
+            raise ProcessingError(
+                "catalog_permission_denied", str(error), 403
+            ) from error
+        except (httpx2.HTTPError, ValueError) as error:
+            raise ProcessingError(
+                "catalog_unavailable", "Dataset permissions are unavailable.", 503
+            ) from error
+
+    async def _job_inputs(
+        self, row: dict[str, Any], selector: str | None = None
+    ) -> tuple[CatalogUse, ...]:
+        """Check current access to the original datasets of an owned job or leased result.
+
+        Args:
+            row: Job returned by the ownership or transfer boundary.
+            selector: Requested file ID or reserved result/provenance selector when serving a file.
+
+        Returns:
+            The permissions a calculation using this result must inherit.
+
+        Raises:
+            ProcessingError: Access was withdrawn or an older result has unknown sources.
+        """
+        inputs = await self._stored_catalog_inputs(row)
+        if selector is not None:
+            inputs = tuple(
+                dict.fromkeys((*inputs, *stored_output_catalog_uses(row, selector)))
+            )
+        return await self._require_catalog_inputs(inputs)
+
+    async def _stored_catalog_inputs(
+        self, row: dict[str, Any]
+    ) -> tuple[CatalogUse, ...]:
+        """Collect the original catalog permissions for a job, following saved parent runs when needed.
+
+        Args:
+            row: A job already selected by the ownership or live transfer boundary.
+
+        Returns:
+            The catalog permissions recorded at admission or recovered from retained plans.
+
+        Raises:
+            ProcessingError: A pre-migration calculation no longer identifies all its sources.
+        """
+        unavailable = ProcessingError(
+            "catalog_permission_denied",
+            "The original dataset permissions for this older result are unavailable. Run the calculation again.",
+            403,
+        )
+        uses: dict[CatalogUse, None] = {}
+        pending = [row]
+        visited: set[str] = set()
+        while pending:
+            current = pending.pop()
+            recorded = current["catalog_inputs"]
+            # PostgreSQL marks pre-file records explicitly. Current admission also supplies
+            # complete permissions directly to callers before a row needs an internal job ID.
+            if recorded is not None and current.get("catalog_input_version") != 1:
+                uses.update(dict.fromkeys(CATALOG_USES.validate_python(recorded)))
+                continue
+            if current["job_id"] in visited:
+                continue
+            visited.add(current["job_id"])
+            job = await asyncio.to_thread(self.jobs.historical_job, current["job_id"])
+            try:
+                dependencies = historical_catalog_inputs(job) if job else None
+            except (ValueError, KeyError, TypeError, ProcessingError) as error:
+                raise unavailable from error
+            if recorded is not None and dependencies is None:
+                # Older Habitat fit lineage is already included in its durable admission.
+                uses.update(dict.fromkeys(CATALOG_USES.validate_python(recorded)))
+                continue
+            if dependencies is None:
+                raise unavailable
+            direct, parent_ids = dependencies
+            uses.update(dict.fromkeys(direct))
+            for identifier, artifact_id in parent_ids:
+                parent = await asyncio.to_thread(self.jobs.catalog_parent, identifier)
+                if parent is None:
+                    raise unavailable
+                uses.update(
+                    dict.fromkeys(stored_output_catalog_uses(parent, artifact_id))
+                )
+                pending.append(parent)
+        return tuple(uses)
+
+    async def _job_status(
+        self, row: dict[str, Any], *, lifecycle_only_on_denial: bool = False
+    ) -> dict[str, Any]:
+        """Return authorized job data or acknowledge an owner's cancellation or deletion.
+
+        Args:
+            row: Result from the job ownership boundary.
+            lifecycle_only_on_denial: Allow an owner to confirm cleanup after losing catalog access.
+
+        Returns:
+            Full status for an entitled caller. A cleanup acknowledgement contains only
+            the job ID, operation, lifecycle state, and any outstanding undo deadline.
+
+        Raises:
+            ProcessingError: The catalog cannot be reached or does not authorize a data read.
+        """
+        try:
+            await self._job_inputs(row)
+        except ProcessingError as error:
+            if not lifecycle_only_on_denial or error.code not in {
+                "catalog_permission_denied",
+                "catalog_unavailable",
+            }:
+                raise
+            status = {
+                "jobId": row["id"],
+                "operation": row["operation"],
+                "status": row["status"],
+            }
+            if row["status"] == "deleted" and row.get("deletion_undo_until"):
+                status["deletionUndo"] = {
+                    "deletionId": row["deletion_id"],
+                    "expiresAt": row["deletion_undo_until"],
+                }
+            return status
+        return serialize_processing_job(row)
+
+    async def _accessible_rows(
+        self, rows: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Filter job history to the runs the caller is currently permitted to read.
+
+        Args:
+            rows: Owned job records in the requested display order.
+
+        Returns:
+            The accessible rows, preserving that order.
+
+        Raises:
+            ProcessingError: The current policies could not be checked.
+        """
+        accessible = []
+        for row in rows:
+            try:
+                await self._job_inputs(row)
+            except ProcessingError as error:
+                if error.code != "catalog_permission_denied":
+                    raise
+            else:
+                accessible.append(row)
+        return accessible
+
+    async def _catalog_inputs_for_request(
+        self,
+        owner: str,
+        operation: str,
+        rasters: tuple[RasterAnalysisSourceReference | TemporalIntervalSelection, ...],
+        selections: dict[str, ModelVectorSelection],
+        *,
+        configured_vectors: tuple[CatalogVectorRequest, ...] = (),
+    ) -> tuple[CatalogUse, ...]:
+        """Authorize direct datasets and inherit permissions from selected private run files.
+
+        Args:
+            owner: Processing session entitled to the selected parent runs.
+            operation: Installed operation whose outputs will be shared.
+            rasters: All primary and additional raster inputs.
+            selections: Vector inputs and selections referenced by spatial predicates.
+            configured_vectors: Catalog layers fixed by the installed operation.
+
+        Returns:
+            Catalog permissions inherited by this calculation and any run using its outputs.
+
+        Raises:
+            ProcessingError: A selected dataset or parent run is unavailable.
+        """
+        direct = calculation_catalog_inputs(
+            operation,
+            rasters,
+            selections.values(),
+            configured_vectors=configured_vectors,
+        )
+        uses = dict.fromkeys(await self._require_catalog_inputs(direct, admission=True))
+        for identifier, artifact_id in parent_artifacts(rasters, selections.values()):
+            row = await asyncio.to_thread(self.jobs.get, identifier, owner)
+            uses.update(dict.fromkeys(await self._job_inputs(row, artifact_id)))
+        return tuple(sorted(uses, key=lambda use: (use.collection, use.item, use.action, use.asset or "")))
 
     async def _recover_habitat_preparation_request(
         self, request_id: str, request_hash: str
@@ -424,6 +662,7 @@ class ProcessingService:
                 "That request ID already belongs to different preparation inputs.",
                 409,
             )
+        await self._job_inputs(existing)
         return serialize_habitat_input_preparation(existing)
 
     async def _admit_habitat_input_preparation(
@@ -480,6 +719,15 @@ class ProcessingService:
                 "The Ecosystem Condition input configuration changed. Start a new preparation request.",
                 409,
             )
+        prepared = replace(
+            prepared,
+            catalog_inputs=await self._catalog_inputs_for_request(
+                HABITAT_PREPARATION_OWNER,
+                prepared.operation,
+                (),
+                {"area": request.selection},
+            ),
+        )
         await self.areas.resolve_for_sampling(request.selection)
         operation = get_model_operation(HABITAT_PREPARATION_OPERATION)
         if operation.before_queue is not None:
@@ -560,6 +808,7 @@ class ProcessingService:
                     "That request ID already belongs to a different bulk preparation.",
                     409,
                 )
+            await self._job_inputs(existing)
             return serialize_habitat_input_preparation(existing)
 
         areas: dict[bytes, HabitatInputPreparationRequest] = {}
@@ -572,7 +821,7 @@ class ProcessingService:
                 100,
                 before,
             )
-            for row in rows:
+            for row in await self._accessible_rows(rows):
                 inputs = get_retained_habitat_preparation_inputs(row)
                 if inputs is None:
                     continue
@@ -609,6 +858,15 @@ class ProcessingService:
             HabitatBulkPreparationInputs(
                 requestId=request.requestId, areas=tuple(areas.values())
             )
+        )
+        prepared = replace(
+            prepared,
+            catalog_inputs=await self._catalog_inputs_for_request(
+                HABITAT_PREPARATION_OWNER,
+                prepared.operation,
+                (),
+                {area.requestId: area.selection for area in areas.values()},
+            ),
         )
         row = await asyncio.to_thread(
             self.jobs.submit,
@@ -655,7 +913,10 @@ class ProcessingService:
             before,
         )
         return {
-            "jobs": [serialize_habitat_input_preparation(row) for row in rows[:limit]],
+            "jobs": [
+                serialize_habitat_input_preparation(row)
+                for row in await self._accessible_rows(rows[:limit])
+            ],
             "nextCursor": (
                 encode_model_run_cursor(rows[limit - 1]) if len(rows) > limit else None
             ),
@@ -677,6 +938,7 @@ class ProcessingService:
             self.jobs.get, identifier, HABITAT_PREPARATION_OWNER
         )
         require_operation(row, HABITAT_PREPARATION_OPERATIONS)
+        await self._job_inputs(row)
         return serialize_habitat_input_preparation(row)
 
     async def cancel_habitat_input_preparation(self, identifier: str) -> dict[str, Any]:
@@ -698,11 +960,10 @@ class ProcessingService:
             self.jobs.get, identifier, HABITAT_PREPARATION_OWNER
         )
         require_operation(row, HABITAT_PREPARATION_OPERATIONS)
-        return serialize_habitat_input_preparation(
-            await asyncio.to_thread(
-                self.jobs.cancel, identifier, HABITAT_PREPARATION_OWNER
-            )
+        updated = await asyncio.to_thread(
+            self.jobs.cancel, identifier, HABITAT_PREPARATION_OWNER
         )
+        return await self._job_status(updated, lifecycle_only_on_denial=True)
 
     async def retry_habitat_input_preparation(
         self, identifier: str, request_id: str
@@ -871,7 +1132,7 @@ class ProcessingService:
                     "That request ID has different model inputs.",
                     409,
                 )
-            return serialize_processing_job(existing)
+            return await self._job_status(existing)
         return None
 
     async def _admit_model_run(
@@ -897,12 +1158,32 @@ class ProcessingService:
         saved_filters = bind_saved_drawing_filters(request.inputs)
         calculation, invocation = build_model_calculation_request(request, self.model_registry)
         operation = get_model_operation(invocation.model.definition.steps[0].operation)
+        source = operation.source(calculation) if operation.source is not None else None
+        additional_references = (
+            operation.extra_sources(calculation) if operation.extra_sources else {}
+        )
+        selections = operation.vector_selections(calculation)
+        raster_sources = tuple(
+            reference
+            for reference in (source, *additional_references.values())
+            if reference is not None
+        )
+        catalog_inputs = await self._catalog_inputs_for_request(
+            owner,
+            operation.id,
+            raster_sources,
+            selections,
+            configured_vectors=(
+                operation.configured_vectors(calculation)
+                if operation.configured_vectors
+                else ()
+            ),
+        )
         timing_work = None
         if operation.before_queue is not None:
             timing_work = await operation.before_queue(
                 calculation, self.operation_submission_dependencies.get(operation.id)
             )
-        source = operation.source(calculation) if operation.source is not None else None
         polygons: dict[str, AggregateArea] = {}
         polygons_by_reference: dict[PolygonAreaReference, AggregateArea] = {}
         for role, reference in operation.polygon_inputs(calculation).items():
@@ -934,9 +1215,6 @@ class ProcessingService:
         additional_sources: dict[
             str, tuple[int, int, int, int] | JobInputFile | UploadRecord
         ] = {}
-        additional_references = (
-            operation.extra_sources(calculation) if operation.extra_sources else {}
-        )
         if additional_references:
             for name, additional_source in additional_references.items():
                 try:
@@ -975,10 +1253,19 @@ class ProcessingService:
             )
         prepared = replace(
             prepared,
+            catalog_inputs=catalog_inputs,
+            summary={
+                **prepared.summary,
+                "catalogOutputUses": {
+                    name: [use.model_dump(exclude_none=True) for use in uses]
+                    for name, uses in model_output_catalog_uses(
+                        operation, calculation, prepared.summary["outputs"]
+                    ).items()
+                },
+            },
             presentation={"utcOffsetMinutes": request.utcOffsetMinutes},
             urgency=Urgency.BACKGROUND,
         )
-        selections = operation.vector_selections(calculation)
         references = model_vector_input_references(invocation.inputs)
         if references:
             prepared = replace(prepared, input_references=tuple(references.values()))
@@ -1004,13 +1291,9 @@ class ProcessingService:
             request_hash,
             selections,
             upload_owner,
-            tuple(
-                reference
-                for reference in (source, *additional_references.values())
-                if reference is not None
-            ),
+            raster_sources,
         )
-        return serialize_processing_job(row)
+        return await self._job_status(row)
 
     async def _capture_model_raster_metadata(
         self,
@@ -1480,6 +1763,7 @@ class ProcessingService:
             ProcessingError: If the job is unavailable to this session or its metadata expired.
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner)
+        await self._job_inputs(row)
         document_kind = "run-yaml" if run else "model-yaml"
         return export_model_job_yaml(row, run=run), build_model_download_filename(
             row, document_kind, "document.yaml", "application/yaml"
@@ -1509,7 +1793,7 @@ class ProcessingService:
             owner,
             {"label": request.label},
         )
-        return serialize_processing_job(updated)
+        return await self._job_status(updated)
 
     async def get_model_invocation(self, owner: str, identifier: str) -> dict[str, Any]:
         """Read a run's original setup for inspection or duplication.
@@ -1526,6 +1810,7 @@ class ProcessingService:
                 is no longer available.
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner, include_input_names=True)
+        await self._job_inputs(row)
         invocation = read_model_invocation(row).model_dump(mode="json", by_alias=True)
         return {**invocation, "vectorInputNames": row["vector_input_names"]}
 
@@ -1557,7 +1842,10 @@ class ProcessingService:
             decode_model_run_cursor(cursor),
         )
         return {
-            "jobs": [serialize_processing_job(row) for row in rows[:limit]],
+            "jobs": [
+                serialize_processing_job(row)
+                for row in await self._accessible_rows(rows[:limit])
+            ],
             "nextCursor": (
                 encode_model_run_cursor(rows[limit - 1]) if len(rows) > limit else None
             ),
@@ -1663,6 +1951,15 @@ class ProcessingService:
         operation = get_model_operation("raster.clip.v1")
         prepared = operation.queue(request, {})
         try:
+            prepared = replace(
+                prepared,
+                catalog_inputs=await self._catalog_inputs_for_request(
+                    owner,
+                    operation.id,
+                    (operation.source(request),),
+                    operation.vector_selections(request),
+                ),
+            )
             prepared = await self.capture_input_file(
                 owner, operation.source(request), prepared
             )
@@ -1691,9 +1988,9 @@ class ProcessingService:
                     "That request ID has different clip inputs.",
                     409,
                 )
-            return serialize_processing_job(existing)
+            return await self._job_status(existing)
         require_operation(row, operation.id)
-        return serialize_processing_job(row)
+        return await self._job_status(row)
 
     async def submit_calculation_inputs(
         self, owner: str, request: AggregateJobRequest, upload_owner: str | None = None
@@ -1751,11 +2048,12 @@ class ProcessingService:
                 upload_owner,
                 (get_model_operation("raster.aggregate.v1").source(request),),
             )
-        return (
-            await self._observe_submitted_calculations(
-                owner, [serialize_processing_job(row)]
-            )
-        )[0]
+        (observed,) = await self._observe_submitted_calculations(
+            owner, [await self._job_status(row)]
+        )
+        if isinstance(observed, ProcessingError):
+            raise observed
+        return observed
 
     async def build_calculation_submission(
         self,
@@ -1811,6 +2109,18 @@ class ProcessingService:
         try:
             prepared = await self.capture_input_file(
                 owner, operation.source(request), prepared
+            )
+        except ProcessingError as error:
+            return JobSubmission(request.requestId, request_hash, operation.id, error)
+        try:
+            prepared = replace(
+                prepared,
+                catalog_inputs=await self._catalog_inputs_for_request(
+                    owner,
+                    operation.id,
+                    (operation.source(request),),
+                    operation.vector_selections(request),
+                ),
             )
         except ProcessingError as error:
             return JobSubmission(request.requestId, request_hash, operation.id, error)
@@ -1871,17 +2181,16 @@ class ProcessingService:
             results = await asyncio.to_thread(
                 self.jobs.submit_batch, owner, submissions
             )
-        return await self._observe_submitted_calculations(
-            owner,
-            [
-                (
-                    result
-                    if isinstance(result, ProcessingError)
-                    else serialize_processing_job(result)
-                )
-                for result in results
-            ],
-        )
+        outcomes = []
+        for result in results:
+            if isinstance(result, ProcessingError):
+                outcomes.append(result)
+                continue
+            try:
+                outcomes.append(await self._job_status(result))
+            except ProcessingError as error:
+                outcomes.append(error)
+        return await self._observe_submitted_calculations(owner, outcomes)
 
     async def _observe_submitted_calculations(
         self, owner: str, outcomes: list[dict[str, Any] | ProcessingError]
@@ -1924,8 +2233,18 @@ class ProcessingService:
         try:
             while True:
                 status = await self.read_job_statuses(owner, identifiers)
+                for unavailable in status["unavailableJobIds"]:
+                    snapshots[unavailable] = ProcessingError(
+                        "job_unavailable",
+                        "This calculation is no longer available.",
+                        403,
+                    )
                 snapshots.update({job["jobId"]: job for job in status["jobs"]})
-                if all(snapshots[key]["status"] not in active for key in identifiers):
+                if all(
+                    isinstance(snapshots[key], ProcessingError)
+                    or snapshots[key]["status"] not in active
+                    for key in identifiers
+                ):
                     break
                 remaining = deadline - loop.time()
                 if remaining <= 0:
@@ -1951,7 +2270,7 @@ class ProcessingService:
             Public lifecycle and ready download links.
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner)
-        return serialize_processing_job(row)
+        return await self._job_status(row)
 
     async def read_queue_activity(self) -> QueueActivity:
         """Return the shared queue totals for display on the map.
@@ -1976,7 +2295,9 @@ class ProcessingService:
         rows = await asyncio.to_thread(
             self.jobs.list_owned, owner, RASTER_JOB_OPERATIONS
         )
-        return [serialize_processing_job(row) for row in rows]
+        return [
+            serialize_processing_job(row) for row in await self._accessible_rows(rows)
+        ]
 
     async def read_job_statuses(
         self, owner: str, identifiers: list[str]
@@ -1994,7 +2315,7 @@ class ProcessingService:
         rows = await asyncio.to_thread(self.jobs.read_owned_jobs, owner, identifiers)
         by_id = {
             row["id"]: row
-            for row in rows
+            for row in await self._accessible_rows(rows)
             if row.get("operation") in PUBLIC_JOB_OPERATIONS
         }
         requested = list(dict.fromkeys(identifiers))
@@ -2022,7 +2343,7 @@ class ProcessingService:
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner)
         require_operation(row, MODEL_OPERATION)
-        return serialize_processing_job(
+        return await self._job_status(
             await asyncio.to_thread(
                 self.jobs.extend_result_lifetime,
                 identifier,
@@ -2053,14 +2374,15 @@ class ProcessingService:
                 await asyncio.to_thread(self.jobs.get, identifier, owner),
                 MODEL_OPERATION,
             )
-        return serialize_processing_job(
+        return await self._job_status(
             await asyncio.to_thread(
                 self.jobs.cancel,
                 identifier,
                 owner,
                 delete,
                 MODEL_DELETION_UNDO_SECONDS if undo else 0,
-            )
+            ),
+            lifecycle_only_on_denial=True,
         )
 
     async def resolve_model_deletion(
@@ -2083,14 +2405,15 @@ class ProcessingService:
         require_operation(
             await asyncio.to_thread(self.jobs.get, identifier, owner), MODEL_OPERATION
         )
-        return serialize_processing_job(
+        return await self._job_status(
             await asyncio.to_thread(
                 self.jobs.resolve_deletion,
                 identifier,
                 owner,
                 deletion_id,
                 restore,
-            )
+            ),
+            lifecycle_only_on_denial=True,
         )
 
     async def download(
@@ -2110,10 +2433,16 @@ class ProcessingService:
         Raises:
             ProcessingError: If the job is unavailable, unsupported or expired, or transfer capacity is full.
         """
+        selector = "$provenance" if provenance else "$result"
         row, lease = await asyncio.to_thread(
-            self.jobs.acquire_transfer, identifier, owner
+            self.jobs.acquire_transfer,
+            identifier,
+            owner,
+            current_catalog_subject().model_dump(exclude_none=True),
+            selector,
         )
         try:
+            await self._job_inputs(row, selector)
             operation = get_stored_job_operation(row)
             artifact = row["artifact"]
             path = await asyncio.to_thread(
@@ -2184,6 +2513,7 @@ class ProcessingService:
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner)
         require_operation(row, MODEL_OPERATION)
+        await self._job_inputs(row)
         return serialize_model_artifacts(row)
 
     async def download_model_artifact(
@@ -2204,9 +2534,14 @@ class ProcessingService:
             ValidationError: If the persisted manifest is malformed.
         """
         row, lease = await asyncio.to_thread(
-            self.jobs.acquire_transfer, identifier, owner
+            self.jobs.acquire_transfer,
+            identifier,
+            owner,
+            current_catalog_subject().model_dump(exclude_none=True),
+            artifact_id,
         )
         try:
+            await self._job_inputs(row, artifact_id)
             require_operation(row, MODEL_OPERATION)
             stored = row["artifact"].get("manifest")
             manifest = read_artifact_manifest(stored) if stored else None
@@ -2287,6 +2622,7 @@ class ProcessingService:
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner)
         require_operation(row, MODEL_OPERATION)
+        await self._job_inputs(row, artifact_id)
         if serialize_model_artifacts(row)["availability"] != "available":
             raise ProcessingError(
                 "result_unavailable", "This result is no longer available.", 409
@@ -2319,6 +2655,11 @@ class ProcessingService:
             self.jobs.get_transferred_result, identifier, lease
         )
         require_operation(row, MODEL_OPERATION)
+        with recorded_catalog_session(
+            CatalogSubject.model_validate(row.get("catalog_subject") or {}),
+            self.subject_grants,
+        ):
+            await self._job_inputs(row, artifact_id)
         source = await self._resolve_model_artifact_file(row, artifact_id)
         return {
             "relativePath": source.path.relative_to(self.artifacts.root).as_posix(),
@@ -2369,16 +2710,15 @@ class ProcessingService:
             ProcessingError: If the session, run or file is no longer available.
             ValidationError: If persisted file metadata is malformed.
         """
-        manifest = await self.list_model_artifacts(owner, identifier)
+        row = await asyncio.to_thread(self.jobs.get, identifier, owner)
+        require_operation(row, MODEL_OPERATION)
+        await self._job_inputs(row, artifact_id)
+        manifest = serialize_model_artifacts(row)
         if manifest["availability"] != "available":
             raise ProcessingError(
                 "result_unavailable", "This result is no longer available.", 409
             )
-        file = next(
-            (file for file in manifest["files"] if file["artifactId"] == artifact_id),
-            None,
-        )
-        if file is None:
+        if not any(file["artifactId"] == artifact_id for file in manifest["files"]):
             raise ProcessingError(
                 "artifact_not_found", "This result file is unavailable.", 404
             )
@@ -2393,4 +2733,19 @@ class ProcessingService:
         Returns:
             Whether the transfer lease existed.
         """
+        if not release:
+            row = await asyncio.to_thread(self.jobs.transfer_catalog_record, lease)
+            if row is None:
+                return False
+            with recorded_catalog_session(
+                CatalogSubject.model_validate(row.get("catalog_subject") or {}),
+                self.subject_grants,
+            ):
+                try:
+                    await self._job_inputs(row, row.get("catalog_output") or "$legacy")
+                except ProcessingError as error:
+                    if error.status != 403:
+                        raise
+                    await asyncio.to_thread(self.jobs.transfer_heartbeat, lease, True)
+                    return False
         return await asyncio.to_thread(self.jobs.transfer_heartbeat, lease, release)
