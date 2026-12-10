@@ -190,6 +190,9 @@ def test_nad83_lasso_keeps_the_datum_shift_at_the_selection_edge(
         )
         assert matches.ids == {2}
         assert matches.total == 3
+        assert (
+            encode_lasso_highlights(target, (2,), limits, locations_only=True) is None
+        )
         highlights = json.loads(encode_lasso_highlights(target, (2,), limits))
     assert shape(highlights["features"][0]["geometry"]).equals_exact(wgs84, 1e-10)
     if longitude > 180:
@@ -396,7 +399,9 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
     path = tmp_path / "merged_lev06.gpkg"
     write_layer(path)
     (item,) = build_stac_items(tmp_path, path)
-    item["properties"][RULES_KEY] = [FolderRule(groups=("basins",)).model_dump()]
+    item["properties"][RULES_KEY] = [
+        FolderRule(groups=("basins",), downloads="key_required").model_dump()
+    ]
     stac = httpx2.MockTransport(lambda _: httpx2.Response(200, json=item))
     app = FastAPI()
     keys = CatalogKeyStore()
@@ -408,6 +413,7 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
     )
     app.add_middleware(CatalogPermissionMiddleware, keys=keys)
     monkeypatch.setattr(selection_operation, "SCAN_MOUNT", tmp_path)
+    revoke_download_on_completion = False
 
     async def run_job(token: str, execution_seconds: int) -> None:
         """Open the selected source with the permissions signed by the submitting request.
@@ -432,6 +438,8 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
                 trust_env=False,
             ) as client:
                 await selection_operation.deliver_intersection_result(client, inputs)
+        if revoke_download_on_completion:
+            item["properties"][RULES_KEY][0]["downloads"] = "disabled"
 
     selection = {
         "collectionId": item["collection"],
@@ -443,6 +451,7 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
 
     async def inspect() -> None:
         """Read the same catalog item through each tool with and without the folder grant."""
+        nonlocal revoke_download_on_completion
         async with (
             httpx2.AsyncClient(transport=stac) as catalog_client,
             httpx2.AsyncClient(
@@ -457,6 +466,8 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
                 upload_owner: str | None,
                 read_lease: str | None = None,
                 spatial_read: str | None = None,
+                *,
+                locations_only: bool = False,
             ) -> dict[str, Any]:
                 """Draw the requested catalog polygons after the comparison returns their IDs.
 
@@ -465,6 +476,7 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
                     upload_owner: Unused for a catalog source.
                     read_lease: Unused for a catalog source.
                     spatial_read: Request-owned comparison result for a spatial filter.
+                    locations_only: Return locations without disclosing selected polygons.
 
                 Returns:
                     Display geometry and bounds of the selected features.
@@ -473,7 +485,8 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
                 with worker_catalog_access(uses, "view"):
                     original = await resolve_selection(catalog, resolver, selection)
                     return build_outline(
-                        await load_spatial_read(browser, original, spatial_read)
+                        await load_spatial_read(browser, original, spatial_read),
+                        locations_only=locations_only,
                     )
 
             service = VectorSamplingService(
@@ -522,6 +535,9 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
                         result.json()["geometry"]["features"][0]["geometry"]["type"]
                         == "Polygon"
                     )
+                    source_polygon = shape(
+                        result.json()["geometry"]["features"][0]["geometry"]
+                    )
                 for predicate in ({}, lasso_filter, intersection):
                     outline = await browser.post(
                         "/api/vector-sampling/outline",
@@ -541,6 +557,46 @@ def test_guarded_catalog_lasso_reads_the_same_features_as_the_inspector(
                 json={**selection, "filter": lasso_filter},
             )
             assert filtered.status_code == 403
+
+            rule = item["properties"][RULES_KEY][0]
+            rule.update(view="public", analyze="public")
+            browser.cookies.clear()
+            public_selection = await browser.post(
+                "/api/vector-sampling/lasso",
+                json={"selection": selection, "polygon": mapping(box(-1, -1, 1, 1))},
+            )
+            assert public_selection.status_code == 200, public_selection.text
+            selected = public_selection.json()
+            assert selected["featureIds"] == ["1"]
+            assert selected["features"][0]["properties"]["label"] == "Café wetlands"
+            assert selected["geometry"]["features"][0]["geometry"]["type"] == "Point"
+            assert source_polygon.covers(
+                shape(selected["geometry"]["features"][0]["geometry"])
+            )
+            inspected = await browser.post(
+                "/api/vector-sampling/features",
+                json={"selection": selection, "featureIds": "allMatching"},
+            )
+            assert inspected.json()["features"] == selected["features"]
+            protected_outline = await browser.post(
+                "/api/vector-sampling/outline", json=selection
+            )
+            assert protected_outline.status_code == 200, protected_outline.text
+            assert (
+                protected_outline.json()["geometry"]["features"][0]["geometry"]["type"]
+                == "Point"
+            )
+            browser.cookies.set(SESSION_COOKIE, holder)
+            revoke_download_on_completion = True
+            revoked = await browser.post(
+                "/api/vector-sampling/lasso",
+                json={"selection": selection, "polygon": mapping(box(-1, -1, 1, 1))},
+            )
+            assert (
+                revoked.status_code == 200
+                and revoked.json()["features"] == selected["features"]
+            )
+            assert revoked.json()["geometry"] is None
 
     asyncio.run(inspect())
 

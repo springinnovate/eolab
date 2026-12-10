@@ -14,7 +14,7 @@ import httpx2
 import fiona
 import pytest
 from fastapi.testclient import TestClient
-from shapely.geometry import Polygon, box, mapping
+from shapely.geometry import Polygon, box, mapping, shape
 
 from eolab_app.catalog.geopackage import build_stac_items
 from eolab_jobs_protocol.catalog import WorkerAction
@@ -31,7 +31,7 @@ from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.sources import MountedVectorResolver
 from eolab_app.vector.selection_source import resolve_selection
 from eolab_app.vector.errors import VectorConflictError
-
+from job_service.operations_registry import vector_catalog_inputs
 
 def test_outline_result_display_byte_budget() -> None:
     """Accept the producer's exact byte boundary and reject one extra byte."""
@@ -142,7 +142,9 @@ def outline_case(tmp_path: Path) -> tuple[CatalogSelection, dict[str, Any], str]
         thread.join()
 
 
-@pytest.mark.parametrize("case", ["valid", "wrong-layer"])
+@pytest.mark.parametrize(
+    "case", ["valid", "wrong-layer", "locations", "missing-download"]
+)
 def test_registered_native_outline_preserves_algorithm_result(
     outline_case: tuple[CatalogSelection, dict[str, Any], str],
     tmp_path: Path,
@@ -156,10 +158,21 @@ def test_registered_native_outline_preserves_algorithm_result(
     Args:
         outline_case: Real source, authorized descriptor and algorithm output.
         tmp_path: Source mount supplied to the native child.
-        case: Valid selection or a conflicting native layer.
+        case: Full outline, conflicting identity, location-only representation or missing download grant.
     """
     selection, expected, url = outline_case
     descriptor = selection.model_dump(mode="json", by_alias=True)
+    inputs = OutlineInput(selection=selection, locationsOnly=case == "locations")
+    uses = [
+        use.model_dump(exclude_none=True)
+        for use in vector_catalog_inputs("vector.outline.v1", inputs)
+    ]
+    expected_uses = fixture_layer_permissions(selection, "view")
+    if case != "locations":
+        expected_uses += fixture_layer_permissions(selection, "downloads")
+    assert uses == expected_uses
+    if case == "missing-download":
+        uses = fixture_layer_permissions(selection, "view")
     if case == "wrong-layer":
         descriptor["layerName"] = "other"
     command = (
@@ -174,9 +187,10 @@ def test_registered_native_outline_preserves_algorithm_result(
         input=json.dumps(
             {
                 "operation": "vector.outline.v1",
-                "catalogInputs": fixture_layer_permissions(selection, "view"),
+                "catalogInputs": uses,
                 "inputs": {
                     "selection": descriptor,
+                    "locationsOnly": inputs.locationsOnly,
                 },
             }
         ).encode(),
@@ -185,8 +199,15 @@ def test_registered_native_outline_preserves_algorithm_result(
     )
     assert result.returncode == 0, result.stderr.decode()
     reply = json.loads(result.stdout)
-    if case == "wrong-layer":
+    if case in {"wrong-layer", "missing-download"}:
         assert reply == {"ok": False}
+    elif case == "locations":
+        assert reply["ok"] and reply["value"]["bbox"] == [0, 0, 4, 4]
+        (marker,) = reply["value"]["geometry"]["features"]
+        assert marker["geometry"]["type"] == "Point"
+        assert shape(expected["geometry"]["features"][0]["geometry"]).covers(
+            shape(marker["geometry"])
+        )
     else:
         assert reply == {
             "ok": True,

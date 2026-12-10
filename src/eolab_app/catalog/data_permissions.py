@@ -163,8 +163,6 @@ async def require_catalog_use(
     if not rules:
         return False
     if use is not None:
-        if permits(rules, use, frozenset()):
-            return True
         # The published layer grants mapping and analysis of its primary files.
         # Each original download still needs a grant for that specific asset.
         grant_asset = asset_key
@@ -174,27 +172,63 @@ async def require_catalog_use(
             and asset_key in primary_asset_keys(item)
         ):
             grant_asset = None
-        if request and await request.allows(
-            (item["collection"], item["id"]), use, rules, grant_asset
-        ):
+        if await _allows_catalog_action(item, use, rules, grant_asset):
             return True
     raise CatalogPermissionDenied(
         "Your current access does not allow this use of the dataset."
     )
 
 
+async def _allows_catalog_action(
+    item: dict[str, Any],
+    action: Action,
+    rules: tuple[FolderRule, ...],
+    asset_key: str | None,
+) -> bool:
+    """Check one browser permission without adding it to a calculation's required inputs.
+
+    Args:
+        item: Authoritative catalog item whose identity scopes any session grant.
+        action: Use being considered for this response.
+        rules: Effective folder rules for the item or attachment.
+        asset_key: Specific attachment for an asset-scoped permission.
+
+    Returns:
+        Whether public access or this session permits the action.
+    """
+    request = current_catalog_request.get()
+    return permits(rules, action, frozenset()) or bool(
+        request
+        and await request.allows(
+            (item["collection"], item["id"]), action, rules, asset_key
+        )
+    )
+
+
+async def can_download_catalog_source(item: dict[str, Any]) -> bool:
+    """Decide whether this browser may receive original data from the layer's primary files.
+
+    Args:
+        item: Authoritative catalog item contributing the data being delivered.
+
+    Returns:
+        True when both the item and each file making up its primary dataset permit
+        downloads. Checking an optional representation adds no required worker grant.
+    """
+    for asset_key in (None, *primary_asset_keys(item)):
+        if not await _allows_catalog_action(
+            item, "downloads", catalog_rules(item, asset_key), asset_key
+        ):
+            return False
+    return True
+
+
 async def catalog_action_choices(
     item: dict[str, Any], rules: tuple[FolderRule, ...], asset_key: str | None = None
 ) -> dict[str, bool]:
     """Return the four choices available to this browser for these admitted folder rules."""
-    request = current_catalog_request.get()
     allowed: dict[str, bool] = {}
     actions: tuple[Action, ...] = ("view", "analyze", "downloads", "shared_maps")
     for action in actions:
-        allowed[action] = permits(rules, action, frozenset()) or bool(
-            request
-            and await request.allows(
-                (item["collection"], item["id"]), action, rules, asset_key
-            )
-        )
+        allowed[action] = await _allows_catalog_action(item, action, rules, asset_key)
     return allowed

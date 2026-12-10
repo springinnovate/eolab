@@ -16,18 +16,31 @@ from eolab_app.catalog_keys import SESSION_COOKIE, CatalogKeyStore
 from eolab_app.main import create_app
 
 
+@pytest.mark.parametrize("public_analysis", [False, True])
 def test_search_and_direct_download_use_distinct_rights(
     configured_environment: None,
     tmp_path: Path,
     version_file_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    public_analysis: bool,
 ) -> None:
-    """Keep the item visible to everyone and serve original bytes only for a matching live grant."""
+    """Keep the item discoverable and only deliver original bytes for a matching grant.
+
+    Args:
+        configured_environment: Application settings for the catalog and sessions.
+        tmp_path: Mount for the original test file.
+        version_file_path: Application version fixture.
+        monkeypatch: Bind the test catalog record and live key lookup.
+        public_analysis: Whether visitors may analyze this dataset without a key.
+    """
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
     source = tmp_path / "observations.csv"
     source.write_bytes(b"restricted observations")
     rule = FolderRule(
-        groups=("basins", "site-admins"), downloads="key_required"
+        groups=("basins", "site-admins"),
+        view="public" if public_analysis else "key_required",
+        analyze="public" if public_analysis else "key_required",
+        downloads="key_required",
     ).model_dump(mode="json")
     item: dict[str, Any] = {
         "type": "Feature",
@@ -83,6 +96,9 @@ def test_search_and_direct_download_use_distinct_rights(
                 feature["properties"]["eolab:license-access"]["allowed"]["downloads"]
                 is allowed
             )
+            assert feature["properties"]["eolab:license-access"]["allowed"][
+                "analyze"
+            ] is (public_analysis or allowed)
             assert (
                 "site-admins" not in result.text and source.as_uri() not in result.text
             )
@@ -94,9 +110,13 @@ def test_search_and_direct_download_use_distinct_rights(
         rule["downloads"] = "disabled"
         assert client.get(item["assets"]["data"]["href"]).status_code == 403
         del grants["visitor"]
-        assert not client.get("/stac/collections/study/items").json()["features"][0][
-            "properties"
-        ]["eolab:license-access"]["allowed"]["view"]
+        after_revocation = client.get("/stac/collections/study/items").json()[
+            "features"
+        ][0]
+        assert (
+            after_revocation["properties"]["eolab:license-access"]["allowed"]["view"]
+            is public_analysis
+        )
 
 
 @pytest.mark.parametrize("properties", [{}, None])

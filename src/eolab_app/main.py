@@ -54,7 +54,11 @@ from eolab_app.routes.shared_layer_admin import create_shared_layer_admin_router
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
 from eolab_app.catalog_keys import CatalogKeyStore
 from eolab_app.vector_field_values import CatalogVectorFieldValueQuery, VectorFieldValuePage
-from eolab_app.catalog.data_permissions import CatalogPermissionDenied, require_catalog_use
+from eolab_app.catalog.data_permissions import (
+    CatalogPermissionDenied,
+    can_download_catalog_source,
+    require_catalog_use,
+)
 from eolab_app.routes.catalog_permissions import (
     CatalogPermissionMiddleware,
     create_jobs_catalog_router,
@@ -520,7 +524,7 @@ def create_app(
     async def authorize_map_layers(
         layer_names: tuple[str, ...], request: Request
     ) -> bool:
-        """Check browser ownership before rendering private uploads or model outputs.
+        """Authorize map sources and limit vector feature information to this browser's access.
 
         Args:
             layer_names: Validated layer identities requested for WMS or composition.
@@ -539,6 +543,8 @@ def create_app(
             has_raster_uploads = any(uploaded_raster_source(name) for name in layer_names)
             private = bool(upload_ids or drawings) or has_raster_uploads
             catalog_items = {identity for inputs in vector_inputs for identity in inputs.catalog_items}
+            vector_targets = {inputs.primary_catalog_item for inputs in vector_inputs}
+            operation = getattr(request.state, "catalog_map_operation", "view")
             catalog_items.update(identity for name in layer_names if (identity := published_rasters.catalog_item(name)))
             for collection, item_id in catalog_items:
                 try:
@@ -547,7 +553,11 @@ def create_app(
                     raise HTTPException(503, "Catalog access is temporarily unavailable.") from error
                 if item is None:
                     raise CatalogPermissionDenied("This dataset is no longer available.")
-                guarded = await require_catalog_use(item, getattr(request.state, "catalog_map_operation", "view"))
+                guarded = await require_catalog_use(item, operation)
+                if operation == "analyze" and (collection, item_id) in vector_targets:
+                    request.state.vector_feature_bounds_only = (
+                        not await can_download_catalog_source(item)
+                    )
                 private = private or guarded
             upload_owner = None
             if upload_ids or has_raster_uploads:

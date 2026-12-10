@@ -116,7 +116,12 @@ def vector_catalog_inputs(operation: str, inputs: BaseModel) -> tuple[CatalogUse
         selection = inputs.source
     else:
         selection = getattr(inputs, "selection", None)
-    return selected_catalog_uses(selection, vector_data_action(operation))
+    return selected_catalog_uses(
+        selection,
+        vector_data_action(operation),
+        includes_source_geometry=isinstance(inputs, OutlineInput)
+        and not inputs.locationsOnly,
+    )
 
 
 OPERATIONS = {

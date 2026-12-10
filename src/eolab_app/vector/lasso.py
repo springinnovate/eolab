@@ -58,6 +58,8 @@ class LassoSelectionResult(BaseModel):
         geometry: Attribute-free highlights for every match, or None when the
             bounded map read cannot provide them. A FeatureCollection with
             simplified=true uses less detailed shapes or points on the features.
+            A browser without original download access receives only location markers
+            for areas and lines, or no geometry for point sources.
     """
 
     matched: int = Field(ge=0)
@@ -72,14 +74,17 @@ class LassoRead:
 
     Attributes:
         deadline: Request-owned timer that cancels and reaps a stalled native job.
+        locations_only: Accept only the marker delivery after inspecting a download-restricted source.
         result: Complete selection, available from delivery of the ordered scalar rows.
         next_stage: The only worker delivery still authorized to advance this read.
     """
 
     deadline: asyncio.Timeout
+    locations_only: bool = False
     result: LassoSelectionResult | None = None
     next_stage: (
-        Literal["intersection", "attributes", "features", "highlights"] | None
+        Literal["intersection", "attributes", "features", "highlights", "locations"]
+        | None
     ) = "intersection"
 
     def receive(self, stage: str | None, body: bytes = b"") -> None:
@@ -108,7 +113,7 @@ class LassoRead:
                 features=rows,
                 geometry=None,
             )
-            self.next_stage = "highlights"
+            self.next_stage = "locations" if self.locations_only else "highlights"
             seconds = READ_SECONDS
         else:
             geometry = _HIGHLIGHTS.validate_json(body)
@@ -124,6 +129,8 @@ async def deliver_lasso_features(
     headers: dict[str, str],
     target: ResolvedCatalogSelection,
     feature_ids: tuple[int, ...],
+    *,
+    locations_only: bool,
 ) -> None:
     """Send every selected row to the waiting application before reading any outlines.
 
@@ -132,6 +139,7 @@ async def deliver_lasso_features(
         url: Request-scoped spatial-read endpoint.
         headers: Bearer credential issued for this source.
         target: Independently authorized original, including its applied predicates.
+        locations_only: Send safe map locations while keeping original coordinates in the worker.
         feature_ids: Exact matches in ascending native ID order.
 
     Raises:
@@ -150,10 +158,15 @@ async def deliver_lasso_features(
         content=_FEATURE_ROWS.dump_json(rows.features),
     )
     delivered.raise_for_status()
-    geometry = encode_lasso_highlights(target, feature_ids, limits)
+    geometry = encode_lasso_highlights(
+        target, feature_ids, limits, locations_only=locations_only
+    )
     if geometry is not None:
         delivered = await client.put(
-            url, headers=headers, params={"stage": "highlights"}, content=geometry
+            url,
+            headers=headers,
+            params={"stage": "locations" if locations_only else "highlights"},
+            content=geometry,
         )
         delivered.raise_for_status()
 
@@ -208,6 +221,8 @@ def encode_lasso_highlights(
     target: ResolvedCatalogSelection,
     feature_ids: tuple[int, ...],
     limits: VectorReadLimits,
+    *,
+    locations_only: bool = False,
 ) -> bytes | None:
     """Return map highlights for every match from a single supervised source read.
 
@@ -215,6 +230,8 @@ def encode_lasso_highlights(
         target: Authorized immutable vector with its applied predicate.
         feature_ids: Exact native IDs to display in the supplied order.
         limits: Existing interactive source-read budgets.
+        locations_only: Send only a point on each selected area or line. Point
+            sources have no separate location to display without their coordinates.
 
     Returns:
         WGS84 GeoJSON with original shapes if they all fit. Otherwise each
@@ -226,6 +243,8 @@ def encode_lasso_highlights(
         SelectionUnavailableError: If the original file cannot be read.
     """
     prefix = b'{"type":"FeatureCollection","features":['
+    if locations_only:
+        prefix = b'{"type":"FeatureCollection","simplified":true,"features":['
     suffix = b"]}"
     if not feature_ids:
         return prefix + suffix
@@ -247,9 +266,16 @@ def encode_lasso_highlights(
                 MAX_DISPLAY_BYTES - len(prefix + suffix) - (len(feature_ids) - 1)
             )
             for fid, geometry in shapes:
-                buffered_shapes.append((fid, geometry))
+                if locations_only:
+                    if geometry.geom_type in {"Point", "MultiPoint"}:
+                        return None
+                    geometry = geometry.representative_point()
+                else:
+                    buffered_shapes.append((fid, geometry))
                 exact = _encode_highlight(fid, geometry, coordinates_left, bytes_left)
                 if exact is None:
+                    if locations_only:
+                        return None
                     break
                 data, coordinates = exact
                 encoded.append(data)
