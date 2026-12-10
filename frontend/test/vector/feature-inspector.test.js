@@ -150,6 +150,7 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
   const sampleChanges = [];
   const sampleChangeKinds = [];
   const selectionNavigation = [];
+  let selectionHistory;
   const currentObservationChanges = [];
   const currentNavigationChanges = [];
   let featureProfileRequests = 0;
@@ -169,7 +170,11 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
       documentContext.querySelector("#vector-feature-inspector").hidden = !visible;
     },
     onSampleChange: (sample, kind) => { sampleChanges.push(sample); sampleChangeKinds.push(kind); },
-    onSelectionNavigationChange: (navigation) => selectionNavigation.push(navigation),
+    onSelectionNavigationChange: navigation => {
+      const {canPrevious, canNext} = navigation;
+      selectionNavigation.push({canPrevious, canNext});
+      selectionHistory = navigation;
+    },
     onCurrentObservationChange: (observation, navigation) => {
       currentObservationChanges.push(observation);
       currentNavigationChanges.push(navigation);
@@ -200,6 +205,7 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
     sampleChanges,
     sampleChangeKinds,
     selectionNavigation,
+    get selectionHistory() { return selectionHistory; },
     currentObservationChanges,
     currentNavigationChanges,
     get featureProfileRequests() { return featureProfileRequests; },
@@ -356,9 +362,13 @@ test("a point layer opens just its own attributes and plots, and the neighboring
 test("Lasso reads exact attributes from a hidden source with click picking disabled", async t => {
   const ids = ["-7", "2147483648", "9007199254740993"];
   const requests = [];
+  let finishExtent;
   const h = createFixture(async (url, options) => {
     const body = JSON.parse(options.body);
     requests.push({url, body});
+    if (url === "/api/vector-sampling/extent") return new Promise(resolve => {
+      finishExtent = () => resolve(Response.json({matched: 1, bbox: [-82, 8, -80, 12]}));
+    });
     return {ok: true, json: async () => ({
       matched: 3, featureIds: ids, geometry: null, features: ids.map((id, index) => ({id,
         properties: {name: ["First CO2", "Second CO2", "Café"][index], x: index + 1, y: index === 1 ? null : 8 - index,
@@ -377,6 +387,18 @@ test("Lasso reads exact attributes from a hidden source with click picking disab
     ["Feature ID", "-7", "name", "First CO2", "x", "1", "y", "8",
       "geometry", "terrace", "bbox", "4.5", "the_geom", "ridge", "boundedBy", "0"]);
   assert.deepEqual(requests.map(request => request.url), ["/api/vector-sampling/lasso"]);
+  const signal = new AbortController().signal;
+  const located = h.controller.readSelectedFeatureFocus(2, signal);
+  assert.deepEqual(requests.at(-1), {url: "/api/vector-sampling/extent", body: {
+    collectionId: "vectors", itemId: "parcels", filter: {lasso: lassoPolygon, featureIds: [ids[2]]},
+  }});
+  finishExtent();
+  assert.deepEqual(await located, {center: [-81, 10], bounds: [-82, 8, -80, 12]});
+  const cancelled = new AbortController();
+  const supersededByAnotherFeature = h.controller.readSelectedFeatureFocus(0, cancelled.signal);
+  cancelled.abort();
+  finishExtent();
+  assert.equal(await supersededByAnotherFeature, null);
   assert.equal(h.wmsHighlights.length, 0);
   assert.equal(h.documentContext.querySelector("#open-vector-time-series").disabled, false);
   assert.equal(h.documentContext.querySelector("#zoom-inspected-vector-feature").disabled, true);
@@ -392,8 +414,11 @@ test("Lasso reads exact attributes from a hidden source with click picking disab
     "3 features selected in Hidden parcels. Map highlights are unavailable; attributes and plots are ready.");
   assert.equal(h.sampleChanges.at(-1).message, h.documentContext.querySelector("#vector-feature-status").textContent);
   assert.equal(h.controller.results.length, 3);
+  const stale = h.controller.readSelectedFeatureFocus(1, signal);
   h.selectionTargets.splice(0);
   h.controller.syncVisibleLayers();
+  finishExtent();
+  assert.equal(await stale, null);
   assert.equal(h.sampleChanges.at(-1).state, "invalidated");
   assert.equal(h.controller.results.length, 0);
   assert.equal(h.displays.at(-1), null);
@@ -420,7 +445,15 @@ test("renaming Lasso layers refreshes active and restored status without another
     const completedReads = reads;
     original.label = h.targets[0].label = "Renamed parcels";
     h.controller.syncVisibleLayers();
+    assert.match(h.selectionHistory.entries[1].label, /Lasso · Renamed parcels/);
     h.controller.navigateSelection("previous");
+    if (count === 2) {
+      const readCount = reads;
+      h.controller.highlightFeature(1);
+      assert.equal(h.highlights.at(-1).feature.id, "2");
+      assert.equal(h.currentObservationChanges.at(-1).featureId, "2");
+      assert.equal(reads, readCount);
+    }
     for (const label of ["Renamed parcels", "Latest parcels"]) {
       original.label = h.targets[0].label = label;
       h.controller.syncVisibleLayers();
@@ -1236,13 +1269,29 @@ test("selection history restores the highlighted feature and drops only the repl
   await h.controller.inspect(inspectionEvent(4, 5));
   ids = [4];
   await h.controller.inspect(inspectionEvent(6, 7));
+  const [last, middle, first] = h.selectionHistory.entries;
+  assert.equal(h.selectionHistory.currentId, last.id);
+  assert.match(first.label, /2 features/);
+  h.controller.navigateSelection(first.id);
+  assert.equal(h.currentObservationChanges.at(-1).featureId, "parcels.2");
+  const sampleCount = h.sampleChanges.length, highlightCount = h.wmsHighlights.length;
+  const panelChanges = h.inspectionChanges.length;
+  h.controller.highlightFeature(0);
+  assert.equal(h.wmsHighlights.at(-1).options.featureid, "parcels.1");
+  assert.equal(h.wmsHighlights.length, highlightCount + 1);
+  assert.equal(h.sampleChanges.length, sampleCount);
+  assert.equal(h.inspectionChanges.length, panelChanges);
+  assert.equal(h.currentObservationChanges.at(-1).featureId, "parcels.1");
+  assert.equal(h.selectionHistory.currentId, first.id);
+  h.controller.navigateSelection(last.id);
 
   h.controller.navigateSelection("previous");
   assert.deepEqual(h.sampleChanges.at(-1).observations.map(o => o.properties.rank), [3]);
   h.controller.navigateSelection("previous");
   assert.deepEqual(h.sampleChanges.at(-1).observations.map(o => o.properties.rank), [1, 2]);
-  assert.equal(h.wmsHighlights.at(-1).options.featureid, "parcels.2");
-  assert.equal(h.currentNavigationChanges.at(-1).position, 2);
+  assert.equal(h.wmsHighlights.at(-1).options.featureid, "parcels.1");
+  assert.equal(h.currentNavigationChanges.at(-1).position, 1);
+  assert.equal(h.sampleChangeKinds.at(-1).featureIndex, 0);
 
   ids = [2, 1];
   await h.controller.inspect(inspectionEvent(3, 4));
@@ -1260,6 +1309,11 @@ test("selection history restores the highlighted feature and drops only the repl
   h.controller.navigateSelection("next");
   assert.deepEqual(h.sampleChanges.at(-1).observations.map(o => o.properties.rank), [5, 6]);
   assert.deepEqual(h.selectionNavigation.at(-1), { canPrevious: true, canNext: false });
+  const replacement = h.selectionHistory.currentId;
+  assert.deepEqual(h.selectionHistory.entries.map(entry => entry.id), [replacement, first.id]);
+  assert.notEqual(replacement, last.id);
+  h.controller.navigateSelection(middle.id);
+  assert.equal(h.selectionHistory.currentId, replacement, "A discarded entry cannot navigate to another selection");
 });
 
 test("closing Features retains partial observations and failed layers when another read is pending", async () => {

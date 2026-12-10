@@ -1,12 +1,13 @@
 /** Ordered numeric analysis for bounded vector feature-inspection results. */
 
-import { renderStackedSeriesChart } from "../charts/series-chart.js";
-import { FEATURES_PER_PAGE, fillFeatureRanges, labelVectorPlotValues, renderVectorFieldChart, VECTOR_PLOT_RANGE_MESSAGE, VectorPlotFields, VectorPlotPanel, vectorFeatureLabel } from "./plot-panel.js";
+import { FEATURES_PER_PAGE, fillFeatureRanges, VectorPlotFields, VectorPlotPanel } from "./plot-panel.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
-import { VectorPlotStatistics } from "./plot-statistics.js";
-/** @typedef {import("./inspection-observation.js").VectorInspectionObservation} VectorInspectionObservation */
+import { comparisonFeatureLabels, comparisonFieldDisplay, comparisonValue } from "./comparison-labels.js";
+import { ComparisonFieldPicker } from "./comparison-picker.js";
+import { ComparisonValues } from "./comparison-values.js";
+import { ComparisonPlotsView } from "./comparison-plot.js";
 
-export const VECTOR_TIME_SERIES_LAYER_LABEL = "__eolab_layer_label__";
+/** @typedef {import("./inspection-observation.js").VectorInspectionObservation} VectorInspectionObservation */
 
 const NATURAL_TEXT = new Intl.Collator("en", {
     numeric: true,
@@ -15,10 +16,9 @@ const NATURAL_TEXT = new Intl.Collator("en", {
 
 /**
  * @typedef {Object} VectorTimeSeriesSettings
- * @property {string} xField Layer-label sentinel or inspected attribute name.
+ * @property {string|null} xField Inspected attribute name, or null for original feature order.
  * @property {string[]} yFields Numeric fields in display order.
  * @property {"ascending"|"descending"} direction Sort direction.
- * @property {"line"|"scatter"|"bar"|"stacked"} [chartType] Choose feature rows or X coordinates.
  */
 
 /**
@@ -65,19 +65,6 @@ export function summarizeVectorTimeSeriesFields(observations) {
 }
 
 /**
- * Format one supported scalar as an axis or table label.
- *
- * @param {string|number|bigint|boolean} value Scalar chart value.
- * @return {string} Stable user-facing label.
- */
-function formatScalar(value) {
-    if (typeof value === "boolean") {
-        return value ? "True" : "False";
-    }
-    return String(value);
-}
-
-/**
  * Select continuous spacing only when every plotted X value is finite numeric data.
  *
  * Mixed and textual values retain ordinal spacing so each inspected observation
@@ -87,7 +74,7 @@ function formatScalar(value) {
  * @return {"ordinal"|"numeric"} Shared chart X-scale mode.
  */
 function vectorTimeSeriesXScale(points) {
-    return points.every(point => isNumericFeatureValue(point.xValue)) ? "numeric" : "ordinal";
+    return points.length && points.every(point => isNumericFeatureValue(point.xValue)) ? "numeric" : "ordinal";
 }
 
 
@@ -100,7 +87,7 @@ function vectorTimeSeriesXScale(points) {
  */
 
 /** @typedef {{field:string,points:(ComparisonRow & {yValue:number|bigint|null})[],finiteCount:number}} ComparisonPlot */
-/** @typedef {{orderedRows:ComparisonRow[],xScale:"numeric"|"ordinal",xField:string,direction:"ascending"|"descending"}} OrderedComparison */
+/** @typedef {{orderedRows:ComparisonRow[],xScale:"numeric"|"ordinal",xField:string|null,direction:"ascending"|"descending"}} OrderedComparison */
 /** @typedef {{rows:ComparisonRow[],start:number|null,xScale:"numeric"|"ordinal",plots:ComparisonPlot[]}} ComparisonPage */
 
 /**
@@ -108,15 +95,17 @@ function vectorTimeSeriesXScale(points) {
  * Missing X values sort last and equal X values retain the inspection order.
  * @param {ReadonlyArray<VectorInspectionObservation>} observations Inspected features in their original selection order.
  * @param {Pick<VectorTimeSeriesSettings,"xField"|"direction">} order Field and direction that determine row order.
+ * @param {string[]} [featureLabels] Display IDs for the feature-order ticks, in original order.
  * @return {OrderedComparison} Sorted feature rows, scale, and the settings used to order them.
  */
-function orderComparisonRows(observations, {xField,direction}) {
+function orderComparisonRows(observations, {xField, direction}, featureLabels = comparisonFeatureLabels(observations, null)) {
     const orderedRows = observations.map((observation, sourceIndex) => {
-        const raw = xField === VECTOR_TIME_SERIES_LAYER_LABEL
-            ? observation.layerLabel : observation.properties[xField];
+        if (xField === null) return {observation, sourceIndex, xValue: sourceIndex + 1, xLabel: featureLabels[sourceIndex]};
+        const raw = observation.properties[xField];
         const xValue = isOrderableValue(raw) ? raw : null;
-        return {observation, sourceIndex, xValue, xLabel: xValue === null ? "No value" : formatScalar(xValue)};
+        return {observation, sourceIndex, xValue, xLabel: comparisonValue(xValue)};
     });
+    if (xField === null) return {orderedRows, xScale: "ordinal", xField, direction};
     const xScale = vectorTimeSeriesXScale(orderedRows.filter(row => row.xValue !== null));
     orderedRows.sort((left, right) => {
         if (left.xValue === null || right.xValue === null) return Number(left.xValue === null) - Number(right.xValue === null);
@@ -130,9 +119,9 @@ function orderComparisonRows(observations, {xField,direction}) {
 
 /**
  * Build the displayed rows and marks from an already sorted feature selection.
- * Missing X values stay in the table and stacked chart. Missing Y values keep their slots.
+ * Missing X values stay in the table. Missing Y values keep their slots.
  * @param {OrderedComparison} comparison Globally sorted feature rows and shared chart scale.
- * @param {Pick<VectorTimeSeriesSettings,"chartType"|"yFields">} settings Plot mode and measurements to show.
+ * @param {Pick<VectorTimeSeriesSettings,"yFields">} settings Measurements to show.
  * @param {number|null} firstRow First displayed row, or null for every feature.
  * @param {number|null} selectedIndex Original feature index that should stay visible, if any.
  * @return {ComparisonPage} Displayed page, chart scale, and marks for its measurements.
@@ -141,10 +130,10 @@ function buildComparisonPage({orderedRows,xScale}, settings, firstRow, selectedI
     let start = firstRow;
     if (firstRow !== null && selectedIndex !== null && orderedRows.length > FEATURES_PER_PAGE) {
         const position = orderedRows.findIndex(row => row.sourceIndex === selectedIndex);
-        start = Math.floor(position / FEATURES_PER_PAGE) * FEATURES_PER_PAGE;
+        if (position >= 0) start = Math.floor(position / FEATURES_PER_PAGE) * FEATURES_PER_PAGE;
     }
     const rows = start === null ? orderedRows : orderedRows.slice(start, start + FEATURES_PER_PAGE);
-    const positions = settings.chartType === "stacked" ? rows : rows.filter(row => row.xValue !== null);
+    const positions = rows.filter(row => row.xValue !== null);
     const plots = settings.yFields.map(field => {
         const points = positions.map(row => {
             const value = row.observation.properties[field];
@@ -158,7 +147,7 @@ function buildComparisonPage({orderedRows,xScale}, settings, firstRow, selectedI
 /**
  * Build a comparison for a feature selection whose row order has not been prepared.
  * @param {ReadonlyArray<VectorInspectionObservation>} observations Inspected features in their original selection order.
- * @param {VectorTimeSeriesSettings} settings Selected axes, sort direction, and plot type.
+ * @param {VectorTimeSeriesSettings} settings Selected axes and sort direction.
  * @param {number|null} [firstRow=null] First displayed row, or null for every feature.
  * @param {number|null} [selectedIndex=null] Original feature index that should stay visible, if any.
  * @return {ComparisonPage} Displayed page, chart scale, and marks for its measurements.
@@ -187,514 +176,424 @@ export function vectorTimeSeriesPresentation(observations, fields) {
     };
 }
 
-/** Plot selected numeric fields across the features returned by one map click. */
+/** Compare attributes across a map selection without changing its active map view. */
 export class VectorTimeSeriesController {
-    /** @type {OrderedComparison|null} */
-    #orderedComparison = null;
-
     /**
-     * @param {Object} configuration Browser composition callbacks.
+     * @param {Object} configuration Callbacks from browser composition.
      * @param {(visible:boolean,moveFocus:boolean)=>void} configuration.onVisibilityChange Show or close the dock view.
      * @param {(identity:{label:string,title:string}|null)=>void} configuration.onPresentationChange Update the dock tab.
-     * @param {(focus:VectorInspectionObservation["focus"],index:number)=>boolean} configuration.onFeatureZoom
-     * Highlight the inspected result at this index and return whether the map could fit its bounds.
-     * @param {(index:number|null)=>void} configuration.onOpenFeature Open a single feature, or the inspector's current one.
-     * @param {(direction:"previous"|"next")=>void} configuration.onNavigateSelection Request the adjacent map selection.
-     * @param {import("./plot-statistics.js").DescribeStatisticsSource} [configuration.describeStatisticsSource]
-     * Look up the original layer and schema for whole-layer benchmarks.
-     * @param {Document} [configuration.documentContext=document] Owning document.
-     * @throws {TypeError} If visibility, dock identity, zoom, or selection navigation callbacks are missing.
+     * @param {(focus:VectorInspectionObservation["focus"],index:number,signal:AbortSignal)=>boolean|Promise<boolean>} configuration.onFeatureZoom Fit the main map to this observation.
+     * @param {(index:number)=>void} [configuration.onFeatureSelect] Highlight this observation without moving the camera.
+     * @param {(index:number)=>void} [configuration.onOpenFeature] Open the selected observation in One feature.
+     * @param {(id:number)=>void} configuration.onNavigateSelection Restore a history entry by its inspector-owned ID.
+     * @param {import("./plot-statistics.js").DescribeStatisticsSource} [configuration.describeStatisticsSource] Describe a whole-layer benchmark.
+     * @param {(sourceId:string)=>{formats:import("../feature-field-formats.js").FeatureFieldFormats}|null} [configuration.getFieldDisplay] Current names and units for a source.
+     * @param {Document} [configuration.documentContext=document] Owning application document.
+     * @throws {TypeError} If required dock, zoom or history callbacks are absent.
      */
-    constructor({
-        onVisibilityChange, onPresentationChange, onFeatureZoom, onOpenFeature, onNavigateSelection,
-        describeStatisticsSource = () => null, documentContext = document,
-    }) {
+    constructor({onVisibilityChange, onPresentationChange, onFeatureZoom, onFeatureSelect = () => {},
+        onOpenFeature = () => {}, onNavigateSelection, describeStatisticsSource = () => null,
+        getFieldDisplay = () => null, documentContext = document}) {
         for (const [name, callback] of Object.entries({onVisibilityChange, onPresentationChange, onFeatureZoom, onNavigateSelection})) {
             if (typeof callback !== "function") throw new TypeError(name + " must be a function.");
         }
-        this.document = documentContext;
+        this.doc = documentContext;
         this.onVisibilityChange = onVisibilityChange;
         this.onPresentationChange = onPresentationChange;
         this.onFeatureZoom = onFeatureZoom;
+        this.onFeatureSelect = onFeatureSelect;
+        this.getFieldDisplay = getFieldDisplay;
+        this.abort = new AbortController();
+        const {signal} = this.abort;
+        const element = suffix => documentContext.querySelector("#vector-time-series-" + suffix);
         this.panel = documentContext.querySelector("#vector-time-series");
-        const element = id => documentContext.querySelector("#vector-time-series-" + id);
         this.heading = element("heading");
         this.context = element("context");
-        this.xField = element("x");
-        this.xFieldLabel = element("x-label");
-        this.direction = element("direction");
-        this.chartType = element("chart-type");
-        this.chart = element("chart");
-        this.legend = element("legend");
-        this.chartTitle = element("chart-title");
-        this.firstPlot = element("first");
-        this.extraPlots = element("extra-charts");
-        this.table = element("table");
-        this.tableHead = element("table-head");
-        this.tableBody = element("table-body");
-        this.rowRange = element("row-range");
-        this.rowRangeLabel = element("row-range-label");
-        this.firstRow = 0;
-        this.plotAllFeatures = false;
+        this.source = element("source");
+        this.count = element("count");
         this.status = element("status");
+        this.styleRow = element("style");
+        this.points = element("points");
+        this.connected = element("connected");
+        this.fieldButton = element("fields-button");
+        this.historyButton = element("history");
+        this.historyPicker = element("history-picker");
+        this.historyList = element("history-list");
+        this.rangeLabel = element("row-range-label");
+        this.range = element("row-range");
+        this.find = element("find");
+        this.found = element("found");
         this.selection = element("selection");
-        this.selectionText = element("selection-text");
-        this.zoomFeatureButton = documentContext.querySelector("#zoom-vector-time-series-feature");
-        this.openFeature = element("one");
-        this.previousSelection = element("previous-selection");
-        this.nextSelection = element("next-selection");
-        this.plotPanel = new VectorPlotPanel(documentContext, "vector-time-series", () => this.render(),
-            () => this.selected?.index ?? null);
-        this.statistics = new VectorPlotStatistics(documentContext, "vector-time-series", describeStatisticsSource);
-        this.fields = new VectorPlotFields(documentContext, "vector-time-series", names => {
-            this.settings.yFields = names;
-            this.render();
-        });
+        this.readings = element("reading-fields");
+        this.locationMessage = element("selection-text");
+        this.zoomButton = documentContext.querySelector("#zoom-vector-time-series-feature");
+        this.jumpButton = element("jump-view");
+
         this.observations = [];
-        this.settings = {xField: VECTOR_TIME_SERIES_LAYER_LABEL, yFields: [], direction: "ascending", chartType: "bar"};
-        this.hasInitialFields = false;
-        /** @type {{index:number,field:string|null,zoomUnavailable:boolean}|null} The chosen reading in this sample. */
-        this.selected = null;
-        this.pointElements = [];
         this.sampleState = "empty";
         this.sampleMessage = "Select features to compare their fields.";
         this.failedLayers = 0;
         this.active = false;
-        this.abort = new AbortController();
-        const listen = {signal: this.abort.signal};
-        this.setSelectionNavigation({canPrevious: false, canNext: false});
-        for (const [direction, button, opposite] of [
-            ["previous", this.previousSelection, this.nextSelection],
-            ["next", this.nextSelection, this.previousSelection],
-        ]) {
-            button.addEventListener("click", () => {
-                if (button.disabled) return;
-                const wasFocused = documentContext.activeElement === button;
-                onNavigateSelection(direction);
-                if (wasFocused && button.disabled && !opposite.disabled) opposite.focus();
-            }, listen);
-        }
-        documentContext.querySelector("#close-vector-time-series").addEventListener("click", () => this.close({moveFocus:true}), listen);
-        for (const [control, setting] of [[this.xField,"xField"],[this.direction,"direction"],[this.chartType,"chartType"]]) {
-            control.addEventListener("change", () => { this.settings[setting] = control.value; this.render(); }, listen);
-        }
-        this.openFeature.addEventListener("click", () => onOpenFeature(this.selected?.index ?? null), listen);
-        this.rowRange.addEventListener("change", () => {
-            const all = this.rowRange.value === "all";
-            if (this.plotPanel.values.hidden) this.plotAllFeatures = all;
-            this.firstRow = all ? 0 : Number(this.rowRange.value);
-            this.selected = null;
+        this.initialFields = false;
+        this.settings = {xField:null, yFields:[], direction:"ascending"};
+        this.labelField = null;
+        this.labels = [];
+        this.wantConnected = false;
+        this.firstRow = 0;
+        this.plotAllFeatures = false;
+        this.selected = null;
+        this.zoomRequest = null;
+        this.zoomMessage = "";
+        this.fieldSummary = null;
+        this.ordered = null;
+        this.display = null;
+
+        this.plotPanel = new VectorPlotPanel(documentContext, "vector-time-series", () => this.render());
+        this.plots = new ComparisonPlotsView({documentContext, host:this.plotPanel.plot, describeStatisticsSource,
+            onSelect:(index, field) => this.#select(index, field)});
+        this.values = new ComparisonValues(documentContext, (index, field) => this.#select(index, field), () => {
+            this.settings.direction = this.settings.direction === "ascending" ? "descending" : "ascending";
+            this.ordered = null;
+            this.render(true);
+        });
+        this.xPicker = new ComparisonFieldPicker(documentContext, "x", "Feature order", field => {
+            this.settings.xField = field;
+            this.settings.direction = "ascending";
+            this.ordered = null;
+            this.firstRow = 0;
+            this.render(true);
+        }, signal);
+        this.labelPicker = new ComparisonFieldPicker(documentContext, "label", "Feature ID", field => {
+            this.labelField = field;
+            this.labels = comparisonFeatureLabels(this.observations, field);
+            this.ordered = null;
+            this.render(true);
+        }, signal);
+        this.fields = new VectorPlotFields(documentContext, "vector-time-series", names => {
+            this.settings.yFields = names;
             this.render();
-        }, listen);
-        this.plotPanel.featureList.addEventListener("change", () => {
-            const index = Number(this.plotPanel.featureList.value);
-            this.plotPanel.closePicker();
-            if (this.rowRange.value !== "all" && this.observations.length > FEATURES_PER_PAGE) {
-                this.selected = {index, field:null, zoomUnavailable:false};
-                this.render();
-            } else this.#select(index, null);
-        }, listen);
-        this.zoomFeatureButton.addEventListener("click", () => {
-            if (this.selected) this.#zoomToSelectedFeature();
-        }, listen);
+        }, true);
+
+        const yPicker = element("fields-picker");
+        yPicker.addEventListener("beforetoggle", event => {
+            if (event.newState === "open") {
+                this.fields.search.value = "";
+                this.fields.filter();
+            }
+        }, {signal});
+        yPicker.addEventListener("toggle", event => {
+            if (event.newState === "open") this.fields.search.focus({preventScroll:true});
+        }, {signal});
+        this.popovers = [[this.xPicker.panel, this.xPicker.trigger], [yPicker, this.fieldButton],
+            [this.historyPicker, this.historyButton], [this.labelPicker.panel, this.labelPicker.trigger]];
+        for (const [popover, trigger] of this.popovers) {
+            trigger.setAttribute("aria-haspopup", "dialog");
+            const dismiss = event => {
+                if (event.key !== "Escape" || !popover.matches(":popover-open")) return;
+                event.preventDefault();
+                event.stopPropagation();
+                popover.hidePopover();
+                trigger.focus({preventScroll:true});
+            };
+            popover.addEventListener("keydown", dismiss, {signal});
+            trigger.addEventListener("keydown", dismiss, {signal});
+        }
+        this.restoreHistory = id => {
+            this.historyPicker.hidePopover();
+            onNavigateSelection(id);
+            this.historyButton.focus({preventScroll:true});
+        };
+        this.setSelectionNavigation({entries:[], currentId:null});
+        element("one").addEventListener("click", () => {
+            this.labelPicker.panel.hidePopover();
+            if (this.selected) onOpenFeature(this.selected.index);
+        }, {signal});
+        this.find.addEventListener("input", () => { this.firstRow = 0; this.render(); }, {signal});
+        this.range.addEventListener("change", () => {
+            if (this.plotPanel.values.hidden) this.plotAllFeatures = this.range.value === "all";
+            this.firstRow = this.range.value === "all" ? 0 : Number(this.range.value);
+            this.render();
+        }, {signal});
+        for (const [control, connected] of [[this.points,false], [this.connected,true]]) {
+            control.addEventListener("click", () => { this.wantConnected = connected; this.render(); }, {signal});
+        }
+        this.zoomButton.addEventListener("click", () => this.#zoom(), {signal});
+        this.jumpButton.addEventListener("click", () => this.#jumpView(), {signal});
+        documentContext.querySelector("#close-vector-time-series").addEventListener("click", () => this.close({moveFocus:true}), {signal});
         documentContext.addEventListener("keydown", event => {
-            if (event.key !== "Escape" || this.panel.hidden || !this.panel.contains(documentContext.activeElement)) return;
+            if (event.key !== "Escape" || !this.active || !this.panel.contains(documentContext.activeElement)) return;
             event.preventDefault();
             event.stopPropagation();
-            if (!this.plotPanel.closePicker()) this.close({moveFocus:true});
-        }, listen);
+            this.close({moveFocus:true});
+        }, {signal});
         this.render();
     }
 
-    /** Open the current comparison. @return {void} */
+    /** Open the comparison and move keyboard focus to its title. @return {void} */
     open() {
         this.onVisibilityChange(true, false);
         this.setActive(true);
-        this.document.querySelector("#vector-time-series-compare").focus();
+        this.heading.focus({preventScroll:true});
     }
 
-    /**
-     * Close the comparison while retaining its configuration.
-     * @param {{moveFocus?:boolean}} [options] Whether to return focus to the map.
-     * @return {void}
+    /** Close the comparison, retaining its choices for reopening.
+     * @param {{moveFocus?:boolean}} [options] Whether to move focus back to the map. @return {void}
      */
     close({moveFocus = false} = {}) {
         this.setActive(false);
         this.onVisibilityChange(false, moveFocus);
     }
 
-    /** Draw the comparison when its dock view is in front and release hidden results.
-     * @param {boolean} active Whether the expanded dock presents Compare features.
-     * @return {void}
+    /** Draw the foreground comparison or release its hidden charts and pending navigation.
+     * @param {boolean} active Whether Compare features is visible. @return {void}
      */
     setActive(active) {
         if (this.active === active) return;
         this.active = active;
-        if (!active) this.plotPanel.closePicker(false);
+        if (active) this.display = null;
+        else {
+            this.#cancelZoom();
+            for (const [popover] of this.popovers) {
+                if (popover.matches(":popover-open")) popover.hidePopover();
+            }
+        }
         this.render();
     }
 
-    /**
-     * Enable each history button when another completed map selection is available.
-     * @param {Readonly<{canPrevious:boolean,canNext:boolean}>} navigation Available directions.
+    /** Show the map selections the inspector can restore.
+     * @param {{entries:readonly {id:number,label:string}[],currentId:number|null}} navigation Inspector-owned history, newest first.
      * @return {void}
      */
-    setSelectionNavigation({canPrevious, canNext}) {
-        this.previousSelection.disabled = !canPrevious;
-        this.nextSelection.disabled = !canNext;
+    setSelectionNavigation({entries, currentId}) {
+        this.historyButton.disabled = entries.length < 2;
+        this.historyList.replaceChildren();
+        for (const entry of entries) {
+            const button = this.doc.createElement("button");
+            button.type = "button";
+            button.textContent = entry.label;
+            button.setAttribute("aria-current", String(entry.id === currentId));
+            button.addEventListener("click", () => this.restoreHistory(entry.id));
+            this.historyList.append(button);
+        }
     }
 
-    /**
-     * Retain the inspector's observations for the next visible chart or values table.
-     * @param {import("./inspection-observation.js").VectorInspectionSample} sample Inspector-owned observations and progress.
-     * @param {import("./inspection-observation.js").VectorInspectionUpdate} [update="inspection"] Preserve the current reading
-     * on rename or reveal the inspector's saved feature when restoring history.
+    /** Retain the original observations and invalidate only data derived from that selection.
+     * @param {import("./inspection-observation.js").VectorInspectionSample} sample Inspector snapshot.
+     * @param {import("./inspection-observation.js").VectorInspectionUpdate} [update="inspection"] Rename or history restoration hint.
      * @return {void}
      * @throws {TypeError} If the inspection state or message is invalid.
      */
     setSample(sample, update = "inspection") {
-        if (!["loading", "ready", "empty", "invalidated", "interrupted"].includes(sample?.state) || typeof sample.message !== "string") {
+        if (!["loading","ready","empty","invalidated","interrupted"].includes(sample?.state) || typeof sample.message !== "string") {
             throw new TypeError("Invalid vector inspection sample.");
         }
+        this.#cancelZoom();
         this.observations = sample.observations;
         this.sampleState = sample.state;
         this.sampleMessage = sample.message;
         this.failedLayers = sample.failedLayers ?? 0;
         if (update !== "labels") {
-            this.selected = update === "inspection" ? null : {index:update.featureIndex, field:null, zoomUnavailable:false};
+            this.selected = update === "inspection" ? null : {index:update.featureIndex, field:null};
+            this.find.value = "";
+            this.fields.search.value = "";
             this.firstRow = 0;
             this.plotAllFeatures = false;
-            this.fields.search.value = "";
         }
         this.fieldSummary = null;
-        this.#orderedComparison = null;
-        this.plotPanel.setFeatureChoices(this.observations);
-        this.render();
+        this.ordered = null;
+        this.display = null;
+        this.labels = null;
+        this.render(update !== "inspection");
     }
 
-    /** Update the dock identity and render only the foreground chart or values table. @return {void} */
-    render() {
+    /**
+     * Draw only the active result view. Orders and source display metadata are reused across pages.
+     * @param {boolean} [followSelected=false] Show the page containing the current observation after an explicit jump or sort.
+     * @return {void}
+     */
+    render(followSelected = false) {
         const count = this.observations.length;
-        const interrupted = this.sampleState === "interrupted";
-        const canShowResults = this.sampleState === "ready" || interrupted;
-        if (this.active) {
-            this.fieldSummary ??= summarizeVectorTimeSeriesFields(this.observations);
-            const {xFields,numericFields} = this.fieldSummary;
-            if (!this.hasInitialFields && canShowResults && numericFields.length) {
-                const date = xFields.find(field => field.count === count && /^(year|survey_year|date|survey_date)$/i.test(field.name));
-                if (date) this.settings.xField = date.name;
-                const measure = numericFields.find(field => field.name !== date?.name && !/^(id|fid|objectid)$/i.test(field.name));
-                this.settings.yFields = [(measure ?? numericFields[0]).name];
-                this.hasInitialFields = true;
-            }
+        const ready = this.sampleState === "ready" || this.sampleState === "interrupted";
+        const identity = vectorTimeSeriesPresentation(this.observations, this.settings.yFields);
+        const total = count.toLocaleString() + (count === 1 ? " selected feature" : " selected features");
+        this.source.textContent = identity?.context ?? "";
+        this.count.textContent = identity ? total : "";
+        this.context.title = identity ? identity.context + " · " + total : "";
+        this.onPresentationChange(identity ? {label:identity.label, title:identity.title} : null);
+        this.status.textContent = ready ? "" : this.sampleMessage;
+        if (!this.active || !ready) {
+            this.plots.clear(this.active && this.sampleState === "loading");
+            this.values.clear();
+            this.selection.hidden = true;
+            this.xPicker.trigger.disabled = this.fieldButton.disabled = true;
+            this.rangeLabel.hidden = true;
+            return;
         }
-        const {xField,yFields,direction,chartType} = this.settings;
-        this.statistics.update(this.active && canShowResults ? this.observations : [], yFields,
-            this.active && this.sampleState === "loading");
-        const identity = vectorTimeSeriesPresentation(this.observations,yFields);
-        this.heading.textContent = identity?.heading ?? "Compare features";
-        this.context.textContent = identity?.context ?? "";
-        this.context.hidden = !identity;
-        this.onPresentationChange(identity ? {label:identity.label,title:identity.title} : null);
-        this.chart.replaceChildren();
-        this.chart.setAttribute("hidden","");
-        this.legend.hidden = true;
-        this.chartTitle.hidden = chartType === "stacked";
-        this.firstPlot.replaceChildren(this.chartTitle, this.legend, this.chart);
-        this.firstPlot.hidden = true;
-        this.extraPlots.replaceChildren();
-        this.tableBody.replaceChildren();
-        this.tableHead.replaceChildren();
-        this.tableRows = new Map();
-        this.table.hidden = true;
-        this.pointElements = [];
-        this.selection.hidden = true;
-        this.zoomFeatureButton.hidden = true;
-        this.zoomFeatureButton.disabled = true;
-        this.status.textContent = canShowResults ? "" : this.sampleMessage;
-        if (!this.active) return;
+        this.fieldSummary ??= summarizeVectorTimeSeriesFields(this.observations);
+        const {xFields, numericFields} = this.fieldSummary;
+        if (!this.initialFields && numericFields.length) {
+            const date = xFields.find(f => f.count === count && /^(year|survey_year|date|survey_date)$/i.test(f.name));
+            this.settings.xField = date?.name ?? null;
+            const measure = numericFields.find(f => f.name !== date?.name && !/^(id|fid|objectid)$/i.test(f.name));
+            this.settings.yFields = [(measure ?? numericFields[0]).name];
+            this.initialFields = true;
+        }
+        this.labels ??= comparisonFeatureLabels(this.observations, this.labelField);
+        this.display ??= comparisonFieldDisplay(this.observations, this.getFieldDisplay);
+        const {xField, yFields, direction} = this.settings;
+        this.ordered ??= orderComparisonRows(this.observations, this.settings, this.labels);
+        this.xPicker.update(xFields, xField);
+        this.labelPicker.update(xFields, this.labelField);
+        this.fields.update(new Map(numericFields.map(({name, count, total}) =>
+            [name, count === total ? "" : count + " of " + total])), yFields);
+        this.xPicker.trigger.disabled = !count;
+        this.fieldButton.disabled = !numericFields.length && !yFields.length;
+        this.xPicker.trigger.textContent = xField ?? "Feature order";
+        this.fieldButton.textContent = yFields.length ? yFields[0] + (yFields.length > 1 ? " +" + (yFields.length - 1) : "") : "Choose fields";
+        this.fieldButton.title = yFields.join(", ");
         const showPlot = this.plotPanel.values.hidden;
-        const firstRow = showPlot && this.plotAllFeatures ? null : this.firstRow;
-        this.rowRangeLabel.hidden = count <= FEATURES_PER_PAGE;
-        fillFeatureRanges(this.rowRange, count, firstRow, showPlot);
-        const {xFields,numericFields} = this.fieldSummary;
-        const choices = new Map([[VECTOR_TIME_SERIES_LAYER_LABEL,"Filename or layer"]]);
-        for (const field of xFields) choices.set(field.name, field.name);
-        if (!choices.has(xField)) choices.set(xField, xField + " (unavailable)");
-        this.xField.replaceChildren();
-        for (const [value,label] of choices) this.xField.append(this.#option(value,label));
-        this.xField.value = xField;
-        this.xFieldLabel.textContent = chartType === "stacked" ? "Feature labels" : "X axis";
-        this.direction.value = direction;
-        this.chartType.value = chartType;
-        this.fields.update(new Map(numericFields.map(field =>
-            [field.name, field.count === field.total ? "" : field.count + " of " + field.total])), yFields);
-        this.plotPanel.fieldButton.textContent = yFields.length > 1 ? yFields.length + " fields" : "Choose fields";
-        this.plotPanel.featureButton.textContent = count + (count === 1 ? " feature" : " features");
-        this.openFeature.disabled = !canShowResults || count === 0;
-        this.plotPanel.featureButton.disabled = !canShowResults || count === 0;
-        this.plotPanel.fieldButton.disabled = !canShowResults || count === 0 || (numericFields.length === 0 && !yFields.length);
-        if (!canShowResults) return;
-        if (count && yFields.length === 0) {
-            this.status.textContent = numericFields.length ? "Choose a field to plot." : "These features have no numeric fields.";
-        } else if (count) {
-            if (this.#orderedComparison?.xField !== xField || this.#orderedComparison.direction !== direction) {
-                this.#orderedComparison = orderComparisonRows(this.observations, this.settings);
-            }
-            const {rows,start,plots,xScale} = buildComparisonPage(this.#orderedComparison,
-                showPlot ? this.settings : {...this.settings, yFields:[]}, firstRow, this.selected?.index ?? null);
-            if (start !== null) this.firstRow = start;
-            this.rowRange.value = start === null ? "all" : String(start);
-            const xLabel = choices.get(xField);
-            if (!showPlot) {
-                this.#renderTable(rows,yFields,xLabel);
-            } else if (chartType === "stacked") {
-                this.#drawStackedComparison(plots);
-            } else {
-                for (const [index,plot] of plots.entries()) this.#drawField(plot,index,xLabel,xScale,rows.length);
-            }
+        this.styleRow.hidden = !showPlot;
+        const canConnect = xField !== null && this.ordered.xScale === "numeric";
+        if (!canConnect) this.wantConnected = false;
+        this.connected.disabled = !canConnect;
+        this.connected.title = canConnect ? "" : "Choose a numeric X axis to connect points.";
+        this.points.setAttribute("aria-pressed", String(!this.wantConnected));
+        this.connected.setAttribute("aria-pressed", String(this.wantConnected));
+
+        let ordered = this.ordered;
+        const query = this.find.value.trim().toLocaleLowerCase();
+        if (!showPlot && query) {
+            ordered = {...ordered, orderedRows:ordered.orderedRows.filter(({observation, sourceIndex}) =>
+                [this.labels[sourceIndex], String(observation.featureId ?? ""), observation.layerLabel]
+                    .some(value => value.toLocaleLowerCase().includes(query)))};
         }
-        if (interrupted) this.status.textContent = [this.sampleMessage, this.status.textContent].filter(Boolean).join(" ");
-        if (this.failedLayers) this.status.textContent += (this.status.textContent ? " " : "") +
-            this.failedLayers + (this.failedLayers === 1 ? " layer could not be inspected." : " layers could not be inspected.");
-        if (this.selected) this.#select(this.selected.index, yFields.includes(this.selected.field) ? this.selected.field : null);
+        const visibleCount = ordered.orderedRows.length;
+        const first = this.firstRow < visibleCount ? this.firstRow : 0;
+        const page = buildComparisonPage(ordered, {yFields:showPlot ? yFields : []},
+            showPlot && this.plotAllFeatures ? null : first, followSelected ? this.selected?.index ?? null : null);
+        if (page.start !== null) this.firstRow = page.start;
+        this.rangeLabel.hidden = visibleCount <= FEATURES_PER_PAGE;
+        fillFeatureRanges(this.range, visibleCount, page.start, showPlot);
+
+        if (showPlot) {
+            this.values.clear();
+            this.plots.render({plots:page.plots, observations:this.observations, xScale:page.xScale,
+                xLabel:xField === null ? "Feature order" : this.display.fieldLabel(xField),
+                connected:this.wantConnected, descending:direction === "descending", width:this.plotPanel.width || undefined,
+                labelFeature:(_observation, index) => this.labels[index], ...this.display});
+            if (!yFields.length) this.status.textContent = numericFields.length ? "Choose a Y axis field to plot." : "These features have no numeric fields.";
+        } else {
+            this.plots.clear();
+            this.values.render(page.rows, this.labels, this.labelField, this.settings, this.display);
+            this.found.textContent = visibleCount.toLocaleString() + (visibleCount === 1 ? " feature" : " features");
+            if (query && !visibleCount) this.status.textContent = "No matching features.";
+        }
+        if (this.sampleState === "interrupted") this.status.textContent = [this.sampleMessage, this.status.textContent].filter(Boolean).join(" ");
+        if (this.failedLayers) this.status.textContent = [this.status.textContent,
+            this.failedLayers + (this.failedLayers === 1 ? " layer could not be inspected." : " layers could not be inspected.")].filter(Boolean).join(" ");
+        this.#showReading();
     }
 
-    /**
-     * Create a native picker option using the unmodified field value or feature index.
-     * @param {string} value Picker value.
-     * @param {string} label Visible label.
-     * @return {HTMLOptionElement} Detached option.
-     */
-    #option(value,label) {
-        const option = this.document.createElement("option");
-        option.value = value;
-        option.textContent = label;
-        return option;
-    }
-
-    /**
-     * Draw one field at the shared X positions, or explain why its numeric range is unavailable.
-     * @param {ComparisonPlot} plot Field and readings.
-     * @param {number} index Plot position.
-     * @param {string} xLabel Horizontal field name.
-     * @param {"numeric"|"ordinal"} xScale Horizontal spacing.
-     * @param {number} total Number of returned features.
+    /** Set the inspected observation without requesting a camera movement or changing the comparison view.
+     * @param {number} index Original observation position. @param {string|null} field Inspected Y measurement.
      * @return {void}
      */
-    #drawField(plot,index,xLabel,xScale,total) {
-        let figure = this.firstPlot, title = this.chartTitle, chart = this.chart;
-        if (index) {
-            figure = this.document.createElement("section");
-            figure.classList.add("vector-plot-figure");
-            title = this.document.createElement("h3");
-            chart = this.document.createElementNS("http://www.w3.org/2000/svg","svg");
-            chart.setAttribute("class","vector-time-series-chart");
-            chart.setAttribute("role","group");
-            figure.append(title,chart);
-            this.extraPlots.append(figure);
-        }
-        figure.hidden = false;
-        title.textContent = plot.field;
-        let rangeUnavailable = false;
-        if (plot.finiteCount) {
-            chart.removeAttribute("hidden");
-            const handles = renderVectorFieldChart({
-                documentContext:this.document,chart,points:plot.points,chartType:this.settings.chartType,
-                width:this.plotPanel.width || undefined,height:this.settings.yFields.length > 1 ? 188 : 218,
-                fitXAxisLabels:true,
-                xScale,xReverse:xScale === "numeric" && this.settings.direction === "descending",
-                xAxisLabel:xLabel,yAxisLabel:"Value",ariaLabel:plot.field + " by " + xLabel,
-                pointAccessibleLabel:p => this.#identity(p.observation,p.sourceIndex,plot.field,p.xLabel),
-                pointTooltip:p => this.#identity(p.observation,p.sourceIndex,plot.field,p.xLabel),
-                onPointSelect: point => this.#selectAndZoomToFeature(point.sourceIndex, plot.field),
-            });
-            rangeUnavailable = handles === null;
-            if (rangeUnavailable) chart.setAttribute("hidden", "");
-            else {
-                labelVectorPlotValues(chart, handles.pointElements, this.settings.chartType);
-                for (const mark of handles.pointElements) this.pointElements.push(mark);
-            }
-        } else chart.setAttribute("hidden","");
-        const missing = total - plot.finiteCount;
-        if (rangeUnavailable || missing) {
-            const note = this.document.createElement("p");
-            note.classList.add("vector-plot-missing");
-            note.textContent = rangeUnavailable ? VECTOR_PLOT_RANGE_MESSAGE :
-                !plot.finiteCount ? "No numeric readings with the selected X field." :
-                missing + (missing === 1 ? " feature lacks" : " features lack") + " an X value or a numeric " + plot.field + " value.";
-            figure.append(note);
-        }
+    #select(index, field) {
+        if (this.selected?.index !== index) this.#cancelZoom();
+        this.selected = {index, field};
+        this.onFeatureSelect(index);
+        this.#showReading();
     }
 
-    /**
-     * Draw one stack per feature or explain an unavailable range, keeping tied labels on separate rows.
-     * @param {ComparisonPlot[]} plots Selected measurements aligned to the same ordered features.
-     * @return {void}
-     */
-    #drawStackedComparison(plots) {
-        const rows = plots[0].points;
-        const readingCount = plots.reduce((count, plot) => count + plot.finiteCount, 0);
-        if (readingCount === 0) {
-            this.status.textContent = "The selected fields have no numeric values on these features.";
+    /** Display and highlight the chosen observation using the same identity as the marks and table. @return {void} */
+    #showReading() {
+        this.selection.hidden = !this.selected;
+        if (!this.selected) {
+            this.plots.select(null);
             return;
         }
-        const labelCounts = new Map();
-        for (const row of rows) labelCounts.set(row.xLabel, (labelCounts.get(row.xLabel) ?? 0) + 1);
-        const rowLabels = rows.map(row => {
-            if (row.xValue === null) return `Feature ${row.sourceIndex + 1}`;
-            return labelCounts.get(row.xLabel) > 1 ? `${row.sourceIndex + 1} · ${row.xLabel}` : row.xLabel;
-        });
-        this.firstPlot.hidden = false;
-        const rendered = renderStackedSeriesChart({
-            documentContext: this.document,
-            chart: this.chart,
-            legend: this.legend,
-            width: this.plotPanel.width || undefined,
-            series: plots.map(plot => ({id: plot.field, label: plot.field, points: plot.points})),
-            rowLabels,
-            valueAxisLabel: "Value",
-            ariaLabel: "Numeric fields stacked by feature",
-            describePoint: (point, field) => this.#identity(point.observation, point.sourceIndex, field, point.xLabel),
-            onPointSelect: (point, field) => this.#selectAndZoomToFeature(point.sourceIndex, field),
-        });
-        if (rendered === null) {
-            this.firstPlot.hidden = true;
-            this.status.textContent = VECTOR_PLOT_RANGE_MESSAGE;
-            return;
-        }
-        this.pointElements = rendered.pointElements;
-        const missing = rows.length * plots.length - readingCount;
-        if (missing) this.status.textContent = missing === 1 ? "One field value is missing. See Values." :
-            `${missing} field values are missing. See Values.`;
-    }
-
-    /**
-     * Return a feature's original identity and exact field value.
-     * @param {VectorInspectionObservation} observation Inspected feature.
-     * @param {number} index Original position.
-     * @param {string|null} field Selected measurement or null for a feature.
-     * @param {string} xLabel Horizontal coordinate.
-     * @return {string} Accessible feature and measurement description.
-     */
-    #identity(observation,index,field,xLabel) {
-        const identity = vectorFeatureLabel(observation,index);
-        if (field === null) return identity;
-        const y = observation.properties[field];
-        return identity + " · " + xLabel + " · " + field + " = " + (isNumericFeatureValue(y) ? String(y) : "No value");
-    }
-
-    /**
-     * Highlight the same feature in every plot and preserve its known zoom availability.
-     * @param {number} index Original observation position.
-     * @param {string|null} field Measurement, or null for selection from the feature picker.
-     * @return {void}
-     */
-    #select(index,field) {
-        const zoomUnavailable = this.selected?.index === index && this.selected.zoomUnavailable;
-        this.selected = {index, field, zoomUnavailable};
-        this.plotPanel.syncSelectedFeature();
-        this.selection.hidden = false;
-        this.zoomFeatureButton.hidden = false;
-        this.#renderSelectedReading();
-        for (const [sourceIndex, {row, cells}] of this.tableRows) {
-            row.setAttribute("aria-current", String(sourceIndex === index));
-            for (const [name, button] of cells) {
-                button.setAttribute("aria-pressed", String(sourceIndex === index && name === field));
-            }
-        }
-        for (const {circle,point} of this.pointElements) {
-            const chosen = point.sourceIndex === index;
-            if (chosen) circle.classList.add("is-selected");
-            else circle.classList.remove("is-selected");
-            circle.setAttribute("aria-pressed",String(chosen));
-        }
-    }
-
-    /** Show the selected reading and its zoom action, including a previously unavailable location. @return {void} */
-    #renderSelectedReading() {
-        const {index, field, zoomUnavailable} = this.selected;
+        const {index, field} = this.selected;
         const observation = this.observations[index];
-        const x = this.settings.xField === VECTOR_TIME_SERIES_LAYER_LABEL ? observation.layerLabel : observation.properties[this.settings.xField];
-        const reading = this.#identity(observation, index, field, isOrderableValue(x) ? formatScalar(x) : "No value");
-        this.selectionText.textContent = zoomUnavailable ? reading + " · Feature location is unavailable." : reading;
-        this.zoomFeatureButton.disabled = observation.focus === null || zoomUnavailable;
-        this.zoomFeatureButton.title = this.zoomFeatureButton.disabled ? "Feature location is unavailable for this selection." : "";
+        const {xField, yFields} = this.settings;
+        const measure = yFields.includes(field) ? field : yFields[0];
+        this.labelPicker.trigger.textContent = this.labels[index];
+        this.labelPicker.trigger.setAttribute("aria-label", this.labels[index] + " · Label features by");
+        this.readings.replaceChildren();
+        const readings = [];
+        if (xField === null) readings.push(["Feature order", String(index + 1)]);
+        else readings.push([this.display.fieldName(observation, xField), this.display.formatValue(observation, xField, observation.properties[xField])]);
+        if (measure !== undefined && measure !== xField) {
+            const value = observation.properties[measure];
+            readings.push([this.display.fieldName(observation, measure), this.display.formatValue(observation, measure,
+                isNumericFeatureValue(value) ? value : null)]);
+        }
+        for (const [name, value] of readings) {
+            const pair = this.doc.createElement("div");
+            const term = this.doc.createElement("dt"), reading = this.doc.createElement("dd");
+            term.textContent = name;
+            reading.textContent = value;
+            pair.append(term, reading);
+            this.readings.append(pair);
+        }
+        this.locationMessage.textContent = this.zoomMessage;
+        this.zoomButton.disabled = this.zoomRequest !== null;
+        this.jumpButton.textContent = this.plotPanel.values.hidden ? "View in Values" : "Show on plot";
+        const canPlot = (xField === null || isOrderableValue(observation.properties[xField])) &&
+            yFields.some(name => isNumericFeatureValue(observation.properties[name]));
+        this.jumpButton.disabled = !this.plotPanel.values.hidden && !canPlot;
+        this.jumpButton.title = this.jumpButton.disabled ? "This feature has no point for the chosen axes." : "";
+        this.plots.select(index);
+        this.values.highlight(index, measure);
     }
 
-    /**
-     * Select the plotted reading, highlight its feature, and zoom to it.
-     * @param {number} index Feature position in the current inspection sample.
-     * @param {string} field Measurement represented by the activated mark.
-     * @return {void}
-     */
-    #selectAndZoomToFeature(index, field) {
-        this.#select(index, field);
-        this.#zoomToSelectedFeature();
+    /** Reveal the same original observation in the other view, including across search results and pages. @return {void} */
+    #jumpView() {
+        if (!this.selected) return;
+        const {index, field} = this.selected;
+        const values = this.plotPanel.values.hidden;
+        if (values) this.find.value = "";
+        this.plotPanel.showValues(values);
+        this.render(true);
+        if (values) this.values.focus(index);
+        else this.plots.focusSelected(index, field);
     }
 
-    /**
-     * Highlight the selected feature on the map and fit its bounds.
-     * Remember unavailable bounds for this selection and show them beside the reading.
-     * @return {void}
+    /** Cancel a pending feature bounds lookup when its result can no longer be used. @return {void} */
+    #cancelZoom() {
+        this.zoomRequest?.abort();
+        this.zoomRequest = null;
+        this.zoomMessage = "";
+    }
+
+    /** Fit the selected feature on the main map while keeping the dock, point and scroll position.
+     * @return {Promise<void>} Resolves after presenting the outcome for the still-selected feature.
      */
-    #zoomToSelectedFeature() {
+    async #zoom() {
+        if (!this.selected || this.zoomRequest) return;
         const {index} = this.selected;
-        if (this.onFeatureZoom(this.observations[index].focus, index)) return;
-        this.selected.zoomUnavailable = true;
-        this.#renderSelectedReading();
+        const request = new AbortController();
+        this.zoomRequest = request;
+        this.zoomMessage = "Locating feature…";
+        this.#showReading();
+        let moved = false;
+        try {
+            moved = await this.onFeatureZoom(this.observations[index].focus, index, request.signal);
+        } catch {
+            // A failed extent read is local to this feature. The user can retry it.
+        }
+        if (request.signal.aborted) return;
+        this.zoomRequest = null;
+        this.zoomMessage = moved ? "" : "Feature location is unavailable.";
+        this.#showReading();
     }
 
-    /**
-     * Show each inspected feature once, including missing X or Y readings. Value buttons select the exact original feature.
-     * @param {ComparisonRow[]} rows Ordered features.
-     * @param {string[]} fields Selected measurement columns.
-     * @param {string} xLabel Horizontal coordinate or category.
-     * @return {void}
-     */
-    #renderTable(rows,fields,xLabel) {
-        for (const name of [xLabel,...fields]) {
-            const cell = this.document.createElement("th");
-            cell.setAttribute("scope", "col");
-            cell.textContent = name;
-            this.tableHead.append(cell);
-        }
-        for (const row of rows) {
-            const tr = this.document.createElement("tr");
-            const cells = new Map();
-            this.tableRows.set(row.sourceIndex, {row: tr, cells});
-            const id = this.document.createElement("th");
-            id.setAttribute("scope","row");
-            const identity = this.document.createElement("small");
-            identity.textContent = vectorFeatureLabel(row.observation,row.sourceIndex);
-            id.textContent = row.xLabel;
-            id.append(identity);
-            tr.append(id);
-            for (const field of fields) {
-                const cell = this.document.createElement("td");
-                const button = this.document.createElement("button");
-                const y = row.observation.properties[field];
-                button.type = "button";
-                button.classList.add("summary-text-button");
-                button.textContent = isNumericFeatureValue(y) ? String(y) : "No value";
-                button.setAttribute("aria-pressed", "false");
-                cells.set(field, button);
-                button.setAttribute("aria-label",this.#identity(row.observation,row.sourceIndex,field,row.xLabel));
-                button.addEventListener("click",() => this.#select(row.sourceIndex,field));
-                cell.append(button);
-                tr.append(cell);
-            }
-            this.tableBody.append(tr);
-        }
-        this.table.hidden = false;
-    }
-
-    /** Release controls and chart resize observation, then close the dock. @return {void} */
+    /** Release the comparison's active view, event listeners and pending bounds and layer reads. @return {void} */
     destroy() {
+        this.#cancelZoom();
         this.abort.abort();
         this.plotPanel.destroy();
         this.fields.destroy();
-        this.statistics.destroy();
+        this.plots.destroy();
         this.onPresentationChange(null);
         this.onVisibilityChange(false, false);
     }

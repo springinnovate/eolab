@@ -123,6 +123,7 @@ function bindSeriesPointSelection(mark, select) {
  * @param {number} [configuration.xTickLabelLimit] Maximum characters per X tick, defaulting to 18 on compact charts and 28 otherwise.
  * @param {number} [configuration.yTickCount=5] Desired Y tick count, rounded by the numeric scale.
  * @param {boolean} [configuration.fitXAxisLabels=false] Fit the bottom margin to the displayed X ticks and title in a compact plot.
+ * @param {boolean} [configuration.horizontalTicks=false] Keep a fixed data area and use horizontal, width-spaced labels. Numeric axes label scale intervals; ordinal axes label observations.
  * @param {number|null} [configuration.axisFontSize=null] Tick font size in screen pixels; axis titles are one pixel larger. Null keeps the caller's CSS.
  * @param {string} configuration.xAxisLabel Horizontal-axis title.
  * @param {string} configuration.yAxisLabel Vertical-axis title. A top title can use newlines for full-width caption lines.
@@ -134,7 +135,7 @@ function bindSeriesPointSelection(mark, select) {
  * @param {((point:Object)=>void)|null} [configuration.onPointSelect=null]
  * Optional selection intent callback.
  * @param {((inspection:{series:ChartSeries,point:Object|null,index:number|null}|null)=>void)|null} [configuration.onInspect=null] Pointer/focus details; when supplied, replaces native tooltips.
- * @return {{pointElements:{circle:SVGElement,point:Object}[],xDomain:number[],yDomain:number[]}|null} Rendered handles and axis-editor domains, or null when the constructed domains exceed finite numbers.
+ * @return {{pointElements:{circle:SVGElement,point:Object}[],xDomain:number[],yDomain:number[],horizontalGuide:(value:number)=>{x1:number,x2:number,y:number}|null}|null} Rendered marks, visible domains and coordinates for an in-range horizontal reference, or null for an unrepresentable domain.
  * @throws {TypeError} If the chart contract or aligned positions are invalid, or no plottable value exists.
  */
 export function renderOrdinalSeriesChart({
@@ -156,6 +157,7 @@ export function renderOrdinalSeriesChart({
     yTickCount = 5,
     axisFontSize = null,
     fitXAxisLabels = false,
+    horizontalTicks = false,
     xAxisLabel,
     yAxisLabel,
     yAxisLabelPosition = "left",
@@ -234,7 +236,10 @@ export function renderOrdinalSeriesChart({
         top: topYTitle ? lineHeight + 13 + extraCaptionHeight : CHART_MARGIN.top,
         left: axisFontSize === null ? CHART_MARGIN.left : Math.max(CHART_MARGIN.left, tickLength * axisFontSize * 0.5 + 8),
         bottom: CHART_MARGIN.bottom + fontGrowth * 5};
-    if (fitXAxisLabels || axisFontSize !== null) {
+    if (horizontalTicks) {
+        margin.left = Math.min(72, Math.max(48, Math.round(width * 0.13)));
+        margin.bottom = 44;
+    } else if (fitXAxisLabels || axisFontSize !== null) {
         // Reserve space for the rotated tick labels and horizontal axis title.
         const fontSize = axisFontSize ?? 11;
         const captionHeight = Math.ceil(tickLength * fontSize * 0.62 * Math.sin(35 * Math.PI / 180) + fontSize * 2.5 + 17);
@@ -278,8 +283,20 @@ export function renderOrdinalSeriesChart({
     const barBaseline = y(baselineValue);
     chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
     chart.setAttribute("aria-label", ariaLabel);
-    const ticks = (xScale === "numeric" ? indexes.map(index => numericX[index]) : indexes)
+    let ticks = (xScale === "numeric" ? indexes.map(index => numericX[index]) : indexes)
         .filter(value => value >= horizontal.domain()[0] && value <= horizontal.domain()[1]);
+    let formatXTick = value => tickLabel(xScale === "numeric" ? numericX.indexOf(value) : value);
+    if (horizontalTicks) {
+        if (xScale === "numeric") {
+            const count = Math.max(2, Math.min(10, Math.floor(plotWidth / 68)));
+            ticks = horizontal.ticks(count);
+            formatXTick = horizontal.tickFormat(count);
+        } else {
+            const count = Math.max(2, Math.floor(plotWidth / (tickLength * 7 + 18)));
+            ticks = ordinalTickIndexes(eligible.length, count).map(index => eligible[index]);
+        }
+        ticks.sort((a, b) => horizontal(a) - horizontal(b));
+    }
     // Generate log ticks in exponent space so subnormal or maximum finite
     // values never overflow the library's decimal tick-step calculation.
     const yTicks = yScale === "log" ? scaleLinear([minimum, maximum]).ticks(yTickCount)
@@ -290,8 +307,8 @@ export function renderOrdinalSeriesChart({
     })) : [{text: yAxisLabel, x: Math.max(16, (axisFontSize ?? 0) + 4),
         y: margin.top + plotHeight / 2, rotation: -90, tooltip: yAxisLabelTooltip}];
     drawChartAxes(documentContext, chart, {left: margin.left, top: margin.top, width: plotWidth, height: plotHeight},
-        {scale: horizontal, values: [...new Set(ticks)], rotation: -35,
-            format: value => tickLabel(xScale === "numeric" ? numericX.indexOf(value) : value)},
+        {scale: horizontal, values: [...new Set(ticks)], rotation: horizontalTicks ? 0 : -35,
+            edgeLabels: horizontalTicks, format: formatXTick},
         {scale: y, values: yTicks, format: formatSeriesNumber}, [
             {text: xAxisLabel, x: margin.left + plotWidth / 2, y: height - 8},
             ...yTitles,
@@ -374,7 +391,17 @@ export function renderOrdinalSeriesChart({
     }
     chart.append(...pointGroups);
     chart.removeAttribute("hidden");
-    return { pointElements, xDomain: horizontal.domain(), yDomain: y.domain() };
+    return { pointElements, xDomain: horizontal.domain(), yDomain: y.domain(),
+        /** Place a reference on the displayed Y scale without extending it.
+         * @param {number} value Reference in the chart's plotted units.
+         * @return {{x1:number,x2:number,y:number}|null} Horizontal segment or null outside the displayed range.
+         */
+        horizontalGuide(value) {
+            const [low, high] = y.domain();
+            return value >= low && value <= high
+                ? {x1: margin.left, x2: margin.left + plotWidth, y: y(value)} : null;
+        },
+    };
 }
 
 /**

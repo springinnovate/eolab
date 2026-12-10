@@ -42,7 +42,7 @@ export class VectorPlotPanel {
      * @param {Document} documentContext Document containing this panel.
      * @param {string} prefix ID of the owning feature plot.
      * @param {()=>void} redraw Render the requested chart or values at the current width.
-     * @param {()=>number|null} selectedFeature Index to select when the feature picker opens.
+     * @param {()=>number|null} [selectedFeature] Enable the One feature context pickers and return the inspected index.
      */
     constructor(documentContext, prefix, redraw, selectedFeature) {
         this.abort = new AbortController();
@@ -52,35 +52,6 @@ export class VectorPlotPanel {
         this.values = element("values");
         this.plotButton = element("plot-button");
         this.valuesButton = element("values-button");
-        this.fieldButton = element("fields-button");
-        this.featureButton = element("features-button");
-        this.featureList = element("feature-list");
-        this.featureRange = element("feature-range");
-        this.featureRangeLabel = element("feature-range-label");
-        this.featureRange.addEventListener("change", () => this.#fillFeatureList(Number(this.featureRange.value)), listen);
-        this.selectedFeature = selectedFeature;
-        this.observations = [];
-        this.fieldSearch = element("field-search");
-        this.pickers = [
-            {button: this.featureButton, body: element("features-picker"), done: element("features-done")},
-            {button: this.fieldButton, body: element("fields-picker"), done: element("fields-done")},
-            {button: element("statistics-button"), body: element("statistics-picker"), done: element("statistics-done")},
-        ];
-        this.activePicker = null;
-        for (const picker of this.pickers) {
-            picker.button.addEventListener("click", () => {
-                const opening = this.activePicker !== picker;
-                this.closePicker(false);
-                if (opening) {
-                    this.activePicker = picker;
-                    picker.body.hidden = false;
-                    picker.button.setAttribute("aria-expanded", "true");
-                    if (picker.button === this.featureButton) this.#showFeatureRange();
-                    if (picker.button === this.fieldButton) this.fieldSearch.focus();
-                }
-            }, listen);
-            picker.done.addEventListener("click", () => this.closePicker(), listen);
-        }
         for (const [button, values] of [[this.plotButton, false], [this.valuesButton, true]]) {
             button.addEventListener("click", () => {
                 if (this.plot.hidden === values) return;
@@ -109,6 +80,36 @@ export class VectorPlotPanel {
                 observer.disconnect();
                 if (frame !== null) view.cancelAnimationFrame(frame);
             }, {once: true});
+        }
+        if (selectedFeature === undefined) return;
+        this.fieldButton = element("fields-button");
+        this.featureButton = element("features-button");
+        this.featureList = element("feature-list");
+        this.featureRange = element("feature-range");
+        this.featureRangeLabel = element("feature-range-label");
+        this.featureRange.addEventListener("change", () => this.#fillFeatureList(Number(this.featureRange.value)), listen);
+        this.selectedFeature = selectedFeature;
+        this.observations = [];
+        this.fieldSearch = element("field-search");
+        this.pickers = [
+            {button: this.featureButton, body: element("features-picker"), done: element("features-done")},
+            {button: this.fieldButton, body: element("fields-picker"), done: element("fields-done")},
+            {button: element("statistics-button"), body: element("statistics-picker"), done: element("statistics-done")},
+        ];
+        this.activePicker = null;
+        for (const picker of this.pickers) {
+            picker.button.addEventListener("click", () => {
+                const opening = this.activePicker !== picker;
+                this.closePicker(false);
+                if (opening) {
+                    this.activePicker = picker;
+                    picker.body.hidden = false;
+                    picker.button.setAttribute("aria-expanded", "true");
+                    if (picker.button === this.featureButton) this.#showFeatureRange();
+                    if (picker.button === this.fieldButton) this.fieldSearch.focus();
+                }
+            }, listen);
+            picker.done.addEventListener("click", () => this.closePicker(), listen);
         }
     }
 
@@ -210,8 +211,9 @@ export class VectorPlotFields {
      * @param {Document} doc Owning document.
      * @param {string} prefix ID prefix for this field chooser.
      * @param {(names:string[])=>void} change Replace the plot's selected fields.
+     * @param {boolean} [addMatches=false] Keep existing choices when adding a matching group.
      */
-    constructor(doc, prefix, change) {
+    constructor(doc, prefix, change, addMatches = false) {
         this.doc = doc;
         this.list = doc.querySelector("#" + prefix + "-field-list");
         this.empty = doc.querySelector("#" + prefix + "-field-empty");
@@ -225,7 +227,10 @@ export class VectorPlotFields {
         this.abort = new AbortController();
         const listen = { signal: this.abort.signal };
         this.search.addEventListener("input", () => this.filter(), listen);
-        this.match.addEventListener("click", () => change([...this.available.keys()].filter(name => this.matches(name))), listen);
+        this.match.addEventListener("click", () => {
+            const matches = [...this.available.keys()].filter(name => this.matches(name));
+            change(addMatches ? [...new Set([...this.selected, ...matches])] : matches);
+        }, listen);
         this.clear.addEventListener("click", () => change([]), listen);
     }
 
@@ -323,12 +328,13 @@ function abbreviateNumericLabel(text) {
 /**
  * Draw a feature plot with exact readings for labels, selection and values.
  * Nearby wide integers are spaced by their exact difference. Bars retain a
- * zero baseline. Numeric X ticks show original field values. Long numeric
+ * zero baseline. Ordinary X ticks show original field values; horizontal ticks
+ * on wide-integer axes use a labeled exact reference. Long numeric
  * captions are abbreviated; tooltips and accessible descriptions retain them in full.
  * @template {{xValue:number|bigint|string|boolean|null,xLabel:string,yValue:number|bigint|null}} Point
  * @param {Omit<Parameters<typeof renderOrdinalSeriesChart>[0],"series"|"points"|"pointAccessibleLabel"|"pointTooltip"|"onPointSelect"> &
  * {points:Point[],pointAccessibleLabel:(point:Point)=>string,pointTooltip:(point:Point)=>string,onPointSelect:(point:Point)=>void}} options Single-feature or comparison chart.
- * @return {{pointElements:{circle:SVGElement,point:Point}[]}|null} Marks tied to original observations, or null when coordinates or their domain exceed finite numbers.
+ * @return {{pointElements:{circle:SVGElement,point:Point}[],horizontalGuide:(value:number)=>{x1:number,x2:number,y:number}|null}|null} Marks tied to original observations and a guide in the original Y units, or null for an unrepresentable chart.
  * @throws {TypeError} If the underlying chart receives invalid positions or no plottable reading.
  */
 export function renderVectorFieldChart(options) {
@@ -356,7 +362,9 @@ export function renderVectorFieldChart(options) {
         // A signed 64-bit coordinate needs up to 20 characters, including its sign.
         ...(firstWideX ? {xTickLabelLimit:20, axisFontSize:11} : {}),
         points: coordinates,
-        yAxisLabel: yOrigin === undefined ? options.yAxisLabel : options.yAxisLabel + " relative to\n" + originLabel,
+        xAxisLabel: options.horizontalTicks && xOrigin !== undefined
+            ? options.xAxisLabel + " relative to " + String(xOrigin) : options.xAxisLabel,
+        yAxisLabel: yOrigin === undefined ? options.yAxisLabel : (options.yAxisLabel || "Value") + " relative to\n" + originLabel,
         yAxisLabelPosition: yOrigin === undefined ? options.yAxisLabelPosition : "top",
         ...(originLabel !== originText ? {
             yAxisLabelTooltip: originText,
@@ -365,9 +373,12 @@ export function renderVectorFieldChart(options) {
         pointAccessibleLabel: point => options.pointAccessibleLabel(point.original),
         pointTooltip: point => options.pointTooltip(point.original),
         onPointSelect: point => options.onPointSelect(point.original),
+        onInspect: options.onInspect ? inspection => options.onInspect(inspection?.point
+            ? {...inspection, point:inspection.point.original} : inspection) : null,
     });
     return rendered === null ? null : {
         pointElements: rendered.pointElements.map(({circle, point}) => ({circle, point:point.original})),
+        horizontalGuide: value => rendered.horizontalGuide(numericChartCoordinate(value, yOrigin)),
     };
 }
 

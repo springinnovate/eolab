@@ -177,6 +177,7 @@ import {
     RenderingDiagnosticsPoller,
 } from "./rendering-diagnostics.js";
 import "./style.css";
+import "./vector/comparison.css";
 
 const CATALOG_SEARCH_DEBOUNCE_MILLISECONDS = 300;
 const CATALOG_LOAD_ROOT_MARGIN = "300px 0px";
@@ -2234,6 +2235,7 @@ async function initializeCatalog(
     }
     const vectorTimeSeries = new VectorTimeSeriesController({
         describeStatisticsSource: describeVectorStatisticsSource,
+        getFieldDisplay: describeFeatureFieldDisplay,
         onOpenFeature: index => {
             if (index !== null) vectorFeatureInspector.showResult(index);
             openFeaturePlot();
@@ -2245,17 +2247,30 @@ async function initializeCatalog(
         onPresentationChange: (identity) =>
             mapInspection.setVectorTimeSeriesIdentity(identity),
         /**
-         * Highlight the original inspection result and fit its geographic bounds.
+         * Fit the selected feature using its returned envelope or an on-demand original-source extent.
          * @param {import("./vector/inspection-observation.js").VectorInspectionObservation["focus"]} focus
          * Map focus from the inspected feature.
          * @param {number} index Position in the inspector sample used by the plot.
-         * @return {boolean} Whether the map could fit the feature.
+         * @param {AbortSignal} signal Cancellation when the comparison or selected feature changes.
+         * @return {boolean|Promise<boolean>} Whether the map fitted the current feature.
+         * @throws {Error} If an original-source extent cannot be read.
          */
-        onFeatureZoom: (focus, index) => {
-            vectorFeatureInspector.showResult(index);
-            return zoomInspectedVectorFeature(focus);
+        onFeatureZoom: (focus, index, signal) => {
+            if (signal.aborted) return false;
+            if (focus !== null) return zoomInspectedVectorFeature(focus);
+            return vectorFeatureInspector.readSelectedFeatureFocus(index, signal).then(target =>
+                target !== null && !signal.aborted && zoomInspectedVectorFeature(target));
         },
-        onNavigateSelection: direction => vectorFeatureInspector.navigateSelection(direction),
+        /** Highlight the original feature without moving the map or changing tools.
+         * @param {number} index Position in the current inspector sample.
+         * @return {void}
+         */
+        onFeatureSelect: index => vectorFeatureInspector.highlightFeature(index),
+        /** Restore the completed inspection chosen in Selection history.
+         * @param {number} id Stable ID supplied by the inspector.
+         * @return {void}
+         */
+        onNavigateSelection: id => vectorFeatureInspector.navigateSelection(id),
     });
     const vectorFeatureProfile = new VectorFeatureProfileController({
         describeStatisticsSource: describeVectorStatisticsSource,
