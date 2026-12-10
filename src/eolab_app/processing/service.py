@@ -1234,6 +1234,24 @@ class ProcessingService:
             source_metadata,
             additional_sources,
         )
+        if operation.training_rasters:
+            training_sources = operation.training_rasters(calculation)
+            training_inputs = (
+                catalog_inputs
+                if training_sources == raster_sources
+                else await self._catalog_inputs_for_request(
+                    owner, operation.id, training_sources, selections
+                )
+            )
+            prepared = replace(
+                prepared,
+                summary={
+                    **prepared.summary,
+                    "fitCatalogInputs": [
+                        use.model_dump(exclude_none=True) for use in training_inputs
+                    ],
+                },
+            )
         if timing_work is not None:
             records = await asyncio.to_thread(
                 self.jobs.recent_model_stage_timings,
@@ -1786,13 +1804,14 @@ class ProcessingService:
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner)
         require_operation(row, MODEL_OPERATION)
+        await self._job_inputs(row)
         updated = await asyncio.to_thread(
             self.jobs.update_presentation,
             identifier,
             owner,
             {"label": request.label},
         )
-        return await self._job_status(updated)
+        return serialize_processing_job(updated)
 
     async def get_model_invocation(self, owner: str, identifier: str) -> dict[str, Any]:
         """Read a run's original setup for inspection or duplication.
@@ -2342,7 +2361,8 @@ class ProcessingService:
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner)
         require_operation(row, MODEL_OPERATION)
-        return await self._job_status(
+        await self._job_inputs(row)
+        return serialize_processing_job(
             await asyncio.to_thread(
                 self.jobs.extend_result_lifetime,
                 identifier,

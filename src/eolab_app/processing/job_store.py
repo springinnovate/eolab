@@ -1555,7 +1555,7 @@ class PostgresJobStore:
                 WHERE consumer.id=%s AND consumer.attempt_id=%s AND consumer.status='running'
                   AND consumer.lease_until>clock_timestamp() AND consumer.work_key IS NULL
                   AND p.status='ready' AND p.expires_at>clock_timestamp() AND p.work_key IS NULL
-                  AND consumer.catalog_inputs @> p.catalog_inputs
+                  AND consumer.catalog_inputs @> COALESCE(p.summary->'fitCatalogInputs', p.catalog_inputs)
                   AND p.private_attachment IS NOT NULL AND p.private_attachment->>'request_key'=%s
                 ORDER BY p.private_attachment->>'training_key', p.updated_at DESC, p.id
                 ), grants AS (

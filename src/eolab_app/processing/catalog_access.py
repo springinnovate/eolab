@@ -245,21 +245,58 @@ def historical_catalog_inputs(
         record cannot establish the complete set of original inputs.
     """
     operation, specification = job["operation"], job["spec"]
-    if specification is None:
+    from eolab_app.processing.habitat_preparation_models import (
+        BULK_OPERATION,
+        OPERATION,
+        HabitatBulkPreparationMetadata,
+        HabitatInputPreparationSpec,
+        QueuedHabitatBulkPreparation,
+        QueuedHabitatInputPreparation,
+    )
+
+    if operation == OPERATION:
+        if metadata := job.get("retained_metadata"):
+            inputs = HabitatInputPreparationSpec.model_validate(metadata).inputs
+        elif specification and "request" in specification:
+            inputs = QueuedHabitatInputPreparation.model_validate(specification).request
+        elif specification:
+            inputs = HabitatInputPreparationSpec.model_validate(specification).inputs
+        else:
+            return None
+        selections = (inputs.selection,)
+        return calculation_catalog_inputs(operation, (), selections), parent_artifacts(
+            (), selections
+        )
+    if operation == BULK_OPERATION:
+        if specification and "request" in specification:
+            areas = QueuedHabitatBulkPreparation.model_validate(
+                specification
+            ).request.areas
+            selections = tuple(area.selection for area in areas)
+            return calculation_catalog_inputs(
+                operation, (), selections
+            ), parent_artifacts((), selections)
+        metadata = job.get("retained_metadata")
+        if (
+            metadata
+            and HabitatBulkPreparationMetadata.model_validate(metadata).inputs.areaCount
+            == 0
+        ):
+            return (), ()
         return None
     if operation == "model.run.v1":
-        specification = specification["calculation"]
-        operation = specification["operation"]
-        if metadata := job["retained_metadata"]:
-            # Old Habitat fits could be reused without recording the originating datasets.
-            if operation == "habitat.condition.v1":
-                return None
+        calculation = specification["calculation"] if specification else None
+        if metadata := job.get("retained_metadata"):
             from eolab_app.processing.model_operations import get_model_operation
             from eolab_app.processing.model_run_contracts import ModelInvocation
             from eolab_app.processing.model_runs import bind_model_invocation
 
             invocation = ModelInvocation.model_validate(metadata["invocation"])
-            if invocation.model.definition.steps[0].operation != operation:
+            operation = invocation.model.definition.steps[0].operation
+            # Older Habitat runs could reuse a private fit without retaining its lineage.
+            if operation == "habitat.condition.v1" or (
+                calculation and calculation["operation"] != operation
+            ):
                 return None
             installed = get_model_operation(operation)
             request = bind_model_invocation(invocation, job["id"])
@@ -284,7 +321,13 @@ def historical_catalog_inputs(
                 ),
             )
             return uses, parent_artifacts(rasters, vectors)
-    if operation not in {"raster.clip.v1", "raster.aggregate.v1"}:
+        if not calculation:
+            return None
+        operation, specification = calculation["operation"], calculation
+    if specification is None or operation not in {
+        "raster.clip.v1",
+        "raster.aggregate.v1",
+    }:
         return None
     selections = []
     if operation == "raster.clip.v1":
