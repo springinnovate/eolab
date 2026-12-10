@@ -43,13 +43,18 @@ SOURCE_FILES_URL = "http://app:8000/api/processing/source-files"
 
 
 def selected_catalog_uses(
-    selection: BaseModel | None, action: WorkerAction
+    selection: BaseModel | None,
+    action: WorkerAction,
+    *,
+    includes_source_geometry: bool = False,
 ) -> tuple[CatalogUse, ...]:
     """Identify the original vector items and assets in a selected layer and its enabled spatial filters.
 
     Args:
         selection: Validated vector source from a registered operation.
         action: Use required for the result produced by the native operation.
+        includes_source_geometry: Also require download rights for the target layer
+            and asset when its coordinates are delivered to the caller.
 
     Returns:
         The exact primary dataset and supporting asset uses to authorize at admission.
@@ -67,6 +72,14 @@ def selected_catalog_uses(
             uses[read] = None
             if isinstance(layer, CatalogSelection):
                 uses[read.model_copy(update={"asset": layer.assetKey})] = None
+    if includes_source_geometry and isinstance(selection, CatalogSelection):
+        target = CatalogUse(
+            collection=selection.collection_id,
+            item=selection.item_id,
+            action="downloads",
+        )
+        uses[target] = None
+        uses[target.model_copy(update={"asset": selection.assetKey})] = None
     return tuple(uses)
 
 
@@ -399,7 +412,12 @@ async def deliver_intersection_result(
                 original, {}, VectorFilter(), required_area=shape(data["lasso"])
             )
         await deliver_lasso_features(
-            client, SPATIAL_READ_URL, headers, original, tuple(sorted(matches.ids))
+            client,
+            SPATIAL_READ_URL,
+            headers,
+            original,
+            tuple(sorted(matches.ids)),
+            locations_only=data["locationsOnly"],
         )
         return
     with _limit_memory():

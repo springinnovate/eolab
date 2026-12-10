@@ -12,6 +12,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 from eolab_app.catalog.vector_contract import CatalogVectorRequest
 from eolab_app.attribute_filter import VectorFilter
@@ -53,6 +54,7 @@ from eolab_app.vector.parcel_models import (
     ParcelRowsResponse,
     ParcelTarget,
 )
+from eolab_app.catalog.data_permissions import can_download_catalog_source
 from eolab_app.vector.selection_source import resolve_selection
 from eolab_app.vector.sources import MountedVectorResolver
 from eolab_app.vector.lasso import LASSO_EXECUTION_SECONDS, LassoRead, LassoSelectionResult
@@ -83,7 +85,6 @@ class VectorSelectionExecutor(Protocol):
         upload_owner: str | None = None,
         read_lease: str | None = None,
         spatial_read: str | None = None,
-        locate: ParcelTarget | None = None,
     ) -> dict[str, Any]:
         """Read original features through Jobs and wait for native exit on cancellation.
 
@@ -95,6 +96,33 @@ class VectorSelectionExecutor(Protocol):
 
         Returns:
             Operation-owned measurements or display geometry.
+        """
+        ...
+
+
+class VectorOutlineExecutor(Protocol):
+    """Draw the requested selection with the representation permitted for its target."""
+
+    async def __call__(
+        self,
+        selection: VectorSelection,
+        upload_owner: str | None = None,
+        read_lease: str | None = None,
+        spatial_read: str | None = None,
+        *,
+        locations_only: bool = False,
+    ) -> dict[str, Any]:
+        """Return map geometry and bounds for the selected polygons.
+
+        Args:
+            selection: Source and predicate determining the displayed features.
+            upload_owner: Browser owner for private uploads.
+            read_lease: Held capability for a generated result.
+            spatial_read: Request-owned spatial predicate matches.
+            locations_only: Return points instead of reusable polygon boundaries.
+
+        Returns:
+            A GeoJSON FeatureCollection and the selected polygons' geographic bounds.
         """
         ...
 
@@ -173,18 +201,24 @@ class VectorSamplingService:
         self,
         catalog: VectorCatalog,
         resolver: MountedVectorResolver,
-        outline_executor: VectorSelectionExecutor | None = None,
+        outline_executor: VectorOutlineExecutor | None = None,
         *,
         selection_executor: VectorSelectionExecutor | None = None,
         extent_executor: VectorSelectionExecutor | None = None,
         parcel_executor: VectorParcelExecutor | None = None,
-        layer_statistics_executor: Callable[
-            [VectorLayerStatisticsRequest, str | None, str | None],
-            Awaitable[tuple[VectorFieldStatistics, ...]],
-        ] | None = None,
+        layer_statistics_executor: (
+            Callable[
+                [VectorLayerStatisticsRequest, str | None, str | None],
+                Awaitable[tuple[VectorFieldStatistics, ...]],
+            ]
+            | None
+        ) = None,
         uploads: VectorUploadStore | None = None,
         artifact_sources: Callable[[], ArtifactVectorSourceResolver] | None = None,
-        read_drawing: Callable[[str, DrawingReference], Awaitable[tuple[SummaryPolygon, ...]]] | None = None,
+        read_drawing: (
+            Callable[[str, DrawingReference], Awaitable[tuple[SummaryPolygon, ...]]]
+            | None
+        ) = None,
         comparison_executor: Callable[[str, int], Awaitable[None]] | None = None,
         attribute_slots: RequestSlots | None = None,
     ) -> None:
@@ -478,7 +512,8 @@ class VectorSamplingService:
             source_owner: Browser credentials for every private referenced source.
 
         Returns:
-            Exact IDs, count and complete ordered attributes, with optional whole-feature outlines.
+            Exact IDs, count and complete ordered attributes. Optional outlines become
+            location markers when the browser cannot download the catalog source.
             An outline timeout preserves the completed rows after the native job exits.
 
         Raises:
@@ -491,12 +526,18 @@ class VectorSamplingService:
         async with self.open_selection(selection, source_owner) as target:
             if target.upload_owner:
                 await asyncio.to_thread(self._uploads.prepare_source_read, target.path)
+            locations_only = isinstance(
+                selection, CatalogSelection
+            ) and not await can_download_catalog_source(
+                await self.catalog.get_item(selection)
+            )
             inputs = {
                 "target": worker_layer(target),
                 "lasso": polygon.model_dump(mode="json"),
+                "locationsOnly": locations_only,
             }
             deadline = asyncio.timeout(None)
-            read = LassoRead(deadline)
+            read = LassoRead(deadline, locations_only=locations_only)
             with self.spatial_reads.hold(inputs, lasso=read) as (token, _):
                 try:
                     async with deadline:
@@ -513,6 +554,15 @@ class VectorSamplingService:
                 raise VectorConflictError(
                     "The Lasso reader returned no feature attributes."
                 )
+            if isinstance(selection, CatalogSelection):
+                # Recheck the session at delivery, including after an outline timeout.
+                item = await self.catalog.get_item(selection)
+                if (
+                    not locations_only
+                    and read.result.geometry
+                    and not await can_download_catalog_source(item)
+                ):
+                    return read.result.model_copy(update={"geometry": None})
             return read.result
 
     async def read_feature_attributes(
@@ -810,7 +860,8 @@ class VectorSamplingService:
             source_owner: Server-derived upload or Processing source owner.
 
         Returns:
-            Approximate FeatureCollection for map display only.
+            A display FeatureCollection and bounds. A catalog target whose original
+            files require a download grant is represented by points without that grant.
 
         Raises:
             VectorConflictError: If no executor is supplied, or Jobs display work
@@ -821,12 +872,15 @@ class VectorSamplingService:
         """
         if self._outline_executor is None:
             raise VectorConflictError("The map outline executor is unavailable")
+        executor = self._outline_executor
+        if isinstance(selection, CatalogSelection):
+            item = await self.catalog.get_item(selection)
+            if not await can_download_catalog_source(item):
+                executor = partial(executor, locations_only=True)
         if selection.filter.needs_spatial_read:
-            return await self._execute_selection(selection, source_owner, self._outline_executor)
+            return await self._execute_selection(selection, source_owner, executor)
         resolved = await self.resolve_for_sampling(selection, source_owner)
         if isinstance(selection, UploadedSelection):
             await asyncio.to_thread(self._uploads.prepare_source_read, resolved.path)
-        result = await self._execute_selection(
-            selection, source_owner, self._outline_executor
-        )
+        result = await self._execute_selection(selection, source_owner, executor)
         return result

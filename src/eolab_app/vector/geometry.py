@@ -8,11 +8,13 @@ from eolab_app.bounded_vector import (
     _limit_memory,
 )
 from eolab_app.catalog_selection import ResolvedCatalogSelection
-from eolab_app.vector.display_geometry import display_geometry
+from eolab_app.vector.display_geometry import display_geometry, polygon_location_markers
 
 
-def build_outline(resolved: ResolvedCatalogSelection) -> dict[str, Any]:
-    """Read matching polygons and simplify them into a map display outline.
+def build_outline(
+    resolved: ResolvedCatalogSelection, *, locations_only: bool = False
+) -> dict[str, Any]:
+    """Return display outlines or location markers and the bounds of the matching polygons.
 
     The Job service calls this algorithm. Polygons are read from the original
     dataset one at a time; the input does not hold their coordinates.
@@ -21,6 +23,7 @@ def build_outline(resolved: ResolvedCatalogSelection) -> dict[str, Any]:
     Args:
         resolved: Server-resolved dataset path, native layer name, attribute
             filter (for example, iso3 == "PER").
+        locations_only: Return points for map display while keeping polygon coordinates private.
 
     Returns:
         A dict with ``geometry`` (a simplified WGS84 FeatureCollection) and
@@ -34,6 +37,11 @@ def build_outline(resolved: ResolvedCatalogSelection) -> dict[str, Any]:
         summary = selection_summary(resolved)
         outline: dict[str, Any] = {"type": "FeatureCollection", "features": []}
         with polygon_features(resolved) as features:
+            if locations_only:
+                return {
+                    "geometry": polygon_location_markers(features),
+                    "bbox": summary["bbox"],
+                }
             for geometry in features:
                 part = display_geometry(
                     {

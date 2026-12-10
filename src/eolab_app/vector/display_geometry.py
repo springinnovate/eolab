@@ -1,6 +1,8 @@
 """Catalog-selection outlines for presentation only, never raster masks."""
 
 import json
+from collections.abc import Iterable
+from typing import Any
 
 from shapely import get_num_coordinates
 from shapely.geometry import Polygon, mapping, shape
@@ -24,6 +26,34 @@ FULL_DETAIL_ATTEMPTS = 9
 # Eighteen total passes reach 8 * span, including nine exterior-only passes.
 # Stop at the first fitting result; the supervised deadline still bounds time.
 MAX_SIMPLIFICATION_ATTEMPTS = 18
+
+
+def polygon_location_markers(polygons: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Place a bounded set of display markers on the original selected polygons.
+
+    Args:
+        polygons: Stream of selected WGS84 polygon geometries from the supervised reader.
+
+    Returns:
+        A display collection with one point on each polygon, preserving its source order.
+
+    Raises:
+        RuntimeError: The complete set of markers exceeds the interactive display limits.
+    """
+    markers: list[dict[str, Any]] = []
+    collection = {"type": "FeatureCollection", "simplified": True, "features": markers}
+    size = len(json.dumps(collection, separators=(",", ":")))
+    for polygon in polygons:
+        marker = {
+            "type": "Feature",
+            "properties": {},
+            "geometry": mapping(shape(polygon).representative_point()),
+        }
+        size += len(json.dumps(marker, separators=(",", ":"))) + bool(markers)
+        if size > MAX_DISPLAY_BYTES or len(markers) >= MAX_DISPLAY_COORDINATES:
+            raise RuntimeError("The selected locations exceed the map display limits")
+        markers.append(marker)
+    return collection
 
 
 def display_geometry(
