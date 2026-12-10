@@ -426,24 +426,27 @@ class ProcessingService:
 
     async def _require_catalog_inputs(
         self, inputs: tuple[CatalogUse, ...], *, admission: bool = False
-    ) -> None:
+    ) -> tuple[CatalogUse, ...]:
         """Require the current session to have each recorded catalog permission.
 
         Args:
             inputs: The underlying catalog items and the operations performed on them.
             admission: Report a missing source as an invalid new input, preserving the model submission contract.
 
+        Returns:
+            Exact permitted item and primary file uses for the worker or output reader.
+
         Raises:
             ProcessingError: A dataset is unavailable, its policy denies access, or the catalog is offline.
         """
         if not inputs:
-            return
+            return ()
         if self.catalog_lookup is None:
             raise ProcessingError(
                 "catalog_unavailable", "Dataset permissions are unavailable.", 503
             )
         try:
-            await check_catalog_inputs(inputs, self.catalog_lookup)
+            return await check_catalog_inputs(inputs, self.catalog_lookup)
         except CatalogPermissionDenied as error:
             if admission and isinstance(error, CatalogInputUnavailable):
                 raise ProcessingError("source_unavailable", str(error), 422) from error
@@ -475,8 +478,7 @@ class ProcessingService:
             inputs = tuple(
                 dict.fromkeys((*inputs, *stored_output_catalog_uses(row, selector)))
             )
-        await self._require_catalog_inputs(inputs)
-        return inputs
+        return await self._require_catalog_inputs(inputs)
 
     async def _stored_catalog_inputs(
         self, row: dict[str, Any]
@@ -502,15 +504,15 @@ class ProcessingService:
         visited: set[str] = set()
         while pending:
             current = pending.pop()
+            recorded = current["catalog_inputs"]
+            # PostgreSQL marks pre-file records explicitly. Current admission also supplies
+            # complete permissions directly to callers before a row needs an internal job ID.
+            if recorded is not None and current.get("catalog_input_version") != 1:
+                uses.update(dict.fromkeys(CATALOG_USES.validate_python(recorded)))
+                continue
             if current["job_id"] in visited:
                 continue
             visited.add(current["job_id"])
-            recorded = current["catalog_inputs"]
-            # Jobs from before per-file permissions may have inherited a different
-            # file from a model. Recover that file from their original inputs.
-            if recorded is not None and current["catalog_input_version"] >= 2:
-                uses.update(dict.fromkeys(CATALOG_USES.validate_python(recorded)))
-                continue
             job = await asyncio.to_thread(self.jobs.historical_job, current["job_id"])
             try:
                 dependencies = historical_catalog_inputs(job) if job else None
@@ -626,8 +628,7 @@ class ProcessingService:
             selections.values(),
             configured_vectors=configured_vectors,
         )
-        await self._require_catalog_inputs(direct, admission=True)
-        uses = dict.fromkeys(direct)
+        uses = dict.fromkeys(await self._require_catalog_inputs(direct, admission=True))
         for identifier, artifact_id in parent_artifacts(rasters, selections.values()):
             row = await asyncio.to_thread(self.jobs.get, identifier, owner)
             uses.update(dict.fromkeys(await self._job_inputs(row, artifact_id)))
@@ -2712,9 +2713,14 @@ class ProcessingService:
         row = await asyncio.to_thread(self.jobs.get, identifier, owner)
         require_operation(row, MODEL_OPERATION)
         await self._job_inputs(row, artifact_id)
-        if serialize_model_artifacts(row)["availability"] != "available":
+        manifest = serialize_model_artifacts(row)
+        if manifest["availability"] != "available":
             raise ProcessingError(
                 "result_unavailable", "This result is no longer available.", 409
+            )
+        if not any(file["artifactId"] == artifact_id for file in manifest["files"]):
+            raise ProcessingError(
+                "artifact_not_found", "This result file is unavailable.", 404
             )
 
     async def transfer_heartbeat(self, lease: str, release: bool = False) -> bool:

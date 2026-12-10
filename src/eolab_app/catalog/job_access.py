@@ -99,17 +99,21 @@ class CatalogInputUnavailable(CatalogPermissionDenied):
 
 async def check_catalog_inputs(
     inputs: Iterable[CatalogUse], lookup: CatalogLookup
-) -> None:
+) -> tuple[CatalogUse, ...]:
     """Check the current requesting session against the catalog record for each job input.
 
     Args:
         inputs: Item identities and required uses recorded by the admitting operation.
         lookup: Authoritative internal catalog lookup by collection and item ID.
 
+    Returns:
+        Exact permissions checked, including the primary files used to read each original dataset.
+
     Raises:
         CatalogPermissionDenied: An item was withdrawn or its current policy denies use.
     """
     items: dict[CatalogIdentity, dict[str, Any]] = {}
+    checked: dict[CatalogUse, None] = {}
     for use in inputs:
         identity = (use.collection, use.item)
         if identity not in items:
@@ -123,7 +127,14 @@ async def check_catalog_inputs(
             raise CatalogInputUnavailable(
                 "An input file used by this calculation is unavailable."
             )
-        await require_catalog_use(items[identity], use.action, use.asset)
-        if use.asset is None:
-            for asset in primary_asset_keys(items[identity]):
-                await require_catalog_use(items[identity], use.action, asset)
+        keys = (
+            (use.asset,) if use.asset else (None, *primary_asset_keys(items[identity]))
+        )
+        for key in keys:
+            required = (
+                use if key == use.asset else use.model_copy(update={"asset": key})
+            )
+            if required not in checked:
+                await require_catalog_use(items[identity], required.action, key)
+                checked[required] = None
+    return tuple(checked)

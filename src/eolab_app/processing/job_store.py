@@ -839,8 +839,8 @@ class PostgresJobStore:
             with cursor.connection.pipeline():
                 if new_jobs:
                     cursor.executemany(
-                        "INSERT INTO processing.jobs(id,expires_at,status,spec,reserved_bytes,summary,operation,work_key,retained_metadata,metadata_ttl_seconds,result_ttl_seconds,input_uploads,catalog_inputs) "
-                        "VALUES (%s,now()+%s*interval '1 second','queued',%s,0,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        "INSERT INTO processing.jobs(id,expires_at,status,spec,reserved_bytes,summary,operation,work_key,retained_metadata,metadata_ttl_seconds,result_ttl_seconds,input_uploads,catalog_inputs,catalog_input_version) "
+                        "VALUES (%s,now()+%s*interval '1 second','queued',%s,0,%s,%s,%s,%s,%s,%s,%s,%s,2)",
                         new_jobs,
                     )
                 if new_subscribers:

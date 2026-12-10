@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from threading import Barrier
 from datetime import datetime, timedelta, timezone
 import asyncio
@@ -526,8 +527,8 @@ def test_application_starts_with_model_hydrology_without_registration(
     assert not list(sources.iterdir())
 
 
-@pytest.fixture
-def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
+@contextmanager
+def downstream_test_app(tmp_path: Path, store: Any) -> Iterator[Any]:
     """Compose downstream HTTP, real source readers, PostgreSQL and the native worker.
 
     Args:
@@ -612,15 +613,36 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
                 "value": request.hydrology.model_dump(mode="json", by_alias=True)
             }
         definitions.append(ModelDefinition.model_validate(document))
+
+    async def lookup(collection: str, identifier: str) -> dict[str, Any]:
+        """Return the live fixture policy for an admitted catalog item.
+
+        Args:
+            collection: Catalog collection being checked.
+            identifier: Catalog item ID recorded by the recipe.
+
+        Returns:
+            The registered raster item, or the public policy for a configured vector.
+        """
+        return items.get(identifier) or await public_fixture_item(
+            collection, identifier
+        )
+
     service = ProcessingService(
         store,
         artifacts,
         model_authorizer=authorizer,
-        catalog_lookup=public_fixture_item,
+        catalog_lookup=lookup,
         model_registry=ModelRegistry(tuple(definitions)),
         upload_storage=uploads,
     )
+    from eolab_app.catalog_keys import CatalogKeyStore
+    from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware
+
     app = FastAPI()
+    app.add_middleware(
+        CatalogPermissionMiddleware, keys=CatalogKeyStore(store.conninfo)
+    )
     app.include_router(create_processing_router(service))
     app.include_router(create_raster_uploads_router(RasterUploadStore(uploads, slots)))
     with TestClient(app, base_url="https://testserver") as client:
@@ -630,6 +652,70 @@ def downstream_boundary(tmp_path: Path, store: Any) -> Iterator[Any]:
             client.portal.call(slots.close)
             client.portal.call(native.close)
             client.portal.call(catalog.aclose)
+
+
+@pytest.fixture
+def downstream_boundary(tmp_path: Path, store: PostgresJobStore) -> Iterator[Any]:
+    """Provide the downstream HTTP and worker boundary for native routing tests.
+
+    Args:
+        tmp_path: Temporary source and result directory.
+        store: Disposable Processing database.
+
+    Yields:
+        The test client, native worker, bound inputs, catalog items and source paths.
+    """
+    pytest.importorskip("ecoshard.geoprocessing.routing")
+    with downstream_test_app(tmp_path, store) as boundary:
+        yield boundary
+
+
+def test_downstream_admits_analysis_using_configured_watersheds(
+    tmp_path: Path, store: PostgresJobStore
+) -> None:
+    """Queue downstream statistics on a values raster whose original pixels require a key.
+
+    Args:
+        tmp_path: Temporary mounted raster sources.
+        store: Real worker queue exposing the immutable input permissions.
+    """
+    from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+
+    with downstream_test_app(tmp_path, store) as (client, _, request, items, _):
+        items[request.values.item_id]["properties"][RULES_KEY] = [
+            FolderRule(
+                view="public", analyze="public", downloads="key_required"
+            ).model_dump(mode="json")
+        ]
+        body = model_request(
+            client,
+            "downstream-beneficiaries",
+            inputs={
+                "starting_mask": request.starting_mask.model_dump(
+                    mode="json", by_alias=True
+                ),
+                "values": request.values.model_dump(by_alias=True),
+            },
+            parameters={
+                "buffer_m": 0,
+                "wgs84_pixel_size": 1,
+                "travel_time_pixel_size_m": 100000,
+            },
+        )
+        job = submit(client, body)
+        owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
+        admitted = store.get(job["jobId"], owner)["catalog_inputs"]
+        assert job["status"] == "queued"
+        assert any(
+            use["item"] == request.hydrology.watersheds.item_id
+            and use["action"] == "analyze"
+            and use.get("asset") == "data"
+            for use in admitted
+        )
+        assert not any(
+            use["item"] == request.values.item_id and use["action"] == "downloads"
+            for use in admitted
+        )
 
 
 @pytest.mark.parametrize("change_source", [None, "private_values", "drawn_mask"])
@@ -698,20 +784,6 @@ def test_downstream_http_captures_sources_and_publishes_owned_files(
     )
     job = submit(client, body, documents)
     identifier = job["jobId"]
-    owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
-    admitted = store.get(identifier, owner)["catalog_inputs"]
-    assert any(
-        use["item"] == request.hydrology.watersheds.item_id
-        and use["action"] == "analyze"
-        for use in admitted
-    )
-    assert (
-        not any(
-            use["item"] == request.values.item_id and use["action"] == "downloads"
-            for use in admitted
-        )
-        or change_source == "private_values"
-    )
     pending = parse_yaml(
         client.get(f"/api/processing/jobs/{identifier}/run-yaml").content, run=True
     )
@@ -723,7 +795,6 @@ def test_downstream_http_captures_sources_and_publishes_owned_files(
         {"dem"} if change_source == "drawn_mask" else {"dem", "starting_mask"}
     )
     assert set(pending["execution"]["additionalSources"]) == expected_rasters
-    pytest.importorskip("ecoshard.geoprocessing.routing")
     assert client.portal.call(worker.run_once)
     ready = client.get(f"/api/processing/jobs/{identifier}").json()
     assert ready["status"] == "ready", ready
