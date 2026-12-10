@@ -1,7 +1,7 @@
 /**
  * SVG presentation adapter for raster histograms.
  *
- * This module renders and clears the fixed-bin histogram from already
+ * This module renders and clears a numeric histogram from already
  * validated statistics and a committed raster style. Statistics loading,
  * percentile decisions, and broader controls visibility remain outside it.
  */
@@ -9,7 +9,7 @@ import { formatRasterLabelWithUnit, formatRasterValue } from "./value-format.js"
 import { getRasterStyleColor } from "./style.js";
 import { scaleLinear } from "d3";
 import { bindChartInspection, createChartTooltip, drawChartAxes } from "../charts/chart-presentation.js";
-import { formatHistogramBinRange, formatHistogramTick, histogramScales } from "./histogram-axes.js";
+import { formatHistogramBinRange, formatHistogramTick, histogramScales, integerBinLabel } from "./histogram-axes.js";
 import { appendHistogramThresholdMarkers } from "./histogram-threshold-markers.js";
 import { drawHistogramStatisticMarkers } from "./histogram-statistic-markers.js";
 
@@ -90,7 +90,7 @@ function drawRasterHistogramChart(
     const focusedBin = focusedElement?.getAttribute("data-bin-index");
     const focusedMarker = focusedElement?.getAttribute("data-threshold-id");
     const focusedStatistic = focusedElement?.getAttribute("data-statistic-label");
-    const { counts, edges } = statistics.histogram;
+    const { counts, edges, integerBinWidth } = statistics.histogram;
     const plot = {left: 36, top: 28, width: width - 42, height: HISTOGRAM_PLOT_HEIGHT, bottom: 28 + HISTOGRAM_PLOT_HEIGHT};
     const scales = histogramScales(statistics, plot.width, axes);
     const yTicks = [0, 0.5, 1];
@@ -128,7 +128,7 @@ function drawRasterHistogramChart(
     chart.replaceChildren(title);
     const axisGroup = drawChartAxes(documentContext, chart, plot,
         {scale: scaleLinear([0, 1], [plot.left, plot.left + plot.width]), values: scales.ticks.map(tick => tick.fraction),
-            format: fraction => scales.ticks.find(tick => tick.fraction === fraction).label, edgeLabels: true},
+            format: fraction => scales.ticks.find(tick => tick.fraction === fraction).label, edgeLabels: scales.edgeLabels},
         {scale: scaleLinear([0, 1], [plot.bottom, plot.top]), values: yTicks,
             format: fraction => yLabels[yTicks.indexOf(fraction)]},
         caption ? [{text: caption, x: plot.left + plot.width / 2, y: plot.bottom + 29}] : []);
@@ -144,7 +144,7 @@ function drawRasterHistogramChart(
         if (interval === null) continue;
         const barHeight = Math.max(0, Math.min(1, scales.yAxis.position(samplePercent))) * plot.height;
         const x = plot.left + interval[0] * plot.width;
-        const barWidth = (interval[1] - interval[0]) * plot.width;
+        const barWidth = (interval[1] - interval[0]) * plot.width * (integerBinWidth ? 1 : 0.9);
         const bar = documentContext.createElementNS(SVG_NAMESPACE, "rect");
         bar.classList.add("raster-histogram-bar");
         bar.setAttribute("tabindex", "0");
@@ -159,11 +159,15 @@ function drawRasterHistogramChart(
             "y",
             String(plot.bottom - barHeight)
         );
-        bar.setAttribute("width", String(barWidth * 0.9));
+        bar.setAttribute("width", String(barWidth));
         bar.setAttribute("height", String(barHeight));
         const binMidpoint = edges[binIndex] / 2 + edges[binIndex + 1] / 2;
         bar.style.fill = getRasterStyleColor(style, binMidpoint);
-        const binDescription =
+        const rangeLabel = integerBinWidth
+            ? formatRasterValue(integerBinLabel(statistics.histogram, binIndex), valueUnit)
+            : formatHistogramBinRange(edges[binIndex], edges[binIndex + 1], valueUnit, scales.offset);
+        const binDescription = integerBinWidth
+            ? `${rangeLabel}, ${count.toLocaleString()} pixels, ${samplePercent.toFixed(2)}% of the valid sample.` :
             `Bin midpoint ${formatRasterValue(binMidpoint, valueUnit)}; ` +
             `${samplePercent.toFixed(2)}% of the valid sample ` +
             `(${count.toLocaleString()} pixels). Value range ` +
@@ -171,7 +175,7 @@ function drawRasterHistogramChart(
             `${formatRasterValue(edges[binIndex + 1], valueUnit)}.`;
         bar.setAttribute("aria-label", binDescription);
         chart.append(bar);
-        bars.push({ binIndex, bar, center: x + barWidth * 0.45 });
+        bars.push({ binIndex, bar, center: x + barWidth / 2, rangeLabel });
     }
     const {padding, targets} = annotations ? drawHistogramStatisticMarkers(chart, plot, scales.xAxis.position, annotations)
         : {padding:0, targets:[]};
@@ -189,7 +193,7 @@ function drawRasterHistogramChart(
     let activeBar = null;
     const inspectionState = {focused: null, hovered: null};
     /** Show one bin's exact counts through the shared chart inspection contract.
-     * @param {{binIndex:number,bar:SVGRectElement,center:number}|null} inspection Inspected bin, or dismissal.
+     * @param {{binIndex:number,bar:SVGRectElement,center:number,rangeLabel:string}|null} inspection Inspected bin, or dismissal.
      * @return {void}
      */
     const inspectBin = inspection => {
@@ -197,13 +201,13 @@ function drawRasterHistogramChart(
         activeBar = inspection?.bar ?? null;
         if (!inspection) { tooltip.hide(); return; }
         activeBar.classList.add("is-hovered");
-        const {binIndex, center} = inspection;
+        const {binIndex, center, rangeLabel} = inspection;
         const count = counts[binIndex];
-        tooltip.show(formatHistogramBinRange(edges[binIndex], edges[binIndex + 1], valueUnit, scales.offset) + "\n" +
+        tooltip.show(rangeLabel + "\n" +
             `${count.toLocaleString()} pixels · ${(count / statistics.validSampleCount * 100).toFixed(2)}% of sample`, center);
     };
-    for (const { binIndex, bar, center } of bars) {
-        bindChartInspection(bar, {binIndex, bar, center}, inspectBin, inspectionState);
+    for (const inspection of bars) {
+        bindChartInspection(inspection.bar, inspection, inspectBin, inspectionState);
     }
     chart.setAttribute("aria-label", title.textContent);
     chart.removeAttribute("hidden");

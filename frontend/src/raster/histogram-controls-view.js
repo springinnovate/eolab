@@ -12,6 +12,7 @@ import {
 } from "./histogram-view.js";
 import { createCategoricalRasterHistogram } from "./categorical-histogram-view.js";
 import { ContinuousHistogramControls } from "./continuous-histogram-controls.js";
+import { histogramOverviewEdges } from "./histogram-bins.js";
 import { HistogramStatisticsMenu } from "./histogram-statistics-menu.js";
 import { RasterPercentileControlsView } from "./percentile-controls-view.js";
 import { requireRasterControl } from "./required-control.js";
@@ -616,7 +617,9 @@ export class RasterHistogramControlsView {
             "svg"
         );
         preview.classList.add("raster-histogram-summary-preview");
-        preview.setAttribute("viewBox", `0 0 ${summary.counts.length} 24`);
+        const bins = summary.statistics?.histogram ?? {counts: summary.counts};
+        const edges = histogramOverviewEdges(bins);
+        preview.setAttribute("viewBox", `0 0 ${edges.at(-1)} 24`);
         preview.setAttribute("preserveAspectRatio", "none");
         preview.setAttribute("aria-hidden", "true");
         const maximum = Math.max(...summary.counts, 1);
@@ -626,9 +629,9 @@ export class RasterHistogramControlsView {
                 "http://www.w3.org/2000/svg",
                 "rect"
             );
-            bar.setAttribute("x", String(index));
+            bar.setAttribute("x", String(edges[index]));
             bar.setAttribute("y", String(23 - height));
-            bar.setAttribute("width", "0.8");
+            bar.setAttribute("width", bins.integerBinWidth ? String(edges[index + 1] - edges[index]) : "0.8");
             bar.setAttribute("height", String(height));
             preview.append(bar);
         }

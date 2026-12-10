@@ -152,7 +152,9 @@ def _check_large_selection_numeric_consumers(tmp_path: Path) -> None:
     assert single.valid_sample_count == expected.size
     assert single.sample_minimum == expected.min()
     assert single.sample_maximum == expected.max()
-    counts, _ = np.histogram(expected, bins=64, range=(expected.min(), expected.max()))
+    width = math.ceil((int(expected.max()) - int(expected.min()) + 1) / 64)
+    counts = np.bincount((expected.astype(int) - expected.min()) // width)
+    assert single.histogram.integer_bin_width == width
     assert single.histogram.counts == counts.tolist()
     paired = read_raster_paired_statistics(path, path, None, catalog_selection=area)
     import eolab_app.raster.paired_statistics as paired_reader

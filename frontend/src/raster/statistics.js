@@ -8,6 +8,7 @@
 import { validateRasterSelectedBounds } from "./geometry.js";
 import { normalizeSamplingBox, samplingBoxesEqual } from "../sampling-box.js";
 import { validateCategoricalDistribution } from "./categorical-statistics.js";
+import { histogramShapeError, histogramValueRange } from "./histogram-bins.js";
 
 /** Default histogram percentiles used to derive raster color thresholds. */
 export const DEFAULT_RASTER_PERCENTILES = Object.freeze({
@@ -161,25 +162,14 @@ export function validateRasterStatistics(statistics) {
         throw rasterStatisticsContractError("percentile order");
     }
 
-    const counts = statistics.histogram?.counts;
-    const edges = statistics.histogram?.edges;
-    if (
-        !Array.isArray(counts) ||
-        counts.length !== 64 ||
-        !counts.every((count) => Number.isInteger(count) && count >= 0) ||
-        counts.reduce((total, count) => total + count, 0) !==
-            statistics.validSampleCount
-    ) {
+    const shapeError = histogramShapeError(statistics.histogram);
+    if (shapeError) throw rasterStatisticsContractError(shapeError);
+    const {counts, integerBinWidth} = statistics.histogram;
+    if (counts.reduce((total, count) => total + count, 0) !== statistics.validSampleCount) {
         throw rasterStatisticsContractError("histogram counts");
     }
-    if (
-        !Array.isArray(edges) ||
-        edges.length !== counts.length + 1 ||
-        !edges.every(Number.isFinite) ||
-        !edges.slice(1).every((edge, index) => edge > edges[index]) ||
-        edges[0] > sampleMinimum ||
-        edges.at(-1) < sampleMaximum
-    ) {
+    const [first, last] = histogramValueRange(statistics.histogram);
+    if (integerBinWidth ? first !== sampleMinimum || last !== sampleMaximum : first > sampleMinimum || last < sampleMaximum) {
         throw rasterStatisticsContractError("histogram edges");
     }
 
@@ -298,10 +288,10 @@ export function rasterStatisticsMatchesSelection(
 }
 
 /**
- * Estimate one percentile from the validated fixed-bin histogram.
+ * Read a sample percentile or estimate it from the validated histogram.
  *
  * Exact p05, p50, and p95 sample percentiles are retained from the backend;
- * other positions are interpolated within the containing histogram bin.
+ * unit-width integer bins also retain every value needed to interpolate sample ranks.
  *
  * @param {Object} statistics Validated raster statistics.
  * @param {number} percentile Percentile from 0 through 100.
@@ -351,10 +341,11 @@ export function estimateRasterHistogramPercentile(statistics, percentile) {
 }
 
 /**
- * Interpolate a percentile from a validated histogram or paired marginal.
- * No exact quantiles are implied by these fixed-bin estimates.
+ * Interpolate a percentile from a numeric distribution or paired marginal.
+ * Unit-width integer counts give exact sample ranks. Wider bins estimate values
+ * within their represented limits.
  *
- * @param {{counts:number[],edges:number[]}} histogram Validated distribution.
+ * @param {import("./histogram-bins.js").HistogramBins} histogram Validated distribution.
  * @param {number} sampleCount Positive total count.
  * @param {number} minimum Observed sample minimum.
  * @param {number} maximum Observed sample maximum.
@@ -370,15 +361,28 @@ export function estimateHistogramPercentile(
     }
     if (minimum === maximum || percentile === 0) return minimum;
     if (percentile === 100) return maximum;
-    const { counts, edges } = histogram;
+    const { counts, integerBinWidth } = histogram;
+    if (integerBinWidth === 1) {
+        const rank = (sampleCount - 1) * percentile / 100;
+        const lowerRank = Math.floor(rank);
+        const upperRank = Math.ceil(rank);
+        let cumulativeCount = 0;
+        let lowerValue;
+        for (const [i, count] of counts.entries()) {
+            cumulativeCount += count;
+            const value = minimum + i;
+            if (cumulativeCount > lowerRank && lowerValue === undefined) lowerValue = value;
+            if (cumulativeCount > upperRank) return lowerValue + (rank - lowerRank) * (value - lowerValue);
+        }
+    }
     const target = sampleCount * percentile / 100;
     let cumulative = 0;
     for (let binIndex = 0; binIndex < counts.length; binIndex += 1) {
         const nextCumulative = cumulative + counts[binIndex];
         if (target <= nextCumulative && counts[binIndex] > 0) {
             const fraction = (target - cumulative) / counts[binIndex];
-            const value = edges[binIndex] +
-                fraction * (edges[binIndex + 1] - edges[binIndex]);
+            const [first, last] = histogramValueRange(histogram, binIndex);
+            const value = first + fraction * (last - first);
             return Math.max(minimum, Math.min(maximum, value));
         }
         cumulative = nextCumulative;

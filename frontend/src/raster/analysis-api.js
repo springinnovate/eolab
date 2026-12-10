@@ -7,6 +7,7 @@ import {
     validateRasterStatisticsForSelection,
 } from "./statistics.js";
 import { normalizeCategoryValues, rasterStatisticsMatchCategories } from "./categorical-statistics.js";
+import { histogramShapeError, histogramValueRange } from "./histogram-bins.js";
 import {
     normalizeRasterPairedSamplingArea,
     validateRasterPairedStatisticsForSelection,
@@ -126,7 +127,7 @@ export async function sampleRasterPixel(
  * @param {typeof globalThis.fetch} [fetchImplementation=globalThis.fetch]
  * Browser fetch implementation.
  * @param {number[]|null} [categoryValues=null] Optional exact category codes.
- * @param {[number,number]|null} [histogramRange=null] Inclusive limits for an additional continuous histogram.
+ * @param {[number,number]|null} [histogramRange=null] Inclusive value limits for a histogram of the same sample.
  * @return {Promise<Object>} Validated full statistics and the requested window or category distribution.
  * @throws {Error} If the area or response violates the analysis contract.
  */
@@ -159,13 +160,15 @@ export async function loadRasterStatistics(
         throw new Error("Raster statistics returned a different category classification.");
     }
     if (histogramRange !== null) {
-        const {counts, edges} = statistics.windowHistogram ?? {};
-        if (!Array.isArray(counts) || counts.length !== 64 ||
-            !counts.every(count => Number.isInteger(count) && count >= 0) ||
-            counts.reduce((sum, count) => sum + count, 0) > statistics.validSampleCount ||
-            !Array.isArray(edges) || edges.length !== 65 ||
-            edges[0] !== histogramRange[0] || edges.at(-1) !== histogramRange[1] ||
-            !edges.every((edge, i) => Number.isFinite(edge) && (i === 0 || edge > edges[i - 1]))) {
+        const bins = statistics.windowHistogram;
+        const integer = Boolean(statistics.histogram.integerBinWidth);
+        if (histogramShapeError(bins) || Boolean(bins.integerBinWidth) !== integer ||
+            bins.counts.reduce((sum, count) => sum + count, 0) > statistics.validSampleCount) {
+            throw new Error("The histogram returned invalid bins for this value range.");
+        }
+        const [first, last] = histogramValueRange(bins);
+        if (first !== (integer ? Math.ceil(histogramRange[0]) : histogramRange[0]) ||
+            last !== (integer ? Math.floor(histogramRange[1]) : histogramRange[1])) {
             throw new Error("The histogram returned invalid bins for this value range.");
         }
     }

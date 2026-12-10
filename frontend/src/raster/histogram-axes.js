@@ -1,6 +1,7 @@
 /** Compute histogram scales and format the measured values shown on their axes and bins. */
 
 import { createHistogramAxis } from "./histogram-axis-scale.js";
+import { histogramValueRange } from "./histogram-bins.js";
 import { formatRasterValue } from "./value-format.js";
 
 /** Format a histogram limit or bin width for a compact panel.
@@ -50,6 +51,37 @@ export function formatHistogramBinRange(minimum, maximum, unit, offset = 0) {
     return formatRasterValue(range, unit) + (offset ? " + axis offset" : "");
 }
 
+/** Label the integer or inclusive group of integers represented by a bar.
+ * @param {import("./histogram-bins.js").HistogramBins} bins Integer histogram.
+ * @param {number} index Index of the inspected bar.
+ * @return {string} A whole value such as "2" or a range such as "10–19".
+ */
+export function integerBinLabel(bins, index) {
+    const [first, last] = histogramValueRange(bins, index);
+    return first === last ? String(first) : `${first}–${last}`;
+}
+
+/** Center labels on integer bins, thinning to whole-number axis ticks when space is tight.
+ * @param {import("./histogram-bins.js").HistogramBins} bins Integer histogram.
+ * @param {ReturnType<typeof createHistogramAxis>} axis Displayed raster-value axis.
+ * @param {number} width Available plot width in CSS pixels.
+ * @return {{ticks:{fraction:number,label:string}[],edgeLabels:boolean}} Positioned labels and endpoint alignment.
+ */
+function integerHistogramTicks(bins, axis, width) {
+    const ticks = bins.counts.map((_, i) => ({
+        fraction: axis.position((bins.edges[i] + bins.edges[i + 1]) / 2), label: integerBinLabel(bins, i),
+    }));
+    if (ticks.length === 1 || ticks.every(({label}, i) =>
+        (bins.edges[i + 1] - bins.edges[i]) / (axis.maximum - axis.minimum) * width >= label.length * 7 + 8)) {
+        return {ticks, edgeLabels:false};
+    }
+    const [first, last] = histogramValueRange(bins);
+    const labelSpace = Math.max(String(first).length, String(last).length) * 7 + 16;
+    const intervals = Math.max(1, Math.min(4, Math.floor(width / labelSpace) - 1));
+    const values = new Set(Array.from({length:intervals + 1}, (_, i) => Math.round(first + (last - first) * i / intervals)));
+    return {ticks:Array.from(values, value => ({fraction:axis.position(value), label:String(value)})), edgeLabels:true};
+}
+
 /**
  * Create linear x ticks and a zero-based percentage scale for one chart.
  * Actual bin edges, not sample extrema, define the x domain (including padded
@@ -67,6 +99,10 @@ export function histogramScales(statistics, plotWidth, axes = null) {
     const yAxis = axes?.y ?? createHistogramAxis({ ...distribution, frequency: true, nice: true });
     const { minimum, maximum, offset } = xAxis;
     const span = maximum - minimum;
+    if (statistics.histogram.integerBinWidth) {
+        return {minimum, maximum, span, offset:0, ...integerHistogramTicks(statistics.histogram, xAxis, plotWidth),
+            maximumPercent:yAxis.maximum, xAxis, yAxis};
+    }
     /** Format a fractional position; intervals determine numeric precision. */
     const label = (fraction, intervals) => formatHistogramTick(
         xAxis.valueAt(fraction) - offset, span / intervals
@@ -76,5 +112,5 @@ export function histogramScales(statistics, plotWidth, axes = null) {
     const ticks = Array.from({ length: intervals + 1 }, (_, index) => ({
         fraction: index / intervals, label: label(index / intervals, intervals),
     }));
-    return { minimum, maximum, span, offset, ticks, maximumPercent: yAxis.maximum, xAxis, yAxis };
+    return { minimum, maximum, span, offset, ticks, edgeLabels:true, maximumPercent: yAxis.maximum, xAxis, yAxis };
 }

@@ -2,8 +2,9 @@
 import { createHistogramAxis } from "./histogram-axis-scale.js";
 import { formatHistogramMagnitude } from "./histogram-axes.js";
 import { HistogramRangeNavigator } from "./histogram-range-navigator.js";
+import { histogramValueRange } from "./histogram-bins.js";
 
-/** @typedef {{edges:number[],counts:number[]}} HistogramBins */
+/** @typedef {import("./histogram-bins.js").HistogramBins} HistogramBins */
 
 /** Keep the displayed bins, value axis, and bar heights together across asynchronous edits. */
 export class ContinuousHistogramControls {
@@ -97,9 +98,11 @@ export class ContinuousHistogramControls {
      * @return {void}
      */
     redraw() {
-        const {edges, counts} = this.bins;
+        const {edges, counts, integerBinWidth} = this.bins;
         const width = (edges.at(-1) - edges[0]) / counts.length;
-        this.binWidth.textContent = `${counts.length} bins · width ${formatHistogramMagnitude(width, 4, this.valueUnit)}`;
+        const size = integerBinWidth === 1 ? "one per value" : integerBinWidth
+            ? `up to ${integerBinWidth.toLocaleString()} values each` : `width ${formatHistogramMagnitude(width, 4, this.valueUnit)}`;
+        this.binWidth.textContent = `${counts.length} ${counts.length === 1 ? "bin" : "bins"} · ${size}`;
         this.draw(this.bins, {x: this.valueAxis, y: this.heightAxis});
     }
 
@@ -107,21 +110,23 @@ export class ContinuousHistogramControls {
      * @return {void}
      */
     #select() {
-        const first = this.full.edges[0], last = this.full.edges.at(-1);
+        const [first, last] = histogramValueRange(this.full);
         const range = this.state.range;
-        if (range && (range[0] < first || range[1] > last || (range[0] === first && range[1] === last))) {
+        if (range && (range[0] < first || range[1] > last || (this.full.integerBinWidth && !range.every(Number.isInteger)) ||
+            (range[0] === first && range[1] === last))) {
             this.state.range = null;
         }
         const [minimum, maximum] = this.state.range ?? [first, last];
         this.navigator.show([minimum, maximum]);
         if (this.request?.minimum === minimum && this.request.maximum === maximum) return;
         this.#cancel();
-        if (this.bins.edges[0] === minimum && this.bins.edges.at(-1) === maximum) {
+        const [displayedMinimum, displayedMaximum] = histogramValueRange(this.bins);
+        if (displayedMinimum === minimum && displayedMaximum === maximum) {
             this.#showCountStatus();
             this.redraw();
             return;
         }
-        if (this.full.edges[0] === minimum && this.full.edges.at(-1) === maximum) {
+        if (first === minimum && last === maximum) {
             this.#display(this.full);
             return;
         }

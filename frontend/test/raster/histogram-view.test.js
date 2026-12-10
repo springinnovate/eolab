@@ -92,6 +92,33 @@ test("raster histogram rendering displays all 64 SVG bars", () => {
   assert.equal(chart.children.length, 0);
 });
 
+test("integer bars touch, label whole values and inspect their actual pixel counts", () => {
+  const {chart, documentContext} = createChart();
+  const statistics = {...RASTER_STATISTICS, validSampleCount:1000, sampleMinimum:0, sampleMaximum:5,
+    histogram:{integerBinWidth:1, edges:[-0.5, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5], counts:[60,170,340,240,130,60]}};
+  renderRasterHistogramChart(chart, statistics, DEFAULT_RASTER_STYLE, documentContext, "days");
+  const bars = chart.children.filter(child => child.classList.contains("raster-histogram-bar"));
+  const ticks = chart.querySelector(".series-chart-x-axis").querySelectorAll("text");
+  assert.deepEqual(ticks.map(tick => tick.textContent), ["0","1","2","3","4","5"]);
+  for (let index = 1; index < bars.length; index++) {
+    const previous = bars[index - 1];
+    assert.ok(Math.abs(Number(bars[index].getAttribute("x")) - Number(previous.getAttribute("x")) -
+      Number(previous.getAttribute("width"))) < 1e-8);
+  }
+  bars[2].dispatchEvent(new Event("focus"));
+  const tooltip = chart.children.find(child => child.classList.contains("chart-tooltip"));
+  assert.equal(tooltip.children[1].textContent, "2 days");
+  assert.equal(tooltip.children[2].textContent, "340 pixels · 34.00% of sample");
+  assert.match(bars[2].getAttribute("aria-label"), /2 days/);
+  const grouped = {...statistics, histogram:{integerBinWidth:3, counts:[60,0,940], edges:[-5.5,-2.5,0.5,2.5]}};
+  renderRasterHistogramChart(chart, grouped, DEFAULT_RASTER_STYLE, documentContext, "days");
+  const groups = chart.children.filter(child => child.classList.contains("raster-histogram-bar"));
+  groups[2].dispatchEvent(new Event("pointermove"));
+  assert.equal(chart.children.find(child => child.classList.contains("chart-tooltip")).children[1].textContent, "1–2 days");
+  assert.equal(Number(groups[1].getAttribute("height")), 0);
+  assert.ok(Math.abs(3 * Number(groups[2].getAttribute("width")) - 2 * Number(groups[0].getAttribute("width"))) < 1e-8);
+});
+
 test("every bin fits inside labeled axes across container widths", () => {
   for (const width of [280, 320, 391, 600, 1000]) {
     const {chart, documentContext} = createChart();
