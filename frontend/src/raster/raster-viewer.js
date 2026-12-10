@@ -157,7 +157,7 @@ function canRetryRasterStatistics(error) {
  * @property {string} [intervalStart] Inclusive start of the selected raster, retained while browsing another month.
  * @property {Object<string,string>} [intervalStarts] Inclusive starts of explicit ranges by selection key.
  * @property {string} time Selected UTC observation, including an unavailable saved selection.
- * @property {string} month Requested or returned UTC month, or an empty string while looking up the latest month.
+ * @property {string} month Requested or selected UTC month, or an empty string while looking up the oldest available month.
  * @property {string[]} months Ordered populated months from the Catalog.
  * @property {string[]} times Actual UTC observations in the browsed month.
  * @property {boolean} loading Whether the date list or publication is pending.
@@ -4859,7 +4859,7 @@ export function initializeRasterViewer(
     /** Load dates for a new or pending month choice, or recheck the retained observation.
      * @param {Object} record Retained temporal raster.
      * @param {{variable:string,month?:string,edge:"first"|"last"|"firstOfLastDay"}} [monthChoice] Variable and month edge to use.
-     *     Omitting the month requests that variable's latest month. Omitting the choice retries the pending
+     *     Omitting the month selects that variable's oldest populated month. Omitting the choice retries the pending
      *     lookup or rechecks the retained variable and exact time.
      * @return {Promise<void>} Completion after date lookup and any publication, with failure shown on the row.
      */
@@ -4892,18 +4892,20 @@ export function initializeRasterViewer(
             if (request.signal.aborted || mapLayers.getRecord(record.entry.key) !== record) return;
             if (choices.timeline) temporal.axis = new ObservationAxis(choices.timeline, temporal.item.properties["eolab:time_labels"]);
             temporal.months = choices.months;
-            temporal.month = choices.month;
-            temporal.times = choices.times;
-            temporal.intervalStarts = choices.interval_starts;
+            temporal.month = month ?? choices.months[0];
+            const {times, interval_starts: intervalStarts} = temporal.month === choices.month
+                ? choices : temporal.axis.monthChoices(temporal.month);
+            temporal.times = times;
+            temporal.intervalStarts = intervalStarts;
             let time = selection.time;
-            if (edge === "first") time = choices.times[0];
-            if (edge === "last") time = choices.times.at(-1);
-            if (edge === "firstOfLastDay" && choices.times.length) {
+            if (edge === "first") time = times[0];
+            if (edge === "last") time = times.at(-1);
+            if (edge === "firstOfLastDay" && times.length) {
                 const period = temporal.item.properties["eolab:time_labels"];
-                const day = observationDate(choices.times.at(-1), period);
-                time = choices.times.find(label => observationDate(label, period) === day);
+                const day = observationDate(times.at(-1), period);
+                time = times.find(label => observationDate(label, period) === day);
             }
-            if (time && choices.times.includes(time)) {
+            if (time && times.includes(time)) {
                 selectTemporalObservation(record, {variable, time}, true, null, sameVariable);
                 await publishTemporalObservation(record, request);
                 finishTemporalRequest(record, request);
@@ -5018,7 +5020,7 @@ export function initializeRasterViewer(
     }
 
     /** Retain one independently styled view of a temporal Catalog dataset.
-     * A variable without a saved time opens its first observation in its latest available month.
+     * A variable without a saved time opens at its oldest available observation.
      * An exact saved time remains selected even when it is unavailable.
      * @param {Object} item Admitted Catalog temporal Item.
      * @param {{variable:string,time?:string}|null} [selection=null] Saved variable and optional exact time. A new layer starts with the first variable.
@@ -5124,7 +5126,7 @@ export function initializeRasterViewer(
             style: rasterMapLayerAdapter.exportSavedState(record)};
     }
 
-    /** Reopen a saved variable at its recorded time or look up its first observation in the latest month.
+    /** Reopen a saved variable at its recorded time, or at its oldest observation if no time was saved.
      * @param {Object} layer Validated temporal saved-layer document.
      * @param {Object} item Current Catalog Item resolved by composition.
      * @param {()=>boolean} isCurrent Whether restoration is still requested.
