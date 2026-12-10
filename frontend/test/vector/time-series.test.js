@@ -171,6 +171,18 @@ test("two measurements share X positions and retain exact rows, distinct labels 
   controller.open();
   setComparisonY(doc,"runoff_mm","temp_c");
   const control = name => compareControl(doc,name);
+  const zoom = doc.querySelector("#zoom-vector-time-series-feature");
+  for (const field of ["runoff_mm","temp_c"]) {
+    assert.ok(compareCard(doc, field).querySelector(".comparison-graph-reading"),
+      field + " has its own readout below the graph, including before a point is picked");
+  }
+  assert.equal(control("selection").hidden, false, "the plot keeps the zoom action visible before a point is picked");
+  assert.equal(zoom.disabled, true);
+  assert.match(control("selection-hint").textContent, /Select a point/);
+  control("values-button").click();
+  assert.match(control("selection-hint").textContent, /Select a row/);
+  assert.equal(control("selection").hidden, false);
+  control("plot-button").click();
   assert.match(control("fields-button").textContent,/\+1/);
   const points = field => compareChart(doc,field).querySelectorAll(".series-chart-point");
   assert.deepEqual(points("runoff_mm").map(mark=>mark.getAttribute("data-source-index")),["0","2"]);
@@ -180,6 +192,8 @@ test("two measurements share X positions and retain exact rows, distinct labels 
   assert.match(displayedText(compareCard(doc,"temp_c")), /2 of 3 features plotted/);
   points("temp_c")[0].click();
   assert.deepEqual(zoomRequests,[]);
+  assert.equal(zoom.disabled, false);
+  assert.equal(control("selection-hint").hidden, true);
   assert.equal(control("label-button").textContent,"131");
   chooseComparisonField(doc,"label","HYBAS_ID");
   const label=control("label-button").textContent;
@@ -381,4 +395,24 @@ test("a missing feature location is reported beside the reading and another feat
   controller.setSample({state:"empty",observations:[],message:"No features found."});
   assert.equal(c("selection").hidden,true);
   controller.destroy();
+});
+
+test("a slow previous zoom cannot label the next feature as still being located", async () => {
+  let finish;
+  const {controller,documentContext:doc} = fixture(() => new Promise(resolve => { finish = resolve; }));
+  try {
+    controller.setSample({state:"ready",observations:observations(),message:"Ready"});
+    controller.open();
+    chooseComparisonField(doc,"x","year");
+    const points = compareChart(doc).querySelectorAll(".series-chart-point");
+    points[0].click();
+    doc.querySelector("#zoom-vector-time-series-feature").click();
+    points[2].click();
+    await new Promise(resolve => setTimeout(resolve, 260));
+    assert.equal(compareControl(doc,"selection-text").textContent, "");
+  } finally {
+    finish?.(false);
+    await nextTurn();
+    controller.destroy();
+  }
 });

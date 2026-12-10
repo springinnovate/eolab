@@ -104,7 +104,7 @@ function formatInspectionDuration(elapsedMilliseconds) {
  * @throws {TypeError} If the inspection position is outside WGS 84.
  */
 function vectorFeatureFocus({ feature, inspectionPosition }) {
-    if (inspectionPosition === null) return null;
+    if (inspectionPosition === null) return feature.bbox ? focusForFeatureBounds(feature.bbox) : null;
     const longitude = inspectionPosition?.lng;
     const latitude = inspectionPosition?.lat;
     if (
@@ -263,6 +263,8 @@ export function vectorFeatureAttributes(
 
 /** Own vector-inspection requests, results, and map highlight. */
 export class VectorFeatureInspectorController {
+    /** @type {Map<number,NonNullable<import("./inspection-observation.js").VectorInspectionObservation["focus"]>>} Bounds read for this selection generation. */
+    #featureBounds = new Map();
     /** @type {FeatureSelection[]} */
     #selectionHistory = [];
     /** @type {number} Next history ID. Removed entries are never reused by a later selection. */
@@ -998,6 +1000,7 @@ export class VectorFeatureInspectorController {
      * @return {number} Generation used to accept results from the next inspection.
      */
     #cancelInspection() {
+        this.#featureBounds.clear();
         this.requestGeneration += 1;
         this.abortController?.abort();
         this.abortController = null;
@@ -1292,12 +1295,15 @@ export class VectorFeatureInspectorController {
         const context = this.#selectionContext;
         const result = this.results[index];
         if (!result || !context || context.kind === "click" || signal.aborted) return null;
+        if (this.#featureBounds.has(index)) return this.#featureBounds.get(index);
         const generation = this.requestGeneration;
         const selection = context.selection;
         const {bbox} = await getVectorFilterExtent(selection, {...selection.filter, featureIds: [result.feature.id]},
             signal, this.fetchImplementation);
         if (signal.aborted || generation !== this.requestGeneration || result !== this.results[index] || bbox === null) return null;
-        return focusForFeatureBounds(bbox);
+        const focus = focusForFeatureBounds(bbox);
+        this.#featureBounds.set(index, focus);
+        return focus;
     }
 
     /** Select a plotted feature in the current inspection and remember its original row for history restoration.

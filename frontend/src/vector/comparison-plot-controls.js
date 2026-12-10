@@ -107,90 +107,139 @@ export function appendPlotHeightControl(card, field, initialHeight, onHeight) {
     });
 }
 
-/** Add the action that reveals this field's selected and whole-layer statistics.
- * @param {HTMLElement} heading Heading that will contain the Statistics button.
- * @param {string} field Name of this field.
- * @param {()=>void} onOpen Request statistics for this field when first opened.
- * @return {HTMLDivElement} Anchored dialog for the statistics table and mean controls.
+/** Add a Statistics disclosure for one graph and return the inline region to mount above its SVG.
+ * @param {HTMLElement} card Plot section in which Escape can collapse the statistics.
+ * @param {HTMLElement} heading Container for the disclosure button.
+ * @param {string} field Original measurement field.
+ * @param {boolean} expanded Restore this field's disclosure state.
+ * @param {(open:boolean)=>void} onToggle Update the demand for whole-layer statistics.
+ * @return {HTMLDivElement} Statistics region controlled by the button.
  */
-export function appendPlotStatisticsControl(heading, field, onOpen) {
-    const trigger = heading.ownerDocument.createElement("button");
-    trigger.className = "comparison-plot-statistics";
-    trigger.textContent = "Statistics";
-    const panel = anchoredDialog(trigger, "Statistics for " + field);
-    trigger.addEventListener("click", onOpen);
-    heading.append(trigger, panel);
-    return panel;
+export function appendPlotStatisticsControl(card, heading, field, expanded, onToggle) {
+    const doc = card.ownerDocument;
+    const region = doc.createElement("div");
+    region.className = "comparison-plot-statistics-detail";
+    region.id = "comparison-statistics-" + encodeURIComponent(field);
+    region.setAttribute("role", "region");
+    region.setAttribute("aria-label", "Statistics for " + field);
+    region.hidden = !expanded;
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "histogram-text-action comparison-plot-statistics";
+    button.textContent = "Statistics";
+    button.setAttribute("aria-controls", region.id);
+    button.setAttribute("aria-expanded", String(expanded));
+    /** Expand or collapse the in-flow statistics without moving the chart selection.
+     * @param {boolean} open Whether the region should be visible. @return {void}
+     */
+    const disclose = open => {
+        region.hidden = !open;
+        button.setAttribute("aria-expanded", String(open));
+        onToggle(open);
+    };
+    button.addEventListener("click", () => disclose(region.hidden));
+    card.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || region.hidden || event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        disclose(false);
+        button.focus({preventScroll:true});
+    });
+    heading.append(button);
+    return region;
 }
 
-/** Render the complete selection and each original source as distinct statistical scopes.
- * @param {HTMLDivElement} panel Anchored dialog for one plotted field.
- * @param {string} field Raw field name used by the statistics producer.
- * @param {ReturnType<typeof import("./field-statistics.js").summarizeSelectedField>} selection All numeric Y values in the selection.
- * @param {import("./plot-statistics.js").PlotLayerResult[]} layers Original source results, errors and pending states.
- * @param {Set<string>} guides Original layer ids whose mean should be visible.
- * @param {(id:string,checked:boolean)=>void} onGuide Change one layer's guide without reloading data.
+/** Put a mean switch for each original source on the plot before any statistics have been requested.
+ * @param {HTMLElement} host Controls row above the chart.
+ * @param {Map<string,string>} sources Retained source IDs and unambiguous display names.
+ * @param {Set<string>} selected Source IDs whose means are enabled for this field.
+ * @param {(id:string,checked:boolean)=>void} onGuide Request or remove a whole-layer guide.
  * @return {void}
  */
-export function showFieldStatistics(panel, field, selection, layers, guides, onGuide) {
-    const doc = panel.ownerDocument;
+export function showMeanChoices(host, sources, selected, onGuide) {
+    const doc = host.ownerDocument;
+    host.replaceChildren();
+    const caption = "Show whole-layer mean on plot";
+    host.setAttribute("role", "group");
+    host.setAttribute("aria-label", caption);
+    if (sources.size > 1) {
+        const title = doc.createElement("span");
+        title.textContent = caption;
+        host.append(title);
+    }
+    for (const [id, name] of sources) {
+        const label = doc.createElement("label"), checkbox = doc.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = selected.has(id);
+        checkbox.setAttribute("aria-label", sources.size > 1 ? caption + " · " + name : caption);
+        checkbox.addEventListener("change", () => onGuide(id, checkbox.checked));
+        label.append(checkbox, sources.size > 1 ? name : caption);
+        host.append(label);
+    }
+}
+
+const STATISTIC_FORMAT = new Intl.NumberFormat("en", {maximumSignificantDigits:6});
+
+/** Format a statistic for a compact table or guide, preserving exact integer and fraction values.
+ * @param {number|bigint|string|null} value Numeric summary, exact fraction, or absent reading.
+ * @return {string} Grouped integer, compact reading, exact fraction, or a missing-value dash.
+ */
+export function formatPlotStatistic(value) {
+    if (value === null) return "—";
+    if (typeof value === "string") return value;
+    return typeof value === "bigint" || Number.isSafeInteger(value) ? value.toLocaleString("en") : STATISTIC_FORMAT.format(value);
+}
+
+/** Display each statistic across selection and original-layer columns. A pending or failed source gets one status cell.
+ * @param {HTMLDivElement} region Inline disclosure above the field's graph.
+ * @param {string} field Original measurement name.
+ * @param {ReturnType<typeof import("./field-statistics.js").summarizeSelectedField>} selection All numeric Y readings in the selection.
+ * @param {import("./plot-statistics.js").PlotLayerResult[]} layers Original sources with results, pending states or errors.
+ * @return {void}
+ */
+export function showFieldStatistics(region, field, selection, layers) {
+    const doc = region.ownerDocument;
     const table = doc.createElement("table");
     table.className = "comparison-plot-statistics-table";
     table.setAttribute("aria-label", "Statistics for " + field);
-    const head = doc.createElement("thead");
-    const header = doc.createElement("tr");
-    for (const caption of ["Scope", "Minimum", "Mean", "Maximum", "Valid count"]) {
+    const head = doc.createElement("thead"), header = doc.createElement("tr");
+    const body = doc.createElement("tbody");
+    const columns = [{label:"Selection", summary:selection}, ...layers.map(layer => ({
+        label:layers.length === 1 ? "Whole layer" : "Whole layer · " + layer.label,
+        summary:"summaries" in layer ? layer.summaries.find(row => row.field === field) : null,
+        message:"pending" in layer ? "Reading whole-layer statistics…" :
+            "message" in layer ? layer.message : "This layer has no such numeric field.",
+    }))];
+    for (const [index, name] of ["", ...columns.map(column => column.label)].entries()) {
         const th = doc.createElement("th");
         th.scope = "col";
-        th.textContent = caption;
+        th.textContent = name;
+        if (index === 2 && layers.length === 1) th.title = layers[0].label;
         header.append(th);
     }
     head.append(header);
-    const body = doc.createElement("tbody");
-    const controls = doc.createElement("div");
-    const focusedGuide = panel.contains(doc.activeElement) ? doc.activeElement.dataset.meanSource : null;
-    let restore = null;
-    const sources = layers.map(layer => {
-        const summary = "summaries" in layer ? layer.summaries.find(row => row.field === field) : null;
-        const name = layer.label;
-        if (summary?.count) {
-            const label = doc.createElement("label");
-            const checkbox = doc.createElement("input");
-            checkbox.type = "checkbox";
-            checkbox.checked = guides.has(layer.id);
-            checkbox.dataset.meanSource = layer.id;
-            const caption = "Show whole-layer mean for " + name;
-            checkbox.setAttribute("aria-label", caption);
-            checkbox.addEventListener("change", () => onGuide(layer.id, checkbox.checked));
-            label.append(checkbox, " " + caption);
-            controls.append(label);
-            if (focusedGuide === layer.id) restore = checkbox;
-        }
-        return {label:"Whole layer · " + name, summary,
-            message: "pending" in layer ? "Reading whole-layer statistics…" :
-                "message" in layer ? layer.message : "This layer has no such numeric field."};
-    });
-    for (const {label, summary, message} of [{label:"Selected features", summary:selection}, ...sources]) {
-        const row = doc.createElement("tr");
-        const title = doc.createElement("th");
+    const measures = [["minimum","Minimum"], ["mean","Mean"], ["maximum","Maximum"], ["count","Valid readings"]];
+    for (const [key, label] of measures) {
+        const row = doc.createElement("tr"), title = doc.createElement("th");
         title.scope = "row";
         title.textContent = label;
         row.append(title);
-        if (summary) {
-            for (const value of [summary.minimum, summary.mean, summary.maximum, summary.count]) {
-                const cell = doc.createElement("td");
-                cell.textContent = value === null ? "—" : String(value);
-                row.append(cell);
-            }
-        } else {
+        for (const {summary, message} of columns) {
+            if (!summary && key !== "minimum") continue;
             const cell = doc.createElement("td");
-            cell.colSpan = 4;
-            cell.textContent = message;
+            if (summary) {
+                const value = summary[key];
+                cell.textContent = formatPlotStatistic(value);
+                if (value !== null) cell.title = String(value);
+            } else {
+                cell.rowSpan = measures.length;
+                cell.className = "comparison-statistics-status";
+                cell.textContent = message;
+            }
             row.append(cell);
         }
         body.append(row);
     }
     table.append(head, body);
-    panel.replaceChildren(table, controls);
-    restore?.focus({preventScroll:true});
+    region.replaceChildren(table);
 }

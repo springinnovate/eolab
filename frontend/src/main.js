@@ -178,6 +178,7 @@ import {
 } from "./rendering-diagnostics.js";
 import "./style.css";
 import "./vector/comparison.css";
+import "./vector/basin-measurements.css";
 
 const CATALOG_SEARCH_DEBOUNCE_MILLISECONDS = 300;
 const CATALOG_LOAD_ROOT_MARGIN = "300px 0px";
@@ -2266,6 +2267,7 @@ async function initializeCatalog(
          * @return {void}
          */
         onFeatureSelect: index => vectorFeatureInspector.highlightFeature(index),
+        prepareFeatureFocus: (index, signal) => vectorFeatureInspector.readSelectedFeatureFocus(index, signal),
         /** Restore the completed inspection chosen in Selection history.
          * @param {number} id Stable ID supplied by the inspector.
          * @return {void}
@@ -2273,6 +2275,7 @@ async function initializeCatalog(
         onNavigateSelection: id => vectorFeatureInspector.navigateSelection(id),
     });
     const vectorFeatureProfile = new VectorFeatureProfileController({
+        getFieldDisplay: describeFeatureFieldDisplay,
         describeStatisticsSource: describeVectorStatisticsSource,
         onCompareFeatures: openFeatureComparison,
         onSelectFeature: index => vectorFeatureInspector.showResult(index),

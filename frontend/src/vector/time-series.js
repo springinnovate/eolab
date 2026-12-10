@@ -184,6 +184,7 @@ export class VectorTimeSeriesController {
      * @param {(identity:{label:string,title:string}|null)=>void} configuration.onPresentationChange Update the dock tab.
      * @param {(focus:VectorInspectionObservation["focus"],index:number,signal:AbortSignal)=>boolean|Promise<boolean>} configuration.onFeatureZoom Fit the main map to this observation.
      * @param {(index:number)=>void} [configuration.onFeatureSelect] Highlight this observation without moving the camera.
+     * @param {(index:number,signal:AbortSignal)=>Promise<VectorInspectionObservation["focus"]>} [configuration.prepareFeatureFocus] Look up missing bounds while a point is being inspected.
      * @param {(index:number)=>void} [configuration.onOpenFeature] Open the selected observation in One feature.
      * @param {(id:number)=>void} configuration.onNavigateSelection Restore a history entry by its inspector-owned ID.
      * @param {import("./plot-statistics.js").DescribeStatisticsSource} [configuration.describeStatisticsSource] Describe a whole-layer benchmark.
@@ -191,7 +192,7 @@ export class VectorTimeSeriesController {
      * @param {Document} [configuration.documentContext=document] Owning application document.
      * @throws {TypeError} If required dock, zoom or history callbacks are absent.
      */
-    constructor({onVisibilityChange, onPresentationChange, onFeatureZoom, onFeatureSelect = () => {},
+    constructor({onVisibilityChange, onPresentationChange, onFeatureZoom, onFeatureSelect = () => {}, prepareFeatureFocus,
         onOpenFeature = () => {}, onNavigateSelection, describeStatisticsSource = () => null,
         getFieldDisplay = () => null, documentContext = document}) {
         for (const [name, callback] of Object.entries({onVisibilityChange, onPresentationChange, onFeatureZoom, onNavigateSelection})) {
@@ -202,6 +203,8 @@ export class VectorTimeSeriesController {
         this.onPresentationChange = onPresentationChange;
         this.onFeatureZoom = onFeatureZoom;
         this.onFeatureSelect = onFeatureSelect;
+        this.prepareFeatureFocus = prepareFeatureFocus;
+        this.preparation = null;
         this.getFieldDisplay = getFieldDisplay;
         this.abort = new AbortController();
         const {signal} = this.abort;
@@ -227,6 +230,8 @@ export class VectorTimeSeriesController {
         this.readings = element("reading-fields");
         this.locationMessage = element("selection-text");
         this.zoomButton = documentContext.querySelector("#zoom-vector-time-series-feature");
+        this.selectionHint = element("selection-hint");
+        this.selectedFeatureHeading = element("feature");
         this.jumpButton = element("jump-view");
 
         this.observations = [];
@@ -250,7 +255,7 @@ export class VectorTimeSeriesController {
 
         this.plotPanel = new VectorPlotPanel(documentContext, "vector-time-series", () => this.render());
         this.plots = new ComparisonPlotsView({documentContext, host:this.plotPanel.plot, describeStatisticsSource,
-            onSelect:(index, field) => this.#select(index, field)});
+            onSelect:(index, field) => this.#select(index, field), onZoom:() => this.#zoom()});
         this.values = new ComparisonValues(documentContext, (index, field) => this.#select(index, field), () => {
             this.settings.direction = this.settings.direction === "ascending" ? "descending" : "ascending";
             this.ordered = null;
@@ -499,16 +504,35 @@ export class VectorTimeSeriesController {
      * @return {void}
      */
     #select(index, field) {
-        if (this.selected?.index !== index) this.#cancelZoom();
+        if (this.selected?.index !== index) {
+            this.#cancelZoom();
+            if (this.observations[index].focus === null && this.prepareFeatureFocus) {
+                const request = new AbortController();
+                const target = this.prepareFeatureFocus(index, request.signal).catch(() => null);
+                this.preparation = {request, target};
+            }
+        }
         this.selected = {index, field};
         this.onFeatureSelect(index);
         this.#showReading();
     }
 
-    /** Display and highlight the chosen observation using the same identity as the marks and table. @return {void} */
+    /** Keep zoom visible and explain how to pick a feature, or display its identity and exact readings. @return {void} */
     #showReading() {
-        this.selection.hidden = !this.selected;
+        if (this.plotPanel.values.hidden) {
+            this.plots.showFeatureReading(this.selection, this.selected?.field ?? null,
+                this.selected?.index ?? null, this.zoomRequest !== null);
+        } else if (this.selection.parentElement !== this.plotPanel.values) {
+            this.plotPanel.values.append(this.selection);
+        }
+        this.selection.hidden = !this.observations.length;
+        this.selectionHint.hidden = Boolean(this.selected);
+        this.selectedFeatureHeading.hidden = this.readings.hidden = this.jumpButton.hidden = !this.selected;
+        this.zoomButton.disabled = !this.selected || this.zoomRequest !== null;
+        this.locationMessage.textContent = this.zoomMessage;
         if (!this.selected) {
+            this.selectionHint.textContent = this.plotPanel.values.hidden
+                ? "Select a point to inspect a feature." : "Select a row to inspect a feature.";
             this.plots.select(null);
             return;
         }
@@ -535,8 +559,6 @@ export class VectorTimeSeriesController {
             pair.append(term, reading);
             this.readings.append(pair);
         }
-        this.locationMessage.textContent = this.zoomMessage;
-        this.zoomButton.disabled = this.zoomRequest !== null;
         this.jumpButton.textContent = this.plotPanel.values.hidden ? "View in Values" : "Show on plot";
         const canPlot = (xField === null || isOrderableValue(observation.properties[xField])) &&
             yFields.some(name => isNumericFeatureValue(observation.properties[name]));
@@ -560,6 +582,8 @@ export class VectorTimeSeriesController {
 
     /** Cancel a pending feature bounds lookup when its result can no longer be used. @return {void} */
     #cancelZoom() {
+        this.preparation?.request.abort();
+        this.preparation = null;
         this.zoomRequest?.abort();
         this.zoomRequest = null;
         this.zoomMessage = "";
@@ -573,14 +597,19 @@ export class VectorTimeSeriesController {
         const {index} = this.selected;
         const request = new AbortController();
         this.zoomRequest = request;
-        this.zoomMessage = "Locating feature…";
-        this.#showReading();
+        const waiting = setTimeout(() => {
+            if (request.signal.aborted) return;
+            this.zoomMessage = "Locating feature…";
+            this.#showReading();
+        }, 220);
         let moved = false;
         try {
-            moved = await this.onFeatureZoom(this.observations[index].focus, index, request.signal);
+            const focus = this.preparation ? await this.preparation.target : this.observations[index].focus;
+            if (!request.signal.aborted) moved = await this.onFeatureZoom(focus, index, request.signal);
         } catch {
             // A failed extent read is local to this feature. The user can retry it.
         }
+        clearTimeout(waiting);
         if (request.signal.aborted) return;
         this.zoomRequest = null;
         this.zoomMessage = moved ? "" : "Feature location is unavailable.";

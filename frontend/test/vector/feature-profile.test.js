@@ -105,6 +105,33 @@ test("field discovery chooses repeated numeric names and a conventional title", 
   );
 });
 
+test("basin measurements use the current source cohort and retain exact identifiers in Values", () => {
+  const {controller, documentContext:doc, navigationRequests} = fixture();
+  const basin = (id, area, sourceId = "basins") => observation({sourceId, layerLabel:"HydroBASINS", featureId:id,
+    properties:{HYBAS_ID:9007199254740993n, PFAF_ID:"0014", SUB_AREA:area, UP_AREA:40,
+      DIST_MAIN:null, DIST_SINK:0, label:"Upper basin"}});
+  const rows = [basin("131",20), basin("132",40), basin("other",900,"other")];
+  controller.setFeatureChoices(rows);
+  controller.setCurrentObservation(rows[0], {position:1,total:3,canPrevious:false,canNext:true});
+  controller.open();
+  const el = name => doc.querySelector("#basin-" + name);
+  assert.equal(el("profile").hidden, false);
+  assert.equal(el("reference").textContent, "2 selected basins");
+  assert.deepEqual(el("rows").children[0].children.slice(1).map(cell => cell.textContent), ["20 km²", "30 km²"]);
+  assert.equal(el("rows").children[2].children[1].textContent, "No value");
+  assert.equal(el("mean-mark").style.left, "50%");
+  assert.equal(el("dot").style.left, "0%");
+  el("next").click();
+  assert.deepEqual(navigationRequests, ["next"]);
+  el("view-field").click();
+  const values = new Map(el("values-rows").children.map(row => [row.getAttribute("data-field"),row.children[1].textContent]));
+  assert.equal(values.get("HYBAS_ID"), "9007199254740993");
+  assert.equal(values.get("PFAF_ID"), "0014");
+  assert.equal(values.get("label"), "Upper basin");
+  assert.equal(values.get("DIST_SINK"), "0 km");
+  controller.destroy();
+});
+
 test("one-feature pickers open above the result and exact values follow the inspected feature", () => {
   const {controller,documentContext:doc}=fixture();
   const first=observation({properties:{name:"Site A",flow:0.123456789}});
