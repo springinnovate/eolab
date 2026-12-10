@@ -149,10 +149,11 @@ export class RasterControlsView {
      *
      * @param {Object} style Committed numeric thresholds and color stops.
      * @param {string} paletteName Selected palette name.
+     * @param {import("./style.js").RasterPercentileRanks|null} [ranks=null] Ranks that produced the committed stops.
      * @return {void}
      */
-    setStyle(style, paletteName) {
-        this.#appearanceView.setStyle(style, paletteName);
+    setStyle(style, paletteName, ranks = null) {
+        this.#appearanceView.setStyle(style, paletteName, ranks);
     }
 
     /**

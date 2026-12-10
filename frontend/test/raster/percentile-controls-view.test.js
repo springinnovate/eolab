@@ -71,13 +71,16 @@ test("unavailable results retain the off switch and recover estimates", () => {
     view.dispose();
 });
 
-test("constant histograms show their actual percentile values rather than expanded style limits", () => {
+test("constant histograms show the shared value and its applied color", () => {
     const view = new RasterPercentileControlsView(new FakeRasterControlDocument(), () => {});
     const constant = { ...RASTER_STATISTICS, sampleMinimum: 7, sampleMaximum: 7,
         percentiles: { p05: 7, p50: 7, p95: 7 } };
     view.render(constant, DEFAULT_RASTER_STYLE, SETTINGS, true, "");
     assert.deepEqual(view.markers.map(marker => marker.value), [7, 7, 7]);
     assert.equal(view.rescaleInput.disabled, false);
+    view.render(constant, {...DEFAULT_RASTER_STYLE, minimum: 7, midpoint: 7, maximum: 7},
+        {...SETTINGS, rescale: true}, true, "");
+    assert.deepEqual(view.markers.map(marker => marker.color), Array(3).fill(DEFAULT_RASTER_STYLE.midpointColor));
     view.dispose();
 });
 

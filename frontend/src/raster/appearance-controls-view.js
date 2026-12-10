@@ -326,9 +326,10 @@ export class RasterAppearanceControlsView {
      *
      * @param {import("./style.js").RasterStyle} style Committed ramp and optional exact-value and range styles.
      * @param {string} paletteName Selected palette name.
+     * @param {import("./style.js").RasterPercentileRanks|null} [ranks=null] Ranks that produced the committed stops.
      * @return {void}
      */
-    setStyle(style, paletteName) {
+    setStyle(style, paletteName, ranks = null) {
         const override = style.valueOverride;
         this.overrideFields.hidden = !override;
         this.overrideInputs.overrideValue.value = override?.value ?? 0;
@@ -344,7 +345,7 @@ export class RasterAppearanceControlsView {
                 : style[fieldName];
         }
         this.palette.value = paletteName;
-        this.renderLegend(style);
+        this.renderLegend(style, ranks);
         this.renderStyleError();
     }
 
@@ -527,10 +528,12 @@ export class RasterAppearanceControlsView {
      * Render the accessible legend for one committed raster style.
      *
      * @param {import("./style.js").RasterStyle} style Committed gradient and optional override swatches.
+     * @param {import("./style.js").RasterPercentileRanks|null} [ranks=null] Ranks to name at coincident stops.
      * @return {void}
      */
-    renderLegend(style) {
-        const legend = buildRasterLegend(style);
+    renderLegend(style, ranks = null) {
+        const legend = buildRasterLegend(style, ranks);
+        this.legend.classList.toggle("raster-legend-classes", style.minimum === style.maximum);
         this.legend.style.backgroundImage = legend.gradient +
             ", repeating-conic-gradient(#ddd 0% 25%, #fff 0% 50%)";
         this.legend.style.backgroundSize = "100% 100%, 10px 10px";
@@ -552,9 +555,11 @@ export class RasterAppearanceControlsView {
             item.append(swatch, text);
             this.overrideLegend.append(item);
         }
-        for (const [stop, label] of Object.entries(this.legendLabels)) {
-            label.textContent = String(style[stop]);
-        }
+        Object.entries(this.legendLabels).forEach(([stop, label], index) => {
+            const text = legend.valueLabels ? legend.valueLabels[index] : String(style[stop]);
+            label.hidden = text === null;
+            label.textContent = text ?? "";
+        });
         this.#midpointPercent = legend.midpointPosition;
         this.#alignLegendMidpoint();
     }
@@ -566,6 +571,10 @@ export class RasterAppearanceControlsView {
         const width = this.legend.clientWidth;
         if (!width) return;
         const {minimum, midpoint, maximum} = this.legendLabels;
+        if (midpoint.hidden || this.legend.classList.contains("raster-legend-classes")) {
+            midpoint.parentElement.classList.remove("staggered");
+            return;
+        }
         const center = width * this.#midpointPercent / 100;
         const half = midpoint.offsetWidth / 2;
         const wraps = center - half < minimum.offsetWidth + 4 || center + half > width - maximum.offsetWidth - 4;

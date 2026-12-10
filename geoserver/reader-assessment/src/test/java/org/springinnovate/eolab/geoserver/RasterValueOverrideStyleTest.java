@@ -138,6 +138,32 @@ class RasterValueOverrideStyleTest {
         }
     }
 
+    /** Verify both clipped tails, interpolation and source NoData for a two-color percentile ramp. */
+    @Test
+    void paintsTheTwoDistinctPercentileStops() throws Exception {
+        double[] values = {-1, 0, 1, 2, 3, -32768, 1};
+        var image = render(values.length, 1, sampleRow(values, readStyle("/raster-tied-endpoints.sld")));
+        assertEquals(0x33000000, image.getRGB(0, 0));
+        assertEquals(0x33000000, image.getRGB(1, 0));
+        var middle = new java.awt.Color(image.getRGB(2, 0), true);
+        assertEquals(128, middle.getRed(), 2);
+        assertEquals(middle.getRed(), middle.getGreen());
+        assertEquals(middle.getRed(), middle.getBlue());
+        assertEquals(153, middle.getAlpha(), 2);
+        assertEquals(0xffffffff, image.getRGB(3, 0));
+        assertEquals(0xffffffff, image.getRGB(4, 0));
+        assertEquals(0, image.getRGB(5, 0));
+    }
+
+    /** Color the exact three-way tie independently of both adjacent doubles, source NoData and the ROI. */
+    @Test
+    void paintsBelowAtAndAboveCoincidentPercentiles() throws Exception {
+        double[] values = {-Double.MIN_VALUE, -0.0, Double.MIN_VALUE, -32768, 0};
+        var image = render(values.length, 1, sampleRow(values, readStyle("/raster-tied-value.sld")));
+        assertArrayEquals(new int[]{0x33000000, 0x80ff0000, 0xffffffff, 0, 0},
+                image.getRGB(0, 0, values.length, 1, null, 0, values.length));
+    }
+
     /** Replace fractional Float32 samples from disk while keeping declared NaN cells transparent. */
     @Test
     void colorsFloatSamplesAndPreservesDeclaredNaN() throws Exception {

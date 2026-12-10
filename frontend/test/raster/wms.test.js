@@ -44,9 +44,9 @@ test("raster style environment rejects invalid thresholds, colors, and alpha", (
   assert.throws(
     () => buildRasterStyleEnvironment({
       ...DEFAULT_RASTER_STYLE,
-      midpoint: 100,
+      midpoint: 101,
     }),
-    /Minimum must be less/,
+    /Minimum must be at or below/,
   );
   assert.throws(
     () => buildRasterStyleEnvironment({

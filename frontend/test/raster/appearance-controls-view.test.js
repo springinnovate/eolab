@@ -14,7 +14,15 @@ test("appearance adapter owns style reads, direct presentation, and listeners", 
     const view = new RasterAppearanceControlsView(documentContext);
     const received = [];
     view.populatePalettes({ viridis: { label: "Viridis" } });
+    view.setStyle({...DEFAULT_RASTER_STYLE, midpoint: 0}, "viridis", {lower: 5, middle: 50, upper: 95});
+    assert.equal(view.readStyle().midpoint, 0);
+    assert.equal(view.legendLabels.minimum.textContent, "0 (5th and 50th percentiles)");
+    assert.equal(view.legendLabels.midpoint.hidden, true);
+    view.setStyle({...DEFAULT_RASTER_STYLE, midpoint: 0, maximum: 0}, "viridis");
+    assert.equal(view.legendLabels.midpoint.hidden, false);
+    assert.ok(view.legend.classList.contains("raster-legend-classes"));
     view.setStyle(DEFAULT_RASTER_STYLE, "viridis");
+    assert.equal(view.legend.classList.contains("raster-legend-classes"), false);
     view.bind({
         onStyleInput: (isColor) => received.push(["input", isColor]),
         onStyleChange: () => received.push(["change"]),

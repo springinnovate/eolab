@@ -175,4 +175,41 @@ test("selected histogram percentiles provide a rescaling range", () => {
       maximum: 0.4,
     },
   );
+
+  for (const [minimum, midpoint, maximum] of [[0, 0, 2], [0, 2, 2], [0, 0, 0]]) {
+    const tied = {...selectedStatistics, sampleMinimum: 0, sampleMaximum: 2,
+      percentiles: {p05: minimum, p50: midpoint, p95: maximum},
+      suggestedRange: {minimum: minimum === midpoint ? minimum - 0.000002 : minimum,
+        midpoint, maximum: midpoint === maximum ? maximum + 0.000002 : maximum}};
+    const result = deriveRasterStyleFromStatistics(DEFAULT_RASTER_STYLE, tied, DEFAULT_RASTER_PERCENTILES);
+    assert.deepEqual([result.minimum, result.midpoint, result.maximum], [minimum, midpoint, maximum]);
+    assert.deepEqual(deriveRasterStyleFromStatistics(DEFAULT_RASTER_STYLE, tied), result);
+  }
+});
+
+test("tied stops paint endpoints or three exact classes with their own opacity", () => {
+  const palette = {...DEFAULT_RASTER_STYLE, minimumColor: "#000000", midpointColor: "#ff0000",
+    maximumColor: "#ffffff", minimumOpacity: 0, midpointOpacity: 0.25, maximumOpacity: 1};
+  for (const midpoint of [0, 2]) {
+    const style = {...palette, minimum: 0, midpoint, maximum: 2};
+    assert.deepEqual([-1, 0, 1, 2, 3].map(value => getRasterStyleColor(style, value)),
+      ["#000000", "#000000", "#808080", "#ffffff", "#ffffff"]);
+    assert.deepEqual([-1, 0, 1, 2, 3].map(value => getRasterStyleOpacity(style, value)), [0, 0, 0.5, 1, 1]);
+    const legend = buildRasterLegend(style, DEFAULT_RASTER_PERCENTILES);
+    assert.match(legend.gradient, /#80808080 50%/);
+    assert.doesNotMatch(legend.gradient, /#ff0000/);
+    assert.match(legend.description, midpoint === 0 ? /5th and 50th percentiles/ : /50th and 95th percentiles/);
+  }
+  const flat = {...palette, minimum: 0, midpoint: 0, maximum: 0};
+  const values = [-Number.MIN_VALUE, -0, Number.MIN_VALUE];
+  assert.deepEqual(values.map(value => getRasterStyleColor(flat, value)), ["#000000", "#ff0000", "#ffffff"]);
+  assert.deepEqual(values.map(value => getRasterStyleOpacity(flat, value)), [0, 0.25, 1]);
+  const legend = buildRasterLegend(flat, DEFAULT_RASTER_PERCENTILES);
+  assert.doesNotMatch(legend.gradient, /NaN/);
+  assert.match(legend.description, /Below 0/);
+  assert.match(legend.description, /Above 0/);
+  const rangeOverrides = [{minimum: null, maximum: 0, color: "#00ff00", opacity: 0.5}];
+  assert.match(buildRasterLegend({...flat, rangeOverrides}).gradient, /#00ff0080 33.333% 66.667%/);
+  const zero = {...flat, rangeOverrides, valueOverride: {value: 0, color: "#123456", opacity: 0}};
+  assert.match(buildRasterLegend(zero).gradient, /#12345600 33.333% 66.667%/);
 });
