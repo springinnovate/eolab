@@ -6350,6 +6350,8 @@ test("independent temporal views preserve explicit saved selections and reset ra
         assert.notEqual(restoredKey, second.entry.key);
         assert.equal(fixture.mapLayers.getRecord(restoredKey).state.item.source.time, saved.temporalSource.time);
         assert.equal(fixture.mapLayers.getRecord(restoredKey).entry.isCustom, true);
+        assert.deepEqual(fixture.layerStackView.layers.map(layer => layer.typeLabel),
+            ["Temporal raster", "Temporal raster", "Temporal raster"]);
         const appearance = structuredClone(first.adapter.exportSavedState(first));
         appearance.continuous.definition.minimum = 100;
         appearance.continuous.definition.midpoint = 200;
