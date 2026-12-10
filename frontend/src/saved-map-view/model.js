@@ -6,7 +6,6 @@ import { VISITOR_CONTROL_PARENTS, VISITOR_CONTROLS_VERSION } from "../visitor-co
 export const SAVED_MAP_VIEW_FORMAT = "eolab-map-view";
 export const SAVED_MAP_VIEW_SCHEMA_VERSION = 5;
 export const MAX_SAVED_MAP_VIEW_BYTES = 512 * 1024;
-export const MAX_SAVED_MAP_VIEW_LAYERS = 50;
 
 const MAX_IDENTITY_LENGTH = 512;
 const MAX_VERSION_LENGTH = 100;
@@ -137,11 +136,6 @@ function validateSavedMapView(candidate) {
     }
     if (!Array.isArray(candidate.layers)) {
         throw new SavedMapViewValidationError("Saved map layers must be a list.");
-    }
-    if (candidate.layers.length > MAX_SAVED_MAP_VIEW_LAYERS) {
-        throw new SavedMapViewValidationError(
-            `Saved maps may contain at most ${MAX_SAVED_MAP_VIEW_LAYERS} layers.`
-        );
     }
     if (Object.hasOwn(candidate, "mapLegend")) {
         requirePlainObject(candidate.mapLegend, "Map legend");

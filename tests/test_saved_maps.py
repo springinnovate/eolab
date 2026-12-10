@@ -266,8 +266,13 @@ def test_raster_upload_view_round_trip_preserves_private_source_and_style() -> N
         CreateSavedMap.model_validate(candidate)
 
 
-def test_repeated_catalog_views_round_trip() -> None:
-    """Preserve duplicate raster and vector views while keeping polygon view IDs unique."""
+@pytest.mark.parametrize("layer_count", [4, 51])
+def test_repeated_catalog_views_round_trip(layer_count: int) -> None:
+    """Preserve ordered views of the same sources while keeping polygon view IDs unique.
+
+    Args:
+        layer_count: Number of layer views to save and reopen.
+    """
     candidate = map_request()
     raster, vector = candidate["view"]["layers"]
     second_raster = deepcopy(raster)
@@ -278,7 +283,12 @@ def test_repeated_catalog_views_round_trip() -> None:
     second_vector["filterViewId"] = "00000000-0000-4000-8000-000000000042"
     second_vector["style"]["definition"]["color"] = "#123456"
     second_vector["filter"] = {"field": "ISO3", "value": "BRA"}
-    candidate["view"]["layers"] = [raster, second_vector, second_raster, vector]
+    layers = [raster, second_vector, second_raster, vector]
+    layers.extend(
+        {**raster, "customName": f"Raster view {index + 1}"}
+        for index in range(len(layers), layer_count)
+    )
+    candidate["view"]["layers"] = layers
     parsed = CreateSavedMap.model_validate(candidate)
     assert parsed.model_dump(mode="json", exclude_unset=True) == candidate
     assert (
@@ -606,7 +616,7 @@ def test_origin_is_only_a_site(origin: str) -> None:
         ("schemaVersion", True),
         ("schemaVersion", 4),
         ("createdAt", "bad date"),
-        ("layers", [{}] * 51),
+        ("layers", [{}]),
     ],
 )
 def test_invalid_map_documents(field: str, value: Any) -> None:
