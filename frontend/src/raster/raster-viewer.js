@@ -1065,6 +1065,20 @@ export function initializeRasterViewer(
     }
 
     /**
+     * Uncheck percentile matching for a raster whose appearance the user is changing.
+     * The histogram's own settings handler cancels any queued recolor and keeps
+     * the percentile sliders and current sample available for inspection.
+     * @param {{key:string,histogramPercentiles:import("./percentile-controls-view.js").HistogramPercentileSettings}} session
+     * Raster session receiving the new appearance.
+     * @return {void}
+     */
+    function stopHistogramColorMatching(session) {
+        if (session.histogramPercentiles.rescale) {
+            handleHistogramPercentiles(session.key, {...session.histogramPercentiles, rescale: false});
+        }
+    }
+
+    /**
      * Build one presentation-ready histogram summary for a retained raster.
      *
      * @param {Object} session Raster-owned retained interaction state.
@@ -2364,15 +2378,17 @@ export function initializeRasterViewer(
             return checkPortableRasterStyleCompatibility(savedState);
         },
         /**
-         * Validate and apply one portable raster appearance to its WMS layer.
+         * Validate and apply a portable raster appearance, turning off percentile matching on the target.
          *
          * @param {Object} record Neutral retained-layer record.
-         * @param {Object} savedState Candidate saved style envelope.
+         * @param {unknown} savedState Candidate portable raster appearance.
          * @return {void}
+         * @throws {Error} If the appearance is invalid or its renderer update fails.
          */
         applySavedState(record, savedState) {
             const appearance = normalizeRasterAppearanceState(savedState);
             const session = record.state;
+            stopHistogramColorMatching(session);
             session.appearanceMode = appearance.mode;
             session.categoricalStyle = appearance.categorical;
             applySessionStyle(session, appearance.continuous.definition,
@@ -2865,6 +2881,22 @@ export function initializeRasterViewer(
             ? activeDetachedRasterSession() ??
                 mapLayers.getRecord(activeLayerKey)?.state ?? null
             : mapLayers.getRecord(editingLayerKey)?.state ?? null;
+    }
+
+    /**
+     * Create a Style control handler that stops percentile matching before validating or debouncing the edit.
+     * @template {unknown[]} Args
+     * @param {(...args: Args) => void} edit Handler for an individual raster's appearance control.
+     * @return {(...args: Args) => void} Handler for the user's edit of the current style target.
+     */
+    function createManualStyleHandler(edit) {
+        return (...args) => {
+            const session = editingSession();
+            if (session && !bivariateMode.contains(session.key)) {
+                stopHistogramColorMatching(session);
+            }
+            edit(...args);
+        };
     }
 
     /**
@@ -5254,14 +5286,14 @@ export function initializeRasterViewer(
 
     controlsView.populatePalettes(RASTER_COLOR_PALETTES);
     controlsView.bind({
-        onStyleInput: handleStyleInput,
-        onValueOverrideInput: scheduleRasterStyleCommit,
-        onStyleChange: commitRasterStyle,
-        onAppearanceModeChange: handleAppearanceModeChange,
-        onCategoricalStyleInput: handleCategoricalStyleInput,
-        onCategoricalStyleChange: commitRasterStyle,
-        onPaletteChange: handlePaletteChange,
-        onResetStyle: handleResetStyle,
+        onStyleInput: createManualStyleHandler(handleStyleInput),
+        onValueOverrideInput: createManualStyleHandler(scheduleRasterStyleCommit),
+        onStyleChange: createManualStyleHandler(commitRasterStyle),
+        onAppearanceModeChange: createManualStyleHandler(handleAppearanceModeChange),
+        onCategoricalStyleInput: createManualStyleHandler(handleCategoricalStyleInput),
+        onCategoricalStyleChange: createManualStyleHandler(commitRasterStyle),
+        onPaletteChange: createManualStyleHandler(handlePaletteChange),
+        onResetStyle: createManualStyleHandler(handleResetStyle),
         onHistogramPercentiles: handleHistogramPercentiles,
         /** Recount the displayed sample while preserving its source and area.
          * @param {Object} statistics Full continuous result shown by the chart.
