@@ -974,10 +974,7 @@ async function initializeCatalog(
             leafletLayers.retryFailedTiles();
         },
     );
-    const timelineRoot = document.querySelector("#temporal-scrubber");
-    L.DomEvent.disableClickPropagation(timelineRoot);
-    L.DomEvent.disableScrollPropagation(timelineRoot);
-    const timeline = new TemporalScrubber(timelineRoot, {
+    const timeline = new TemporalScrubber(document.querySelector("#temporal-scrubber"), {
         selectTime: (key, time) => rasterVisualization.selectTemporalTime(key, time),
         openButton: document.querySelector("#open-map-timeline"),
         storage: new SavedMapViewLocalStorage(undefined, "eolab.timeline-visibility.v1"),

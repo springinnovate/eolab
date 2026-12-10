@@ -497,8 +497,12 @@ test("former map widgets are bounded sections inside their owning panel", () => 
 });
 
 test("map overlays retain explicit non-reparenting region ownership", () => {
+    const map = requireElementRange("map");
+    const timeline = requireElementRange("temporal-scrubber");
+    assert.ok(map.end <= timeline.start || timeline.end <= map.start,
+        "Timeline controls must be outside the map's pointer event path");
     assert.match(
-        MARKUP,
+        map.source,
         /id="map"[^>]*role="region"[^>]*data-eomap-region="map-layers"/s
     );
     assert.match(

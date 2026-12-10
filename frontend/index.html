@@ -16,15 +16,35 @@
       class="is-expanded-catalog-workspace"
       hidden
     >
-      <div
-        id="map"
-        role="region"
-        data-eomap-region="map-layers"
-        aria-label="Interactive map"
-      >
-        <p id="raster-first-sample-hint" role="status" hidden>
-          <span class="sample-click-verb">Click</span><span class="sample-tap-verb">Tap</span> a spot on the raster to see a histogram for that area.
-        </p>
+      <div class="map-frame">
+        <div
+          id="map"
+          role="region"
+          data-eomap-region="map-layers"
+          aria-label="Interactive map"
+        >
+          <p id="raster-first-sample-hint" role="status" hidden>
+            <span class="sample-click-verb">Click</span><span class="sample-tap-verb">Tap</span> a spot on the raster to see a histogram for that area.
+          </p>
+          <section id="map-place-search" class="map-place-search" popover="manual" aria-labelledby="map-place-search-heading" hidden>
+            <header>
+              <h2 id="map-place-search-heading">Find a place</h2>
+              <button class="map-panel-toggle map-panel-collapse" type="button"
+                aria-label="Hide place search" title="Hide place search"><span aria-hidden="true">×</span></button>
+            </header>
+            <form role="search" aria-labelledby="map-place-search-heading">
+              <label class="visually-hidden" for="map-place-query">Place name or street address</label>
+              <input id="map-place-query" type="search" placeholder="Country, city, or address" maxlength="200" autocomplete="off">
+              <button class="secondary-button" type="submit">Search</button>
+            </form>
+            <p class="map-place-search-status" role="status" aria-atomic="true"></p>
+            <ul class="map-place-search-results" aria-label="Matching places" hidden></ul>
+            <p class="map-place-search-credit">
+              © <a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">MapTiler</a>
+              · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>
+            </p>
+          </section>
+        </div>
         <section id="temporal-scrubber" class="temporal-scrubber" data-map-panel data-pixel-picker-obstacle="bottom" aria-label="Map timeline" hidden>
           <div class="timeline-heading">
             <label class="timeline-layer">
@@ -78,24 +98,6 @@
           <label class="timeline-speed"><span class="timeline-caption">Speed</span><select data-timeline="speed"><option value="1" selected>1 frame/s</option><option value="2">2 frames/s</option><option value="4">4 frames/s</option></select></label>
           <span class="timeline-sr" id="timeline-step-description">Day, month, and year steps show the first available observation in each UTC period.</span>
           <p data-timeline="status" class="timeline-status" role="status"></p>
-        </section>
-        <section id="map-place-search" class="map-place-search" popover="manual" aria-labelledby="map-place-search-heading" hidden>
-          <header>
-            <h2 id="map-place-search-heading">Find a place</h2>
-            <button class="map-panel-toggle map-panel-collapse" type="button"
-              aria-label="Hide place search" title="Hide place search"><span aria-hidden="true">×</span></button>
-          </header>
-          <form role="search" aria-labelledby="map-place-search-heading">
-            <label class="visually-hidden" for="map-place-query">Place name or street address</label>
-            <input id="map-place-query" type="search" placeholder="Country, city, or address" maxlength="200" autocomplete="off">
-            <button class="secondary-button" type="submit">Search</button>
-          </form>
-          <p class="map-place-search-status" role="status" aria-atomic="true"></p>
-          <ul class="map-place-search-results" aria-label="Matching places" hidden></ul>
-          <p class="map-place-search-credit">
-            © <a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">MapTiler</a>
-            · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>
-          </p>
         </section>
       </div>
       <button
