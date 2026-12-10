@@ -470,7 +470,7 @@ def test_concurrent_maintenance_and_submission_preserve_record_limit(
     assert admit(store, "owner", plan)["status"] == "queued"
 
 
-@pytest.mark.parametrize("installed_version", [22, 23, 24, 25, 26, 27, 28, 29])
+@pytest.mark.parametrize("installed_version", [22, 23, 24, 25, 26, 27, 28, 29, 30])
 def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
     store: PostgresJobStore, installed_version: int
 ) -> None:
@@ -519,8 +519,12 @@ def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
             store.migrate()
             store.migrate()
             assert connection.execute(
-                "SELECT status,started_interactive FROM processing.jobs WHERE id='in-flight'"
-            ).fetchone() == ("running", False)
+                "SELECT status,started_interactive,catalog_input_version FROM processing.jobs WHERE id='in-flight'"
+            ).fetchone() == ("running", False, 1)
+            assert connection.execute(
+                "UPDATE processing.jobs SET catalog_input_version=DEFAULT "
+                "WHERE id='in-flight' RETURNING catalog_input_version"
+            ).fetchone() == (1,)
             with pytest.raises(psycopg.errors.CheckViolation):
                 connection.execute(
                     "UPDATE processing.jobs SET expires_at=NULL WHERE id='in-flight'"
@@ -563,6 +567,7 @@ def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
         "DELETE FROM processing.scheduling_state",
         "ALTER TABLE processing.transfers DROP CONSTRAINT transfers_job_id_fkey",
         "ALTER TABLE processing.transfers DROP COLUMN catalog_subject",
+        "ALTER TABLE processing.transfers DROP COLUMN catalog_output",
         "DELETE FROM processing.schema_version; INSERT INTO processing.schema_version VALUES (1)",
     ],
 )
@@ -593,6 +598,7 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
                 (28,),
                 (29,),
                 (30,),
+                (31,),
             ]
             assert (
                 connection.execute(
@@ -604,6 +610,7 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
             )
             plan = make_plan(store, "owner")
             first = admit(store, "owner", plan)
+            assert first["catalog_input_version"] == 2
             finish(store, store.claim_next_job())
             connection.execute(change)
             view = connection.execute(

@@ -13,6 +13,10 @@ from pydantic import (
     model_validator,
 )
 
+# Installed vector operations expose this catalog contract to the separate Jobs service.
+from eolab_app.catalog.selection_permissions import (
+    selected_catalog_uses as selected_catalog_uses,
+)
 from eolab_app.catalog_selection import (
     ArtifactVectorSelection,
     FeatureMatches,

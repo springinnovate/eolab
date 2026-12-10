@@ -182,54 +182,60 @@ def stored_output_catalog_uses(
 
     if job["operation"] != MODEL_OPERATION:
         return ()
-    name = selector
+    summary = job["summary"]
+    policies = summary.get("catalogOutputUses")
+    if policies is None:
+        try:
+            installed = get_model_operation(summary["operationId"])
+            if not installed.original_output_sources:
+                return ()
+            invocation = ModelInvocation.model_validate(
+                job["retained_metadata"]["invocation"]
+            )
+            if invocation.model.definition.steps[0].operation != installed.id:
+                raise ValueError("The saved recipe identifies another operation.")
+            request = bind_model_invocation(invocation, job["job_id"])
+            policies = model_output_catalog_uses(installed, request, summary["outputs"])
+        except (KeyError, ValueError, TypeError, ProcessingError) as error:
+            raise ProcessingError(
+                "catalog_permission_denied",
+                "The original inputs for this file are unavailable.",
+                403,
+            ) from error
+    if not policies:
+        return ()
+    if selector == "$legacy":
+        return tuple(
+            dict.fromkeys(
+                use
+                for values in policies.values()
+                for use in CATALOG_USES.validate_python(values)
+            )
+        )
     if selector == "$provenance":
         name = "provenance"
-    elif selector not in {"$result", "$legacy"}:
+    elif selector == "$result":
+        name = selector
+    else:
         stored = (job.get("artifact") or {}).get("manifest")
-        files = read_artifact_manifest(stored).files if stored else ()
-        file = next((entry for entry in files if entry.id == selector), None)
+        if not stored:
+            raise ProcessingError(
+                "result_unavailable", "This result is no longer available.", 409
+            )
+        file = next(
+            (
+                entry
+                for entry in read_artifact_manifest(stored).files
+                if entry.id == selector
+            ),
+            None,
+        )
         if file is None:
             raise ProcessingError(
                 "artifact_not_found", "This result file is unavailable.", 404
             )
         name = file.name
-    summary = job["summary"]
-    if "catalogOutputUses" in summary:
-        policies = summary["catalogOutputUses"]
-        if name == "$legacy":
-            return tuple(
-                dict.fromkeys(
-                    use
-                    for values in policies.values()
-                    for use in CATALOG_USES.validate_python(values)
-                )
-            )
-        return CATALOG_USES.validate_python(policies.get(name, []))
-    if not (operation_id := summary.get("operationId")):
-        return ()
-    installed = get_model_operation(operation_id)
-    if not installed.original_output_sources:
-        return ()
-    try:
-        invocation = ModelInvocation.model_validate(
-            job["retained_metadata"]["invocation"]
-        )
-        if invocation.model.definition.steps[0].operation != operation_id:
-            raise ValueError("The saved recipe identifies another operation.")
-        request = bind_model_invocation(invocation, job["job_id"])
-        policies = model_output_catalog_uses(installed, request, summary["outputs"])
-        if name == "$legacy":
-            return tuple(
-                dict.fromkeys(use for values in policies.values() for use in values)
-            )
-        return policies.get(name, ())
-    except (KeyError, ValueError, TypeError) as error:
-        raise ProcessingError(
-            "catalog_permission_denied",
-            "The original inputs for this file are unavailable.",
-            403,
-        ) from error
+    return CATALOG_USES.validate_python(policies.get(name, ()))
 
 
 def historical_catalog_inputs(

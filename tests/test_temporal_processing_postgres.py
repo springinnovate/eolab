@@ -344,6 +344,25 @@ def test_period_map_outputs_are_owned_reusable_rasters(
     assert child["status"] == "ready", child
     assert float(child["result"]["rows"][0]["value"]) == 27
 
+    from unittest.mock import AsyncMock
+    from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+
+    service = temporal_boundary[2]
+    item = client.portal.call(service.catalog_lookup, *ITEM_KEY)
+    item["properties"][RULES_KEY] = [
+        FolderRule(
+            view="public", analyze="public", downloads="key_required"
+        ).model_dump(mode="json")
+    ]
+    service.catalog_lookup = AsyncMock(return_value=item)
+    status = client.get(f"/api/processing/jobs/{identifier}")
+    assert status.status_code == 200, status.text
+    assert status.json()["result"]["temporalCoverage"]["observationCount"] == 2
+    assert client.get(rasters["count"]["url"]).status_code == 200
+    assert client.get(rasters["raster"]["url"]).status_code == 403
+    assert client.get(f"/api/processing/jobs/{identifier}/result").status_code == 403
+    assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 403
+
 
 def test_new_run_reads_refreshed_values_without_changing_completed_outputs(
     temporal_boundary: TemporalBoundary, store: PostgresJobStore

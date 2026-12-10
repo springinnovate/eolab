@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from typing import Callable
 
 from pydantic import BaseModel
-from eolab_app.catalog.selection_permissions import selected_catalog_uses
 from eolab_jobs_protocol.catalog import CatalogUse
 from typing import Literal
 
@@ -25,6 +24,7 @@ from eolab_app.vector.extent_operation import (
     measure_selected_extent,
 )
 from eolab_app.vector.selection_operation import (
+    selected_catalog_uses,
     ComparisonInput,
     ComparisonResult,
     compare_selected_features,
