@@ -111,3 +111,21 @@ test("a late outline response cannot redraw a superseded selection", async (t) =
     assert.deepEqual(calls, []);
     assert.equal(overlay.layer, null);
 });
+
+test("polygon location marks are noninteractive paths and the map fits the basin extent", async t => {
+    const feature = {type: "Feature", properties: {}, geometry: {type: "Point", coordinates: [5, 5]}};
+    const geometry = {type: "FeatureCollection", features: [feature]};
+    t.mock.method(globalThis, "fetch", async () => Response.json({geometry, bbox: [0, 0, 10, 10]}));
+    const fits = [], marks = [];
+    const overlay = new VectorSelectionOverlay({fitBounds: bounds => fits.push(bounds)}, {
+        geoJSON(collection, options) {
+            options.pointToLayer?.(collection.features[0], [5, 5]);
+            return {addTo() { return this; }};
+        },
+        circleMarker(point, options) { marks.push({point, options}); return {}; },
+    });
+    await overlay.load({selection}, {fitBounds: true});
+    assert.deepEqual(fits, [[[0, 0], [10, 10]]]);
+    assert.equal(marks.length, 1);
+    assert.equal(marks[0].options.interactive, false);
+});

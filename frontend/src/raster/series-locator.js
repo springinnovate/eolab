@@ -94,9 +94,9 @@ export class RasterResultLocator {
         }
     }
 
-    /** Fit the thumbnail and draw the available footprint or sampled point.
-     * @param {number[][]|null|undefined} corners Southwest and northeast corners.
-     * @param {Object|undefined} geometry Display outline for selected polygons.
+    /** Fit the thumbnail to the selected extent and draw its outline, locations or sampled pixel.
+     * @param {number[][]|null|undefined} corners Southwest and northeast corners of the complete selection.
+     * @param {Object|undefined} geometry Display outlines or representative points for selected polygons.
      * @param {{longitude:number,latitude:number}|null} point Sampled pixel, if applicable.
      * @param {import("../sampling-box.js").SamplingBox|undefined} box Geodesic box to draw at thumbnail resolution.
      * @param {string} caption Description of the geographic mark.
@@ -117,10 +117,14 @@ export class RasterResultLocator {
         this.layer?.remove();
         this.layer = null;
         if (geometry) {
-            const outline = L.geoJSON(geometry, {style: outlineStyle, interactive: false});
+            const outline = L.geoJSON(geometry, {style: outlineStyle, interactive: false,
+                pointToLayer: (_feature, position) => {
+                    caption = "Selected polygon locations";
+                    return L.circleMarker(position, {...outlineStyle, radius: 4});
+                }});
             if (outline.getBounds().isValid()) {
                 this.layer = outline;
-                corners = outline.getBounds();
+                corners ??= outline.getBounds();
             } else if (!corners) {
                 this.figure.hidden = true;
                 return;
