@@ -5,7 +5,10 @@ ALTER TABLE processing.jobs ADD COLUMN catalog_inputs jsonb
 -- A transfer may outlive its HTTP request. Store only references to revocable sessions.
 ALTER TABLE processing.transfers ADD COLUMN catalog_subject jsonb, ADD COLUMN subscriber_id text;
 
-CREATE OR REPLACE VIEW processing.subscribed_jobs AS
+-- Older installations expose deadline_at before progress. PostgreSQL cannot
+-- remove a column with CREATE OR REPLACE VIEW. Rebuild the view in this transaction.
+DROP VIEW processing.subscribed_jobs;
+CREATE VIEW processing.subscribed_jobs AS
 SELECT s.id,s.owner,s.request_key,s.request_hash,s.presentation,s.job_id,
        j.created_at,s.created_at AS subscribed_at,
        greatest(s.updated_at,j.updated_at) AS updated_at,j.expires_at,
