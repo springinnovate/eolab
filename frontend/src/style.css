@@ -3883,6 +3883,10 @@ article.raster-histogram-summary {
 .is-lasso-active .leaflet-pane .leaflet-interactive {
   cursor: url("./lasso-cursor.svg") 7 13, crosshair;
 }
+.leaflet-dragging .leaflet-container.is-lasso-active,
+.leaflet-dragging .is-lasso-active .leaflet-pane .leaflet-interactive {
+  cursor: grabbing;
+}
 @media (pointer: coarse) {
   #lasso-layer, #clear-lasso-selection { min-height: 44px; }
 }

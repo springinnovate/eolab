@@ -38,13 +38,13 @@ function bounds(start, end) {
  */
 export function createLeafletDouble() {
     const document = new FakeRasterControlDocument();
+    document.defaultView = Object.assign(new EventTarget(), document.defaultView);
     document.defaultView.ResizeObserver = class { observe() {} };
     const canvas = {left: 0, top: 0, right: 1000, bottom: 600};
-    const container = {
-        ownerDocument: document,
+    const container = Object.assign(document.createElement("div"), {
         getBoundingClientRect: () => canvas,
         querySelector: () => ({getBoundingClientRect: () => canvas}),
-    };
+    });
     const calls = { map: null, setView: null, basemap: null,
         layers: [], controls: [], stoppedClicks: [], stoppedScrolls: [] };
     /** Construct a Leaflet-style handler whose subclass can delegate native hooks. */
@@ -55,6 +55,8 @@ export function createLeafletDouble() {
         enable() { this._enabled = true; return this; }
         /** @return {Handler} Disabled handler. */
         disable() { this._enabled = false; this.removeHooks?.(); return this; }
+        /** @return {boolean} Whether the map accepts this handler's ordinary input. */
+        enabled() { return Boolean(this._enabled); }
         /** @param {Object} methods Subclass hooks. @return {typeof Handler} Subclass. */
         static extend(methods) {
             class Subclass extends this {}

@@ -166,6 +166,61 @@ test("focused-map keys retain fine and ordinary zoom", () => {
   }
 });
 
+test("middle drag uses the map's native drag while a tool owns the primary button", () => {
+  const {leaflet, leafletMap: map, document} = fineZoomMap();
+  const container = map.getContainer();
+  const starts = [], finishes = [];
+  const draggable = {
+    /** Accept mouse dragging. @return {void} */
+    enable() { this.enabled = true; },
+    /** Release mouse dragging. @return {void} */
+    disable() { this.enabled = false; },
+    /** Record the starting screen position. @param {MouseEvent} event Drag input. @return {void} */
+    _onDown(event) {
+      starts.push([event.clientX, event.clientY]);
+      leaflet.Draggable._dragging = this;
+    },
+    /** Record how the drag ended. @param {boolean} cancelled Whether to skip inertia. @return {void} */
+    finishDrag(cancelled) {
+      finishes.push(cancelled);
+      leaflet.Draggable._dragging = false;
+    },
+  };
+  leaflet.Draggable = {};
+  map.dragging._draggable = draggable;
+  map.dragging.disable();
+
+  /** Dispatch a mouse press at the map and report whether the browser keeps its default action.
+   * @param {number} button Changed mouse button.
+   * @param {number} buttons Pressed button mask.
+   * @return {boolean} True when the default action is allowed.
+   */
+  function pressMapButton(button, buttons) {
+    return container.dispatchEvent(Object.assign(new Event("mousedown", {cancelable: true}), {
+      button, buttons, clientX: 230, clientY: 150,
+    }));
+  }
+  assert.equal(pressMapButton(0, 1), true);
+  assert.equal(pressMapButton(2, 2), true);
+  assert.equal(pressMapButton(1, 5), true, "A second button must not start a middle-button pan");
+  assert.deepEqual(starts, []);
+  assert.equal(pressMapButton(1, 4), false, "Dragging the map must suppress browser autoscroll");
+  assert.equal(pressMapButton(0, 5), false);
+  document.defaultView.dispatchEvent(Object.assign(new Event("mouseup"), {button: 0}));
+  assert.deepEqual(starts, [[230, 150]]);
+  assert.deepEqual(finishes, []);
+  assert.equal(map.dragging.enabled(), false);
+  document.defaultView.dispatchEvent(Object.assign(new Event("mouseup"), {button: 1}));
+  assert.deepEqual(finishes, [false]);
+  assert.equal(draggable.enabled, false);
+
+  map.dragging.enable();
+  assert.equal(pressMapButton(1, 4), false);
+  document.defaultView.dispatchEvent(new Event("blur"));
+  assert.deepEqual(finishes, [false, true]);
+  assert.equal(draggable.enabled, true, "Leave primary dragging available when the active tool permits it");
+});
+
 test("fit bounds retain whole-level snapping and disabling wheel discards queued work", context => {
   const {leafletMap: map, calls} = fineZoomMap();
   const bounds = [[10, 20], [30, 40]], padding = [12, 24];
