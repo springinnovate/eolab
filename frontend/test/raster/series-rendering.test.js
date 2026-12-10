@@ -238,14 +238,19 @@ test("result presentation counts requested positions, including waiting, failed 
 });
 
 test("the single result locator uses the source extent and only outlines the matching polygon selection", () => {
-    const h = controlsFixture(), rectangles = [], drawn = [];
+    const h = controlsFixture(), rectangles = [], drawn = [], fitted = [], markers = [];
     const credits = h.document.createElement("div");
-    const map = {attributionControl: {setPrefix() {}, getContainer: () => credits}, invalidateSize() {}, fitBounds() {}};
+    const map = {attributionControl: {setPrefix() {}, getContainer: () => credits}, invalidateSize() {}, fitBounds(bounds) { fitted.push(bounds); }};
     const layer = {addTo() { return this; }, remove() {}, getBounds() { return {isValid: () => true}; }};
     let tileStyle, extentStyle;
     const leaflet = {map: () => map, tileLayer(url, options) { tileStyle = options; return layer; },
         rectangle(corners, options) { rectangles.push(corners); extentStyle = options; return layer; },
-        geoJSON(geometry) { drawn.push(geometry); return layer; }};
+        circleMarker(point, options) { markers.push({point, options}); return layer; },
+        geoJSON(geometry, options) {
+            drawn.push(geometry);
+            if (geometry.features?.[0]?.geometry.type === "Point") options.pointToLayer?.(geometry.features[0], [5, 5]);
+            return layer;
+        }};
     const locator = new RasterResultLocator(h.document, leaflet, {url: "", attribution: ""});
     const frame = h.document.createElement("div");
     frame.append(locator.figure);
@@ -270,6 +275,14 @@ test("the single result locator uses the source extent and only outlines the mat
     locator.setPolygon({polygonArea: reference}, geometry);
     assert.deepEqual(drawn, [geometry]);
     assert.equal(locator.caption.textContent, "Selected polygons");
+    const locations = {type: "FeatureCollection", features: [
+        {type: "Feature", properties: {}, geometry: {type: "Point", coordinates: [5, 5]}},
+    ]};
+    locator.setPolygon({polygonArea: reference, bbox: [0, 0, 10, 10]}, locations);
+    assert.deepEqual(fitted.at(-1), [[0, 0], [10, 10]]);
+    assert.equal(locator.caption.textContent, "Selected polygon locations");
+    assert.equal(markers.length, 1);
+    assert.equal(markers[0].options.interactive, false);
     h.view.valuesButton.dispatchEvent(new Event("click"));
     assert.equal(locator.figure.hidden, true);
     assert.equal(h.view.table.children[0].children[2].textContent, "8");

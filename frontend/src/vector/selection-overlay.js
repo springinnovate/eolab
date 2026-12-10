@@ -10,7 +10,7 @@ export class VectorSelectionOverlay {
     constructor(map, leaflet) { this.map = map; this.leaflet = leaflet; this.sequence = 0; }
 
     /**
-     * Draw the selected polygons using their bounded display geometry.
+     * Draw the selected polygons as noninteractive outlines or location marks.
      * @param {{selection:Object}} area Original source descriptor and feature filter.
      * @param {{fitBounds?:boolean}} [options] Zoom to the selected polygons' original bounds when requested.
      * @return {Promise<Object|undefined>} Displayed GeoJSON for other map previews, or undefined if unavailable or superseded.
@@ -33,6 +33,9 @@ export class VectorSelectionOverlay {
             if (fitBounds && !value.geometry.features.length) return;
             this.layer = this.leaflet.geoJSON(value.geometry, {
                 style: { color: "#f59e0b", weight: 2, fillOpacity: 0.05 }, interactive: false,
+                pointToLayer: (_feature, position) => this.leaflet.circleMarker(position, {
+                    radius: 4, color: "#f59e0b", weight: 2, fillOpacity: 0.5, interactive: false,
+                }),
             }).addTo(this.map);
             if (fitBounds) this.map.fitBounds(vectorMapBounds(value.bbox), {padding: [24, 24], maxZoom: 14});
             return value.geometry;
