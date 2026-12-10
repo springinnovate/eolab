@@ -354,6 +354,7 @@ def test_scan_admits_partial_months_without_reading_weather_pixels(
     assert status["catalogItemsWritten"] == 2
     item = writer.write_session.items[ITEM_KEY]
     properties = item["properties"]
+    assert "description" not in properties
     assert properties["start_datetime"] == "2000-01-31T21:00:00Z"
     assert properties["end_datetime"] == "2000-02-01T02:00:00Z"
     assert properties["cube:dimensions"]["time"]["extent"] == [

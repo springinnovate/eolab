@@ -37,8 +37,9 @@ class ArchiveSource(BaseModel):
 
 
 class ArchiveDescription(BaseModel):
-    """Supply the archive identity, title, and optional precision for displaying dates.
+    """Identify a temporal dataset and supply its catalog text and date labels.
 
+    The title and optional description are searchable STAC Item properties.
     Snapshot labels use year, month, day or timestamp. Calendar aggregates use
     the covered period preceding their exclusive end. Explicit intervals are
     identified by their ending timestamp.
@@ -48,6 +49,7 @@ class ArchiveDescription(BaseModel):
 
     id: str = Field(pattern=r"\S")
     title: str = Field(pattern=r"\S")
+    description: str | None = None
     source: ArchiveSource
     time_labels: (
         Literal[
@@ -69,7 +71,7 @@ class AdmittedArchive:
     """Hold a validated descriptor and its confined source locations.
 
     Attributes:
-        description: Administrator-supplied dataset identity and title.
+        description: Dataset identity, catalog text, source and date labels.
         root: Resolved directory containing the descriptor and GeoTIFFs.
         catalog: Resolved SQLite metadata file inside the archive.
     """
@@ -540,7 +542,9 @@ def build_temporal_items(
             },
             "bbox": bbox,
             "properties": {
-                "title": archive.description.title,
+                **archive.description.model_dump(
+                    include={"title", "description"}, exclude_none=True
+                ),
                 "datetime": None,
                 "start_datetime": utc_timestamp(cast(int, support_start)),
                 "end_datetime": utc_timestamp(cast(int, support_end)),

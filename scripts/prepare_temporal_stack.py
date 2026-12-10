@@ -87,10 +87,11 @@ class Variable(StackFields):
 
 
 class Stack(StackFields):
-    """Describe one Catalog item, its variable, and all files to index."""
+    """Supply a dataset's catalog title, optional description and observations to index."""
 
     id: str = Field(pattern=r"\S")
     title: str = Field(pattern=r"\S")
+    description: str | None = None
     variable: Variable
     observations: list[Observation] = Field(min_length=1)
 
@@ -538,15 +539,16 @@ def build_stack(manifest: Path, check: bool) -> None:
             db.executemany(
                 "INSERT INTO frames VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows
             )
-        description = {
-            "id": stack.id,
-            "title": stack.title,
+        dataset_descriptor = {
+            **stack.model_dump(
+                include={"id", "title", "description"}, exclude_none=True
+            ),
             "time_labels": stack.variable.period,
             "source": {"format": "temporal_cog", "catalog": catalog.name},
         }
         staged = Path(temp) / "descriptor.pending"
         staged.write_text(
-            yaml.safe_dump(description, sort_keys=False, allow_unicode=True),
+            yaml.safe_dump(dataset_descriptor, sort_keys=False, allow_unicode=True),
             encoding="utf-8",
         )
         try:
