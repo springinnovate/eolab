@@ -371,6 +371,7 @@ test("Lasso reads exact attributes from a hidden source with click picking disab
     });
     return {ok: true, json: async () => ({
       matched: 3, featureIds: ids, geometry: null, features: ids.map((id, index) => ({id,
+        ...(index === 1 ? {bbox: [-70, 12, -68, 14]} : {}),
         properties: {name: ["First CO2", "Second CO2", "Café"][index], x: index + 1, y: index === 1 ? null : 8 - index,
           geometry: "terrace", bbox: 4.5, the_geom: "ridge", boundedBy: 0}}))})};
   });
@@ -382,7 +383,7 @@ test("Lasso reads exact attributes from a hidden source with click picking disab
   assert.equal(sample.state, "ready");
   assert.equal(sample.position, null);
   assert.deepEqual(sample.observations.map(row => [row.featureId, row.properties.x, row.properties.y, row.focus]),
-    [[ids[0], 1, 8, null], [ids[1], 2, null, null], [ids[2], 3, 6, null]]);
+    [[ids[0], 1, 8, null], [ids[1], 2, null, {center: [-69, 13], bounds: [-70, 12, -68, 14]}], [ids[2], 3, 6, null]]);
   assert.deepEqual(h.documentContext.querySelector("#vector-feature-attributes").children.map(cell => cell.textContent),
     ["Feature ID", "-7", "name", "First CO2", "x", "1", "y", "8",
       "geometry", "terrace", "bbox", "4.5", "the_geom", "ridge", "boundedBy", "0"]);
@@ -394,6 +395,9 @@ test("Lasso reads exact attributes from a hidden source with click picking disab
   }});
   finishExtent();
   assert.deepEqual(await located, {center: [-81, 10], bounds: [-82, 8, -80, 12]});
+  const again = h.controller.readSelectedFeatureFocus(2, signal);
+  assert.equal(requests.length, 2, "revisiting the same feature reuses its authorized bounds");
+  assert.deepEqual(await again, await located);
   const cancelled = new AbortController();
   const supersededByAnotherFeature = h.controller.readSelectedFeatureFocus(0, cancelled.signal);
   cancelled.abort();

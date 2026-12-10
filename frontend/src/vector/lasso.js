@@ -6,7 +6,7 @@
  * @param {{type:"Polygon",coordinates:number[][][]}|null} polygon Closed WGS84 lasso, or null for every feature matching the filter.
  * @param {AbortSignal} signal Cancels superseded drawing or source work.
  * @param {typeof fetch} [fetchImplementation=globalThis.fetch] HTTP transport.
- * @return {Promise<{matched:number,featureIds:string[],features:Array<{id:string,properties:Record<string,string|number|bigint|boolean|null>}>,geometry:Object|null}>}
+ * @return {Promise<{matched:number,featureIds:string[],features:Array<{id:string,bbox?:number[],properties:Record<string,string|number|bigint|boolean|null>}>,geometry:Object|null}>}
  * Exact native IDs, ordered scalar rows with lossless integers, and optional GeoJSON highlights.
  * A collection with simplified=true shows reduced shapes or points for the same features.
  * @throws {Error} If the source, polygon, ownership or bounded comparison is invalid.
@@ -40,6 +40,12 @@ export async function readSelectedFeatures(selection, polygon, signal, fetchImpl
     for (const [index, row] of result.features.entries()) {
         if (row?.id !== result.featureIds[index] || row.properties === null ||
             typeof row.properties !== "object" || Array.isArray(row.properties)) throw new Error(invalid);
+        if (row.bbox != null) {
+            const bounds = row.bbox;
+            if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite) ||
+                bounds[0] < -180 || bounds[2] > 180 || bounds[1] < -90 || bounds[3] > 90 ||
+                bounds[0] > bounds[2] || bounds[1] > bounds[3]) throw new Error(invalid);
+        }
         for (const [name, value] of Object.entries(row.properties)) {
             if (value === null || typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) continue;
             if (typeof value?.integer !== "string" || !/^(?:0|-?[1-9]\d*)$/.test(value.integer) ||

@@ -172,6 +172,10 @@ test("two measurements share X positions and retain exact rows, distinct labels 
   setComparisonY(doc,"runoff_mm","temp_c");
   const control = name => compareControl(doc,name);
   const zoom = doc.querySelector("#zoom-vector-time-series-feature");
+  for (const field of ["runoff_mm","temp_c"]) {
+    assert.ok(compareCard(doc, field).querySelector(".comparison-graph-reading"),
+      field + " has its own readout below the graph, including before a point is picked");
+  }
   assert.equal(control("selection").hidden, false, "the plot keeps the zoom action visible before a point is picked");
   assert.equal(zoom.disabled, true);
   assert.match(control("selection-hint").textContent, /Select a point/);

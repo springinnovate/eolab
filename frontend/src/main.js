@@ -2266,6 +2266,7 @@ async function initializeCatalog(
          * @return {void}
          */
         onFeatureSelect: index => vectorFeatureInspector.highlightFeature(index),
+        prepareFeatureFocus: (index, signal) => vectorFeatureInspector.readSelectedFeatureFocus(index, signal),
         /** Restore the completed inspection chosen in Selection history.
          * @param {number} id Stable ID supplied by the inspector.
          * @return {void}

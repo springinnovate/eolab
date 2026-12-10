@@ -1,6 +1,7 @@
 """Read identified feature attributes for inspection without loading map geometry."""
 
 import math
+import sqlite3
 from contextlib import closing
 from time import monotonic
 from typing import Annotated, Literal
@@ -85,11 +86,14 @@ class FeatureAttributes(BaseModel):
     browser can distinguish them from numeric-looking text. Non-finite numbers
     become null. Binary and other nonscalar values are
     omitted, matching the scalar observations consumed by feature plots.
+    When available, bbox is the original polygon's WGS84 spatial-index envelope,
+    rounded outward by the GeoPackage RTree. It contains no polygon vertices.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
     id: str
     properties: dict[str, FeatureAttributeValue]
+    bbox: tuple[float, float, float, float] | None = Field(default=None, exclude_if=lambda bounds: bounds is None)
 
 
 class FeatureAttributesResult(BaseModel):
@@ -183,6 +187,62 @@ def _read_feature_attributes(
     writer.put((result, None))
 
 
+def _attach_indexed_polygon_bounds(
+    target: ResolvedCatalogSelection, rows: list[FeatureAttributes], remaining_bytes: int, deadline: float,
+) -> None:
+    """Attach inexpensive map bounds to rows already admitted by the exact source predicate.
+
+    Args:
+        target: Authorized original dataset held open for this attribute read.
+        rows: Ordered, already matched native IDs and attributes to enrich in place.
+        remaining_bytes: Spare response space after accounting for all required attributes.
+        deadline: End of the supervised read. Optional bounds may be omitted.
+
+    Only an indexed, geographic WGS84 polygon layer qualifies. An absent index,
+    exhausted budget or other CRS leaves zoom to the original-source extent reader.
+    No feature geometry is loaded and additional IDs are never returned.
+    """
+    if not rows or target.driver != "GPKG":
+        return
+    try:
+        with closing(sqlite3.connect(target.path.resolve().as_uri() + "?mode=ro", uri=True)) as database:
+            index = database.execute(
+                """SELECT schema.name FROM gpkg_geometry_columns AS geometry
+                   JOIN gpkg_spatial_ref_sys AS crs USING (srs_id)
+                   JOIN sqlite_schema AS schema ON schema.type = 'table'
+                     AND schema.name = 'rtree_' || geometry.table_name || '_' || geometry.column_name
+                   WHERE geometry.table_name = ? AND upper(geometry.geometry_type_name) IN ('POLYGON','MULTIPOLYGON')
+                     AND upper(crs.organization) = 'EPSG' AND crs.organization_coordsys_id = 4326""",
+                (target.selection.layerName,),
+            ).fetchone()
+            if index is None:
+                return
+            table = '"' + index[0].replace('"', '""') + '"'
+            for start in range(0, len(rows), 256):
+                if monotonic() >= deadline:
+                    return
+                batch = rows[start:start + 256]
+                positions = {int(row.id): start + offset for offset, row in enumerate(batch)}
+                placeholders = ",".join("?" for _ in batch)
+                for fid, west, south, east, north in database.execute(
+                    f"SELECT id,minx,miny,maxx,maxy FROM {table} WHERE id IN ({placeholders})",
+                    tuple(positions),
+                ):
+                    if not (-180 <= west <= east <= 180 and -90 <= south <= north <= 90):
+                        continue
+                    position = positions[fid]
+                    original = rows[position]
+                    enriched = original.model_copy(update={"bbox": (west, south, east, north)})
+                    added = len(enriched.model_dump_json()) - len(original.model_dump_json())
+                    if added > remaining_bytes:
+                        return
+                    remaining_bytes -= added
+                    rows[position] = enriched
+    except sqlite3.Error:
+        # Optional source metadata must never prevent a completed attribute read.
+        return
+
+
 def collect_feature_attributes(
     target: ResolvedCatalogSelection,
     feature_ids: tuple[int, ...] | None,
@@ -214,11 +274,12 @@ def collect_feature_attributes(
             features: list[FeatureAttributes] = []
             envelope = FeatureAttributesResult(selection=target.selection, features=())
             encoded_size = len(envelope.model_dump_json(by_alias=True).encode("utf-8"))
+            deadline = monotonic() + limits.seconds
             with closing(
                 iter_original_features(
                     target,
                     limits,
-                    monotonic() + limits.seconds,
+                    deadline,
                     feature_ids=requested_ids,
                     read_geometry=False,
                 )
@@ -246,6 +307,7 @@ def collect_feature_attributes(
                 raise SelectionUnavailableError(
                     "Some selected features do not match this layer's filter. Select the features again."
                 )
+            _attach_indexed_polygon_bounds(target, features, MAX_FEATURE_ATTRIBUTE_BYTES - encoded_size, deadline)
             return FeatureAttributesResult(
                 selection=target.selection, features=tuple(features)
             )

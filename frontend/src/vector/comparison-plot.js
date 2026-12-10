@@ -31,6 +31,10 @@ import { VectorLayerBenchmarks } from "./plot-statistics.js";
  * @property {HTMLDivElement} meanChoices Always-visible whole-layer mean switches.
  * @property {HTMLElement} note Missing or unrepresentable data message.
  * @property {HTMLElement} meanNote Readable mean-guide results.
+ * @property {HTMLDivElement} footer Local inspection controls below this field's height grip.
+ * @property {HTMLDivElement} summary Compact readout when another graph owns the editable label.
+ * @property {HTMLElement} reading Selected feature and this field's value.
+ * @property {HTMLButtonElement} zoom Zoom the main map to the highlighted feature.
  * @property {ReturnType<typeof createChartTooltip>} tooltip Point inspection popover.
  * @property {FieldPlot} plot Current field readings.
  * @property {ReturnType<typeof renderVectorFieldChart>} rendered Current mark identities and guide coordinates.
@@ -46,11 +50,13 @@ export class ComparisonPlotsView {
      * @param {HTMLElement} options.host Element containing only the comparison's chart cards.
      * @param {import("./plot-statistics.js").DescribeStatisticsSource} options.describeStatisticsSource Look up the original source and numeric schema of one retained vector layer.
      * @param {(sourceIndex:number,field:string)=>void} options.onSelect Highlight a reading in the comparison.
+     * @param {()=>void} [options.onZoom] Fit the currently highlighted original feature.
      */
-    constructor({documentContext, host, describeStatisticsSource, onSelect}) {
+    constructor({documentContext, host, describeStatisticsSource, onSelect, onZoom}) {
         this.document = documentContext;
         this.host = host;
         this.onSelect = onSelect;
+        this.onZoom = onZoom;
         this.benchmarks = new VectorLayerBenchmarks(describeStatisticsSource, () => this.#showStatistics());
         /** @type {Map<string,PlotCard>} Mounted plots in display order. */
         this.cards = new Map();
@@ -152,13 +158,54 @@ export class ComparisonPlotsView {
         plotArea.append(chart);
         root.append(heading, meanChoices, statistics, plotArea, note, meanNote);
         const tooltip = createChartTooltip(doc, plotArea);
-        const card = {root, title, count, statistics, meanChoices, chart, note, meanNote, tooltip, plot, rendered:null, guides:null, halo:null};
+        const footer = doc.createElement("div");
+        footer.setAttribute("class", "comparison-graph-reading");
+        const summary = doc.createElement("div");
+        summary.className = "comparison-reading";
+        const reading = doc.createElement("span");
+        const zoom = doc.createElement("button");
+        zoom.type = "button";
+        zoom.className = "histogram-text-action";
+        zoom.textContent = "Zoom to feature";
+        zoom.setAttribute("aria-controls", "map");
+        zoom.addEventListener("click", () => this.onZoom?.());
+        summary.append(reading, zoom);
+        footer.append(summary);
+        const card = {root, title, count, statistics, meanChoices, chart, note, meanNote, tooltip, plot,
+            footer, summary, reading, zoom, rendered:null, guides:null, halo:null};
         appendPlotHeightControl(root, plot.field, this.heights.get(plot.field) ?? COMPARISON_HEIGHT.initial, height => {
             this.heights.set(plot.field, height);
             this.#draw(card);
             this.#drawGuides(card);
         });
+        root.append(footer);
         return card;
+    }
+
+    /** Place the editable point readout under its graph and identify the same feature under the other graphs.
+     * @param {HTMLElement} detail Editable ID, exact readings and actions for the active field.
+     * @param {string|null} field Most recently picked measurement.
+     * @param {number|null} index Selected source row, or null before picking a point.
+     * @param {boolean} busy Whether a zoom to this feature is in progress.
+     * @return {void}
+     */
+    showFeatureReading(detail, field, index, busy) {
+        const active = this.cards.get(field) ?? this.cards.get(this.state?.plots[0]?.field);
+        for (const card of this.cards.values()) {
+            card.summary.hidden = card === active;
+            if (card === active) {
+                if (detail.parentElement !== card.footer) card.footer.append(detail);
+                continue;
+            }
+            const observation = index === null ? null : this.state.observations[index];
+            const hasPoint = index !== null && card.rendered?.pointElements.some(({point}) => point.sourceIndex === index);
+            card.zoom.disabled = !hasPoint || busy;
+            card.reading.textContent = observation
+                ? "Feature " + this.state.labelFeature(observation, index) + " · " + (hasPoint
+                    ? this.state.formatValue(observation, card.plot.field, observation.properties[card.plot.field])
+                    : "No plotted point")
+                : "Select a point to inspect a feature.";
+        }
     }
 
     /** Draw one Y field with the same ordered X positions as its peers and its own Y scale.
@@ -244,6 +291,7 @@ export class ComparisonPlotsView {
      * @return {void}
      */
     select(sourceIndex) {
+        if (this.selected === sourceIndex) return;
         this.selected = sourceIndex;
         for (const card of this.cards.values()) this.#highlight(card);
     }

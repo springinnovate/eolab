@@ -32,12 +32,33 @@ from eolab_app.vector import feature_attributes, lasso, selection_operation
 from eolab_app.vector.errors import VectorConflictError
 from eolab_app.vector.feature_attributes import (
     FeatureAttributesRequest,
+    collect_feature_attributes,
     read_feature_attributes,
 )
 from eolab_app.vector.models import ResolvedVectorSource
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_jobs.scheduling import RequestQueueFull
 from tests.test_raster_source_access import _vector_result_sampler
+
+
+def test_indexed_geographic_basins_return_the_bounds_of_each_authorized_row(tmp_path: Path) -> None:
+    """Fit either selected polygon from its returned bounds, including when IDs arrive out of order.
+
+    Args:
+        tmp_path: Directory for three indexed basins in geographic coordinates.
+    """
+    path = tmp_path / "basins.gpkg"
+    with fiona.open(path, "w", driver="GPKG", layer="basins", crs="EPSG:4326",
+                    schema={"geometry": "Polygon", "properties": {"n": "int"}}) as dataset:
+        for index in range(3):
+            dataset.write({"properties": {"n": index}, "geometry": mapping(box(index, 8, index + 0.5, 10))})
+    selection = CatalogSelection(collectionId="eolab-mounted-vectors", itemId="basins", layerName="basins",
+                                 assetKey="data", filter=VectorFilter())
+    source = ResolvedCatalogSelection(selection, path, "GPKG", None)
+    rows = collect_feature_attributes(source, (3, 1), VectorReadLimits()).model_dump(mode="json")["features"]
+    assert [(row["id"], row.get("bbox")) for row in rows] == [
+        ("3", [2, 8, 2.5, 10]), ("1", [0, 8, 0.5, 10]),
+    ]
 
 
 @pytest.fixture(params=["GPKG", "GPKG-wide-ids", "ESRI Shapefile"])

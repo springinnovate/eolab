@@ -76,7 +76,11 @@
   grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 3px 14px;
   margin: 1px 0 0;
 }
-.comparison-reading [hidden] { display: none; }
+.comparison-reading [hidden], .comparison-graph-reading > [hidden] { display: none; }
+.comparison-graph-reading { padding-bottom: 5px; }
+.comparison-graph-reading .comparison-reading { border-top: 0; margin-top: 0; padding-top: 2px; }
+.comparison-graph-reading .comparison-reading > span { color: var(--text-2); }
+.comparison-graph-reading .comparison-reading > button { justify-self: end; }
 .comparison-reading dl div { display: flex; align-items: baseline; gap: 5px; }
 .comparison-reading dt, .comparison-find { color: var(--text-2); }
 .comparison-reading dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
