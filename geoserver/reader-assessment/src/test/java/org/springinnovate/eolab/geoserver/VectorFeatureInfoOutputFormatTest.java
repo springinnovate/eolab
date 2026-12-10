@@ -122,6 +122,19 @@ final class VectorFeatureInfoOutputFormatTest {
         assertBounds(features.get(0), 0, 0, 10, 20);
         assertBounds(features.get(1), -80, 10, -80, 10);
         assertEquals("distribution.2", features.get(1).path("id").asText());
+        var points = feature(schema, "distribution.3", reader.read("GEOMETRYCOLLECTION (POINT (1 2), POINT (3 4))"), null);
+        var result = WfsFactory.eINSTANCE.createFeatureCollectionType();
+        result.getFeature().add(collection(schema, polygon, point, points));
+        var request = new GetFeatureInfoRequest();
+        var mapRequest = new GetMapRequest();
+        mapRequest.setFormatOptions(Map.of("eolabOmitPointBounds", "true"));
+        request.setGetMapRequest(mapRequest);
+        var output = new ByteArrayOutputStream();
+        new VectorFeatureInfoOutputFormat(configuration()).write(result, request, output);
+        JsonNode protectedFeatures = JSON.readTree(output.toByteArray()).path("features");
+        assertBounds(protectedFeatures.get(0), 0, 0, 10, 20);
+        assertTrue(protectedFeatures.get(1).path("bbox").isNull());
+        assertTrue(protectedFeatures.get(2).path("bbox").isNull());
     }
 
     /**

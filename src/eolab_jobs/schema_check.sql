@@ -40,6 +40,22 @@ required_keys(relation, columns, partial) AS (VALUES
 SELECT 'the subscribed_jobs view' AS problem
 WHERE (SELECT relkind FROM pg_class WHERE oid='processing.subscribed_jobs'::regclass)<>'v'
 UNION ALL
+SELECT 'job catalog input version' FROM processing.schema_version WHERE version=31 AND EXISTS (
+    SELECT FROM (VALUES ('jobs'),('subscribed_jobs')) AS required(rel)
+    WHERE NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass('processing.' || rel)
+          AND attname='catalog_input_version' AND atttypid='smallint'::regtype AND NOT attisdropped))
+UNION ALL
+SELECT 'transfer catalog output' FROM processing.schema_version WHERE version=31 AND NOT EXISTS (
+    SELECT FROM pg_attribute WHERE attrelid='processing.transfers'::regclass
+    AND attname='catalog_output' AND atttypid='text'::regtype AND NOT attisdropped)
+UNION ALL
+SELECT 'calculation and transfer catalog permissions' FROM processing.schema_version WHERE version=30 AND EXISTS (
+    SELECT FROM (VALUES ('jobs','catalog_inputs','jsonb'),('subscribed_jobs','catalog_inputs','jsonb'),
+                        ('transfers','catalog_subject','jsonb'),('transfers','subscriber_id','text')) AS required(rel,col,typ)
+    WHERE NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass('processing.' || rel)
+                      AND attname=col AND atttypid=typ::regtype AND NOT attisdropped)
+)
+UNION ALL
 SELECT 'private attachment descriptors' FROM processing.schema_version WHERE version=29 AND NOT EXISTS (
     SELECT FROM pg_attribute WHERE attrelid='processing.jobs'::regclass AND attname='private_attachment'
       AND atttypid='jsonb'::regtype AND NOT attisdropped

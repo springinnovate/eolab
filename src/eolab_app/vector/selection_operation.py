@@ -368,7 +368,12 @@ async def deliver_intersection_result(
                 original, {}, VectorFilter(), required_area=shape(data["lasso"])
             )
         await deliver_lasso_features(
-            client, SPATIAL_READ_URL, headers, original, tuple(sorted(matches.ids))
+            client,
+            SPATIAL_READ_URL,
+            headers,
+            original,
+            tuple(sorted(matches.ids)),
+            locations_only=data["locationsOnly"],
         )
         return
     with _limit_memory():

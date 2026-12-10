@@ -21,6 +21,7 @@ from eolab_app.processing.habitat_preparation_models import (
     HabitatInputPreparationSpec,
 )
 from eolab_app.processing.service import ProcessingService
+from app_support import public_fixture_item
 from test_habitat_earth_engine import _tile_bytes, _use_offline_earth_engine, stack
 from test_habitat_preparation_admin import BASE, BODY, IDENTIFIER, PASSWORD, _client
 
@@ -100,9 +101,18 @@ def test_cached_failed_and_downloaded_tiles_reach_admin_with_distinct_measuremen
 
     now = datetime.now(timezone.utc)
     jobs = Mock()
+    area_read = {
+        "collection": inputs.selection.collection_id,
+        "item": inputs.selection.item_id,
+        "action": "analyze",
+    }
     jobs.get.return_value = {
         "id": IDENTIFIER,
         "operation": "habitat.prepare-inputs.v1",
+        "catalog_inputs": [
+            area_read,
+            {**area_read, "asset": inputs.selection.assetKey},
+        ],
         "status": "running",
         "created_at": now,
         "updated_at": now + timedelta(minutes=10),
@@ -113,9 +123,11 @@ def test_cached_failed_and_downloaded_tiles_reach_admin_with_distinct_measuremen
         "progress": progress,
         "error": None,
     }
-    response = _client(ProcessingService(jobs, Mock(), model_registry=Mock())).get(
-        f"{BASE}/{IDENTIFIER}", auth=("admin", PASSWORD)
-    )
+    response = _client(
+        ProcessingService(
+            jobs, Mock(), catalog_lookup=public_fixture_item, model_registry=Mock()
+        )
+    ).get(f"{BASE}/{IDENTIFIER}", auth=("admin", PASSWORD))
     assert response.status_code == 200
     exposed = response.json()["progress"]["details"]
     assert exposed["cachedTiles"] == 1 and exposed["downloadedTiles"] == 2

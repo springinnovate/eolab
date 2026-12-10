@@ -1,6 +1,8 @@
 """Run admitted temporal data through real Processing jobs and raster publication."""
 
 import asyncio
+from functools import partial
+from eolab_app.catalog.stac_api import read_access_item
 from collections.abc import Iterator
 from contextlib import closing
 from copy import deepcopy
@@ -133,7 +135,12 @@ def temporal_boundary(
     )
     artifacts = LocalJobArtifacts(era5_archive.parent / "outputs", (era5_archive,))
     artifacts.initialize()
-    service = ProcessingService(store, artifacts, model_authorizer=authorizer)
+    service = ProcessingService(
+        store,
+        artifacts,
+        model_authorizer=authorizer,
+        catalog_lookup=partial(read_access_item, catalog_client, "http://catalog"),
+    )
     worker = ProcessingWorker(authorizer, store, artifacts, store.limits)
     app = FastAPI()
     app.include_router(create_processing_router(service))

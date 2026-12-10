@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
+from app_support import public_fixture_item
 from eolab_app.processing.artifacts import LocalJobArtifacts
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.processing.native_processes import create_native_process
@@ -59,7 +60,11 @@ def raster_upload_boundary(
         upload_storage=uploads,
     )
     service = ProcessingService(
-        store, artifacts, model_authorizer=authorizer, upload_storage=uploads
+        store,
+        artifacts,
+        catalog_lookup=public_fixture_item,
+        model_authorizer=authorizer,
+        upload_storage=uploads,
     )
     app = FastAPI()
     app.include_router(create_processing_router(service))

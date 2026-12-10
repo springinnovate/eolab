@@ -27,6 +27,8 @@ class OutlineJobs:
         upload_owner: str | None = None,
         read_lease: str | None = None,
         spatial_read: str | None = None,
+        *,
+        locations_only: bool = False,
     ) -> dict[str, Any]:
         """Create a simplified map outline for a vector feature selection.
 
@@ -35,6 +37,7 @@ class OutlineJobs:
             upload_owner: Server-derived browser identity, kept inside Jobs.
             read_lease: Result-file capability held until native work stops.
             spatial_read: Temporary credential for authorized intersection matches.
+            locations_only: Return display locations instead of exporting polygon coordinates.
 
         Returns:
             Validated GeoJSON FeatureCollection and its WGS 84 bounding box.
@@ -50,8 +53,13 @@ class OutlineJobs:
                     "inputs": {
                         "selection": selection.model_dump(mode="json", by_alias=True),
                         "uploadOwner": upload_owner,
+                        "locationsOnly": locations_only,
                         **({"readLease": read_lease} if read_lease is not None else {}),
-                        **({"spatialRead": spatial_read} if spatial_read is not None else {}),
+                        **(
+                            {"spatialRead": spatial_read}
+                            if spatial_read is not None
+                            else {}
+                        ),
                     },
                     "priority": -10,
                     "executionTimeoutSeconds": 15,
@@ -59,7 +67,8 @@ class OutlineJobs:
                 },
                 timeout_seconds=40,
                 delete_on_completion=True,
-                require_terminal_cleanup=read_lease is not None or spatial_read is not None,
+                require_terminal_cleanup=read_lease is not None
+                or spatial_read is not None,
             )
             return OutlineResult.model_validate(result.value).model_dump(mode="json")
         except (httpx2.HTTPError, ValueError, JobFailed, TimeoutError) as error:

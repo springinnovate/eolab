@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
 from functools import partial
+from typing import Protocol
 from uuid import uuid5
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -17,6 +18,7 @@ from eolab_app.catalog_selection import (
     VectorSourceOwners,
 )
 from eolab_app.routes.browser_identity import get_browser_owner_hash
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.http_disconnect import (
     HttpClientDisconnectedError,
     run_until_http_disconnect,
@@ -34,10 +36,30 @@ from eolab_app.vector.geometry_edit import (
 from eolab_app.vector_uploads import VectorUpload, VectorUploadError, VectorUploadStore
 from eolab_jobs.scheduling import RequestSlots
 
-OpenEditSource = Callable[
-    [EditSource, str | VectorSourceOwners | None],
-    AbstractAsyncContextManager[ResolvedCatalogSelection],
-]
+
+class OpenEditSource(Protocol):
+    """Open the editable target while holding any sources needed to compute its filter."""
+
+    def __call__(
+        self,
+        selection: EditSource,
+        source_owner: str | VectorSourceOwners | None,
+        *,
+        require_download: bool,
+    ) -> AbstractAsyncContextManager[ResolvedCatalogSelection]:
+        """Return a context that checks original-data access and supplies the matching features.
+
+        Args:
+            selection: Target and its applied filter.
+            source_owner: Browser ownership of private sources.
+            require_download: Whether original target geometry will be returned or copied.
+
+        Returns:
+            A context holding the source files through the edit.
+        """
+        ...
+
+
 MAX_EDIT_REQUEST_BYTES = 1024 * 1024
 
 
@@ -101,6 +123,7 @@ def create_vector_edit_router(
     router = APIRouter(
         prefix="/api/vector-edits",
         tags=["vector editing"],
+        dependencies=[catalog_read("downloads")],
         route_class=PolygonEditRoute,
     )
 
@@ -123,7 +146,9 @@ def create_vector_edit_router(
             VectorUploadError: If the private source cannot be leased by this browser.
         """
         try:
-            async with open_selection(selection, owners) as resolved:
+            async with open_selection(
+                selection, owners, require_download=True
+            ) as resolved:
                 if isinstance(selection, UploadedSelection):
                     owner = (
                         owners.uploads

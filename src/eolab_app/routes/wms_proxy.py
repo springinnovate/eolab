@@ -311,7 +311,9 @@ def create_wms_proxy_router(
             except ValueError as error:
                 raise HTTPException(status_code=400, detail="WMS form is invalid") from error
         query_entries, layer_name, operation = validated_public_wms_query(query_entries)
-        request.state.catalog_map_operation = "downloads" if operation == "getfeatureinfo" else "view"
+        request.state.catalog_map_operation = (
+            "analyze" if operation == "getfeatureinfo" else "view"
+        )
         # Capabilities must list only the EOLab workspace. Layer requests use
         # global WMS so GeoServer keeps the qualified names in our inline SLD.
         internal_wms_url = (
@@ -369,6 +371,15 @@ def create_wms_proxy_router(
                 )
             try:
                 authorization.validate_parameters(operation, normalized_query)
+                if (
+                    operation == "getfeatureinfo"
+                    and getattr(request.state, "vector_feature_bounds_only", False)
+                ):
+                    if "vector_feature_bounds" not in normalized_query:
+                        query_entries.append(("vector_feature_bounds", "true"))
+                        normalized_query["vector_feature_bounds"] = "true"
+                    # Only the proxy can request this private formatter option.
+                    query_entries.append(("omit_point_bounds", "true"))
                 query_entries = authorization.prepare_query(operation, query_entries)
             except PublishedLayerRequestError as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error

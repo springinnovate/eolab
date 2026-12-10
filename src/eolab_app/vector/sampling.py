@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 from eolab_app.catalog.vector_contract import CatalogVectorRequest
 from eolab_app.attribute_filter import VectorFilter
@@ -31,6 +32,7 @@ from eolab_app.catalog_selection import (
     DrawingReference,
     DrawingSelection,
     VectorSourceOwners,
+    referenced_layers,
 )
 from eolab_app.vector.errors import VectorConflictError, VectorFeatureError
 from eolab_app.vector.field_statistics import (
@@ -52,6 +54,11 @@ from eolab_app.vector.parcel_models import (
     ParcelRowsPage,
     ParcelRowsResponse,
     ParcelTarget,
+)
+from eolab_app.catalog.data_permissions import (
+    can_download_catalog_source,
+    catalog_read_scope,
+    require_catalog_use,
 )
 from eolab_app.vector.selection_source import resolve_selection
 from eolab_app.vector.sources import MountedVectorResolver
@@ -83,7 +90,6 @@ class VectorSelectionExecutor(Protocol):
         upload_owner: str | None = None,
         read_lease: str | None = None,
         spatial_read: str | None = None,
-        locate: ParcelTarget | None = None,
     ) -> dict[str, Any]:
         """Read original features through Jobs and wait for native exit on cancellation.
 
@@ -95,6 +101,33 @@ class VectorSelectionExecutor(Protocol):
 
         Returns:
             Operation-owned measurements or display geometry.
+        """
+        ...
+
+
+class VectorOutlineExecutor(Protocol):
+    """Draw the requested selection with the representation permitted for its target."""
+
+    async def __call__(
+        self,
+        selection: VectorSelection,
+        upload_owner: str | None = None,
+        read_lease: str | None = None,
+        spatial_read: str | None = None,
+        *,
+        locations_only: bool = False,
+    ) -> dict[str, Any]:
+        """Return map geometry and bounds for the selected polygons.
+
+        Args:
+            selection: Source and predicate determining the displayed features.
+            upload_owner: Browser owner for private uploads.
+            read_lease: Held capability for a generated result.
+            spatial_read: Request-owned spatial predicate matches.
+            locations_only: Return points instead of reusable polygon boundaries.
+
+        Returns:
+            A GeoJSON FeatureCollection and the selected polygons' geographic bounds.
         """
         ...
 
@@ -173,18 +206,24 @@ class VectorSamplingService:
         self,
         catalog: VectorCatalog,
         resolver: MountedVectorResolver,
-        outline_executor: VectorSelectionExecutor | None = None,
+        outline_executor: VectorOutlineExecutor | None = None,
         *,
         selection_executor: VectorSelectionExecutor | None = None,
         extent_executor: VectorSelectionExecutor | None = None,
         parcel_executor: VectorParcelExecutor | None = None,
-        layer_statistics_executor: Callable[
-            [VectorLayerStatisticsRequest, str | None, str | None],
-            Awaitable[tuple[VectorFieldStatistics, ...]],
-        ] | None = None,
+        layer_statistics_executor: (
+            Callable[
+                [VectorLayerStatisticsRequest, str | None, str | None],
+                Awaitable[tuple[VectorFieldStatistics, ...]],
+            ]
+            | None
+        ) = None,
         uploads: VectorUploadStore | None = None,
         artifact_sources: Callable[[], ArtifactVectorSourceResolver] | None = None,
-        read_drawing: Callable[[str, DrawingReference], Awaitable[tuple[SummaryPolygon, ...]]] | None = None,
+        read_drawing: (
+            Callable[[str, DrawingReference], Awaitable[tuple[SummaryPolygon, ...]]]
+            | None
+        ) = None,
         comparison_executor: Callable[[str, int], Awaitable[None]] | None = None,
         attribute_slots: RequestSlots | None = None,
     ) -> None:
@@ -367,13 +406,18 @@ class VectorSamplingService:
 
     @asynccontextmanager
     async def open_selection(
-        self, selection: VectorSelection, source_owner: str | VectorSourceOwners | None = None
+        self,
+        selection: VectorSelection,
+        source_owner: str | VectorSourceOwners | None = None,
+        *,
+        require_download: bool = False,
     ) -> AsyncIterator[ResolvedCatalogSelection]:
         """Retain a private result until the caller finishes reading its original features.
 
         Args:
             selection: Source identity, predicate and calculated-field definitions.
             source_owner: Browser identity for the selected upload or Processing result.
+            require_download: Require original-file access to deliver editable target geometry.
 
         Yields:
             Validated original source with a renewable lease for a result file.
@@ -384,14 +428,25 @@ class VectorSamplingService:
             asyncio.CancelledError: After the native metadata read finishes.
         """
         async with AsyncExitStack() as stack:
-            original = await stack.enter_async_context(self._open_original(selection, source_owner))
-
             async def read_layer(source: ModelVectorSelection | DrawingSelection) -> IntersectionLayer:
                 """Keep the chosen polygon source available until the consumer finishes."""
                 return await stack.enter_async_context(self.open_polygon_view(source, source_owner))
 
             from eolab_app.feature_intersection import bind_intersections
-            yield await bind_intersections(original, read_layer, compare=self.compare_layers)
+            with (
+                catalog_read_scope("analyze")
+                if selection.filter.needs_spatial_read
+                else nullcontext()
+            ):
+                original = await stack.enter_async_context(
+                    self._open_original(
+                        selection, source_owner, require_download=require_download
+                    )
+                )
+                filtered = await bind_intersections(
+                    original, read_layer, compare=self.compare_layers
+                )
+            yield filtered
 
     @asynccontextmanager
     async def open_polygon_view(
@@ -478,7 +533,8 @@ class VectorSamplingService:
             source_owner: Browser credentials for every private referenced source.
 
         Returns:
-            Exact IDs, count and complete ordered attributes, with optional whole-feature outlines.
+            Exact IDs, count and complete ordered attributes. Optional outlines become
+            location markers when the browser cannot download the catalog source.
             An outline timeout preserves the completed rows after the native job exits.
 
         Raises:
@@ -491,12 +547,18 @@ class VectorSamplingService:
         async with self.open_selection(selection, source_owner) as target:
             if target.upload_owner:
                 await asyncio.to_thread(self._uploads.prepare_source_read, target.path)
+            locations_only = isinstance(
+                selection, CatalogSelection
+            ) and not await can_download_catalog_source(
+                await self.catalog.get_item(selection)
+            )
             inputs = {
                 "target": worker_layer(target),
                 "lasso": polygon.model_dump(mode="json"),
+                "locationsOnly": locations_only,
             }
             deadline = asyncio.timeout(None)
-            read = LassoRead(deadline)
+            read = LassoRead(deadline, locations_only=locations_only)
             with self.spatial_reads.hold(inputs, lasso=read) as (token, _):
                 try:
                     async with deadline:
@@ -513,7 +575,19 @@ class VectorSamplingService:
                 raise VectorConflictError(
                     "The Lasso reader returned no feature attributes."
                 )
-            return read.result
+            result = read.result
+            for layer in (selection, *referenced_layers(selection.filter)):
+                if isinstance(layer, CatalogSelection):
+                    item = await self.catalog.get_item(layer)
+                    await require_catalog_use(item, "analyze", layer.assetKey)
+                    if (
+                        layer is selection
+                        and not locations_only
+                        and result.geometry
+                        and not await can_download_catalog_source(item)
+                    ):
+                        result = result.model_copy(update={"geometry": None})
+            return result
 
     async def read_feature_attributes(
         self,
@@ -548,13 +622,18 @@ class VectorSamplingService:
 
     @asynccontextmanager
     async def _open_original(
-        self, selection: VectorSelection, owners: str | VectorSourceOwners | None,
+        self,
+        selection: VectorSelection,
+        owners: str | VectorSourceOwners | None,
+        *,
+        require_download: bool = False,
     ) -> AsyncIterator[ResolvedCatalogSelection]:
         """Hold the original vector file while its feature predicate is prepared and read.
 
         Args:
             selection: Catalog, upload or run-result identity with its predicate.
             owners: The appropriate owner for a single source, or both browser credentials.
+            require_download: Authorize delivery of original catalog coordinates.
 
         Yields:
             Its authorized original dataset before spatial membership is evaluated.
@@ -564,7 +643,14 @@ class VectorSamplingService:
         """
         source_owner = owners.for_source(selection) if isinstance(owners, VectorSourceOwners) else owners
         if not isinstance(selection, ArtifactVectorSelection):
-            resolved = await resolve_selection(self.catalog, self.resolver, selection, self._uploads, source_owner)
+            resolved = await resolve_selection(
+                self.catalog,
+                self.resolver,
+                selection,
+                self._uploads,
+                source_owner,
+                require_download=require_download,
+            )
             if resolved.selection != selection:
                 raise SelectionUnavailableError("The selected vector identity changed; select it again.")
             yield replace(resolved, upload_owner=source_owner) if isinstance(selection, UploadedSelection) else resolved
@@ -810,7 +896,8 @@ class VectorSamplingService:
             source_owner: Server-derived upload or Processing source owner.
 
         Returns:
-            Approximate FeatureCollection for map display only.
+            A display FeatureCollection and bounds. A catalog target whose original
+            files require a download grant is represented by points without that grant.
 
         Raises:
             VectorConflictError: If no executor is supplied, or Jobs display work
@@ -821,12 +908,15 @@ class VectorSamplingService:
         """
         if self._outline_executor is None:
             raise VectorConflictError("The map outline executor is unavailable")
+        executor = self._outline_executor
+        if isinstance(selection, CatalogSelection):
+            item = await self.catalog.get_item(selection)
+            if not await can_download_catalog_source(item):
+                executor = partial(executor, locations_only=True)
         if selection.filter.needs_spatial_read:
-            return await self._execute_selection(selection, source_owner, self._outline_executor)
+            return await self._execute_selection(selection, source_owner, executor)
         resolved = await self.resolve_for_sampling(selection, source_owner)
         if isinstance(selection, UploadedSelection):
             await asyncio.to_thread(self._uploads.prepare_source_read, resolved.path)
-        result = await self._execute_selection(
-            selection, source_owner, self._outline_executor
-        )
+        result = await self._execute_selection(selection, source_owner, executor)
         return result

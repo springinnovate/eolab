@@ -360,12 +360,17 @@ class MountedVectorResolver:
 
 @dataclass(frozen=True)
 class PrivateVectorInputs:
-    """All private originals required to serve a vector map view or cached tile."""
+    """Identify the target catalog layer separately from the sources used to filter its map view.
+
+    The primary catalog item supplies the returned geometry. Predicate catalog items,
+    private uploads, artifacts and drawings still require their normal access checks.
+    """
 
     uploads: frozenset[UUID]
     artifacts: frozenset[tuple[str, str]]
     drawings: frozenset[DrawingReference]
-    catalog_items: frozenset[tuple[str, str]] = frozenset()
+    predicate_catalog_items: frozenset[tuple[str, str]] = frozenset()
+    primary_catalog_item: tuple[str, str] | None = None
 
     @property
     def private(self) -> bool:
@@ -414,9 +419,14 @@ class PublishedVectorRegistry:
         if artifact := parse_artifact_vector_name(layer_name):
             artifacts.add(artifact)
         catalog_items = {(source.collection_id, source.item_id) for source in references if isinstance(source, CatalogSelection)}
-        if identity := self._catalog_items.get(layer_name):
-            catalog_items.add(identity)
-        return PrivateVectorInputs(frozenset(uploads), frozenset(artifacts), frozenset(drawings), frozenset(catalog_items))
+        identity = self._catalog_items.get(layer_name)
+        return PrivateVectorInputs(
+            frozenset(uploads),
+            frozenset(artifacts),
+            frozenset(drawings),
+            frozenset(catalog_items),
+            identity,
+        )
 
     def revoke(self, layer_name: str) -> None:
         """Withdraw a publication and its filtered aliases after source expiry.

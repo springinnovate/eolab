@@ -5,6 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from functools import partial
+
+from eolab_app.catalog.stac_api import read_access_item
+from eolab_app.processing.catalog_access import calculation_catalog_inputs
 import hashlib
 import time
 from contextlib import contextmanager
@@ -142,10 +145,11 @@ def boundary(tmp_path: Path, store: PostgresJobStore) -> Any:
                 if selected
                 else httpx2.Response(404)
             )
-        return httpx2.Response(
-            200,
-            json=additional_raster_items.get(request.url.path.rsplit("/", 1)[-1], item),
+        identifier = request.url.path.rsplit("/", 1)[-1]
+        selected = additional_raster_items.get(
+            identifier, item if identifier == item["id"] else None
         )
+        return httpx2.Response(200, json=selected) if selected else httpx2.Response(404)
 
     catalog_client = httpx2.AsyncClient(transport=httpx2.MockTransport(catalog))
     authorizer = CatalogRasterSourceAuthorizer(
@@ -174,9 +178,14 @@ def boundary(tmp_path: Path, store: PostgresJobStore) -> Any:
     )
     artifacts = LocalJobArtifacts(tmp_path / "outputs", (path,))
     artifacts.initialize()
-    service = ProcessingService(store, artifacts)
+    service = ProcessingService(
+        store,
+        artifacts,
+        catalog_lookup=partial(read_access_item, catalog_client, "http://catalog"),
+    )
     worker = ProcessingWorker(authorizer, store, artifacts, store.limits, areas=areas)
     app = FastAPI()
+    app.state.catalog_lookup = service.catalog_lookup
     app.state.vector_items = vector_items
     app.state.additional_raster_items = additional_raster_items
     app.include_router(create_processing_router(service))
@@ -427,7 +436,7 @@ def test_catalog_job_reauthorizes_after_restart_and_preserves_ready_result(
     tmp_path: Path,
     store: PostgresJobStore,
 ) -> None:
-    """Durable jobs contain descriptors; ready artifacts outlive source removal."""
+    """Source removal denies admission and delivery of previously completed catalog clips."""
     client, worker, source, artifacts, app = boundary
     vector = tmp_path / "selection.gpkg"
     geometry = {
@@ -454,13 +463,10 @@ def test_catalog_job_reauthorizes_after_restart_and_preserves_ready_result(
         json={**plan, "requestId": uuid4().hex},
         headers=HEADERS,
     )
-    assert rejected.status_code == 202
-    assert asyncio.run(worker.run_once())
-    assert (
-        client.get(f"/api/processing/jobs/{rejected.json()['jobId']}").json()["status"]
-        == "failed"
-    )
-    assert client.get(f"/api/processing/jobs/{job['jobId']}/result").status_code == 200
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["code"] == "source_unavailable"
+    assert not asyncio.run(worker.run_once())
+    assert client.get(f"/api/processing/jobs/{job['jobId']}/result").status_code == 403
 
 
 def test_queued_cancellation_never_publishes(boundary: Any) -> None:
@@ -812,8 +818,10 @@ def test_worker_composition_requires_only_catalog_and_processing_configuration(
             (receipt["job_id"],),
         )
     path = write_source(mount / "source.tif", numpy.ones((100, 100), dtype="uint8"))
-    clip = prepare_clip_job(
-        make_spec(path, ClipArea(kind="bounds", bounds=(0.1, 9.1, 0.9, 9.9)))
+    spec = make_spec(path, ClipArea(kind="bounds", bounds=(0.1, 9.1, 0.9, 9.9)))
+    clip = replace(
+        prepare_clip_job(spec),
+        catalog_inputs=calculation_catalog_inputs(spec.operation, (spec.source,), ()),
     )
     item = mounted_geotiff_item(path.as_uri())
     async_client = httpx2.AsyncClient

@@ -1,15 +1,16 @@
 """Bind saved-map publication and viewer access to current catalog policy."""
 
 import asyncio
-from hashlib import sha256
-import re
-from urllib.parse import urlsplit
 
 from fastapi import Request
 from pydantic import BaseModel, Field, SecretStr
 
 import httpx2
-from eolab_app.catalog.data_permissions import CatalogIdentity, catalog_rules
+from eolab_app.catalog.data_permissions import (
+    CatalogIdentity,
+    CatalogSubject,
+    catalog_rules,
+)
 from eolab_app.catalog.folder_access import Action, FolderRule, permits
 from eolab_app.catalog_keys import CatalogKeyStore, SESSION_COOKIE
 from eolab_app.saved_maps.models import (
@@ -36,18 +37,6 @@ class MapPassword(BaseModel):
     """Receive a map password in the request body, separately from the map JSON."""
 
     password: SecretStr = Field(min_length=1, max_length=256)
-
-
-def map_session_cookie_name(slug: str) -> str:
-    """Return the session-cookie name for the given shared map.
-
-    Args:
-        slug: Published map's fixed URL name.
-
-    Returns:
-        Host-only cookie name for this map's viewer session.
-    """
-    return "__Host-eolab-workshop-" + sha256(slug.encode()).hexdigest()[:20]
 
 
 class SharedMapAccess:
@@ -202,44 +191,33 @@ class SharedMapAccess:
             prepare_publication, review, grants, confirmation
         )
 
-    async def allows(
+    async def allows_session(
         self,
-        request: Request,
+        subject: CatalogSubject,
         identity: CatalogIdentity,
         action: Action,
         rules: tuple[FolderRule, ...],
         asset: str | None,
     ) -> bool:
-        """Grant only a currently allowed action on an exact layer of an unlocked map.
+        """Check the active map revision and current provider policy for the recorded session.
 
         Args:
-            request: Request identifying the shared map and carrying its session cookie.
-            identity: Catalog collection and item selected by the server.
-            action: Requested use. Opening a shared map does not grant permission to share its layers again.
-            rules: Current provider rules for this dataset or attachment.
-            asset: Explicit attachment key for an original-file request.
+            subject: Database references derived from the viewer's cookies.
+            identity: Catalog collection and item.
+            action: Proposed use of this dataset.
+            rules: Current provider rules from the catalog.
+            asset: Selected file for an attachment-specific read.
 
         Returns:
-            True if the reviewed map revision contains this source and use.
+            Whether the published layer and original provider still allow the requested use.
         """
-        if action == "shared_maps":
-            return False
-        slug = request.headers.get("x-eolab-workshop") or request.query_params.get(
-            "workshop"
-        )
-        if not slug:
-            ref = urlsplit(request.headers.get("referer", ""))
-            match = re.fullmatch(r"/maps/([a-z0-9]+(?:-[a-z0-9]+)*)/?", ref.path)
-            if ref.netloc != request.url.netloc or not match:
-                return False
-            slug = match[1]
-        if len(slug) > 80 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
-            return False
-        token = request.cookies.get(map_session_cookie_name(slug))
-        if not token:
+        if action == "shared_maps" or not subject.map_slug or not subject.map_session:
             return False
         grant = await asyncio.to_thread(
-            self.store.get_viewer_layer_grant, slug, token, *identity
+            self.store.viewer_layer_for_session_digest,
+            subject.map_slug,
+            bytes.fromhex(subject.map_session),
+            *identity,
         )
         if (
             not grant

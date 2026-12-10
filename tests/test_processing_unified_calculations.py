@@ -16,6 +16,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from app_support import public_fixture_item
 from eolab_app.routes.processing import COOKIE
 from eolab_app.processing import aggregate_models
 from eolab_app.processing.aggregate_models import (
@@ -108,7 +109,9 @@ def test_http_and_direct_submission_reuse_validated_inputs(
         assert compiler.call_count == len(body["calculations"])
         request = AggregateJobRequest(**{**body, "requestId": uuid4().hex})
         validated_calls = compiler.call_count
-        service = ProcessingService(store, artifacts)
+        service = ProcessingService(
+            store, artifacts, catalog_lookup=public_fixture_item
+        )
         direct = asyncio.run(service.submit_calculation_inputs("direct-owner", request))
         assert compiler.call_count == validated_calls
         assert (

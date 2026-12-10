@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import AliasChoices, BaseModel, Field, SecretStr
 
+from eolab_app.catalog.asset_access import primary_asset_keys
 from eolab_app.catalog.data_permissions import CatalogIdentity, catalog_rules
 from eolab_app.catalog.folder_access import FolderRule, permits
 from eolab_app.catalog.descriptor_contract import validate_http_url
@@ -216,20 +217,9 @@ async def review_map(
         )
         datasets.append(record)
         if protected and not blocker:
-            assets = item.get("assets", {})
-            descriptor = assets.get("eolab:descriptor-source", {})
-            primary = descriptor.get("primary_asset_key")
-            native_keys = (
-                ("shp", "shx", "dbf", "prj", "cpg")
-                if "shp" in assets
-                else ("data", "archive")
-            )
-            primary_keys = (primary,) if primary and primary != "shp" else native_keys
             downloads = []
             relevant = {group for rule in rules for group in rule.groups}
-            for key in primary_keys:
-                if key not in assets:
-                    continue
+            for key in primary_asset_keys(item):
                 asset_rules = catalog_rules(item, key)
                 if permits(asset_rules, "downloads", groups) and permits(
                     asset_rules, "shared_maps", groups

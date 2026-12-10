@@ -183,7 +183,11 @@ class PublishedVectorAuthorization:
             raise PublishedLayerRequestError(
                 "Calculated fields require their approved vector appearance"
             )
-        omitted_parameters = {"vector_calculated_fields", "vector_feature_bounds"}
+        omitted_parameters = {
+            "vector_calculated_fields",
+            "vector_feature_bounds",
+            "omit_point_bounds",
+        }
         if include_bounds:
             omitted_parameters.update({"propertyname", "info_format"})
         elif calculated_fields and operation == "getfeatureinfo":
@@ -194,12 +198,17 @@ class PublishedVectorAuthorization:
         ]
         if include_bounds:
             query.append(("info_format", "application/vnd.eolab.feature-info+json"))
+            options = []
+            if "omit_point_bounds" in normalized:
+                options.append("eolabOmitPointBounds:true")
             if "propertyname" in normalized and not calculated_fields:
                 property_names = json.dumps(
                     normalized["propertyname"].split(",")
                 ).encode("utf-8")
                 encoded_names = urlsafe_b64encode(property_names).decode("ascii")
-                query.append(("format_options", f"eolabProperties:{encoded_names}"))
+                options.append(f"eolabProperties:{encoded_names}")
+            if options:
+                query.append(("format_options", ";".join(options)))
         if self.filter is None:
             return [
                 (

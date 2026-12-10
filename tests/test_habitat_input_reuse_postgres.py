@@ -21,6 +21,7 @@ from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistr
 from eolab_app.processing.native_processes import create_native_process
 from eolab_app.raster.models import AuthorizedRaster, CatalogRasterRequest
 from eolab_app.raster.source_identity import RasterSourceIdentity
+from app_support import mounted_geotiff_item
 from test_habitat_model import habitat_definition
 from test_model_runs_postgres import model_boundary, model_request, submit
 from test_processing_jobs import HEADERS, boundary, store
@@ -28,6 +29,7 @@ from test_processing_jobs import HEADERS, boundary, store
 
 def test_new_habitat_submissions_reuse_values_after_edits_and_retain_private_ownership(
     model_boundary: Any,
+    boundary: Any,
     habitat_definition: ModelDefinition,
     tmp_path: Path,
 ) -> None:
@@ -35,6 +37,7 @@ def test_new_habitat_submissions_reuse_values_after_edits_and_retain_private_own
 
     Args:
         model_boundary: HTTP session, disposable PostgreSQL, worker and published files.
+        boundary: Fixture catalog that admits the original rasters.
         habitat_definition: Installed Habitat interface with small scientific fitting blocks.
         tmp_path: Independent immutable input rasters and cache namespaces.
     """
@@ -84,6 +87,10 @@ def test_new_habitat_submissions_reuse_values_after_edits_and_retain_private_own
         item = f"geotiff-{number:024x}"
         catalog[name] = {"collectionId": "eolab-mounted-geotiffs", "itemId": item}
         admitted[item] = AuthorizedRaster(path, RasterSourceIdentity.read(path))
+        boundary[4].state.additional_raster_items[item] = {
+            **mounted_geotiff_item(path.as_uri()),
+            "id": item,
+        }
 
     async def authorize(reference: CatalogRasterRequest) -> AuthorizedRaster:
         """Return an immutable fixture item during submission and execution.

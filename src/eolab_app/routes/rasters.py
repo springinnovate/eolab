@@ -24,7 +24,7 @@ from eolab_app.raster.source_models import (
 )
 from eolab_app.source_files import SourceFileError
 from eolab_app.routes.browser_identity import get_browser_owner_hash
-
+from eolab_app.routes.catalog_permissions import catalog_read
 
 @dataclass(frozen=True)
 class RasterFeature:
@@ -54,7 +54,9 @@ def create_raster_feature(
     Returns:
         Raster publication router and its layer-authorization registry.
     """
-    router = APIRouter(prefix="/api/rendering", tags=["rendering"])
+    router = APIRouter(
+        prefix="/api/rendering", tags=["rendering"], dependencies=[catalog_read("view")]
+    )
 
     @router.post(
         "/layers",

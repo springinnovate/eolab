@@ -109,8 +109,24 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
         partial(_hold_native_clip, checkpoint, resume),
     )
     clip = submitted(client, clip_inputs(client))
-    app = create_app(version_file_path)
     selection = source.selection.model_dump(mode="json", by_alias=True)
+    item = {
+        "collection": selection["collectionId"],
+        "id": selection["itemId"],
+        "properties": {},
+        "assets": {selection["assetKey"]: {}},
+    }
+    item_url = f"/collections/{item['collection']}/items/{item['id']}"
+    app = create_app(
+        version_file_path,
+        catalog_transport=httpx2.MockTransport(
+            lambda request: (
+                httpx2.Response(200, json=item)
+                if request.url.path == item_url
+                else httpx2.Response(404)
+            )
+        ),
+    )
     payload = {"selection": selection, "year": 2018}
     model = _request(
         ModelRegistry.load_installed(),

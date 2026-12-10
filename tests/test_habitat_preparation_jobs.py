@@ -18,6 +18,7 @@ import pytest
 from shapely.geometry import box, mapping
 
 from catalog_selection_support import FixtureCatalog, write_selection
+from app_support import public_fixture_item
 from eolab_app.catalog_selection import (
     ResolvedCatalogSelection,
     SelectionUnavailableError,
@@ -81,6 +82,7 @@ def preparation_boundary(
     service = ProcessingService(
         store,
         artifacts,
+        catalog_lookup=public_fixture_item,
         areas=areas,
         operation_submission_dependencies={
             OPERATION: HabitatSubmissionDependencies(
@@ -154,6 +156,11 @@ def test_preparation_admission_recovers_before_source_and_stack_reads(
     client, service, source, _ = preparation_boundary
     body = _body(source)
     accepted = _submit(client, body)
+    with psycopg.connect(store.conninfo) as connection:
+        connection.execute(
+            "UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=%s",
+            (accepted["jobId"],),
+        )
     preparation_selections = PostgresHabitatPreparationSelections(store.conninfo)
     preparation_selections.open()
     try:

@@ -470,7 +470,7 @@ def test_concurrent_maintenance_and_submission_preserve_record_limit(
     assert admit(store, "owner", plan)["status"] == "queued"
 
 
-@pytest.mark.parametrize("installed_version", [22, 23, 24, 25, 26, 27, 28])
+@pytest.mark.parametrize("installed_version", [22, 23, 24, 25, 26, 27, 28, 29])
 def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
     store: PostgresJobStore, installed_version: int
 ) -> None:
@@ -562,6 +562,7 @@ def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
         "ALTER TABLE processing.jobs DROP CONSTRAINT durable_job_expiry",
         "DELETE FROM processing.scheduling_state",
         "ALTER TABLE processing.transfers DROP CONSTRAINT transfers_job_id_fkey",
+        "ALTER TABLE processing.transfers DROP COLUMN catalog_subject",
         "DELETE FROM processing.schema_version; INSERT INTO processing.schema_version VALUES (1)",
     ],
 )
@@ -582,7 +583,17 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
             store.migrate()
             assert connection.execute(
                 "SELECT version FROM processing.schema_version ORDER BY version"
-            ).fetchall() == [(22,), (23,), (24,), (25,), (26,), (27,), (28,), (29,)]
+            ).fetchall() == [
+                (22,),
+                (23,),
+                (24,),
+                (25,),
+                (26,),
+                (27,),
+                (28,),
+                (29,),
+                (30,),
+            ]
             assert (
                 connection.execute(
                     "SELECT column_name FROM information_schema.columns "

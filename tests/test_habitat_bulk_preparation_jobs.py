@@ -145,6 +145,11 @@ def test_bulk_admission_survives_browser_close_and_recovers_its_saved_scope(
         accepted = _retry_all(first_browser, request_id)
     saved = store.get(accepted["jobId"], HABITAT_PREPARATION_OWNER)
     saved_spec = _read_captured_spec(store, accepted["jobId"])
+    with psycopg.connect(store.conninfo) as connection:
+        connection.execute(
+            "UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=%s",
+            (accepted["jobId"],),
+        )
     assert saved["status"] == "queued"
     assert accepted["inputs"] == {"areaCount": 1}
     assert len(saved_spec["request"]["areas"]) == 1

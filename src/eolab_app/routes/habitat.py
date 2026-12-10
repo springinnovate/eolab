@@ -29,6 +29,7 @@ from eolab_app.routes.habitat_datasets import (
 )
 from eolab_app.raster.source_models import ProjectedRasterGrid
 from eolab_app.routes.processing import RequestSizeLimitedRoute
+from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.routes.http_disconnect import (
     HttpClientDisconnectedError,
     run_until_http_disconnect,
@@ -123,7 +124,11 @@ def create_habitat_router(
         Earth Engine requests or raster-pixel scans.
     """
     plans = tile_plans if tile_plans is not None else HabitatTilePlans()
-    router = APIRouter(tags=["processing"], route_class=RequestSizeLimitedRoute)
+    router = APIRouter(
+        tags=["processing"],
+        route_class=RequestSizeLimitedRoute,
+        dependencies=[catalog_read("analyze")],
+    )
 
     @router.get("/api/processing/models/habitat-condition/preparation-selections")
     async def get_preparation_selections(

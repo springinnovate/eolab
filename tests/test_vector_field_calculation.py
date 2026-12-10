@@ -358,7 +358,9 @@ def test_catalog_constant_calculation_survives_jobs_worker_serialization(
         scheduler = Mock(spec=SchedulerClient)
         scheduler.unanswered = None
         scheduler.claim.return_value = None
-        manager = JobManager(Settings(), scheduler)
+        from unittest.mock import AsyncMock
+
+        manager = JobManager(Settings(), scheduler, check_catalog=AsyncMock())
         await manager.start()
         try:
             accepted = jobs.submissions[0]

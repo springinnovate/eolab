@@ -201,6 +201,41 @@ def get_application_build_id() -> str:
     return f"development:{version('eolab')}:{compute_implementation_checksum()}"
 
 
+def bind_model_invocation(invocation: ModelInvocation, request_id: str) -> BaseModel:
+    """Build the operation's typed inputs from the recipe and values captured with a run.
+
+    Args:
+        invocation: Validated captured definition, named inputs and effective parameters.
+        request_id: Stable identity of the calculation request.
+
+    Returns:
+        The installed operation's input model, with all declared bindings applied.
+
+    Raises:
+        ProcessingError: The recorded operation is no longer installed.
+        KeyError: The recipe refers to a missing captured input or parameter.
+        ValueError: The captured values do not satisfy the operation's input contract.
+    """
+    step = invocation.model.definition.steps[0]
+    operation = get_model_operation(step.operation)
+    return operation.bind(
+        {
+            name: (
+                binding.value
+                if isinstance(binding, FixedInputBinding)
+                else invocation.inputs[binding.input]
+            )
+            for name, binding in step.inputs.items()
+        },
+        {
+            name: invocation.parameters[binding.parameter]
+            for name, binding in step.parameters.items()
+        },
+        request_id,
+        invocation.label,
+    )
+
+
 def build_model_calculation_request(
     request: ModelRunRequest,
     registry: ModelRegistry,
@@ -236,8 +271,6 @@ def build_model_calculation_request(
             "invalid_model_inputs",
             "Supply exactly the model's inputs and declared parameters.",
         )
-    step = definition.steps[0]
-    operation = get_model_operation(step.operation)
     try:
         parameters = {
             name: request.parameters.get(name, declaration.default)
@@ -254,22 +287,7 @@ def build_model_calculation_request(
                 "label": request.label,
             }
         )
-        calculation = operation.bind(
-            {
-                name: (
-                    binding.value
-                    if isinstance(binding, FixedInputBinding)
-                    else invocation.inputs[binding.input]
-                )
-                for name, binding in step.inputs.items()
-            },
-            {
-                name: invocation.parameters[binding.parameter]
-                for name, binding in step.parameters.items()
-            },
-            request.requestId,
-            request.label,
-        )
+        calculation = bind_model_invocation(invocation, request.requestId)
     except (ValidationError, ValueError) as error:
         raise ProcessingError(
             "invalid_model_inputs",
