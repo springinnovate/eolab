@@ -12,6 +12,21 @@ export const SINGLE_WORLD_BOUNDS = [
     [90, 180]
 ];
 
+/** Place a workspace button in Leaflet's bottom-left corner without forwarding clicks or scrolling to the map.
+ * @param {typeof import("leaflet")} leaflet Leaflet namespace.
+ * @param {import("leaflet").Map} map Map to attach the button to.
+ * @param {HTMLButtonElement} button Existing action with its own label and event handlers.
+ * @return {void}
+ */
+export function addBottomLeftMapButton(leaflet, map, button) {
+    const control = leaflet.control({position: "bottomleft"});
+    leaflet.DomEvent.disableClickPropagation(button);
+    leaflet.DomEvent.disableScrollPropagation(button);
+    /** @return {HTMLButtonElement} The button mounted by this Leaflet control. */
+    control.onAdd = () => button;
+    control.addTo(map);
+}
+
 /**
  * Convert WGS 84 bounding coordinates to Leaflet's latitude/longitude corners.
  *
@@ -207,6 +222,59 @@ function measureUncoveredMapArea(leaflet, container, panels) {
 }
 
 /**
+ * Pan from a middle-button press on the map, including when a tool owns primary dragging.
+ * Leaflet's existing map draggable supplies the bounds, inertia and drag events.
+ * @param {typeof import("leaflet")} leaflet Leaflet namespace.
+ * @param {import("leaflet").Map} map Map with its bounded drag handler installed.
+ * @return {void}
+ */
+function bindMiddleButtonPan(leaflet, map) {
+    const container = map.getContainer();
+    const view = container.ownerDocument.defaultView;
+    const listeners = new AbortController();
+    const capture = {capture: true, signal: listeners.signal};
+    /** @type {import("leaflet").Draggable|null} */
+    let middleDrag = null;
+
+    /** End this gesture and return the draggable to the active tool's current setting.
+     * @param {boolean} cancelled Skip inertia when focus or the map is lost.
+     * @return {void}
+     */
+    function finishPan(cancelled) {
+        if (!middleDrag) return;
+        if (leaflet.Draggable._dragging === middleDrag) middleDrag.finishDrag(cancelled);
+        if (!map.dragging.enabled()) middleDrag.disable();
+        middleDrag = null;
+    }
+
+    container.addEventListener("mousedown", event => {
+        if (!middleDrag && (event.button !== 1 || event.buttons !== 4)) return;
+        const target = event.target;
+        if (target !== container && !target.closest(".leaflet-map-pane")) return;
+        if (target.closest(".leaflet-popup, a[href]")) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (middleDrag || leaflet.Draggable._dragging) return;
+
+        // Start the same Leaflet 1.9.4 drag as a primary press on the map pane.
+        // The tool still owns map.dragging.enabled(), including during this gesture.
+        middleDrag = map.dragging._draggable;
+        middleDrag.enable();
+        middleDrag._onDown({type: "mousedown", which: 1, clientX: event.clientX, clientY: event.clientY});
+    }, capture);
+    view.addEventListener("mouseup", event => {
+        if (event.button === 1) finishPan(false);
+        // Leaflet ordinarily ends its drag on the release of any mouse button.
+        else if (middleDrag) event.stopPropagation();
+    }, capture);
+    view.addEventListener("blur", () => finishPan(true), {signal: listeners.signal});
+    map.once("unload", () => {
+        finishPan(true);
+        listeners.abort();
+    });
+}
+
+/**
  * Keep fitting, navigation and map-centered actions in the uncovered area.
  * The Leaflet canvas still covers the whole map, including under the panels.
  *
@@ -261,6 +329,7 @@ function bindMapNavigation(leaflet, map, panels) {
     });
     map.dragging.disable();
     map.addHandler("dragging", BoundedDrag);
+    bindMiddleButtonPan(leaflet, map);
 
     /** Read the clear area's canonical geographic center.
      * @return {import("leaflet").LatLng} Center point of the uncovered map.

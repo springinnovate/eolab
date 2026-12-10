@@ -7,6 +7,7 @@ import logging
 import re
 from typing import Annotated, Any
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -18,6 +19,7 @@ from eolab_app.map_layer_documents import MapDrawingLayer
 from eolab_app.saved_maps.models import (
     CreateSavedMap,
     INVALID_MAP_EDIT_LINK,
+    LayerLink,
     MapAnnotationLayer,
     MapUploadLayer,
     MapVectorArtifactLayer,
@@ -27,6 +29,7 @@ from eolab_app.saved_maps.models import (
     SavedMap,
     SavedMapEditToken,
     SavedMapError,
+    SharedLayerDefinition,
     Slug,
     SavedMapView,
 )
@@ -253,6 +256,55 @@ def create_saved_maps_router(
             }
         },
     )
+
+    @router.post("/layers")
+    async def create_layer_link(
+        definition: SharedLayerDefinition,
+        request: Request,
+        x_eolab_saved_maps: Annotated[str, Header(pattern="^1$")],
+    ) -> LayerLink:
+        """Share one layer's settings without changing a named map or granting access.
+
+        Args:
+            definition: One layer with a portable source and presentation.
+            request: Same-site sender and their current catalog session.
+            x_eolab_saved_maps: Required marker for a same-origin write.
+
+        Returns:
+            The existing ID if the site still retains these settings, otherwise a
+            new ID. At capacity, creating a new link expires the oldest one.
+
+        Raises:
+            HTTPException: For a cross-site write.
+            SavedMapError: If the source cannot be shared or the link cannot be stored.
+        """
+        require_same_site_map_write(request, "Create layer links from this site.")
+        if map_access is None:
+            raise SavedMapError(503, "Layer sharing is unavailable.")
+        await map_access.require_layer_link_access(definition, request, creating=True)
+        return LayerLink(id=await asyncio.to_thread(store.save_layer_link, definition))
+
+    @router.get("/layers/{link_id:uuid}", response_model_exclude_unset=True)
+    async def get_linked_layer(
+        link_id: UUID, request: Request
+    ) -> SharedLayerDefinition:
+        """Return the single layer this recipient may add to their own map.
+
+        Args:
+            link_id: Opaque identifier from the shared URL.
+            request: Recipient's browser request with their own catalog session.
+
+        Returns:
+            Current source reference and the sender's captured presentation.
+
+        Raises:
+            SavedMapError: If the link has expired, is unknown or cannot be accessed.
+        """
+        if map_access is None:
+            raise SavedMapError(503, "Layer sharing is unavailable.")
+        definition = await asyncio.to_thread(store.get_linked_layer, link_id)
+        await map_access.require_layer_link_access(definition, request, creating=False)
+        return definition
 
     @router.post("/review")
     async def review_publication(

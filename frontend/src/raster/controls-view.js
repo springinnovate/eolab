@@ -28,7 +28,6 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * @property {(key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings)=>void}
  * onHistogramPercentiles Updates percentile inspection and optional rescaling for one view.
  * @property {import("./histogram-controls-view.js").RasterHistogramHandlers["onLoadHistogramRange"]} onLoadHistogramRange Recount the displayed raster and area.
- * @property {() => void} onOpenHistogram Opens the full raster-analysis view.
  * @property {() => void} onRetryStatistics Retries raster statistics.
  * @property {(key: string) => void} onSelectHistogram Activates one retained
  * raster selected from the histogram summaries.
@@ -125,7 +124,6 @@ export class RasterControlsView {
         this.#bivariateView.bind(handlers);
         this.#histogramView.bind(handlers);
         this.#samplingAreaView.bind(handlers);
-        this.#styleHistogramView.bind(handlers);
     }
 
     /** Remove every listener installed by {@link bind}. @return {void} */
@@ -134,7 +132,7 @@ export class RasterControlsView {
         this.#bivariateView.unbind();
         this.#histogramView.unbind();
         this.#samplingAreaView.unbind();
-        this.#styleHistogramView.unbind();
+        this.#styleHistogramView.clear();
     }
 
     /**
@@ -297,13 +295,13 @@ export class RasterControlsView {
      *
      * @param {Object} statistics Validated raster statistics.
      * @param {Object} style Committed raster style.
-     * @param {string} [valueLabel="Raster value"] Axis label with known units.
+     * @param {string} [valueUnit=""] Display unit of the sampled raster band.
      * @param {{key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings,
      * canRescale:boolean,message:string}|null} [percentileContext=null] View identity and rescaling availability.
      * @return {void}
      */
-    renderHistogram(statistics, style, valueLabel = "Raster value", percentileContext = null) {
-        this.#histogramView.renderHistogram(statistics, style, valueLabel, percentileContext);
+    renderHistogram(statistics, style, valueUnit = "", percentileContext = null) {
+        this.#histogramView.renderHistogram(statistics, style, valueUnit, percentileContext);
     }
 
     /**
@@ -532,11 +530,6 @@ export class RasterControlsView {
      */
     renderBivariateMode(state) {
         this.#bivariateView.renderMode(state);
-    }
-
-    /** Reveal and focus the paired controls in the histogram. @return {void} */
-    openBivariateStyle() {
-        this.#bivariateView.openStyle();
     }
 
     /**

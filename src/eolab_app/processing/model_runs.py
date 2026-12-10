@@ -11,7 +11,7 @@ import json
 import mimetypes
 from pathlib import Path, PurePath
 import re
-from typing import Any
+from typing import Any, Literal
 import unicodedata
 
 import fiona
@@ -298,12 +298,15 @@ def build_model_calculation_request(
 
 def describe_model_raster_source(
     metadata: tuple[int, int, int, int] | JobInputFile | UploadRecord,
+    *,
+    band: Literal[1, "all"] = 1,
 ) -> dict[str, str | int]:
     """Describe an admitted raster's immutable identity for Run YAML.
 
     Args:
         metadata: Catalog metadata, an upload record or a published run-file identity,
             captured while authorizing that source.
+        band: Band one or all bands, according to the registered operation.
 
     Returns:
         Source signature and band, plus the byte count for a private raster and
@@ -316,16 +319,16 @@ def describe_model_raster_source(
                 {"uploadId": str(metadata.id), "bytes": metadata.size_bytes}
             ),
             "bytes": metadata.size_bytes,
-            "band": 1,
+            "band": band,
         }
     if isinstance(metadata, JobInputFile):
         return {
             "sourceSignature": compute_document_checksum({"sha256": metadata.sha256}),
             "sha256": metadata.sha256,
             "bytes": metadata.size,
-            "band": 1,
+            "band": band,
         }
-    return {"sourceSignature": compute_document_checksum(metadata), "band": 1}
+    return {"sourceSignature": compute_document_checksum(metadata), "band": band}
 
 
 def build_model_job_submission(
@@ -387,7 +390,9 @@ def build_model_job_submission(
                 "timeSupport": source_metadata.time_support,
             }
             if isinstance(source_metadata, TemporalVariableMetadata)
-            else describe_model_raster_source(source_metadata)
+            else describe_model_raster_source(
+                source_metadata, band=operation.primary_raster_band
+            )
         )
         sources[definition.steps[0].inputs[operation.primary_input].input] = (
             source_record

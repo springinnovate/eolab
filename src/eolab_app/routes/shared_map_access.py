@@ -14,8 +14,11 @@ from eolab_app.catalog.data_permissions import (
 from eolab_app.catalog.folder_access import Action, FolderRule, permits
 from eolab_app.catalog_keys import CatalogKeyStore, SESSION_COOKIE
 from eolab_app.saved_maps.models import (
+    MapLayer,
+    MapTemporalLayer,
     SavedMapError,
     SavedMapView,
+    SharedLayerDefinition,
 )
 from eolab_app.saved_maps.store import SavedMapStore
 from eolab_app.saved_maps.sharing import (
@@ -52,6 +55,52 @@ class SharedMapAccess:
         self.store = store
         self.keys = keys
         self.lookup = lookup
+
+    async def require_layer_link_access(
+        self, definition: SharedLayerDefinition, request: Request, *, creating: bool
+    ) -> None:
+        """Check a layer link against current provider rules and this browser's catalog keys.
+
+        Args:
+            definition: Stored or proposed layer settings. Drawings carry their ordinary read references.
+            request: Browser requesting this layer in its own workspace.
+            creating: Require the sender's permission to share in addition to viewing.
+
+        Raises:
+            SavedMapError: If the dataset is missing, access is denied or its policy cannot be read.
+        """
+        layer = definition.layer
+        if isinstance(layer, MapLayer):
+            identity = (layer.catalogItem.collection, layer.catalogItem.id)
+        elif isinstance(layer, MapTemporalLayer):
+            identity = (layer.temporalSource.collectionId, layer.temporalSource.itemId)
+        else:
+            return
+        try:
+            item = await self.lookup(*identity)
+        except (httpx2.HTTPError, ValueError) as error:
+            raise SavedMapError(
+                503, "The catalog is temporarily unavailable. Try again shortly."
+            ) from error
+        if item is None:
+            raise SavedMapError(404, "This dataset is no longer in the catalog.")
+        rules = catalog_rules(item)
+        if not rules:
+            return
+        if any(rule.shared_maps == "disabled" for rule in rules):
+            raise SavedMapError(403, "The provider does not allow sharing this layer.")
+        groups = await asyncio.to_thread(
+            self.keys.active_groups, request.cookies.get(SESSION_COOKIE)
+        )
+        if not permits(rules, "view", groups):
+            raise SavedMapError(
+                403,
+                "Your catalog access does not allow viewing this layer. Check your catalog key and reopen the link.",
+            )
+        if creating and not permits(rules, "shared_maps", groups):
+            raise SavedMapError(
+                403, "Your catalog key does not allow sharing this layer."
+            )
 
     async def review(
         self, view: SavedMapView, request: Request

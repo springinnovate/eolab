@@ -9,6 +9,7 @@
 import { samplingBoxBounds } from "../sampling-box.js";
 import { rasterSourceKey, rasterSourceReference } from "../raster-source.js";
 import { publishRasterSource } from "./api.js";
+import { ObservationAxis } from "./observation-axis.js";
 import { loadTemporalTimes } from "./temporal-api.js";
 import { observationDate, observationLabel, observationPeriod } from "../observation-period.js";
 import { formatObservationTime } from "./observation-time.js";
@@ -41,7 +42,7 @@ import { MapLayerStackView } from "../map-layers/layer-stack-view.js";
 import { RasterCursorSamplesController } from "./cursor-samples.js";
 import { MAXIMUM_POINT_SAMPLE_PARTICIPANTS, RasterPointSamplesController } from "./point-samples.js";
 import {
-    formatRasterPixelValue,
+    getRasterBandDisplayUnit,
     getRasterDisplayName,
     getRasterDisplayStem,
 } from "./value-format.js";
@@ -55,7 +56,7 @@ import {
 import { rasterStatisticsMatchCategories } from "./categorical-statistics.js";
 import { RasterStatisticsController } from "./statistics-controller.js";
 import { requestRasterStatistics } from "./statistics-request.js";
-import { getHistogramValueLabel } from "./histogram-axes.js";
+import { formatHistogramMagnitude } from "./histogram-axes.js";
 import {
     estimateRasterPairedHistogramPercentile,
     normalizeRasterPairedSamplingArea,
@@ -147,6 +148,8 @@ function canRetryRasterStatistics(error) {
 
 /**
  * @typedef {Object} TemporalMapTimeline
+ * @property {ObservationAxis|null} axis Admitted whole-variable timeline, cleared during refresh.
+ * @property {number} navigationRevision Changes on a manual row selection or availability reload.
  * @property {string} name Dataset title or custom layer name.
  * @property {string} variableLabel Human-readable name of the selected variable.
  * @property {string} variable Catalog variable identifier.
@@ -183,8 +186,6 @@ function canRetryRasterStatistics(error) {
  * @property {(enabled:boolean) => void} setFirstSampleHintEnabled Allow the first-sample hint and preview while browsing the map.
  * @property {(key:string) => boolean} openStyle Select a retained raster for
  * editing; return false when the key has no raster session.
- * @property {(key:string) => boolean} openPairedStyle Reveal the shared 2D
- * controls for a current pair member; return false for any other key.
  * @property {() => void} closeStyle Flush a pending edit and release its target.
  * @property {() => void} refreshStyle Refresh the editing target's availability
  * and percentile controls, discarding pending work if the target disappeared.
@@ -204,7 +205,7 @@ function canRetryRasterStatistics(error) {
  * @property {(item:Object,selection?:{variable:string,time?:string}|null,presentation?:Object)=>Promise<Object|null>} showTemporal Open a temporal variable or exact observation in an independent layer.
  * @property {(key:string,time:string)=>Promise<void>} selectTemporalTime Show an admitted observation in the named view.
  * @property {(key:string,month:string,edge:"first"|"last"|"firstOfLastDay")=>Promise<void>} selectTemporalMonth Browse to an observation at either end of a populated month.
- * @property {(key:string,destination:string|{month:string},signal:AbortSignal)=>Promise<{descriptor:Object,show:()=>void}|null>} prepareTemporalFrame Prepare a timestamp or the first observation in a populated month without changing the selected source.
+ * @property {(key:string,time:string,signal:AbortSignal)=>Promise<{descriptor:Object,show:()=>void}|null>} prepareTemporalFrame Prepare an admitted timestamp anywhere in the series without changing the selected source.
  * @property {()=>Promise<void>} refreshTemporalLayers Reload retained temporal availability after server refresh.
  * @property {(item:Object)=>string|null} temporalLayerKey Topmost retained view of this Catalog dataset.
  * @property {(item:Object)=>{key:string,label:string,count:number}|null} temporalRemovalTarget Topmost matching temporal view and matching count.
@@ -227,15 +228,14 @@ function canRetryRasterStatistics(error) {
  * @property {boolean} [styleEditingEnabled=true] Whether user actions may change appearance when the viewer opens.
  * @property {(message: string, item: Object) => void} onTileError Reports a
  * layer-specific tile error.
- * @property {(item:Object)=>void} [onTemporalInfo] Open Catalog details for a retained temporal dataset.
  * @property {(layers: Object[]) => void} [onLayersChange] Receives retained
  * layer snapshots after state changes.
  * @property {() => void} [onHistogramRequested] Notifies the composition root
  * that an explicit analysis action should reveal its presentation workspace.
  * @property {(snapshot:{state:"loading"|"error"|"ready",source:string,scope:string}|null)=>void} [onHistogramChange]
  * Receives the histogram activity, participating rasters and sampling area for dock navigation.
- * @property {import("./point-samples.js").RasterPointSamplesChanged} [onPointInspection]
- * Receive exact original pixel values only for the explicit point inspection.
+ * @property {(snapshot:Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null)=>void} [onPointInspection]
+ * Receive the original numbers and their prepared readouts for an explicitly inspected point.
  * @property {(method:"box"|"whole"|"vector"|"selectedFeatures")=>void} [onSamplingMethodChange]
  * Notify composition when the user chooses an area method, so obsolete vector reads can be cancelled.
  * @property {(area:Readonly<Object>|null,change:{waitingForPolygons:boolean,invalidatedArea:Readonly<Object>|null})=>void} [onSamplingAreaChange]
@@ -253,7 +253,7 @@ function canRetryRasterStatistics(error) {
  * adapter created only when the viewer owns its neutral controller.
  * @property {MapLayerController|null} [mapLayerController=null] Neutral shared
  * retained-layer controller supplied by application composition.
- * @property {(item:Object,variable:string,month?:string,signal?:AbortSignal)=>Promise<Object>}
+ * @property {(item:Object,variable:string,month?:string,signal?:AbortSignal,includeTimeline?:boolean)=>Promise<Object>}
  * [loadTimes=loadTemporalTimes] Fetch admitted months and actual observation times.
  * @property {(callbacks:Object)=>TemporalControlsView} [temporalControlsFactory] Create retained variable and time controls.
  * @property {(identity:{collection:string,id:string})=>Promise<Object>} [getTemporalItem] Read refreshed Catalog metadata.
@@ -300,7 +300,6 @@ export function initializeRasterViewer(
         onTileError,
         inspectionInitiallyEnabled = true,
         styleEditingEnabled = true,
-        onTemporalInfo = /** @param {Object} _item Temporal Catalog Item. @return {void} */ (_item) => {},
         onHistogramChange = () => {},
         onPointInspection = () => {},
         onSamplingAreaChange = () => {},
@@ -733,7 +732,7 @@ export function initializeRasterViewer(
         refreshStyle();
         if (session.analysis.rasterStatistics && session.appearanceMode !== "categorical") {
             controlsView.renderHistogram(session.analysis.rasterStatistics, session.rasterStyle,
-                getHistogramValueLabel(session.item), getHistogramPercentileContext(session));
+                getRasterBandDisplayUnit(session.item), getHistogramPercentileContext(session));
         }
         publishHistogramPresentation();
     }
@@ -796,7 +795,7 @@ export function initializeRasterViewer(
     let omittedPointRasters = 0;
     const inspectedPointSamples = new RasterPointSamplesController(samplePixel, snapshot => {
         if (highlightInspectionPoint) highlightPairedHistogramPoint(snapshot);
-        onPointInspection(snapshot ? Object.freeze({...applyPixelCategoryLabels(snapshot), omittedCount: omittedPointRasters}) : null);
+        onPointInspection(snapshot ? Object.freeze({...presentPixelReadouts(snapshot), omittedCount: omittedPointRasters}) : null);
     });
     const cursorSamplesController = new RasterCursorSamplesController(
         sampleCursorPixel,
@@ -1070,7 +1069,7 @@ export function initializeRasterViewer(
      *
      * @param {Object} session Raster-owned retained interaction state.
      * @return {{key:string,sourceKey:string,label:string,state:string,
-     * counts:number[]|null,automatic:boolean,valueLabel:string,
+     * counts:number[]|null,automatic:boolean,valueUnit:string,
      * statistics:Object|null,style:Object,
      * canRetry:boolean,errorMessage:string}} Histogram view model with cached
      * counts, ready-only statistics, coloring and retry state.
@@ -1090,7 +1089,7 @@ export function initializeRasterViewer(
             counts: !categorical && Array.isArray(counts) && (!followsVisibleLayers || presentation.state === "ready")
                 ? [...counts] : null,
             automatic: followsVisibleLayers,
-            valueLabel: getHistogramValueLabel(session.item),
+            valueUnit: getRasterBandDisplayUnit(session.item),
             statistics: !categorical && presentation.state === "ready" ? presentation.statistics : null,
             categorical: categorical && presentation.state === "ready" &&
                 rasterStatisticsMatchCategories(presentation.statistics, sessionCategoryValues(session))
@@ -1914,8 +1913,9 @@ export function initializeRasterViewer(
      * Build the single presentation contract shared by map, legend, histogram,
      * and exact click values.
      *
-     * @return {Object} Current labels, catalog ranges, coordinated styles,
-     * palette identity, and Catalog Items.
+     * @return {{paletteName:string,xLabel:string,yLabel:string,xUnit:string,yUnit:string,
+     * xStyle:import("./style.js").RasterStyle,yStyle:import("./style.js").RasterStyle,xItem:Object,yItem:Object}}
+     * Source items, labels, display units and coordinated styles in the current X/Y order.
      * @throws {Error} If either paired candidate is no longer available.
      */
     function getBivariatePresentation() {
@@ -1932,6 +1932,8 @@ export function initializeRasterViewer(
             paletteName: bivariateMode.paletteName,
             xLabel: mapLayers.getRecord(candidates.xCandidate.key)?.entry.label ?? candidates.xCandidate.label,
             yLabel: mapLayers.getRecord(candidates.yCandidate.key)?.entry.label ?? candidates.yCandidate.label,
+            xUnit: getRasterBandDisplayUnit(candidates.xCandidate.item),
+            yUnit: getRasterBandDisplayUnit(candidates.yCandidate.item),
             xStyle: axisStyles.xStyle,
             yStyle: axisStyles.yStyle,
             xItem: candidates.xCandidate.item,
@@ -1968,7 +1970,7 @@ export function initializeRasterViewer(
             ? "2D compares the top two visible rasters. The map keeps its published colors."
             : bivariateMode.active
                 ? "2D analyzes the X/Y-badged rasters with coordinated colors " +
-                  "and blending at 100% opacity. Reorder Map contents to change " +
+                  "and blending at 100% opacity. Reorder Map layers to change " +
                   `the pair.${extraGuidance}`
                 : hasCategorical
                     ? "2D comparison is not available for categorical layers."
@@ -2165,7 +2167,7 @@ export function initializeRasterViewer(
             leafletMap.fitBounds([[south, west], [north, east]], {maxZoom: 15});
         },
         /** Open source details through composition. @param {Object} record Raster record. @return {void} */
-        info: record => record.state.temporal ? onTemporalInfo(record.state.temporal.item) : record.state.lifecycle?.info(),
+        info: record => record.state.lifecycle?.info(),
         /** Copy source lifetime identity and shared appearance for authorized Undo.
          * @param {Object} record Raster record. @return {Object} Source owner's restoration descriptor.
          */
@@ -2252,7 +2254,7 @@ export function initializeRasterViewer(
          * Saves shared analysis state first when this record is active.
          *
          * @param {Object} record Retained raster entry and interaction state.
-         * @return {{datasetKind:"raster",sourceOrigin:"upload"|"runArtifact"|"catalog",canInfo:boolean,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
+         * @return {{datasetKind:"raster",sourceOrigin:"upload"|"runArtifact"|"catalog",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
          * roleBadge:({label:"X"|"Y",description:string}|null),
          * legend:import("../map-layers/layer-stack-view.js").LayerLegend}}
          * Opacity in [0, 1], an optional paired-axis badge, and either a
@@ -2265,8 +2267,8 @@ export function initializeRasterViewer(
             const source = rasterSourceReference(record.state.item);
             const metadata = {source, bounds: record.state.item.bbox,
                 sourceOrigin: source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
-                canInfo: record.entry.item !== null || Boolean(record.state.temporal) || Boolean(record.state.lifecycle?.info),
-                ...(record.state.temporal ? {controls: record.state.temporal.controls.element,
+                canInfo: record.entry.item !== null || Boolean(record.state.lifecycle?.info),
+                ...(record.state.temporal ? {informationItem: record.state.temporal.item, controls: record.state.temporal.controls.element,
                     observationPeriod: record.state.item.observationPeriod,
                     timeline: source.time && (!styleEditingEnabled || !bivariateMode.active || bivariateMode.contains(record.entry.key)) ? {
                         name: record.entry.customName ?? record.state.temporal.item.properties.title ?? record.state.temporal.item.id,
@@ -2274,6 +2276,7 @@ export function initializeRasterViewer(
                         period: record.state.temporal.item.properties["eolab:time_labels"],
                         intervalStart: record.state.item.intervalStart,
                         intervalStarts: record.state.temporal.intervalStarts,
+                        axis: record.state.temporal.axis, navigationRevision: record.state.temporal.navigationRevision,
                         variable: source.variable, time: source.time, months: record.state.temporal.months,
                         month: record.state.temporal.month, times: record.state.temporal.times,
                         loading: record.state.temporal.loading, error: record.state.temporal.error,
@@ -3053,20 +3056,6 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Open the current pair's style disclosure without selecting or sampling.
-     * Uses the existing histogram navigation callback and controls adapter.
-     *
-     * @param {string} key Catalog identity of either current paired raster.
-     * @return {boolean} Whether this key belongs to the active 2D pair.
-     */
-    function openPairedStyle(key) {
-        if (!styleEditingEnabled || !bivariateMode.contains(key)) return false;
-        showHistogramWorkspace();
-        controlsView.openBivariateStyle();
-        return true;
-    }
-
-    /**
      * Flush any pending valid edit, cancel an uncommitted category import, and
      * release the explicit editing target.
      * The floating editor's DOM lifecycle is owned by MapLayerStyleEditor.
@@ -3385,11 +3374,6 @@ export function initializeRasterViewer(
                 : `${scopeDescription}: ${provenance}${excluded}. ` +
                   "Your current appearance was preserved."
         );
-        if (initialRangeApplied) {
-            controlsView.setAppearanceStatus(
-                "Initialized the color range from the whole-raster histogram."
-            );
-        }
         refreshActiveSessionPresentation();
     }
 
@@ -4038,7 +4022,7 @@ export function initializeRasterViewer(
             return;
         }
         if (!pixelPickerEnabled || !pointerInspectionEnabled) return;
-        cursorValuesView.render(applyPixelCategoryLabels(snapshot));
+        cursorValuesView.render(presentPixelReadouts(snapshot));
     }
 
     /**
@@ -4058,12 +4042,12 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Attach immutable display text to numeric results without altering values.
+     * Prepare pixel values and units for the map's hover and point inspection views.
      *
-     * @param {Readonly<Object>|null} snapshot Point or cursor result snapshot.
-     * @return {Readonly<Object>|null} Prepared presentation preserving raw results.
+     * @param {Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null} snapshot Point or cursor results.
+     * @return {Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null} Readouts alongside the original numbers.
      */
-    function applyPixelCategoryLabels(snapshot) {
+    function presentPixelReadouts(snapshot) {
         return presentRasterPixelSnapshot(snapshot, categoricalStyleForPixelPresentation);
     }
 
@@ -4075,7 +4059,7 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function refreshRasterPixelPresentation() {
-        cursorValuesView.refreshPresentation?.(applyPixelCategoryLabels);
+        cursorValuesView.refreshPresentation?.(presentPixelReadouts);
     }
 
     /**
@@ -4207,7 +4191,7 @@ export function initializeRasterViewer(
             refreshSessionStatisticsForAppearance(session);
             renderBivariateAvailability();
             renderLayerStack();
-            controlsView.setAppearanceStatus("Restored continuous styling with its retained palette and range.");
+            controlsView.setAppearanceStatus("");
         }
         refreshStyle();
     }
@@ -4240,7 +4224,7 @@ export function initializeRasterViewer(
         renderBivariateAvailability();
         refreshStyle();
         renderLayerStack();
-        controlsView.setAppearanceStatus("Applied categorical styling.");
+        controlsView.setAppearanceStatus("");
     }
 
     /**
@@ -4285,9 +4269,6 @@ export function initializeRasterViewer(
             paletteName
         );
         commitRasterStyle();
-        controlsView.setAppearanceStatus(
-            `Applied the ${RASTER_COLOR_PALETTES[paletteName].label} palette.`
-        );
     }
 
     /**
@@ -4303,7 +4284,6 @@ export function initializeRasterViewer(
         if (session.key === activeLayerKey) rasterStyleWasEdited = true;
         resetRasterStyle();
         commitRasterStyle();
-        controlsView.setAppearanceStatus("Restored the initial colors and range.");
     }
 
     /**
@@ -4370,7 +4350,8 @@ export function initializeRasterViewer(
      */
     function updateBivariatePercentileValues() {
         const ranges = {};
-        const available = bivariateMode.active && bivariateStatistics !== null && rasterSampleWindowResizeTimeout === null;
+        const candidates = getBivariatePairCandidates();
+        const available = candidates !== null && bivariateStatistics !== null && rasterSampleWindowResizeTimeout === null;
         for (const axis of ["x", "y"]) {
             const percentiles = getBivariatePercentiles(axis);
             const { lower, middle, upper } = percentiles;
@@ -4385,8 +4366,9 @@ export function initializeRasterViewer(
                 const estimates = [lower, middle, upper].map((percentile) =>
                     estimateRasterPairedHistogramPercentile(bivariateStatistics, axis, percentile));
                 const [minimum, midpoint, maximum] = estimates;
+                const valueUnit = getRasterBandDisplayUnit(candidates[`${axis}Candidate`].item);
                 values = Object.fromEntries(["lower", "middle", "upper"].map((name, index) =>
-                    [name, formatRasterPixelValue(estimates[index])]));
+                    [name, formatHistogramMagnitude(estimates[index], 4, valueUnit)]));
                 if (minimum < midpoint && midpoint < maximum) {
                     ranges[axis] = { minimum, midpoint, maximum };
                     message = `Estimated from pixels valid in both rasters across ${bivariateStatistics.scope === "wholeOverlap" ? "the whole overlap" : "the selected sample area"}.`;
@@ -4863,6 +4845,8 @@ export function initializeRasterViewer(
         temporal.times = [];
         temporal.intervalStarts = undefined;
         const sameVariable = variable === selection.variable;
+        temporal.navigationRevision++;
+        if (!sameVariable) temporal.axis = null;
         if (monthChoice && month === undefined) temporal.months = [];
         temporal.month = month ?? "";
         if (selection.time) {
@@ -4872,8 +4856,9 @@ export function initializeRasterViewer(
             selectTemporalObservation(record, {variable}, false);
         }
         try {
-            const choices = await loadTimes(temporal.item, variable, month, request.signal);
+            const choices = await loadTimes(temporal.item, variable, month, request.signal, !temporal.axis);
             if (request.signal.aborted || mapLayers.getRecord(record.entry.key) !== record) return;
+            if (choices.timeline) temporal.axis = new ObservationAxis(choices.timeline, temporal.item.properties["eolab:time_labels"]);
             temporal.months = choices.months;
             temporal.month = choices.month;
             temporal.times = choices.times;
@@ -4922,12 +4907,16 @@ export function initializeRasterViewer(
 
     /** Show an available UTC timestamp through the same selection path as Map contents.
      * @param {string} key Retained temporal view key.
-     * @param {string} time Timestamp in the view's current month.
+     * @param {string} time Timestamp in the admitted variable.
      * @return {Promise<void>} Completion after publication or cancellation.
      */
     async function selectTemporalTime(key, time) {
         const record = mapLayers.getRecord(key);
-        if (record?.state.temporal?.times.includes(time)) await changeTemporalTime(record, time);
+        const temporal = record?.state.temporal;
+        if (temporal && useObservationMonth(temporal, time)) {
+            temporal.navigationRevision++;
+            await changeTemporalTime(record, time);
+        }
     }
 
     /** Jump to a populated month, choosing its first or last observation for continued playback.
@@ -4945,45 +4934,52 @@ export function initializeRasterViewer(
         }
     }
 
-    /** Authorize a future observation and capture its style without changing the current layer or analysis.
-     * @param {string} key Retained temporal view key.
-     * @param {string|{month:string}} destination Admitted UTC timestamp or the next populated month.
-     * @param {AbortSignal} signal Playback request lifetime.
-     * @return {Promise<{descriptor:Object,show:()=>void}|null>} Rendering descriptor and selection action, or null after a change of month, refresh or removal.
-     * @throws {Error} If the month lookup or publication fails.
+    /** Admit an exact selection from the whole series and supply its month to Map contents.
+     * @param {Object} temporal Retained temporal view.
+     * @param {string} time Actual UTC timestamp from the timeline.
+     * @return {boolean} Whether the index contains the requested time.
      */
-    async function prepareTemporalFrame(key, destination, signal) {
-        const record = mapLayers.getRecord(key);
-        const temporal = record?.state.temporal;
-        if (!temporal || signal.aborted) return null;
-        const times = temporal.times, variable = temporal.selection.variable;
-        /** @return {boolean} Whether the original view and admitted month still own this frame. */
-        const current = () => !signal.aborted && mapLayers.getRecord(key) === record && temporal.times === times;
-        let choices = null, time;
-        if (typeof destination === "string") {
-            if (!times.includes(destination)) return null;
-            time = destination;
-        } else {
-            if (!temporal.months.includes(destination.month)) return null;
-            choices = await loadTimes(temporal.item, variable, destination.month, signal);
-            time = choices.times[0];
-            if (!time || !current()) return null;
-        }
-        const starts = choices ? choices.interval_starts : temporal.intervalStarts;
+    function useObservationMonth(temporal, time) {
+        if (temporal.times.includes(time)) return true;
+        const axis = temporal.axis;
+        if (!axis) return false;
+        const index = axis.lower(Date.parse(time));
+        if (index === axis.count || axis.time(index) !== time) return false;
+        const month = observationDate(time, axis.period).slice(0, 7);
+        const choices = axis.monthChoices(month);
+        temporal.month = month;
+        temporal.times = choices.times;
+        temporal.intervalStarts = choices.interval_starts;
+        return true;
+    }
+
+    /** Prepare the exact future selection without changing the current month or source.
+     * @param {string} key Retained temporal view key.
+     * @param {string} time Exact Catalog observation anywhere on the axis.
+     * @param {AbortSignal} signal Lifetime of this buffered frame.
+     * @return {Promise<{descriptor:Object,show:()=>void}|null>} Prepared frame or null after cancellation or manual navigation.
+     * @throws {Error} If publication fails.
+     */
+    async function prepareTemporalFrame(key, time, signal) {
+        const record = mapLayers.getRecord(key), temporal = record?.state.temporal;
+        const axis = temporal?.axis;
+        if (!axis || signal.aborted) return null;
+        const index = axis.lower(Date.parse(time));
+        if (index === axis.count || axis.time(index) !== time) return null;
+        const revision = temporal.navigationRevision, variable = temporal.selection.variable;
+        /** @return {boolean} Whether this view, selection intent and source still own the frame. */
+        const current = () => !signal.aborted && mapLayers.getRecord(key) === record &&
+            temporal.axis === axis && temporal.navigationRevision === revision;
+        const starts = axis.starts ? {[time]: axis.start(index)} : undefined;
         const raster = temporalRaster(temporal.item, {variable, time}, true, starts);
         const publication = await publishRaster(raster, undefined, signal);
         if (!current()) return null;
         return {
             descriptor: rasterMapLayerAdapter.renderDescriptor({...record, publication}),
-            /** Apply this publication through the ordinary observation selection. @return {void} */
+            /** Apply the ready publication through ordinary source selection. @return {void} */
             show() {
                 if (!current()) return;
-                if (choices) {
-                    temporal.months = choices.months;
-                    temporal.month = choices.month;
-                    temporal.times = choices.times;
-                    temporal.intervalStarts = choices.interval_starts;
-                }
+                useObservationMonth(temporal, time);
                 void changeTemporalTime(record, time, publication);
             },
         };
@@ -5001,7 +4997,7 @@ export function initializeRasterViewer(
         if (presentation.isCurrent?.() === false) return null;
         const variable = selection?.variable ?? Object.keys(item.properties["cube:variables"])[0];
         const initial = selection?.time ? {variable, time: selection.time} : {variable};
-        const temporal = {item, selection: initial, unit: item.properties["cube:variables"][variable]?.unit,
+        const temporal = {item, selection: initial, axis: null, navigationRevision: 0, unit: item.properties["cube:variables"][variable]?.unit,
             pendingMonthChoice: initial.time ? undefined : {variable, edge: "first"},
             months: [], month: initial.time ? observationDate(initial.time, item.properties["eolab:time_labels"]).slice(0, 7) : "", times: [], request: null, loading: true, error: null,
             preserveRange: Boolean(presentation.appearance)};
@@ -5009,7 +5005,7 @@ export function initializeRasterViewer(
         temporal.controls = temporalControlsFactory({
             onVariableChange: variable => loadTemporalChoices(record, {variable, edge: "first"}),
             onMonthChange: month => selectTemporalMonth(record.entry.key, month, "first"),
-            onTimeChange: time => changeTemporalTime(record, time),
+            onTimeChange: time => selectTemporalTime(record.entry.key, time),
             onRetry: () => loadTemporalChoices(record),
         });
         const raster = temporalRaster(item, initial, false);
@@ -5034,6 +5030,8 @@ export function initializeRasterViewer(
             const request = temporal.request = new AbortController();
             temporal.loading = true;
             temporal.error = null;
+            temporal.axis = null;
+            temporal.navigationRevision++;
             selectTemporalObservation(record, temporal.selection, false);
             try {
                 const item = await getTemporalItem({collection: temporal.item.collection, id: temporal.item.id});
@@ -5277,7 +5275,6 @@ export function initializeRasterViewer(
                 () => loadStatistics(item, area, signal, undefined, null, range), signal, clock);
             return result.windowHistogram;
         },
-        onOpenHistogram: showHistogramWorkspace,
         onRetryStatistics: handleRetryStatistics,
         /**
          * Retry the active histogram or a visible secondary raster's request.
@@ -5362,7 +5359,6 @@ export function initializeRasterViewer(
         exploreAt,
         openStyle,
         setStyleEditingEnabled,
-        openPairedStyle,
         closeStyle,
         refreshStyle,
         activateAnalysis,

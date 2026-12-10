@@ -21,6 +21,8 @@ from eolab_app.map_layer_documents import (
     MapRasterStyle,
     MapStyledLayer,
     MapVectorStyle,
+    SavedDrawingFilter,
+    SavedViewFilter,
     Title,
 )
 
@@ -222,7 +224,7 @@ class MapAnnotationLayer(MapDocumentPart):
     """Live layer invitation, appearance and legend inclusion, without polygons.
 
     Omitted legendIncluded includes the visible layer in the map legend. These
-    preferences do not change a contributor's polygons or shared colors.
+    preferences and optional name or note filters apply only to this view.
     isCustom preserves the card presentation; omission retains the owner's default.
     """
 
@@ -233,6 +235,55 @@ class MapAnnotationLayer(MapDocumentPart):
     legendIncluded: bool = True
     opacity: Annotated[float, Field(ge=0, le=1)]
     appearance: MapAnnotationAppearance
+    filter: SavedDrawingFilter = Field(default_factory=SavedDrawingFilter)
+
+
+class SharedLayerDefinition(MapDocumentPart):
+    """One independent map layer's source reference and presentation on this site.
+
+    A link carries no viewport, private uploads, run outputs or delegated
+    catalog permissions. The drawing and annotation references retain their
+    usual read and contribution rules.
+    """
+
+    layer: MapLayer | MapTemporalLayer | MapDrawingLayer | MapAnnotationLayer
+
+    @model_validator(mode="after")
+    def require_independent_view(self) -> Self:
+        """Keep references to other map views out of individual layer links.
+
+        Returns:
+            This layer with its own filters and presentation.
+
+        Raises:
+            ValueError: If the layer carries a private view ID, a filter that
+                needs another polygon layer, or more than the saved-map byte limit.
+        """
+        layer = self.layer
+        if not isinstance(layer, MapTemporalLayer):
+            if "filterViewId" in layer.model_fields_set:
+                raise ValueError("A layer link cannot carry a map's polygon view ID.")
+            if layer.filter is not None:
+                conditions = (
+                    SavedViewFilter.model_validate(layer.filter)
+                    if isinstance(layer.filter, dict)
+                    else layer.filter
+                )
+                if conditions.model_fields_set - {"enabled", "match", "rules"}:
+                    raise ValueError("Layer links support saved field filters only.")
+                if any(rule.operator == "intersects" for rule in conditions.rules):
+                    raise ValueError(
+                        "This filter uses another polygon layer. Use Publish map to share both layers together."
+                    )
+        if len(self.model_dump_json(exclude_unset=True).encode()) > MAX_VIEW_BYTES:
+            raise ValueError("A shared layer must fit within 512 KiB.")
+        return self
+
+
+class LayerLink(MapDocumentPart):
+    """Opaque same-site identifier returned when a layer link is created or reused."""
+
+    id: UUID
 
 
 class MapLegendAppearance(MapDocumentPart):

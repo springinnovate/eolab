@@ -4,8 +4,13 @@ import { createCatalogResultView } from "../src/catalog-result-view.js";
 import { buildCatalogResultPresentation } from "../src/catalog-result-presentation.js";
 import { getCatalogVisualization, MOUNTED_DATASET_TYPES, NONSPATIAL_COLLECTION_ID } from "../src/catalog.js";
 
-/** Minimal DOM boundary: stable nodes, attributes, focus, and native events. */
-function fixture(presentation = {}) {
+/**
+ * Create a result row with observable native events, focus and commands.
+ * @param {Object} [presentation] Display metadata overrides.
+ * @param {Object|null} [access] Server-projected permissions for the fixture Item.
+ * @returns {Object} Row controls, recorded commands and a map-state update function.
+ */
+function fixture(presentation = {}, access = null) {
   const document = { activeElement: null, createElement: (tag) => new Element(tag) };
   class Element extends EventTarget {
     constructor(tag) {
@@ -13,6 +18,7 @@ function fixture(presentation = {}) {
       this.tagName = tag;
       this.children = [];
       this.attributes = new Map();
+      this.dataset = {};
       this.className = "";
       this.textContent = "";
       this.classList = {
@@ -27,10 +33,15 @@ function fixture(presentation = {}) {
     setAttribute(name, value) { this.attributes.set(name, value); }
     getAttribute(name) { return this.attributes.get(name); }
     append(...children) { this.children.push(...children); }
+    /** Match the disclosure's current browser state. @param {string} selector CSS selector. @return {boolean} Whether it matches. */
+    matches(selector) { return selector === ":popover-open" && this.open === true; }
+    /** Close this fixture's layer-actions disclosure. @return {void} */
+    hidePopover() { this.open = false; }
     contains(node) { return node === this || this.children.some((child) => child.contains(node)); }
     focus() { document.activeElement = this; }
   }
   const item = { collection: "rasters", id: "wind" }, calls = [];
+  if (access) item.properties = {"eolab:license-access": access};
   const view = createCatalogResultView({
     item, id: "row-1", documentContext: document,
     presentation: {
@@ -39,6 +50,8 @@ function fixture(presentation = {}) {
       ...presentation,
     },
     onMapAction: (requested) => calls.push(["map", requested]),
+    onUnlock: async (block, requested) => { calls.push(["unlock", block, requested]); },
+    onReveal: key => calls.push(["reveal", key]),
     onStyle: (requested) => calls.push(["style", requested]),
     onZoom: (requested) => calls.push(["zoom", requested]),
     onDetails: (requested, button) => calls.push(["details", requested, button]),
@@ -47,30 +60,65 @@ function fixture(presentation = {}) {
   });
   const actions = view.element.children.find((child) => child.className === "catalog-result-actions");
   const onMap = actions.children.find(child => child.classList.contains("catalog-result-on-map"));
-  const controls = actions.children.find(child => child.className === "catalog-result-controls");
-  const mapButton = controls.children.find(child => child.classList.contains("catalog-result-map-action"));
-  const zoomButton = controls.children.find(child => child.classList.contains("catalog-result-zoom"));
-  const styleButton = controls.children.find(child => child.classList.contains("catalog-result-style"));
+  const addButton = actions.children.find(child => child.className === "catalog-result-add");
+  const reveal = actions.children.find(child => child.className === "catalog-result-reveal");
+  const layerActions = actions.children.find(child => child.className === "catalog-result-layer-actions");
+  const menu = layerActions.popoverTargetElement;
+  const removeButton = menu.children.find(child => child.className === "catalog-result-remove");
+  const zoomButton = menu.children.find(child => child.className === "catalog-result-zoom");
+  const styleButton = menu.children.find(child => child.className === "catalog-result-style");
   const status = view.element.children.at(-1);
-  const update = (state = {}) => view.update({ supported: true, retained: false,
+  const update = (state = {}, canReveal = true) => view.update({ supported: true, retained: false,
     removalTarget: state.retained ? { key: "wind", label: "wind.tif", count: 1 } : null,
-    canZoom: true, canStyle: state.retained === true, pendingAction: null, feedback: null, ...state });
+    canZoom: true, canStyle: state.retained === true, pendingAction: null, feedback: null, ...state }, canReveal);
   update();
-  return { view, item, document, calls, actions, controls, onMap, mapButton, zoomButton, styleButton, status, update };
+  return { view, item, document, calls, actions, menu, layerActions, onMap, reveal, addButton, removeButton, zoomButton, styleButton, status, update };
 }
 
 test("result row has separate native map/details buttons without nested buttons", () => {
   const f = fixture();
   assert.equal(f.view.element.tagName, "div");
   assert.equal(f.view.element.getAttribute("role"), "group");
-  assert.equal(f.mapButton.tagName, "button");
+  assert.equal(f.addButton.tagName, "button");
   assert.equal(f.view.detailsButton.tagName, "button");
-  assert.equal(f.mapButton.type, "button");
+  assert.equal(f.addButton.type, "button");
   assert.equal(f.view.detailsButton.getAttribute("aria-controls"), "catalog-item-inspector");
-  f.mapButton.dispatchEvent(new Event("click"));
+  f.addButton.dispatchEvent(new Event("click"));
   assert.deepEqual(f.calls, [["map", f.item]]);
   f.view.detailsButton.dispatchEvent(new Event("click"));
   assert.deepEqual(f.calls.at(-1), ["details", f.item, f.view.detailsButton]);
+});
+
+test("a key-guarded result accepts the complete key in the map action slot", async () => {
+  const f = fixture({}, {view: "key_required", allowed: {view: false}});
+  assert.equal(f.addButton.hidden, true);
+  const entry = f.actions.children.find(child => child.className === "catalog-result-key-entry");
+  const [field, unlock] = entry.children;
+  const [label, instructions] = f.view.element.children.slice(1, 3);
+  const [message, help] = label.children;
+  assert.equal(instructions.hidden, true);
+  help.dispatchEvent(new Event("click"));
+  assert.equal(instructions.hidden, false);
+  assert.match(instructions.children[1].textContent, /wind\.tif/);
+  assert.equal(field.tagName, "textarea");
+  assert.equal(field.rows, 1);
+  assert.equal(unlock.textContent, "Unlock");
+  field.value = "EOLab catalog access key\n-----BEGIN EOLAB CATALOG KEY-----\nexample\n-----END EOLAB CATALOG KEY-----";
+  const block = field.value;
+  entry.dispatchEvent(new Event("submit", {cancelable: true}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.calls, [["unlock", block, f.item]]);
+  assert.equal(field.value, "");
+  f.view.showKeyResult(true);
+  assert.match(message.textContent, /different key/);
+  assert.equal(f.document.activeElement, field);
+  const unavailable = fixture({}, {view: "disabled", allowed: {view: false}});
+  assert.equal(unavailable.actions.children.some(child => child.className === entry.className), false);
+  const permitted = fixture({}, {view: "key_required", allowed: {view: true}});
+  assert.equal(permitted.addButton.hidden, false);
+  permitted.view.showKeyResult(true);
+  assert.equal(permitted.document.activeElement, permitted.addButton);
+  assert.equal(permitted.actions.children.some(child => child.className === entry.className), false);
 });
 
 test("result rows display curated titles and distinguish native vector layers", () => {
@@ -124,32 +172,63 @@ test("nonspatial Catalog results identify their type without enabling map action
   f.update({ supported: getCatalogVisualization(item) !== null });
   assert.equal(presentation.datasetType, "Nonspatial data");
   assert.match(f.view.detailsButton.getAttribute("aria-label"), /Nonspatial data/);
-  assert.equal(f.mapButton.hidden, true);
+  assert.equal(f.addButton.hidden, true);
+  assert.equal(f.layerActions.hidden, true);
   assert.equal(f.zoomButton.hidden, true);
   assert.equal(f.styleButton.hidden, true);
 });
 
-test("state changes preserve controls/focus and keep On map distinct from Remove", () => {
+test("membership changes keep focus on the next available row action", () => {
   const f = fixture(), originalChildren = [...f.actions.children];
-  f.mapButton.focus();
-  assert.equal(f.mapButton.textContent, "Add to map");
-  assert.equal(f.mapButton.getAttribute("aria-label"), "Add to map: future/wind.tif");
+  f.addButton.focus();
+  assert.equal(f.addButton.textContent, "Add to map");
+  assert.equal(f.addButton.getAttribute("aria-label"), "Add to map: future/wind.tif");
   f.update({ pendingAction: { buttonText: "Adding to map...", statusText: "Checking raster" } });
-  assert.equal(f.mapButton.disabled, true);
-  assert.equal(f.mapButton.textContent, "Adding...");
+  assert.equal(f.addButton.getAttribute("aria-disabled"), "true");
+  f.addButton.dispatchEvent(new Event("click"));
+  assert.deepEqual(f.calls, [], "pending Add is focusable and cannot submit twice");
+  assert.equal(f.addButton.textContent, "Adding...");
   assert.equal(f.status.textContent, "Checking raster");
   assert.equal(f.status.getAttribute("aria-live"), "polite");
-  assert.equal(f.mapButton.getAttribute("aria-describedby"), f.status.id);
+  assert.equal(f.addButton.getAttribute("aria-describedby"), f.status.id);
   f.update({ retained: true, feedback: { message: "Raster added to the map." } });
-  assert.equal(f.onMap.hidden, false);
-  assert.equal(f.mapButton.textContent, "Remove from map");
-  assert.equal(f.mapButton.getAttribute("aria-label"), "Remove from map: future/wind.tif");
-  assert.equal(f.mapButton.disabled, false);
-  assert.equal(f.document.activeElement, f.mapButton);
+  assert.equal(f.reveal.hidden, false);
+  assert.equal(f.addButton.hidden, true);
+  assert.equal(f.layerActions.hidden, false);
+  assert.equal(f.removeButton.textContent, "Remove from map");
+  assert.equal(f.removeButton.getAttribute("aria-label"), "Remove from map: future/wind.tif");
+  assert.equal(f.removeButton.disabled, false);
+  assert.equal(f.document.activeElement, f.reveal);
   assert.deepEqual(f.actions.children, originalChildren);
+  f.menu.open = true;
+  f.removeButton.focus();
   f.update();
   assert.equal(f.onMap.hidden, true);
-  assert.equal(f.mapButton.textContent, "Add to map");
+  assert.equal(f.menu.open, false);
+  assert.equal(f.layerActions.hidden, true);
+  assert.equal(f.addButton.textContent, "Add to map");
+  assert.equal(f.document.activeElement, f.addButton);
+});
+
+test("Show in Map layers follows the topmost retained view and its visitor permission", () => {
+  const f = fixture();
+  assert.equal(f.reveal.hidden, true);
+  for (const key of ["temporal-copy-2", "temporal-copy-1"]) {
+    const retained = {retained: true, removalTarget: {key, label: "Rainfall", count: 2}};
+    f.update(retained, false);
+    assert.equal(f.onMap.hidden, false);
+    assert.equal(f.reveal.hidden, true);
+    f.update(retained, true);
+    assert.equal(f.reveal.hidden, false);
+    assert.equal(f.reveal.textContent, "On map", "the map status itself is the compact shortcut");
+    assert.equal(f.onMap.hidden, true, "show the separate status only when the visitor cannot open Map layers");
+    assert.equal(f.reveal.getAttribute("aria-label"), "On map — Show Rainfall in Map layers");
+    assert.equal(f.reveal.getAttribute("aria-controls"), "eomap-map-layers-region");
+    f.reveal.dispatchEvent(new Event("click"));
+  }
+  assert.deepEqual(f.calls, [["reveal", "temporal-copy-2"], ["reveal", "temporal-copy-1"]]);
+  f.update();
+  assert.equal(f.reveal.hidden, true);
 });
 
 test("Style follows Zoom to only for retained Items and does not invoke map or details actions", () => {
@@ -162,8 +241,11 @@ test("Style follows Zoom to only for retained Items and does not invoke map or d
   assert.equal(f.styleButton.textContent, "Style");
   assert.equal(f.styleButton.getAttribute("aria-label"), "Style: future/wind.tif");
   assert.equal(f.styleButton.getAttribute("aria-controls"), "layer-style-editor");
-  assert.deepEqual(f.controls.children.filter(child => child.tagName === "button"),
-    [f.mapButton, f.zoomButton, f.styleButton, f.view.detailsButton]);
+  assert.deepEqual(f.actions.children.filter(child => child.tagName === "button" && !child.hidden),
+    [f.reveal, f.layerActions, f.view.detailsButton]);
+  assert.equal(f.menu.popover, "auto");
+  assert.equal(f.layerActions.getAttribute("aria-controls"), f.menu.id);
+  assert.deepEqual(f.menu.children, [f.zoomButton, f.styleButton, f.removeButton]);
   f.styleButton.focus();
   f.styleButton.dispatchEvent(new Event("click"));
   assert.deepEqual(f.calls, [["style", f.item]]);
@@ -213,7 +295,7 @@ test("errors are visible beside the affected action; retries hide stale errors",
 test("unsupported Items keep details, and source strings are rendered as text", () => {
   const f = fixture({ filename: "<img onerror=alert(1)>", context: null, datasetType: null });
   f.update({ supported: false });
-  assert.equal(f.mapButton.hidden, true);
+  assert.equal(f.addButton.hidden, true);
   assert.equal(f.view.element.children[0].textContent, "<img onerror=alert(1)>");
   assert.equal(f.view.element.children[0].children.length, 0);
   assert.equal(f.view.element.children.length, 3);

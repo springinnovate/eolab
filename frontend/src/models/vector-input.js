@@ -188,7 +188,7 @@ function refreshVectorInput(state, definition, context) {
     if (state.vectorKey && !state.vectors.some(source => source.key === state.vectorKey)) {
         state.vectorKey = "";
         Object.assign(state, createClearedVectorFields(state, definition));
-        state.selectionError = "Add the vector dataset to Map contents, or choose another dataset.";
+        state.selectionError = "Add the vector dataset to Map layers, or choose another dataset.";
     }
 }
 
@@ -404,7 +404,7 @@ class VectorInputView {
         }
         this.description.textContent = state.capturedSource ? "Uses the selected features captured when this setup opened." : captured ? `Uses the original run's selection. ${this.ui.describeFilter(captured.filter)}` :
             source ? state.featureScope === "all" ? "All features are included, regardless of the layer's map filter or visibility."
-                : `Uses the layer's filter when you run the tool. ${this.ui.describeFilter(source.filter)}` : emptyLabel ? "" : "Add a vector dataset to Map contents to choose it here.";
+                : `Uses the layer's filter when you run the tool. ${this.ui.describeFilter(source.filter)}` : emptyLabel ? "" : "Add a vector dataset to Map layers to choose it here.";
         this.status.textContent = state.selectionError || (unavailableFields.length ? `No eligible fields are available for: ${unavailableFields.join(", ")}.` : "");
         try { captureVectorInput(state, this.definition); return true; } catch { return false; }
     }

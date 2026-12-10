@@ -11,6 +11,27 @@ const view = createSavedMapView({
 const record = { slug: "amazon", title: "Amazon", subtitle: "Priorities", view };
 const editToken = "a".repeat(64);
 
+test("one-layer links exchange only shareable settings with the same-site service", async () => {
+  const id = "48b52c91-c1fd-4318-ab60-73820bfb48c3";
+  const layer = {catalogItem: {collection: "survey", id: "regions"}, visible: true, opacity: 0.3,
+    style: {kind: "vector", definition: {color: "#c02945"}}, filter: {enabled: true, match: "all",
+      rules: [{field: "name", operator: "eq", value: "North"}]}};
+  const calls = [];
+  const client = new SavedMapApiClient(async (url, options) => {
+    calls.push({url, options});
+    return Response.json(options.method === "POST" ? {id} : {layer});
+  });
+  assert.equal(await client.createLayerLink(layer), id);
+  assert.deepEqual(await client.getLinkedLayer(id), layer);
+  assert.deepEqual(calls.map(call => call.url), ["/api/saved-maps/layers", `/api/saved-maps/layers/${id}`]);
+  assert.deepEqual(JSON.parse(calls[0].options.body), {layer});
+  assert.ok(calls.every(({options}) => options.credentials === "same-origin" && options.redirect === "error"));
+  await assert.rejects(client.getLinkedLayer("incomplete"), /full link/);
+  await assert.rejects(client.createLayerLink({uploadId: id}), /catalog layer or a drawing/);
+  await assert.rejects(client.createLayerLink({...layer, filter: {rules: [{operator: "intersects", layerId: id}]}}), /Publish map/);
+  assert.equal(calls.length, 2);
+});
+
 test("map passwords travel only in the same-site publication or unlock body", async () => {
   const calls = [];
   const client = new SavedMapApiClient(async (url, options) => {

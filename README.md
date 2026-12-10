@@ -29,7 +29,9 @@ Search the **Catalog** by place name, filename, keyword, author, paper title, or
 
 </details>
 
-In **Map contents**, show, hide, rename, or reorder layers. The first layer draws on top. Duplicate a layer to try a second style or filter and keep both views. Copy a style between compatible layers, and use the legend to show readers what the colors mean.
+Click **+ Add data** to jump straight to catalog search. Use the source name and arrow beside it to switch between **Catalog**, **Your uploads**, and **Shared layers**. In a Catalog result, **On map →** takes you to the layer. Open **Layer actions** to zoom to it, change its style, or remove it. In **Map layers**, drag the grip to change the drawing order, or click it to choose a position. The first layer draws on top. Click a color swatch to open or close that layer’s style. Open **Catalog & rendering** at the foot of either panel to scan the Catalog or check GeoServer. Duplicate a layer to try a second style or filter and keep both views. Copy a style between compatible layers, and use the legend to show readers what the colors mean.
+
+Click **×** at the right end of a layer’s row to remove it from the map. Click the same **×** again to dismiss the row, or choose **Undo** just to its left to restore the layer to its original drawing position.
 
 With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, choose **Choose a tool → More map tools → Show place search**.
 
@@ -40,13 +42,13 @@ The right panel opens at **Choose a tool**. Select an inspection or analysis to 
 
 For a vector layer, choose **Categories** or **Numeric ranges** and select an attribute. Under **No value**, turn on **Style separately** to give features with missing values their own color in the legend.
 
-Use a color gradient for continuous measurements such as rainfall. A percentile stretch reveals differences when a few extreme values dominate. To show the map through dry areas on a flood-depth layer, use **Style one value separately** and set the opacity for `0` to 0%. Use **Add color range** to highlight an interval. For categories such as land-cover classes, you can import names and colors from CSV. [See the style editor.](docs/images/eolab-dynamic-styling.jpg)
+Use a color gradient for continuous measurements such as rainfall. A percentile stretch reveals differences when a few extreme values dominate. To show the map through dry areas on a flood-depth layer, use **+ Exact value** and set the opacity for `0` to 0%. Use **+ Range** to highlight an interval. For categories such as land-cover classes, you can import names and colors from CSV. [See the style editor.](docs/images/eolab-dynamic-styling.jpg)
 
 </details>
 
 ### Inspect a place and compare measurements
 
-Drag to move around the map. To leave an inspection or lasso and pan without selecting anything, choose **Choose a tool → More map tools → Pan map**. Choose **Inspect point** and click the map for raster values and features at that location. Choose a layer in the result to inspect its features. **Lasso features** selects features in one vector layer. Reopen a selection from **Choose a tool → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
+Hold the middle mouse button and drag to pan the map while keeping your current tool active. To use the left mouse button for panning, choose **Choose a tool → More map tools → Pan map**. Choose **Inspect point** and click the map for raster values and features at that location. Choose a layer in the result to inspect its features. **Lasso features** selects features in one vector layer. Reopen a selection from **Choose a tool → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
 
 To show friendly field names, units, or currency in **Features**, choose **Edit units and field names** on the vector layer card. This works even when the layer is hidden. Choose **Download prefilled CSV** to get the layer’s current settings. Keep `field` unchanged, enter friendly names in `display_name`, and save the file as UTF-8 CSV. Choose **Upload edited CSV**, review the changes, then choose **Apply to this layer**. Applying the CSV replaces the display settings for that layer view. To preview changes using a feature’s actual values, open **Edit units and field names** from the Feature inspector.
 
@@ -62,7 +64,7 @@ To sample selected polygons, open **Analyze selected features** and choose **Ins
 
 ### Calculate statistics for an area
 
-Open **Raster statistics** to see a value for one raster or compare several rasters in a plot. The raster name or count opens the layer choices, including hidden rasters. The area name opens choices for a sampling box, selected polygons, or each raster’s full extent. **Values** shows the underlying numbers, and **Download CSV** exports them.
+Open **Raster statistics** to sample the visible raster layers. **Point** starts active. Click the map to read a pixel from each layer. Choose **Sampling box** to place a box and change its width with the slider, the kilometer field, or Alt + scroll over the map. **Vector layer** uses a polygon layer’s filter from Map layers. **Values** shows the numbers behind the plot, and **Download CSV** exports them.
 
 For one row per polygon, run **Data tools → Calculate raster statistics for each polygon**. Choose a raster and a polygon layer, apply the desired layer filter, and download the CSV. Each row has the source feature ID, valid pixel count, mean, minimum, maximum, and sum. Overlapping polygons each include their own pixels. The state column distinguishes polygons with no included cell centers from polygons containing only missing values. Rerun after changing the source selection or filter.
 
@@ -99,9 +101,9 @@ Use **Data tools → Group polygons and calculate field statistics** to group po
 
 ### Follow observations through time
 
-Search the **Catalog** for `type:temporal` and add a layer to the map. In **Map contents**, choose a variable and an available observation. Duplicate the layer to compare two dates or variables.
+Search the **Catalog** for `type:temporal` and add a layer to the map. In **Map layers**, choose a variable and an available observation. Duplicate the layer to compare two dates or variables.
 
-Use the timeline arrows to step through observations or press **Play**. **On map** shows the observation currently displayed. For hourly data, choose **First observation each day** to see daily changes. If several time layers are visible, use **Layer** to choose which one to play.
+Drag the timeline to preview dates across the full series. Release to display an observation, or click the **On map** date to choose one directly. Use the arrows or **Play** to visit every observation or the first available observation of each day, month, or year. Choose **Layer** to switch between visible time layers. Close the timeline with **×**. While a time layer is visible, choose **Timeline** beside **Coordinates** to reopen it.
 
 ![Hourly rainfall over the Atlantic and Africa, with July 1, 2026 at 06:00 UTC selected.](docs/images/eolab-temporal-map.jpg)
 
@@ -115,11 +117,11 @@ For a measure such as the mean, each available observation has equal weight. Che
 
 ### Clip and download a raster
 
-In **Map contents**, select **Download** on the raster you want. Choose **Visible map area** for the view you had when you opened the panel, **Entire raster** for its full extent, or a sampling box or selected polygons. Select **Prepare GeoTIFF**, then **Download GeoTIFF** when it is ready.
+In **Map layers**, select **Download** on the raster you want. Choose **Visible map area** for the view you had when you opened the panel, **Entire raster** for its full extent, or a sampling box or selected polygons. Select **Prepare GeoTIFF**, then **Download GeoTIFF** when it is ready.
 
 In **Data tools**, choose **Clip a raster to an area**, select a raster, and set the area to the visible map, a sampling box, or selected polygons. Choose **Run tool**. When it finishes, download **Clipped raster** from **Runs**. The GeoTIFF keeps the source pixel size and values.
 
-To clip to several polygon layers, open **Map contents → Polygon groups → New polygon group**. Name the group and select its layers. In **Clip a raster to an area**, choose the group under **Analysis area**. The clip uses the combined area of the features selected by each layer's filter, including layers hidden on the map.
+To clip to several polygon layers, open **Map layers → Polygon groups → New polygon group**. Name the group and select its layers. In **Clip a raster to an area**, choose the group under **Analysis area**. The clip uses the combined area of the features selected by each layer's filter, including layers hidden on the map.
 
 <details>
 <summary>See the finished biomass clip and GeoTIFF download</summary>
@@ -132,7 +134,7 @@ To clip to several polygon layers, open **Map contents → Polygon groups → Ne
 
 ### Calculate a raster from several layers
 
-In **Data tools**, choose **Raster calculator** and add rasters from **Map contents** or completed runs. If `a` is last year’s biomass and `b` is this year’s, `max(0, b - a)` maps gains and sets losses to zero.
+In **Data tools**, choose **Raster calculator** and add rasters from **Map layers** or completed runs. If `a` is last year’s biomass and `b` is this year’s, `max(0, b - a)` maps gains and sets losses to zero.
 
 For a threshold mask, enter `a < 25`. Cells below 25 become 1, cells at or above 25 become 0, and missing cells stay NoData. Use `a >= 25` to select the other side of the cutoff.
 
@@ -141,6 +143,46 @@ Choose a resampling method for each input, an analysis area, and an output grid.
 To open a downloaded calculator GeoTIFF in another application, use a reader that supports ZSTD compression.
 
 ### Run environmental models
+
+**Map monthly actual evapotranspiration** estimates the millimetres of water returned
+to the atmosphere during a calendar month. In Data tools choose a study polygon
+and the prepared raster for the month. Run with **Change in vegetation greenness**
+set to zero for observed conditions. Try +0.1 on the same polygon and input to
+explore a greener canopy under the same weather. Inspect total AET, plant
+transpiration, soil evaporation and wet-canopy evaporation using **Show on map**.
+
+From a checkout with NumPy, Rasterio and the Earth Engine Python API installed,
+an operator with an authenticated Earth Engine project can prepare a KAZA month
+with the [monthly input tool](scripts/prepare_monthly_aet.py), then scan the
+output under the catalog's GeoTIFF root. The calculation runs offline after admission.
+
+```sh
+PYTHONPATH=src python scripts/prepare_monthly_aet.py --project YOUR_EE_PROJECT --month 2026-08 \
+  --bounds 18.46 -21.47 29.41 -13.03 --output monthly-aet-inputs-2026-08.tif
+```
+
+The input is one floating-point GeoTIFF with NaN NoData, physical values, no
+scale/offset and an `AET_MONTH=YYYY-MM` tag. Its six band descriptions, in order,
+are `ndvi` (−1 to 1), `air_temperature_c` (−90 to 65 °C), `relative_humidity`
+(0 to 1), `net_radiation_mj_m2_day` (mean net MJ/m²/day),
+`optimum_temperature_c` (above 0 and up to 65 °C), and `maximum_fapar`
+(above 0 and up to 1). A prepared scenario raster can replace any of these
+inputs on a common grid. The default tool retains good-quality, snow-free MODIS
+land observations on the native ~1 km grid. It interpolates ERA5-Land weather
+and the two coarser OpenET vegetation climatologies onto that grid. Relative
+humidity is estimated from monthly mean air and dew-point temperatures.
+[MODIS vegetation](https://developers.google.com/earth-engine/datasets/catalog/MODIS_061_MOD13A3)
+· [ERA5-Land weather](https://developers.google.com/earth-engine/datasets/catalog/ECMWF_ERA5_LAND_MONTHLY_AGGR)
+· [OpenET climatologies](https://github.com/Open-ET/openet-ptjpl/blob/main/openet/ptjpl/image.py)
+
+This monthly adaptation of PT-JPL applies vegetation, temperature and humidity
+constraints to mean daily net radiation, assumes zero monthly ground heat
+storage, and integrates over the actual calendar days at 2.45 MJ per mm of
+water per square metre. Missing or unusable inputs are NoData. A valid cell with
+zero available energy has zero AET. Using monthly means smooths short rain and
+drying events. Humidity determines the wet-canopy fraction. Estimating downstream
+supply also requires tracking rainfall, inundation, water storage and river flow.
+[PT-JPL method](https://doi.org/10.1016/j.rse.2007.06.025)
 
 **Compare storm runoff with a forest scenario** takes a study polygon and storm rainfall in millimetres.
 Choose a second polygon to limit the forest scenario, or keep **Entire study area**.
@@ -165,21 +207,6 @@ to display the catchment and the requested and snapped points.
 For this tool, add `--outlet-routing` to the installer command above and scan the catalog.
 The two global 30 arc-second grids are HydroSHEDS v1.1 drainage direction and accumulated
 upstream cells. [HydroSHEDS data, attribution and license](https://www.hydrosheds.org/products/hydrosheds)
-
-**Estimate direct storm runoff** takes study area polygons, a single-band
-curve-number raster on a WGS84 geographic or projected grid, and the total
-rainfall for one storm in millimetres. Use curve numbers greater than 0 and
-at most 100 after the raster's scale and offset are applied. Choose values for
-the land cover and pre-storm wetness you want to test. The result table
-reports generated runoff volume (m³), area-weighted runoff depth (mm), and
-the area with valid curve numbers (ha). The depth GeoTIFF preserves missing
-data. Overlapping polygons count once, and boundary cells contribute their
-intersecting ground area. [Curve-number event equation](https://www.hec.usace.army.mil/confluence/hmsdocs/hmstrm/canopy-surface-infiltration-and-runoff-volume/infiltration/scs-curve-number-loss-model)
-
-To try the synthetic example, add the [1 km² study area](tests/fixtures/storm_runoff/example-area.gpkg)
-and [curve-number raster](tests/fixtures/storm_runoff/example-cn75.tif) to EOLab.
-Choose both in the tool and enter **50 mm** of rainfall. The expected result
-is **9.287 mm** of runoff and **9,287 m³** generated over **100 ha**.
 
 **Upstream and downstream area** traces flow around selected polygons. Choose
 a polygon layer and an elevation raster with square cells. Turn on **Upstream**
@@ -232,16 +259,19 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 
 ### Draw, upload, and share
 
-- **Sketch a boundary.** Choose **Map contents → Draw polygon**, draw the outline, add notes, and save. Use **Download** on the layer card to keep a GeoJSON copy.
+- **Sketch a boundary.** Choose **Map layers → New drawing layer**, name the layer, then choose **Add polygon**. Draw the outline, add notes, and save. Use **Download** on the layer card to keep a GeoJSON copy.
 - **Bring a project boundary.** Under **Your uploads**, add a GeoJSON file or a GeoPackage containing one polygon layer to keep its attributes. Filter the layer to a country, watershed, or project group and use that selection for statistics or a model.
-- **Reshape a copy.** In **Map contents**, duplicate a GeoPackage polygon layer, choose **Edit geometry**, then click a polygon. Drag its vertices, click an edge to insert one, or hover or focus a vertex and press **Delete**. **Save changes** keeps the edited layer in your browser’s private uploads. Each save uses a file slot for seven days.
-- **Collect observations together.** Create a shared polygon layer or join one with a share code and contributor name. Everyone can see saved contributions and edit their own. **Share layer** makes a private drawing available for collaboration. Saved drawings and their filters can also define an analysis area.
+- **Share one layer.** In **Map layers**, open the layer’s **More actions** (•••) menu and choose **Share layer link**. Opening the link adds that view to the recipient’s map with its style, field filters, and selected observation. Catalog layers use the recipient’s own catalog access. Sharing a drawing saves its committed polygons on this site. If a filter uses another polygon layer, use **Publish map** to share the layers together.
+- **Reshape a copy.** In **Map layers**, duplicate a GeoPackage polygon layer, choose **Edit geometry**, then click a polygon. Drag its vertices, click an edge to insert one, or hover or focus a vertex and press **Delete**. **Save changes** keeps the edited layer in your browser’s private uploads. Each save uses a file slot for seven days.
+- **Collect observations together.** Create a shared polygon layer or join one with a share code and contributor name. Everyone can see saved contributions and edit their own. **Invite contributors** makes a private drawing available for collaboration. On a shared drawing, choose **Copy join code** to invite someone else. Saved drawings and their filters can also define an analysis area.
 - **Publish a map.** Choose **Publish map**, enter a title and link name, and choose what visitors can use, including **Style editing** and **Run models**. Select **Review and publish** to check the datasets and their licenses, then share the **Shared map link**. Keep the **Private edit link** safe. Anyone with it can edit the map and use **Save changes for everyone** to update the map at the same link.
 
 <details>
 <summary>Which files stay private, what expires, and what a download includes</summary>
 
-A drawing stays on this device until you share its layer or save it through **Planning tools**. A published map or planning tool linked to a saved drawing lets others read the latest polygons. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer, even those hidden by its filter.
+A drawing stays on this device until you share its layer or save it through **Planning tools**. Anyone with a layer link, published map, or planning tool linked to a saved drawing can read all its saved polygons, including those hidden by a filter. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer.
+
+By default, the site keeps the 1,000 newest layer links. At that limit, creating a new link expires the oldest one. Opening a link or sharing the same settings again keeps its original place in that order. If a link expires, ask the sender to share the layer again. Anyone who already added the layer keeps it on their map.
 
 Private uploads are available to the uploading browser for seven days. **Your uploads** shows the limits for your site. The defaults are 100 files and 500 MiB per browser, including polygon files and reference masks. Uploaded GeoJSON counts toward the limit at its converted GeoPackage size.
 
@@ -296,7 +326,7 @@ Before upgrading, [check which published maps need attention](scripts/saved-map-
 
 A site administrator can issue, replace, or revoke a **Private edit link** in **Published maps** at `/admin-eolab`.
 
-If **Map contents** reports a missing drawing position after an upgrade, keep the affected browser’s site data. Reopen the same site on the previous version. In that browser, download each drawing layer as GeoJSON and save a change to the layer order before upgrading again.
+If **Map layers** reports a missing drawing position after an upgrade, keep the affected browser’s site data. Reopen the same site on the previous version. In that browser, download each drawing layer as GeoJSON and save a change to the layer order before upgrading again.
 
 Back up the Docker volumes and keep their names and the database password. Let active runs finish. Stop the old `app`, `jobs`, and `processing-worker` containers before starting replacements. Run one `processing-worker` supervisor container per site and use separate volumes for each deployment. Compose uses the old `EOLAB_PROCESSING_WORKER_COUNT` value until you set `EOLAB_WORKER_COUNT`. Previously, all Processing workers shared a two-CPU limit. Each can now use up to `EOLAB_CPUS_PER_WORKER`, so sites with several workers may use more CPU.
 
@@ -343,7 +373,7 @@ python scripts/prepare_temporal_stack.py build rainfall/stack.yaml
 
 The first command shows dates found in filenames and acquisition or observation tags. Confirm the suggestions, choose what each raster measures, then edit `stack.yaml`. Fill in the variable ID, title and units. The draft keeps conflicting clues beside the affected file. For snapshots choose `year`, `month`, `day` or `timestamp`. For means and totals choose `calendar_year`, `calendar_month`, `calendar_day` or `explicit`. Quote dates such as `"2024"` or `"2024-06"`. Exact timestamps need a timezone. For explicit intervals use e.g. `time: {start: "2024-05-01", end: "2024-10-01"}`; the end is exclusive.
 
-Check the edited manifest, then build it. All observations must share a north-up grid and compatible stored values, units and NoData. If a GeoTIFF declares a time operation in its CF `cell_methods` tag, it must match the manifest (`point` for snapshots, `mean` for means, or `sum` for totals). Gaps are allowed. The build publishes `catalog.sqlite` and `dataset.yaml` beside the original files and requires a filesystem supporting hard links. Both commands protect existing outputs. To add observations, prepare a complete replacement archive between calculations, retain its dataset ID and rescan. Place the complete folder under the data mount and run a Catalog scan. Choose the layer in Map contents to select dates or press **Play**.
+Check the edited manifest, then build it. All observations must share a north-up grid and compatible stored values, units and NoData. If a GeoTIFF declares a time operation in its CF `cell_methods` tag, it must match the manifest (`point` for snapshots, `mean` for means, or `sum` for totals). Gaps are allowed. The build publishes `catalog.sqlite` and `dataset.yaml` beside the original files and requires a filesystem supporting hard links. Both commands protect existing outputs. To add observations, prepare a complete replacement archive between calculations, retain its dataset ID and rescan. Place the complete folder under the data mount and run a Catalog scan. Choose the layer in Map layers to select dates or press **Play**.
 
 <details>
 <summary>Add dataset descriptions, citations, and supporting files</summary>
@@ -356,7 +386,9 @@ Folder access declarations use `eolab-access.yaml` under `restricted_by_license/
 
 For a layer that anyone can view and analyze, set both `view` and `analyze` to `public` in its provider declaration. Omitted uses inherit the folder defaults. Set `downloads` to `key_required` for keyed original-file access. Visitors can inspect fields and use the polygons in calculations. Without download access, Lasso and selection outlines show locations for selected areas, and clicking the map returns fields and bounds.
 
-In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group and a recipient, and issue the key. Copy the entire block and deliver it privately. Recipients choose **Enter access key** in the Catalog actions menu. Each redemption lasts up to 12 hours in the browser session. Replacing or revoking a key immediately ends access from that key.
+In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group and a recipient, and issue the key. Copy the entire block and deliver it privately. Recipients can paste it into a locked catalog result and choose **Unlock**, or choose **Enter access key** in the Catalog actions menu. **How to get a key** gives them a request to send to their catalog administrator.
+
+EOLab remembers access in the same browser profile across restarts. Each visit renews it for a year. An issued key's expiration, replacement, or revocation ends its access immediately. To forget all catalog keys on this browser, choose **Catalog actions → Enter access key → End catalog access**. Sharing a map keeps your personal catalog key private.
 
 Saved calculation results inherit the access requirements of their original datasets, including inputs from earlier runs. Viewing a summary requires analysis access. Exporting original values, such as a clipped raster, also requires download access. After a key expires or is revoked, those permissions are checked again when opening a result, preview, or download. An older result whose inputs cannot be identified must be run again.
 

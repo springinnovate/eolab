@@ -11,18 +11,23 @@
   <script type="module">
     import L from "leaflet";
     import "leaflet/dist/leaflet.css";
-    import { createSingleWorldMap } from "../src/map.js";
+    import { addBottomLeftMapButton, createSingleWorldMap } from "../src/map.js";
+    import { addMapCoordinateGuide } from "../src/map-coordinate-guide.js";
+    import { addMapRenderStatus } from "../src/map-layers/map-render-status.js";
     import { RasterHistogramControlsView } from "../src/raster/histogram-controls-view.js";
-    import { DEFAULT_RASTER_STYLE } from "../src/raster/style.js";
+    import { DEFAULT_RASTER_STYLE, DEFAULT_RASTER_PALETTE_NAME } from "../src/raster/style.js";
     import { RASTER_STATISTICS } from "./raster/fixtures.js";
+    import { ObservationAxis } from "../src/raster/observation-axis.js";
     import { TemporalScrubber } from "../src/raster/temporal-scrubber.js";
     import { OnMapLegend } from "../src/map-layers/on-map-legend.js";
-    import { initializeCatalogPaneControls } from "../src/catalog-pane-controller.js";
+    import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
+    import { CatalogSearchSuggestions } from "../src/catalog-search-suggestions.js";
     import { EomapLayoutController } from "../src/eomap-layout-controller.js";
     import { bindPanelFadeSettings } from "../src/panel-fade-settings.js";
     import { SavedMapViewLocalStorage } from "../src/saved-map-view/local-storage.js";
     import { MapInspectionController } from "../src/map-inspection-controller.js";
     import { MapLayerStackView } from "../src/map-layers/layer-stack-view.js";
+    import { RasterAppearanceControlsView } from "../src/raster/appearance-controls-view.js";
     import { MapLayerStyleEditor } from "../src/map-layers/style-editor.js";
     import { ModelsController } from "../src/models/controller.js";
     import { ModelsView } from "../src/models/view.js";
@@ -40,29 +45,76 @@
       if (!condition) throw new Error(message);
     }
 
-    /** Check that drawing an observation keeps the timeline and Play button in place.
-     * @returns {void}
-     * @throws {Error} If clearing the loading message moves or resizes the widget.
+    /** Check that timeline transitions preserve the map controls and the position of Play.
+     * @returns {Promise<void>} Completion after the map has laid out each state.
+     * @throws {Error} If a control changes position or the timeline cannot be reopened.
      */
-    function checkTimelineLoading() {
+    async function checkTimelineLoading() {
       const root = document.querySelector("#temporal-scrubber");
+      const map = createSingleWorldMap(L, {
+        initialView: {latitude: 0, longitude: 0, zoom: 2},
+        basemap: {url: L.Util.emptyImageUrl, attribution: "Test map"},
+      });
+      const openButton = document.querySelector("#open-map-timeline");
+      addBottomLeftMapButton(L, map, openButton);
+      const coordinates = addMapCoordinateGuide(L, map).getContainer();
+      const status = addMapRenderStatus(L, map, () => {});
+      status.update({phase: "loading", total: 7, loaded: 2, failed: 0});
+      const corners = [coordinates, document.querySelector(".eolab-basemap-control select"), document.querySelector(".map-render-status")];
+      await document.fonts.ready;
+      await settleLayout();
+      const original = corners.map(control => control.getBoundingClientRect());
+      /** Compare all three controls with their positions before the first temporal layer.
+       * @return {void}
+       * @throws {Error} If any control moved horizontally or vertically.
+       */
+      function checkCorners() {
+        corners.forEach((control, i) => {
+          const box = control.getBoundingClientRect();
+          check(box.x === original[i].x && box.y === original[i].y,
+            `${control.textContent.trim()} moved from (${original[i].x}, ${original[i].y}) to (${box.x}, ${box.y}) with the timeline ${root.hidden ? "collapsed" : "open"}`);
+        });
+      }
       const play = root.querySelector('[data-timeline="play"]');
       const dates = ["2000-01-02T01:00:00Z", "2000-01-02T02:00:00Z"];
       const timeline = new TemporalScrubber(root, {
-        selectTime: async () => {}, selectMonth: async () => {}, prepare: async () => null,
+        openButton, selectTime: async () => {}, prepare: async () => null,
       });
       try {
         timeline.setLayers([{key: "rain", visible: true, opacity: 1, timeline: {
+          axis: new ObservationAxis({times: [[Date.parse(dates[0]) / 1000, 3600, 2]]}),
           name: "Rainfall", variable: "rain", variableLabel: "Rain", times: dates, time: dates[0],
           months: ["2000-01"], month: "2000-01", loading: false, error: null, layerName: "first",
         }}]);
+        await settleLayout();
+        checkCorners();
         const loading = root.getBoundingClientRect();
         const playTop = play.getBoundingClientRect().top;
         timeline.setMapStatus({phase: "complete"}, new Map([["rain", {variable: "rain", time: dates[0]}]]));
         const drawn = root.getBoundingClientRect();
         check(drawn.height === loading.height && drawn.top === loading.top && play.getBoundingClientRect().top === playTop,
           "The timeline or its Play button moved when the raster finished loading");
-      } finally { timeline.destroy(); }
+        root.querySelector("[data-timeline=jump]").click();
+        await settleLayout();
+        checkCorners();
+        const close = root.querySelector("[data-timeline=close]");
+        const closeTop = close.getBoundingClientRect().top;
+        close.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}));
+        check(close.getBoundingClientRect().top === closeTop, "The timeline’s × moved away from the pointer before release");
+        close.click();
+        const opener = openButton.getBoundingClientRect();
+        const coordinateBox = coordinates.getBoundingClientRect();
+        check(root.hidden && !openButton.hidden && document.activeElement === openButton &&
+          opener.left > coordinateBox.right && opener.left - coordinateBox.right <= 8 && opener.top === coordinateBox.top,
+          "The timeline did not collapse to a focused button next to Coordinates");
+        checkCorners();
+        openButton.click();
+        check(!root.hidden && openButton.hidden && document.activeElement === close, "The timeline did not reopen with keyboard focus");
+        checkCorners();
+        timeline.setLayers([{key: "ordinary", visible: true, opacity: 1}]);
+        check(root.hidden && openButton.hidden, "An ordinary raster exposed timeline controls");
+        checkCorners();
+      } finally { timeline.destroy(); map.remove(); }
     }
 
     /** Wait for layout and the existing sidebar transition to settle.
@@ -120,7 +172,7 @@
     }
 
     /** Check map centering between the panels and keyboard access to the legend's hide and restore controls.
-     * @param {MapInspectionController} inspection Mounted right panel with the Style tool selected.
+     * @param {MapInspectionController} inspection Mounted right panel with a retained histogram.
      * @returns {void}
      * @throws {Error} If the map is off-center or a legend action loses focus or changes the active tool.
      */
@@ -156,8 +208,8 @@
         command.click();
         check(!legend.root.hidden && inspection.activeTool === "home" && document.activeElement === legend.collapse,
           "Show legend did not restore the legend and its keyboard focus");
-        directoryButton("map-inspection-tab-style").click();
-        check(inspection.activeTool === "style", "Restoring the map legend lost the retained Style editor");
+        directoryButton("map-click-histogram").click();
+        check(inspection.activeTool === "histogram", "Restoring the map legend lost the retained histogram");
       } finally {
         legend.remove();
         map.remove();
@@ -420,7 +472,7 @@
     }
 
     /** Check that open views stay accessible in the directory when several tasks are in progress.
-     * @param {MapInspectionController} dock Mounted map inspection panel with Style open.
+     * @param {MapInspectionController} dock Mounted map inspection panel.
      * @returns {Promise<void>} Resolves after navigating and closing independent views.
      * @throws {Error} If labels, focus, active work or reachable directory actions are lost.
      */
@@ -445,11 +497,11 @@
         "The retained Data tools entry lost its named setup");
       const feature = directoryButton("map-inspection-tab-feature");
       check(feature.getAttribute("aria-description") === "New results", "Unseen feature results need an accessible cue");
-      const editor = directoryButton("map-inspection-tab-style");
-      check(editor.getAttribute("aria-label") === "Style Land cover", "The retained style editor lost its layer name");
-      editor.focus();
-      editor.click();
-      check(dock.activeTool === "style" && home.hidden && isReachable(back), "Returning to Style left the directory visible");
+      const filter = directoryButton("map-inspection-tab-filter");
+      check(filter.getAttribute("aria-label").includes("Survey plots"), "The retained filter lost its layer name");
+      filter.focus();
+      filter.click();
+      check(dock.activeTool === "filter" && home.hidden && isReachable(back), "Returning to the layer filter left the directory visible");
       directoryButton("open-settings").click();
       dock.showRasterClips();
       const closeSettings = directoryButton("close-settings");
@@ -473,7 +525,7 @@
       dock.hideAnnotations();
       dock.hidePlanning();
       dock.hideFilter();
-      directoryButton("map-inspection-tab-style").click();
+      directoryButton("map-click-histogram").click();
     }
 
     /** Check keyboard navigation and draft retention across Data tools pages and map views.
@@ -553,10 +605,10 @@
       }
     }
 
-    /** Check panel close icon placement, collapse and restore, then close tasks in the directory.
+    /** Check the two panels' Hide and Show controls, then close tasks in the directory.
      * @param {MapInspectionController} inspection Mounted map inspection panel.
-     * @returns {Promise<void>} Resolves with the retained Style editor open.
-     * @throws {Error} If a close icon is misaligned, a control is unreachable, or the wrong tool or focus returns.
+     * @returns {Promise<void>} Resolves once the filter is restored independently of Settings and the histogram.
+     * @throws {Error} If a control is clipped or unreachable, or the wrong task or focus returns.
      */
     async function checkPanelDisclosures(inspection) {
       const collapseLeft = document.querySelector("#collapse-panel"), expandLeft = document.querySelector("#open-panel");
@@ -609,33 +661,18 @@
       chooser.focus();
       chooser.click();
       check(document.activeElement === heading && !home.hidden, "Choose a tool did not focus the directory heading");
-      const targetSize = matchMedia("(pointer: coarse)").matches ? 44 : 34;
-      const chevron = getComputedStyle(document.querySelector("#toggle-map-layers"), "::after");
-      // The chevron rotates about its center. Include its translation when measuring from the row's inner edge.
-      const chevronCenterInset = parseFloat(chevron.right) + parseFloat(chevron.transformOrigin) -
-        new DOMMatrixReadOnly(chevron.transform).e;
       const leftButton = collapseLeft.getBoundingClientRect();
-      const icon = collapseLeft.querySelector("svg").getBoundingClientRect();
       const leftHeader = collapseLeft.closest("header").getBoundingClientRect();
-      const inset = leftHeader.right - (icon.left + icon.right) / 2;
-      check(icon.width === 20 && icon.height === 20, `Map contents close icon is ${icon.width} × ${icon.height}, expected 20 × 20`);
-      check(Math.abs(inset - chevronCenterInset) < 1,
-        `Map contents close icon center is ${inset}px from its edge, the workspace chevron is ${chevronCenterInset}px`);
-      check(Math.abs((leftButton.top + leftButton.bottom) - (icon.top + icon.bottom)) < 1, "Map contents close icon is off center");
-      check(leftButton.width === targetSize && leftButton.height === targetSize &&
-        leftButton.left >= leftHeader.left && leftButton.right <= leftHeader.right,
-        `Map contents must keep its full ${targetSize}px close target inside the header`);
+      check(collapseLeft.textContent.trim() === "Hide panel" && isReachable(collapseLeft) &&
+        leftButton.width >= 32 && leftButton.height >= 24 && leftButton.left >= leftHeader.left &&
+        leftButton.right <= leftHeader.right + 1, "The left Hide panel button is clipped or unnamed");
       const rightButton = collapseRight.getBoundingClientRect(), header = collapseRight.closest("header").getBoundingClientRect();
       check(collapseRight.textContent.trim() === "Hide panel" && rightButton.width >= 32 && rightButton.height >= 24 &&
         rightButton.left >= header.left && rightButton.right <= header.right + 1, "The Hide panel button is clipped or unnamed");
       collapseLeft.click();
-      inspection.showStyle("Land cover");
+      inspection.showFilter("Land cover");
       await settleLayout();
       check(isReachable(expandLeft) && isReachable(collapseRight) && isReachable(chooser), "One panel covers the other panel's controls");
-      const style = directoryButton("map-inspection-tab-style");
-      check(style.getAttribute("aria-label") === "Style Land cover" && isReachable(directoryButton("close-layer-style")),
-        "The retained Style task lost its layer or close action");
-      style.click();
       inspection.showRasterClips();
       await settleLayout();
       const clipHeading = document.querySelector("#raster-clips-panel h2"), firstWord = document.createRange();
@@ -670,70 +707,162 @@
       closeHistogram.click();
       check(!closeHistogram.checkVisibility() && !home.hidden && document.activeElement === heading, "Closing the histogram lost home focus");
       directoryButton("close-settings").click();
-      directoryButton("map-inspection-tab-style").click();
-      check(inspection.activeTool === "style" && isReachable(chooser), "Closing a task lost the retained Style editor");
+      directoryButton("map-inspection-tab-filter").click();
+      check(inspection.activeTool === "filter" && isReachable(chooser), "Closing a task lost the retained layer filter");
     }
 
-    /** Check where a long catalog filename begins and ends in a rendered Map contents row.
+    /** Check that a compact layer row keeps the complete catalog filename, layer type and horizontal style button aligned.
+     * @param {HTMLElement} row First rendered layer row.
+     * @param {string} filename Expected complete source name.
      * @returns {void}
-     * @throws {Error} If the filename drops below the controls, overflows the row or leaves the pencil on its own line.
+     * @throws {Error} If the row spacing or style controls change, the filename is lost, or the layer commands wrap.
      */
-    function checkMapLayerFilename() {
-      const filename = "avoided_sdwa_health_costs_raster_projected_coged.tif";
-      const view = new MapLayerStackView(document);
-      view.render([{
-        key: "health-costs", label: filename, item: { collection: "rasters", id: "health-costs" },
-        datasetKind: "raster", isCustom: false, visible: true, opacity: 1, legend: null, error: null,
-      }], null);
-      const row = document.querySelector("#raster-layer-list > li");
+    function checkMapLayerFilename(row, filename) {
       const checkbox = row.querySelector('[data-layer-action="visibility"]');
-      const labels = [...checkbox.labels];
-      check(labels.map(label => label.textContent).join("") === filename, "The visibility label lost part of the filename");
-      const lines = labels.flatMap(label => {
-        const range = document.createRange();
-        range.selectNodeContents(label);
-        return [...range.getClientRects()];
-      });
-      const firstLine = lines[0];
-      const lastLine = lines.at(-1);
-      const checkboxBounds = checkbox.getBoundingClientRect();
-      check(firstLine && firstLine.left >= checkboxBounds.right &&
-        firstLine.top < checkboxBounds.bottom && firstLine.bottom > checkboxBounds.top,
-        "The filename must start beside the visibility checkbox");
+      const name = row.querySelector('[data-layer-action="name"]');
+      const swatch = row.querySelector('[data-layer-action="style"]');
+      check(checkbox.getAttribute("aria-label").includes(filename) && name.textContent === filename &&
+        name.getAttribute("aria-label").includes(filename), "The visibility or layer actions lost the complete filename");
+      const zoomButton = row.querySelector('[data-layer-action="zoom"]');
+      const [eye, zoom, title, style] = [checkbox, zoomButton, name, swatch].map(control => control.getBoundingClientRect());
+      check(eye.right <= zoom.left && zoom.right <= title.left && zoom.left - eye.right <= 2 && title.right <= style.left && title.bottom > eye.top && title.top < eye.bottom &&
+        isReachable(swatch), "The filename overlaps its visibility or style control");
+      const key = swatch.querySelector(".map-layer-color-key").getBoundingClientRect();
+      const pencil = swatch.querySelector(":scope > svg").getBoundingClientRect();
+      check(key.width > 0 && pencil.width > 0 && key.right <= pencil.left &&
+        Math.abs((key.top + key.bottom - pencil.top - pencil.bottom) / 2) <= 1,
+        "The layer color and its edit pencil must sit side by side");
+      const [toolbar, nextRow, kind] = [document.querySelector("#map-layers-toolbar"), row.nextElementSibling,
+        row.querySelector(".map-layer-kind")].map(element => element.getBoundingClientRect());
       const rowBounds = row.getBoundingClientRect();
-      check(lines.every(line => line.left >= rowBounds.left && line.right <= rowBounds.right), "The filename overflows its card");
-      const renameBounds = row.querySelector('[data-layer-action="rename"]').getBoundingClientRect();
-      check(lastLine.top < renameBounds.bottom && lastLine.bottom > renameBounds.top, "Rename must sit on the last line of the filename");
-      view.unbind();
+      check(Math.abs(rowBounds.top - toolbar.bottom) <= 1, "The first layer must sit directly below the toolbar");
+      check(kind.top >= title.bottom - 1, "The layer type takes space away from the layer name");
+      const pitch = nextRow.top - rowBounds.top;
+      check(matchMedia("(pointer: coarse)").matches ? pitch >= 44 : Math.abs(pitch - 34) <= 1,
+        `Layer rows have an unexpected spacing of ${pitch}px`);
+      const more = row.querySelector('[data-layer-action="details"]');
+      const menu = row.querySelector(".map-layer-details");
+      name.click();
+      check(menu.hidden, "The layer name opened More actions");
+      more.click();
+      const commands = [...menu.querySelectorAll("button")].filter(button => button.offsetWidth);
+      const boxes = commands.map(button => button.getBoundingClientRect());
+      check(commands.every(button => button.textContent.trim() && button.querySelector("svg")) &&
+        boxes.every((box, i) => box.width > menu.clientWidth * .9 && (!i || box.top >= boxes[i - 1].bottom - 1)),
+        "More must present a vertical list of labeled, full-width icon commands");
+      check(commands.at(-1).dataset.layerAction === "remove", "Remove must come last");
+      more.click();
     }
 
-    /** Check that dismissing background Style leaves the layer list at its reading position.
-     * @param {MapInspectionController} inspection Mounted Map tools dock.
-     * @param {HTMLElement} contents Scrollable Map contents with a real layer at the top.
+    /** Check the visible gradient, its scale and editable stop rows in an open raster editor.
+     * @param {HTMLElement} sheet Layer editor showing stops at 100, 700 and 1900.
      * @returns {void}
-     * @throws {Error} If closing Style moves Map contents or loses focus on Settings.
+     * @throws {Error} If the controls leave the card, wrap or misrepresent the scale.
      */
-    function checkBackgroundStyleClose(inspection, contents) {
+    function checkRasterCardLayout(sheet) {
+      const reset = sheet.querySelector("#reset-raster-style");
+      const minimum = sheet.querySelector("#raster-minimum");
+      const stops = minimum.closest("details");
+      const ramp = sheet.querySelector("#raster-legend");
+      check(stops.open && stops.querySelector("summary").textContent === "Color stops" && minimum.checkVisibility(),
+        "Opening Style raster must show the editable color stops");
+      check(getComputedStyle(sheet.querySelector("#raster-appearance-controls")).position === "static" &&
+        sheet.scrollWidth <= sheet.clientWidth, "Raster controls must fit inside the layer editor");
+      /** @param {Element} element Rendered control. @returns {DOMRect} Viewport bounds. */
+      const rect = element => element.getBoundingClientRect();
+      /** @param {Element} element Rendered control. @returns {number} Vertical center. */
+      const center = element => rect(element).y + rect(element).height / 2;
+      check(sheet.querySelector("header").innerText.trim() === "Style raster" &&
+        Math.abs(center(sheet.querySelector("#layer-style-title")) - center(reset)) < 2,
+        "The layer name and Reset style must share the row below Style raster");
+      for (const name of ["minimum", "midpoint", "maximum"]) {
+        const cells = [sheet.querySelector('label[for="raster-' + name + '"]'),
+          ...["", "-color", "-opacity"].map(suffix => sheet.querySelector("#raster-" + name + suffix))];
+        check(cells.every((cell, i) => Math.abs(center(cell) - center(cells[0])) < 2 &&
+          (i === 0 || rect(cell).left >= rect(cells[i - 1]).right)), "A color stop wrapped or lost its column");
+      }
+      const middle = sheet.querySelector("#raster-legend-midpoint");
+      check(Math.abs(rect(middle).left + rect(middle).width / 2 - rect(ramp).left - rect(ramp).width / 3) < 2,
+        "The midpoint label must line up with the corresponding gradient color");
+      stops.querySelector("summary").click();
+      check(!stops.open && ramp.checkVisibility() && middle.checkVisibility(),
+        "Collapsing Color stops must keep the gradient and its scale visible");
+      stops.querySelector("summary").click();
+    }
+
+    /** Exercise the real layer swatch and companion while Settings stays open on the right.
+     * @param {MapInspectionController} inspection Mounted Map tools dock.
+     * @param {MapLayerStackView} view Rendered layer list receiving the editor's open state.
+     * @param {import("../src/map-layers/layer-stack-view.js").MapLayerStackSnapshot[]} layers Ordered retained raster snapshots.
+     * @param {HTMLElement} contents Scrollable Map layers with the editable layer at the top.
+     * @returns {void}
+     * @throws {Error} If the wrong layer opens, a dismissal changes Settings, or background removal moves focus or the layer list.
+     */
+    function checkLayerStyleCompanion(inspection, view, layers, contents) {
       const opener = contents.querySelector('[data-layer-action="style"]');
-      const editor = new MapLayerStyleEditor({ inspection,
-        mapLayers: { snapshots: () => [{ key: opener.dataset.layerKey, label: "Health costs", visible: true, opacity: 1 }] },
-        rasterViewer: { openStyle: () => true, refreshStyle() {}, closeStyle() {} },
+      const appearance = new RasterAppearanceControlsView(document);
+      const style = {...DEFAULT_RASTER_STYLE, minimum: 100, midpoint: 700, maximum: 1900};
+      let retained = layers;
+      const editor = new MapLayerStyleEditor({
+        mapLayers: { snapshots: () => retained },
+        onTargetChange: key => view.setStyleTarget(key), getDrawingAppearance: () => null,
+        rasterViewer: {
+          openStyle() { appearance.setActiveRasterAvailable(true); appearance.setAppearanceMode("continuous"); return true; },
+          refreshStyle() { appearance.setStyle(style, DEFAULT_RASTER_PALETTE_NAME); },
+          closeStyle() { appearance.setActiveRasterAvailable(false); },
+        },
       });
+      view.bind({onStyle: key => editor.toggle(key)});
       try {
-        opener.focus();
-        editor.open(opener.dataset.layerKey);
         directoryButton("open-settings").click();
-        contents.scrollTop = contents.scrollHeight;
+        opener.focus();
+        opener.click();
+        const sheet = document.querySelector("#layer-style-editor");
+        check(sheet.matches(":popover-open") && document.querySelector("#layer-style-title").textContent === layers[0].label &&
+          opener.getAttribute("aria-expanded") === "true" && isReachable(editor.closeButton) && inspection.activeTool === "settings",
+          "The swatch did not open the named companion and preserve Settings");
+        checkRasterCardLayout(sheet);
+        appearance.setStyle({...style, midpoint: 100.00001}, DEFAULT_RASTER_PALETTE_NAME);
+        const middle = sheet.querySelector("#raster-legend-midpoint");
+        check(middle.getBoundingClientRect().top >= sheet.querySelector("#raster-legend-minimum").getBoundingClientRect().bottom &&
+          middle.textContent === "100.00001", "A midpoint next to an endpoint must remain legible at full precision");
+        appearance.setStyle({...style, valueOverride: {value: 0, color: "#808080", opacity: 0},
+          rangeOverrides: [{minimum: 10, maximum: 20, color: "#ffffff", opacity: 1}]}, DEFAULT_RASTER_PALETTE_NAME);
+        const ruleBounds = sheet.querySelector(".color-rule-actions").getBoundingClientRect();
+        for (const rule of sheet.querySelectorAll(".raster-rule")) {
+          check(Math.abs(rule.querySelector("input").getBoundingClientRect().left - ruleBounds.left) < 2 &&
+            Math.abs(rule.querySelector("button").getBoundingClientRect().right - ruleBounds.right) < 2,
+            "Expanded rule fields must align with the card and Remove must sit at the far edge");
+        }
+        check(sheet.offsetHeight <= 550 && sheet.scrollHeight > sheet.clientHeight,
+          "Expanded rules should scroll inside a compact card");
+        appearance.setAppearanceMode("categorical");
+        appearance.setCategoricalStyle(null);
+        const category = sheet.querySelector("#raster-category-rows fieldset");
+        check(Math.abs(category.querySelector("input").getBoundingClientRect().left - ruleBounds.left) < 2,
+          "Category values should align with the rule fields");
+        editor.refresh();
+        check(!sheet.querySelector("#reset-raster-style").checkVisibility(), "Refreshing the categorical card exposed the continuous ramp reset");
+        editor.closeButton.click();
+        check(sheet.hidden && document.activeElement === opener && inspection.activeTool === "settings",
+          "Closing the style sheet lost its swatch or the active Settings task");
+        opener.click();
+        opener.click();
+        check(sheet.hidden && opener.getAttribute("aria-expanded") === "false", "The same swatch did not close its editor");
+        opener.click();
+        contents.scrollTop = contents.scrollHeight / 2;
+        const rightNavigation = document.querySelector("#map-tool-chooser");
+        rightNavigation.focus({preventScroll: true});
+        retained = layers.slice(1);
+        view.render(retained, null);
         const position = contents.scrollTop;
-        check(position > 0, "Map contents needs enough layers to scroll the Style opener out of view");
-        directoryButton(editor.closeButton.id).click();
-        check(contents.scrollTop === position && inspection.activeTool === "home" && document.activeElement.id === "task-directory-heading",
-          "Closing retained Style moved Map contents or lost focus on the home heading");
-        directoryButton("map-inspection-tab-settings").click();
-        check(inspection.activeTool === "settings", "Closing Style lost the independently retained Settings page");
+        editor.refresh();
+        check(!opener.isConnected && position > 0 && contents.scrollTop === position && sheet.hidden && document.activeElement === rightNavigation &&
+          inspection.activeTool === "settings", "Removing the styled source moved the layer list or interrupted Settings");
         directoryButton("close-settings").click();
       } finally {
         editor.destroy();
+        view.unbind();
       }
     }
 
@@ -758,13 +887,59 @@
         stylesheet.onerror = () => reject(new Error("Application CSS could not be loaded"));
         document.head.append(stylesheet);
       });
-      checkTimelineLoading();
+      await checkTimelineLoading();
       const layout = new EomapLayoutController({
         documentContext: document,
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
         invalidateMapSize() {},
       });
-      const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange());
+      const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange(), {
+        mapLayersPane: document.querySelector("#eomap-map-layers-region"),
+      });
+      new CatalogSearchSuggestions(document);
+      initializeDataSources(document, false, source => {
+        layout.showWorkspace("catalog");
+        if (source === "catalog") catalog.showResults();
+      });
+      const mapLayers = document.querySelector("#toggle-map-layers"), addData = document.querySelector("#toggle-catalog-workspace");
+      const mapContents = document.querySelector("#eomap-map-layers-body");
+      const catalogPane = document.querySelector("#eomap-catalog-region");
+      check(mapLayers.getAttribute("aria-expanded") === "true" && catalogPane.hidden,
+        "The workspace did not start on Map layers");
+      addData.click();
+      check(addData.getAttribute("aria-expanded") === "true" && !catalogPane.hidden && mapContents.getClientRects().length === 0,
+        "Add data did not replace Map layers");
+      const search = document.querySelector("#catalog-search");
+      check(document.activeElement === search, "Add data must focus catalog search in one click");
+      const picker = document.querySelector("#choose-data-source");
+      const sourceName = document.querySelector("#data-source-name");
+      const sourceMenu = document.querySelector("#data-source-options");
+      check(search.getAttribute("aria-expanded") === "true" && isReachable(addData) && isReachable(picker),
+        "Search suggestions cover the Add data bar");
+      search.value = "flood";
+      search.dispatchEvent(new Event("input", {bubbles: true}));
+      const pickerLeft = picker.getBoundingClientRect().left;
+      for (const [source, name, field] of [
+        ["uploads", "Your uploads", "find-upload"], ["shared", "Shared layers", "find-shared-layer"],
+      ]) {
+        mapLayers.click();
+        picker.click();
+        const choice = sourceMenu.querySelector(`button[value="${source}"]`);
+        check(isReachable(choice), `Cannot choose ${name} from Map layers`);
+        choice.click();
+        check(!catalogPane.hidden && document.activeElement.id === field && sourceName.textContent === name,
+          `Choosing ${name} must open and focus its search`);
+        check(Math.abs(picker.getBoundingClientRect().left - pickerLeft) < 1, "Switching sources moved the picker");
+        picker.focus();
+        picker.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true, cancelable: true}));
+        check(document.activeElement === choice, "Opening the picker must focus the current source");
+        choice.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+        check(!sourceMenu.matches(":popover-open") && document.activeElement === picker && !catalogPane.hidden,
+          "Escape must close the source choices and return focus to the picker");
+        addData.click();
+        check(document.activeElement === search && search.value === "flood" && sourceName.textContent === "Catalog",
+          `Add data did not restore catalog search from ${name}`);
+      }
       const results = document.querySelector("#catalog-results");
       for (let index = 0; index < 80; index++) {
         const row = document.createElement("p");
@@ -776,7 +951,6 @@
       }
       const resultsScroll = document.querySelector("#catalog-results-scroll");
       await settleLayout();
-      const search = document.querySelector("#catalog-search");
       checkScrollRegion(resultsScroll, "Catalog results");
       check(isReachable(search), "Catalog search disappears when results scroll");
       const lastResult = results.lastElementChild.firstElementChild;
@@ -790,28 +964,64 @@
       closeDetails.click();
       await settleLayout();
       check(document.activeElement === lastResult && isReachable(lastResult), "Closing details does not return to the chosen result");
+      lastResult.click();
+      addData.click();
+      check(!catalog.isInspectorVisible() && document.activeElement === search && search.value === "flood",
+        "Add data must return from item details to the existing catalog query");
 
-      layout.showWorkspace("map-layers");
-      const mapContents = document.querySelector("#eomap-map-layers-body");
-      for (let index = 0; index < 80; index++) {
-        const row = document.createElement("p");
-        row.textContent = `Map content ${index + 1}`;
-        mapContents.append(row);
-      }
+      const catalogPosition = resultsScroll.scrollTop;
+      mapLayers.click();
+      check(catalogPane.hidden && !mapContents.hidden, "Selecting Map layers did not replace Add data");
+      const filename = "avoided_sdwa_health_costs_raster_projected_coged.tif";
+      const layers = Array.from({length: 36}, (_, index) => ({
+        key: `observation-${index}`, label: index === 0 ? filename : `Rainfall observation ${index}`,
+        item: {collection: "rasters", id: `observation-${index}`},
+        datasetKind: "raster", isCustom: false, visible: true, opacity: 1, legend: null, error: null,
+      }));
+      layers[0].legend = {
+        kind: "gradient", gradient: "linear-gradient(90deg, #006688, #edcf57)",
+        description: "Observation range", labels: [0, 5, 10],
+      };
+      const layerView = new MapLayerStackView(document);
+      layerView.render(layers, null);
       await settleLayout();
-      checkMapLayerFilename();
       const inspection = new MapInspectionController({
         onLayoutChange: state => layout.setInspectionLayout(state),
       });
-      checkBackgroundStyleClose(inspection, mapContents);
-      // On a phone the task sheet and Map contents use the same screen area.
-      if (innerWidth < 600) document.querySelector("#toggle-map-inspection-dock").click();
-      const catalogPosition = resultsScroll.scrollTop;
-      checkScrollRegion(mapContents, "Map contents");
-      check(resultsScroll.scrollTop === catalogPosition, "Scrolling Map contents moves Catalog results");
-      check(isReachable(document.querySelector("#toggle-map-layers")), "Map contents disclosure is clipped");
-      document.querySelector("#toggle-map-layers").click();
-      check(mapContents.getClientRects().length === 0, "Collapsed Map contents still occupies visible space");
+      checkMapLayerFilename(document.querySelector("#raster-layer-list > li"), filename);
+      if (innerWidth === 320) {
+        const firstRow = () => document.querySelector("#raster-layer-list > li");
+        const bounds = action => firstRow().querySelector(`[data-layer-action="${action}"]`).getBoundingClientRect();
+        const nameWidth = bounds("name").width;
+        check(bounds("style").right <= bounds("details").left, "Style overlaps More on a small phone");
+        layerView.render([{...layers[0], styleClipboard: {canCopy: true, canPaste: true, pasting: false,
+          sourceLabel: "Source", pasteReason: "Paste style from Source."}}, ...layers.slice(1)], null);
+        const paste = bounds("paste-style");
+        if (matchMedia("(pointer: coarse)").matches) {
+          check(bounds("name").width >= nameWidth - 1 && paste.top >= bounds("style").bottom && paste.height >= 44,
+            "Paste must leave the layer name readable and keep its own touch target");
+        }
+        const pasteButton = firstRow().querySelector('[data-layer-action="paste-style"]');
+        pasteButton.scrollIntoView({block: "center"});
+        check(isReachable(pasteButton), "Paste is unreachable on a small phone");
+        const workspace = document.querySelector("#eomap-map-layers-region");
+        workspace.style.maxHeight = "72px";
+        const metadata = document.createElement("details");
+        const disclosure = document.createElement("summary");
+        disclosure.textContent = "Dataset details";
+        metadata.append(disclosure);
+        document.querySelector("#catalog-inspector-content").append(metadata);
+        catalog.showInspector({fromMapLayers: true, moveFocus: true});
+        disclosure.scrollIntoView({block: "center"});
+        check(isReachable(disclosure), "A short information page must scroll past Back to its dataset details");
+        return;
+      }
+      checkLayerStyleCompanion(inspection, layerView, layers, mapContents);
+      checkScrollRegion(mapContents, "Map layers");
+      check(isReachable(mapLayers) && isReachable(addData), "Scrolling the layer list hid a destination");
+      addData.click();
+      check(mapContents.getClientRects().length === 0 && resultsScroll.scrollTop === catalogPosition,
+        "Returning to Add data lost the Catalog reading position");
 
       document.querySelector("#toggle-operational-status").click();
       const diagnostics = document.querySelector("#system-state");
@@ -828,7 +1038,7 @@
       const lastLocation = locations.lastElementChild;
       lastLocation.scrollIntoView({ block: "nearest" });
       check(isReachable(lastLocation), "Last diagnostic location cannot be reached");
-      if (innerWidth < 600) document.querySelector("#open-map-tools").click();
+      document.querySelector("#toggle-operational-status").click();
       layout.registerPanelActivitySource(document.querySelector("#map-inspection"),
         listener => inspection.subscribeClickResultActivity(listener));
       await checkPanelDisclosures(inspection);
@@ -853,7 +1063,7 @@
     } else {
       const results = document.querySelector("#results");
       results.textContent = "";
-      for (const [width, height] of [[1280, 720], [390, 844]]) {
+      for (const [width, height] of [[1280, 720], [320, 690], [390, 844]]) {
         const frame = document.createElement("iframe");
         frame.width = width;
         frame.height = height;

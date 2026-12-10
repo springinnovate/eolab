@@ -1,4 +1,5 @@
-/** Display-only projections of committed raster categories and sampled values. */
+/** Prepare raster pixel readouts, category legends and category area summaries. */
+import { formatRasterValue } from "./value-format.js";
 
 /** @typedef {import("./categorical-style.js").CategoricalRasterStyle} CategoricalRasterStyle */
 /** @typedef {import("../map-layers/layer-stack-view.js").LayerLegend} LayerLegend */
@@ -12,8 +13,9 @@
  * @property {"X"|"Y"|null} [axis] Optional point-sample axis.
  * @property {"loading"|"value"|"nodata"|"outside"|"error"} state Raw outcome.
  * @property {number|null} value Finite sampled value only in value state.
+ * @property {string} unit Display unit of the sampled band, or empty when dimensionless or unspecified.
  * @property {string} errorMessage Failure detail only in error state.
- * @property {string} [displayValue] Prepared categorical label and exact code.
+ * @property {string} [displayValue] Complete text for a presented value, including any category label and unit.
  */
 
 /**
@@ -93,28 +95,27 @@ export function buildCategoricalRasterLegend(style) {
 }
 
 /**
- * Add category labels to pixel readouts using each layer's current style.
- * Exact equality determines membership, including transparent categories. The
- * numeric value and state are never changed, rounded, or used to authorize a
- * read. Non-value outcomes and continuous layers have no display override.
- * Applying another style removes prior labels, so mode changes reuse the same
- * numeric result without another sample. Callers supply already validated data.
+ * Prepare the same pixel readout for hover, point inspection and clipboard copy.
+ * Continuous values retain the original number's precision and scale. Categorical
+ * values show the current label and exact code. Both include the sampled band's
+ * display unit. Changing styles reuses the original number to rebuild the text.
  *
  * @param {Readonly<RasterPixelPresentationSnapshot>|null} snapshot Raw or
  * previously projected sample snapshot; null represents a cleared result.
  * @param {(key:string)=>Readonly<CategoricalRasterStyle>|null} resolveStyle
  * Composition callback returning the committed categorical style, or null.
- * @return {Readonly<RasterPixelPresentationSnapshot>|null} Deeply frozen copy.
+ * @return {Readonly<RasterPixelPresentationSnapshot>|null} Frozen copy with display text for every value state.
  * @throws {Error} If the injected style resolver fails.
  */
 export function presentRasterPixelSnapshot(snapshot, resolveStyle) {
     if (snapshot === null) return null;
     const samples = snapshot.samples.map((sample) => {
         const { displayValue: _previousDisplayValue, ...result } = sample;
-        const style = sample.state === "value" ? resolveStyle(sample.key) : null;
-        if (style !== null) {
-            const category = style.categories.find((row) => row.value === sample.value);
-            result.displayValue = `${category?.label ?? "Unmapped"} (${formatExactRasterCode(sample.value)})`;
+        if (sample.state === "value") {
+            const style = resolveStyle(sample.key);
+            const category = style?.categories.find((row) => row.value === sample.value);
+            const text = style === null ? sample.value : `${category?.label ?? "Unmapped"} (${formatExactRasterCode(sample.value)})`;
+            result.displayValue = formatRasterValue(text, sample.unit);
         }
         return Object.freeze(result);
     });

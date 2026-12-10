@@ -1,6 +1,7 @@
 /** Plot cards and legends for area statistics; calculation state stays with the controller. */
 import { formatSeriesNumber, numericChartCoordinate, renderOrdinalSeriesChart } from "../charts/series-chart.js";
 import { createChartTooltip } from "../charts/chart-presentation.js";
+import { formatRasterLabelWithUnit, formatRasterUnit, formatRasterValue } from "./value-format.js";
 
 /** Default color and distinguishable dash/marker for each of the five statistics. */
 // The calculator accepts at most five formulas per raster. The controller
@@ -312,7 +313,8 @@ export class RasterSeriesPlotsView {
             yValue: !Number.isFinite(point.yValue) ? null : numericChartCoordinate(
                 point.valueType === "integer" ? BigInt(point.rawValue) : point.yValue, origin),
         }))})) : series;
-        const units = [...new Set(values.map(point => point.unit || "unit unspecified"))];
+        const units = [...new Set(values.map(point => formatRasterUnit(point.unit, "dimensionless") || "unit unspecified"))];
+        const valueAxisLabel = formatRasterLabelWithUnit("Value", units.length === 1 ? values[0].unit : "");
         const excluded = plot.scale === "log" ? values.filter(point => point.yValue <= 0).length : 0;
         const unitsText = units.length > 1 ? `Mixed units: ${units.join(", ")}. Assign statistics to separate plots if needed.` : "";
         note.textContent = [unitsText, excluded ? `Log scale omits ${excluded} zero or negative ${excluded === 1 ? "value" : "values"}; see the table or CSV.` : "",
@@ -345,7 +347,7 @@ export class RasterSeriesPlotsView {
             yBounds: plot.bounds?.map(bound => numericChartCoordinate(bound, origin)) ?? null, xBounds: state.temporal ? plot.xBounds ?? null : null,
             xReverse: !!state.temporal && state.direction === "reverse",
             xScale: state.temporal ? "numeric" : "ordinal", xAxisLabel: state.temporal ? "Time (UTC)" : "Raster",
-            yAxisLabel: (units.length === 1 && units[0] !== "unit unspecified" ? `Value (${units[0]})` : "Value") + (plot.scale === "log" ? " · log" : "") + (wide ? " relative to\n" + wide.rawValue : ""),
+            yAxisLabel: valueAxisLabel + (plot.scale === "log" ? " · log" : "") + (wide ? " relative to\n" + wide.rawValue : ""),
             yAxisLabelPosition: "top",
             ariaLabel: `Plot ${plot.displayNumber}${state.showingPrevious ? "; previous results" : ""}: ${series.map(item => item.label).join("; ")}`,
             pointAccessibleLabel: (point, item, index) => this.describePoint(series, index, plot.scale, state.showingPrevious),
@@ -391,7 +393,7 @@ export class RasterSeriesPlotsView {
         return [previous ? "Previous results" : "", series[0].points[index].xLabel,
             ...series.filter(item => Number.isFinite(item.points[index].yValue) && (scale !== "log" || item.points[index].yValue > 0)).map(item => {
                 const point = item.points[index];
-                return `${point.meanLabel || item.label}: ${point.rawValue ?? formatSeriesNumber(point.yValue)}${point.unit ? " " + point.unit : ""}`;
+                return `${point.meanLabel || item.label}: ${formatRasterValue(point.rawValue ?? formatSeriesNumber(point.yValue), point.unit)}`;
             })].filter(Boolean).join("\n");
     }
 

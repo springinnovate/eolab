@@ -9,6 +9,7 @@ import {
 } from "../../src/raster/cursor-samples.js";
 import { MOUNTED_GEOTIFF_ITEM } from "../../test-support/raster/fixtures.js";
 import { RasterCursorValuesView } from "../../src/raster/cursor-values-view.js";
+import { presentRasterPixelSnapshot } from "../../src/raster/categorical-presentation.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
 
 function createDeferred() {
@@ -178,7 +179,7 @@ test("outside cursor replies never reveal an empty picker while other rasters lo
       requests.push(deferred);
       return deferred.promise;
     },
-    snapshot => snapshot === null ? view.clear() : view.render(snapshot),
+    snapshot => snapshot === null ? view.clear() : view.render(presentRasterPixelSnapshot(snapshot, () => null)),
     clock,
   );
   view.move({ clientX: 100, clientY: 100 });
@@ -210,14 +211,14 @@ test("outside cursor replies never reveal an empty picker while other rasters lo
   assert.equal(marker.hidden, false);
   assert.equal(marker.style.left, "200px");
   assert.equal(list.children.length, 1);
-  assert.equal(list.children[0].children[1].textContent, "1.200e+1");
+  assert.equal(list.children[0].children[1].textContent, "12");
 
   view.move({ clientX: 300, clientY: 300 });
   controller.move([participant(1)], { longitude: 5, latitude: 6 });
   clock.runNext();
   assert.equal(root.hidden, false);
   assert.equal(marker.style.left, "200px");
-  assert.equal(list.children[0].children[1].textContent, "1.200e+1");
+  assert.equal(list.children[0].children[1].textContent, "12");
   requests[4].resolve({ inBounds: false, value: null });
   await Promise.resolve();
   assert.equal(root.hidden, true);
@@ -238,7 +239,7 @@ test("a stale cursor value cannot reveal an empty picker after pointer movement"
       requests.push(deferred);
       return deferred.promise;
     },
-    snapshot => snapshot === null ? view.clear() : view.render(snapshot),
+    snapshot => snapshot === null ? view.clear() : view.render(presentRasterPixelSnapshot(snapshot, () => null)),
     clock,
   );
   view.move({ clientX: 100, clientY: 100 });

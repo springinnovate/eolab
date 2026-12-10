@@ -1,7 +1,6 @@
 """Manage administrator-issued catalog keys and the browser's catalog access session."""
 
 from collections.abc import Awaitable, Callable
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -10,6 +9,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from eolab_app.catalog_keys import (
+    REMEMBER_BROWSER_DAYS,
     SESSION_COOKIE,
     CatalogKeyError,
     CatalogKeyStore,
@@ -52,23 +52,28 @@ class CatalogKeyRoute(APIRoute):
 
 
 def require_catalog_write(request: Request) -> None:
-    """Require an explicitly same-site catalog session mutation.
+    """Check that a browser is changing catalog access from this site's Catalog.
+
+    Behind an HTTPS proxy the application may receive HTTP. Accept the public
+    HTTPS origin for that host and port when the browser confirms a same-origin
+    request.
 
     Args:
-        request: Browser request to redeem or forget a catalog key.
+        request: Request to redeem, remember or forget catalog access.
 
     Raises:
-        HTTPException: If the browser origin differs or the custom header is absent.
+        HTTPException: If the catalog header is missing, the browser reports a
+            cross-site request, or the supplied origin does not match this site.
     """
     origin = request.headers.get("origin")
+    fetch_site = request.headers.get("sec-fetch-site")
+    allowed_origins = {f"{request.url.scheme}://{request.url.netloc}"}
+    if fetch_site == "same-origin" and request.url.scheme == "http":
+        allowed_origins.add(f"https://{request.url.netloc}")
     if (
         request.headers.get("x-eolab-catalog") != "1"
-        or request.headers.get("sec-fetch-site") == "cross-site"
-        or (
-            origin
-            and (urlsplit(origin).scheme, urlsplit(origin).netloc)
-            != (request.url.scheme, request.url.netloc)
-        )
+        or fetch_site == "cross-site"
+        or (origin is not None and origin not in allowed_origins)
     ):
         raise HTTPException(403, "Use the Catalog on this site to change access.")
 
@@ -125,6 +130,23 @@ def create_catalog_keys_router(
     router.include_router(admin)
     path = "/api/catalog/access-session"
 
+    def set_browser_cookie(response: Response, cookie: str) -> None:
+        """Remember the opaque catalog cookie in this browser across restarts.
+
+        Args:
+            response: Private same-origin response that sets the cookie.
+            cookie: Browser token whose digest identifies the server-side grants.
+        """
+        response.set_cookie(
+            SESSION_COOKIE,
+            cookie,
+            max_age=REMEMBER_BROWSER_DAYS * 86400,
+            secure=True,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+
     @router.get(path)
     def session_groups(request: Request) -> list[str]:
         """Return the current browser's active groups without renewing any grant."""
@@ -134,20 +156,46 @@ def create_catalog_keys_router(
     def redeem(
         body: KeyRedemption, request: Request, response: Response
     ) -> dict[str, str]:
-        """Exchange a pasted key for access in this browser session."""
+        """Exchange a pasted key for catalog access that survives browser restarts.
+
+        Args:
+            body: Complete catalog key block provided by the visitor.
+            request: Same-origin request, optionally carrying existing grants.
+            response: Private response that sets the persistent browser cookie.
+
+        Returns:
+            The catalog group accepted for this browser.
+
+        Raises:
+            CatalogKeyError: If the block is too large, invalid, expired or revoked,
+                or if the database is unavailable.
+        """
         block = body.block.get_secret_value()
         if len(block) > 4096:
             raise CatalogKeyError(422, "Paste one catalog key at a time.")
         cookie, group = store.redeem(block, request.cookies.get(SESSION_COOKIE))
-        response.set_cookie(
-            SESSION_COOKIE,
-            cookie,
-            secure=True,
-            httponly=True,
-            samesite="strict",
-            path="/",
-        )
+        set_browser_cookie(response, cookie)
         return {"group": group}
+
+    @router.post(
+        path + "/remember",
+        dependencies=[Depends(require_catalog_write)],
+        status_code=204,
+    )
+    def remember(request: Request) -> Response:
+        """Renew this returning browser's live catalog access once on page load.
+
+        Args:
+            request: Same-origin browser request carrying its catalog cookie, if any.
+
+        Returns:
+            An empty private response, renewing the cookie only for active access.
+        """
+        response = Response(status_code=204)
+        cookie = request.cookies.get(SESSION_COOKIE)
+        if cookie and store.remember_browser(cookie):
+            set_browser_cookie(response, cookie)
+        return response
 
     @router.delete(path, dependencies=[Depends(require_catalog_write)], status_code=204)
     def forget(request: Request) -> Response:

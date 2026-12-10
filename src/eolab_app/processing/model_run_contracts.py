@@ -597,6 +597,13 @@ class RunDocument(ModelSchema):
                 raise ValueError(
                     "Execution source metadata does not match its input type"
                 )
+            if (
+                isinstance(recorded, ResolvedModelSource)
+                and recorded.band != operation.primary_raster_band
+            ):
+                raise ValueError(
+                    "The recorded raster bands do not match the model operation"
+                )
         return self
 
 
@@ -618,7 +625,7 @@ class ResolvedModelSource(ModelSchema):
     sourceSignature: Digest
     sha256: Digest | None = None
     bytes: Annotated[int, Field(gt=0)] | None = None
-    band: Literal[1]
+    band: Literal[1, "all"]
 
 
 class ResolvedTemporalModelSource(ModelSchema):

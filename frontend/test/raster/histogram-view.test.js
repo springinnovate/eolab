@@ -153,7 +153,7 @@ test("candidate style thresholds are colored, labeled, and clamped to the plot",
     RASTER_STATISTICS,
     DEFAULT_RASTER_STYLE,
     documentContext,
-    "Raster value",
+    "m",
     markers,
   );
 
@@ -169,8 +169,8 @@ test("candidate style thresholds are colored, labeled, and clamped to the plot",
   assert.ok(labels.every(label => Number(label.getAttribute("y")) < 28));
   assert.deepEqual(labels.map(label => label.textContent), ["L", "M", "U"]);
   assert.ok(group.children.every(marker => marker.getAttribute("tabindex") === "0"));
-  assert.match(group.children[0].getAttribute("aria-label"), /lower 5% at -1\.000e\+2/);
-  assert.match(chart.attributes.get("aria-label"), /lower 5% at -1\.000e\+2/);
+  assert.match(group.children[0].getAttribute("aria-label"), /lower 5% at -100 m/);
+  assert.match(chart.attributes.get("aria-label"), /lower 5% at -100 m/);
 
   assert.throws(
     () => renderRasterHistogramChart(
@@ -178,7 +178,7 @@ test("candidate style thresholds are colored, labeled, and clamped to the plot",
       RASTER_STATISTICS,
       DEFAULT_RASTER_STYLE,
       documentContext,
-      "Raster value",
+      "",
       [{ label: "lower", value: 0, color: "red" }],
     ),
     /threshold markers are invalid/,
@@ -191,7 +191,7 @@ test("equal values retain exact guide positions and separately focusable letters
   documentContext.defaultView.ResizeObserver = ResizeObserver;
   const markers = ["lower", "middle", "upper"].map(label => ({label, value: 10, color: "#abcdef"}));
   const draw = () => renderRasterHistogramChart(chart, RASTER_STATISTICS, DEFAULT_RASTER_STYLE, documentContext,
-    "Raster value", markers);
+    "", markers);
   draw();
   const targets = chart.children.find(child => child.classList.contains("raster-histogram-thresholds")).children;
   assert.equal(new Set(targets.map(marker => marker.children[0].getAttribute("x1"))).size, 1);
@@ -260,7 +260,7 @@ test("log bar heights preserve signed bin positions, hover counts and style mark
   const x = createHistogramAxis(distribution);
   const y = createHistogramAxis({ ...distribution, frequency: true }, "log");
   renderRasterHistogramChart(chart, statistics, DEFAULT_RASTER_STYLE, documentContext,
-    "Raster value", [{ label: "Middle", value: 10, color: "#123456" }], { x, y });
+    "", [{ label: "Middle", value: 10, color: "#123456" }], { x, y });
   const bars = chart.children.filter(child => child.classNames.includes("raster-histogram-bar"));
   assert.equal(bars.length, 3, "The bin spanning zero remains visible on the raster-value axis");
   assert.ok(Number(bars[1].attributes.get("height")) > Number(bars[0].attributes.get("height")));

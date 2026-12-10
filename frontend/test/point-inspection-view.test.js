@@ -14,7 +14,7 @@ test("the point page retains clicked coordinates, exact raster states and only i
     page.begin(position, true);
     assert.equal(get("point-inspection-instructions").hidden, true);
     const samples = [
-        {label: "Rain", state: "value", value: 0, unit: "mm"}, {label: "Land cover", state: "value", value: 2, displayValue: "Wetland (2)"},
+        {label: "Rain", state: "value", value: 0, unit: "mm", displayValue: "0 mm"}, {label: "Land cover", state: "value", value: 2, displayValue: "Wetland (2)"},
         {label: "Height", state: "nodata"}, {label: "Neighboring tile", state: "outside"}, {label: "Unavailable raster", state: "error", errorMessage: "Expired"},
     ];
     page.setRasterSample({position: rasterPosition, samples: [samples[0]]});

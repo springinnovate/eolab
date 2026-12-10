@@ -317,10 +317,11 @@ test("curated files sort semantically after JSON key order changes and preserve 
  * Exercise the composition root's existing inspector with a minimal DOM.
  * Extract just the two presentation functions to avoid booting unrelated map
  * infrastructure; their production imports and call sites remain unchanged.
- * @param {Object} item Public STAC Item selected through Catalog.
+ * @param {Object|null} item Public STAC Item, or null for a local source.
+ * @param {Object|null} [layer=null] Exact retained view if opened from Map layers.
  * @return {TestElement} Actual inspector content produced by the composition root.
  */
-function renderInspector(item) {
+function renderInspector(item, layer = null) {
     const documentContext = new TestDocument();
     const nodes = new Map(["heading", "content", "status"].map(name =>
         [`#catalog-inspector-${name}`, documentContext.createElement("div")]));
@@ -340,13 +341,24 @@ function renderInspector(item) {
     const priorDocument = globalThis.document;
     globalThis.document = documentContext;
     try {
-        renderSelected(item, [], "unused");
+        renderSelected(item, [], "unused", layer);
     } finally {
         if (priorDocument === undefined) delete globalThis.document;
         else globalThis.document = priorDocument;
     }
     return nodes.get("#catalog-inspector-content");
 }
+
+test("retained information pairs the displayed view with its true source, attribution and filter", () => {
+    const layer = {label: "Field visits", sourceOrigin: "upload", sourceName: "survey.gpkg", datasetKind: "vector",
+        attribution: "Shared by Maria", canFilter: true, filterStatus: "3 of 12 features match"};
+    const fields = renderInspector(null, layer).children[0].children[0].children;
+    assert.deepEqual(fields.map(field => [field.tagName, field.textContent]), [
+        ["dt", "Source"], ["dd", "Your uploads"], ["dt", "Type"], ["dd", "Vector"],
+        ["dt", "Source layer"], ["dd", "survey.gpkg"], ["dt", "Active filter"], ["dd", "3 of 12 features match"],
+        ["dt", "Attribution"], ["dd", "Shared by Maria"],
+    ]);
+});
 
 test("actual inspector places downloads before sources and preserves duplicate Asset records in detail", () => {
     const item = structuredClone(records[0].item);

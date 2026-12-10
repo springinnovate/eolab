@@ -232,10 +232,32 @@ class SavedIntersection(MapDocumentPart):
     layerId: Annotated[UUID, Field(strict=False)]
 
 
-class SavedDrawingFilter(VectorFilter):
-    """Keep drawing attribute conditions and view references independent of expiring reads."""
+class SavedViewFilter(VectorFilter):
+    """Keep field conditions and references to polygon views in a saved layer."""
 
-    rules: tuple[VectorFilterRule | SavedIntersection, ...] = Field(default=(), max_length=MAX_FILTER_RULES)
+    rules: tuple[VectorFilterRule | SavedIntersection, ...] = Field(
+        default=(), max_length=MAX_FILTER_RULES
+    )
+
+
+class SavedDrawingFilter(SavedViewFilter):
+    """Filter the name and note attributes supplied by ordinary and collaborative drawings."""
+
+    @model_validator(mode="after")
+    def validate_drawing_filter(self) -> Self:
+        """Check field comparisons against the two text attributes of a drawing.
+
+        Returns:
+            This filter with its saved field and polygon conditions.
+
+        Raises:
+            ValueError: A field or comparison is unavailable on drawings.
+        """
+        attributes = tuple(
+            rule for rule in self.rules if isinstance(rule, VectorFilterRule)
+        )
+        validate_filter(VectorFilter(rules=attributes), {"name": "str", "note": "str"})
+        return self
 
 
 class MapDrawingLayer(MapDocumentPart):
@@ -257,17 +279,3 @@ class MapDrawingLayer(MapDocumentPart):
     opacity: Annotated[float, Field(ge=0, le=1)]
     appearance: MapDrawingAppearance
     filter: SavedDrawingFilter = Field(default_factory=SavedDrawingFilter)
-
-    @model_validator(mode="after")
-    def validate_drawing_filter(self) -> Self:
-        """Require the name and note attributes supplied by drawing sources.
-
-        Returns:
-            This view with a valid drawing attribute filter.
-
-        Raises:
-            ValueError: A rule does not match the source's text attributes.
-        """
-        attributes = tuple(rule for rule in self.filter.rules if isinstance(rule, VectorFilterRule))
-        validate_filter(VectorFilter(rules=attributes), {"name": "str", "note": "str"})
-        return self

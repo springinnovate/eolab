@@ -17,6 +17,7 @@ import {
 } from "../../src/raster/raster-viewer.js";
 import { loadRasterStatistics, RasterAnalysisRequestError } from "../../src/raster/analysis-api.js";
 import { RasterCursorValuesView } from "../../src/raster/cursor-values-view.js";
+import { PointInspectionView } from "../../src/point-inspection-view.js";
 import { TemporalControlsView } from "../../src/raster/temporal-controls-view.js";
 import { RasterAppearanceControlsView } from "../../src/raster/appearance-controls-view.js";
 import { RasterSamplingAreaControlsView } from "../../src/raster/sampling-area-controls-view.js";
@@ -318,10 +319,10 @@ function createFakeControlsView() {
         setStatisticsStatus(message) {
             this.statisticsStatus = message;
         },
-        renderHistogram(statistics, _style, valueLabel, context) {
+        renderHistogram(statistics, _style, valueUnit, context) {
             this.histogramPercentileContext = context;
             this.displayedStatistics = statistics;
-            this.histogramValueLabel = valueLabel;
+            this.histogramValueUnit = valueUnit;
             this.renderedStatistics.push(statistics);
         },
         /** Record unavailable state and remove both kinds of prior distribution.
@@ -805,8 +806,11 @@ test("retained custom names reach histograms and paired axes without new calcula
     const h = visibleLayerFixture(async item => { reads++; return createLayerStatistics(item); }, {
         loadPairedStatistics: async () => { pairReads++; return pairedStatistics(); },
     });
-    await h.viewer.show(createRasterItem("named-a"));
-    await h.viewer.show(createRasterItem("named-b"));
+    const flood = createRasterItem("named-a"), cyclone = createRasterItem("named-b");
+    flood.assets.data["raster:bands"] = [{unit: "%"}];
+    cyclone.assets.data["raster:bands"] = [{unit: "1"}];
+    await h.viewer.show(flood);
+    await h.viewer.show(cyclone);
     h.viewer.exploreAt({ lng: 78, lat: 22 });
     await flushPromises();
     const record = h.mapLayers.retainedRecords[0];
@@ -820,6 +824,13 @@ test("retained custom names reach histograms and paired axes without new calcula
     h.mapLayers.renameLayer(record.entry.key, "Annual rainfall");
     assert.ok([h.controlsView.pairedPresentation.xLabel, h.controlsView.pairedPresentation.yLabel].includes("Annual rainfall"));
     assert.equal(pairReads, priorPairs);
+    const before = h.controlsView.pairedPresentation;
+    assert.deepEqual({[before.xItem.id]: before.xUnit, [before.yItem.id]: before.yUnit}, {[flood.id]: "%", [cyclone.id]: ""});
+    h.controlsView.handlers.onBivariateSwapAxes();
+    await flushPromises();
+    const after = h.controlsView.pairedPresentation;
+    assert.deepEqual([after.xItem.id, after.xUnit, after.yItem.id, after.yUnit],
+        [before.yItem.id, before.yUnit, before.xItem.id, before.xUnit]);
     h.destroy();
 });
 
@@ -1147,8 +1158,8 @@ test('histogram axis units follow each analyzed data asset', async () => {
     } } };
     await h.viewer.show(item);
     await flushPromises();
-    assert.equal(h.controlsView.histogramValueLabel, "Raster value (%)");
-    assert.equal(h.controlsView.layerHistograms[0].valueLabel, "Raster value (%)");
+    assert.equal(h.controlsView.histogramValueUnit, "%");
+    assert.equal(h.controlsView.layerHistograms[0].valueUnit, "%");
     h.destroy();
 });
 
@@ -1451,7 +1462,7 @@ test("categorical editor commits exact tables to both rendering boundaries and p
     editCategoricalAppearance(h, key, style);
 
     assert.equal(h.controlsView.categoricalError, null);
-    assert.match(h.controlsView.appearanceStatus, /Applied categorical styling/);
+    assert.equal(h.controlsView.appearanceStatus, "");
     await flushPromises();
     assert.match(h.controlsView.statisticsStatus, /categorical/i);
     assert.equal(record.state.appearanceMode, "categorical");
@@ -1483,7 +1494,7 @@ test("categorical editor commits exact tables to both rendering boundaries and p
     assert.equal(h.mapLayers.snapshots().find((layer) => layer.key === key).legend.kind, "gradient");
     assert.deepEqual(h.controlsView.style, continuous.definition);
     assert.deepEqual(record.adapter.exportSavedState(record).categorical, style);
-    assert.match(h.controlsView.appearanceStatus, /Restored continuous styling/);
+    assert.equal(h.controlsView.appearanceStatus, "");
     assert.match(h.controlsView.statisticsStatus, /whole-raster/i);
     assert.doesNotMatch(h.controlsView.statisticsStatus, /categorical/i);
     assert.ok(h.controlsView.displayedStatistics);
@@ -1493,7 +1504,7 @@ test("categorical editor commits exact tables to both rendering boundaries and p
     h.controlsView.handlers.onAppearanceModeChange("categorical");
     assert.deepEqual(record.adapter.renderDescriptor(record).styleDefinition, style);
     assert.deepEqual(record.adapter.exportSavedState(record).continuous, continuous);
-    assert.match(h.controlsView.appearanceStatus, /Applied categorical styling/);
+    assert.equal(h.controlsView.appearanceStatus, "");
     await flushPromises();
     assert.match(h.controlsView.statisticsStatus, /categorical/i);
     h.destroy();
@@ -1596,7 +1607,7 @@ test("committed categories refresh retained pixels and clipboard without resampl
     assert.equal(list.children[0].children[1].textContent, "Woodland (41)");
     h.controlsView.categoricalStyle = renamed;
     h.controlsView.handlers.onAppearanceModeChange("continuous");
-    assert.equal(list.children[0].children[1].textContent, "4.100e+1");
+    assert.equal(list.children[0].children[1].textContent, "41");
     h.controlsView.handlers.onAppearanceModeChange("categorical");
     assert.equal(h.mapLayers.copyStyle(key), true);
     h.controlsView.handlers.onAppearanceModeChange("continuous");
@@ -1713,7 +1724,7 @@ test("categorical styles round-trip through save, copy/paste and removed-layer u
     assert.equal(h.mapLayers.copyStyle(sourceRecord.entry.key), true);
     h.viewer.openStyle(targetRecord.entry.key);
     h.controlsView.handlers.onAppearanceModeChange("continuous");
-    assert.match(h.controlsView.appearanceStatus, /Restored continuous styling/);
+    assert.equal(h.controlsView.appearanceStatus, "");
     assert.equal(await h.mapLayers.pasteStyle(targetRecord.entry.key), true);
     assert.equal(h.controlsView.appearanceStatus, "");
     assert.deepEqual(targetRecord.adapter.exportSavedState(targetRecord), savedAppearance);
@@ -2053,7 +2064,7 @@ test("categorical guards prevent 2D ramps while numerical statistics remain avai
     const continuousSummary = h.controlsView.layerHistograms.find((entry) => entry.key === categorical.entry.key);
     assert.ok(continuousSummary.statistics);
     assert.equal(Object.hasOwn(continuousSummary, "unavailableMessage"), false);
-    assert.match(h.controlsView.appearanceStatus, /Restored continuous styling/);
+    assert.equal(h.controlsView.appearanceStatus, "");
     h.controlsView.handlers.onBivariateModeChange("bivariate");
     await flushPromises();
     assert.equal(h.controlsView.bivariateMode.active, true);
@@ -2673,7 +2684,7 @@ test('cursor sampling and DOM hand off positions atomically and reject stale rea
     assert.equal(marker.style.left, '103px');
     assert.equal(root.style.left, '117px');
     assert.equal(position.textContent, 'Lat 1.00000 · Lng 3.00000');
-    assert.equal(list.children[0].children[1].textContent, '3.300e+1');
+    assert.equal(list.children[0].children[1].textContent, '33');
 
     move(4);
     clock.runNext();
@@ -3073,12 +3084,11 @@ test('automatic histograms exclude rasters below the top-16 cap', async () => {
 });
 
 test("published styles survive histogram, palette, category and paired actions while 2D returns values", async () => {
-    const clock = createManualClock(), renderingSelections = [], styleRequests = [];
+    const clock = createManualClock(), renderingSelections = [];
     const publishedStatistics = createDeferred();
     const h = visibleLayerFixture(item => item.id === "second" ? publishedStatistics.promise :
         Promise.resolve(createLayerStatistics(item)), {clock}, {styleEditingEnabled: false,
         onBivariateRenderingChange: keys => renderingSelections.push(keys)});
-    h.controlsView.openBivariateStyle = () => styleRequests.push("paired");
     try {
         await h.viewer.show(createRasterItem("first"));
         await h.viewer.show(createRasterItem("second"));
@@ -3105,7 +3115,7 @@ test("published styles survive histogram, palette, category and paired actions w
         actions.onBivariateModeChange("bivariate");
         await flushPromises();
         assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
-        assert.equal(h.viewer.openPairedStyle(y.entry.key), false);
+        assert.equal(h.viewer.openStyle(y.entry.key), false);
         actions.onBivariatePaletteChange("different");
         actions.onBivariateSwapAxes();
         h.controlsView.bivariatePercentiles.x = {lower: 25, middle: 50, upper: 75, rescale: true};
@@ -3113,15 +3123,13 @@ test("published styles survive histogram, palette, category and paired actions w
         clock.flush();
         assert.equal(Number(h.controlsView.bivariateRanges.x.values.lower), 8, "The 25th percentile is still available");
         assert.equal(h.controlsView.bivariateRanges.x.settings.rescale, false);
-        assert.deepEqual(styleRequests, []);
         assert.deepEqual(renderingSelections, []);
         assert.deepEqual(h.mapLayers.snapshots().map(row => row.roleBadge.label), ["X", "Y"]);
         assert.equal(layer.parameters.env, ordinary);
         assert.equal(layer.opacity, 0.35);
         assert.equal(h.mapLayers.snapshots()[0].effectiveOpacity, 0.35);
         h.viewer.setStyleEditingEnabled(true);
-        assert.equal(h.viewer.openPairedStyle(x.entry.key), true);
-        assert.deepEqual(styleRequests, ["paired"]);
+        assert.equal(h.viewer.openStyle(x.entry.key), true);
         assert.equal(layer.opacity, 1);
         h.viewer.setStyleEditingEnabled(false);
         assert.equal(layer.parameters.env, ordinary);
@@ -3412,7 +3420,6 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
         readBivariatePercentiles: "readPercentiles",
         renderBivariatePercentiles: "renderPercentiles",
         renderBivariateMode: "renderMode",
-        openBivariateStyle: "openStyle",
         renderPairedStatistics: "renderStatistics",
         setPairedStatisticsLoading: "setStatisticsLoading",
         renderPairedStatisticsError: "renderStatisticsError",
@@ -3437,23 +3444,22 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     await flushPromises();
     const originals = h.mapLayers.retainedRecords.map(record => structuredClone(record.state.rasterStyle));
     const styleKey = h.mapLayers.retainedRecords[0].entry.key;
-    assert.equal(h.viewer.openPairedStyle(styleKey), false);
     pairedView.mode.checked = true;
     pairedView.mode.dispatchEvent(new Event("change"));
     await flushPromises();
     documentContext.querySelectorAll = () => [];
-    let ordinaryStyleOpens = 0;
+    documentContext.mountLayerStyleSheet();
     const editor = new MapLayerStyleEditor({
         documentContext, mapLayers: h.mapLayers, rasterViewer: h.viewer,
-        inspection: { showStyle() { ordinaryStyleOpens++; }, hideStyle() {}, updateLayerEditorName() {} },
+        onTargetChange() {}, getDrawingAppearance: () => null,
     });
     const beforeNavigation = histogramOpens;
     editor.open(styleKey);
-    assert.equal(editor.key, null);
-    assert.equal(ordinaryStyleOpens, 0);
-    assert.equal(histogramOpens, beforeNavigation + 1);
-    assert.equal(documentContext.activeElement, pairedView.palette);
-    assert.equal(h.viewer.openPairedStyle("missing"), false);
+    assert.equal(editor.key, styleKey);
+    assert.equal(editor.pairedHost.hidden, false);
+    assert.equal(editor.rasterControls.hidden, true);
+    assert.equal(documentContext.activeElement, editor.closeButton);
+    assert.equal(histogramOpens, beforeNavigation);
     const initialY = { ...pairedView.labels.yStyle };
     pairedView.rangeControls.x.inputs.middle.value = "25";
     pairedView.rangeControls.x.inputs.middle.dispatchEvent(new Event("input"));
@@ -3476,9 +3482,11 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     assert.equal(pairedView.labels.xStyle.midpoint, 8);
     assert.equal(pairedReads, 1);
     assert.deepEqual(h.mapLayers.retainedRecords.map(record => record.state.rasterStyle), originals);
-    pairedView.palette.value = "steelRose";
-    pairedView.palette.dispatchEvent(new Event("change"));
+    pairedView.sheetPalette.value = "steelRose";
+    pairedView.sheetPalette.dispatchEvent(new Event("change"));
     assert.equal(pairedView.labels.paletteName, "steelRose");
+    assert.equal(pairedView.palette.value, "steelRose", "the right chart follows the same live appearance");
+    assert.equal(histogramOpens, beforeNavigation);
     assert.equal(pairedView.labels.xStyle.midpoint, 8);
     assert.equal(pairedView.labels.yStyle.midpoint, 124);
     assert.equal(pairedReads, 1);
@@ -3493,7 +3501,9 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     assert.equal(pairedView.rangeControls.x.label.textContent, pairedView.labels.xLabel);
     pairedView.mode.checked = false;
     pairedView.mode.dispatchEvent(new Event("change"));
-    assert.equal(h.viewer.openPairedStyle(styleKey), false);
+    editor.refresh();
+    assert.equal(editor.pairedHost.hidden, true);
+    assert.equal(editor.rasterControls.hidden, false);
     editor.destroy();
     pairedView.unbind();
     h.destroy();
@@ -3766,7 +3776,7 @@ test("renderer-independent analysis supports exact windows without publication",
     controlsView.setPaletteName("viridis");
     controlsView.handlers.onPaletteChange();
     assert.equal(controlsView.legendStyle.minimumColor, "#440154");
-    assert.equal(controlsView.appearanceStatus, "Applied the Viridis palette.");
+    assert.equal(controlsView.appearanceStatus, "");
     const context = controlsView.histogramPercentileContext;
     assert.equal(context.canRescale, false);
     controlsView.handlers.onHistogramPercentiles(context.key, {lower: 10, middle: 40, upper: 90, rescale: false});
@@ -3774,10 +3784,7 @@ test("renderer-independent analysis supports exact windows without publication",
     assert.equal(publicationCalls, 0);
     controlsView.handlers.onResetStyle();
     assert.match(controlsView.statisticsStatus, /exact bounded histogram/);
-    assert.equal(
-        controlsView.appearanceStatus,
-        "Restored the initial colors and range."
-    );
+    assert.equal(controlsView.appearanceStatus, "");
 
     viewer.deactivateAnalysis(MOUNTED_GEOTIFF_ITEM);
     assert.equal(controlsView.controlsVisible, false);
@@ -5389,6 +5396,49 @@ test("histogram clicks use visible coverage without requesting unused pixel valu
     h.destroy();
 });
 
+test("hover, click and copy show the same original pixel value with its band unit", async t => {
+    const document = new FakeRasterControlDocument(), clock = createManualClock(), copied = [];
+    const cursor = new RasterCursorValuesView(document, {writeText: async text => copied.push(text)});
+    const point = new PointInspectionView(document, () => false);
+    const layers = [
+        {name: "Flood SSP1-2.6", unit: "%", value: 10, expected: "10 %"},
+        {name: "Flood SSP3-7.0", unit: "%", value: 30, expected: "30 %"},
+        {name: "Cyclone", unit: "1", value: 0, expected: "0"},
+        {name: "Ratio", unit: " 1 ", value: 0.01234567, expected: "0.01234567"},
+        {name: "Wind", unit: "m/s", value: 1, expected: "1 m/s"},
+    ];
+    const pixels = new Map();
+    const h = visibleLayerFixture(undefined, {
+        clock, cursorValuesView: cursor,
+        samplePixel: async item => ({inBounds: true, value: pixels.get(item.id)}),
+    }, {onPointInspection: snapshot => point.setRasterSample(snapshot)});
+    t.after(() => h.destroy());
+    for (const layer of layers.toReversed()) {
+        const item = createRasterItem(layer.name);
+        item.assets.data["raster:bands"] = [{unit: layer.unit}, {unit: "K"}];
+        pixels.set(item.id, layer.value);
+        await h.viewer.show(item);
+    }
+    const position = {lng: 10, lat: 20};
+    point.setAvailability({rasterValues: true, featurePicking: false});
+    point.begin(position, false);
+    h.viewer.exploreAt(position, {histogram: false, inspectPoint: true});
+    h.leafletMap.emit("mousemove", {latlng: position, originalEvent: {clientX: 100, clientY: 100}});
+    clock.flush();
+    await flushPromises();
+    document.dispatchEvent(Object.assign(new Event("keydown", {cancelable: true}), {key: "c", ctrlKey: true}));
+    await flushPromises();
+
+    const expected = layers.map(layer => [layer.name, layer.expected]);
+    const rows = id => document.querySelector(id).children.map(row => row.children.map(cell => cell.textContent));
+    assert.deepEqual({
+        hover: rows("#raster-cursor-value-list"), click: rows("#point-raster-results"), copied,
+    }, {
+        hover: expected, click: expected,
+        copied: [["Latitude\t20", "Longitude\t10", ...expected.map(row => row.join("\t"))].join("\n")],
+    });
+});
+
 test("Inspect point keeps all visible pixel layers at the clicked position across later map movement and box selection", async () => {
     const requests = [], snapshots = [];
     const h = visibleLayerFixture(undefined, {
@@ -6080,17 +6130,21 @@ test("uploaded raster composition uses ordinary styling, analysis, saved views a
         sampleCursorPixel: async raster => {pixels.push(raster); return {inBounds: true, value: 1};}}, {},
     {restoreRemovedLayer: (snapshot, isCurrent) => callbacks.restoreUploadedRaster(snapshot, isCurrent)});
     const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
-    const callbackSource = main.slice(main.indexOf("function getUploadedLayerKeys("), main.indexOf("let uploadsDialog = null;"));
-    callbacks = new Function("mapLayerController", "vectorMapLayerAdapter", "rasterVisualization", "getRasterUpload", "describeRasterSource", "onRenderingWorkspaceRequested", "mapLayerStackView", "uploadsDialog",
+    const callbackSource = main.slice(main.indexOf("function getUploadedLayerKeys("), main.indexOf("const showDataSource ="));
+    const destinations = [];
+    callbacks = new Function("mapLayerController", "vectorMapLayerAdapter", "rasterVisualization", "getRasterUpload", "describeRasterSource", "onRenderingWorkspaceRequested", "mapLayerStackView", "uploadsDialog", "showDataSource",
         `${callbackSource}; return {addUploadedRaster, restoreUploadedRaster, restoreSavedUpload, removeDeletedUpload, getUploadedLayerKeys};`)(h.mapLayers, {}, h.viewer,
         async id => {assert.equal(id, upload.id); if (!available) throw new Error("Upload is unavailable"); return upload;},
         async identity => {metadataReads.push(identity); return {source, version: "c".repeat(64), bounds: [77, 20, 79, 24],
-            capabilities: {pixels: {supported: true}, statistics: {supported: true}}};}, () => {}, {announceStatus() {}}, {open() {}});
+            capabilities: {pixels: {supported: true}, statistics: {supported: true}}};}, () => {}, {announceStatus() {}}, {},
+        section => destinations.push(section));
     try {
         const record = await callbacks.addUploadedRaster(upload); await flushPromises();
         const key = record.entry.key;
         assert.equal(key, `local:raster-upload:${upload.id}`);
         assert.equal(h.mapLayers.snapshots()[0].sourceOrigin, "upload");
+        record.adapter.info(record);
+        assert.deepEqual(destinations, ["uploads"]);
         h.viewer.exploreAt({lng: 78, lat: 22}); await flushPromises();
         assert.ok(reads.some(item => item.source?.uploadId === upload.id));
         h.leafletMap.emit("mousemove", {latlng: {lng: 78, lat: 22}, originalEvent: {clientX: 100, clientY: 100}});
@@ -6325,8 +6379,8 @@ test("independent temporal views preserve explicit saved selections and reset ra
 });
 
 test("timeline selections reuse the row, consume only admitted prepared times and browse actual month boundaries", async () => {
-    const jan = ["2020-01-02T00:00:00Z", "2020-01-24T00:00:00Z", "2020-01-24T02:00:00Z"];
-    const may = ["2020-05-06T03:00:00Z"], publications = [];
+    const jan = ["2020-01-02T00:00:00.000Z", "2020-01-24T00:00:00.000Z", "2020-01-24T02:00:00.000Z"];
+    const may = ["2020-05-06T03:00:00.000Z"], publications = [];
     const firstRange = createDeferred();
     let failLookup = false;
     const f = temporalFixture({
@@ -6338,7 +6392,7 @@ test("timeline selections reuse the row, consume only admitted prepared times an
         },
         loadTimes: async (_item, _variable, month = "2020-01") => {
             if (failLookup) throw new Error("Dates temporarily unavailable");
-            return {month, months: ["2020-01", "2020-05"], times: [...(month === "2020-01" ? jan : may)]};
+            return {month, months: ["2020-01", "2020-05"], timeline: {times: [...jan, ...may].map(time => [Date.parse(time) / 1000, 0, 1])}, times: [...(month === "2020-01" ? jan : may)]};
         },
         publishRaster: async raster => {
             publications.push(raster.source.time);
@@ -6348,7 +6402,7 @@ test("timeline selections reuse the row, consume only admitted prepared times an
     try {
         const row = await f.viewer.showTemporal(temporalItem()), key = row.entry.key;
         const signal = new AbortController().signal;
-        assert.equal(await f.viewer.prepareTemporalFrame(key, may[0], signal), null);
+        assert.equal(await f.viewer.prepareTemporalFrame(key, "2020-05-06T04:00:00.000Z", signal), null);
         const frame = await f.viewer.prepareTemporalFrame(key, jan[1], signal);
         assert.equal(f.temporalViews[0].state.time, jan[0], "preparing must leave the original source selected");
         assert.equal(frame.descriptor.layerName, jan[1]);
@@ -6509,20 +6563,17 @@ test("saving, copying and undoing removal during a failed variable switch restor
     } finally { fixture.destroy(); }
 });
 
-test("playback changes the selected month and analysis source only when its prepared frame is shown", async () => {
-    const jan = "2020-01-31T23:59:59Z", may = "2020-05-01T00:00:01Z";
-    const months = ["2020-01", "2020-05"], lookups = [], publications = [];
+test("playback changes month and analysis only when consecutive prepared frames are shown", async () => {
+    const jan = "2020-01-31T23:59:59.000Z", may = "2020-05-01T00:00:01.000Z", july = "2021-07-12T08:00:00.000Z";
+    const dates = [jan, may, july], months = dates.map(time => time.slice(0, 7)), lookups = [], publications = [];
     const f = temporalFixture({
-        loadTimes: async (_item, _variable, month = months[0], signal) => {
-            if (month === months[1]) {
-                const pending = createDeferred();
-                lookups.push({...pending, signal});
-                await pending.promise;
-            }
-            return {months, month, times: [month === months[0] ? jan : may]};
+        loadTimes: async (_item, _variable, month = months[0], _signal, includeTimeline) => {
+            lookups.push(month);
+            assert.equal(includeTimeline, true);
+            return {months, month, times: [jan], timeline: {times: dates.map(time => [Date.parse(time) / 1000, 0, 1])}};
         },
         publishRaster: async (raster, _fetch, signal) => {
-            if (raster.source.time === may) {
+            if (raster.source.time !== jan) {
                 const pending = createDeferred();
                 publications.push({...pending, signal});
                 await pending.promise;
@@ -6531,31 +6582,28 @@ test("playback changes the selected month and analysis source only when its prep
         },
     });
     try {
-        const row = await f.viewer.showTemporal(temporalItem());
-        const target = {month: months[1]}, first = new AbortController();
-        const searching = f.viewer.prepareTemporalFrame(row.entry.key, target, first.signal);
-        assert.equal(lookups.length, 1, "search the next populated month before selecting it");
-        first.abort(); lookups[0].resolve();
-        assert.equal(await searching, null);
-        assert.equal(publications.length, 0, "a cancelled lookup cannot publish its result");
-        const second = new AbortController();
-        const publishing = f.viewer.prepareTemporalFrame(row.entry.key, target, second.signal);
-        lookups[1].resolve(); await flushPromises();
-        second.abort(); publications[0].resolve();
-        assert.equal(await publishing, null);
+        const row = await f.viewer.showTemporal(temporalItem()), key = row.entry.key;
+        const cancelled = new AbortController();
+        const obsolete = f.viewer.prepareTemporalFrame(key, may, cancelled.signal);
+        cancelled.abort(); publications[0].resolve(); assert.equal(await obsolete, null);
+        const signal = new AbortController().signal;
+        const frames = [may, july].map(time => f.viewer.prepareTemporalFrame(key, time, signal));
+        publications[2].resolve(); publications[1].resolve();
+        const [first, second] = await Promise.all(frames);
         assert.equal(f.viewer.exportTemporal(row).temporalSource.time, jan);
         assert.equal(row.publication.layerName, jan);
         assert.equal(f.temporalViews[0].state.month, months[0]);
-        const ready = f.viewer.prepareTemporalFrame(row.entry.key, target, new AbortController().signal);
-        lookups[2].resolve(); await flushPromises(); publications[1].resolve();
-        const frame = await ready;
-        assert.equal(f.viewer.exportTemporal(row).temporalSource.time, jan);
-        frame.show();
+        first.show();
         assert.equal(f.viewer.exportTemporal(row).temporalSource.time, may);
         assert.equal(row.publication.layerName, may);
         assert.equal(f.temporalViews[0].state.month, months[1]);
         assert.deepEqual(f.temporalViews[0].state.times, [may]);
-        assert.equal(publications.length, 2, "showing the prepared frame reuses its publication");
+        second.show();
+        assert.equal(f.viewer.exportTemporal(row).temporalSource.time, july);
+        assert.equal(row.publication.layerName, july);
+        assert.deepEqual(f.temporalViews[0].state.times, [july]);
+        assert.deepEqual(lookups, [months[0]], "both future months were admitted by the initial index");
+        assert.equal(publications.length, 3, "neither adoption republishes its observation");
     } finally { f.destroy(); }
 });
 
@@ -6663,7 +6711,10 @@ test("switching explicit intervals commits pending style with its original frame
     item.properties["eolab:time_labels"] = "explicit";
     const ends = {"2024-02": "2024-03-01T00:00:00.000Z", "2024-03": "2024-04-01T00:00:00.000Z"};
     const h = temporalFixture({clock, loadTimes: async (_item, _variable, month = "2024-02") =>
-        ({months: Object.keys(ends), month, times: [ends[month]], interval_starts: {[ends[month]]: month + "-07T01:14:02.000Z"}})});
+        ({months: Object.keys(ends), month, times: [ends[month]], timeline: {
+            times: Object.values(ends).map(end => [Date.parse(end) / 1000, 0, 1]),
+            starts: Object.keys(ends).map(m => [Date.parse(m + "-07T01:14:02Z") / 1000, 0, 1]),
+        }, interval_starts: {[ends[month]]: month + "-07T01:14:02.000Z"}})});
     t.after(() => h.destroy());
     const row = await h.viewer.showTemporal(item);
     h.viewer.openStyle(row.entry.key);
@@ -6673,7 +6724,7 @@ test("switching explicit intervals commits pending style with its original frame
     assert.equal(row.state.temporal.selection.time, ends["2024-03"]);
     assert.equal(row.state.rasterStyle.midpointOpacity, 0.25);
     assert.equal(h.mapLayers.snapshots()[0].observationPeriod.startTime, "2024-03-07T01:14:02");
-    const prepared = await h.viewer.prepareTemporalFrame(row.entry.key, {month: "2024-02"}, new AbortController().signal);
+    const prepared = await h.viewer.prepareTemporalFrame(row.entry.key, ends["2024-02"], new AbortController().signal);
     prepared.show();
     assert.equal(h.mapLayers.snapshots()[0].observationPeriod.startTime, "2024-02-07T01:14:02");
 });

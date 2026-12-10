@@ -1,0 +1,55 @@
+schema: eolab.model/v1
+id: monthly-aet
+version: "1.0.0"
+title: Map monthly actual evapotranspiration
+description: >-
+  Estimate water returned to the atmosphere by plants, soil and wet leaves over
+  one calendar month. Choose the prepared vegetation and weather raster for that
+  month. Use zero for observed greenness, or add a change from −1 to 1 to the
+  vegetation index (NDVI) across the selected area to explore canopy recovery.
+  The weather and the climatological vegetation limits stay fixed.
+inputs:
+  area:
+    type: vector
+    geometry: polygon
+    label: Study area polygons
+  raster:
+    type: raster
+    label: Monthly AET inputs
+parameters:
+  ndvi_change:
+    type: number
+    label: Change in vegetation greenness
+    unit: NDVI
+    minimum: -1
+    default: 0
+steps:
+  - id: calculate
+    operation: hydrology.monthly_aet.v1
+    inputs:
+      area: {input: area}
+      raster: {input: raster}
+    parameters:
+      ndvi_change: {parameter: ndvi_change}
+outputs:
+  aet:
+    source: calculate.aet
+    role: result
+    presentation: map
+    saveEligible: true
+  transpiration:
+    source: calculate.transpiration
+    role: result
+    presentation: map
+    saveEligible: true
+  soil_evaporation:
+    source: calculate.soil_evaporation
+    role: result
+    presentation: map
+    saveEligible: true
+  interception:
+    source: calculate.interception
+    role: result
+    presentation: map
+    saveEligible: true
+executionProfile: monthly-aet

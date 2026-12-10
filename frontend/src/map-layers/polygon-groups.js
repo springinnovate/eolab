@@ -200,7 +200,8 @@ export class MapPolygonGroups {
      */
     commitGroups(message, expand = "") {
         const stored = this.storage.write(JSON.stringify(this.groups));
-        this.status.textContent = stored ? message : `${message} Group changes could only be saved for this visit.`;
+        this.status.classList.toggle("visually-hidden", stored);
+        this.status.textContent = stored ? message : "Group changes could only be saved for this visit.";
         this.renderGroups(expand);
         this.onChange();
     }

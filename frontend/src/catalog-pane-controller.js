@@ -2,8 +2,8 @@
  * Show catalog results and selected-dataset details in the available screen space.
  *
  * In authoring mode, Catalog search and results remain available. The selected
- * Item is revealed only when a result is chosen: CSS presents it as an
- * adjacent column when space permits and as a drill-in view otherwise.
+ * Item opens next to results when space permits. The same inspector opens
+ * inside Map layers for a retained view and returns to its originating row.
  * A supplied dialog presents only included-layer metadata in a shared viewer.
  */
 
@@ -13,6 +13,7 @@
  * Reveals the selected Item's metadata on explicit request.
  * @property {(options?: CatalogPaneFocusOptions) => void} showResults Hides
  * the selected-Item inspector and returns to the results presentation.
+ * @property {() => boolean} isShowingMapLayer Whether the visible inspector belongs to Map layers.
  * @property {() => boolean} isInspectorVisible Reports whether the selected
  * Item is currently presented.
  */
@@ -23,6 +24,8 @@
  * of the pane being shown.
  * @property {HTMLElement|null} [returnFocusTarget=null] Result control to focus
  * when returning from details, if it still exists in the current results.
+ * @property {boolean} [fromMapLayers=false] Present details in the retained layer list.
+ * @property {() => HTMLElement|null} [getLayerOpener] Find the originating row after a list refresh.
  * @property {() => void} [onDismiss] Notify the caller once when the inspector
  * closes, after any focus restoration.
  */
@@ -36,6 +39,7 @@
  * @param {Object} [options] Presentation options supplied by composition.
  * @param {HTMLDialogElement|null} [options.detailsDialog=null] Present included-layer
  * metadata in this dialog instead of opening the catalog browser.
+ * @param {HTMLElement|null} [options.mapLayersPane=null] Workspace that hosts retained layer information.
  * @return {CatalogPaneControls} Controls for opening details or returning to results.
  * @throws {TypeError} When the layout-change notifier is not callable.
  * @throws {Error} When required Catalog pane markup is absent.
@@ -43,7 +47,7 @@
 export function initializeCatalogPaneControls(
     documentContext = document,
     onLayoutChange = () => {},
-    { detailsDialog = null } = {}
+    { detailsDialog = null, mapLayersPane = null } = {}
 ) {
     if (typeof onLayoutChange !== "function") {
         throw new TypeError("Catalog layout-change notifier must be callable");
@@ -74,12 +78,9 @@ export function initializeCatalogPaneControls(
     }
     let returnFocusTarget = null;
     let onInspectorDismiss = null;
-    if (detailsDialog) {
-        detailsDialog.append(elements.inspectorPane);
-        elements.closeItemDetails.textContent = "×";
-        elements.closeItemDetails.title = "Close layer details";
-        elements.closeItemDetails.setAttribute("aria-label", "Close layer details");
-    }
+    let fromMapLayers = false;
+    let getLayerOpener = null;
+    if (detailsDialog) detailsDialog.append(elements.inspectorPane);
 
     /**
      * Apply inspector visibility and notify its caller after closing.
@@ -98,25 +99,30 @@ export function initializeCatalogPaneControls(
         elements.inspectorBody.hidden = !isVisible;
         elements.layout.classList.toggle(
             "is-catalog-inspector-visible",
-            isVisible
+            isVisible && !fromMapLayers
         );
         elements.layout.classList.toggle(
             "is-catalog-inspector-collapsed",
-            !isVisible
+            !isVisible || fromMapLayers
         );
+        elements.inspectorPane.scrollTop = 0;
         elements.inspectorBody.scrollTop = 0;
         if (detailsDialog) {
             if (isVisible && !detailsDialog.open) detailsDialog.showModal();
             if (!isVisible && detailsDialog.open) detailsDialog.close();
         }
 
+        if (!isVisible && fromMapLayers && !detailsDialog) elements.layout.append(elements.inspectorPane);
         if (moveFocus) {
-            const target = isVisible
-                ? elements.inspectorHeading
-                : returnFocusTarget?.isConnected
-                    ? returnFocusTarget
-                    : detailsDialog ? documentContext.querySelector("#toggle-map-layers") : elements.resultsHeading;
+            const opener = getLayerOpener?.() ?? (returnFocusTarget?.isConnected ? returnFocusTarget : null);
+            const target = isVisible ? elements.inspectorHeading : opener ??
+                (fromMapLayers || detailsDialog ? documentContext.querySelector("#toggle-map-layers") : elements.resultsHeading);
             target.focus();
+        }
+        if (!isVisible) {
+            fromMapLayers = false;
+            getLayerOpener = null;
+            elements.inspectorPane.classList.toggle("is-retained-layer", false);
         }
         if (visibilityChanged) {
             if (!isVisible) {
@@ -165,6 +171,17 @@ export function initializeCatalogPaneControls(
          * @return {void}
          */
         showInspector(options = {}) {
+            const showMapLayer = options.fromMapLayers === true;
+            if (!elements.inspectorPane.hidden && showMapLayer !== fromMapLayers) setInspectorVisible(false);
+            fromMapLayers = showMapLayer;
+            getLayerOpener = options.getLayerOpener ?? null;
+            if (!detailsDialog && mapLayersPane) {
+                (fromMapLayers ? mapLayersPane : elements.layout).append(elements.inspectorPane);
+            }
+            elements.inspectorPane.classList.toggle("is-retained-layer", fromMapLayers);
+            const backLabel = fromMapLayers || detailsDialog ? "Back to Map layers" : "Back to catalog results";
+            elements.closeItemDetails.setAttribute("aria-label", backLabel);
+            elements.closeItemDetails.title = backLabel;
             returnFocusTarget = options.returnFocusTarget ?? null;
             onInspectorDismiss = options.onDismiss ?? null;
             setInspectorVisible(true, options);
@@ -187,6 +204,71 @@ export function initializeCatalogPaneControls(
          */
         isInspectorVisible() {
             return !elements.inspectorPane.hidden;
+        },
+
+        /** Whether background catalog updates should leave retained information in place. @return {boolean} */
+        isShowingMapLayer() { return fromMapLayers; }
+    });
+}
+
+/** @typedef {"catalog"|"uploads"|"shared"} AddDataSourceName Source shown in the Add data workspace. */
+
+/** Bind the Add data shortcut and source picker, keeping each source's search and results mounted.
+ * @param {Document} doc Map viewer document.
+ * @param {boolean} published Whether visitors can use only the catalog source.
+ * @param {(name:AddDataSourceName)=>void} onSelect Reveal the workspace and prepare the chosen source before focusing its search.
+ * @return {(name:AddDataSourceName)=>void} Open a source and focus its search from an explicit layer action.
+ */
+export function initializeDataSources(doc, published, onSelect) {
+    const bar = doc.querySelector("#add-data-actions");
+    const shortcut = doc.querySelector("#toggle-catalog-workspace");
+    const picker = doc.querySelector("#choose-data-source");
+    const label = doc.querySelector("#data-source-name");
+    const menu = doc.querySelector("#data-source-options");
+    const choices = Array.from(menu.querySelectorAll("button"));
+    const panes = {catalog: doc.querySelector("#catalog-layout"), uploads: doc.querySelector("#source-uploads"),
+        shared: doc.querySelector("#source-shared")};
+    picker.hidden = published;
+
+    /** Open the chosen source at its existing search field.
+     * @param {AddDataSourceName} name Source requested by the user.
+     * @return {void}
+     */
+    function openSource(name) {
+        if (shortcut.disabled || (published && name !== "catalog")) return;
+        menu.hidePopover();
+        for (const [key, pane] of Object.entries(panes)) pane.hidden = key !== name;
+        for (const choice of choices) {
+            const current = choice.value === name;
+            choice.setAttribute("aria-current", String(current));
+            choice.autofocus = current;
+            if (current) label.textContent = choice.textContent;
+        }
+        onSelect(name);
+        panes[name].querySelector('input[type="search"]').focus({preventScroll: true});
+    }
+    // Workspace navigation handles the primary button before its click bubbles to this group.
+    bar.addEventListener("click", event => {
+        const choice = event.target.closest("button[value]");
+        if (choice) openSource(choice.value);
+    });
+    bar.addEventListener("keydown", event => {
+        if (event.target === picker && event.key === "ArrowDown") {
+            event.preventDefault();
+            menu.showPopover({source: picker});
+            return;
+        }
+        if (!menu.matches(":popover-open")) return;
+        if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            menu.hidePopover();
+            picker.focus();
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            choices[(choices.indexOf(doc.activeElement) + step + choices.length) % choices.length].focus();
         }
     });
+    return openSource;
 }

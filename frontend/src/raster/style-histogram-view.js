@@ -8,17 +8,12 @@ import { createCategoricalRasterHistogram } from "./categorical-histogram-view.j
 import { requireRasterControl } from "./required-control.js";
 
 /**
- * @typedef {Object} RasterStyleHistogramHandlers
- * @property {() => void} onOpenHistogram Opens the full raster-analysis view.
- */
-
-/**
  * @typedef {Object} RasterStyleHistogramFeedback
  * @property {string} message Scoped current-request feedback, separate from displayed result scope.
  * @property {boolean} isBusy Whether the current sampling request is loading.
  */
 
-/** Own the style editor's read-only distribution preview and navigation. */
+/** Own the style editor's read-only distribution preview. */
 export class RasterStyleHistogramView {
     /**
      * Resolve the required style-histogram elements once at startup.
@@ -40,38 +35,8 @@ export class RasterStyleHistogramView {
             documentContext,
             "#raster-style-histogram-status"
         );
-        this.openHistogramButton = requireRasterControl(
-            documentContext,
-            "#open-raster-histogram-analysis"
-        );
         this.categoryHost = documentContext.createElement("div");
         this.root.append(this.categoryHost);
-        this.handlers = null;
-        this.boundOpenHistogram = this.#handleOpenHistogram.bind(this);
-    }
-
-    /**
-     * Attach the analysis-navigation action to its semantic handler.
-     *
-     * @param {RasterStyleHistogramHandlers} handlers Navigation handlers.
-     * @return {void}
-     */
-    bind(handlers) {
-        this.handlers = handlers;
-        this.openHistogramButton.addEventListener(
-            "click",
-            this.boundOpenHistogram
-        );
-    }
-
-    /** Remove the listener installed by {@link bind}. @return {void} */
-    unbind() {
-        this.openHistogramButton.removeEventListener(
-            "click",
-            this.boundOpenHistogram
-        );
-        this.handlers = null;
-        this.clear();
     }
 
     /**
@@ -114,8 +79,4 @@ export class RasterStyleHistogramView {
         this.status.textContent = "";
     }
 
-    /** Forward full-analysis navigation through the raster owner. @return {void} */
-    #handleOpenHistogram() {
-        this.handlers.onOpenHistogram();
-    }
 }

@@ -41,6 +41,14 @@ class FakeElement extends EventTarget {
     this.children = children;
   }
 
+  /** Copy a native option's value and caption for the paired style sheet. @return {FakeElement} Option copy. */
+  cloneNode() {
+    const copy = this.ownerDocument.createElement(this.tagName);
+    copy.value = this.value;
+    copy.textContent = this.textContent;
+    return copy;
+  }
+
   /** Check whether this element owns a candidate focus target.
    * @param {FakeElement|null|undefined} element Candidate element.
    * @return {boolean} Whether it is this node or a descendant.
@@ -82,6 +90,8 @@ class FakeBivariateDocument {
       "#raster-bivariate-status",
       "#raster-bivariate-panel",
       "#raster-bivariate-palette",
+      "#paired-style-palette",
+      "#paired-style-label",
       "#swap-raster-bivariate-axes",
       "#raster-bivariate-legend",
       "#raster-bivariate-legend-x-range",
@@ -190,6 +200,8 @@ test("bivariate controls render labeled legend and inspectable ESOS-C histogram"
   view.renderStatistics(pairedStatistics(), PRESENTATION);
 
   assert.equal(view.palette.children.length, 8);
+  assert.deepEqual(view.sheetPalette.children.map(option => [option.value, option.textContent]),
+    view.palette.children.map(option => [option.value, option.textContent]));
   assert.equal(view.panel.hidden, false);
   assert.equal(view.statisticsPanel.hidden, false);
   assert.equal(
@@ -322,6 +334,16 @@ test("bivariate controls render labeled legend and inspectable ESOS-C histogram"
   view.highlightPair(6.5, 4.5);
   assert.equal(cell.classList.contains("is-sampled"), true);
   assert.match(view.histogramSummary.textContent, /Probe/);
+
+  for (const [xUnit, yUnit] of [["%", "m/s"], ["m/s", "%"]]) {
+    view.renderStatistics(pairedStatistics(), {...PRESENTATION, xUnit, yUnit});
+    const bin = view.cells.get("6:4");
+    bin.dispatchEvent(new Event("pointerenter"));
+    const readout = view.histogram.children.find(child => child.classList.contains("raster-bivariate-tooltip"));
+    assert.deepEqual(readout.children.slice(1, 4).map(line => line.textContent),
+      [`X: 6–7 ${xUnit}`, `Y: 4–5 ${yUnit}`, "9 pixels · 100.00% of sample"]);
+    assert.ok(bin.getAttribute("aria-label").includes(`6 to 7 ${xUnit}`));
+  }
 });
 
 test("bivariate histogram wraps long raster basenames clear of Y ticks", () => {
@@ -403,17 +425,21 @@ test("bivariate controls forward native mode, palette, swap, and retry actions",
   view.mode.dispatchEvent(new Event("change"));
   view.palette.value = "steelRose";
   view.palette.dispatchEvent(new Event("change"));
+  view.sheetPalette.value = "greenPurple";
+  view.sheetPalette.dispatchEvent(new Event("change"));
   view.swapButton.dispatchEvent(new Event("click"));
   view.retryButton.dispatchEvent(new Event("click"));
   view.rangeControls.x.inputs.lower.dispatchEvent(new Event("input"));
   view.rangeControls.y.rescale.dispatchEvent(new Event("change"));
   view.unbind();
+  view.sheetPalette.dispatchEvent(new Event("change"));
   view.rangeControls.x.inputs.lower.dispatchEvent(new Event("input"));
   view.rangeControls.y.rescale.dispatchEvent(new Event("change"));
 
   assert.deepEqual(actions, [
     ["mode", "bivariate"],
     ["palette", "steelRose"],
+    ["palette", "greenPurple"],
     ["swap"],
     ["retry"],
     ["percentile", "x"],
@@ -464,7 +490,7 @@ test("the 2D legend uses actual threshold spacing including an off-center midpoi
   assert.equal(view.legend.children[1].style.fill, getBivariateColorForValues(
     state.paletteName, state.xStyle, state.yStyle, 2 + 18 / 24, 100 + 32 / 24,
   ));
-  assert.equal(view.legendXRange.textContent, "temperature.tif: 2.000e+0 to 2.000e+1");
+  assert.equal(view.legendXRange.textContent, "temperature.tif: 2 to 20");
 });
 
 test("bivariate projection guides remain transient and pointer-transparent", () => {
@@ -608,18 +634,18 @@ test("2D percentiles stay visible beneath the histogram and markers cannot inter
   assert.match(stylesheet, /\.raster-bivariate-thresholds\s*\{[^}]*pointer-events:\s*none/s);
 });
 
-test('paired style navigation focuses the visible palette when editing is enabled', () => {
+test('the left palette describes the current pair without stealing focus from analysis', () => {
   const documentContext = new FakeBivariateDocument();
   const view = new BivariateRasterControlsView(documentContext);
+  view.mode.focus();
   view.renderMode({ active: true, ...PRESENTATION });
   view.renderStatistics(pairedStatistics(), PRESENTATION);
-  view.openStyle();
-  assert.equal(documentContext.activeElement, view.palette);
+  assert.equal(documentContext.activeElement, view.mode);
+  assert.equal(view.pairLabel.textContent, 'temperature.tif × moisture.tif');
+  assert.equal(view.sheetPalette.value, PRESENTATION.paletteName);
   assert.equal(view.statisticsPanel.hidden, false);
   view.setStyleEditingEnabled(false);
   assert.equal(view.styleRanges.hidden, false, "Percentiles and the chart color key remain accessible");
-  view.mode.focus();
-  view.openStyle();
   assert.equal(documentContext.activeElement, view.mode);
 });
 

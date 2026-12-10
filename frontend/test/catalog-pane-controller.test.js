@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { initializeCatalogPaneControls } from "../src/catalog-pane-controller.js";
+import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
 import { CatalogFootprintController } from "../src/catalog.js";
 
 class FakeClassList {
@@ -40,6 +40,8 @@ class FakeElement extends EventTarget {
   setAttribute(name, value) {
     this.attributes.set(name, value);
   }
+
+  append(element) { element.parentElement = this; }
 
   focus() {
     this.ownerDocument.activeElement = this;
@@ -84,6 +86,69 @@ function createCatalogPaneFixture() {
   };
 }
 
+test("Add data focuses each mounted search and restricts published maps to Catalog", () => {
+  const fixture = createCatalogPaneFixture();
+  const bar = new FakeElement(), shortcut = new FakeElement(), picker = new FakeElement(), label = new FakeElement();
+  const menu = new FakeElement(), uploads = new FakeElement(), shared = new FakeElement();
+  const choices = ["catalog", "uploads", "shared"].map((value, index) => {
+    const button = new FakeElement();
+    button.value = value;
+    button.textContent = ["Catalog", "Your uploads", "Shared layers"][index];
+    return button;
+  });
+  menu.querySelectorAll = () => choices;
+  menu.hidePopover = () => {};
+  const lookup = fixture.document.querySelector;
+  const extra = new Map([["#add-data-actions", bar], ["#toggle-catalog-workspace", shortcut], ["#choose-data-source", picker],
+    ["#data-source-name", label], ["#data-source-options", menu], ["#source-uploads", uploads], ["#source-shared", shared]]);
+  fixture.document.querySelector = selector => extra.get(selector) ?? lookup(selector);
+  const panes = [fixture.layout, uploads, shared];
+  const searches = panes.map(pane => {
+    const search = new FakeElement({}, fixture.document);
+    pane.querySelector = () => search;
+    return search;
+  });
+  const sources = [], setSource = initializeDataSources(fixture.document, false, name => sources.push(name));
+  fixture.resultsBody.scrollTop = 180;
+  searches[0].value = "river";
+  for (const choice of [...choices, choices[0]]) {
+    setSource(choice.value);
+    assert.deepEqual(panes.map(pane => pane.hidden), choices.map(button => button !== choice));
+    assert.equal(fixture.document.activeElement, searches[choices.indexOf(choice)]);
+    assert.equal(label.textContent, choice.textContent);
+    assert.deepEqual(choices.filter(button => button.getAttribute("aria-current") === "true"), [choice]);
+  }
+  assert.deepEqual(sources, ["catalog", "uploads", "shared", "catalog"]);
+  assert.equal(fixture.resultsBody.scrollTop, 180);
+  assert.equal(searches[0].value, "river");
+  assert.equal(picker.hidden, false);
+  const visited = [], published = initializeDataSources(fixture.document, true, name => visited.push(name));
+  for (const name of ["catalog", "uploads", "shared"]) published(name);
+  assert.equal(picker.hidden, true);
+  assert.deepEqual([fixture.layout.hidden, uploads.hidden, shared.hidden], [false, true, true]);
+  shortcut.disabled = true;
+  published("catalog");
+  assert.deepEqual(visited, ["catalog"]);
+});
+
+test("retained information stays in Map layers and Back finds the row after a rebuild", () => {
+  const fixture = createCatalogPaneFixture();
+  const mapLayersPane = new FakeElement({}, fixture.document);
+  const controls = initializeCatalogPaneControls(fixture.document, () => {}, {mapLayersPane});
+  const replacement = new FakeElement({}, fixture.document);
+  fixture.resultsBody.scrollTop = 170;
+  controls.showInspector({moveFocus: true, fromMapLayers: true, getLayerOpener: () => replacement});
+  assert.equal(fixture.inspectorPane.parentElement, mapLayersPane);
+  assert.equal(fixture.closeItemDetails.getAttribute("aria-label"), "Back to Map layers");
+  assert.equal(fixture.layout.classList.contains("is-catalog-inspector-visible"), false);
+  fixture.closeItemDetails.dispatchEvent(new Event("click"));
+  assert.equal(fixture.document.activeElement, replacement);
+  assert.equal(fixture.inspectorPane.parentElement, fixture.layout);
+  assert.equal(fixture.resultsBody.scrollTop, 170);
+  controls.showInspector({moveFocus: true});
+  assert.equal(fixture.closeItemDetails.getAttribute("aria-label"), "Back to catalog results");
+});
+
 test("included-layer details open and close a dialog without revealing catalog results", () => {
   const fixture = createCatalogPaneFixture();
   const dialog = new EventTarget();
@@ -98,8 +163,8 @@ test("included-layer details open and close a dialog without revealing catalog r
   assert.equal(dialog.open, true);
   assert.equal(dialog.content, fixture.inspectorPane);
   assert.equal(fixture.document.activeElement, fixture.inspectorHeading);
-  assert.equal(fixture.closeItemDetails.textContent, "×");
-  assert.equal(fixture.closeItemDetails.title, "Close layer details");
+  assert.equal(fixture.closeItemDetails.getAttribute("aria-label"), "Back to Map layers");
+  assert.equal(fixture.closeItemDetails.title, "Back to Map layers");
   fixture.closeItemDetails.dispatchEvent(new Event("click"));
   assert.equal(dialog.open, false);
   assert.equal(fixture.document.activeElement, opener);
@@ -266,16 +331,15 @@ test("Catalog inspector shows requested metadata without a second disclosure", (
   assert.ok(markup.indexOf('id="catalog-map-actions"') < markup.indexOf('id="catalog-inspector-content"'));
   assert.match(
     markup,
-    /<button\s+class="secondary-button catalog-inspector-close"\s+id="close-catalog-item-details"[\s\S]*aria-label="Close item details"[\s\S]*title="Close item details"/,
+    /<button\s+class="secondary-button catalog-inspector-close"\s+id="close-catalog-item-details"[\s\S]*aria-label="Back to catalog results"[\s\S]*Back<\/button>/,
   );
-  assert.doesNotMatch(markup, /Back to results/);
   assert.match(markup, /id="catalog-item-inspector"[\s\S]*aria-hidden="true"[\s\S]*hidden/);
   assert.match(
     markup,
     /class="visually-hidden" id="catalog-results-heading" tabindex="-1"/,
   );
   assert.match(markup, /id="catalog-inspector-heading" tabindex="-1"/);
-  assert.match(markup, /placeholder="Search filenames, hazards, or data types\.\.\."/);
+  assert.match(markup, /placeholder="Search catalog…"/);
   assert.match(markup, /<details class="catalog-actions">/);
   assert.ok(
     markup.indexOf('id="catalog-search"') <
@@ -332,6 +396,7 @@ test("appending a catalog page initializes the new actions without rewriting pre
   const actions = new Map([[first, "Add to map"], [next, "Remove from map"]]);
   const dependencies = {
     catalogState: {resultViews, selectedItem: first, searchSequence: 1},
+    visitorAvailability: {mapContents: true},
     catalogMapActions: {applyAssessment() {}, state: item => actions.get(item)},
     MOUNTED_DATASET_TYPES: new Map(), buildCatalogResultPresentation: () => ({}),
     createCatalogResultView: ({item}) => ({item, element: {}, update: state => rendered.push(state)}),
@@ -366,12 +431,13 @@ for (const catalogAvailable of [true, false]) {
     opener.isConnected = true;
     const canopy = {collection: "rasters", id: "canopy"};
     const parcels = {collection: "vectors", id: "parcels"};
+    const layer = {item: parcels, key: "duplicate:parcels", label: "Survey area", styleEditingEnabled: true, canFilter: true};
     const retained = new Set([canopy, parcels]);
     const actions = [];
     const state = {collectionsDocument: catalogAvailable ? {collections: []} : null,
       resultViews: new Map(), selectedItem: null, selectedButton: null};
     const zoom = new EventTarget(), style = new EventTarget(), toggle = new EventTarget();
-    let displayedItem, actionItem;
+    let displayedItem, actionItem, displayedLayer, commands;
     const dependencies = {
       document: fixture.document, isSharedViewer: true, catalogState: state,
       appGlobalConfiguration: {scanDisplayPathPrefix: ""}, catalogPaneControls: pane,
@@ -385,7 +451,14 @@ for (const catalogAvailable of [true, false]) {
       },
       getCatalogItemKey: item => JSON.stringify([item.collection, item.id]),
       getCatalogVisualization: () => null,
-      renderCatalogItemInspector: item => { displayedItem = item; },
+      renderCatalogItemInspector: (item, _collections, _prefix, selectedLayer, actions) => {
+        displayedItem = item; displayedLayer = selectedLayer; commands = actions;
+      },
+      CSS: {escape: value => value}, mapLayerStackView: {list: {querySelector: selector => {
+        assert.ok(selector.includes(layer.key)); return opener;
+      }}},
+      layerStyleEditor: {open: key => actions.push(["style view", key])},
+      vectorFilterControls: {open: key => actions.push(["filter view", key])},
       updateCatalogMapAction: item => { actionItem = item; },
       footprintController: {select() {}, clearSelectedFootprint() {}},
       rasterVisualization: {deactivateAnalysis() {}, activateAnalysis() {}},
@@ -405,13 +478,24 @@ for (const catalogAvailable of [true, false]) {
       pane.showResults();
     }
     opener.focus();
-    inspect(parcels);
+    inspect(layer);
     assert.equal(displayedItem, parcels);
-    for (const button of [zoom, style, toggle]) button.dispatchEvent(new Event("click"));
-    assert.deepEqual(actions, [["zoom", parcels], ["style", parcels], ["remove", parcels]]);
-    assert.deepEqual([...retained], [canopy]);
-    assert.equal(actionItem, parcels);
+    assert.equal(displayedLayer, layer);
+    assert.equal(dialog.open, true);
+    assert.deepEqual(commands.map(command => command.label), ["Edit style", "Filter features"]);
+    commands[0].run();
+    assert.equal(dialog.open, false, "the published information dialog yields to the editor");
+    assert.deepEqual(actions, [["style view", layer.key]]);
+    assert.equal(fixture.document.activeElement, opener);
+    inspect(layer);
     fixture.closeItemDetails.dispatchEvent(new Event("click"));
     assert.equal(fixture.document.activeElement, opener);
+    if (catalogAvailable) {
+      select(canopy);
+      for (const button of [zoom, style, toggle]) button.dispatchEvent(new Event("click"));
+      assert.equal(actionItem, canopy);
+      assert.deepEqual(actions.slice(1), [["zoom", canopy], ["style", canopy], ["remove", canopy]]);
+    }
+    assert.ok(retained.has(parcels));
   });
 }

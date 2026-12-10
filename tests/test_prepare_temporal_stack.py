@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import closing
+from datetime import datetime
 import json
 import math
 from pathlib import Path
@@ -670,15 +671,19 @@ def test_browse_covered_months(tmp_path: Path, explicit: bool) -> None:
     ((key, item),) = writer.write_session.items.items()
     ref = dict(collectionId=key[0], itemId=key[1], variable="rain")
     dates = get_temporal_time_choices(
-        item, TemporalTimeQuery(**ref, month="2024-02"), tmp_path
+        item, TemporalTimeQuery(**ref, month="2024-02", includeTimeline=True), tmp_path
     )
     assert dates.months == ("2024-02", "2024-03")
+    assert sum(count for _, _, count in dates.timeline.times) == 2
     (end,) = dates.times
     assert end == "2024-03-01T00:00:00.000Z"
     start = "2024-02-29T00:00:00Z"
     if explicit:
         start = dates.interval_starts[end]
         assert start == "2024-01-21T06:12:43.000Z"
+        assert dates.timeline.starts[0][0] == int(
+            datetime.fromisoformat(start).timestamp()
+        )
     (frame,) = get_temporal_observations(
         item, TemporalIntervalSelection(**ref, startTime=start, endTime=end), tmp_path
     )

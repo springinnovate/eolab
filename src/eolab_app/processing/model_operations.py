@@ -85,7 +85,7 @@ from eolab_app.processing.downstream_models import (
 )
 from eolab_app.processing.prepared_hydrology import HydrologySources
 from eolab_app.processing import flow_area, flow_area_operation as flow
-from eolab_app.processing import storm_runoff as storm
+from eolab_app.processing import monthly_aet as aet
 from eolab_app.processing import forest_runoff
 from eolab_app.processing import outlet_runoff
 from eolab_app.processing.habitat_runtime import estimate_habitat_completion
@@ -226,6 +226,8 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
         reusable: Optional cache-value extractor; None disables result-cache writes.
         primary_input: Argument bound to the primary raster or temporal source,
             or None when source is None.
+        primary_raster_band: Whether the calculation reads band one or all
+            bands of the primary GeoTIFF, as recorded in Run YAML.
         extra_sources: Additional raster references to authorize and retain with the run.
         execution_inputs: Resolve ephemeral native arguments from the stored plan.
             Operations without a primary source supply a callback accepting None;
@@ -291,6 +293,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
     additional_outputs: tuple[OperationOutput, ...] = ()
     retired_outputs: tuple[str, ...] = ()
     primary_input: str | None = "raster"
+    primary_raster_band: Literal[1, "all"] = 1
     requires_raster_grid: bool = True
     extra_sources: (
         Callable[[Request | Queued | Prepared], dict[str, RasterSourceReference]] | None
@@ -986,59 +989,60 @@ OPERATIONS = MappingProxyType(
                 progress_descriptions=flow.PROGRESS_DESCRIPTIONS,
             ),
             ModelOperation[
-                storm.StormRunoffInputs, storm.QueuedStormRunoff, storm.StormRunoffPlan
+                aet.MonthlyAetInputs, aet.QueuedMonthlyAet, aet.MonthlyAetPlan
             ](
-                id=storm.OPERATION,
+                id=aet.OPERATION,
+                primary_raster_band="all",
                 inputs=(("raster", "raster"), ("area", "vector")),
-                parameters=(("rainfall_mm", "number"),),
+                parameters=(("ndvi_change", "number"),),
                 output=OperationOutput(
-                    "statistics",
-                    "statistics",
-                    "table",
-                    "text/csv",
-                    "Storm runoff totals",
+                    "aet",
+                    "raster",
+                    "map",
+                    "image/tiff",
+                    "Actual evapotranspiration (mm)",
                 ),
-                additional_outputs=(
+                additional_outputs=tuple(
                     OperationOutput(
-                        "depth", "raster", "map", "image/tiff", "Runoff depth (mm)"
-                    ),
+                        name, "raster", "map", "image/tiff", f"{label} (mm)"
+                    )
+                    for name, label in aet.OUTPUT_LABELS.items()
+                    if name != "aet"
                 ),
-                execution_profile="storm-runoff",
-                queued_type=storm.QueuedStormRunoff,
-                prepared_type=storm.StormRunoffPlan,
-                policy_type=storm.StormRunoffPolicy,
-                bind=lambda inputs, parameters, request_id, label: storm.StormRunoffInputs(
+                execution_profile="monthly-aet",
+                queued_type=aet.QueuedMonthlyAet,
+                prepared_type=aet.MonthlyAetPlan,
+                policy_type=aet.MonthlyAetPolicy,
+                bind=lambda inputs, parameters, request_id, label: aet.MonthlyAetInputs(
                     raster=inputs["raster"],
                     area=inputs["area"]["selection"],
-                    rainfall_mm=parameters["rainfall_mm"],
+                    ndvi_change=parameters["ndvi_change"],
                 ),
                 source=lambda value: (
-                    value.request
-                    if isinstance(value, storm.QueuedStormRunoff)
-                    else value
+                    value.request if isinstance(value, aet.QueuedMonthlyAet) else value
                 ).raster,
                 polygon_inputs=lambda request: {},
                 vector_selections=lambda request: {"area": request.area},
                 queue=lambda request, polygons: PreparedJobPlan(
-                    operation=storm.OPERATION,
-                    specification=storm.QueuedStormRunoff(request=request).model_dump(
+                    operation=aet.OPERATION,
+                    specification=aet.QueuedMonthlyAet(request=request).model_dump(
                         mode="json", by_alias=True
                     ),
                     summary={},
                 ),
-                prepare=storm.prepare_storm_runoff,
-                execution_inputs=storm.resolve_runoff_sources,
+                prepare=aet.prepare_aet,
+                execution_inputs=aet.resolve_aet_sources,
                 execution=lambda spec, context: (
-                    storm.storm_runoff_target,
+                    aet.monthly_aet_target,
                     "calculate",
                     context.aggregate_limits,
                 ),
-                policy=lambda spec: storm.StormRunoffPolicy(),
-                result=raster.describe_summary_result,
-                outcome=raster.describe_summary_outcome,
+                policy=aet.numerical_policy,
+                result=raster.describe_raster_result,
+                outcome=raster.describe_raster_outcome,
                 progress_descriptions=(
-                    ("storm_runoff", "Calculating runoff depth and volume"),
-                    ("creating_cog", "Writing the runoff-depth map"),
+                    ("monthly_aet", "Estimating water loss from plants and soil"),
+                    ("creating_cog", "Writing monthly water-depth maps"),
                 ),
             ),
             ModelOperation[

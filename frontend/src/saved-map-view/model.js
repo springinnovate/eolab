@@ -222,7 +222,7 @@ function validateVisitorControls(candidate) {
         requirePlainObject(candidate.initialPanels, "Visitor initial panels");
         for (const [id, open] of Object.entries(candidate.initialPanels)) {
             if (!["catalog", "mapContents"].includes(id) || typeof open !== "boolean") {
-                throw new SavedMapViewValidationError("Visitor initial panels must use Catalog or Map contents and true or false values.");
+                throw new SavedMapViewValidationError("Visitor initial panels must use Catalog or Map layers and true or false values.");
             }
         }
     }
@@ -280,6 +280,7 @@ function validateAnnotationReference(candidate) {
     requirePlainObject(candidate, "Shared layer");
     requireExactKeys(candidate, ["sharedAnnotation", "visible", "opacity", "appearance",
         ...(Object.hasOwn(candidate, "legendIncluded") ? ["legendIncluded"] : []),
+        ...(Object.hasOwn(candidate, "filter") ? ["filter"] : []),
         ...(Object.hasOwn(candidate, "filterViewId") ? ["filterViewId"] : []),
         ...(Object.hasOwn(candidate, "isCustom") ? ["isCustom"] : [])], "Shared layer");
     const reference = candidate.sharedAnnotation;
@@ -299,7 +300,35 @@ function validateAnnotationReference(candidate) {
         typeof appearance.labels !== "boolean") {
         throw new SavedMapViewValidationError("Shared layer appearance is invalid.");
     }
+    if (Object.hasOwn(candidate, "filter")) validateSavedFilter(candidate.filter);
     return Object.freeze(structuredClone(candidate));
+}
+
+/**
+ * Validate the settings for one layer that can open in someone else's workspace.
+ * @param {unknown} candidate Layer from a same-site link or a retained view.
+ * @return {Readonly<Object>} Detached, validated layer with its ordinary source reference.
+ * @throws {SavedMapViewValidationError} If it is private, relies on another view, or is malformed.
+ */
+export function validateLinkedLayer(candidate) {
+    requirePlainObject(candidate, "Shared layer");
+    if (Object.hasOwn(candidate, "filterViewId")) throw new SavedMapViewValidationError("A layer link cannot include a map-specific layer ID.");
+    requireIndependentLayerFilter(candidate.filter);
+    if (Object.hasOwn(candidate, "drawingLayerId")) return validateDrawingReference(candidate);
+    if (Object.hasOwn(candidate, "sharedAnnotation")) return validateAnnotationReference(candidate);
+    if (Object.hasOwn(candidate, "catalogItem") || Object.hasOwn(candidate, "temporalSource")) return validateLayer(candidate);
+    throw new SavedMapViewValidationError("Choose a catalog layer or a drawing to share.");
+}
+
+/** Check that a filter can travel with one layer before saving or sharing its source.
+ * @param {Object|undefined} filter Saved field conditions or a drawing's applied filter.
+ * @return {void}
+ * @throws {SavedMapViewValidationError} If a rule needs another polygon layer.
+ */
+export function requireIndependentLayerFilter(filter) {
+    if (Array.isArray(filter?.rules) && filter.rules.some(rule => rule?.operator === "intersects")) {
+        throw new SavedMapViewValidationError("This filter uses another polygon layer. Use Publish map to share both layers together.");
+    }
 }
 
 /**

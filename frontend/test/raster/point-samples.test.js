@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { RasterPointSamplesController } from "../../src/raster/point-samples.js";
 import {
-  formatRasterPixelValue,
+  formatRasterValue,
   getRasterDisplayName,
   getRasterDisplayStem,
 } from "../../src/raster/value-format.js";
@@ -200,11 +200,10 @@ test("point sample input and response contracts are closed and bounded", async (
 });
 
 test("point-value helpers format values and decode the Catalog basename", () => {
-  assert.equal(formatRasterPixelValue(0.0001), "1.000e-4");
-  assert.equal(formatRasterPixelValue(0.0000123456), "1.235e-5");
-  assert.equal(formatRasterPixelValue(-0.0001), "-1.000e-4");
-  assert.equal(formatRasterPixelValue(0), "0");
-  assert.throws(() => formatRasterPixelValue(Number.NaN), /must be finite/);
+  assert.equal(formatRasterValue(0.0001, "m"), "0.0001 m");
+  assert.equal(formatRasterValue(0.0000123456, ""), "0.0000123456");
+  assert.equal(formatRasterValue(-0.0001, "%"), "-0.0001 %");
+  assert.equal(formatRasterValue(0, ""), "0");
   assert.equal(
     getRasterDisplayName(MOUNTED_GEOTIFF_ITEM),
     "annual temperature.tif",

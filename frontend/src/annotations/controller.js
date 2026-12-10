@@ -26,6 +26,7 @@ export class AnnotationController {
      * @param {Document} [options.document=globalThis.document] Application document.
      * @param {AnnotationStorage} [options.storage] Device persistence provider.
      * @param {import("./source-api.js").DrawingSourceApi|null} [options.sourceApi=null] Optional reusable drawing-source persistence.
+     * @param {(key:string)=>void} [options.onLayerCreated] Reveal the new named drawing in Map layers.
      * @param {(id:string)=>void} [options.onShare] Composition-owned sharing request.
      * @param {(id:string,color:string)=>void} [options.onColor] Save this contributor's shared polygon color through composition.
      * @param {(id:string)=>void} [options.onRenameContributor] Open contributor-name editing through composition.
@@ -34,7 +35,7 @@ export class AnnotationController {
      * @param {()=>void} [options.onCommittedChange] Notifies composition after successful device persistence.
      * @param {string|null} [options.mapSlug=null] Published-map URL name supplied by composition for download filenames.
      */
-    constructor({ leaflet, map, mapLayers, panel, onEditingChange, onHoverInvalidated = () => {}, onInspectedPolygonsChange, document = globalThis.document, storage = new AnnotationStorage(), sourceApi = null, onShare = () => {}, onColor = () => {}, onRenameContributor = () => {}, onCommittedChange = () => {}, onFilter = () => {}, requestEditing = () => true, mapSlug = null }) {
+    constructor({ leaflet, map, mapLayers, panel, onEditingChange, onHoverInvalidated = () => {}, onInspectedPolygonsChange, document = globalThis.document, storage = new AnnotationStorage(), sourceApi = null, onLayerCreated = () => {}, onShare = () => {}, onColor = () => {}, onRenameContributor = () => {}, onCommittedChange = () => {}, onFilter = () => {}, requestEditing = () => true, mapSlug = null }) {
         this.leaflet = leaflet;
         this.map = map;
         this.mapLayers = mapLayers;
@@ -84,7 +85,28 @@ export class AnnotationController {
         this.retryButton = document.querySelector("#retry-annotation-save");
         this.drawButton = document.querySelector("#draw-private-polygon");
         this.fileStatus = document.querySelector("#annotation-file-status");
-        this.drawButton.addEventListener("click", () => this.drawPrivatePolygon());
+        const newLayer = document.querySelector("#new-drawing-layer");
+        const name = newLayer.elements.layerName;
+        /** Show the naming form or return focus to New drawing layer. @param {boolean} open Form visibility. @return {void} */
+        const showNameForm = open => {
+            newLayer.hidden = !open;
+            this.drawButton.setAttribute("aria-expanded", String(open));
+            (open ? name : this.drawButton).focus();
+        };
+        this.drawButton.addEventListener("click", () => showNameForm(newLayer.hidden));
+        newLayer.querySelector("[data-cancel]").addEventListener("click", () => showNameForm(false));
+        newLayer.addEventListener("submit", event => {
+            event.preventDefault();
+            const label = name.value.trim();
+            if (!label) { name.focus(); return; }
+            this.perform(() => {
+                const layer = this.createPrivateLayer(label);
+                newLayer.reset();
+                showNameForm(false);
+                onLayerCreated(`local:annotation:${layer.id}`);
+                this.revealDrawing(layer.id);
+            });
+        });
         this.undoButton.addEventListener("click", () => this.perform(() => this.undoPolygonDeletion()));
         this.retryButton.addEventListener("click", () => this.retrySaving());
         this.beforeUnload = event => { if (this.hasUnsavedChanges()) { event.preventDefault(); event.returnValue = ""; } };
@@ -164,12 +186,8 @@ export class AnnotationController {
     drawPrivatePolygon(onFinish = null) {
         let started = false;
         this.perform(() => {
-            if (!this.loaded) throw new Error(this.status.textContent || "Wait for saved polygons to open before drawing.");
-            if (this.model.draft) throw new Error("Save or cancel the current polygon before creating another layer.");
-            const layer = this.model.createLayer();
-            this.attachLayer(layer);
+            const layer = this.createPrivateLayer();
             this.panel.showLayer(`local:annotation:${layer.id}`);
-            void this.save();
             this.beginPolygon(layer.id);
             if (onFinish && this.model.draft?.layerId === layer.id) {
                 this.filterDrawing = {id: layer.id, onFinish};
@@ -177,6 +195,21 @@ export class AnnotationController {
             }
         });
         if (onFinish && !started) onFinish(null);
+    }
+
+    /** Create and retain an empty device drawing layer. Tool-driven drawing may use the default name.
+     * @param {string} [name] User-entered layer name.
+     * @return {import("./model.js").AnnotationLayer} Newly retained drawing layer.
+     * @throws {Error} If drawings are loading, a polygon is being edited or the device limit is reached.
+     */
+    createPrivateLayer(name) {
+        if (!this.loaded) throw new Error(this.status.textContent || "Wait for saved polygons to open before drawing.");
+        if (this.model.draft) throw new Error("Save or cancel the current polygon before creating another layer.");
+        const layer = this.model.createLayer();
+        if (name) layer.name = name;
+        this.attachLayer(layer);
+        void this.save();
+        return layer;
     }
 
     /** Restore your server contribution as a local editable layer after joining.
@@ -217,11 +250,13 @@ export class AnnotationController {
 
     /** Apply a saved map's local appearance without changing polygons or shared colors.
      * @param {string} id Local annotation layer identifier.
-     * @param {Object} savedLayer Validated portable visibility, opacity and appearance.
+     * @param {Object} savedLayer Validated portable visibility, opacity, appearance and optional polygon filter.
      * @return {string} Retained map-layer key.
+     * @throws {TypeError} If the saved filter or appearance is invalid for this drawing.
      */
     restoreMapAppearance(id, savedLayer) {
         const layer = this.model.layers.find(layer => layer.id === id);
+        if (savedLayer.filter) layer.filter = annotationFilterRules(savedLayer.filter);
         layer.style = validateAnnotationStyle({ ...layer.style, ...savedLayer.appearance });
         const key = `local:annotation:${id}`;
         this.mapLayers.setVisible(key, savedLayer.visible);
@@ -417,9 +452,9 @@ export class AnnotationController {
             },
             createState: () => layer,
             createLayer: () => rendering,
-            snapshot: () => ({ datasetKind: "annotation", typeLabel: this.shared.has(layer.id) ? "Shared layer" : layer.drawingSource ? "Saved drawing" : "Local layer",
+            snapshot: () => ({ datasetKind: "annotation", typeLabel: this.shared.has(layer.id) ? "Shared drawing" : "Drawing",
                 legend: this.layerLegend(layer),
-                canFilter: true, detailsControl: controls.edit, primaryControl: controls.cardActions, stylePanelId: "annotations-panel",
+                canFilter: true, detailsControl: controls.edit, primaryControl: controls.cardActions,
                 filterActive: layer.filter.enabled && !!layer.filter.rules.length,
                 filterStatus: this.clearedFilterLayerIds.has(layer.id) ? "Saved filter cleared—all polygons included" : (layer.filter.enabled && layer.filter.rules.length)
                     ? `${matchingAnnotationPolygons(this.displayLayer(layer)).length} of ${this.displayLayer(layer).polygons.length} polygons match` : null }),
@@ -432,6 +467,8 @@ export class AnnotationController {
                 }
             },
             info: () => this.openControls(key, "info"),
+            /** Read the drawing's applied conditions for portable view settings. @return {Object} Current read-only filter. */
+            exportFilterState: () => layer.filter,
             exportSavedState: () => ({ kind: "annotation", style: { ...layer.style } }),
             checkSavedStateCompatibility: (_record, saved) => {
                 if (saved?.kind !== "annotation") return "Copy a style from a shared layer first.";
@@ -863,13 +900,12 @@ export class AnnotationController {
     }
 
     /**
-     * Open an annotation's panel at its Style, Filter or Info controls if it owns the key.
+     * Open an annotation's panel at its Filter or Info controls if it owns the key.
      * @param {string} key Retained map-layer key.
-     * @param {"style"|"filter"|"info"} action Requested control.
+     * @param {"filter"|"info"} action Requested control.
      * @return {boolean} Whether annotations handled this intent.
      */
     openControls(key, action) {
-        if (action === "style" && !this.styleEditingEnabled) return false;
         const record = this.mapLayers.getRecord(key);
         if (record?.entry.item !== null) return false;
         const controls = this.controls.get(record?.state?.id);
@@ -878,6 +914,14 @@ export class AnnotationController {
         this.panel.showLayer(key);
         controls.open(action);
         return true;
+    }
+
+    /** Return the retained appearance form for a drawing, including its contributor permissions.
+     * @param {string} key Retained map-layer identity.
+     * @return {HTMLElement|null} Drawing-owned form, or null for other layer types.
+     */
+    appearanceFor(key) {
+        return this.controls.get(this.mapLayers.getRecord(key)?.state?.id)?.appearance ?? null;
     }
 
     /** Apply the map's style choice to current and subsequently attached drawings.

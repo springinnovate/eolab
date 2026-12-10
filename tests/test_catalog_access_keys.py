@@ -26,12 +26,31 @@ SESSION = "/api/catalog/access-session"
 
 
 def test_same_origin_and_administrator_routes() -> None:
-    """Reject a foreign browser write and keep an anonymous catalog session public."""
+    """Accept same-origin catalog writes across TLS termination and protect admin routes."""
     app = FastAPI()
     app.include_router(create_catalog_keys_router(CatalogKeyStore(), "test-admin"))
+    remember = SESSION + "/remember"
     with TestClient(app, base_url="https://example.test") as client:
         assert client.get(SESSION).json() == []
         assert client.get(API).status_code == 401
+        assert (
+            client.post(
+                remember,
+                headers={"X-EOLab-Catalog": "1", "Origin": "https://example.test"},
+            ).status_code
+            == 204
+        )
+        assert (
+            client.post(
+                remember,
+                headers={
+                    "X-EOLab-Catalog": "1",
+                    "Origin": "http://example.test",
+                    "Sec-Fetch-Site": "same-origin",
+                },
+            ).status_code
+            == 403
+        )
         assert (
             client.post(
                 SESSION,
@@ -48,12 +67,39 @@ def test_same_origin_and_administrator_routes() -> None:
             ).status_code
             == 403
         )
+    # The proxy preserves the public Host, but the application receives HTTP.
+    with TestClient(app, base_url="http://example.test:8443") as proxied:
+        headers = {
+            "X-EOLab-Catalog": "1",
+            "Origin": "https://example.test:8443",
+            "Sec-Fetch-Site": "same-origin",
+        }
+        assert proxied.post(remember, headers=headers).status_code == 204
+        for change in (
+            {"Origin": "https://other.test:8443"},
+            {"Origin": "https://example.test"},
+            {"Sec-Fetch-Site": "same-site"},
+            {"Sec-Fetch-Site": "cross-site"},
+            {"X-EOLab-Catalog": "0"},
+        ):
+            assert proxied.post(remember, headers=headers | change).status_code == 403
+        assert (
+            proxied.post(
+                remember, headers={"X-EOLab-Catalog": "1", "Origin": headers["Origin"]}
+            ).status_code
+            == 403
+        )
 
 
 def test_redeem_replace_and_revoke_across_browsers(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Exercise actual transactions, replacement, group isolation, expiry and session removal."""
+    """Check remembered access across browser restarts, replacement, expiry and forgetting.
+
+    Args:
+        request: Pytest configuration providing a disposable PostgreSQL database.
+        monkeypatch: Supply the test's scanned group to the real admin route.
+    """
     dsn = request.config.getoption("--processing-dsn")
     if not dsn:
         pytest.skip("Pass --processing-dsn for disposable PostgreSQL tests")
@@ -92,13 +138,49 @@ def test_redeem_replace_and_revoke_across_browsers(
         assert (
             "httponly" in cookie and "secure" in cookie and "samesite=strict" in cookie
         )
-        assert "max-age" not in cookie and "expires=" not in cookie
+        assert "max-age=31536000" in cookie
+        # Age the grant thirteen hours as if this browser were reopened tomorrow.
+        with store.transaction() as cur:
+            cur.execute(
+                "UPDATE eolab_access.catalog_sessions SET expires_at=expires_at-interval '13 hours' WHERE key_id=%s",
+                (key_id,),
+            )
+        browser_cookie = visitor.cookies.get(SESSION_COOKIE)
+        with TestClient(app, base_url="https://example.test") as reopened:
+            reopened.cookies.set(SESSION_COOKIE, browser_cookie)
+            assert reopened.get(SESSION).json() == [group]
+            assert reopened.post(SESSION + "/remember").status_code == 403
+            remembered = reopened.post(SESSION + "/remember", headers=headers)
+            assert remembered.status_code == 204
+            assert "Max-Age=31536000" in remembered.headers["set-cookie"]
+        with store.transaction() as cur:
+            cur.execute(
+                "SELECT expires_at > now()+interval '364 days 23 hours' AS renewed FROM eolab_access.catalog_sessions WHERE key_id=%s",
+                (key_id,),
+            )
+            assert cur.fetchone()["renewed"]
         assert visitor.get(SESSION).json() == [group]
         assert organizer.get(SESSION).json() == []
         assert visitor.get(API).status_code == 401
+        expiring = store.issue(KeyRequest(group_name="seasonal", recipient="Visitor"))
+        assert visitor.post(
+            SESSION, headers=headers, json={"block": expiring.block}
+        ).is_success
+        assert visitor.get(SESSION).json() == sorted([group, "seasonal"])
+        with store.transaction() as cur:
+            cur.execute(
+                "UPDATE eolab_access.catalog_keys SET expires_at=now() WHERE id=%s",
+                (expiring.key.id,),
+            )
+        assert visitor.post(SESSION + "/remember", headers=headers).status_code == 204
+        assert visitor.get(SESSION).json() == [group]
         replacement = organizer.post(f"{API}/{key_id}/replace", **admin)
         assert replacement.status_code == 201
         assert visitor.get(SESSION).json() == []
+        assert (
+            "set-cookie"
+            not in visitor.post(SESSION + "/remember", headers=headers).headers
+        )
         assert (
             visitor.post(SESSION, headers=headers, json={"block": block}).status_code
             == 403
@@ -120,6 +202,10 @@ def test_redeem_replace_and_revoke_across_browsers(
                 (new["key"]["id"],),
             )
         assert visitor.get(SESSION).json() == []
+        assert (
+            "set-cookie"
+            not in visitor.post(SESSION + "/remember", headers=headers).headers
+        )
         assert visitor.post(
             SESSION, headers=headers, json={"block": new["block"]}
         ).is_success
