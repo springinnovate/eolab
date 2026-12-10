@@ -329,7 +329,15 @@ def test_model_undo_requires_owner_origin_and_exact_deletion(
 
 @pytest.mark.parametrize(
     "state",
-    ["queued", "expired", "deleted", "details_expired", "foreign", "cross_origin"],
+    [
+        "queued",
+        "expired",
+        "deleted",
+        "details_expired",
+        "foreign",
+        "cross_origin",
+        "revoked",
+    ],
 )
 def test_model_renewal_rejects_unavailable_or_unowned_runs(
     model_boundary: Any, store: PostgresJobStore, state: str
@@ -363,6 +371,25 @@ def test_model_renewal_rejects_unavailable_or_unowned_runs(
         **HEADERS,
         **({"Origin": "https://elsewhere.test"} if state == "cross_origin" else {}),
     }
+    if state == "revoked":
+        from unittest.mock import AsyncMock
+
+        owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
+        before = store.get(run["jobId"], owner)
+        model_boundary[2].catalog_lookup = AsyncMock(return_value=None)
+        assert (
+            client.patch(
+                base + "/name", json={"label": "Unavailable"}, headers=HEADERS
+            ).status_code
+            == 403
+        )
+        assert client.post(base + "/renew", headers=HEADERS).status_code == 403
+        after = store.get(run["jobId"], owner)
+        assert (after["presentation"], after["expires_at"]) == (
+            before["presentation"],
+            before["expires_at"],
+        )
+        return
     response = client.post(base + "/renew", headers=headers)
     assert response.status_code == (
         404 if state == "foreign" else 403 if state == "cross_origin" else 409
@@ -2285,6 +2312,12 @@ def test_model_capture_survives_cleanup_then_expires(
         if candidate["attempt_id"]:
             worker.artifacts.remove(candidate["attempt_id"])
         store.cleaned(candidate["id"])
+    if terminal == "interrupted":
+        with psycopg.connect(store.conninfo) as connection:
+            connection.execute(
+                "UPDATE processing.jobs SET catalog_inputs=NULL WHERE id=%s",
+                (identifier,),
+            )
     exported = client.get(f"/api/processing/jobs/{identifier}/run-yaml")
     assert exported.status_code == 200, exported.text
     assert (

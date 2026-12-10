@@ -131,6 +131,28 @@ def test_private_attachment_lives_only_with_an_owned_ready_result_or_active_read
     assert store.finish(outsider, outside_attempt, None, stopped)
 
     reader, reader_attempt = start("alice")
+    # These runs fit on the same training area and predict through different masks.
+    with psycopg.connect(store.conninfo) as connection:
+        training = [{"collection": "sites", "item": "training", "action": "analyze"}]
+        for run, mask in ((producer, "north"), (reader, "south")):
+            connection.execute(
+                "UPDATE processing.jobs SET catalog_inputs=%s::jsonb, "
+                "summary=summary || jsonb_build_object('fitCatalogInputs', %s::jsonb) WHERE id=%s",
+                (
+                    json.dumps(
+                        [
+                            *training,
+                            {
+                                "collection": "rasters",
+                                "item": mask,
+                                "action": "analyze",
+                            },
+                        ]
+                    ),
+                    json.dumps(training),
+                    run,
+                ),
+            )
     assert store.retain_private_attachments(reader, "0" * 32, private.request_key) == []
     assert store.retain_private_attachments(reader, reader_attempt, "c" * 64) == []
     candidates = dict(
