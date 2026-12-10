@@ -6390,7 +6390,7 @@ test("timeline selections reuse the row, consume only admitted prepared times an
                 {minimum: 230, midpoint: 277, maximum: 310};
             return {...createLayerStatistics(item, area), suggestedRange};
         },
-        loadTimes: async (_item, _variable, month = "2020-01") => {
+        loadTimes: async (_item, _variable, month = "2020-05") => {
             if (failLookup) throw new Error("Dates temporarily unavailable");
             return {month, months: ["2020-01", "2020-05"], timeline: {times: [...jan, ...may].map(time => [Date.parse(time) / 1000, 0, 1])}, times: [...(month === "2020-01" ? jan : may)]};
         },
@@ -6401,6 +6401,10 @@ test("timeline selections reuse the row, consume only admitted prepared times an
     });
     try {
         const row = await f.viewer.showTemporal(temporalItem()), key = row.entry.key;
+        assert.deepEqual(publications, [jan[0]]);
+        assert.equal(f.mapLayers.snapshots()[0].timeline.time, jan[0]);
+        assert.equal(f.temporalViews[0].state.month, "2020-01");
+        assert.deepEqual(f.temporalViews[0].state.times, jan);
         const signal = new AbortController().signal;
         assert.equal(await f.viewer.prepareTemporalFrame(key, "2020-05-06T04:00:00.000Z", signal), null);
         const frame = await f.viewer.prepareTemporalFrame(key, jan[1], signal);
@@ -6485,7 +6489,7 @@ for (const [action, choice, expectedVariable, expectedTime] of [
     });
 }
 
-test("saving a new layer before its first date lookup succeeds reopens the requested variable's latest month", async () => {
+test("saving a new layer before its first date lookup succeeds reopens the variable at its oldest observation", async () => {
     const january = "2020-01-05T06:00:00.000Z", april = "2020-04-03T19:10:00.000Z";
     const firstLookup = createDeferred();
     const lookups = [];
@@ -6493,7 +6497,8 @@ test("saving a new layer before its first date lookup succeeds reopens the reque
         lookups.push({variable, month});
         if (lookups.length === 1) return firstLookup.promise;
         const selectedMonth = month ?? "2020-04";
-        return {months: ["2020-01", "2020-04"], month: selectedMonth, times: [selectedMonth === "2020-01" ? january : april]};
+        return {months: ["2020-01", "2020-04"], month: selectedMonth, times: [selectedMonth === "2020-01" ? january : april],
+            timeline: {times: [january, april].map(time => [Date.parse(time) / 1000, 0, 1])}};
     }});
     try {
         const item = temporalItem();
@@ -6513,26 +6518,29 @@ test("saving a new layer before its first date lookup succeeds reopens the reque
         const restoredKey = await fixture.viewer.restoreTemporal(saved, item, () => true);
         const restored = fixture.mapLayers.getRecord(restoredKey);
         assert.deepEqual(lookups[1], {variable: "temperature", month: undefined});
-        assert.equal(restored.publication.layerName, `eolab:temperature-${april}`);
-        assert.deepEqual(fixture.viewer.exportTemporal(restored).temporalSource, {...saved.temporalSource, time: april});
+        assert.equal(restored.publication.layerName, `eolab:temperature-${january}`);
+        assert.deepEqual(fixture.viewer.exportTemporal(restored).temporalSource, {...saved.temporalSource, time: january});
     } finally { fixture.destroy(); }
 });
 
 test("saving, copying and undoing removal during a failed variable switch restore the previous observation", async () => {
+    const february = "2020-02-12T00:00:00.000Z";
     const march = "2020-03-22T12:00:00.000Z", april = "2020-04-03T19:10:00.000Z";
     const rainLookup = createDeferred();
     let datesOffline = true;
     const fixture = temporalFixture({
         loadTimes: async (_item, variable, month) => {
-            const months = variable === "rain" ? ["2020-03", "2020-04"] : ["2020-03"];
             if (variable === "rain" && datesOffline) await rainLookup.promise;
+            const dates = variable === "rain" ? [march, april] : [february, march];
+            const months = dates.map(time => time.slice(0, 7));
             const selectedMonth = month ?? months.at(-1);
-            return {months, month: selectedMonth, times: [selectedMonth === "2020-03" ? march : april]};
+            return {months, month: selectedMonth, times: dates.filter(time => time.startsWith(selectedMonth)),
+                timeline: {times: dates.map(time => [Date.parse(time) / 1000, 0, 1])}};
         },
     });
     try {
         const item = temporalItem();
-        item.properties["cube:dimensions"].time.extent = [march, april];
+        item.properties["cube:dimensions"].time.extent = [february, april];
         const row = await fixture.viewer.showTemporal(item, {variable: "temperature", time: march});
         const original = fixture.viewer.exportTemporal(row);
         const view = fixture.temporalViews[0];
@@ -6557,7 +6565,7 @@ test("saving, copying and undoing removal during a failed variable switch restor
         assert.match(restoredView.state.error, /Dates temporarily unavailable/);
         datesOffline = false;
         await fixture.viewer.refreshTemporalLayers();
-        assert.equal(fixture.mapLayers.getRecord(restored).publication.layerName, `eolab:rain-${april}`);
+        assert.equal(fixture.mapLayers.getRecord(restored).publication.layerName, `eolab:rain-${march}`);
         assert.equal(restoredView.state.error, null);
         assert.equal(fixture.mapLayers.getRecord(copy).publication.layerName, `eolab:temperature-${march}`);
     } finally { fixture.destroy(); }
@@ -6710,13 +6718,15 @@ test("switching explicit intervals commits pending style with its original frame
     const item = temporalItem(), clock = createManualClock();
     item.properties["eolab:time_labels"] = "explicit";
     const ends = {"2024-02": "2024-03-01T00:00:00.000Z", "2024-03": "2024-04-01T00:00:00.000Z"};
-    const h = temporalFixture({clock, loadTimes: async (_item, _variable, month = "2024-02") =>
+    const h = temporalFixture({clock, loadTimes: async (_item, _variable, month = "2024-03") =>
         ({months: Object.keys(ends), month, times: [ends[month]], timeline: {
             times: Object.values(ends).map(end => [Date.parse(end) / 1000, 0, 1]),
             starts: Object.keys(ends).map(m => [Date.parse(m + "-07T01:14:02Z") / 1000, 0, 1]),
         }, interval_starts: {[ends[month]]: month + "-07T01:14:02.000Z"}})});
     t.after(() => h.destroy());
     const row = await h.viewer.showTemporal(item);
+    assert.equal(h.mapLayers.snapshots()[0].timeline.time, ends["2024-02"]);
+    assert.equal(h.mapLayers.snapshots()[0].observationPeriod.startTime, "2024-02-07T01:14:02");
     h.viewer.openStyle(row.entry.key);
     h.controlsView.style = {...h.controlsView.style, midpointOpacity: 0.25};
     h.controlsView.handlers.onStyleInput(false);

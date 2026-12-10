@@ -103,7 +103,7 @@ Use **Data tools → Group polygons and calculate field statistics** to group po
 
 ### Follow observations through time
 
-Search the **Catalog** for `type:temporal` and add a layer to the map. In **Map layers**, choose a variable and an available observation. Duplicate the layer to compare two dates or variables.
+Search the **Catalog** for `type:temporal` and add a layer to the map. The timeline opens at the oldest available observation for the selected variable. In **Map layers**, choose a variable and an available observation. Duplicate the layer to compare two dates or variables.
 
 Drag the timeline to preview dates across the full series. Release to display an observation, or click the **On map** date to choose one directly. Use the arrows or **Play** to visit every observation or the first available observation of each day, month, or year. Choose **Layer** to switch between visible time layers. Close the timeline with **×**. While a time layer is visible, choose **Timeline** beside **Coordinates** to reopen it.
 
