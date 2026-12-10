@@ -617,6 +617,16 @@ test("histogram rescaling is opt-in, coalesced during input, and isolated to one
         h.controlsView.handlers.onHistogramPercentiles(first.entry.key, settings);
         clock.flush();
         assert.deepEqual(first.state.rasterStyle, applied, "Disabling retains the last applied colors");
+
+        for (const layer of [first, other]) {
+            h.controlsView.handlers.onHistogramPercentiles(layer.entry.key, {...settings, rescale: true});
+        }
+        h.controlsView.setPaletteName("viridis");
+        h.controlsView.handlers.onPaletteChange();
+        const summaries = h.controlsView.layerHistograms;
+        assert.deepEqual(summaries.find(layer => layer.key === other.entry.key).percentileSettings, settings,
+            "changing a palette unchecks matching and retains the edited view's slider positions");
+        assert.equal(summaries.find(layer => layer.key === first.entry.key).percentileSettings.rescale, true);
     } finally { h.destroy(); }
 });
 
@@ -1725,7 +1735,9 @@ test("categorical styles round-trip through save, copy/paste and removed-layer u
     h.viewer.openStyle(targetRecord.entry.key);
     h.controlsView.handlers.onAppearanceModeChange("continuous");
     assert.equal(h.controlsView.appearanceStatus, "");
+    h.controlsView.handlers.onHistogramPercentiles(targetRecord.entry.key, {lower: 5, middle: 50, upper: 95, rescale: true});
     assert.equal(await h.mapLayers.pasteStyle(targetRecord.entry.key), true);
+    assert.equal(targetRecord.state.histogramPercentiles.rescale, false, "pasting a style takes control of the target's appearance");
     assert.equal(h.controlsView.appearanceStatus, "");
     assert.deepEqual(targetRecord.adapter.exportSavedState(targetRecord), savedAppearance);
     assert.equal(targetRecord.entry.opacity, 0.4);
@@ -6291,6 +6303,54 @@ test("automatic percentile rescaling drops a queued old timestamp and follows th
         h.controlsView.handlers.onHistogramPercentiles(record.entry.key, {...settings, middle: 60});
         assert.equal(clock.pending.size, 1);
     } finally { h.destroy(); assert.equal(clock.pending.size, 0); }
+});
+
+test("editing a raster range keeps it through new polygon histograms until matching is enabled again", async t => {
+    const clock = createManualClock();
+    const nextHistogram = createDeferred();
+    const months = ["2099-01", "2100-01"];
+    const selection = {...CATALOG_SELECTION, filter: {enabled: true, match: "all", rules: [], featureIds: ["7", "11"]}};
+    const polygonStatistics = {...CATALOG_SELECTION_RASTER_STATISTICS, catalogSelection: selection};
+    const h = temporalFixture({clock,
+        loadTimes: async (_item, _variable, month = months[1]) => ({months, month, times: [month + "-01T00:00:00Z"]}),
+        loadStatistics: async (item, area) => {
+            if (area.kind !== "catalogSelection") return createLayerStatistics(item, area);
+            assert.deepEqual(area.catalogSelection, selection);
+            return item.source.time.startsWith("2099") ? nextHistogram.promise : polygonStatistics;
+        },
+    });
+    t.after(() => h.destroy());
+    const row = await h.viewer.showTemporal(temporalItem());
+    const key = row.entry.key;
+    h.viewer.setVectorSelection({selection, label: "Peru and Bolivia"}, {fromSelectedFeatures: true});
+    await flushPromises();
+    const matching = {lower: 5, middle: 50, upper: 95, rescale: true};
+    h.controlsView.handlers.onHistogramPercentiles(key, matching);
+    assert.equal(clock.pending.size, 1, "the polygon histogram has queued a recolor");
+
+    h.viewer.openStyle(key);
+    const manual = {...h.controlsView.style, minimum: 0, midpoint: 0.5, maximum: 1};
+    h.controlsView.style = manual;
+    h.controlsView.handlers.onStyleInput(false);
+    assert.equal(h.controlsView.layerHistograms[0].percentileSettings.rescale, false, "the first edit unchecks matching");
+    clock.flush();
+    assert.deepEqual(row.adapter.snapshot(row).legend.labels, [0, 0.5, 1]);
+    h.viewer.closeStyle();
+
+    await h.viewer.selectTemporalMonth(key, months[0], "first");
+    const updated = {...polygonStatistics, percentiles: {p05: 0.1, p50: 0.2, p95: 0.3},
+        suggestedRange: {minimum: 0.1, midpoint: 0.2, maximum: 0.3}};
+    nextHistogram.resolve(updated);
+    await flushPromises();
+    clock.flush();
+    assert.equal(h.controlsView.layerHistograms[0].statistics, updated, "the new year's polygon histogram is displayed");
+    h.viewer.openStyle(key);
+    assert.deepEqual(h.controlsView.style, manual);
+    assert.deepEqual(row.adapter.snapshot(row).legend.labels, [0, 0.5, 1]);
+
+    h.controlsView.handlers.onHistogramPercentiles(key, matching);
+    clock.flush();
+    assert.deepEqual(row.adapter.snapshot(row).legend.labels, [0.1, 0.2, 0.3]);
 });
 
 test("temporal time changes retain the row and style while late publication cannot replace the new frame", async () => {
