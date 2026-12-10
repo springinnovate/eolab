@@ -1619,7 +1619,7 @@ async function initializeCatalog(
         const annotation = annotations?.filterTarget(key);
         if (!annotation) return null;
         const record = mapLayerController.getRecord(key);
-        return {...annotation,
+        return {...annotation, visible: record?.entry.visible, appliedFilter: annotation.filter,
             filter: record?.requestedSpatialFilter ?? annotation.filter,
             status: record?.spatialFilterError ?? annotation.status,
             cancelPending: () => drawingFilterAttempts.delete(key),
@@ -1646,12 +1646,12 @@ async function initializeCatalog(
             if (drawing) return drawing;
             const record = mapLayerController.getRecord(key);
             if (record === null || record.adapter !== vectorMapLayerAdapter) return null;
+            const source = record.adapter.describeSource(record);
+            const applied = record.adapter.describeFilter(record);
             return {
-                key, label: record.entry.label,
-                fields: record.adapter.describeSource(record).fields,
-                source: record.adapter.describeSource(record).selection ?? record.adapter.describeSource(record).source,
-                ...record.adapter.describeFilter(record),
-                ...(record.requestedSpatialFilter ? {filter: record.requestedSpatialFilter} : {}),
+                key, label: record.entry.label, visible: record.entry.visible,
+                fields: source.fields, source: source.selection ?? source.source,
+                appliedFilter: applied.filter, filter: record.requestedSpatialFilter ?? applied.filter, status: applied.status,
                 /** Commit this map layer's filter and discard superseded edits.
                  * @param {Object} candidate Complete field conditions.
                  * @return {Promise<Object|null>} Accepted rules, or null when superseded.
@@ -1676,6 +1676,7 @@ async function initializeCatalog(
     leafletMap.on("movestart", () => vectorFilterControls.cancelZoom("Map moved. Zoom again to find filtered features."));
     mapLayerController.onEditFieldDisplay = key => vectorFeatureInspector.openFieldEditor(key);
     mapLayerController.onFilter = key => vectorFilterControls.open(key);
+    mapLayerController.onZoomFiltered = (key, report) => vectorFilterControls.zoomToFilteredFeatures(key, report);
     const vectorSamplingOverlay = new VectorSelectionOverlay(leafletMap, L);
     /** Share the active polygon's display outline with the single-raster thumbnail.
      * @param {Object} area Prepared selection with optional geographic bounds.

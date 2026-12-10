@@ -607,10 +607,11 @@
 
     /** Check the two panels' Hide and Show controls, then close tasks in the directory.
      * @param {MapInspectionController} inspection Mounted map inspection panel.
+     * @param {MapLayerStackView} layerView Mounted map layer list and filtered-layer controls.
      * @returns {Promise<void>} Resolves once the filter is restored independently of Settings and the histogram.
      * @throws {Error} If a control is clipped or unreachable, or the wrong task or focus returns.
      */
-    async function checkPanelDisclosures(inspection) {
+    async function checkPanelDisclosures(inspection, layerView) {
       const collapseLeft = document.querySelector("#collapse-panel"), expandLeft = document.querySelector("#open-panel");
       const collapseRight = document.querySelector("#toggle-map-inspection-dock"), expandRight = document.querySelector("#open-map-tools");
       const chooser = document.querySelector("#map-tool-chooser"), home = document.querySelector("#workspace-tool-actions");
@@ -625,16 +626,18 @@
       check(!document.querySelector("#map-action, #map-interaction-tools"), "A duplicate map action chooser is mounted");
       check(filterPanel.getClientRects().length === 0, "An empty filter panel occupies map space");
       const initialTop = dock.getBoundingClientRect().top;
-      indicators.textContent = "Restoration plots · 3 of 12 features match";
-      indicators.hidden = false;
+      const layers = layerView.layers;
+      layerView.render([{...layers[0], label: "Restoration plots", datasetKind: "vector", canFilter: true,
+        filterActive: true, filterStatus: "3 of 12 features match"}, ...layers.slice(1)], null);
       await settleLayout();
       check(isReachable(filterPanel) && filterPanel.getBoundingClientRect().height > 0, "The active filter summary is covered");
+      check(isReachable(indicators.querySelector(".map-filter-edit")) && isReachable(indicators.querySelector(".map-filter-zoom")),
+        "Both Edit filter and Zoom to matches must be reachable beside the filtered layer");
       if (innerWidth >= 1200) {
         check(dock.getBoundingClientRect().top >= filterPanel.getBoundingClientRect().bottom - 1 &&
           dock.getBoundingClientRect().top > initialTop, "An active filter covers the task heading");
       }
-      indicators.replaceChildren();
-      indicators.hidden = true;
+      layerView.render(layers, null);
       await settleLayout();
       check(filterPanel.getClientRects().length === 0 && Math.abs(dock.getBoundingClientRect().top - initialTop) <= 1,
         "Clearing the filter leaves an empty strip above the task panel");
@@ -1041,7 +1044,7 @@
       document.querySelector("#toggle-operational-status").click();
       layout.registerPanelActivitySource(document.querySelector("#map-inspection"),
         listener => inspection.subscribeClickResultActivity(listener));
-      await checkPanelDisclosures(inspection);
+      await checkPanelDisclosures(inspection, layerView);
       await checkDataToolPages(inspection);
       await checkOpenMapViews(inspection);
       checkLegendControls(inspection);
