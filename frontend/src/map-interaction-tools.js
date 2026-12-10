@@ -1,10 +1,12 @@
 /** Present mutually exclusive map modes and capture a transient freehand selection. */
 
 import { findLassoLoop, lassoEnclosesArea } from './lasso-geometry.js';
+import { setMapOverlayVisible } from './map.js';
 
 /** @typedef {"pan"|"pixel"|"box"|"lasso"} MapMode */
 /** @typedef {{rasterValues:boolean,featurePicking:boolean,histogramBox:boolean}} MapPointerActions */
 /** @typedef {MapPointerActions & {lasso:boolean}} MapToolAvailability */
+/** @typedef {{key:string,label:string,visible:boolean,selection:Object,filterSummary:string}} LassoTarget A retained vector view and its applied filter. */
 
 /** Map-tool controls and lasso drawing, independent of raster and vector implementations. */
 export class MapInteractionTools {
@@ -14,11 +16,11 @@ export class MapInteractionTools {
      * @param {Document} options.documentContext Owning document.
      * @param {Object} options.map Leaflet map used to capture geographic positions.
      * @param {Object} options.leaflet Leaflet geometry and display adapter.
-     * @param {()=>Array<{key:string,label:string,selection:Object,filterSummary:string}>} options.getTargets Retained vector views and their applied filter labels, including hidden views.
+     * @param {()=>LassoTarget[]} options.getTargets Retained vector views, map visibility and applied filter labels.
      * @param {Readonly<MapToolAvailability>} options.availability Effective choices for this viewer.
      * @param {boolean} [options.editing=false] Whether a layer editor already owns the map pointer.
      * @param {(actions:Readonly<MapPointerActions>)=>void} options.onActionsChange Active pointer actions after mode and editing state are applied.
-     * @param {(target:Object,polygon:Object,signal:AbortSignal)=>Promise<void>} options.selectFeatures Acquisition request passed to the selection owner through composition.
+     * @param {(target:LassoTarget,polygon:Object,signal:AbortSignal)=>Promise<void>} options.selectFeatures Acquisition request passed to the selection owner through composition.
      * @param {(mode:MapMode,fromShortcut:boolean)=>void} [options.onModeRequested] Navigate to the chosen task before its pointer replaces the previous map mode.
      * @param {()=>void} options.onClearSelection Explicit intent to clear selected features and plots.
      */
@@ -39,8 +41,12 @@ export class MapInteractionTools {
         this.generation = 0;
         this.targetSignature = null;
         this.stroke = null;
+        /** @type {string|null} View whose completed lasso the outlines represent. */
+        this.outlineViewKey = null;
         this.outline = null;
         this.highlight = null;
+        /** @type {{key:string,layer:import("leaflet").Layer}|null} Submitted area awaiting a selection response. */
+        this.pendingOutline = null;
         this.abort = null;
         this.dragWasEnabled = null;
         this.selectionMessage = null;
@@ -181,7 +187,7 @@ export class MapInteractionTools {
         this.#activateMode(this.mode);
     }
 
-    /** Refresh choices and invalidate results whose original source or predicate changed.
+    /** Refresh layer choices, cancel obsolete gestures and show outlines for visible views.
      * @return {void}
      */
     refresh() {
@@ -202,6 +208,23 @@ export class MapInteractionTools {
             if (this.mode === 'lasso') this.status.textContent = target ? 'Drag around features. Cross your line or release to select. Esc cancels.' : 'Add a vector layer to the map to use Lasso.';
         }
         this.targetSignature = signature;
+        this.#syncOutlineVisibility();
+    }
+
+    /** Show the submitted and completed outlines according to each one's own layer toggle.
+     * @return {void}
+     */
+    #syncOutlineVisibility() {
+        if (this.outline) {
+            const visible = this.targets.some(target => target.key === this.outlineViewKey && target.visible);
+            setMapOverlayVisible(this.map, this.outline, visible);
+            if (this.highlight) setMapOverlayVisible(this.map, this.highlight, visible);
+        }
+        if (this.pendingOutline) {
+            const {key, layer} = this.pendingOutline;
+            const visible = this.targets.some(target => target.key === key && target.visible);
+            setMapOverlayVisible(this.map, layer, visible);
+        }
     }
 
     /** Start a shaded preview of the area that releasing the pointer would select.
@@ -295,7 +318,7 @@ export class MapInteractionTools {
         this.cancelStroke();
         if (!this.abort) return;
         ++this.generation;
-        this.pendingOutline.remove();
+        this.pendingOutline.layer.remove();
         this.pendingOutline = null;
         this.abort.abort();
         this.abort = null;
@@ -303,8 +326,8 @@ export class MapInteractionTools {
         this.clearButton.hidden = this.selectionMessage === null;
     }
 
-    /** Request a selection from its owner while showing the submitted outline immediately.
-     * @param {Object} target Captured view identity, label and source predicate.
+    /** Request a selection and show the submitted outline while its view is visible.
+     * @param {LassoTarget} target View captured when starting the gesture.
      * @param {Object} polygon Closed WGS84 selection polygon.
      * @return {Promise<void>} Selection presentation completion. Read errors appear on the Lasso page.
      */
@@ -316,7 +339,10 @@ export class MapInteractionTools {
         this.clearButton.hidden = false;
         this.status.textContent = `Selecting features in ${target.label}…`;
         this.lassoPage.setAttribute('aria-busy','true');
-        this.pendingOutline = this.leaflet.geoJSON(polygon, {style:{color:this.color,weight:2,dashArray:'6 4',fillOpacity:.06},interactive:false}).addTo(this.map);
+        this.pendingOutline = {key:target.key, layer:this.leaflet.geoJSON(polygon, {
+            style:{color:this.color,weight:2,dashArray:'6 4',fillOpacity:.06}, interactive:false,
+        })};
+        this.#syncOutlineVisibility();
         try {
             await this.selectFeatures(target, polygon, abort.signal);
         } catch (error) {
@@ -325,7 +351,7 @@ export class MapInteractionTools {
         } finally {
             if (generation === this.generation) {
                 this.abort = null;
-                this.pendingOutline.remove();
+                this.pendingOutline.layer.remove();
                 this.pendingOutline = null;
                 this.lassoPage.setAttribute('aria-busy','false');
             }
@@ -334,7 +360,7 @@ export class MapInteractionTools {
 
     /** Display the selection owner's completed Lasso, including history restoration.
      * This presentation carries no feature IDs or analytical state.
-     * @param {{polygon:Object,geometry:Object|null,count:number,label:string}|null} display Current Lasso display, or null for another selection or Clear.
+     * @param {{key:string,polygon:Object,geometry:Object|null,count:number,label:string}|null} display Source view key and current Lasso display, or null for another selection or Clear.
      * @param {Object} [options] Gesture handling for explicit user actions.
      * @param {boolean} [options.cancelGesture=false] Clear or history navigation supersedes a drawing or pending selection.
      * @return {void}
@@ -343,17 +369,19 @@ export class MapInteractionTools {
         if (cancelGesture) this.#cancelLassoWork();
         this.highlight?.remove(); this.highlight = null;
         this.outline?.remove(); this.outline = null;
+        this.outlineViewKey = display?.key ?? null;
         this.selectionMessage = null;
         this.clearButton.hidden = display === null;
         if (display === null) {
             if (this.mode === 'lasso' && !this.stroke) this.status.textContent = 'Drag around the features you want to select.';
             return;
         }
-        this.outline = this.leaflet.geoJSON(display.polygon, {style:{color:this.color,weight:2,dashArray:'6 4',fillOpacity:.06},interactive:false}).addTo(this.map);
+        this.outline = this.leaflet.geoJSON(display.polygon, {style:{color:this.color,weight:2,dashArray:'6 4',fillOpacity:.06},interactive:false});
         if (display.geometry) this.highlight = this.leaflet.geoJSON(display.geometry, {
             style:{color:this.color,weight:3,fillOpacity:.22}, interactive:false,
             pointToLayer:(_feature,latlng)=>this.leaflet.circleMarker(latlng,{color:this.color,radius:6,fillOpacity:.7,interactive:false}),
-        }).addTo(this.map);
+        });
+        this.#syncOutlineVisibility();
         this.selectionMessage = `${display.count.toLocaleString()} ${display.count===1?'feature':'features'} selected in ${display.label}.` +
             (display.count > 0 ? '' : ' Draw around a feature or choose another layer.') +
             (display.count > 0 && display.geometry === null ? ' Map highlights are unavailable.' : '') +

@@ -12,6 +12,19 @@ export const SINGLE_WORLD_BOUNDS = [
     [90, 180]
 ];
 
+/**
+ * Attach or detach an existing overlay when its map view changes visibility.
+ * @param {import("leaflet").Map} map Map that displays the overlay.
+ * @param {import("leaflet").Layer} overlay Retained layer to show again when its view is visible.
+ * @param {boolean} visible Whether the overlay should be on the map.
+ * @return {void}
+ */
+export function setMapOverlayVisible(map, overlay, visible) {
+    if (map.hasLayer(overlay) === visible) return;
+    if (visible) overlay.addTo(map);
+    else map.removeLayer(overlay);
+}
+
 /** Place a workspace button in Leaflet's bottom-left corner without forwarding clicks or scrolling to the map.
  * @param {typeof import("leaflet")} leaflet Leaflet namespace.
  * @param {import("leaflet").Map} map Map to attach the button to.

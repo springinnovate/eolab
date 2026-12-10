@@ -46,11 +46,13 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
         '#clear-lasso-selection':clear,'#resume-lasso-mode':resume,'#lasso-filter-context':filterContext,'#draw-another-lasso':new Control()};
     document.querySelector=selector=>nodes[selector];document.createElement=()=>new Control();
     const capture=new Set();container.setPointerCapture=id=>capture.add(id);container.hasPointerCapture=id=>capture.has(id);container.releasePointerCapture=id=>capture.delete(id);
+    const attached = new Set();
     const map={dragEnabled:true,getContainer:()=>container,dragging:{enabled:()=>map.dragEnabled,disable:()=>{map.dragEnabled=false;},enable:()=>{map.dragEnabled=true;}},
+        hasLayer:layer=>attached.has(layer),removeLayer:layer=>layer.remove(),
         on(){},off(){},mouseEventToContainerPoint:event=>({x:event.clientX,y:event.clientY}),
         containerPointToLatLng:point=>({lng:point.x/10,lat:point.y/10})};
     const layers=[];
-    const layer=()=>({addTo(){layers.push(this);return this;},remove(){this.removed=true;},points:[],addLatLng({lat,lng}){this.points.push([lat,lng]);}});
+    const layer=()=>({addTo(){attached.add(this);layers.push(this);return this;},remove(){attached.delete(this);this.removed=true;},points:[],addLatLng({lat,lng}){this.points.push([lat,lng]);}});
     const leaflet = {
         polyline: () => layer(),
         polygon: (_points, options) => Object.assign(layer(), {type:'polygon', options}),
@@ -64,9 +66,9 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
         onModeRequested:mode=>inspectionRequests.push(mode),
         selectFeatures:async(target,area,signal)=>{
             const result=await selectFeatures(target.selection,area,signal);
-            if (!signal.aborted) tools.setSelectionDisplay({polygon:area,geometry:result.geometry,count:result.matched,label:target.label});
+            if (!signal.aborted) tools.setSelectionDisplay({key:target.key,polygon:area,geometry:result.geometry,count:result.matched,label:target.label});
         }});
-    return {tools,select,status,clear,lassoPage,resume,modeStatus,filterContext,directoryButtons,inspectionRequests,container,document,map,layers,actions,setTargets:next=>{targets=next;},getTargets:()=>targets};
+    return {tools,select,status,clear,lassoPage,resume,modeStatus,filterContext,directoryButtons,inspectionRequests,container,document,map,layers,attached,actions,setTargets:next=>{targets=next;},getTargets:()=>targets};
 }
 
 /** Return one primary pointer event in the fake map's screen coordinates.
@@ -144,6 +146,61 @@ test('release closes a freehand polygon and preserves the chosen hidden view and
     const ring=request.area.coordinates[0];assert.deepEqual(ring[0],ring.at(-1));
     assert.equal(request.area.type,'Polygon');assert.match(h.status.textContent,/2 features selected in Filtered sites/);
     assert.ok(h.tools.highlight);assert.equal(h.lassoPage.attributes['aria-busy'],'false');
+    assert.equal(h.attached.size, 0, 'Completing a lasso on a hidden view leaves the map clear');
+});
+
+test('lasso outlines follow their own layer through visibility changes and a pending read', async () => {
+    const geometry = {type:'FeatureCollection', features:[{type:'Feature', id:3, geometry:polygon, properties:{}}]};
+    let finish, reads = 0;
+    const h = fixture(() => {
+        reads++;
+        return new Promise(resolve => { finish = () => resolve({matched:1, geometry}); });
+    });
+    const source = h.getTargets()[0];
+    source.visible = true;
+    const other = {...source, key:'another-view'};
+    h.setTargets([source, other]);
+    h.tools.refresh();
+    h.tools.requestMode('lasso');
+    const first = h.tools.select(source, polygon);
+    finish();
+    await first;
+    const outlines = [...h.attached];
+    assert.deepEqual(outlines.map(layer => layer.geometry), [polygon, geometry]);
+    assert.match(h.status.textContent, /1 feature selected/);
+    h.select.value = other.key;
+    other.visible = false;
+    h.tools.refresh();
+    assert.deepEqual([...h.attached], outlines, 'The other view has the same source and label');
+    source.visible = false;
+    h.tools.refresh();
+    assert.equal(h.attached.size, 0, 'Hiding the selected layer removes the gesture and feature outlines');
+    assert.equal(h.clear.hidden, false);
+    source.visible = true;
+    h.tools.refresh();
+    assert.deepEqual([...h.attached], outlines, 'Showing the layer restores the same outlines');
+    assert.equal(reads, 1);
+
+    h.select.value = source.key;
+    h.tools.refresh();
+    const second = h.tools.select(source, polygon);
+    assert.equal(h.attached.size, 3, 'The submitted outline is visible while the read runs');
+    source.visible = false;
+    h.tools.refresh();
+    assert.equal(h.attached.size, 0);
+    finish();
+    await second;
+    assert.equal(h.attached.size, 0, 'The reply respects the current visibility');
+    source.visible = true;
+    h.tools.refresh();
+    assert.deepEqual([...h.attached].map(layer => layer.geometry), [polygon, geometry]);
+    source.visible = false;
+    h.tools.refresh();
+    h.clear.dispatchEvent(new Event('click'));
+    source.visible = true;
+    h.tools.refresh();
+    assert.equal(h.attached.size, 0, 'Clearing a hidden selection prevents it from reappearing');
+    assert.equal(reads, 2);
 });
 
 test('an open drag previews the shaded polygon that release selects', () => {
@@ -319,7 +376,7 @@ test('clearing Features or revisiting history during a drag releases the pointer
     let submissions = 0;
     const h = fixture(async () => { submissions++; return {matched:0, geometry:null}; });
     h.tools.requestMode('lasso');
-    for (const display of [null, {polygon, geometry:null, count:2, label:'Earlier selection'}]) {
+    for (const display of [null, {key:h.getTargets()[0].key, polygon, geometry:null, count:2, label:'Earlier selection'}]) {
         h.tools.beginStroke(pointer(10,10));
         h.tools.moveStroke(pointer(30,10));
         h.tools.setSelectionDisplay(display, {cancelGesture:true});
@@ -350,11 +407,11 @@ test('counts stay exact without a highlight and zero matches clear earlier highl
     const h=fixture(async()=>({matched:1900,featureIds:[],geometry:null}));h.tools.requestMode('lasso');
     await h.tools.select(h.getTargets()[0],polygon);assert.match(h.status.textContent,/1,900 features selected/);assert.match(h.status.textContent,/highlights are unavailable/);
     const geometry = {type:'FeatureCollection', simplified:true, features:[{type:'Feature', id:1, properties:{}, geometry:polygon}]};
-    h.tools.setSelectionDisplay({polygon, geometry, count:1, label:'Filtered sites'});
+    h.tools.setSelectionDisplay({key:h.getTargets()[0].key, polygon, geometry, count:1, label:'Filtered sites'});
     assert.equal(h.tools.highlight.geometry, geometry);
     assert.match(h.status.textContent, /1 feature selected in Filtered sites/);
     assert.match(h.status.textContent, /simplified shapes or points/);
-    h.tools.selectFeatures=async()=>h.tools.setSelectionDisplay({polygon,geometry:null,count:0,label:'Filtered sites'});
+    h.tools.selectFeatures=async()=>h.tools.setSelectionDisplay({key:h.getTargets()[0].key,polygon,geometry:null,count:0,label:'Filtered sites'});
     await h.tools.select(h.getTargets()[0],polygon);assert.match(h.status.textContent,/0 features selected/);
 });
 
