@@ -248,9 +248,19 @@ class FakeLayerStackDocument extends EventTarget {
       ["#toggle-catalog-workspace", new FakeLayerStackElement("button", this)],
       ["#map-layers-show-all", new FakeLayerStackElement("button", this)],
       ["#map-layers-hide-all", new FakeLayerStackElement("button", this)],
-      ["#map-layers-sort", new FakeLayerStackElement("select", this)],
+      ["#map-menu-show-all", new FakeLayerStackElement("button", this)],
+      ["#map-menu-hide-all", new FakeLayerStackElement("button", this)],
+      ["#map-layers-sort", new FakeLayerStackElement("button", this)],
+      ["#map-layer-sort-choices", new FakeLayerStackElement("fieldset", this)],
+      ["#map-layer-visible-count", new FakeLayerStackElement("span", this)],
+      ["#map-layer-actions-menu", new FakeLayerStackElement("div", this)],
       ["#map-filter-indicators", new FakeLayerStackElement("div", this)],
     ]);
+    for (const order of ["name-ascending", "name-descending", "visible-first", "layer-type"]) {
+      const choice = new FakeLayerStackElement("button", this);
+      choice.value = order;
+      this.elements.get("#map-layer-sort-choices").append(choice);
+    }
     const dataRemoval = new FakeLayerStackElement("div", this);
     const status = new FakeLayerStackElement("span", this);
     status.setAttribute("role", "status");
@@ -1724,27 +1734,26 @@ test("sort is a repeatable one-time action, preserves focus and needs at least t
   const doc = new FakeLayerStackDocument();
   const view = new MapLayerStackView(doc);
   const sort = doc.querySelector("#map-layers-sort");
+  const choices = doc.querySelector("#map-layer-sort-choices");
   const received = [];
   view.bind({ onSort: order => { received.push(order); view.render(LAYERS, null); } });
   view.render([], null);
   assert.equal(sort.disabled, true);
   view.render([LAYERS[0]], null);
   assert.equal(sort.disabled, true);
+  assert.equal(choices.disabled, true);
   view.render(LAYERS, null);
   assert.equal(sort.disabled, false);
+  assert.equal(choices.disabled, false);
   sort.focus();
   for (const order of ["name-ascending", "name-descending", "visible-first", "layer-type", "layer-type"]) {
-    sort.value = order;
-    sort.dispatchEvent(new Event("change"));
-    assert.equal(sort.value, "");
+    choices.children.find(button => button.value === order).dispatchEvent(new Event("click"));
     assert.equal(doc.activeElement, sort);
   }
   assert.deepEqual(received, ["name-ascending", "name-descending", "visible-first", "layer-type", "layer-type"]);
-  sort.dispatchEvent(new Event("change"));
   view.unbind();
-  sort.value = "name-ascending";
-  sort.dispatchEvent(new Event("change"));
-  assert.equal(received.length, 5, "empty choice and unbound view do not sort");
+  choices.children[0].dispatchEvent(new Event("click"));
+  assert.equal(received.length, 5, "an unbound view does not sort");
 });
 
 test("bulk visibility actions track empty, mixed, all shown and all hidden states", () => {
@@ -1758,6 +1767,7 @@ test("bulk visibility actions track empty, mixed, all shown and all hidden state
   view.render([], null);
   assert.equal(show.disabled, true);
   assert.equal(hide.disabled, true);
+  assert.equal(doc.querySelector("#map-layer-visible-count").textContent, "0 of 0 visible");
 
   view.render(shown, null);
   assert.equal(show.disabled, true);
@@ -1766,6 +1776,7 @@ test("bulk visibility actions track empty, mixed, all shown and all hidden state
   hide.dispatchEvent(new Event("click"));
   const hidden = LAYERS.map(layer => ({ ...layer, visible: false }));
   view.render(hidden, null);
+  assert.equal(doc.querySelector("#map-layer-visible-count").textContent, `0 of ${hidden.length} visible`);
   assert.equal(show.disabled, false);
   assert.equal(hide.disabled, true);
   assert.equal(doc.activeElement, show);
@@ -1783,9 +1794,19 @@ test("bulk visibility actions track empty, mixed, all shown and all hidden state
   assert.equal(show.disabled, false);
   assert.equal(hide.disabled, false);
   assert.deepEqual(intents, [false, true]);
+  const menuHide = doc.querySelector("#map-menu-hide-all");
+  const menuShow = doc.querySelector("#map-menu-show-all");
+  assert.equal(menuHide.disabled, false);
+  assert.equal(menuShow.disabled, false);
+  menuHide.focus();
+  menuHide.dispatchEvent(new Event("click"));
+  view.render(hidden, null);
+  assert.equal(doc.activeElement, menuShow);
+  assert.equal(menuHide.disabled, true);
+  assert.equal(hide.disabled, true);
   view.unbind();
   show.dispatchEvent(new Event("click"));
-  assert.deepEqual(intents, [false, true], "Destroyed views stop forwarding intent");
+  assert.deepEqual(intents, [false, true, false], "Destroyed views stop forwarding intent");
 });
 
 test("Undo removal replaces the final layer and reports busy and retry states", () => {

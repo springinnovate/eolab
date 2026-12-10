@@ -662,20 +662,30 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
     assert.deepEqual(duplicateIdentifiers, []);
 });
 
-test("Map options groups bulk visibility beside the layer list", () => {
-    const body = requireElementRange("map-options");
-    assert.match(body.source, /<summary[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*Map options\s*<\/summary>/s);
+test("Map layers puts the visibility and sort toolbar above the scrolling list", () => {
+    const layers = requireElementRange("eomap-map-layers-region");
+    const toolbar = requireElementRange("map-layers-toolbar");
+    const listBody = requireElementRange("eomap-map-layers-body");
+    assert.ok(layers.start < toolbar.start && toolbar.end < listBody.start);
+    assert.doesNotMatch(listBody.source, /class="layer-columns"|Drawing order · top layer is in front/);
+    assert.doesNotMatch(requireElementRange("map-options").source, /map-layers-(show-all|hide-all|sort)/);
     for (const [id, text] of [
         ["map-layers-show-all", "Show all"], ["map-layers-hide-all", "Hide all"],
     ]) {
         const button = requireElementRange(id);
-        assert.ok(body.start < button.start && button.end < body.end);
+        assert.ok(toolbar.start < button.start && button.end < toolbar.end);
         assert.equal(countMarkupId(id), 1);
         assert.match(button.source, /type="button"/);
         assert.ok(button.source.includes(`aria-label="${text} map layers"`));
-        assert.ok(button.source.includes(`disabled>${text}</button>`));
+        assert.ok(button.source.includes(text) && button.source.includes("disabled"));
     }
-    assert.match(STYLESHEET, /\.map-layer-visibility-actions\s*\{[^}]*flex-wrap: wrap/s);
+    assert.match(toolbar.source, /id="map-layers-sort"/);
+    for (const id of ["map-layers-sort", "open-map-layer-actions"]) {
+        assert.match(requireElementRange(id).source, /popovertarget="map-layer-actions-menu"/);
+    }
+    for (const order of ["name-ascending", "name-descending", "visible-first", "layer-type"]) {
+        assert.ok(requireElementRange("map-layer-sort-choices").source.includes(`value="${order}"`));
+    }
 });
 
 test("Add data owns uploads and memberships, and Map layers owns new drawings", () => {

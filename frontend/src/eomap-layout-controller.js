@@ -216,6 +216,8 @@ export class EomapLayoutController {
             documentContext,
             "#open-panel"
         );
+        this.layerActionsOpener = requireLayoutElement(documentContext, "#open-map-layer-actions");
+        this.layerActionsMenu = requireLayoutElement(documentContext, "#map-layer-actions-menu");
         this.operationalRegion = requireLayoutElement(
             documentContext,
             "#eomap-operational-status-region"
@@ -579,11 +581,17 @@ export class EomapLayoutController {
         );
     }
 
-    /** Hide an unavailable sidebar and maintain a visible focus/reopen destination. @return {void} */
+    /** Show the map-edge controls when their panel is closed and keep keyboard focus on an available control.
+     * @return {void}
+     */
     #synchronizeControlPanelPresentation() {
         const focused = this.documentContext.activeElement;
         const unavailable = !this.allowCatalog && !this.allowMapContents;
         const collapsed = this.controlPanelIsCollapsed || unavailable;
+        const compactLayerActions = collapsed && this.allowMapContents;
+        const focusOnLayerActions = this.layerActionsMenu.contains(focused) || focused === this.layerActionsOpener;
+        this.layerActionsMenu.hidePopover();
+        this.layerActionsOpener.hidden = !compactLayerActions;
         this.openPanelButton.textContent = "Show map panel";
         for (const [button, label] of [[this.collapsePanelButton, "Hide panel"], [this.openPanelButton, "Show map panel"]]) {
             button.setAttribute("aria-label", label);
@@ -620,9 +628,9 @@ export class EomapLayoutController {
         this.openPanelButton.hidden = unavailable || !collapsed;
         this.openPanelButton.disabled = unavailable;
         if (collapsed && (this.controlPanelElement.contains(focused) ||
-            (unavailable && focused === this.openPanelButton))) {
+            (unavailable && focused === this.openPanelButton) || (focusOnLayerActions && !compactLayerActions))) {
             (unavailable ? this.mapElement : this.openPanelButton).focus();
-        } else if (!collapsed && focused === this.openPanelButton) {
+        } else if (!collapsed && (focused === this.openPanelButton || focusOnLayerActions)) {
             this.collapsePanelButton.focus();
         }
     }
@@ -655,7 +663,7 @@ export class EomapLayoutController {
      * @return {void}
      */
     #handleDocumentKeydown(keyboardEvent) {
-        if (keyboardEvent.key !== "Escape") {
+        if (keyboardEvent.key !== "Escape" || this.documentContext.querySelector("#map-layer-actions-menu:popover-open")) {
             return;
         }
         const focusedElement = this.documentContext.activeElement;
