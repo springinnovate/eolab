@@ -178,12 +178,16 @@ def test_histogram_hits_and_misses_while_processing_owns_the_only_slot(
                 ]
                 == 6400
             )
-            for data, low, high, maximum in (
-                (warm[0], 3, 6, 64),
-                (results[0], 4, 5, 32),
+            for data, low_count, high_count, maximum, bin_width in (
+                (warm[0], 3, 6, 64, 2),
+                (results[0], 4, 5, 32, 1),
             ):
-                assert data["counts"] == [low, *([0] * 62), high]
-                assert data["edges"] == [i * maximum / 64 for i in range(65)]
+                assert data["integerBinWidth"] == bin_width
+                assert data["counts"] == [low_count, *([0] * 31), high_count]
+                assert data["edges"] == [
+                    *(value - 0.5 for value in range(0, maximum + 1, bin_width)),
+                    maximum + 0.5,
+                ]
             for data, corners, x_max, y_max in (
                 (warm[1], (1, 3, 2, 3), 64, 32),
                 (results[1], (1, 2, 3, 3), 32, 64),
