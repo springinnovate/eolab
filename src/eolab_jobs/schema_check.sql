@@ -26,6 +26,7 @@ required_keys(relation, columns, partial) AS (VALUES
     UNION ALL SELECT 'scheduling_state', ARRAY['singleton'], false FROM version_26
     UNION ALL SELECT 'executor_sessions', ARRAY['scope'], false FROM version_24
     UNION ALL SELECT 'job_inputs', ARRAY['input_id','job_id'], false FROM version_25
+    UNION ALL SELECT 'view_leases', ARRAY['subscriber_id'], false FROM processing.schema_version WHERE version=32
 ), required_hooks(relation, function_name) AS (VALUES
     ('jobs','retain_terminal_metadata'), ('jobs','release_finished_inputs'),
     ('jobs','notify_job_change'), ('jobs','notify_execution_capacity'),
@@ -39,6 +40,17 @@ required_keys(relation, columns, partial) AS (VALUES
 )
 SELECT 'the subscribed_jobs view' AS problem
 WHERE (SELECT relkind FROM pg_class WHERE oid='processing.subscribed_jobs'::regclass)<>'v'
+UNION ALL
+SELECT 'view lease expiry' FROM processing.schema_version WHERE version=32 AND NOT EXISTS (
+    SELECT FROM pg_attribute WHERE attrelid=to_regclass('processing.view_leases')
+    AND attname='expires_at' AND atttypid='timestamptz'::regtype AND attnotnull)
+UNION ALL
+SELECT 'view lease subscriber reference' FROM processing.schema_version WHERE version=32 AND NOT EXISTS (
+    SELECT FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attname='subscriber_id'
+    JOIN pg_attribute s ON s.attrelid=c.confrelid AND s.attname='id'
+    WHERE c.conrelid=to_regclass('processing.view_leases') AND c.confrelid='processing.job_subscribers'::regclass
+      AND c.contype='f' AND c.convalidated AND c.conkey=ARRAY[a.attnum] AND c.confkey=ARRAY[s.attnum]
+      AND c.confdeltype='c')
 UNION ALL
 SELECT 'job catalog input version' FROM processing.schema_version WHERE version=31 AND EXISTS (
     SELECT FROM (VALUES ('jobs'),('subscribed_jobs')) AS required(rel)

@@ -146,8 +146,8 @@ import { VectorSamplingView } from "./vector/sampling-view.js";
 import { modelVectorSources, bindModelVectorInputs } from "./model-vector-sources.js";
 import { eligibleVectorSources } from "./models/vector-input.js";
 import { ModelsController } from "./models/controller.js";
-import { describeRasterSource } from "./raster-source-api.js";
-import { artifactLayerKey, ModelOutputLayers } from "./model-output-preview/controller.js";
+import { describeRasterSource, outputRasterSource } from "./raster-source-api.js";
+import { ModelOutputLayers } from "./model-output-preview/controller.js";
 import { createArtifactPreviewLayer } from "./model-output-preview/leaflet.js";
 import { labeledRasterSource } from "./raster-source.js";
 import { ModelsView } from "./models/view.js";
@@ -985,20 +985,15 @@ async function initializeCatalog(
     const timeline = new TemporalScrubber(document.querySelector("#temporal-scrubber"), {
         canCalculateRange: () => visitorAvailability.allowedModelIds === null || visitorAvailability.allowedModelIds.includes("temporal-period-map"),
         calculateRange: (request, report, signal) => calculateTimelineRange(processingApi, processingJobs, request, report, signal),
-        showRange: async ({job, file}, current) => {
-            const key = artifactLayerKey(job.jobId, file.artifactId);
-            await outputLayers.show(job, file, null, current);
-            if (!current()) return null;
-            const status = outputLayers.state(job.jobId, file.artifactId, file);
-            if (!status.onMap) throw new Error(status.error || "The result could not be displayed. Choose Show on map to retry.");
-            mapLayerController.setVisible(key, true);
-            return key;
+        showRange: async (key, {job, file}, label, signal) => {
+            const source = {kind: "runArtifact", jobId: job.jobId, artifactId: file.artifactId};
+            const metadata = await describeRasterSource(source, signal);
+            if (signal.aborted) return;
+            const raster = outputRasterSource(source, file, metadata);
+            rasterVisualization.showTemporalRange(key, raster, label, signal);
         },
-        setRangeVisibility: (key, visible) => {
-            const layer = mapLayerController.snapshots().find(layer => layer.key === key);
-            if (layer && layer.visible !== visible) mapLayerController.setVisible(key, visible);
-        },
-        rangeVisible: key => mapLayerController.snapshots().some(layer => layer.key === key && layer.visible && layer.opacity > 0),
+        restoreObservation: key => rasterVisualization.restoreTemporalObservation(key),
+        notice: document.querySelector("#timeline-range-notice"),
         selectTime: (key, time) => rasterVisualization.selectTemporalTime(key, time),
         openButton: document.querySelector("#open-map-timeline"),
         storage: new SavedMapViewLocalStorage(undefined, "eolab.timeline-visibility.v1"),

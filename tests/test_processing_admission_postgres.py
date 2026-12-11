@@ -125,6 +125,42 @@ def test_twelve_sessions_and_full_stack_wait_then_take_turns(
     )
 
 
+def test_view_lease_releases_only_its_subscriber(store: PostgresJobStore) -> None:
+    """Renew an observed preview and collect abandoned handles independently of shared work.
+
+    Args:
+        store: Disposable PostgreSQL queue with ordinary lifecycle cleanup.
+    """
+    key, plan = make_plan(store, "browser")
+    plan = replace(plan, work_key="same-range")
+    ordinary = admit(store, "browser", (key, plan))
+    preview = admit(store, "browser", (key, replace(plan, view_only=True)))
+    abandoned = admit(
+        store, "other", (key, replace(plan, work_key="other-range", view_only=True))
+    )
+    assert ordinary["job_id"] == preview["job_id"]
+    assert [job["id"] for job in store.list_owned("browser")] == [ordinary["id"]]
+    assert store.list_session_jobs_page("other", ("test.v1",), 10) == []
+    with psycopg.connect(store.conninfo, autocommit=True) as connection:
+        connection.execute(
+            "UPDATE processing.view_leases SET expires_at=now()+interval '5 seconds'"
+        )
+        store.read_owned_jobs("browser", [preview["id"], abandoned["id"]])
+        (renewed,) = connection.execute(
+            "SELECT subscriber_id FROM processing.view_leases WHERE expires_at>now()+interval '1 minute'"
+        ).fetchone()
+        assert renewed == preview["id"]
+        connection.execute(
+            "UPDATE processing.view_leases SET expires_at=now()-interval '1 second' WHERE subscriber_id=%s",
+            (abandoned["id"],),
+        )
+    store.cleanup_candidates()
+    assert store.get(abandoned["id"], "other")["status"] == "deleted"
+    assert store.cancel(preview["id"], "browser", delete=True)["status"] == "deleted"
+    assert store.get(ordinary["id"], "browser")["status"] == "queued"
+    assert store.claim_next_job()["id"] == ordinary["job_id"]
+
+
 def test_many_waiting_jobs_preserve_retry_identity(store: PostgresJobStore) -> None:
     """Accept more than the former session backlog and recover each accepted retry.
 
@@ -472,7 +508,7 @@ def test_concurrent_maintenance_and_submission_preserve_record_limit(
 
 @pytest.mark.parametrize(
     ("installed_version", "has_legacy_deadline"),
-    [(version, False) for version in range(22, 31)]
+    [(version, False) for version in range(22, 32)]
     + [pytest.param(29, True, id="29-with-deadline")],
 )
 def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
@@ -592,6 +628,8 @@ def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
         "ALTER TABLE processing.transfers DROP CONSTRAINT transfers_job_id_fkey",
         "ALTER TABLE processing.transfers DROP COLUMN catalog_subject",
         "ALTER TABLE processing.transfers DROP COLUMN catalog_output",
+        "ALTER TABLE processing.view_leases DROP COLUMN expires_at",
+        "ALTER TABLE processing.view_leases DROP CONSTRAINT view_leases_subscriber_id_fkey",
         "DELETE FROM processing.schema_version; INSERT INTO processing.schema_version VALUES (1)",
     ],
 )
@@ -623,6 +661,7 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
                 (29,),
                 (30,),
                 (31,),
+                (32,),
             ]
             assert (
                 connection.execute(

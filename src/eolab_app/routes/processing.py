@@ -978,7 +978,7 @@ def create_processing_router(
     async def read_job_statuses(
         body: JobStatusRequest, request: Request, response: Response
     ) -> dict[str, Any]:
-        """Read the current status of several jobs belonging to this browser session.
+        """Read owned job statuses and renew the lifetime of requested view-only results.
 
         Args:
             body: One to 100 job IDs; duplicate IDs are returned once.
@@ -991,6 +991,7 @@ def create_processing_router(
         Raises:
             HTTPException: If the request fails origin checks or job storage is unavailable.
         """
+
         return await _await_service_result(
             service.read_job_statuses(
                 get_processing_session_owner_hash(
@@ -1164,7 +1165,7 @@ def create_processing_router(
     async def delete_job(
         job_id: JobId, request: Request, response: Response, undo: bool = False
     ) -> dict[str, Any]:
-        """Delete a finished job's results from this browser session's history.
+        """Delete a finished result or release this view's preview at any stage.
 
         Args:
             job_id: The job ID returned when the work was submitted.

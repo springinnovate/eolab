@@ -30,9 +30,11 @@ function fixture(actions = {}, times = [...jan, ...may], period) {
     controls.speed.value = "1"; controls.stride.value = "all"; controls.picker.hidden = true;
     root.querySelectorAll = () => Object.values(controls);
     const calls = [], openButton = doc.createElement("button");
+    const heading = doc.createElement("strong"), caption = doc.createElement("span");
+    const notice = {hidden: true, querySelector: selector => selector === "strong" ? heading : caption};
     const widget = new TemporalScrubber(root, {
         selectTime: async (...args) => { calls.push(args); },
-        openButton, prepare: async () => null, ...actions,
+        openButton, notice, prepare: async () => null, ...actions,
     });
     const axis = new ObservationAxis({times: times.map(time => [Date.parse(time) / 1000, 0, 1])}, period);
     const months = [...new Set(times.map(time => time.slice(0, 7)))];
@@ -42,7 +44,7 @@ function fixture(actions = {}, times = [...jan, ...may], period) {
     }};
     widget.setLayers([layer]);
     const drawn = (time, extra = {}) => widget.setMapStatus({phase: "complete"}, new Map([["rain", {variable: "rain", time, ...extra}]]));
-    return {root, controls, widget, layer, calls, drawn, openButton};
+    return {root, controls, widget, layer, calls, drawn, openButton, notice, caption};
 }
 
 test("daily playback groups midnight ends by the covered day", t => {
@@ -54,20 +56,20 @@ test("daily playback groups midnight ends by the covered day", t => {
     assert.deepEqual(calls.at(-1), ["rain", times[2]]);
 });
 
-test("range edits count available layers, keep the map, and display the submitted result through gaps", async t => {
+test("range edits count available observations, keep the map, and display the submitted result through gaps", async t => {
     const times = ["2021-01-01T00:00:00.000Z", "2023-01-01T00:00:00.000Z", "2024-01-01T00:00:00.000Z"];
     const requests = [], swaps = [];
-    let complete;
-    const {controls, widget, layer, calls, drawn} = fixture({
+    let complete, lifetime;
+    const {controls, widget, layer, calls, drawn, notice, caption, openButton} = fixture({
         canCalculateRange: () => true,
-        calculateRange: (request, report) => {
+        calculateRange: (request, report, signal) => {
+            lifetime = signal;
             requests.push(request);
             report({message: "Reading cached tiles · About 2 seconds left", done: 1, total: 3});
             return new Promise(resolve => { complete = resolve; });
         },
-        showRange: async () => "summary",
-        setRangeVisibility: (key, visible) => swaps.push([key, visible]),
-        rangeVisible: key => key === "summary",
+        showRange: async (key, result, label) => { swaps.push([key, result.job.jobId, label]); },
+        restoreObservation: key => swaps.push([key, "observation"]),
     }, times, "calendar_year");
     t.after(() => widget.destroy());
     drawn(times[0]);
@@ -77,29 +79,89 @@ test("range edits count available layers, keep the map, and display the submitte
     Object.assign(layer.timeline, {collectionId: "cubes", itemId: "fire"});
     widget.setLayers([layer]);
     controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
-    assert.match(controls.rangePlan.textContent, /3 layers included.*seconds/);
+    assert.match(controls.rangePlan.textContent, /3 observations included.*seconds/);
     controls.start.value = "2021"; controls.start.dispatchEvent(new Event("input"));
     controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(controls.rangeState.textContent, "Draft selection");
     assert.match(controls.rangeDetail.textContent, /Map still shows 2020/);
-    assert.match(controls.rangePlan.textContent, /2 layers included/);
+    assert.equal(notice.hidden, false);
+    assert.match(caption.textContent, /On map · 2020[\s\S]*Selected · Mean · 2021 – 2023/);
+    assert.match(controls.rangePlan.textContent, /2 observations included/);
     assert.deepEqual([requests, calls, swaps], [[], [], []]);
     controls.calculate.click();
     assert.deepEqual(requests[0].source, {collectionId: "cubes", itemId: "fire", variable: "rain", startTime: times[1], endTime: "2024-01-01T00:00:01.000Z"});
     assert.equal(requests[0].metric, "mean");
     assert.equal(controls.progress.value, 1);
     assert.match(controls.rangeDetail.textContent, /2 seconds left/);
-    controls.metric.value = "max"; controls.metric.dispatchEvent(new Event("change"));
     complete({job: {jobId: "1"}, file: {name: "raster"}});
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(swaps, [["rain", false]]);
-    widget.setLayers([{...layer, visible: false}]);
+    assert.deepEqual(swaps, [["rain", "1", "Mean · 2021 – 2023"]]);
+    assert.equal(controls.rangeState.textContent, "Drawing range…");
+    assert.equal(notice.hidden, false, "Publication is not a displayed frame");
+    drawn(times[0], {range: {id: "1", label: "Mean · 2021 – 2023"}});
+    assert.equal(notice.hidden, true);
+    controls.close.click();
+    assert.equal(lifetime.aborted, false, "Collapsing the timeline keeps a visible range");
+    openButton.click();
+    controls.metric.value = "max"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(controls.rangeState.textContent, "Draft selection");
     assert.match(controls.rangeDetail.textContent, /Map still shows Mean/);
     controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(controls.rangeState.textContent, "On map");
     controls.view.value = "single"; controls.view.dispatchEvent(new Event("change"));
-    assert.deepEqual(swaps.slice(1), [["rain", true], ["summary", false]]);
+    assert.deepEqual(swaps.slice(1), [["rain", "observation"]]);
+    assert.equal(lifetime.aborted, true, "Leaving range mode releases its calculation");
+    controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
+    controls.calculate.click();
+    controls.metric.value = "max"; controls.metric.dispatchEvent(new Event("change"));
+    assert.equal(lifetime.aborted, true, "Editing a submitted selection cancels obsolete work");
+    complete({job: {jobId: "obsolete"}, file: {name: "raster"}});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(swaps.length, 2, "A late completion cannot replace the observation");
+    controls.calculate.click();
+    widget.setLayers([{...layer, visible: false}]);
+    assert.equal(lifetime.aborted, true);
+    assert.equal(notice.hidden, true);
+    complete({job: {jobId: "hidden"}, file: {name: "raster"}});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(swaps.length, 2);
+});
+
+test("two cube rows keep independent previews and release each file after its last visible frame", async t => {
+    const lifetimes = [], restored = [];
+    const {widget, controls, layer, drawn} = fixture({
+        canCalculateRange: () => true,
+        calculateRange: async (_request, _report, signal) => {
+            lifetimes.push(signal);
+            return {job: {jobId: String(lifetimes.length)}, file: {name: "raster"}};
+        },
+        showRange: async () => {},
+        restoreObservation: key => restored.push(key),
+    });
+    t.after(() => widget.destroy());
+    layer.timeline.axis.rangeCache = {width: 10, height: 10};
+    const other = {...layer, key: "second", timeline: {...layer.timeline, variable: "wind"}};
+    widget.setLayers([layer, other]);
+    const choose = (control, value) => { control.value = value; control.dispatchEvent(new Event("change")); };
+    const calculate = async () => { controls.calculate.click(); await new Promise(resolve => setImmediate(resolve)); };
+    choose(controls.view, "range");
+    await calculate();
+    drawn(jan[0], {range: {id: "1", label: "Sum"}});
+    choose(controls.layer, "second");
+    choose(controls.view, "range");
+    await calculate();
+    choose(controls.layer, "rain");
+    choose(controls.metric, "mean");
+    await calculate();
+    assert.deepEqual(lifetimes.map(signal => signal.aborted), [false, false, false]);
+    drawn(jan[0], {range: {id: "3", label: "Mean"}});
+    assert.deepEqual(lifetimes.map(signal => signal.aborted), [true, false, false]);
+    widget.setLayers([layer]);
+    assert.deepEqual(restored, ["second"]);
+    assert.deepEqual(lifetimes.map(signal => signal.aborted), [true, true, false]);
+    widget.setLayers([{...layer, opacity: 0}]);
+    assert.deepEqual(restored, ["second", "rain"]);
+    assert.equal(lifetimes[2].aborted, true);
 });
 
 test("annual totals show their covered years and navigate using exact interval-end keys", t => {

@@ -1320,7 +1320,7 @@ export class MapLayerController {
                     opacity: entry.opacity,
                     descriptor: record.publication === null ? null : record.adapter.renderDescriptor(record),
                     observation: entry.timeline ? {variable: entry.timeline.variable, time: entry.timeline.time,
-                        intervalStart: entry.timeline.intervalStart} : null,
+                        intervalStart: entry.timeline.intervalStart, ...(entry.timeline.range ? {range: entry.timeline.range} : {})} : null,
                 };
             }), {keepPreviousFrame}
         );

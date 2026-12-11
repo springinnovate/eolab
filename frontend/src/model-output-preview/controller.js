@@ -1,6 +1,6 @@
 /** Keep opt-in output displays tied to their originating run and file lifetime. */
 import { readArtifactPreview } from "./api.js";
-import { describeRasterSource } from "../raster-source-api.js";
+import { describeRasterSource, outputRasterSource } from "../raster-source-api.js";
 import { describeVectorArtifact } from "../vector/api.js";
 import { normalizeVectorStyle, vectorStyleLegend } from "../vector/style.js";
 
@@ -121,17 +121,15 @@ export class ModelOutputLayers {
                 const metadata = await (vector ? this.describeVector : this.describe)(source, abort.signal);
                 if (this.destroyed || abort.signal.aborted || !isCurrent()) return;
                 if (vector && restore?.local.layerName && metadata.layerName !== restore.local.layerName) throw new Error("This vector result has a different layer name. Reopen the run and choose its result again.");
-                if (!vector && metadata.version !== file.sha256) throw new Error("This raster result changed. Reopen the run and try again.");
                 if (Date.parse(this.runStates.get(job.jobId).expiresAt) <= Date.now()) throw new Error("This result expired. Run the tool again.");
-                const bbox = vector ? metadata.bbox : metadata.bounds;
-                if (!bbox) throw new Error(vector ? "This result contains no features to display. Download it to inspect the file." : "This raster cannot be placed on the map. Download it or choose it directly as a tool input.");
-                if (vector ? bbox[0] > bbox[2] || bbox[1] > bbox[3] : bbox[0] >= bbox[2] || bbox[1] >= bbox[3])
+                const bbox = metadata.bbox;
+                if (vector && !bbox) throw new Error("This result contains no features to display. Download it to inspect the file.");
+                if (vector && (bbox[0] > bbox[2] || bbox[1] > bbox[3]))
                     throw new Error("This result crosses unsupported map bounds.");
                 const presentation = this.outputPresentation(job.jobId, file);
                 const layerSource = vector ? {...metadata, name: presentation.label,
-                    defaultNumericField: job.result?.name === file.name ? job.result.defaultNumericField : undefined} : {source, version: metadata.version, bbox, ...presentation,
-                    capabilities: {pixels: metadata.capabilities.pixels.supported, statistics: metadata.capabilities.statistics.supported,
-                        calculations: true, modelInput: true}};
+                    defaultNumericField: job.result?.name === file.name ? job.result.defaultNumericField : undefined} :
+                    {...outputRasterSource(source, file, metadata), ...presentation};
                 const retained = await (vector ? this.addVector : this.addRaster)(layerSource, {
                     /** Reopen the source run without putting private identity into a catalog item. @return {void} */
                     info: () => this.openRun(job.jobId),

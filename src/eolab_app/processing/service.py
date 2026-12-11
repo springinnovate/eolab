@@ -1090,7 +1090,9 @@ class ProcessingService:
                 an additional source is unavailable, or submission cannot be admitted.
             RasterFeatureError: If the catalog cannot authorize the selected raster.
         """
-        request_data = request.model_dump(mode="json", exclude={"requestId"})
+        # Ordinary submissions retain their original retry identity.
+        excluded = {"requestId"} if request.viewOnly else {"requestId", "viewOnly"}
+        request_data = request.model_dump(mode="json", exclude=excluded)
         request_hash = hashlib.sha256(encode_canonical_json(request_data)).hexdigest()
         existing = await self._accepted_model_run(owner, request.requestId, request_hash)
         if existing is not None:
@@ -1276,6 +1278,7 @@ class ProcessingService:
                 },
             },
             presentation={"utcOffsetMinutes": request.utcOffsetMinutes},
+            view_only=request.viewOnly,
             urgency=Urgency.BACKGROUND,
         )
         references = model_vector_input_references(invocation.inputs)

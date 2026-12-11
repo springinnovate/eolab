@@ -33,8 +33,8 @@ function rangeEstimate(job, estimate, now) {
  * @param {Object} api Processing client.
  * @param {Object} jobs Shared session job observer.
  * @param {Object} request Stable request ID, cube selection, statistic, display label and local UTC offset.
- * @param {(status:{message:string,done:number,total:number})=>void} report Present status for this submission.
- * @param {AbortSignal} signal Cancel this request, including an acceptance that arrives after cancellation.
+ * @param {(status:{message:string,done?:number,total?:number,unavailable?:boolean})=>void} report Present progress or loss of the displayed file.
+ * @param {AbortSignal} signal Release this view's calculation and result, including an acceptance arriving after departure.
  * @return {Promise<{job:Object,file:Object}>} Completed run and its published statistic file.
  * @throws {Error} Submission, cancellation, job or artifact availability error.
  */
@@ -43,22 +43,21 @@ export async function calculateTimelineRange(api, jobs, request, report, signal)
     if (!model) throw new Error("The time-period map tool is unavailable.");
     signal.throwIfAborted();
     const job = await api.submitModelRun({
-        requestId: request.id, utcOffsetMinutes: request.offset, label: request.label,
+        requestId: request.id, utcOffsetMinutes: request.offset, label: request.label, viewOnly: true,
         model: {id: model.id, version: model.version, definitionSha256: model.definitionSha256},
         inputs: {source: request.source, area: {kind: "wholeRaster"}, reduction: {reducer: request.metric, cacheOnly: true}},
         parameters: {},
     });
-    jobs.accept(job);
     return new Promise((resolve, reject) => {
-        const finish = () => { unsubscribe(); signal.removeEventListener("abort", cancel); };
-        const cancel = () => {
-            finish();
-            jobs.action(job.jobId, "cancel").then(() => reject(new Error("Calculation cancelled.")), reject);
+        let published = false;
+        const release = () => {
+            unsubscribe();
+            // An interrupted release is recovered by the server's view lease.
+            void api.deleteJob(job.jobId).catch(() => {});
         };
-        const observe = () => {
-            const current = jobs.jobs.find(entry => entry.jobId === job.jobId);
-            if (!current) { finish(); reject(new Error("This calculation is no longer available.")); return; }
-            if (ACTIVE_JOB_STATES.has(current.status)) {
+        const cancel = () => { release(); reject(new Error("Calculation cancelled.")); };
+        const observe = current => {
+            if (current && ACTIVE_JOB_STATES.has(current.status)) {
                 const estimate = rangeEstimate(current, request.estimate, Date.now());
                 report({
                     message: [describeModelProgress(current), estimate, jobs.error].filter(Boolean).join(" · "),
@@ -66,13 +65,20 @@ export async function calculateTimelineRange(api, jobs, request, report, signal)
                 });
                 return;
             }
-            finish();
-            const file = current.artifacts?.files?.find(entry => entry.name === "raster");
-            if (current.status === "ready" && current.artifacts?.availability === "available" && file) resolve({job: current, file});
-            else reject(Object.assign(new Error(current.error?.detail ?? current.error?.message ?? describeModelProgress(current)), {jobId:current.jobId}));
+            const file = current?.artifacts?.files?.find(entry => entry.name === "raster");
+            if (current?.status === "ready" && current.artifacts?.availability === "available" && file) {
+                published = true;
+                resolve({job: current, file});
+                return;
+            }
+            const message = current?.error?.detail ?? current?.error?.message ?? "This range is no longer available. Calculate it again.";
+            signal.removeEventListener("abort", cancel);
+            release();
+            if (published) report({message, unavailable: true});
+            else reject(Object.assign(new Error(message), {jobId: job.jobId}));
         };
-        const unsubscribe = jobs.subscribe(observe);
+        const unsubscribe = jobs.observeView(job, observe);
         if (signal.aborted) cancel();
-        else { signal.addEventListener("abort", cancel, {once: true}); observe(); }
+        else { signal.addEventListener("abort", cancel, {once: true}); observe(job); }
     });
 }

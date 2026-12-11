@@ -57,3 +57,19 @@ export async function describeRasterSource(source, signal, fetcher = globalThis.
     return metadata;
 }
 
+/** Match authorized raster metadata to its published file for map display and analysis.
+ * @param {Object} source Run and artifact identity from the published manifest.
+ * @param {Object} file Manifest entry with the published checksum.
+ * @param {Object} metadata Authorized result from describeRasterSource.
+ * @return {Object} Source identity, version, map bounds and analysis capabilities.
+ * @throws {Error} If the result changed, is unavailable or has unsupported bounds.
+ */
+export function outputRasterSource(source, file, metadata) {
+    if (metadata.version !== file.sha256) throw new Error("This raster result changed. Reopen the run and try again.");
+    const bbox = metadata.bounds;
+    if (!bbox) throw new Error("This raster cannot be placed on the map. Download it or choose it directly as a tool input.");
+    if (bbox[0] >= bbox[2] || bbox[1] >= bbox[3]) throw new Error("This result crosses unsupported map bounds.");
+    return {source, version: metadata.version, bbox, capabilities: {pixels: metadata.capabilities.pixels.supported,
+        statistics: metadata.capabilities.statistics.supported, calculations: true, modelInput: true}};
+}
+
