@@ -94,6 +94,7 @@ import {
 import { renderCatalogMapAction } from "./catalog-map-action-view.js";
 import { initializeRasterViewer } from "./raster/raster-viewer.js";
 import { TemporalScrubber } from "./raster/temporal-scrubber.js";
+import { calculateTimelineRange } from "./processing/timeline-range.js";
 import { RasterControlsView } from "./raster/controls-view.js";
 import { HistogramAreaPicker } from "./histogram-area-picker.js";
 import { loadTemporalTimes } from "./raster/temporal-api.js";
@@ -141,7 +142,7 @@ import { modelVectorSources, bindModelVectorInputs } from "./model-vector-source
 import { eligibleVectorSources } from "./models/vector-input.js";
 import { ModelsController } from "./models/controller.js";
 import { describeRasterSource } from "./raster-source-api.js";
-import { ModelOutputLayers } from "./model-output-preview/controller.js";
+import { artifactLayerKey, ModelOutputLayers } from "./model-output-preview/controller.js";
 import { createArtifactPreviewLayer } from "./model-output-preview/leaflet.js";
 import { labeledRasterSource } from "./raster-source.js";
 import { ModelsView } from "./models/view.js";
@@ -976,6 +977,22 @@ async function initializeCatalog(
         },
     );
     const timeline = new TemporalScrubber(document.querySelector("#temporal-scrubber"), {
+        canCalculateRange: () => visitorAvailability.allowedModelIds === null || visitorAvailability.allowedModelIds.includes("temporal-period-map"),
+        calculateRange: (request, report, signal) => calculateTimelineRange(processingApi, processingJobs, request, report, signal),
+        showRange: async ({job, file}, current) => {
+            const key = artifactLayerKey(job.jobId, file.artifactId);
+            await outputLayers.show(job, file, null, current);
+            if (!current()) return null;
+            const status = outputLayers.state(job.jobId, file.artifactId, file);
+            if (!status.onMap) throw new Error(status.error || "The result could not be displayed. Choose Show on map to retry.");
+            mapLayerController.setVisible(key, true);
+            return key;
+        },
+        setRangeVisibility: (key, visible) => {
+            const layer = mapLayerController.snapshots().find(layer => layer.key === key);
+            if (layer && layer.visible !== visible) mapLayerController.setVisible(key, visible);
+        },
+        rangeVisible: key => mapLayerController.snapshots().some(layer => layer.key === key && layer.visible && layer.opacity > 0),
         selectTime: (key, time) => rasterVisualization.selectTemporalTime(key, time),
         openButton: document.querySelector("#open-map-timeline"),
         storage: new SavedMapViewLocalStorage(undefined, "eolab.timeline-visibility.v1"),
@@ -2069,6 +2086,7 @@ async function initializeCatalog(
             vectorFeatureInspector.setStyleEditingEnabled(styleEditing);
             annotations.setStyleEditingEnabled(styleEditing);
             models.setAllowedModelIds(visitorAvailability.allowedModelIds);
+            timeline.setLayers(mapLayerController.snapshots());
             const {catalog, polygonUploads, rasterUploads} = visitorAvailability;
             const uploads = polygonUploads || rasterUploads;
             dataSources.setAvailableSources({catalog, uploads, shared: false});

@@ -229,6 +229,54 @@ select:hover:not(:disabled) {
   #temporal-scrubber .timeline-picker { width: 100%; }
   #temporal-scrubber .timeline-picker-fields { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 }
+#temporal-scrubber:not([data-range=true]) .range-only { display: none; }
+#temporal-scrubber:not([data-range=true]):has(.timeline-view:not([hidden])) {
+  width: min(540px, calc(100% - 14px));
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  grid-template-areas: "heading heading heading" "picker picker picker" "range range range" "transport stride speed";
+}
+#temporal-scrubber:not([data-range=true]):has(.timeline-view:not([hidden])) .timeline-heading {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  grid-template-areas: "layer view date close";
+}
+#temporal-scrubber .timeline-view { grid-area: view; }
+#temporal-scrubber .timeline-heading:has(.timeline-view:not([hidden])) .timeline-layer { grid-area: layer; }
+#temporal-scrubber .timeline-heading:has(.timeline-view:not([hidden])) .timeline-date-field { grid-area: date; }
+#temporal-scrubber .timeline-heading:has(.timeline-view:not([hidden])) .timeline-close { grid-area: close; }
+#temporal-scrubber :is(.timeline-view,.timeline-first,.timeline-last,.timeline-statistic) { display: grid; gap: 2px; min-width: 0; }
+#temporal-scrubber .timeline-range-feedback { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 2px 8px; margin-top: 4px; padding-top: 5px; border-top: 1px solid var(--timeline-line); color: var(--timeline-muted); font-size: 12px; }
+#temporal-scrubber .timeline-range-feedback strong { color: var(--timeline-ink); }
+#temporal-scrubber .timeline-range-feedback strong:not(:empty)::before { content: ""; display: inline-block; width: 8px; height: 8px; margin: 0 6px 0 3px; border-radius: 50%; background: var(--status-warning); }
+#temporal-scrubber .timeline-range-feedback[data-ready=true] strong::before { background: var(--status-success); }
+#temporal-scrubber .timeline-range-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; overflow-wrap: anywhere; }
+#temporal-scrubber .timeline-range-actions { grid-column: 2; grid-row: 1 / 3; display: flex; flex-wrap: wrap; justify-content: end; gap: 4px; }
+#temporal-scrubber .timeline-range-detail progress { width: 85px; height: 7px; accent-color: var(--timeline-action); }
+#temporal-scrubber[data-range=true] { width: min(700px, calc(100% - 14px)); grid-template-columns: minmax(0,1fr); grid-template-areas: "heading" "editor" "feedback"; row-gap: 3px; }
+#temporal-scrubber[data-range=true] > :is(.timeline-picker,.timeline-range,.timeline-transport,.timeline-stride,.timeline-speed,.timeline-status),
+#temporal-scrubber[data-range=true] .timeline-date-field { display: none; }
+#temporal-scrubber[data-range=true] .timeline-heading { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1.1fr) minmax(0,1.1fr) auto; grid-template-areas: "layer view first last close"; gap: 6px; }
+#temporal-scrubber .timeline-first { grid-area: first; }
+#temporal-scrubber .timeline-last { grid-area: last; }
+#temporal-scrubber .timeline-range-editor { grid-area: editor; display: grid; grid-template-columns: minmax(0,1fr) minmax(98px,auto); gap: 8px; align-items: end; }
+#temporal-scrubber .timeline-range-limits { display: flex; justify-content: space-between; gap: 8px; }
+#temporal-scrubber .timeline-range-selection { min-width: 0; }
+#temporal-scrubber .timeline-selection-fill { position: absolute; inset-block: 0; left: var(--range-first); right: calc(100% - var(--range-last)); background: var(--brand); }
+#temporal-scrubber [data-timeline=rangeRail] { touch-action: none; cursor: ew-resize; }
+#temporal-scrubber [data-timeline=rangeRail] input { pointer-events: none; }
+#temporal-scrubber [data-timeline=rangeRail] input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--timeline-focus); outline-offset: 2px; }
+#temporal-scrubber { container: timeline / inline-size; }
+@container timeline (max-width: 590px) {
+  #temporal-scrubber[data-range=true] .timeline-heading { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; grid-template-areas: "layer view close" "first last last"; }
+}
+@container timeline (max-width: 425px) {
+  #temporal-scrubber[data-range=true] .timeline-heading { grid-template-areas: "layer view close" "first first first" "last last last"; }
+  #temporal-scrubber:has(.timeline-view:not([hidden])):not([data-range=true]) .timeline-heading { grid-area: heading; grid-template-columns: minmax(0,1fr) auto auto; grid-template-areas: "layer view close" "date date date"; }
+  #temporal-scrubber .timeline-range-detail { grid-column: 1 / -1; }
+  #temporal-scrubber .timeline-range-actions { grid-row: 1; }
+}
+@media (max-width: 445px) {
+  #temporal-scrubber:has(.timeline-view:not([hidden])):not([data-range=true]) { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "heading heading" "picker picker" "range range" "transport speed" "stride stride"; }
+}
 #temporal-scrubber[hidden], #temporal-scrubber [hidden], #temporal-scrubber .timeline-picker label[hidden] { display: none; }
 #map:has(~ .temporal-scrubber:not([hidden])) > #raster-first-sample-hint { bottom: calc(var(--timeline-clearance) + 24px); }
 

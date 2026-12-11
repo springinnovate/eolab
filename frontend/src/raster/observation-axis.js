@@ -1,6 +1,6 @@
 import {observationDate} from "../observation-period.js";
 
-/** @typedef {{times:number[][], starts?:number[][]}} TimelineRuns Run triples of first Unix second, spacing in seconds and number of observations. */
+/** @typedef {{times:number[][], starts?:number[][],rangeCache?:{width:number,height:number}}} TimelineRuns Observation time runs and the published range-cache grid, when prepared. */
 
 /** Find the first position satisfying a monotone predicate.
  * @param {number} length Number of ordered entries.
@@ -44,6 +44,7 @@ export class ObservationAxis {
      * @param {string} [period] Declared label convention of the source.
      */
     constructor(timeline, period) {
+        this.rangeCache = timeline.rangeCache ?? null;
         this.keys = new TimeRuns(timeline.times);
         this.starts = timeline.starts && new TimeRuns(timeline.starts);
         this.count = this.keys.count;

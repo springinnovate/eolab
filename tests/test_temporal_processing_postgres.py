@@ -21,6 +21,7 @@ from rasterio.io import MemoryFile
 from rasterio.windows import Window
 
 from eolab_app.catalog.scanner import ScanManager
+from eolab_app.prepare_cube_cache import prepare_range_cache
 from eolab_app.processing.artifacts import LocalJobArtifacts
 from eolab_app.processing.job_store import PostgresJobStore
 from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistry
@@ -250,6 +251,44 @@ def test_snapshot_clip_download_preserves_native_cells_at_longitude_seam(
     assert provenance.status_code == 200, provenance.text
     assert provenance.json()["source"] == source
     assert str(observation) not in provenance.text
+
+
+def test_cached_period_map_from_timeline_publishes_inclusive_observations(
+    temporal_boundary: TemporalBoundary,
+) -> None:
+    """Calculate a cached range through model discovery, admission, the worker and download.
+
+    Args:
+        temporal_boundary: Actual browser-session API, PostgreSQL, catalog and worker.
+    """
+    client, worker, _, archive, _ = temporal_boundary
+    assert prepare_range_cache(archive / "dataset.yaml", PRECIPITATION) > 0
+    request = period_request(client, PRECIPITATION)
+    request["inputs"]["source"].update(
+        startTime="2000-02-01T00:00:00Z", endTime="2000-02-01T00:00:01Z"
+    )
+    request["inputs"]["area"] = {"kind": "wholeRaster"}
+    request["inputs"]["reduction"] = {"reducer": "mean", "cacheOnly": True}
+    job = submit_period(client, request)
+    assert client.portal.call(worker.run_once)
+    ready = client.get(f"/api/processing/jobs/{job['jobId']}").json()
+    assert ready["status"] == "ready", ready
+    assert ready["result"]["temporalCoverage"]["observationCount"] == 1
+    assert (
+        ready["result"]["temporalCoverage"]["firstObservation"]
+        == "2000-02-01T00:00:00Z"
+    )
+    for name, expected in (("raster", [3, 1]), ("count", [1, 1])):
+        file = next(
+            entry for entry in ready["artifacts"]["files"] if entry["name"] == name
+        )
+        with (
+            MemoryFile(client.get(file["url"]).content) as memory,
+            memory.open() as raster,
+        ):
+            assert [
+                pixel[0] for pixel in raster.sample([(-0.25, 0), (0, 0)])
+            ] == expected
 
 
 def test_period_map_outputs_are_owned_reusable_rasters(

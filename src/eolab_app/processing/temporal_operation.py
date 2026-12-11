@@ -25,7 +25,10 @@ from eolab_app.processing.temporal_models import (
     TemporalReduction,
 )
 from eolab_app.processing.temporal_reduce import temporal_process_target
-from eolab_app.raster.source_models import TemporalIntervalSelection
+from eolab_app.raster.source_models import (
+    ObservationLabelInterval,
+    TemporalIntervalSelection,
+)
 from eolab_app.raster.temporal import ResolvedTemporalInterval
 
 
@@ -91,11 +94,14 @@ def get_temporal_source(
         value: Validated operation request, queued input or prepared plan.
 
     Returns:
-        The path-free Catalog interval selection.
+        The path-free interval, selecting the exact UTC observation labels for a cached timeline range.
     """
-    return (
-        value.request.source if isinstance(value, QueuedTemporalMap) else value.source
-    )
+    request = value.request if isinstance(value, QueuedTemporalMap) else value
+    if request.reduction.cacheOnly:
+        return ObservationLabelInterval.model_validate(
+            request.source.model_dump(by_alias=True)
+        )
+    return request.source
 
 
 def get_temporal_polygon(request: TemporalMapRequest) -> PolygonAreaReference | None:

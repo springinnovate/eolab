@@ -38,6 +38,7 @@ class TemporalObservation:
         nodata: Invalid cell value, or None when every finite value is valid.
         cyclic_x: Whether point coordinates repeat across the grid's full width.
             False leaves points outside regional grids out of bounds.
+        range_catalog: Confined producer index containing published range values, when requested.
     """
 
     path: Path
@@ -49,6 +50,7 @@ class TemporalObservation:
     crs: CRS
     nodata: float | int | None
     cyclic_x: bool = False
+    range_catalog: Path | None = None
 
 
 @dataclass(frozen=True)

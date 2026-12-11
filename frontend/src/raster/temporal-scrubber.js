@@ -1,5 +1,6 @@
 /** Browse and play the actual observations of one visible temporal map layer. */
 import {dateParts, drawTimeTicks, setOptions, TimelineDatePicker} from "./timeline-date-picker.js";
+import {TimelineRange} from "./timeline-range.js";
 
 /** @typedef {{key:string,visible:boolean,opacity:number,timeline?:import("./raster-viewer.js").TemporalMapTimeline|null}} TimelineLayer */
 const PLAYBACK_LOOKAHEAD = 5;
@@ -13,6 +14,11 @@ export class TemporalScrubber {
      * @param {(key:string,time:string,signal:AbortSignal)=>Promise<(()=>void)|null>} actions.prepare Prepare a publication and its viewport tiles.
      * @param {HTMLButtonElement} actions.openButton Map-corner button that reopens a collapsed timeline.
      * @param {{read:()=>string|null,write:(value:string)=>boolean}} [actions.storage] Browser visibility preference.
+     * @param {()=>boolean} [actions.canCalculateRange] Whether this map offers the period-map tool.
+     * @param {(request:Object,report:Function,signal:AbortSignal)=>Promise<Object>} [actions.calculateRange] Run a cached range and report progress.
+     * @param {(result:Object,current:()=>boolean)=>Promise<string|null>} [actions.showRange] Display the finished raster and return its layer key.
+     * @param {(key:string,visible:boolean)=>void} [actions.setRangeVisibility] Swap the observation and its finished raster.
+     * @param {(key:string)=>boolean} [actions.rangeVisible] Whether that result is still visible.
      */
     constructor(root, actions) {
         this.root = root;
@@ -34,6 +40,7 @@ export class TemporalScrubber {
         this.events = new AbortController();
         const options = {signal: this.events.signal};
         this.picker = new TimelineDatePicker(c, time => this.#select(time), options.signal);
+        this.range = new TimelineRange(root, c, actions, options.signal, () => { this.pause(); this.picker.close(); });
         c.layer.addEventListener("change", () => this.#chooseLayer(c.layer.value), options);
         c.stride.addEventListener("change", () => { this.pause(); this.#render(); }, options);
         c.speed.addEventListener("change", () => { clearTimeout(this.clock); this.clock = null; this.#render(); }, options);
@@ -113,7 +120,7 @@ export class TemporalScrubber {
      * @return {void}
      */
     setLayers(layers) {
-        this.layers = layers.filter(layer => layer.timeline && layer.visible && layer.opacity > 0);
+        this.layers = layers.filter(layer => layer.timeline && layer.opacity > 0 && (layer.visible || this.range.represents(layer)));
         this.#chooseLayer(this.layer?.key);
     }
 
@@ -185,7 +192,10 @@ export class TemporalScrubber {
         this.root.hidden = !next || !this.expanded;
         this.actions.openButton.hidden = !next || this.expanded;
         this.actions.openButton.setAttribute("aria-expanded", String(!this.root.hidden));
-        if (this.root.hidden) return;
+        if (this.root.hidden) {
+            this.range.render(this.layer, "");
+            return;
+        }
         const c = this.controls;
         setOptions(c.layer, this.layers.map((layer, i) => [layer.key, (this.layers.length > 1 ? (i + 1) + ". " : "") +
             layer.timeline.name + " · " + layer.timeline.variableLabel]));
@@ -262,6 +272,7 @@ export class TemporalScrubber {
         const [date, clock] = drawn ? dateParts(drawn.time, t.period, drawn.intervalStart) :
             [frame?.outsideViewport && ready ? "Outside map area" : failed ? "Unavailable" : "Loading…", ""];
         c.onDate.textContent = date; c.onHour.textContent = clock; c.onHour.hidden = !clock;
+        this.range.render(this.layer, drawn ? [date,clock].filter(Boolean).join(" ") : "");
         c.jump.setAttribute("aria-label", "Jump to date. On map, " + [date, clock].filter(Boolean).join(" "));
         c.jump.disabled = !axis;
         c.back.disabled = !this.#neighbor(-1); c.forward.disabled = !next;

@@ -47,6 +47,8 @@ class TemporalReduction(BaseModel):
     a percentile value. Sum retains the source units without integration.
     Precipitation total multiplies each mean rate by the seconds its interval
     overlaps the request. Partial intervals assume a constant rate.
+    cacheOnly requires the cube's prepared summaries and selects whole-grid observations
+    by UTC label in the submitted half-open interval.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -61,6 +63,9 @@ class TemporalReduction(BaseModel):
         "precipitation_total",
     ]
     percentile: Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)] | None = None
+    cacheOnly: bool = Field(
+        default=False, strict=True, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="wrap")
     @classmethod
@@ -80,6 +85,8 @@ class TemporalReduction(BaseModel):
             ValueError: If the chosen statistic and percentile value disagree.
         """
         choice = handler(value)
+        if choice.cacheOnly and choice.reducer not in {"sum", "mean", "min", "max"}:
+            raise ValueError("Choose sum, mean, minimum or maximum for a cached range.")
         if choice is not value and (choice.reducer == "percentile") != (
             choice.percentile is not None
         ):
@@ -121,6 +128,8 @@ class TemporalMapRequest(BaseModel):
         request = handler(value)
         if request is value:
             return request
+        if request.reduction.cacheOnly and not request.wholeRaster:
+            raise ValueError("Cached timeline ranges use the whole raster.")
         if (
             sum(
                 area is not None

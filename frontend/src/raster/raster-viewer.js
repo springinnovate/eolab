@@ -148,6 +148,8 @@ function canRetryRasterStatistics(error) {
 
 /**
  * @typedef {Object} TemporalMapTimeline
+ * @property {string} collectionId Catalog identity of the cube collection.
+ * @property {string} itemId Catalog identity of the whole temporal dataset.
  * @property {ObservationAxis|null} axis Admitted whole-variable timeline, cleared during refresh.
  * @property {number} navigationRevision Changes on a manual row selection or availability reload.
  * @property {string} name Dataset title or custom layer name.
@@ -2295,6 +2297,7 @@ export function initializeRasterViewer(
                     observationPeriod: record.state.item.observationPeriod,
                     timeline: source.time && (!styleEditingEnabled || !bivariateMode.active || bivariateMode.contains(record.entry.key)) ? {
                         name: record.entry.customName ?? record.state.temporal.item.properties.title ?? record.state.temporal.item.id,
+                        collectionId: record.state.temporal.item.collection, itemId: record.state.temporal.item.id,
                         variableLabel: record.state.temporal.item.properties["cube:variables"][source.variable]?.description ?? source.variable,
                         period: record.state.temporal.item.properties["eolab:time_labels"],
                         intervalStart: record.state.item.intervalStart,
