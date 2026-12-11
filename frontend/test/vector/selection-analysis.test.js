@@ -13,7 +13,7 @@ test("whole-layer statistics keep their layer and field when another selection a
         key: label, label, geometryKind: i ? "line" : "polygon", numericFields: [{name: "area"}], filter,
         selection: {collectionId: "vectors", itemId: label, assetKey: "data", layerName: label, filter},
     }));
-    const requests = [], filtered = [], analyses = [];
+    const requests = [], filtered = [], analyses = [], polygonChoices = [];
     t.mock.method(globalThis, "fetch", async (_url, options) => {
         requests.push(JSON.parse(options.body));
         return Response.json([{field: "area", count: 11, mean: 10, minimum: 0, maximum: 100}]);
@@ -21,6 +21,7 @@ test("whole-layer statistics keep their layer and field when another selection a
     let access = resolveVisitorControls();
     const analysis = new FeatureSelectionAnalysis({documentContext: document, getAvailability: () => access,
         selectFiltered: source => filtered.push(source), selectPointLayer: () => {},
+        onPolygonChoices: choices => polygonChoices.push(choices), openPolygonHistogram: () => {},
         openAnalysis: (source, action) => analyses.push({source, action})});
     t.after(() => analysis.destroy());
     analysis.setTargets(layers);
@@ -42,6 +43,7 @@ test("whole-layer statistics keep their layer and field when another selection a
     assert.equal(get("open-features").hidden, false);
     assert.equal(get("feature-area-title").textContent, "Use these features");
     assert.equal(get("feature-selection-histogram").hidden, true);
+    assert.deepEqual(polygonChoices.at(-1), []);
     analysis.setActivePage("feature-summary");
     assert.deepEqual(values("feature-statistic-result"), ["2 numeric values", ["Mean", "2", "Minimum", "1", "Maximum", "3"]]);
     await analysis.open("tools");
@@ -49,10 +51,18 @@ test("whole-layer statistics keep their layer and field when another selection a
     assert.equal(analyses[0].source.label, "Streams · Lasso · 3 features");
     await analysis.inspectFilter();
     assert.deepEqual(filtered, [layers[0]]);
+    const parcels = observations.map(row => ({...row, sourceId: "Parcels", layerLabel: "Parcels"}));
+    const parcelSelection = {...layers[0].selection, filter: {...filter, featureIds: ["1", "2", "3"]}};
+    analysis.setSample({state: "ready", method: "lasso", sourceId: "Parcels", selection: parcelSelection, observations: parcels});
+    const [choice] = polygonChoices.at(-1);
+    assert.equal(choice.label, "Parcels");
+    assert.equal(choice.count, 3);
+    assert.deepEqual(await choice.read(new AbortController().signal), parcelSelection);
     access = resolveVisitorControls({version: 1, choices: {inspectAndSelect: true, featurePicking: true}});
     analysis.refresh();
     await analysis.inspectFilter();
     assert.deepEqual(filtered, [layers[0]]);
     assert.equal(get("open-features").hidden, true);
     assert.equal(get("vector-filter-analysis").hidden, true);
+    assert.deepEqual(polygonChoices.at(-1), []);
 });

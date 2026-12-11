@@ -531,7 +531,7 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
     assert.ok(chooser.end < back.start && back.end < requireElementRange("toggle-map-inspection-dock").start);
     for (const [id, mode, label] of [
         ["task-inspect-point", "pixel", "Inspect point"],
-        ["task-inspect-histogram", "box", "Inspect area histogram"],
+        ["task-inspect-histogram", "box", "Raster histogram"],
         ["task-lasso-features", "lasso", "Lasso features"],
     ]) {
         const command = requireElementRange(id);

@@ -7,6 +7,22 @@ import { readPickedFeatureIds } from "./lasso.js";
 
 const METHODS = {click: "Point pick", lasso: "Lasso", filter: "Layer filter"};
 
+/** @typedef {{key:string,label:string,count:number,read:(signal:AbortSignal)=>Promise<Object>}} SelectedPolygonLayer Original polygon membership from one layer in the current selection. */
+
+/** Return the original source and predicate for the selected rows in one layer.
+ * @param {Object} source Map layer with its applied source filter.
+ * @param {import("./inspection-observation.js").VectorInspectionSample} sample Completed selection that supplied the rows.
+ * @param {ReadonlyArray<import("./inspection-observation.js").VectorInspectionObservation>} rows Selected rows from this layer.
+ * @param {AbortSignal} signal Cancels original-ID lookup for a point pick.
+ * @return {Promise<Object>} Path-free source descriptor restricted to the selected features.
+ * @throws {Error} If the original IDs of picked features cannot be identified.
+ */
+async function readSelectedMembership(source, sample, rows, signal) {
+    if (sample.method !== "click") return sample.selection;
+    const featureIds = await readPickedFeatureIds(source.selection, rows.map(row => row.featureId), signal);
+    return {...source.selection, filter: {...source.selection.filter, featureIds}};
+}
+
 /** Present selected-feature actions separately from the original whole-layer statistics. */
 export class FeatureSelectionAnalysis {
     /** Bind the two scopes and their explicit handoffs to the map composition.
@@ -15,10 +31,12 @@ export class FeatureSelectionAnalysis {
      * @param {()=>Object} options.getAvailability Published-map capabilities.
      * @param {(source:Object,signal:AbortSignal)=>Promise<void>} options.selectFiltered Acquire all original features matching the applied filter.
      * @param {(sourceId:string,position:{lng:number,lat:number})=>void} options.selectPointLayer Open one layer from a mixed point result.
-     * @param {(source:Object,action:string)=>Promise<void>|void} options.openAnalysis Open the requested analysis with captured membership.
+     * @param {(source:Object,action:string)=>Promise<void>|void} options.openAnalysis Open a data tool with captured membership.
+     * @param {(choices:SelectedPolygonLayer[])=>void} options.onPolygonChoices Publish the polygon layers available to area analysis.
+     * @param {(key:string)=>void} options.openPolygonHistogram Open the histogram for the chosen feature layer.
      */
-    constructor({documentContext, getAvailability, selectFiltered, selectPointLayer, openAnalysis}) {
-        Object.assign(this, {document: documentContext, getAvailability, selectFiltered, selectPointLayer, openAnalysis});
+    constructor({documentContext, getAvailability, selectFiltered, selectPointLayer, openAnalysis, onPolygonChoices, openPolygonHistogram}) {
+        Object.assign(this, {document: documentContext, getAvailability, selectFiltered, selectPointLayer, openAnalysis, onPolygonChoices, openPolygonHistogram});
         const get = id => documentContext.getElementById(id);
         this.selectedLayer = get("feature-analysis-layer");
         this.layerChoice = get("feature-analysis-layer-choice");
@@ -152,6 +170,17 @@ export class FeatureSelectionAnalysis {
         const polygons = source?.geometryKind === "polygon";
         const canRun = access.runModels && (access.allowedModelIds === null || access.allowedModelIds?.length > 0);
         this.actions.get("histogram").hidden = !ready || !polygons || !access.histogramBox;
+        /** @type {SelectedPolygonLayer[]} */
+        const choices = [];
+        if (ready && access.histogramBox) {
+            for (const target of this.targets) {
+                if (target.geometryKind !== "polygon" || !byLayer.has(target.key)) continue;
+                const members = byLayer.size === 1 ? rows : rows.filter(row => row.sourceId === target.key);
+                choices.push({key: target.key, label: target.label, count: members.length,
+                    read: signal => readSelectedMembership(target, sample, members, signal)});
+            }
+        }
+        this.onPolygonChoices(choices);
         this.actions.get("means").hidden = !ready || !polygons || rows.length < 2 || !canRun ||
             (access.allowedModelIds !== null && !access.allowedModelIds.includes("polygon-raster-statistics"));
         this.actions.get("tools").hidden = !ready || !source || !canRun;
@@ -241,16 +270,15 @@ export class FeatureSelectionAnalysis {
      */
     async open(action) {
         if (this.actions.get(action).hidden) return;
+        if (action === "histogram") { this.openPolygonHistogram(this.selectedSource.key); return; }
         this.actionRead?.abort();
         const read = this.actionRead = new AbortController();
         const source = this.selectedSource, rows = this.sample.observations, label = this.selectionLabel(source.label, rows.length);
         try {
-            let selection = this.sample.selection;
             if (this.sample.method === "click") {
                 this.status.textContent = "Identifying picked features in the original layer…"; this.status.hidden = false;
-                const ids = await readPickedFeatureIds(source.selection, rows.map(row => row.featureId), read.signal);
-                selection = {...source.selection, filter: {...source.selection.filter, featureIds: ids}};
             }
+            const selection = await readSelectedMembership(source, this.sample, rows, read.signal);
             if (read.signal.aborted || !selection) return;
             this.status.hidden = true;
             await this.openAnalysis({...structuredClone(source), label, selection, allSelection: selection, featureCounts: {matched: rows.length, total: rows.length}}, action);

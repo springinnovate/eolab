@@ -4618,6 +4618,11 @@ article.raster-histogram-summary {
   line-height: 1.25;
 }
 #histogram-result-controls #raster-map-box-controls { margin-bottom: 4px; }
+#histogram-area-picker { display: grid; gap: 4px; margin-bottom: 8px; font-size: var(--font-size-ui); }
+#histogram-area-scope:empty { display: none; }
+@media (pointer: coarse) {
+  #histogram-area-picker .secondary-button { min-height: 44px; }
+}
 #models-panel > .task-heading { margin-bottom: 12px; }
 #models-panel > .task-back { margin-bottom: 8px; }
 #models-library-items { display: grid; gap: 0; }

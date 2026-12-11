@@ -172,6 +172,7 @@ function canRetryRasterStatistics(error) {
  * @property {(choices:{rasterValues:boolean,histogramBox:boolean})=>void} setMapInspectionAvailability
  * Apply this viewer's permission to pick values or create and resize map boxes.
  * @property {(enabled:boolean,options?:{explicit?:boolean})=>void} setSamplingBoxPointerEnabled Enable or clear box previews and first-sample guidance.
+ * @property {()=>boolean} useHistogramBox Restore the box sampled before selected polygons, or prepare to place the first box.
  * @property {() => void} clear Remove all retained raster interactions.
  * @property {() => void} reset Clear the raster and restore default styling.
  * @property {(item: Object) => Promise<Object|null>} show Publish and retain
@@ -410,6 +411,8 @@ export function initializeRasterViewer(
     let bivariateSelectedBounds = null;
     let bivariatePolygonSampling = null;
     let vectorSelection = null;
+    /** @type {import("../sampling-box.js").SamplingBox|null} Last committed box replaced by a selected-feature histogram. */
+    let boxBeforeSelectedPolygons = null;
     // An explicit polygon choice can precede the first visible or catalog-opened raster.
     let polygonForNextRaster = null;
     let invalidVectorSamplingId = null;
@@ -3672,8 +3675,9 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function selectRasterSampleWindow(bounds, center, openHistogram = true) {
+        boxBeforeSelectedPolygons = null;
         if (canUseRasterMapInteractions()) hasPlacedSamplingBox = true;
-        onSamplingMethodChange("box");
+        if (openHistogram) onSamplingMethodChange("box");
         polygonForNextRaster = null;
         pendingVectorSelection = false;
         cancelRasterSampleWindowResize();
@@ -4523,12 +4527,14 @@ export function initializeRasterViewer(
 
     /**
      * Restore whole-raster statistics from an explicit control action and
-     * reveal the contextual histogram that receives the restored result.
+     * optionally reveal the contextual histogram that receives the restored result.
      *
+     * @param {boolean} [showResults=true] Open results unless the user is about to place a box.
      * @return {void}
      */
-    function handleClearSampleWindow() {
-        onSamplingMethodChange("whole");
+    function handleClearSampleWindow(showResults = true) {
+        boxBeforeSelectedPolygons = null;
+        onSamplingMethodChange(showResults ? "whole" : "box");
         polygonForNextRaster = null;
         pendingVectorSelection = false;
         cancelRasterSampleWindowResize();
@@ -4537,7 +4543,22 @@ export function initializeRasterViewer(
             refreshRetainedLayerHistograms(WHOLE_RASTER_SAMPLING_AREA);
         }
         renderLayerHistogramSummaries();
-        showHistogramWorkspace();
+        if (showResults) showHistogramWorkspace();
+    }
+
+    /** Restore the sampled square when switching back from polygons, or wait for a map click.
+     * @return {boolean} Whether a committed geodesic box is ready to show in the histogram.
+     */
+    function useHistogramBox() {
+        if (!histogramBoxAvailable) return false;
+        if (getSelectedArea()?.kind === "samplingBox") return true;
+        if (boxBeforeSelectedPolygons) {
+            const {center, sideLengthKm} = boxBeforeSelectedPolygons;
+            setRasterSampleWindowSize(sideLengthKm);
+            return rasterSampleWindowController.selectAt({lng: center.longitude, lat: center.latitude}) !== null;
+        }
+        if (pendingVectorSelection || polygonForNextRaster || initialPolygonSamplingArea()) handleClearSampleWindow(false);
+        return false;
     }
 
     /**
@@ -5195,7 +5216,11 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function setVectorSelection(selection, {fromSelectedFeatures = false} = {}) {
-        if (fromSelectedFeatures) onSamplingMethodChange("selectedFeatures");
+        if (fromSelectedFeatures) {
+            const area = getSelectedArea();
+            if (area?.kind === "samplingBox") boxBeforeSelectedPolygons = area.samplingBox;
+            onSamplingMethodChange("selectedFeatures");
+        } else if (selection) boxBeforeSelectedPolygons = null;
         const previous = vectorSelection;
         vectorSelection = validatePolygonSamplingSnapshot(selection);
         polygonForNextRaster = activeRasterItem === null ? vectorSelection : null;
@@ -5390,6 +5415,7 @@ export function initializeRasterViewer(
         setMapInspectionAvailability,
         setPixelPickingEnabled,
         setSamplingBoxPointerEnabled,
+        useHistogramBox,
         setFirstSampleHintEnabled,
         exploreAt,
         openStyle,
