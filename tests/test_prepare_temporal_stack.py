@@ -110,6 +110,7 @@ def test_build_and_select_annual_archive(tmp_path: Path) -> None:
     root.mkdir()
     manifest = annual_manifest(root)
     stack = yaml.safe_load(manifest.read_text())
+    stack["description"] = "Annual rainfall aggregated to the Sparky grid."
     write_frame(root / "rain_2025.tif", 25)
     # A decimal-resolution window ending at 180 can round its east edge upward.
     for path in root.glob("*.tif"):
@@ -143,6 +144,7 @@ def test_build_and_select_annual_archive(tmp_path: Path) -> None:
     manager, writer = create_scanner(tmp_path)
     assert asyncio.run(scan(manager))["errors"] == []
     ((key, item),) = writer.write_session.items.items()
+    assert item["properties"]["description"] == stack["description"]
     assert item["properties"]["eolab:time_labels"] == "calendar_year"
     assert item["bbox"] == pytest.approx([179.6, 0, 180, 1])
     ref = dict(collectionId=key[0], itemId=key[1], variable="rain")
