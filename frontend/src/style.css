@@ -115,6 +115,17 @@ select:hover:not(:disabled) {
   background: var(--surface-1);
 }
 
+/* Cover the Leaflet map pane (400) while keeping the map controls in color. */
+#map:has(~ #timeline-range-notice:not([hidden]))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 401;
+  pointer-events: none;
+  background: rgb(88 88 88 / 42%);
+  backdrop-filter: grayscale(1);
+}
+
 #timeline-range-notice:not([hidden]) {
   position: absolute; z-index: 800; top: 19%; left: 50%; transform: translateX(-50%);
   display: flex; align-items: flex-start; gap: .65rem; width: max-content; max-width: calc(100% - 24px);
