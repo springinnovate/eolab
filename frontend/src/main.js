@@ -1347,7 +1347,7 @@ async function initializeCatalog(
             updateSamplingControls();
             if (method === "vector") {
                 clipAreaMode = "vector";
-                const selected = selectedPolygonChoices.filter(choice => !choice.committed);
+                const selected = selectedPolygonChoices;
                 if (selected.length === 1) void vectorSampling.choose("features:" + selected[0].key);
                 else if (selected.length > 1) void vectorSampling.choose("");
                 else void vectorSampling.use();
@@ -2032,7 +2032,7 @@ async function initializeCatalog(
     };
     vectorSampling = new VectorSamplingController({
         view: new VectorSamplingView(document),
-        getTargets: () => [...selectedPolygonChoices.filter(choice => !choice.committed).map(choice => ({
+        getTargets: () => [...selectedPolygonChoices.map(choice => ({
             key: "features:" + choice.key, label: choice.label + " · " + choice.count.toLocaleString() + " selected",
             sourceKey: choice.key, selected: choice, filter: EMPTY_VECTOR_FILTER, selectionIdentity: () => choice.identity,
         })), ...getSamplingPolygonTargets()],
@@ -2442,7 +2442,7 @@ async function initializeCatalog(
     function visibleVectorInspectionTargets() {
         const drawings = [...drawingTargets.values()].flatMap(target => {
             const entry = mapLayerController.getRecord(target.key)?.entry;
-            if (!entry?.visible || !entry.opacity || !target.committedSelection.featureIds.length) return [];
+            if (!entry?.visible || !entry.opacity || !target.selection.featureIds.length) return [];
             return [{sourceId: target.key, label: target.label, opacity: entry.opacity, bbox: [-180, -90, 180, 90],
                 identity: target.identity, geometryKind: "polygon", propertyNames: ["name", "note"], primaryGeometry: null,
                 readPoint: position => target.features(annotations.polygonsAt(position)
@@ -2513,14 +2513,15 @@ async function initializeCatalog(
      * @return {void}
      */
     function refreshSelectionSources() {
-        drawingTargets = new Map((annotations?.summaryTargets() ?? []).map(layer => {
-            const target = drawingSelectionTarget(layer, (view, filter, signal) =>
-                spatialViews.matchingDrawingIds(view, filter, () => !signal.aborted, signal));
-            return [layer.key, {...target, filter: layer.filter}];
-        }));
+        const layers = new Map((annotations?.summaryTargets() ?? []).map(layer => [layer.key, layer]));
+        drawingTargets = new Map();
         featureAnalysis.setTargets(getModelVectorSources().map(source => {
-            const drawing = drawingTargets.get(source.key);
-            return drawing ? {...source, identity: drawing.identity, committedSelection: drawing.committedSelection} : source;
+            const layer = layers.get(source.key);
+            if (!layer) return source;
+            const target = drawingSelectionTarget(layer, source.allSelection, (view, filter, signal) =>
+                spatialViews.matchingDrawingIds(view, filter, () => !signal.aborted, signal));
+            drawingTargets.set(source.key, {...target, filter: layer.filter});
+            return {...source, identity: target.identity, selection: target.selection};
         }));
     }
     /** Give area consumers original file predicates or session-owned copies of the chosen drawing features.
@@ -2528,10 +2529,11 @@ async function initializeCatalog(
      * @return {Object} Layer choice that prepares its exact area independently for each consumer.
      */
     function polygonAreaChoice(choice) {
-        const drawing = drawingTargets.get(choice.key);
+        const targets = drawingTargets;
         return {...choice, read: async signal => {
             const selection = await choice.read(signal);
             signal.throwIfAborted();
+            const drawing = targets.get(selection.key);
             if (!drawing) return {selection};
             const selected = drawing.features(selection.featureIds);
             return processingApi.uploadPolygonArea(selected.map(feature => feature.geometry));
@@ -2589,9 +2591,10 @@ async function initializeCatalog(
             if (mapInspection.activeTool === "vector-statistics" && !mapInspection.minimized) mapInspection.showFeatureInspector();
         },
         onPolygonChoices: choices => {
-            selectedPolygonChoices = choices.map(polygonAreaChoice);
-            histogramAreaPicker.setChoices(selectedPolygonChoices);
-            rasterClips.setPolygonChoices(selectedPolygonChoices);
+            const areas = choices.map(polygonAreaChoice);
+            selectedPolygonChoices = areas.filter(choice => choice.scope === "selection");
+            histogramAreaPicker.setChoices(areas);
+            rasterClips.setPolygonChoices(areas);
             vectorSampling?.refresh();
         },
         openPolygonHistogram: key => histogramAreaPicker.openPolygons(key),

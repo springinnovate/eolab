@@ -212,6 +212,17 @@ export class RasterClipsController {
     setPolygonChoices(choices) {
         const previous = this.polygonChoices;
         this.polygonChoices = choices;
+        for (const [key, draft] of this.layerDrafts) {
+            if (draft.choice !== "polygons" || draft.jobId) continue;
+            const retained = draft.polygonKey ? choices.some(choice => choice.key === draft.polygonKey)
+                : choices.length && choices[0].scope === previous[0]?.scope;
+            if (retained) continue;
+            if (key === this.layerKey) this.layerRead?.abort();
+            this.releaseDrawing(draft.areas.polygons);
+            draft.areas.polygons = null;
+            draft.choice = null;
+            draft.message = "The selected polygons changed. Choose a download area.";
+        }
         const draft = this.layerDrafts.get(this.layerKey);
         if (!draft) return;
         const before = previous.find(choice => choice.key === draft.polygonKey);

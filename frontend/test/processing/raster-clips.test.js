@@ -1,4 +1,6 @@
 import { CATALOG_SELECTION } from "../../test-support/raster/fixtures.js";
+import { FeatureSelectionAnalysis } from "../../src/vector/selection-analysis.js";
+import { resolveVisitorControls } from "../../src/visitor-controls.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
@@ -139,6 +141,46 @@ test("choosing a drawing replaces the old box in the clip request and recovery r
     assert.deepEqual(h.storage.read().area, drawing);
     await h.controller.submit();
     assert.deepEqual(h.requests.map(request => request.area), [drawing]);
+});
+
+test("clearing a lasso cannot widen a reopened download to every polygon in the drawing", async t => {
+    const sheet = {bind(handlers) { this.handlers = handlers; }, open() {}, close() {}, destroy() {},
+        render(draft) { this.draft = draft; }};
+    const h = fixture({discardPolygonArea: async () => {}}, new Map(), false, null, sheet);
+    const document = new FakeRasterControlDocument();
+    document.getElementById = id => document.querySelector("#" + id);
+    const prepared = [];
+    const features = new FeatureSelectionAnalysis({documentContext: document, getAvailability: resolveVisitorControls,
+        selectFiltered() {}, selectPointLayer() {}, openAnalysis() {}, openPolygonHistogram() {},
+        onPolygonChoices: choices => h.controller.setPolygonChoices(choices.map(choice => ({...choice,
+            read: async signal => {
+                prepared.push((await choice.read(signal)).featureIds);
+                return {polygonArea: {id, sha256: "a".repeat(64)}};
+            }})))});
+    t.after(() => { features.destroy(); h.controller.destroy(); });
+    const filter = {enabled: true, match: "all", rules: []};
+    const selection = {kind: "localVector", key: "survey", filter};
+    features.setTargets([{key: "survey", label: "Survey", geometryKind: "polygon", numericFields: [], filter,
+        selection: {...selection, featureIds: ["west", "east"]}, featureCounts: {total: 2, matched: 2}}]);
+    features.setSample({method: "lasso", state: "ready", sourceId: "survey", selection: {...selection, featureIds: ["east"]},
+        observations: [{sourceId: "survey", layerLabel: "Survey", featureId: "east", properties: {}}]});
+    const areas = {viewport: box, selection: null};
+    h.controller.toggleLayer("raster", source, areas);
+    sheet.handlers.onChoice("polygons");
+    await flush();
+    assert.deepEqual(prepared, [["east"]]);
+    h.controller.closeLayer(false);
+    features.setSample({method: null, state: "empty", observations: []});
+    h.controller.toggleLayer("raster", source, areas);
+    await flush();
+    await sheet.handlers.onPrepare();
+    assert.equal(h.requests.length, 0, "the cleared selection cannot submit the whole layer");
+    assert.deepEqual(prepared, [["east"]]);
+    sheet.handlers.onChoice("polygons");
+    await flush();
+    await sheet.handlers.onPrepare();
+    assert.deepEqual(prepared, [["east"], ["west", "east"]]);
+    assert.equal(h.requests.length, 1);
 });
 
 test("a layer download follows the latest lasso in the same layer and clears the old footprint while reading", async t => {

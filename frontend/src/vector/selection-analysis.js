@@ -3,11 +3,11 @@ import { summarizeSelectedField } from "./field-statistics.js";
 import { getVectorLayerStatistics } from "./api.js";
 import { vectorFilterSummary } from "./filter.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
-import { readPickedFeatureIds } from "./lasso.js";
+import { readPickedSelection } from "./lasso.js";
 
 const METHODS = {click: "Point pick", lasso: "Lasso", filter: "Layer filter"};
 
-/** @typedef {{key:string,label:string,count:number,identity?:string,committed?:boolean,read:(signal:AbortSignal)=>Promise<Object>}} SelectedPolygonLayer Original polygon membership from one layer in the current selection. */
+/** @typedef {{key:string,label:string,count:number,identity?:string,scope:'selection'|'layer',read:(signal:AbortSignal)=>Promise<Object>}} SelectedPolygonLayer Polygon membership keyed by layer and scope. A layer must be chosen explicitly after a selection clears. */
 
 /** Return the original source and predicate for the selected rows in one layer.
  * @param {Object} source Map layer with its applied source filter.
@@ -19,9 +19,7 @@ const METHODS = {click: "Point pick", lasso: "Lasso", filter: "Layer filter"};
  */
 async function readSelectedMembership(source, sample, rows, signal) {
     if (sample.method !== "click") return sample.selection;
-    if (source.committedSelection) return {...source.committedSelection, featureIds: rows.map(row => row.featureId)};
-    const featureIds = await readPickedFeatureIds(source.selection, rows.map(row => row.featureId), signal);
-    return {...source.selection, filter: {...source.selection.filter, featureIds}};
+    return readPickedSelection(source.selection, rows.map(row => row.featureId), signal);
 }
 
 /** Present selected-feature actions separately from the original whole-layer statistics. */
@@ -177,17 +175,19 @@ export class FeatureSelectionAnalysis {
             for (const target of this.targets) {
                 if (target.geometryKind !== "polygon" || !byLayer.has(target.key)) continue;
                 const members = byLayer.size === 1 ? rows : rows.filter(row => row.sourceId === target.key);
-                choices.push({key: target.key, label: target.label, count: members.length,
+                choices.push({key: target.key, scope: "selection", label: target.label, count: members.length,
                     identity: JSON.stringify([target.identity ?? target.selection, sample.selection, members.map(row => row.featureId)]),
                     read: signal => readSelectedMembership(target, sample, members, signal)});
             }
         }
-        const canChooseDrawing = !sample?.method || sample.method === "click" && sample.state === "empty";
-        if (canChooseDrawing && sample?.state !== "loading" && (access.featurePicking || access.lasso)) {
+        const canChooseLayer = !sample?.method || sample.method === "click" && sample.state === "empty";
+        if (canChooseLayer && sample?.state !== "loading" && (access.featurePicking || access.lasso)) {
             for (const target of this.targets) {
-                const committed = target.committedSelection;
-                if (committed?.featureIds.length) choices.push({key: target.key, label: target.label,
-                    count: committed.featureIds.length, identity: target.identity, committed: true, read: async () => committed});
+                const {selection} = target;
+                if (target.geometryKind === "polygon" && selection.featureIds?.length) {
+                    choices.push({key: "layer:" + target.key, scope: "layer", label: target.label,
+                        count: selection.featureIds.length, identity: target.identity, read: async () => selection});
+                }
             }
         }
         this.onPolygonChoices(choices);

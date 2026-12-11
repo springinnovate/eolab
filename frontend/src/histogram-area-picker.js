@@ -29,7 +29,7 @@ export class HistogramAreaPicker {
         /** @type {"box"|"polygons"|null} Area being inspected, or null for a histogram opened from a different scope. */
         this.area = null;
         this.active = false;
-        this.usingCommittedDrawing = false;
+        this.requestedKey = "";
         this.refreshOnReturn = false;
         /** @type {AbortController|null} */
         this.read = null;
@@ -100,7 +100,9 @@ export class HistogramAreaPicker {
 
     /** Open the histogram on the current selection, or on the box when the selection has no polygons. @return {void} */
     open() {
-        if (this.choices.some(choice => !choice.committed) || this.usesPolygons && this.usingCommittedDrawing && this.choices.length) void this.openPolygons(this.layer.value);
+        const retained = this.usesPolygons && this.choices.some(choice => choice.key === this.requestedKey);
+        if (retained) void this.openPolygons(this.requestedKey);
+        else if (this.choices.some(choice => choice.scope !== "layer")) void this.openPolygons(this.layer.value);
         else this.openBox();
     }
 
@@ -124,7 +126,7 @@ export class HistogramAreaPicker {
         this.layer.value = key;
         this.renderChoices();
         const layer = this.choices.find(choice => choice.key === key);
-        this.usingCommittedDrawing = layer?.committed ?? this.choices.every(choice => choice.committed);
+        this.requestedKey = key;
         const read = this.read = layer ? new AbortController() : null;
         this.scope.textContent = layer ? "Reading selected polygons…" : "Choose the polygon layer to sample.";
         this.chooseArea("polygons");
