@@ -508,7 +508,7 @@ def test_concurrent_maintenance_and_submission_preserve_record_limit(
 
 @pytest.mark.parametrize(
     ("installed_version", "has_legacy_deadline"),
-    [(version, False) for version in range(22, 32)]
+    [(version, False) for version in range(22, 33)]
     + [pytest.param(29, True, id="29-with-deadline")],
 )
 def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
@@ -662,6 +662,7 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
                 (30,),
                 (31,),
                 (32,),
+                (33,),
             ]
             assert (
                 connection.execute(

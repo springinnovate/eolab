@@ -694,11 +694,17 @@ def test_saved_policy_must_include_the_registered_numerical_facts(
         )
 
 
-def test_downstream_recipe_binds_fixed_sources_and_settings() -> None:
-    """Read sources and numerical settings from YAML while users supply mask and values."""
+def test_downstream_recipe_binds_fixed_sources_and_settings(tmp_path: Path) -> None:
+    """Bind the admitted watershed and numerical settings while users supply mask and values.
+
+    Args:
+        tmp_path: Catalog mount containing the watershed in its licensed folder.
+    """
+    from eolab_app.catalog.geopackage import build_stac_items
     from eolab_app.processing.downstream_models import DownstreamRequest
     from eolab_app.processing.model_definitions import FixedInputBinding
     from eolab_app.processing.model_run_contracts import ModelInvocation
+    from test_catalog_geopackage import write_geopackage_layer
 
     registry = ModelRegistry.load_installed()
     definition = registry.get("downstream-beneficiaries", "5.0.0")
@@ -734,6 +740,16 @@ def test_downstream_recipe_binds_fixed_sources_and_settings() -> None:
     calculation, invocation = build_model_calculation_request(submitted, registry)
     assert isinstance(calculation, DownstreamRequest)
     assert calculation.hydrology == binding.value
+    watershed = (
+        tmp_path
+        / "restricted_by_license/hydrobasins_level_6/merged_lev06_repaired.gpkg"
+    )
+    write_geopackage_layer(watershed, "merged_lev06")
+    (item,) = build_stac_items(tmp_path, watershed)
+    assert calculation.hydrology.watersheds.model_dump(by_alias=True) == {
+        "collectionId": item["collection"],
+        "itemId": item["id"],
+    }
     assert calculation.settings == settings.value
     assert "hydrology" not in invocation.model_dump(mode="json", by_alias=True)
     saved_invocation = invocation.model_dump(mode="json", by_alias=True)

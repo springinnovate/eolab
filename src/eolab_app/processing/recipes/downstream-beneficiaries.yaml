@@ -57,7 +57,7 @@ steps:
             itemId: geotiff-ee81a7caa68b3a9a23c7540a
           watersheds:
             collectionId: eolab-mounted-vectors
-            itemId: geopackage-86eb43d6b974d6a05d8cc30d
+            itemId: geopackage-5af0d0b536ca571e2898bbb3
           topology:
             idField: HYBAS_ID
             downstreamField: NEXT_DOWN
