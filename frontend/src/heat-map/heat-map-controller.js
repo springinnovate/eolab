@@ -216,6 +216,7 @@ export class HeatMapController {
         if (!Number.isFinite(expiry)) return;
         this.expiryTimer = setTimeout(() => {
             if (this.shown?.job !== job) return;
+            if (Date.now() < expiry) { this.watchExpiry(job); return; }
             this.display([]); this.entries = []; this.release(this.shadingJob); this.shadingJob = null;
             const expired = this.shown; this.shown = null;
             if (this.result === expired) this.result = null;
@@ -223,7 +224,7 @@ export class HeatMapController {
                 this.paint?.abort(); this.signature = null;
                 this.showFailure(new Error("The heat map expired. Retry to update it."));
             } else this.render();
-        }, Math.max(0, expiry - Date.now()));
+        }, Math.max(0, Math.min(2_147_483_647, expiry - Date.now())));
     }
 
     /** Present the latest status, histogram rules, and categorical legend. @return {void} */

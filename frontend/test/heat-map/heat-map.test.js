@@ -104,3 +104,22 @@ test("a 300-layer count retires partial runs and GeoServer receives one category
     assert.deepEqual(requests.at(-1).layers.map(layer=>layer.source),[count.source]);
     assert.match(requests.at(-1).expression,/r0>=300/);
 });
+
+test("a result kept for 60 days stays visible when its lifetime exceeds the browser's timer range", async () => {
+    const id = "a".repeat(32), artifactId = "b".repeat(32);
+    const job = {status: "ready", jobId: id, expiresAt: new Date(Date.now() + 60 * 86400000).toISOString(),
+        artifacts: {files: [{role: "result", mediaType: "image/tiff", artifactId}]}};
+    const api = {discoverModels: async () => [model], submitModelRun: async () => job, deleteModelRun: async () => {}};
+    const shown = [];
+    const controller = new HeatMapController({api, view: {render() {}}, viewport: () => viewport,
+        loadStatistics: async () => stats, publish: async () => ({layerName:"count"}), prepare: async () => {},
+        display: layers => shown.push(layers)});
+    try {
+        controller.setAvailable(true);
+        controller.setLayers([{key:"rain", source:source(0), label:"Rain"}]);
+        controller.setPanel(true);
+        await pause(250);
+        assert.equal(controller.message, "Heat map up to date");
+        assert.equal(shown.at(-1)[0].layerName, "count");
+    } finally { controller.exit(); }
+});
