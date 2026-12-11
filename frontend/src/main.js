@@ -95,6 +95,7 @@ import { renderCatalogMapAction } from "./catalog-map-action-view.js";
 import { initializeRasterViewer } from "./raster/raster-viewer.js";
 import { TemporalScrubber } from "./raster/temporal-scrubber.js";
 import { RasterControlsView } from "./raster/controls-view.js";
+import { HistogramAreaPicker } from "./histogram-area-picker.js";
 import { loadTemporalTimes } from "./raster/temporal-api.js";
 import { loadSamplingBoxPreview } from "./raster/analysis-api.js";
 import { RasterSeriesCalculations } from "./processing/raster-series-calculations.js";
@@ -1150,12 +1151,32 @@ async function initializeCatalog(
         ["histogram-placement", document.querySelector("#histogram-placement-header")],
         ["histogram", document.querySelector("#histogram-result-header")],
     ]);
-    /** Show the box editor and comparison choice on the active task, preserving the sample. @return {void} */
+    const histogramAreaPicker = new HistogramAreaPicker(document, {
+        chooseArea: area => {
+            if (!visitorAvailability.histogramBox) return;
+            const box = area === "box";
+            const hasSampledSquare = box && rasterVisualization.useHistogramBox() && latestHistogramPresentation !== null;
+            mapInspection.inspectAreaHistogram(hasSampledSquare);
+            mapInteractionTools.restoreMode(box ? "box" : "pan");
+            updateSamplingControls();
+        },
+        samplePolygons: (selection, label) => {
+            rasterVisualization.setVectorSelection({selection, label}, {fromSelectedFeatures: true});
+            mapInspection.showHistogram();
+        },
+    });
+    leafletMap.on("unload", () => histogramAreaPicker.destroy());
+    /** Show the area switch, box editor and comparison controls on their active sampling task. @return {void} */
     const updateSamplingControls = () => {
         const slot = samplingSlots.get(activeSamplingTool);
         if (slot && samplingEditor.parentElement !== slot) slot.append(samplingEditor);
         const header = histogramHeaders.get(activeSamplingTool);
         if (header && histogramMode.parentElement !== header) header.append(histogramMode);
+        if (header && histogramAreaPicker.element.parentElement !== slot) slot.prepend(histogramAreaPicker.element);
+        const samplingPolygons = Boolean(header && histogramAreaPicker.usesPolygons);
+        histogramAreaPicker.element.hidden = !visitorAvailability.histogramBox;
+        samplingEditor.hidden = samplingPolygons;
+        document.querySelector("#histogram-placement-hint").hidden = samplingPolygons;
         const statistics = activeSamplingTool === "raster-series";
         const placingBox = activeSamplingTool === "histogram-placement";
         rasterControls.setSamplingAreaContext(statistics ? statisticsSamplingContext : null, placingBox);
@@ -1172,6 +1193,7 @@ async function initializeCatalog(
     };
     mapInspection.subscribeActiveTool(tool => {
         activeSamplingTool = tool;
+        histogramAreaPicker.setActive(histogramHeaders.has(tool) && visitorAvailability.histogramBox);
         updateSamplingControls();
     });
     const calculationRequests = new CalculationRequests({
@@ -1238,8 +1260,6 @@ async function initializeCatalog(
         inspectionInitiallyEnabled: !isSharedViewer,
         styleEditingEnabled: canEditStyle(),
         onSamplingAreaChange: (area, {waitingForPolygons, invalidatedArea}) => {
-            document.querySelector("#histogram-result-title").textContent = ["catalogSelection", "polygonArea"].includes(area?.kind)
-                ? "Selected polygon histogram" : "Area histogram";
             // A drawing reference belongs to this histogram selection and is released with it.
             if (area?.kind === "polygonArea" || invalidatedArea?.kind === "polygonArea" ||
                 (waitingForPolygons && vectorSampling?.getSelectedTarget()?.item === null)) return;
@@ -1247,6 +1267,8 @@ async function initializeCatalog(
             updateRasterSeriesArea(area, area?.kind === "catalogSelection" ? "Selected polygons" : ["selectedArea", "samplingBox"].includes(area?.kind) ? "Sampling box" : "Sample area");
         },
         onSamplingMethodChange: method => {
+            histogramAreaPicker.reflectSamplingMethod(method);
+            updateSamplingControls();
             if (method === "vector") void vectorSampling.use();
             else vectorSampling.invalidate("");
         },
@@ -2062,6 +2084,8 @@ async function initializeCatalog(
             rasterVisualization.setMapInspectionAvailability({ rasterValues, histogramBox });
             mapInteractionTools?.setAvailability(visitorAvailability);
             rasterSeries.setSamplingAvailability(visitorAvailability);
+            histogramAreaPicker.setActive(histogramHeaders.has(activeSamplingTool) && histogramBox);
+            updateSamplingControls();
             featureAnalysis?.refresh();
         },
         basemap: basemapControl,
@@ -2432,14 +2456,9 @@ async function initializeCatalog(
             await vectorFeatureInspector.inspectSelection(source, null, signal);
             if (mapInspection.activeTool === "vector-statistics" && !mapInspection.minimized) mapInspection.showFeatureInspector();
         },
-        openAnalysis: (source, action) => {
-            if (action === "histogram") {
-                rasterVisualization.setVectorSelection({selection: source.selection, label: source.label}, {fromSelectedFeatures: true});
-                mapInspection.showHistogram();
-                return;
-            }
-            return models.openForSelection(source, action === "means" ? "polygon-raster-statistics" : null);
-        },
+        onPolygonChoices: choices => histogramAreaPicker.setChoices(choices),
+        openPolygonHistogram: key => histogramAreaPicker.openPolygons(key),
+        openAnalysis: (source, action) => models.openForSelection(source, action === "means" ? "polygon-raster-statistics" : null),
     });
     featureAnalysis.setTargets(getModelVectorSources().filter(source => source.selection.kind !== "localVector"));
     mapInspection.subscribeActiveTool(page => featureAnalysis.setActivePage(page));
@@ -2609,9 +2628,8 @@ async function initializeCatalog(
             }
             if (mode === "pan") mapInspection.showPanMap();
             else if (mode === "box") {
-                const hasSampledSquare = latestHistogramPresentation !== null &&
-                    rasterVisualization.getSelectedArea()?.kind === "samplingBox";
-                mapInspection.inspectAreaHistogram(hasSampledSquare);
+                histogramAreaPicker.open();
+                return false;
             } else if (mode === "pixel") mapInspection.showPointInspection();
             else mapInspection.showLasso();
         },

@@ -732,9 +732,9 @@ function visibleLayerFixture(
 }
 
 test("composed box selection and resize publish geometry without a histogram raster", () => {
-    const clock = createManualClock(), areas = [], reads = [];
+    const clock = createManualClock(), areas = [], reads = [], methods = [];
     const h = visibleLayerFixture(async (...args) => { reads.push(args); throw new Error("No raster requested"); },
-        {clock}, {onSamplingAreaChange: area => areas.push(area)});
+        {clock}, {onSamplingAreaChange: area => areas.push(area), onSamplingMethodChange: method => methods.push(method)});
     try {
         h.viewer.selectSamplingBox();
         const initial = h.viewer.getSelectedArea();
@@ -745,6 +745,7 @@ test("composed box selection and resize publish geometry without a histogram ras
         const resized = h.viewer.getSelectedArea();
         assert.ok(resized.samplingBox.sideLengthKm < initial.samplingBox.sideLengthKm);
         assert.deepEqual(areas.at(-1), resized);
+        assert.deepEqual(methods, ["box"], "a delayed resize must not switch the area back to the box");
         assert.equal(reads.length, 0);
         assert.equal(h.mapLayers.retainedRecords.length, 0);
     } finally { h.destroy(); }
@@ -4205,11 +4206,19 @@ test("sampling radios stop hover boxes and clear the previous area while vector 
         assert.equal(cursorRequests.length, 6);
         h.viewer.setSamplingBoxPointerEnabled(true, {explicit: true});
         await hover(6);
-        assert.equal(hasPreview(), true, "Inspect area histogram immediately previews a new square after polygon sampling");
+        assert.equal(hasPreview(), true, "box placement immediately previews a new square after polygon sampling");
         assert.equal(h.viewer.exploreAt({lng: 6, lat: 0}, {histogram: true}), true);
         const area = h.viewer.getSelectedArea();
         assert.equal(area.kind, "samplingBox");
         assert.deepEqual(area.samplingBox.center, {longitude: 6, latitude: 0});
+        h.viewer.setVectorSelection({selection: CATALOG_SELECTION, label: "Countries"}, {fromSelectedFeatures: true});
+        assert.equal(h.viewer.getSelectedArea().kind, "catalogSelection");
+        assert.equal(h.viewer.useHistogramBox(), true);
+        assert.deepEqual(h.viewer.getSelectedArea(), area, "returning to the box restores its original center and width");
+        h.viewer.selectWholeRaster();
+        h.viewer.setVectorSelection({selection: CATALOG_SELECTION, label: "Countries"}, {fromSelectedFeatures: true});
+        assert.equal(h.viewer.useHistogramBox(), false);
+        assert.equal(h.viewer.getSelectedArea(), null, "the first box waits for a click");
     } finally { sampling.unbind(); h.destroy(); }
 });
 
