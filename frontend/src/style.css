@@ -4174,10 +4174,10 @@ article.raster-histogram-summary {
 #map-inspection {
   box-sizing: border-box;
   position: fixed;
-  inset: calc(var(--workspace-edge) + var(--map-tools-height, 0px)) var(--workspace-edge) var(--workspace-edge) auto;
+  inset: calc(var(--workspace-edge) + var(--map-tools-height, 0px) + var(--heat-bar-height, 0px)) var(--workspace-edge) var(--workspace-edge) auto;
   display: flex;
-  height: calc(100dvh - 32px - var(--map-tools-height, 0px));
-  max-height: calc(100dvh - 32px - var(--map-tools-height, 0px));
+  height: calc(100dvh - 32px - var(--map-tools-height, 0px) - var(--heat-bar-height, 0px));
+  max-height: calc(100dvh - 32px - var(--map-tools-height, 0px) - var(--heat-bar-height, 0px));
   flex-direction: column;
   gap: 0;
   margin: 0;
@@ -4700,7 +4700,7 @@ article.raster-histogram-summary {
 #models-panel > .task-heading { margin-bottom: 12px; }
 #models-panel > .task-back { margin-bottom: 8px; }
 #models-library-items { display: grid; gap: 0; }
-#map-histogram-panel .raster-histogram-list { margin-top: 0; }
+:is(#map-histogram-panel, #heat-map-page) .raster-histogram-list { margin-top: 0; }
 #map-histogram-panel .raster-histogram-overview { padding: 0; border: 0; background: transparent; }
 @media (pointer: coarse) {
   #raster-sample-window-range, #raster-sample-window-number { min-height: 36px; }
@@ -4708,17 +4708,17 @@ article.raster-histogram-summary {
   #vector-sampling .secondary-button { min-height: 44px; }
 }
 
-#map-histogram-panel .raster-histogram-summary { padding: 0; border: 0; background: transparent; gap: 2px; }
-#map-histogram-panel .raster-histogram-summary-name { font-size: 0.88rem; line-height: 1.3; }
-#map-histogram-panel .histogram-bar-height-scale { width: fit-content; gap: 4px; font-size: 0.76rem; }
-#map-histogram-panel { container: histogram-panel / inline-size; }
-#map-histogram-panel :is(.histogram-chart-toolbar, .raster-percentile-controls) {
+:is(#map-histogram-panel, #heat-map-page) .raster-histogram-summary { padding: 0; border: 0; background: transparent; gap: 2px; }
+:is(#map-histogram-panel, #heat-map-page) .raster-histogram-summary-name { font-size: 0.88rem; line-height: 1.3; }
+:is(#map-histogram-panel, #heat-map-page) .histogram-bar-height-scale { width: fit-content; gap: 4px; font-size: 0.76rem; }
+:is(#map-histogram-panel, #heat-map-page) { container: histogram-panel / inline-size; }
+:is(#map-histogram-panel, #heat-map-page) :is(.histogram-chart-toolbar, .raster-percentile-controls) {
   box-sizing: border-box;
   inline-size: 100%;
   max-inline-size: 26rem;
 }
-#map-histogram-panel .raster-histogram-summary + .raster-histogram-summary { padding-top: 4px; border-top: 1px solid var(--border-1); }
-#map-histogram-panel .raster-histogram-summary-select { padding: 0; }
+:is(#map-histogram-panel, #heat-map-page) .raster-histogram-summary + .raster-histogram-summary { padding-top: 4px; border-top: 1px solid var(--border-1); }
+:is(#map-histogram-panel, #heat-map-page) .raster-histogram-summary-select { padding: 0; }
 #map-histogram-panel .raster-histogram-detail-layer,
 #raster-bivariate-statistics-heading {
   min-width: 0;

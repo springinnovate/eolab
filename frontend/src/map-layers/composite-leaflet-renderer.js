@@ -104,24 +104,24 @@ export class CompositeLeafletRenderer {
      * The caller owns its lifetime, including release of unused grids on pause or a new selection.
      * @param {Object[]} layers Complete ordered, styled render descriptors including opacity.
      * @param {AbortSignal} signal Lifetime of this speculative view.
-     * @return {Promise<void>} Settles when visible tiles load, fail, or the caller drops the view.
+     * @return {Promise<boolean>} True when visible tiles are ready. False on tile failure, cancellation or renderer removal.
      * @throws {Error} If the ordinary map plan cannot be created.
      */
     async prepare(layers, signal) {
         const signature = JSON.stringify(layers);
         const plan = await this.client.create(layers, signal);
-        if (signal.aborted || this.destroyed) return;
+        if (signal.aborted || this.destroyed) return false;
         this.prepared.get(signature)?.release();
-        await new Promise(resolve => {
+        return new Promise(resolve => {
             const grid = this.#createGrid(plan, status => {
-                if (status.phase === "complete") resolve();
+                if (status.phase === "complete") resolve(true);
                 if (status.phase === "incomplete") release();
             });
             /** Stop tracking this prepared stack once shown or released. @return {void} */
             const detach = () => {
                 signal.removeEventListener("abort", release);
                 this.prepared.delete(signature);
-                resolve();
+                resolve(false);
             };
             /** Remove unused tiles and cancel their retries. @return {void} */
             const release = () => {

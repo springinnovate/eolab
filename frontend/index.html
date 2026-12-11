@@ -11,12 +11,22 @@
       <p id="map-startup-message" role="status">Loading map settings…</p>
       <button id="retry-map-startup" class="secondary-button" type="button" hidden>Try again</button>
     </section>
+    <section id="heat-mode-bar" aria-label="Active map display" hidden>
+      <div class="map-filter-information"><strong class="map-filter-layer">Heat map mode</strong>
+        <span class="map-filter-summary" id="heat-mode-summary"></span></div>
+      <span id="heat-mode-status" role="status"></span>
+      <div class="map-filter-actions">
+        <button id="heat-edit-mode" class="map-panel-toggle" aria-controls="heat-map-page" type="button">Edit cutoffs</button>
+        <button id="heat-exit-mode" class="map-panel-toggle" type="button">Exit heat map</button>
+      </div>
+    </section>
     <main
       id="app"
       class="is-expanded-catalog-workspace"
       hidden
     >
       <div class="map-frame">
+        <div id="heat-map-key" aria-label="Heat map legend" hidden></div>
         <div
           id="map"
           role="region"
@@ -783,6 +793,9 @@
           <section class="task-section" aria-labelledby="inspect-map-heading">
             <h3 id="inspect-map-heading">Inspect the map</h3>
             <div class="task-list">
+              <button id="open-heat-map" class="task-row workspace-tool-action" type="button" aria-controls="heat-map-page" hidden>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Heat map</strong><small>Shade areas where raster layers meet their cutoffs.</small></span>
+              </button>
               <button id="task-inspect-point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><strong>Inspect point</strong><small>Read a pixel and the features at that location.</small></span>
               </button>
@@ -894,6 +907,29 @@
         </details>
       </nav>
         <div id="map-inspection-panels" class="map-inspection-panels">
+          <section id="heat-map-page" class="task-page" aria-labelledby="heat-map-title" hidden>
+            <header class="histogram-task-header"><h2 id="heat-map-title">Heat map</h2></header>
+            <p class="map-inspection-context">Count matching rasters in the visible map area. Percentiles use each layer’s whole-raster distribution.</p>
+            <section class="task-section" aria-labelledby="heat-overall-title">
+              <h3 id="heat-overall-title">Overall cutoff</h3>
+              <div class="raster-percentile-controls heat-cutoff">
+                <label>Percentile<input id="heat-overall" type="range" min="0" max="100" step="0.1" value="90"></label>
+                <label><span class="visually-hidden">Overall percentile</span><input id="heat-overall-number" type="number" min="0" max="100" step="0.1" value="90" required></label>
+              </div>
+            </section>
+            <label class="heat-minimum">Show areas where<select id="heat-minimum"></select></label>
+            <p class="map-inspection-context">Areas below the minimum or missing a value in any included raster are unshaded.</p>
+            <section class="task-section" aria-labelledby="heat-layers-title">
+              <h3 id="heat-layers-title">Raster layers</h3>
+              <div class="heat-layer-pager"><span id="heat-page-range"></span>
+                <button id="heat-previous-page" class="histogram-text-action" type="button">Previous</button>
+                <button id="heat-next-page" class="histogram-text-action" type="button">Next</button>
+              </div>
+              <div id="heat-layers" class="raster-histogram-list"></div>
+              <p id="heat-empty" class="map-inspection-context" hidden>Add a numeric raster from Catalog, your uploads, or a completed run.</p>
+              <button id="heat-retry" class="secondary-button" type="button" hidden>Retry heat map</button>
+            </section>
+          </section>
           <button id="task-parent" class="task-back task-parent" type="button" hidden>Selected features</button>
           <section id="settings-panel" role="region" aria-labelledby="map-inspection-tab-settings" tabindex="-1" hidden>
             <header class="map-histogram-toolbar">
