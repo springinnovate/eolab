@@ -45,6 +45,7 @@ export class MapInspectionController {
         this.tabList = documentContext.querySelector("#map-inspection-tabs");
         this.retainedTasks = documentContext.querySelector("#retained-map-tasks");
         this.toolActions = documentContext.querySelector("#workspace-tool-actions");
+        this.panShortcut = documentContext.querySelector("#sampler-pan");
         this.mapToolsButton = documentContext.querySelector("#map-tool-chooser");
         this.homeHeading = documentContext.querySelector("#task-directory-heading");
         this.backButton = documentContext.querySelector("#map-task-back");
@@ -1003,6 +1004,9 @@ export class MapInspectionController {
         this.root.setAttribute("data-minimized", String(this.minimized));
         this.root.setAttribute("data-active-tool", this.activeTool ?? "");
         const tool = this.tools.find(entry => entry.name === this.activeTool);
+        const page = home ? this.toolActions : this.taskPages.get(this.activeTool) ?? tool?.panel;
+        const heading = page?.querySelector(".sampler-heading");
+        if (heading && this.panShortcut.parentElement !== heading) heading.append(this.panShortcut);
         const panelLabel = home ? "Choose a tool" : tool?.label || this.taskPages.get(this.activeTool)?.querySelector?.("h2")?.textContent || "Map tools";
         this.root.setAttribute("aria-label", panelLabel);
         this.collapseButton.setAttribute("aria-expanded", String(!this.minimized));

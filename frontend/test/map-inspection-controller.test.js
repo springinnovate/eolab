@@ -96,6 +96,30 @@ test("Choose a tool is the initial home and survives background results, page vi
     h.controller.destroy();
 });
 
+test("the Pan shortcut follows the visible sampler heading and returns to the directory", () => {
+    const h = fixture(doc => {
+        for (const id of ["workspace-tool-actions", "point-inspection-page", "lasso-task-page",
+            "histogram-placement-page", "map-histogram-panel"]) {
+            const heading = doc.createElement("div");
+            heading.setAttribute("class", "sampler-heading");
+            doc.querySelector("#" + id).append(heading);
+        }
+    });
+    const pan = h.doc.querySelector("#sampler-pan");
+    assert.ok(h.toolActions.contains(pan));
+    h.controller.showPointInspection();
+    assert.ok(h.doc.querySelector("#point-inspection-page").contains(pan));
+    h.controller.showLasso();
+    assert.ok(h.doc.querySelector("#lasso-task-page").contains(pan));
+    h.controller.inspectAreaHistogram(false);
+    assert.ok(h.doc.querySelector("#histogram-placement-page").contains(pan));
+    h.controller.showHistogram();
+    assert.ok(h.histogram.contains(pan));
+    h.controller.showPanMap();
+    assert.ok(h.toolActions.contains(pan));
+    h.controller.destroy();
+});
+
 test("Settings opens from Tools, restores the prior tool on close, and returns keyboard focus", () => {
     const h = fixture();
     h.controller.showFilter("Land cover");

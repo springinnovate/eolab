@@ -29,6 +29,7 @@
         <div id="heat-map-key" aria-label="Heat map legend" hidden></div>
         <div
           id="map"
+          data-map-shortcuts
           role="region"
           data-eomap-region="map-layers"
           aria-label="Interactive map"
@@ -748,7 +749,7 @@
         </p>
         <p id="raster-cursor-value-limit" hidden></p>
         <p class="raster-cursor-value-help">
-          Ctrl/Cmd+C copy values · Esc hide
+          Ctrl/Cmd+C copy values · Esc to pan
           <span id="raster-cursor-copy-feedback" hidden>[Copied]</span>
         </p>
       </aside>
@@ -767,7 +768,7 @@
       </div>
 
       <aside id="map-inspection" data-pixel-picker-obstacle popover="manual" aria-label="Choose a tool" aria-describedby="map-inspection-context">
-        <header class="map-tools-header map-inspection-dock-header">
+        <header class="map-tools-header map-inspection-dock-header" data-map-shortcuts>
           <h2 id="task-directory-heading" tabindex="-1">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>
             Choose a tool
@@ -789,21 +790,27 @@
           <p id="map-inspection-context" class="map-inspection-context" hidden></p>
           <p id="map-click-feature-status" class="map-inspection-raster-feedback" role="status" hidden></p>
         </div>
-        <nav id="workspace-tool-actions" class="task-page" aria-labelledby="task-directory-heading">
+        <nav id="workspace-tool-actions" class="task-page" aria-labelledby="task-directory-heading" data-map-shortcuts>
           <section class="task-section" aria-labelledby="inspect-map-heading">
-            <h3 id="inspect-map-heading">Inspect the map</h3>
+            <div class="sampler-heading">
+              <h3 id="inspect-map-heading">Inspect the map</h3>
+              <button id="sampler-pan" type="button" data-task-mode="pan" aria-keyshortcuts="Escape" aria-label="Pan map" title="Pan map" aria-controls="map">
+                <span class="pan-compact">Pan</span><kbd>Esc</kbd><span class="pan-full">to pan</span>
+              </button>
+              <span class="sampler-pan-active">Pan active</span>
+            </div>
             <div class="task-list">
               <button id="open-heat-map" class="task-row workspace-tool-action" type="button" aria-controls="heat-map-page" hidden>
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Heat map</strong><small>Shade areas where raster layers meet their cutoffs.</small></span>
               </button>
-              <button id="task-inspect-point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><strong>Inspect point</strong><small>Read a pixel and the features at that location.</small></span>
+              <button id="task-inspect-point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel" aria-keyshortcuts="1">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><span class="sampler-label"><strong>Inspect point</strong><kbd aria-hidden="true">1</kbd></span><small>Read a pixel and the features at that location.</small></span>
               </button>
-              <button id="task-inspect-histogram" class="task-row workspace-tool-action" type="button" data-task-mode="box">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Raster histogram</strong><small>Plot pixel values inside selected polygons or a sampling box.</small></span>
+              <button id="task-inspect-histogram" class="task-row workspace-tool-action" type="button" data-task-mode="box" aria-keyshortcuts="2">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><span class="sampler-label"><strong>Raster histogram</strong><kbd aria-hidden="true">2</kbd></span><small>Plot pixel values inside selected polygons or a sampling box.</small></span>
               </button>
-              <button id="task-lasso-features" class="task-row workspace-tool-action" type="button" data-task-mode="lasso">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17c-5-3-3-11 5-12 7-1 12 4 9 9-2 4-8 5-12 3-3-2-5 0-4 2 1 3 6 2 6-1"/></svg><span><strong>Lasso features</strong><small>Draw around features in one vector layer.</small></span>
+              <button id="task-lasso-features" class="task-row workspace-tool-action" type="button" data-task-mode="lasso" aria-keyshortcuts="3">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17c-5-3-3-11 5-12 7-1 12 4 9 9-2 4-8 5-12 3-3-2-5 0-4 2 1 3 6 2 6-1"/></svg><span><span class="sampler-label"><strong>Lasso features</strong><kbd aria-hidden="true">3</kbd></span><small>Draw around features in one vector layer.</small></span>
               </button>
             </div>
           </section>
@@ -898,7 +905,7 @@
         </details>
         <details class="workspace-tool-actions-group task-more">
           <summary>More map tools</summary>
-          <button id="task-pan-map" class="workspace-tool-action" type="button" data-task-mode="pan" aria-controls="map">Pan map</button>
+          <button id="task-pan-map" class="workspace-tool-action" type="button" aria-keyshortcuts="Escape" data-task-mode="pan" aria-controls="map">Pan map</button>
           <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning tools</button>
           <button id="open-raster-clips" class="workspace-tool-action" type="button" aria-controls="raster-clips-panel">Download raster clip</button>
           <button id="toggle-place-search" class="workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>Show place search</button>
@@ -1191,8 +1198,10 @@
               <div id="raster-clips-jobs"></div>
             </details>
           </section>
-          <section id="point-inspection-page" class="task-page" aria-labelledby="point-inspection-heading" hidden>
-            <h2 id="point-inspection-heading" class="task-heading" tabindex="-1">Inspect point</h2>
+          <section id="point-inspection-page" class="task-page" aria-labelledby="point-inspection-heading" data-map-shortcuts hidden>
+            <div class="sampler-heading">
+              <h2 id="point-inspection-heading" class="task-heading" tabindex="-1">Inspect point</h2>
+            </div>
             <p id="point-inspection-instructions" class="task-description">Click a location on the map.</p>
             <p id="point-inspection-position" class="task-metric" hidden></p>
             <section id="point-raster-group" class="task-group" aria-labelledby="point-raster-heading" hidden>
@@ -1239,8 +1248,10 @@
               <button id="clear-vector-selection" class="summary-text-button" type="button" disabled>Clear selection</button>
             </div>
           </section>
-          <section id="lasso-task-page" class="task-page" aria-labelledby="lasso-task-title" hidden>
-            <h2 id="lasso-task-title" tabindex="-1">Lasso features</h2>
+          <section id="lasso-task-page" class="task-page" aria-labelledby="lasso-task-title" data-map-shortcuts hidden>
+            <div class="sampler-heading">
+              <h2 id="lasso-task-title" tabindex="-1">Lasso features</h2>
+            </div>
             <p>Choose a layer, then drag around the features you want. Hold the middle mouse button and drag to pan the map.</p>
             <label for="lasso-layer">Vector layer</label>
             <select id="lasso-layer"></select>
@@ -1554,8 +1565,8 @@
                 aria-controls="map" disabled>Zoom to feature</button>
             </div>
           </section>
-          <section id="histogram-placement-page" class="task-page" aria-labelledby="histogram-placement-title" hidden>
-            <div class="histogram-task-header" id="histogram-placement-header">
+          <section id="histogram-placement-page" class="task-page" aria-labelledby="histogram-placement-title" data-map-shortcuts hidden>
+            <div class="histogram-task-header sampler-heading" id="histogram-placement-header">
               <h2 id="histogram-placement-title" class="task-heading" tabindex="-1">Raster histogram</h2>
             </div>
             <div id="histogram-placement-controls">
@@ -1589,9 +1600,9 @@
               </div>
             </div>
           </section>
-          <section id="map-histogram-panel" role="region"
+          <section id="map-histogram-panel" role="region" data-map-shortcuts
             aria-labelledby="map-click-histogram" hidden>
-            <div class="histogram-task-header" id="histogram-result-header">
+            <div class="histogram-task-header sampler-heading" id="histogram-result-header">
               <h2 id="histogram-result-title" class="task-heading" tabindex="-1">Raster histogram</h2>
               <div id="histogram-header-statistics"></div>
               <section class="raster-bivariate-controls" id="raster-bivariate-controls"

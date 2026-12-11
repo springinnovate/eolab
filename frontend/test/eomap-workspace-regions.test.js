@@ -533,16 +533,20 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
     assert.match(heading.source, /Choose a tool\s*<\/h2>/);
     assert.ok(heading.end < actions.start, "The directory heading belongs in the header");
     assert.ok(chooser.end < back.start && back.end < requireElementRange("toggle-map-inspection-dock").start);
-    for (const [id, mode, label] of [
-        ["task-inspect-point", "pixel", "Inspect point"],
-        ["task-inspect-histogram", "box", "Raster histogram"],
-        ["task-lasso-features", "lasso", "Lasso features"],
+    for (const [id, mode, label, key] of [
+        ["task-inspect-point", "pixel", "Inspect point", "1"],
+        ["task-inspect-histogram", "box", "Raster histogram", "2"],
+        ["task-lasso-features", "lasso", "Lasso features", "3"],
     ]) {
         const command = requireElementRange(id);
         assert.ok(command.start > actions.start && command.end < actions.end);
         assert.ok(command.source.includes(`data-task-mode="${mode}"`));
-        assert.ok(command.source.includes(`<strong>${label}</strong>`));
+        assert.ok(command.source.includes(`aria-keyshortcuts="${key}"`));
+        assert.ok(command.source.includes(`<strong>${label}</strong><kbd aria-hidden="true">${key}</kbd>`));
     }
+    const shortcut = requireElementRange("sampler-pan");
+    assert.match(shortcut.source, /aria-keyshortcuts="Escape"/);
+    assert.match(shortcut.source, /data-task-mode="pan"/);
     const pan = requireElementRange("task-pan-map");
     assert.ok(pan.start > actions.start && pan.end < actions.end);
     assert.match(pan.source, /data-task-mode="pan" aria-controls="map">Pan map<\/button>/);
