@@ -1027,8 +1027,10 @@ def test_downstream_reads_retained_uploaded_starting_mask(
     )
     documents = discovery.get("/api/processing/models").json()["models"]
     definitions = []
+    previews = {}
     for document in documents:
-        document.pop("definitionSha256")
+        digest = document.pop("definitionSha256")
+        previews[digest] = document.pop("outputFiles")
         document.pop("previousDefinitionSha256", None)
         document.pop("equivalentDefinitionSha256", None)
         definitions.append(ModelDefinition.model_validate(document))
@@ -1103,6 +1105,9 @@ def test_downstream_reads_retained_uploaded_starting_mask(
             for file in ready["artifacts"]["files"]
             if file["name"] == "starting_mask"
         )
+        preview = previews[body["model"]["definitionSha256"]]["starting_mask"]
+        assert mask["label"] == preview["label"]
+        assert mask["mediaType"] == preview["mediaType"]
         with (
             MemoryFile(owner.get(mask["url"]).content) as memory,
             memory.open() as dataset,
