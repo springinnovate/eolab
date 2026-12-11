@@ -67,8 +67,7 @@ from eolab_app.raster import source_contract
 from eolab_app.raster.bounded_window import project_polygons_to_output_grid
 from eolab_app.raster.geotiff_crs import GeoTiffReader
 from eolab_app.raster.models import Wgs84Bounds
-from eolab_app.raster.source_models import RasterSourceReference
-
+from eolab_app.raster.source_models import RasterAnalysisSourceReference
 
 @dataclass(frozen=True)
 class RasterCalculatorSources:
@@ -112,13 +111,13 @@ def bind_raster_calculator(
 
 def calculator_raster_sources(
     value: RasterCalculatorRequest | QueuedRasterCalculator | RasterCalculatorSpec,
-) -> dict[str, RasterSourceReference]:
+) -> dict[str, RasterAnalysisSourceReference]:
     """Declare the raster identities that model admission and execution must authorize.
 
     Args:
         value: Submitted, queued or prepared calculator inputs.
     Returns:
-        Raster identities needed by the expression or matching grid, keyed by alias.
+        Files or exact observations needed by the expression or matching grid, keyed by alias.
     """
 
     request = value.request if isinstance(value, QueuedRasterCalculator) else value

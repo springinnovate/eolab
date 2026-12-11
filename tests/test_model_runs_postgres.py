@@ -14,6 +14,7 @@ import httpx2
 import numpy
 import rasterio
 from rasterio.features import geometry_mask
+from rasterio.warp import transform as project_coordinates
 from pathlib import Path
 from typing import Any, Iterator
 from uuid import uuid4
@@ -25,6 +26,7 @@ from psycopg.types.json import Jsonb
 import pytest
 
 from app_support import public_fixture_item
+from eolab_app.catalog.geotiff import build_stac_item
 from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistry
 from eolab_app.processing.stage_progress import stage_snapshot, stage_start
 from eolab_app.processing import model_runs
@@ -43,6 +45,15 @@ from test_processing_jobs import (
     _paused_clip,
 )
 from raster_source_support import SOURCE
+from raster_fixture_support import write_source
+from tests.test_catalog_temporal import (
+    ITEM_KEY,
+    TEMPERATURE,
+    create_scanner,
+    era5_archive,
+    scan,
+)
+from tests.test_temporal_source_access import populate_month
 from test_processing_calculations import paused_calculation
 from test_polygon_summary_areas import rectangle
 from catalog_selection_support import register_selection, write_geopackage_layer
@@ -1208,6 +1219,100 @@ def test_raster_calculator_publishes_an_owned_geotiff(
     assert client.get(result["url"]).status_code == 404
 
 
+def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
+    model_boundary: Any,
+    boundary: Any,
+    era5_archive: Path,
+) -> None:
+    """Check heat-map counts, NoData and the selected date in the exported run.
+
+    Args:
+        model_boundary: Model API and worker backed by disposable PostgreSQL.
+        boundary: Mounted source directory and mock STAC transport used by that worker.
+        era5_archive: A real temporal archive with more than one admitted observation.
+    """
+    client, worker, _ = model_boundary
+    root = era5_archive.parent
+    transform = rasterio.transform.from_origin(-0.375, 0.125, 0.25, 0.25)
+    static_sources = []
+    for name, values in (
+        ("footprint", [12.5, 4, 17, 14, 8]),
+        ("flood", [20, 11, 9, 12, 20]),
+    ):
+        path = write_source(
+            root / f"{name}.tif",
+            numpy.array([values], dtype="float32"),
+            transform=transform,
+        )
+        item = build_stac_item(root, path)
+        static_sources.append(
+            {"collectionId": item["collection"], "itemId": item["id"]}
+        )
+    populate_month(era5_archive, TEMPERATURE, (1, 20, 3))
+    scanner, writer = create_scanner(root)
+    assert client.portal.call(scan, scanner)["errors"] == []
+    boundary[4].state.additional_raster_items.update(
+        (item_id, item) for (_, item_id), item in writer.write_session.items.items()
+    )
+    observation = {
+        "collectionId": ITEM_KEY[0],
+        "itemId": ITEM_KEY[1],
+        "variable": TEMPERATURE,
+        "time": "2000-02-01T01:00:00Z",
+    }
+    body = model_request(
+        client,
+        "raster-calculator",
+        label="Heat map",
+        inputs={
+            "calculation": {
+                "layers": [
+                    {"alias": f"r{i}", "source": source, "resampling": "nearest"}
+                    for i, source in enumerate([*static_sources, observation])
+                ],
+                "expression": "((r0>=12.5)+((r1>=10.22)+(r2>=12.02)))",
+                "grid": {
+                    "kind": "custom",
+                    "crs": "EPSG:3857",
+                    "pixelSize": [5000, 5000],
+                },
+            },
+            "area": {
+                "kind": "selectedArea",
+                "selectedBounds": {
+                    "west": -0.375,
+                    "east": 0.875,
+                    "south": -0.12,
+                    "north": 0.12,
+                },
+            },
+        },
+    )
+    job = submit(client, body)
+    assert client.portal.call(worker.run_once)
+    base = f"/api/processing/jobs/{job['jobId']}"
+    ready = client.get(base).json()
+    assert ready["status"] == "ready", ready
+    download = client.get(ready["result"]["url"])
+    assert download.status_code == 200
+    with rasterio.MemoryFile(download.content) as memory, memory.open() as raster:
+        assert raster.crs.to_epsg() == 3857
+        x, y = project_coordinates(4326, 3857, [-0.25, 0, 0.25, 0.5, 0.75], [0] * 5)
+        numpy.testing.assert_array_equal(
+            [cell[0] for cell in raster.sample(zip(x, y))], [3, 2, 2, 3, numpy.nan]
+        )
+    exported = parse_yaml(client.get(base + "/run-yaml").content, run=True)
+    RunDocument.model_validate(exported)
+    assert exported["invocation"]["inputs"] == body["inputs"]
+    assert set(exported["execution"]["additionalSources"]) == {"r0", "r1", "r2"}
+
+    observation["time"] = "2000-02-01T09:00:00Z"
+    body["requestId"] = uuid4().hex
+    unavailable = post_model_run(client, body)
+    assert unavailable.status_code == 422
+    assert unavailable.json()["detail"]["code"] == "source_unavailable"
+
+
 @pytest.mark.parametrize("dependency", ["pyflwdir", "numba", "llvmlite"])
 def test_model_worker_rejects_changed_routing_dependencies(
     model_boundary: Any, monkeypatch: pytest.MonkeyPatch, dependency: str
@@ -1321,7 +1426,6 @@ def test_monthly_aet_publishes_four_maps_and_records_all_input_bands(
         model_boundary: Model HTTP client, native worker and artifact access.
         boundary: Original catalog sources and a disposable polygon workspace.
     """
-    from eolab_app.catalog.geotiff import build_stac_item
     from eolab_app.processing.native_processes import create_native_process
     from test_monthly_aet import write_monthly_forcing
 

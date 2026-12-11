@@ -15,7 +15,7 @@ from eolab_app.processing.raster_expression import (
     compile_pixel_expression,
 )
 from eolab_app.raster.models import Wgs84Bounds
-from eolab_app.raster.source_models import RasterSourceReference
+from eolab_app.raster.source_models import RasterAnalysisSourceReference
 from eolab_app.sampling_box import Wgs84SamplingBox
 
 OPERATION = "raster.calculator.v1"
@@ -30,10 +30,10 @@ class RasterCalculatorSchema(BaseModel):
 
 
 class RasterFormulaLayer(RasterCalculatorSchema):
-    """Bind one formula alias to a path-free raster identity and resampling method."""
+    """Bind a formula alias to one raster file or dated observation and its resampling method."""
 
     alias: Alias
-    source: RasterSourceReference
+    source: RasterAnalysisSourceReference
     resampling: Literal["nearest", "bilinear", "mode", "min", "max", "mean"]
 
 

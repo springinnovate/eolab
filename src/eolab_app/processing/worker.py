@@ -336,7 +336,7 @@ class ProcessingWorker:
         spec: Any,
         operation: Any,
     ) -> dict[str, AuthorizedRaster]:
-        """Resolve additional Catalog or retained private rasters for this job.
+        """Resolve each additional file or dated observation to its authorized GeoTIFF.
 
         Args:
             row: Claimed job with the active attempt and retained input identities.
@@ -344,11 +344,13 @@ class ProcessingWorker:
             operation: Registered adapter declaring the additional raster references.
 
         Returns:
-            Authorized native sources for this preparation or execution phase.
+            Authorized files for this phase. A selected observation uses its
+            confined single-band GeoTIFF from the archive's observation index.
 
         Raises:
             ProcessingError: If a named source is unavailable.
         """
+
         result = {}
         for name, reference in (
             operation.extra_sources(spec) if operation.extra_sources else {}
@@ -361,7 +363,11 @@ class ProcessingWorker:
                     f"The model's {name} input is unavailable. {error.detail}",
                     422,
                 ) from error
-            result[name] = source
+            result[name] = (
+                AuthorizedRaster(source.path, None)
+                if isinstance(source, TemporalObservation)
+                else source
+            )
         return result
 
     async def _prepare_operation(
