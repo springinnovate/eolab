@@ -13,6 +13,18 @@
 .models-form .models-input-configuration { gap: 8px; margin: 0; padding: 8px; border: 1px solid var(--border-1); border-radius: var(--radius); }
 .models-input-configuration > fieldset { margin: 0; }
 .models-help { color: var(--text-2); font-size: var(--font-size-support); margin: 3px 0; overflow-wrap: anywhere; }
+.models-output-names { min-width: 0; border-top: 1px solid var(--border-1); padding-top: 6px; overflow-wrap: anywhere; }
+.models-output-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; min-height: 32px; }
+.models-output-heading label { font-weight: 600; }
+.models-output-names .models-error { margin: 4px 0; }
+.models-output-previews { font-size: var(--font-size-support); line-height: 1.4; }
+.models-output-previews > div { margin: 8px 0; }
+.models-output-row { margin-top: 4px; }
+.models-output-row + .models-output-row, .models-output-row strong { display: block; margin-top: 8px; }
+.models-output-row bdi { color: var(--brand-hover); font-weight: 600; }
+.models-output-row code { display: block; color: var(--text-2); font: inherit; font-family: monospace; }
+.models-output-previews .models-details { margin: 4px 0; }
+.models-output-previews ul { margin: 4px 0; padding-inline-start: 20px; }
 .models-vector { display: grid; gap: 8px; }
 .models-spatial-input { display: grid; gap: 8px; min-width: 0; }
 .models-vector-rows { display: grid; gap: 10px; min-width: 0; }

@@ -34,6 +34,7 @@ from eolab_app.processing.model_run_contracts import (
     ModelRunRequest,
     ModelRunSpec,
     RunDocument,
+    resolve_model_outputs,
 )
 from eolab_app.processing.model_yaml import (
     encode_canonical_json,
@@ -370,19 +371,16 @@ def build_model_job_submission(
     """
     definition = invocation.model.definition
     operation = get_model_operation(definition.steps[0].operation)
-    contracts = {
-        item.name: item for item in (operation.output, *operation.additional_outputs)
-    }
     outputs = {
-        output.source.split(".")[1]: {
+        output.name: {
             "name": name,
-            "label": output.label or contracts[output.source.split(".")[1]].label,
-            "kind": contracts[output.source.split(".")[1]].kind,
-            "mediaType": contracts[output.source.split(".")[1]].media_type,
+            "label": output.label,
+            "kind": output.kind,
+            "mediaType": output.media_type,
             "presentation": output.presentation,
             "role": output.role,
         }
-        for name, output in definition.outputs.items()
+        for name, output in resolve_model_outputs(definition, operation).items()
     }
     revision = compute_implementation_checksum()
     build = get_application_build_id()

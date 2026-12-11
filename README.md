@@ -291,6 +291,8 @@ Private uploads are available to the uploading browser for seven days. **Your up
 
 ### Keep the results of a run
 
+Before you choose **Run tool**, edit **Run and output name** to preview the map layer names and download filenames. Each result keeps its own label and shares the run name and start time. Choose **Use tool name** to restore the default.
+
 Follow progress in **Runs** while you work. Choose **Cancel run** to stop a calculation, **Show on map** to inspect a supported output, or **Duplicate with changes** to try other inputs. Some tools accept a previous run’s raster. Runs are private to your browser and expire on the date shown. Download files to keep them or choose **Keep for another 7 days**.
 
 To clear your run history, choose **Delete all finished runs**. Review the count, then confirm to permanently delete those runs and their result files, including outputs shown on the map. Active runs continue.

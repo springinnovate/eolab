@@ -556,10 +556,19 @@
         choose.focus();
         choose.click();
         await settleLayout();
-        const name = document.querySelector("#models-setup input"), setupTitle = document.querySelector("#models-setup-heading");
-        check(isReachable(name) && setupTitle.textContent === model.title && !back.hidden, "Opening a tool lost its setup or parent navigation");
+        const name = document.querySelector("#models-run-label"), setupTitle = document.querySelector("#models-setup-heading");
+        /** Scroll past the tool inputs to the name just above Run tool on short screens.
+         * @returns {boolean} Whether the name field can receive pointer input.
+         */
+        function canReachRunName() {
+          name.scrollIntoView({block: "center"});
+          return isReachable(name);
+        }
+        check(canReachRunName() && setupTitle.textContent === model.title && !back.hidden, "Opening a tool lost its setup or parent navigation");
         name.value = "Watershed draft";
         name.dispatchEvent(new Event("input", {bubbles: true}));
+        check(document.querySelector("#models-setup code").textContent === "statistics_watershed-draft_[date_time].csv",
+          "Editing the run name must update the download filename before submission");
         dock.showToolActions();
         dock.showAnnotations();
         const previous = document.querySelector("#map-task-back");
@@ -579,14 +588,14 @@
         check(getComputedStyle(destination).opacity > 0 && isReachable(previous), "Focusing Back must reveal the destination");
         previous.click();
         await settleLayout();
-        check(isReachable(name) && name.value === "Watershed draft" && document.activeElement === setupTitle,
+        check(canReachRunName() && name.value === "Watershed draft" && document.activeElement === setupTitle,
           "Going Back from Polygons must restore the original draft, inputs and keyboard focus");
         dock.showToolActions();
         directoryButton("open-model-runs").click();
         await settleLayout();
         previous.click();
         await settleLayout();
-        check(isReachable(name) && name.value === "Watershed draft" && document.activeElement === setupTitle,
+        check(canReachRunName() && name.value === "Watershed draft" && document.activeElement === setupTitle,
           "Back from run history must return directly to the unfinished setup");
         back.focus();
         back.click();
@@ -595,7 +604,7 @@
         check(!isReachable(name), "A hidden setup remains interactive on another task");
         directoryButton("resume-model-setup").click();
         await settleLayout();
-        check(document.activeElement === setupTitle && isReachable(name) && name.value === "Watershed draft",
+        check(document.activeElement === setupTitle && canReachRunName() && name.value === "Watershed draft",
           "Returning to setup lost the named draft or failed to focus its heading");
       } finally {
         dock.hideModels();

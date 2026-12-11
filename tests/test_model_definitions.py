@@ -15,6 +15,7 @@ from eolab_app.processing.model_definitions import (
 )
 from eolab_app.processing.model_run_contracts import (
     ModelInvocation,
+    ModelLibrary,
     ModelRunRequest,
     RunDocument,
 )
@@ -249,6 +250,13 @@ def test_discovery_and_recipe_export_need_no_catalog_or_renderer(
             item.version: item.digest for item in definitions
         }
         model = next(item for item in models if len(item["version"]) == 32)
+        assert model["outputFiles"] == {
+            "statistics": {
+                "label": "Raster statistic for the chosen area",
+                "mediaType": "text/csv",
+                "multipleFiles": False,
+            }
+        }
         recipe = client.get(
             f"/api/processing/models/raster-summary/versions/{model['version']}/yaml"
         )
@@ -259,6 +267,29 @@ def test_discovery_and_recipe_export_need_no_catalog_or_renderer(
             ModelDefinition.model_validate(parse_yaml(recipe.content)).digest
             == model["definitionSha256"]
         )
+
+
+def test_setup_describes_file_names_without_changing_the_exported_recipe() -> None:
+    """Expose aliases, default labels and collections only in model discovery."""
+    installed = ModelRegistry.load_installed()
+    document = installed.get("raster-calculator", "1.0.0").to_document()
+    document["outputs"]["gain"] = document["outputs"].pop("raster")
+    calculator = ModelDefinition.model_validate(document)
+    downstream = installed.get("downstream-beneficiaries", "5.0.0")
+    registry = ModelRegistry((calculator, downstream))
+    library = ModelLibrary.model_validate({"models": registry.list_models()})
+    outputs = {model.id: model.output_files for model in library.models}
+    assert set(outputs[calculator.id]) == {"gain"}
+    assert outputs[calculator.id]["gain"].label == "Calculated raster"
+    assert outputs[calculator.id]["gain"].mediaType == "image/tiff"
+    assert (
+        outputs[downstream.id]["coverage"].label
+        == "Downstream area including the buffer"
+    )
+    assert outputs[downstream.id]["routing_dem"].multipleFiles
+    for model in library.models:
+        assert model.to_document() == registry.get(model.id, model.version).to_document()
+        assert model.digest == model.definitionSha256
 
 
 def summary_request() -> dict[str, Any]:

@@ -493,15 +493,25 @@ export class ProcessingApiClient {
         } catch (error) { for (const caller of pending) caller.reject(error); }
     }
 
-    /** Discover installed model recipes and their form fields.
-     * @return {Promise<Object[]>} Recipes available on this server.
+    /** Discover installed recipes with their setup fields and resolved file labels and formats.
+     * @return {Promise<Object[]>} Recipes with outputFiles keyed by each recipe's output names.
      * @throws {Error} If discovery fails or contains malformed definitions.
      */
     async discoverModels() {
         await this.ensureSession();
         const response = await this.request("/models");
         if (!Array.isArray(response.models)) throw new Error("Invalid model library.");
-        return response.models.map(validateAvailableModel);
+        for (const model of response.models) {
+            validateAvailableModel(model);
+            for (const [name, output] of Object.entries(model.outputs)) {
+                const file = model.outputFiles?.[name];
+                if (!["result", "intermediate"].includes(output?.role) || !["map", "table", "download"].includes(output.presentation) ||
+                    typeof output.source !== "string" || typeof file?.label !== "string" || !file.label.trim() ||
+                    typeof file.mediaType !== "string" || !file.mediaType || typeof file.multipleFiles !== "boolean")
+                    throw new Error("Invalid model output file description.");
+            }
+        }
+        return response.models;
     }
 
     /** Read Habitat's assessment years, grid and source details for each dataset.

@@ -437,7 +437,8 @@ def create_processing_router(
             response: The response receiving session-cookie and private-cache headers.
 
         Returns:
-            Every installed model version, including inputs, parameters and definition checksum.
+            Every installed version with inputs, parameters, definition checksum
+            and output file descriptions for previewing names before submission.
         """
         get_processing_session_owner_hash(request, response, session_ttl_seconds)
         return await _await_service_result(service.list_models())

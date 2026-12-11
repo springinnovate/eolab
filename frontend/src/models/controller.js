@@ -2,7 +2,7 @@
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { createModelInputMaps, getModelSetupIntegration } from "./model-setup.js";
 import { ProcessingRequestError } from "../processing/api.js";
-import { createModelDraft, captureModelSubmission, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, modelResultSources, getModelRasterFields, getModelRasterSources, isModelSpatialInput, updateClipPolygonGroup } from "./inputs.js";
+import { createModelDraft, captureModelSubmission, modelRunNameError, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, modelResultSources, getModelRasterFields, getModelRasterSources, isModelSpatialInput, updateClipPolygonGroup } from "./inputs.js";
 import { getTemporalStatistics } from "./temporal-inputs.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { eligibleVectorSources } from "./vector-input.js";
@@ -1185,7 +1185,8 @@ export class ModelsController {
     async renameRun(label) {
         const id = this.state.selectedRun;
         return this.#performRunAction(id, "rename", async () => {
-            if (!label.trim() || [...label.trim()].length > 80) throw new Error("Name this run using 1–80 characters.");
+            const nameError = modelRunNameError(label);
+            if (nameError) throw new Error(nameError);
             const job = await this.api.renameModelRun(id, label.trim());
             this.jobs.accept(job); this.rememberRun(job); this.refreshMapLayers();
             if (this.state.selectedRun === id) {

@@ -5,7 +5,7 @@ import { ModelsView } from "../../src/models/view.js";
 import { captureModelSubmission } from "../../src/models/inputs.js";
 import { ProcessingApiClient } from "../../src/processing/api.js";
 import { SummaryControlDocument } from "../../test-support/processing/summary-document.js";
-import { downstreamModel, raster, selection, job, fileManifest } from "../../test-support/models/fixtures.js";
+import { downstreamModel, raster, selection, job, fileManifest, previewText } from "../../test-support/models/fixtures.js";
 
 /** Flush asynchronous discovery and selection callbacks.
  * @return {Promise<void>} Resolves after pending promise reactions.
@@ -54,6 +54,22 @@ test("model-configured hydrology has no setup control or eligibility request", a
     assert.equal(h.view.setup.hydrology, undefined);
     assert.equal(h.view.setup.fields.children.some(node => node.className === "models-hydrology"), false);
     await chooseInputs(h);
+    const {fields, label} = h.view.setup;
+    const names = fields.children.at(-2), supporting = names.querySelector("details");
+    assert.equal(Boolean(supporting.open), false);
+    supporting.open = true;
+    label.value = "Tawau pilot";
+    label.dispatchEvent(new Event("input"));
+    assert.equal(names.querySelector("details").open, true);
+    assert.match(previewText(names), /2 map layers and their downloads/);
+    assert.match(previewText(names), /Positive raster values within the downstream area · Tawau pilot · \[date and time\]/);
+    assert.match(previewText(names), /Downstream area including the buffer · Tawau pilot · \[date and time\]/);
+    assert.doesNotMatch(previewText(names), /Raster statistic for the downstream area ·/);
+    assert.deepEqual(names.querySelectorAll("code").map(previewText), [
+        "masked_values_tawau-pilot_[date_time].tif", "coverage_tawau-pilot_[date_time].tif",
+        "statistics_tawau-pilot_[date_time].csv", "routing_dem_[area]_tawau-pilot_[date_time].tif",
+        "provenance_tawau-pilot_[date_time].json",
+    ]);
     assert.equal(h.view.setup.run.disabled, false);
     await h.controller.submit();
     assert.deepEqual(Object.keys(h.requests[0].inputs).sort(), ["people", "start"]);

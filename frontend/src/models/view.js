@@ -7,6 +7,7 @@ import { describeCompletionEstimate, describeModelProgress } from "../processing
 import { renderModelResult, updateModelFileActions, describeAreaStatistic } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
+import { buildOutputNames } from "./output-names.js";
 import { getModelSetupIntegration } from "./model-setup.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { describeTemporalInterval, describeTemporalReduction, describeTemporalResult } from "./temporal-inputs.js";
@@ -285,13 +286,6 @@ export class ModelsView {
         const form = this.element("form", "", "models-form");
         const fields = this.element("fieldset"); fields.setAttribute("aria-labelledby", "models-setup-heading");
         const description = this.element("p", draft.model.description, "models-help"); fields.append(description);
-        const label = this.element("input"); label.type = "text"; label.required = true;
-        label.addEventListener("input", () => this.handlers.onEdit({label: label.value}));
-        fields.append(this.field("models-run-label", "Run name", label));
-        if (draft.integration?.showRunNameHelp !== false) {
-            const nameHelp = this.element("p", "Date and time are added automatically.", "models-help");
-            nameHelp.id = "models-run-name-help"; label.setAttribute("aria-describedby", nameHelp.id); fields.append(nameHelp);
-        }
         const temporal = draft.temporal ? new TemporalModelInputsView({element: this.element.bind(this), field: this.field.bind(this),
             button: this.button.bind(this), options: this.options.bind(this), document: this.document}, this.handlers,
             Object.values(draft.model.inputs).find(input => ["temporal_reduction", "area_statistic"].includes(input.type)).label) : null;
@@ -345,11 +339,13 @@ export class ModelsView {
         }
         const runLabel = "Run tool";
         const run = this.button(runLabel, () => {}, "models-primary"); run.type = "submit";
-        fields.append(run); form.append(fields);
+        const names = buildOutputNames({element: this.element.bind(this), button: this.button.bind(this)},
+            draft.model, label => this.handlers.onEdit({label}));
+        fields.append(names.root, run); form.append(fields);
         form.addEventListener("submit", event => { event.preventDefault(); this.handlers.onSubmit(); });
         const details = this.recipeDetails();
         this.elements.setup.replaceChildren(form, details.root);
-        this.setup = {id: draft.id, form, fields, label, inputs, parameters, run, details, temporal};
+        this.setup = {id: draft.id, form, fields, names, label: names.input, inputs, parameters, run, details, temporal};
     }
 
     /** Provide an inline location for the independently owned vector filter editor.
@@ -508,7 +504,7 @@ export class ModelsView {
         const temporalError = setupControls.temporal?.render(draft.temporal, draft.reduction) ?? "";
         const runLabel = "Run tool";
         setupControls.fields.disabled = state.submitting;
-        if (this.document.activeElement !== setupControls.label) setupControls.label.value = draft.label;
+        const nameReady = setupControls.names.render(draft);
         let inputsReady = !temporalError;
         for (const [name, input] of Object.entries(draft.model.inputs)) {
             if (setupControls.inputs[name]?.renderModelInput) inputsReady = setupControls.inputs[name].renderModelInput(draft, state) && inputsReady;
@@ -521,7 +517,7 @@ export class ModelsView {
             else if (this.document.activeElement !== input) input.value = draft.parameters[name] ?? "";
         }
         const supported = Object.values(draft.model.inputs).every(supportsModelInput);
-        setupControls.run.disabled = state.submitting || Boolean(state.pending) || !inputsReady || !supported;
+        setupControls.run.disabled = state.submitting || Boolean(state.pending) || !inputsReady || !supported || !nameReady;
         setupControls.run.textContent = state.submissionWait?.buttonLabel ?? runLabel;
         setupControls.details.model.href = `/api/processing/models/${draft.model.id}/versions/${draft.model.version}/yaml`;
         setupControls.details.run.hidden = true;
