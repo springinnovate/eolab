@@ -1,6 +1,5 @@
 /** Calculate formulas for selected rasters or one temporal interval through Processing. */
 import { labeledRasterSource, rasterSourceKey } from "../raster-source.js";
-import { samplingBoxFormula } from "../sampling-box-statistics.js";
 import { calculationIntent, calculationPixelPoint } from "./calculation-session.js";
 import { normalizeCalculationArea } from "./calculation-area.js";
 import { describeJobProgress, describeClipArea } from "./presentation.js";
@@ -19,11 +18,35 @@ function calculationInputKey(sources, area, formulas, point, temporalSource) {
         formulas.map(({id, expression, preview}) => [id, expression.trim(), preview]), point]);
 }
 
+/** Describe an exact box calculation and estimate reading time from two worker progress reports.
+ * @param {Object} job Owned aggregate job with its latest update time and block counts.
+ * @param {{firstBlockReport?:{time:number,completed:number}}} request Stores the first measured count for this request.
+ * @return {string} Current stage, with remaining read time once at least two seconds of progress are measured.
+ */
+function describeBoxJobProgress(job, request) {
+    if (job.status === "queued") return "Waiting to calculate exact statistics…";
+    if (job.status === "running" && job.progress.phase === "preparing") return "Preparing to read the original pixels…";
+    if (job.status !== "running" || job.progress.phase !== "calculating") return describeJobProgress(job);
+    const {completedBlocks, totalBlocks} = job.progress;
+    if (completedBlocks == null || !totalBlocks) return "Calculating exact statistics from the original pixels…";
+    const message = `Calculating exact statistics · ${completedBlocks} of ${totalBlocks} raster blocks read`;
+    const time = Date.parse(job.updatedAt);
+    if (!Number.isFinite(time)) return message;
+    const first = request.firstBlockReport ??= {time, completed: completedBlocks};
+    const elapsed = (time - first.time) / 1000;
+    const read = completedBlocks - first.completed;
+    if (elapsed < 2 || read <= 0 || completedBlocks >= totalBlocks) return message;
+    const seconds = Math.ceil(elapsed * (totalBlocks - completedBlocks) / read);
+    const amount = seconds < 60 ? seconds : Math.ceil(seconds / 60);
+    const unit = seconds < 60 ? "second" : "minute";
+    return `${message} · about ${amount} ${unit}${amount === 1 ? "" : "s"} left to read`;
+}
+
 /**
  * Calculate up to five formulas over selected rasters or a temporal interval.
  * Ordinary rasters use independent requests; a temporal interval uses one model run.
- * Input changes cancel obsolete work. Submitted calculations continue in the
- * background and recover after reload; display settings never change their inputs.
+ * Moving or leaving a sampling box cancels its interactive raster reads and jobs.
+ * Other submitted calculations continue in the background and recover after reload.
  */
 export class RasterSeriesCalculations {
     /** Initialize independent multi-raster inputs, results and progress tracking.
@@ -40,8 +63,6 @@ export class RasterSeriesCalculations {
         Object.assign(this, { requests, api, readBoxPreview, clock });
         this.previewAbort = null;
         this.pendingPreviews = new Set();
-        this.exactBox = false;
-        this.boxSelectionId = null;
         this.onChange = () => {};
         this.formulas = [];
         this.sources = [];
@@ -75,7 +96,7 @@ export class RasterSeriesCalculations {
      */
     setProgressListener(onChange) { this.onChange = onChange; }
 
-    /** Restore submitted requests and their finished peers after reload.
+    /** Restore background calculations and cancel interactive box requests after reload.
      * Inputs are restored synchronously before the first server lookup. The UI can
      * then display the captured sources, area and formulas while recovery proceeds.
      * @return {Promise<void>} Initial observation or recovery of saved requests.
@@ -85,25 +106,21 @@ export class RasterSeriesCalculations {
             .map(name => [Number(name.split(":")[1]), this.getOrCreateRasterExecutor(Number(name.split(":")[1]))]);
         const retained = clients.filter(([, client]) => {
             const saved = client.snapshot.unfinishedCalculation;
-            return !saved.cancelRequested && !saved.context.automatic;
+            const interactiveBox = saved.calculation.kind !== "temporal" && saved.calculation.area.kind === "samplingBox";
+            return !saved.cancelRequested && !saved.context.automatic && !interactiveBox;
         });
         if (retained.length) {
             const records = retained.map(([, client]) => client.snapshot.unfinishedCalculation);
-            // A finished custom statistic can have an earlier job alongside its exact preview.
-            const first = records.find(record => record.context.presentation.boxSelectionId) ?? records[0];
+            const first = records[0];
             const intent = first.calculation;
             this.formulas = intent.calculations.map((formula, index) => ({id: Number(formula.label.slice(5)),
                 label: first.context.presentation.names[index], expression: formula.expression}));
             for (const saved of first.context.presentation.previewFormulas ?? []) {
                 const formula = this.formulas.find(item => item.id === saved.id);
                 if (formula) formula.preview = saved.preview;
-                else this.formulas.push({...samplingBoxFormula(saved.preview), id: saved.id, label: saved.label});
             }
             this.formulas.sort((left, right) => left.id - right.id);
-            this.exactBox = first.context.presentation.exactBox === true;
-            this.boxSelectionId = first.context.presentation.boxSelectionId ?? null;
-            const selection = this.boxSelectionId && this.requests.session.readBoxSelection(this.boxSelectionId);
-            this.sources = selection || records.filter(saved => saved.calculation.kind !== "temporal")
+            this.sources = records.filter(saved => saved.calculation.kind !== "temporal")
                 .map(saved => {
                     return {key: saved.context.presentation.key, label: saved.calculation.source.label, source: saved.calculation.source};
                 });
@@ -120,8 +137,6 @@ export class RasterSeriesCalculations {
                 this.pending.set(index, {key: saved.context.presentation.key, calculationInputs: saved.calculation,
                     submitted: true, phase: "recovering", message: "Recovering calculation…"});
             }
-            if (selection) this.requestBoxPreviews(this.formulas.filter(formula => formula.preview), selection.filter(view => view.reread));
-            else this.requestBoxPreviews();
             this.updateSeriesProgress();
         }
         for (const [, client] of clients) if (!retained.some(([, current]) => current === client)) client.stop();
@@ -184,10 +199,7 @@ export class RasterSeriesCalculations {
         this.area = normalized;
         this.areaLabel = label;
         this.pixelPoint = point;
-        if (inputsChanged && !reuseCompleted) {
-            this.exactBox = false;
-            this.resetResultsForChangedInputs(formulasChanged);
-        }
+        if (inputsChanged && !reuseCompleted) this.resetResultsForChangedInputs(formulasChanged);
         else this.onChange();
     }
 
@@ -211,7 +223,7 @@ export class RasterSeriesCalculations {
         if (this.temporalMode) this.resetResultsForChangedInputs(false);
     }
 
-    /** Start incomplete inputs when shown and keep submitted work running when hidden.
+    /** Start unfinished work when shown and cancel interactive box work when hidden.
      * Call when the Raster series panel opens or closes.
      * Cancellation stays paused until inputs change; completed values remain available.
      * @param {boolean} visible Whether the Raster series panel is active.
@@ -220,6 +232,7 @@ export class RasterSeriesCalculations {
     updateCalculationForPanelVisibility(visible) {
         if (this.active === visible) return;
         this.active = visible;
+        if (!visible && this.isInteractiveBox && (this.busy || this.pending.size)) this.cancelRemainingRasters();
         if (visible && !this.complete && !this.hasCapturedInputs && !this.paused) this.scheduleRemainingCalculations();
     }
 
@@ -227,14 +240,13 @@ export class RasterSeriesCalculations {
      * Keep completed values separately for the faded previous plot. Cancel pending
      * work so each replacement is validated by its submission endpoint.
      * @param {boolean} debounce Whether changed formulas must wait for editing to pause.
-     * @param {Set<string>} [keepJobs] Completed custom statistics still used alongside retained exact previews.
      * @return {void}
      */
-    resetResultsForChangedInputs(debounce, keepJobs) {
+    resetResultsForChangedInputs(debounce) {
         if (this.results.size) this.previousResults = new Map(this.results);
         if (this.temporalResult) this.previousTemporalResult = this.temporalResult;
         this.temporalResult = null;
-        this.cancelRemainingRasters(false, keepJobs);
+        this.cancelRemainingRasters();
         this.results = new Map();
         this.complete = false;
         if (this.active) this.scheduleRemainingCalculations(debounce || this.temporalMode);
@@ -246,10 +258,9 @@ export class RasterSeriesCalculations {
      * Processing to cancel all of this series' submitted jobs. Completed results
      * remain available; executors retain jobs still needing cancellation recovery.
      * @param {boolean} [pause=false] User cancellation waits for another input edit before restarting.
-     * @param {Set<string>} [keepJobs] Completed jobs whose tab records are still part of an exact comparison.
      * @return {void} Cancellation is requested here and acknowledged asynchronously.
      */
-    cancelRemainingRasters(pause = false, keepJobs) {
+    cancelRemainingRasters(pause = false) {
         this.hasCapturedInputs = false;
         this.paused = pause;
         this.version++;
@@ -263,13 +274,10 @@ export class RasterSeriesCalculations {
         this.temporalWork = null;
         this.progress.clear();
         this.busy = false;
-        if (this.boxSelectionId) {
-            this.requests.session.clearBoxSelection();
-            this.boxSelectionId = null;
-        }
         for (const client of this.clients.values()) {
-            if (!client.snapshot.unfinishedCalculation && keepJobs?.has(client.snapshot.completedJob?.jobId)) continue;
+            const retryBoxCancellation = client.snapshot.recoverable && client.snapshot.unfinishedCalculation.context.automatic;
             client.stop();
+            if (retryBoxCancellation) void client.retry();
         }
         this.message = "Calculation cancelled. Change inputs to start again.";
         this.onChange();
@@ -290,46 +298,26 @@ export class RasterSeriesCalculations {
             return;
         }
         this.paused = false;
-        this.message = debounce ? "Waiting for edits to finish…" : "Submitting calculations…";
+        this.message = debounce ? "Waiting for edits to finish…" : this.isInteractiveBox ? "Reading pixels in the sampling box…" : "Submitting calculations…";
         this.busy = true;
         this.timer = this.clock.setTimeout(() => void this.calculateRemainingRasters(false), debounce ? 700 : 0);
         this.onChange();
     }
 
-    /** Select built-in formulas that can share this box's interactive read.
-     * @return {Object[]} Previewable formulas in display order, or none for exact calculations.
-     */
-    get previewFormulas() {
-        return !this.temporalMode && this.area?.kind === "samplingBox" && !this.exactBox
-            ? this.formulas.filter(formula => formula.preview) : [];
-    }
-
-    /** Calculate the selected box statistics exactly using the existing Processing request.
-     * Area replacement restores automatic estimates and cancels the old job.
-     * @return {void}
-     */
-    calculateExactBoxStatistics() {
-        if (!this.previewFormulas.length) return;
-        const completePreviews = [...this.results].filter(([, result]) =>
-            result.boxPreview?.method === "exact" || result.boxPreview?.outside);
-        this.exactBox = true;
-        this.resetResultsForChangedInputs(false, new Set(completePreviews.flatMap(([, result]) => result.job ? [result.job.jobId] : [])));
-        this.results = new Map(completePreviews);
-        this.onChange();
-    }
+    /** @return {boolean} Whether these layers are sampled at a clicked box and should stop when the tool closes. */
+    get isInteractiveBox() { return !this.temporalMode && this.area?.kind === "samplingBox"; }
 
     /** Request all selected preview statistics once per original raster, including duplicate map views.
-     * Every read for these inputs shares a cancellation signal. Exact jobs run independently.
-     * @param {Object[]} [formulas=this.previewFormulas] Captured previewable formulas in request order.
-     * @param {Object[]} [selected=this.sources] Selected map views that need an interactive read.
+     * Reads share a cancellation signal. Each source can start its native job as soon as its own preview returns.
+     * @param {Object[]} formulas Captured previewable formulas in request order.
+     * @param {Object[]} selected Selected map views that need an interactive read.
      * @return {void}
      */
-    requestBoxPreviews(formulas = this.previewFormulas, selected = this.sources) {
-        if (!formulas.length) return;
+    requestBoxPreviews(formulas, selected) {
         const groups = new Map();
         for (const source of selected) {
             const identity = rasterSourceKey(source);
-            if (this.results.get(source.key)?.boxPreview || this.pendingPreviews.has(identity)) continue;
+            if (this.pendingPreviews.has(identity)) continue;
             if (!groups.has(identity)) groups.set(identity, []);
             groups.get(identity).push(source);
         }
@@ -340,21 +328,18 @@ export class RasterSeriesCalculations {
         }
     }
 
-    /** Publish one original raster's preview to every selected view of that source.
+    /** Publish one original raster's preview and submit any formulas still needing original pixels.
      * @param {string} identity Canonical original raster identity.
      * @param {Object[]} sources Selected views of the same original raster.
      * @param {Object[]} formulas Captured preview descriptors and exact expressions in request order.
      * @param {AbortSignal} signal Canceled on replacement, explicit cancellation or teardown.
-     * @return {Promise<void>} Current values or a source-specific error have been displayed.
+     * @return {Promise<void>} Current values, a source-specific failure, or progress toward an exact result.
      */
     async readBoxPreviewForSource(identity, sources, formulas, signal) {
         const area = this.area;
         let boxPreview;
         try {
             const response = await this.readBoxPreview(sources[0], area.samplingBox, formulas.map(f => f.preview), signal);
-            if (this.exactBox && response.method !== "exact") {
-                throw new Error("The exact result could not be read. Choose Retry failed rasters to try again.");
-            }
             boxPreview = {method: response.method, rows: new Map(formulas.map((f, i) => [f.expression, response.values[i]]))};
         } catch (error) {
             boxPreview = {method: "unavailable", rows: new Map(), error: error.message,
@@ -365,17 +350,17 @@ export class RasterSeriesCalculations {
         for (const source of sources) {
             this.results.set(source.key, {calculationInputs: {area, calculations: []}, ...this.results.get(source.key), boxPreview});
         }
-        this.updateSeriesProgress();
+        this.calculateRemainingRasters(false, sources);
     }
 
     /** Calculate a temporal interval or submit all unfinished ordinary rasters.
-     * An explicit retry replaces failed rows, including exact results originally
-     * read through the sampling-box preview. Active requests continue, and
-     * uncertain submissions require Recover first.
+     * Each box preview dispatches only its own unfinished statistics. A bounded
+     * exact read can supply built-ins and the other formulas share one native job.
      * @param {boolean} [retryFailures=true] Retry failed rows when explicitly requested.
+     * @param {Object[]} [sources=this.sources] Raster views to dispatch after a preview or input change.
      * @return {void} Request dispatch, not calculation completion.
      */
-    calculateRemainingRasters(retryFailures = true) {
+    calculateRemainingRasters(retryFailures = true, sources = this.sources) {
         this.clock.clearTimeout(this.timer);
         if (!this.active || this.dispatching) return;
         this.paused = false;
@@ -392,11 +377,9 @@ export class RasterSeriesCalculations {
         }
         const version = this.version;
         this.hasCapturedInputs = true;
-        const failedExactPreviewKeys = new Set();
         if (retryFailures) {
             for (const [key, result] of this.results) {
                 if (result.boxPreview?.error && !result.boxPreview.outside) {
-                    if (this.exactBox) failedExactPreviewKeys.add(key);
                     delete result.boxPreview;
                 }
                 if (result.error) {
@@ -407,51 +390,40 @@ export class RasterSeriesCalculations {
         }
         this.busy = this.dispatching = true;
         try {
-            const previews = this.previewFormulas;
-            const jobFormulas = this.formulas.filter(formula => !previews.includes(formula));
-            if (failedExactPreviewKeys.size) {
-                this.requestBoxPreviews(this.formulas.filter(formula => formula.preview),
-                    this.sources.filter(source => failedExactPreviewKeys.has(source.key)));
-            } else this.requestBoxPreviews(previews);
-            if (!jobFormulas.length) {
-                this.dispatching = false;
-                this.updateSeriesProgress();
-                return;
-            }
-            const formulas = jobFormulas.map(formula => ({ label: "stat-" + formula.id, expression: formula.expression.trim() }));
-            const firstCalculationInputs = calculationIntent({ source: this.getRasterReference(this.sources[0]), area: this.area,
-                calculations: formulas, pixelPoint: this.pixelPoint });
-            if (this.exactBox && !this.boxSelectionId) {
-                const previewKeys = new Set([...this.results].filter(([, result]) => result.boxPreview &&
-                    (result.job || jobFormulas.every(formula => formula.preview))).map(([key]) => key));
-                if (previewKeys.size && previewKeys.size < this.sources.length) {
-                    this.boxSelectionId = this.requests.session.saveBoxSelection(this.sources.map(source =>
-                        ({key: source.key, source: this.getRasterReference(source), reread: previewKeys.has(source.key)})));
-                }
-            }
+            const previews = this.isInteractiveBox ? this.formulas.filter(formula => formula.preview) : [];
+            const formulasWithoutPreview = this.formulas.filter(formula => !formula.preview);
+            const orderedKeys = this.sources.map(source => source.key).sort();
+            const sourcesNeedingPreview = [];
             // Record all identities before submission can synchronously notify listeners.
             const additions = [];
-            for (const source of this.sources) {
+            for (const source of sources) {
                 const result = this.results.get(source.key);
-                if (result?.job || result?.error || [...this.pending.values()].some(request => request.key === source.key)) continue;
-                if (this.exactBox && jobFormulas.every(formula => formula.preview) &&
-                    (result?.boxPreview || this.pendingPreviews.has(rasterSourceKey(source)))) continue;
-                const index = this.sources.map(source => source.key).sort().indexOf(source.key);
+                const index = orderedKeys.indexOf(source.key);
+                if (result?.job || result?.error || result?.boxPreview?.error || this.pending.has(index)) continue;
+                if (previews.length && !result?.boxPreview) {
+                    sourcesNeedingPreview.push(source);
+                    continue;
+                }
+                const jobFormulas = result?.boxPreview?.method === "exact" ? formulasWithoutPreview : this.formulas;
+                if (!jobFormulas.length) continue;
+                const calculationInputs = calculationIntent({ source: this.getRasterReference(source), area: this.area,
+                    calculations: jobFormulas.map(({id, expression}) => ({label: "stat-" + id, expression: expression.trim()})),
+                    pixelPoint: this.pixelPoint });
                 const client = this.getOrCreateRasterExecutor(index);
-                const request = { key: source.key, calculationInputs: calculationIntent({ ...firstCalculationInputs, source: this.getRasterReference(source) }),
+                const request = { key: source.key, calculationInputs,
                     submitted: true, previousJobId: client.snapshot.completedJob?.jobId,
-                    phase: "submitting", message: "Submitting calculation…" };
-                this.pending.set(index, request);
-                additions.push([client, request]);
+                    phase: "submitting", message: this.isInteractiveBox ? "Starting exact statistics…" : "Submitting calculation…" };
+                additions.push({index, client, request, names: jobFormulas.map(formula => formula.label)});
             }
-            for (const [client, request] of additions) {
+            for (const {index, request} of additions) this.pending.set(index, request);
+            this.requestBoxPreviews(previews, sourcesNeedingPreview);
+            for (const {client, request, names} of additions) {
                 if (version !== this.version) return;
-                const presentation = {key: request.key, names: jobFormulas.map(formula => formula.label)};
-                const previewFormulas = this.formulas.filter(formula => formula.preview).map(({id, label, preview}) =>
-                    ({id, label, preview}));
-                if (previewFormulas.length) Object.assign(presentation, {previewFormulas, exactBox: this.exactBox});
-                if (this.boxSelectionId) presentation.boxSelectionId = this.boxSelectionId;
-                client.submit(request.calculationInputs, {automatic: false, presentation});
+                const presentation = {key: request.key, names};
+                if (!this.isInteractiveBox) {
+                    presentation.previewFormulas = this.formulas.filter(formula => formula.preview).map(({id, preview}) => ({id, preview}));
+                }
+                client.submit(request.calculationInputs, {automatic: this.isInteractiveBox, presentation});
             }
             this.dispatching = false;
             this.updateSeriesProgress();
@@ -545,19 +517,28 @@ export class RasterSeriesCalculations {
                 }
                 this.updateSeriesProgress(); return;
             }
-            this.results.set(request.key, { ...this.results.get(request.key), exactBox: this.exactBox,
+            this.results.set(request.key, { ...this.results.get(request.key),
                 job: state.completedJob, calculationInputs: request.calculationInputs });
             this.pending.delete(index);
         } else if (state.recoverable) {
             request.phase = "recovery"; request.message = state.message;
         } else if (state.admission === "retry" || (request.submitted && state.isIdle && !state.unfinishedCalculation)) {
-            this.results.set(request.key, { ...this.results.get(request.key), exactBox: this.exactBox,
+            this.results.set(request.key, { ...this.results.get(request.key),
                 calculationInputs: request.calculationInputs, error: state.message || "No result returned." });
             this.pending.delete(index);
         } else {
             request.phase = state.phase;
-            request.message = state.currentJob ? describeJobProgress(state.currentJob) : state.message;
-            request.work = state.phase === "cancelling" ? null : state.currentJob?.progress ?? null;
+            if (this.isInteractiveBox && state.unfinishedCalculation && !matchesCalculationInputs(state.unfinishedCalculation.calculation)) {
+                request.message = "Waiting for the previous calculation to stop…";
+                request.work = null;
+            } else if (this.isInteractiveBox && state.currentJob && state.phase !== "cancelling") {
+                request.message = describeBoxJobProgress(state.currentJob, request);
+                request.work = state.currentJob.progress;
+            } else {
+                request.message = this.isInteractiveBox && state.phase === "submitting"
+                    ? "Starting exact statistics from the original pixels…" : state.message;
+                request.work = state.phase === "cancelling" ? null : state.currentJob?.progress ?? null;
+            }
         }
         this.updateSeriesProgress();
     }
@@ -591,7 +572,7 @@ export class RasterSeriesCalculations {
      */
     updateSeriesProgress() {
         this.temporalWork = this.temporalMode ? [...this.pending.values()][0]?.work ?? null : null;
-        this.progress = new Map([...this.pending.values()].map(request => [request.key, { phase: request.phase, message: request.message }]));
+        this.progress = new Map([...this.pending.values()].map(request => [request.key, { phase: request.phase, message: request.message, work: request.work }]));
         this.busy = this.dispatching || this.pendingPreviews.size > 0 || [...this.pending.values()].some(request => request.phase !== "recovery");
         this.complete = this.temporalMode ? !!this.temporalResult : !!this.sources.length && !this.busy && !this.pending.size && this.results.size === this.sources.length;
         if (this.temporalMode) {
@@ -605,6 +586,11 @@ export class RasterSeriesCalculations {
             this.message = this.commonError || (this.hasErrors ? "Some rasters failed. Retry failed rasters to try again." : "Raster series complete.");
         } else if (this.needsRecovery) {
             this.message = "Recover interrupted requests to confirm or cancel the same jobs safely. Other rasters can continue.";
+        } else if (this.isInteractiveBox && this.busy) {
+            const requests = [...this.pending.values()];
+            const current = requests.find(request => request.phase === "calculating") ?? requests[0];
+            this.message = current ? (this.sources.length > 1 ? current.calculationInputs.source.label + " · " : "") + current.message
+                : "Reading pixels in the sampling box…";
         } else this.message = this.busy ? "Calculating rasters; results appear as each finishes." : "Choose rasters and a sample area.";
         this.onChange();
     }
@@ -633,10 +619,11 @@ export class RasterSeriesCalculations {
         else this.updateSeriesProgress();
     }
 
-    /** Detach observers, preserving unfinished submissions for recovery after reload.
+    /** Cancel interactive box work and detach observers for background submissions.
      * @return {void}
      */
     destroy() {
+        if (this.isInteractiveBox && (this.busy || this.pending.size)) this.cancelRemainingRasters();
         this.clock.clearTimeout(this.timer);
         this.resultAbort?.abort();
         this.previewAbort?.abort();

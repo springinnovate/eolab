@@ -469,7 +469,7 @@ test("a waiting Sum plot shows raster stack progress until its first result arri
     } finally { h.close(); }
 });
 
-test("native results wait for each sampling-box preview before its raster counts as complete", async () => {
+test("each raster finishes its box statistics independently of slower preview reads", async () => {
     const previews = new Map();
     const h = fixture({readBoxPreview(source) {
         const reply = deferred();
@@ -481,14 +481,17 @@ test("native results wait for each sampling-box preview before its raster counts
         h.controller.addFormula("min");
         h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 1255}});
         await h.open();
-        await h.finish(); await h.finish();
-        assert.deepEqual(h.view.state.rows.map(row => row.state), ["waiting", "value", "waiting", "value"]);
+        assert.deepEqual(h.view.state.rows.map(row => row.state), ["waiting", "waiting", "waiting", "waiting"]);
         assertProgress(0);
         previews.get("2").resolve({method: "exact", values: [{value: null, unit: "m"}]}); await flush();
         assert.equal(h.view.state.rows[2].state, "no_valid_data");
+        assert.deepEqual(h.server.values().next().value.calculations, [{label: "stat-2", expression: "min(a)"}]);
+        await h.finish("ready", false, "2");
         assertProgress(1);
         previews.get("1").resolve({method: "estimated", values: [{value: 0, unit: "m"}]}); await flush();
         assert.equal(h.view.state.rows[0].value, 0);
+        assertProgress(1);
+        await h.finish("ready", false, "1");
         assertProgress(null);
     } finally { h.close(); }
 });
@@ -514,6 +517,30 @@ test("a finished preview stays partial through native recovery and cancellation"
         h.view.actions.onCancel(); await h.finish("cancelled");
         assertProgress(1);
         assert.equal(h.view.state.rows[0].value, 0);
+    } finally { h.close(); }
+});
+
+test("leaving the box recovers a lost acceptance just to cancel the original job", async () => {
+    const h = fixture({readBoxPreview: async () => ({method: "unavailable", values: [{value: null, unit: null}]})});
+    const submit = h.api.submitCalculation;
+    const attempts = [];
+    h.api.submitCalculation = async request => {
+        attempts.push(request.requestId);
+        const job = await submit(request);
+        if (attempts.length === 1) throw Error("Response lost");
+        return job;
+    };
+    try {
+        h.controller.updateAvailableRasters([source("1")]);
+        h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 1255}});
+        await h.open();
+        assert.equal(h.area.needsRecovery, true);
+        h.controller.updateSamplingForPanelVisibility(false); await flush();
+        const [job] = h.server.values();
+        assert.deepEqual(attempts, [job.requestId, job.requestId]);
+        assert.deepEqual(h.requests.filter(([kind]) => kind === "cancel"), [["cancel", job.jobId]]);
+        await h.finish("cancelled");
+        assert.deepEqual(h.storage.savedClientNames(), []);
     } finally { h.close(); }
 });
 
@@ -1351,7 +1378,7 @@ test("zooming to filtered features preserves statistics inputs and rejects obsol
     } finally {globalThis.fetch = originalFetch; c.close(); h.close();}
 });
 
-test("sampling-box statistics use one read per raster, cancel together and run exact only on request", async () => {
+test("sampling-box statistics share a preview and automatically refine only estimates", async () => {
     const reads = [];
     const h = fixture({readBoxPreview(source, box, statistics, signal) {
         const reply = deferred();
@@ -1375,20 +1402,19 @@ test("sampling-box statistics use one read per raster, cancel together and run e
     assert.equal(h.view.state.rows[0].statisticLabel, "Estimated mean");
     assert.equal(h.view.state.rows[0].value, 0);
     const assertProgress = assertRasterProgress(h);
-    assertProgress(1);
+    assertProgress(0);
     reads[3].reply.resolve({method: "exact", values: [{value: 18, unit: "USD"}, ...values.slice(1)]}); await flush();
-    assertProgress(null);
+    assertProgress(1);
     const names = ["mean", "standard deviation", "percent above 10", "percent above -2.5"];
     assert.deepEqual(h.view.state.rows.map(row => row.statisticLabel), ["Estimated", "Exact"].flatMap(method => names.map(name => method + " " + name)));
-    assert.ok(h.view.state.area.canCalculateExactStatistics);
+    assert.deepEqual(h.view.state.rows.slice(0, 4).map(row => [row.rawValue, row.unit]), [["0","USD"], ["3","USD"], ["12","%"], ["75","%"]]);
+    assert.equal(h.view.state.canDownload, false);
+    assert.equal(h.requests.filter(([kind]) => kind === "submit").length, 1);
+    const jobId = await h.finish();
+    assertProgress(null);
     const csv = csvParse(h.controller.exportCsv());
     assert.deepEqual(csv.filter(row => row.formula === "mean(a)").map(row => [row.statistic, row.method, row.value, row.job_id]),
-        [["Estimated mean", "estimated", "0", ""], ["Exact mean", "exact", "18", ""]]);
-    assert.deepEqual(csv.slice(0, 4).map(row => [row.value, row.unit]), [["0","USD"], ["3","USD"], ["12","%"], ["75","%"]]);
-    assert.equal(h.requests.filter(([kind]) => kind === "submit").length, 0);
-    h.view.actions.onExactStatistics(); await h.tick();
-    assert.equal(h.requests.filter(([kind]) => kind === "submit").length, 1);
-    await h.finish();
+        [["Exact mean", "exact", "-123.4567890123456789", jobId], ["Exact mean", "exact", "18", ""]]);
     assert.ok(h.view.state.rows.every(row => row.method === "exact"));
     assert.deepEqual(h.view.state.rows.slice(0, 4).map(row => row.unit), ["USD","USD","%","%"]);
     h.controller.setArea(selection(-95)); await h.tick();
@@ -1396,12 +1422,15 @@ test("sampling-box statistics use one read per raster, cancel together and run e
     h.close();
 });
 
-test("exact statistics show each band unit in the values table and CSV when previews are incomplete", async () => {
+test("exact statistics show each band unit in Values and CSV after a slow preview or retry", async () => {
     const units = new Map([["estimated", "m"], ["pending", "K"], ["failed", "mg/kg"], ["unitless", null]]);
     const pending = deferred();
+    let failed = true;
+    const unavailable = {method: "unavailable", values: Array(3).fill({value: null, unit: null})};
     const h = fixture({readBoxPreview: async source => {
-        if (source.key === "failed") throw new Error("Preview unavailable");
-        if (source.key !== "estimated") return pending.promise;
+        if (source.key === "failed" && failed) { failed = false; throw new Error("Source read failed"); }
+        if (source.key === "pending") return pending.promise;
+        if (source.key !== "estimated") return unavailable;
         return {method: "estimated", values: [{value: 1, unit: "m"}, {value: 2, unit: "m"}, {value: 30, unit: "%"}]};
     }});
     const c = samplingComposition(h);
@@ -1411,14 +1440,18 @@ test("exact statistics show each band unit in the values table and CSV when prev
         h.controller.addFormula("percent");
         h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 1255}});
         await h.open();
-        c.presentation.draw(h.view.state);
-        const exact = c.document.querySelector("#raster-series-exact-statistics");
-        assert.equal(exact.hidden, false);
-        exact.dispatchEvent(new Event("click")); await h.tick();
-        for (const job of h.server.values()) {
+        pending.resolve(unavailable); await flush();
+        /** @param {Object} job Pending native job for one selected raster. @return {Promise<void>} Its result is visible. */
+        const finishWithBandUnit = async job => {
             job.grid = {...job.grid, storedUnit: units.get(job.sources.a.itemId)};
             await h.finish("ready", false, job.sources.a.itemId);
-        }
+        };
+        for (const job of h.server.values()) await finishWithBandUnit(job);
+        c.presentation.draw(h.view.state);
+        assert.equal(h.view.state.rows.find(row => row.key === "failed").errorMessage, "Source read failed");
+        c.document.querySelector("#raster-series-retry").dispatchEvent(new Event("click")); await flush();
+        await finishWithBandUnit([...h.server.values()].find(job => job.sources.a.itemId === "failed"));
+        c.presentation.draw(h.view.state);
         c.presentation.valuesButton.dispatchEvent(new Event("click"));
         c.presentation.download.dispatchEvent(new Event("click"));
         const expected = [...units].flatMap(([id, unit]) => [
@@ -1436,21 +1469,26 @@ test("exact statistics show each band unit in the values table and CSV when prev
     } finally { c.close(); h.close(); }
 });
 
-test("a custom mean remains exact alongside an unavailable built-in estimate", async () => {
+test("an unavailable box estimate starts exact statistics without another click", async () => {
     const h = fixture({readBoxPreview: async () => ({method: "unavailable", values: [{value: null, unit: null}]})});
     h.grid.storedUnit = "K";
+    h.controller.updateAvailableRasters([source("human-footprint")]);
     h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 1255}});
+    await h.open();
+    assert.equal(h.view.state.busy, true, "an unavailable estimate should keep the calculation running");
+    assert.equal(h.view.state.rows[0].state, "waiting");
+    assert.match(h.view.state.message, /exact/i);
+    assert.equal(h.server.size, 1);
+    await h.finish();
+    assert.deepEqual(h.view.state.rows.map(row => [row.statisticLabel, row.rawValue, row.unit]),
+        [["Exact mean", "-123.4567890123456789", "K"]]);
     h.controller.addFormula("custom");
     h.controller.editFormula(2, {label: "My exact formula", expression: "mean(a)"});
-    await h.open();
-    for (const [, intent] of h.requests.filter(([kind]) => kind === "submit")) {
-        assert.deepEqual(intent.calculations, [{label: "stat-2", expression: "mean(a)"}]);
-    }
-    await h.finish(); await h.finish();
+    await h.tick(700);
+    await h.finish();
     assert.deepEqual(h.view.state.rows.slice(0, 2).map(row => [row.state, row.method]),
-        [["error", "unavailable"], ["value", null]]);
+        [["value", "exact"], ["value", null]]);
     assert.equal(h.view.state.rows[1].unit, "");
-    assert.ok(h.view.state.area.canCalculateExactStatistics);
     h.close();
 });
 
@@ -1465,9 +1503,11 @@ test("standard deviation and threshold percentage share a preview without select
     h.controller.removeFormula(1);
     h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 1255}});
     await h.open();
-    assert.equal(h.requests.filter(([kind]) => kind === "submit").length, 0, "previewable area statistics should not launch native jobs");
+    assert.equal(h.requests.filter(([kind]) => kind === "submit").length, 2);
     assert.deepEqual(reads.map(read => read.statistics), Array(2).fill(["stdev", {percentAbove: 10}]));
     assert.deepEqual(h.view.state.rows.slice(0, 2).map(row => [row.value, row.method]), [[3,"estimated"], [25,"estimated"]]);
+    await h.finish(); await h.finish();
+    assert.ok(h.view.state.rows.every(row => row.method === "exact"));
     h.close();
 });
 
@@ -1486,7 +1526,7 @@ test("duplicate views share a raster preview while maximum runs exactly and retr
     assertProgress(0);
     assert.deepEqual(h.view.state.rows.map(row => row.state), ["value", "waiting", "value", "waiting"]);
     for (const [, intent] of h.requests.filter(([kind]) => kind === "submit")) {
-        assert.deepEqual(intent.calculations, [{label: "stat-2", expression: "max(a)"}]);
+        assert.deepEqual(intent.calculations, [{label: "stat-1", expression: "mean(a)"}, {label: "stat-2", expression: "max(a)"}]);
     }
     await h.finish("failed");
     assertProgress(1);
@@ -1498,123 +1538,136 @@ test("duplicate views share a raster preview while maximum runs exactly and retr
     await h.finish();
     assertProgress(null);
     assert.deepEqual(h.view.state.rows.map(row => [row.state, row.method]), [
-        ["value", "estimated"], ["value", null], ["value", "estimated"], ["value", null],
+        ["value", "exact"], ["value", null], ["value", "exact"], ["value", null],
     ]);
     h.close();
 });
 
-test("reloading an exact box calculation restores the chosen threshold, units and pending jobs", async () => {
-    const h = fixture({readBoxPreview: async () => ({method: "estimated", values: [{value: 1, unit: "m"}, {value: 20, unit: "%"}]})});
-    h.grid.storedUnit = "m";
-    h.controller.addFormula("percent");
-    h.controller.editFormula(2, {threshold: 4.5});
-    h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 1255}});
-    await h.open();
-    h.view.actions.onExactStatistics(); await h.tick();
-    const originals = [...h.server.values()];
-    h.close();
-    const restored = fixture({}, h.data);
-    for (const job of originals) restored.server.set(job.jobId, job);
-    await restored.controller.start();
-    await restored.finish(); await restored.finish();
-    assert.deepEqual(restored.view.state.rows.slice(0, 2).map(row => [row.statisticLabel, row.unit]),
-        [["Exact mean", "m"], ["Exact percent above 4.5", "%"]]);
-    assert.equal(restored.requests.filter(([kind]) => kind === "submit").length, 0);
-    restored.close();
+test("moving the box and leaving Raster statistics cancel pending reads and submitted exact jobs", async () => {
+    const reads = [];
+    const h = fixture({readBoxPreview(source, box, statistics, signal) {
+        const reply = deferred(); reads.push({box, signal, reply}); return reply.promise;
+    }});
+    /** @param {number} longitude Placed box center in degrees. @return {Object} Sampling area for the map click. */
+    const selection = longitude => ({kind: "samplingBox", samplingBox: {center: {longitude, latitude: 42}, sideLengthKm: 1000}});
+    const unavailable = {method: "unavailable", values: [{value: null, unit: null}]};
+    try {
+        h.controller.setArea(selection(-93)); await h.open();
+        reads[0].reply.resolve(unavailable); await flush();
+        const first = [...h.server.keys()][0];
+        h.controller.setArea(selection(-94)); await h.tick();
+        assert.equal(reads[1].signal.aborted, true);
+        assert.deepEqual(h.requests.filter(([kind]) => kind === "cancel"), [["cancel", first]]);
+        reads[1].reply.resolve(unavailable); await flush();
+        await h.finish("cancelled");
+        reads[2].reply.resolve(unavailable); await flush();
+        const second = [...h.server.keys()][1];
+        h.controller.updateSamplingForPanelVisibility(false); await flush();
+        assert.equal(reads[3].signal.aborted, true);
+        assert.deepEqual(h.requests.filter(([kind]) => kind === "cancel").at(-1), ["cancel", second]);
+        reads[3].reply.resolve({method: "exact", values: [{value: 999, unit: null}]});
+        await h.finish("ready"); await h.tick();
+        assert.equal(h.server.size, 2);
+        assert.equal(h.view.state.rows.some(row => row.value === 999 || row.method === "exact"), false);
+        assert.equal(h.view.state.busy, false);
+        await h.open();
+        await h.finish();
+        reads.at(-1).reply.resolve({method: "exact", values: [{value: 0, unit: null}]}); await flush();
+        assert.deepEqual(h.view.state.rows.map(row => row.rawValue), ["-123.4567890123456789", "0"]);
+    } finally { h.close(); }
 });
 
-test("reload keeps visible duplicate, empty and outside rasters beside native results", async () => {
+test("reload finishes cancelling a box submission whose acceptance arrived after leaving", async () => {
+    const accepted = deferred();
+    const h = fixture({readBoxPreview: async () => ({method: "estimated", values: [{value: 1, unit: "m"}, {value: 20, unit: "%"}]})});
+    const submit = h.api.submitCalculation;
+    h.api.submitCalculation = async request => { const job = await submit(request); await accepted.promise; return job; };
+    h.controller.updateAvailableRasters([source("1")]);
+    h.controller.addFormula("percent"); h.controller.editFormula(2, {threshold: 4.5});
+    h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 1255}});
+    await h.open();
+    const [job] = h.server.values();
+    assert.equal(job.calculations.length, 2);
+    assert.match(job.calculations[1].expression, /4\.5/);
+    h.controller.updateSamplingForPanelVisibility(false);
+    const saved = new Map(h.data);
+    h.close();
+    accepted.resolve(); await flush();
+
+    const restored = fixture({}, saved);
+    try {
+        restored.server.set(job.jobId, job);
+        await restored.controller.start(); await flush();
+        assert.deepEqual(restored.requests.filter(([kind]) => kind === "cancel"), [["cancel", job.jobId]]);
+        assert.equal(restored.server.size, 1, "recovering the submission key must not create a second job");
+        assert.equal(restored.area.hasCapturedInputs, false);
+        await restored.finish("cancelled");
+        assert.deepEqual(restored.storage.savedClientNames(), []);
+    } finally { restored.close(); }
+});
+
+test("visible duplicate, empty and outside rasters keep their own results beside native jobs", async () => {
     const layers = [source("2"), source("3"), source("1"), {...source("3"), key: "copy", label: "Second view"}, source("empty"), source("outside")];
     const reads = [];
-    const previews = {readBoxPreview: async (layer, box) => {
+    const h = fixture({readBoxPreview: async (layer, box) => {
         reads.push([layer.key, box.center.longitude]);
         if (layer.key === "outside") throw Object.assign(new Error("Box outside raster"), {code: "sampling_box_outside_raster"});
         if (layer.key === "empty") return {method: "exact", values: [{value: null, unit: "cm"}]};
-        const exact = ["3", "copy"].includes(layer.key);
+        const exact = layer.key === "3";
         return {method: exact ? "exact" : "estimated", values: [{value: exact ? 11 : 1, unit: exact ? "cm" : "m"}]};
-    }};
-    const h = fixture(previews);
-    h.grid.storedUnit = "m";
-    h.controller.updateAvailableRasters(layers);
-    h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 1255}});
-    await h.open();
-    h.view.actions.onExactStatistics(); await h.tick();
-    const originals = [...h.server.values()];
-    assert.equal(originals.length, 2);
-    h.close();
-    reads.length = 0;
-    const restored = fixture(previews, h.data);
-    for (const job of originals) restored.server.set(job.jobId, job);
-    const recovery = restored.controller.start();
-    restored.controller.updateAvailableRasters(layers);
-    await recovery;
-    await restored.finish(); await restored.finish();
-    assert.equal(restored.requests.filter(([kind]) => kind === "submit").length, 0);
-    const means = csvParse(restored.controller.exportCsv()).filter(row => row.formula === "mean(a)");
-    assert.deepEqual(means.map(row => row.raster), layers.map(layer => layer.label));
-    assert.deepEqual(means.filter(row => ["1", "2"].includes(row.item_id)).map(row => [row.value, row.unit]),
-        [["-123.4567890123456789", "m"], ["-123.4567890123456789", "m"]]);
-    assert.deepEqual(means.filter(row => row.item_id === "3").map(row => [row.value, row.unit, row.method, row.job_id]),
-        [["11", "cm", "exact", ""], ["11", "cm", "exact", ""]]);
-    assert.deepEqual(means.slice(-2).map(row => [row.status, row.value, row.error]),
-        [["no_valid_data", "", ""], ["error", "", "Box outside raster"]]);
-    assert.deepEqual(reads, [["3", -93], ["empty", -93], ["outside", -93]]);
-    restored.close();
-});
-
-test("reload keeps an exact preview and its previously completed custom statistic", async () => {
-    const previews = {readBoxPreview: async layer => ({method: layer.key === "1" ? "exact" : "estimated", values: [{value: 11, unit: "cm"}]})};
-    const h = fixture(previews);
-    h.controller.addFormula("max");
-    h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 10}});
-    await h.open();
-    const firstMax = await h.finish("ready", false, "1");
-    await h.finish("ready", false, "2");
-    h.view.actions.onExactStatistics(); await h.tick();
-    assert.equal(h.server.size, 3);
-    h.close();
-    const restored = fixture(previews, h.data);
-    for (const [id, job] of h.server) restored.server.set(id, job);
-    await restored.controller.start(); await restored.finish();
-    const rows = csvParse(restored.controller.exportCsv()).filter(row => row.item_id === "1");
-    assert.deepEqual(rows.map(row => [row.formula, row.value, row.job_id]),
-        [["mean(a)", "11", ""], ["max(a)", "-123.4567890123456789", firstMax]]);
-    assert.equal(restored.requests.filter(([kind]) => kind === "submit").length, 0);
-    restored.close();
-});
-
-for (const withMaximum of [false, true]) for (const failure of ["error", "estimated", "unavailable"]) {
-    test(`retry a recovered exact peer after ${failure}, ${withMaximum ? "retaining its maximum" : "without a native job"}`, async () => {
-        const exact = {method: "exact", values: [{value: 7, unit: "cm"}]};
-        const estimate = {method: "estimated", values: [{value: 20, unit: "cm"}]};
-        const h = fixture({readBoxPreview: async layer => layer.key === "1" ? exact : estimate});
-        if (withMaximum) h.controller.addFormula("max");
-        h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: 8, latitude: 14}, sideLengthKm: 75}});
+    }});
+    try {
+        h.grid.storedUnit = "m";
+        h.controller.updateAvailableRasters(layers);
+        h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: -93, latitude: 42}, sideLengthKm: 1255}});
         await h.open();
-        const maximumJob = withMaximum ? await h.finish("ready", false, "1") : null;
-        if (withMaximum) await h.finish("ready", false, "2");
-        h.view.actions.onExactStatistics(); await h.tick(); h.close();
+        assert.equal(h.server.size, 2);
+        await h.finish(); await h.finish();
+        const means = csvParse(h.controller.exportCsv());
+        assert.deepEqual(means.map(row => row.raster), layers.map(layer => layer.label));
+        assert.deepEqual(means.filter(row => ["1", "2"].includes(row.item_id)).map(row => [row.value, row.unit]),
+            [["-123.4567890123456789", "m"], ["-123.4567890123456789", "m"]]);
+        assert.deepEqual(means.filter(row => row.item_id === "3").map(row => [row.value, row.unit, row.method, row.job_id]),
+            [["11", "cm", "exact", ""], ["11", "cm", "exact", ""]]);
+        assert.deepEqual(means.slice(-2).map(row => [row.status, row.value, row.error]),
+            [["no_valid_data", "", ""], ["error", "", "Box outside raster"]]);
+        assert.equal(means.at(-1).method, "unavailable");
+        assert.deepEqual(reads, [["2", -93], ["3", -93], ["1", -93], ["empty", -93], ["outside", -93]]);
+    } finally { h.close(); }
+});
 
-        const retry = deferred(), reads = [];
-        const restored = fixture({readBoxPreview: async (layer, box) => {
-            reads.push([layer.key, box.center.longitude]);
-            if (reads.length > 1) return retry.promise;
-            if (failure === "error") throw new Error("Source read failed.");
-            return failure === "estimated" ? estimate : {method: "unavailable", values: [{value: null, unit: "cm"}]};
-        }}, h.data);
-        for (const [id, job] of h.server) restored.server.set(id, job);
-        try {
-            await restored.controller.start(); await restored.open(); await restored.finish();
-            assert.equal(restored.view.state.area.hasErrors, true);
-            restored.view.actions.onRetry(); await flush();
-            assert.deepEqual(reads, [["1", 8], ["1", 8]]);
-            assert.equal(restored.view.state.busy, true);
-            retry.resolve(exact); await flush();
-            assert.equal(restored.view.state.area.hasErrors, false);
-            const rows = csvParse(restored.controller.exportCsv()).filter(row => row.item_id === "1");
-            assert.deepEqual([rows[0].value, rows[0].unit, rows[0].method, rows[0].job_id], ["7", "cm", "exact", ""]);
-            if (withMaximum) assert.deepEqual([rows[1].value, rows[1].job_id], ["-123.4567890123456789", maximumJob]);
-            assert.equal(restored.requests.filter(([kind]) => kind === "submit").length, 0);
-        } finally { restored.close(); }
-    });
-}
+test("a single box shows measured reading progress and an ETA only after blocks advance", async () => {
+    const preview = deferred();
+    const h = fixture({readBoxPreview: () => preview.promise});
+    const c = samplingComposition(h);
+    try {
+        h.controller.updateAvailableRasters([source("footprint")]);
+        h.controller.setArea({kind: "samplingBox", samplingBox: {center: {longitude: 89.5, latitude: 24}, sideLengthKm: 1000}});
+        await h.open();
+        const view = c.presentation;
+        view.draw(h.view.state);
+        assert.equal(view.plotProgress.hidden, false);
+        assert.match(view.plotProgressDetail.textContent, /Reading pixels/);
+        assert.equal(view.plotProgressBar.getAttribute("value"), null);
+        preview.resolve({method: "unavailable", values: [{value: null, unit: null}]}); await flush();
+        const [job] = h.server.values();
+        Object.assign(job, {status: "queued", progress: {phase: "queued"}});
+        await h.jobs.refresh(); await flush(); view.draw(h.view.state);
+        assert.match(view.plotProgressDetail.textContent, /Waiting to calculate exact statistics/);
+        assert.equal(view.plotProgressBar.getAttribute("value"), null);
+        const start = Date.UTC(2026, 11, 1);
+        for (const [elapsed, completed, eta] of [[0, 0, false], [1000, 1, false], [5000, 3, true], [10000, 9, false]]) {
+            Object.assign(job, {status: "running", progress: {phase: "calculating", completedBlocks: completed, totalBlocks: 9},
+                updatedAt: new Date(start + elapsed).toISOString()});
+            await h.jobs.refresh(); await flush(); view.draw(h.view.state);
+            assert.equal(view.plotProgress.hidden, false);
+            assert.equal(view.plotProgressBar.getAttribute("max"), "9");
+            assert.equal(view.plotProgressBar.getAttribute("value"), String(completed));
+            assert.equal(view.plotProgressDetail.textContent.includes("about 10 seconds left to read"), eta);
+            if (!eta) assert.doesNotMatch(view.plotProgressDetail.textContent, /left to read/);
+        }
+        await h.finish(); view.draw(h.view.state);
+        assert.equal(view.plotProgress.hidden, true);
+        assert.equal(c.document.querySelector("#raster-series-method").textContent, "Exact");
+    } finally { c.close(); h.close(); }
+});

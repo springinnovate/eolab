@@ -715,10 +715,14 @@ export class ProcessingApiClient {
         return validateJob(await this.request(`/jobs/${validateProcessingId(id)}/deletion/dismiss`, "POST", {deletionId: validateProcessingId(deletionId)}));
     }
 
-    /** Cancel an owned active job. @param {string} id Job ID. @return {Promise<Object>} Updated job. */
+    /** Cancel an owned active job, including when its browser page is leaving.
+     * @param {string} id Owned job ID.
+     * @return {Promise<Object>} Updated job.
+     * @throws {ProcessingRequestError|Error} If the session, ID, transport or cancellation fails.
+     */
     async cancelJob(id) {
         await this.ensureSession();
-        return this.request(`/jobs/${validateProcessingId(id)}/cancel`, "POST");
+        return this.request(`/jobs/${validateProcessingId(id)}/cancel`, "POST", undefined, undefined, {keepalive: true});
     }
 
     /** Revoke an owned terminal result. @param {string} id Job ID. @return {Promise<Object>} Updated job. */
@@ -732,12 +736,13 @@ export class ProcessingApiClient {
      * HTTP completion does not imply that a job is ready.
      * @param {string} path Owned endpoint suffix. @param {string} [method="GET"] HTTP method.
      * @param {Object|undefined} body JSON input. @param {AbortSignal|undefined} signal Request cancellation.
+     * @param {{keepalive?:boolean}} [options] Allow a small request to finish during page navigation.
      * @return {Promise<Object>} Parsed response.
      * @throws {ProcessingRequestError|Error} HTTP rejection, failed transport, or unreadable JSON.
      */
-    async request(path, method = "GET", body, signal) {
+    async request(path, method = "GET", body, signal, {keepalive = false} = {}) {
         const response = await this.fetch.call(globalThis, `/api/processing${path}`, {
-            method, credentials: "same-origin", cache: "no-store", signal,
+            method, credentials: "same-origin", cache: "no-store", signal, keepalive,
             headers: {
                 Accept: "application/json",
                 ...(method === "GET" ? {} : { "X-EOLab-Processing": "1" }),
