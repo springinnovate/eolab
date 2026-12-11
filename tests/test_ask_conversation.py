@@ -20,6 +20,7 @@ from eolab_app.ask import (
     AskSettings,
 )
 from eolab_app.catalog_keys import CatalogKeyStore, KeyRequest
+from eolab_app.ask_discovery import AskDiscovery
 from eolab_app.routes.ask import create_ask_router
 
 
@@ -121,6 +122,12 @@ def test_denied_turn_cannot_contact_provider(
                 create_ask_router(
                     AskAdviser(AskSettings(key, "test", 2), provider, reserve),
                     CatalogKeyStore(),
+                    lambda workspace: AskDiscovery(
+                        workspace,
+                        provider,
+                        "http://catalog",
+                        lambda: pytest.fail("catalog called"),
+                    ),
                 )
             )
             with TestClient(app, base_url="https://example.test") as browser:

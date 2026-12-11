@@ -54,6 +54,7 @@ from eolab_app.routes.shared_layer_admin import create_shared_layer_admin_router
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
 from eolab_app.catalog_keys import CatalogKeyStore
 from eolab_app.ask import AskAdviser, AskAllowance, AskSettings
+from eolab_app.ask_discovery import AskDiscovery
 from eolab_app.routes.ask import create_ask_router
 from eolab_app.vector_field_values import CatalogVectorFieldValueQuery, VectorFieldValuePage
 from eolab_app.catalog.data_permissions import (
@@ -1008,7 +1009,10 @@ def create_app(
         CatalogPermissionMiddleware, keys=catalog_keys, shared_map_allows=map_access.allows_session
     )
     application.include_router(create_catalog_keys_router(catalog_keys, app_global_configuration.admin_password))
-    application.include_router(create_ask_router(ask_adviser, catalog_keys))
+    application.include_router(create_ask_router(
+        ask_adviser, catalog_keys, partial(AskDiscovery, client=catalog_client,
+            catalog_url=app_global_configuration.catalog_internal_url, list_models=processing_service.list_models)
+    ))
     application.include_router(
         create_saved_maps_admin_router(saved_maps, app_global_configuration.admin_password, map_access)
     )
