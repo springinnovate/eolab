@@ -1,5 +1,5 @@
 /** Present Catalog preparation selections and their current coverage in Habitat setup. */
-import { vectorSelectionsEqual } from "../selected-area.js";
+import { needsSourceLayerForSelection, vectorSelectionsEqual } from "../selected-area.js";
 
 /** Label prepared areas for both the chooser and its submitted selection.
  * @param {Object} state Preparation selections and Catalog titles from the Habitat draft.
@@ -24,19 +24,20 @@ export function describePreparationAreas(state, {sourceKey, describeFilter}) {
 
 /** Keep Catalog preparation choices separate from manual area and reference controls. */
 export class HabitatPreparationSelectionView {
-    /** Create the area chooser, map outline toggle and coverage status.
+    /** Create the area chooser, map action and coverage status.
      * @param {Object} helpers Existing Models form and selection helpers.
      * @param {(draft:Object)=>Object} helpers.captureSelection Capture the chosen prepared Catalog features.
      * @param {(filter:Object)=>string} helpers.describeFilter Describe the exact feature predicate.
      * @param {(source:Object)=>string} helpers.sourceKey Identify the Catalog Item for display titles.
      * @param {(tag:string,text?:string,className?:string)=>HTMLElement} helpers.element Create text-only elements.
+     * @param {(label:string,action:()=>void)=>HTMLButtonElement} helpers.button Create a non-submitting action button.
      * @param {(id:string,caption:string,input:HTMLElement)=>HTMLLabelElement} helpers.field Label a control.
      * @param {(select:HTMLSelectElement,choices:Object[],selected:string)=>void} helpers.options Update select choices.
-     * @param {{onHabitatPreparationSelection:(selection:Object|null)=>void,onShowOutline:(visible:boolean)=>void}} handlers Choose an area or change its map visibility.
+     * @param {{onHabitatPreparationSelection:(selection:Object|null)=>void,onAddToMap:()=>void}} handlers Choose an area or add its layer and zoom.
      * @param {string} name Recipe input name for unique accessible IDs.
      * @param {string} label Analysis-area label supplied by the recipe.
      */
-    constructor({element, field, options, captureSelection, describeFilter, sourceKey}, handlers, name, label) {
+    constructor({element, field, button, options, captureSelection, describeFilter, sourceKey}, handlers, name, label) {
         Object.assign(this, {options, captureSelection, describeFilter, sourceKey}); this.selections = [];
         this.root = element("div", "", "models-spatial-input");
         this.source = element("select"); this.source.required = true;
@@ -49,16 +50,13 @@ export class HabitatPreparationSelectionView {
         this.status = element("p", "", "models-help"); this.status.setAttribute("role", "status");
         this.status.id = "models-" + name + "-prepared-coverage";
         this.source.setAttribute("aria-describedby", this.status.id);
-        this.outline = element("input"); this.outline.type = "checkbox";
-        this.outline.addEventListener("change", () => handlers.onShowOutline(this.outline.checked));
-        const outlineField = field("models-" + name + "-outline", "Show analysis area on map", this.outline);
-        outlineField.classList.add("models-boolean");
-        this.outlineStatus = element("p", "", "models-help"); this.outlineStatus.setAttribute("role", "status");
+        this.addToMap = button("Add to map and zoom to area", handlers.onAddToMap);
+        this.mapStatus = element("p", "", "models-help"); this.mapStatus.setAttribute("role", "status");
         this.root.append(field("models-" + name + "-preparation-selection", label, this.source),
-            outlineField, this.outlineStatus, this.help, this.sourceDetails, this.status);
+            this.addToMap, this.mapStatus, this.help, this.sourceDetails, this.status);
     }
 
-    /** Show the selected Catalog polygons, their outline status and prepared-input coverage.
+    /** Show the selected Catalog polygons, their map action status and prepared-input coverage.
      * Preserve full titles without repeating an already named trailing layer.
      * Option indexes belong only to this DOM list; the controller receives the descriptor.
      * @param {Object} draft Habitat draft with selections, optional Catalog titles and coverage.
@@ -74,11 +72,11 @@ export class HabitatPreparationSelectionView {
         this.selectionDetails.textContent = selectedIndex < 0 ? "" : areas[selectedIndex].details;
         this.sourceDetails.hidden = selectedIndex < 0;
         this.source.disabled = value.loading || !value.loaded || Boolean(value.error) || !value.selections.length;
-        this.outline.disabled = this.source.disabled || selectedIndex < 0;
-        this.outline.checked = value.outlineStatus === "loading" || value.outlineStatus === "visible";
-        this.outlineStatus.textContent = value.outlineStatus === "loading" ? "Loading area outline…"
-            : value.outlineStatus === "unavailable" ? "Could not show the area outline. Select the checkbox to try again." : "";
-        this.outlineStatus.hidden = !this.outlineStatus.textContent;
+        this.addToMap.textContent = selectedIndex >= 0 && needsSourceLayerForSelection(value.selectedSelection.filter)
+            ? "Add source layer and zoom to selected features" : "Add to map and zoom to area";
+        this.addToMap.disabled = this.source.disabled || selectedIndex < 0 || value.addingToMap;
+        this.mapStatus.textContent = value.mapMessage;
+        this.mapStatus.hidden = !value.mapMessage;
         const choosingArea = value.loaded && !value.loading && !value.error && value.selections.length > 0 &&
             selectedIndex < 0 && !value.unavailable;
         this.status.hidden = choosingArea;

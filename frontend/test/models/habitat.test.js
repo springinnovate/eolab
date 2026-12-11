@@ -99,10 +99,10 @@ function setCheckbox(checkbox, checked) {
 
 /** Open Habitat setup with real Models components and explicit API boundaries.
  * @param {Object} [contextOverrides={}] Map choices to replace in the starting context.
- * @param {import("../../src/models/model-setup.js").ModelSetupDependencies["showAreaOutline"]} [showAreaOutline] Display the selected Catalog polygons for the lifetime of a signal.
+ * @param {import("../../src/models/model-setup.js").ModelSetupDependencies["addAreaToMap"]} [addAreaToMap] Show the selected Catalog polygons as a retained map layer.
  * @return {Promise<Object>} Controller, view, source choices and captured API requests.
  */
-async function fixture(contextOverrides = {}, showAreaOutline = async () => true) {
+async function fixture(contextOverrides = {}, addAreaToMap = async () => {}) {
     const requests = [], filters = [], values = new Map();
     const uploads = [], released = [], shownFiles = [];
     const context = {
@@ -132,7 +132,7 @@ async function fixture(contextOverrides = {}, showAreaOutline = async () => true
     let id = 0;
     const controller = new ModelsController({api, jobs, view, showOutput: async (_job, file) => { shownFiles.push(file.artifactId); }, getContext: () => ({...context,
         vectors: [...context.vectors.map(value => ({geometryKind: "polygon", ...value})),
-            ...modelVectorSources([], (context.drawings ?? []).map(target => describeDrawingVectorLayer(target)))]}), showAreaOutline,
+            ...modelVectorSources([], (context.drawings ?? []).map(target => describeDrawingVectorLayer(target)))]}), addAreaToMap,
         bindVectorInputs: (inputs, acquired, isCurrent) => bindModelVectorInputs(inputs, {readLayer: key => {
             const target = context.drawings?.find(value => value.key === key);
             return target && exportAnnotationGeoJSON({name: target.label, polygons: target.polygons});
@@ -1646,59 +1646,82 @@ test("area titles preserve their text without appending an already named layer",
     }
 });
 
-test("the map outline follows the chosen off-map polygon while coverage and reference sites stay independent", async t => {
+test("adding a prepared area is explicit and independent of coverage, reference sites and submission", async t => {
     const displays = [];
-    const h = await fixture({vectors: []}, (area, signal) => new Promise(resolve => displays.push({area, signal, resolve})));
+    const h = await fixture({vectors: []}, (area, signal) => new Promise((resolve, reject) => displays.push({area, signal, resolve, reject})));
     t.after(() => h.controller.destroy());
     const controls = h.view.setup.inputs.area.preparationSelection;
-    assert.equal(controls.outline.disabled, true);
+    const add = controls.root.querySelector("button");
+    assert.equal(add?.textContent, "Add to map and zoom to area");
+    assert.equal(add.type, "button");
+    assert.equal(add.disabled, true);
     await choosePreparationSelection(h);
-    assert.equal(controls.outline.disabled, false);
+    assert.equal(add.disabled, false);
     assert.equal(displays.length, 0);
-    setCheckbox(controls.outline, true);
+    add.dispatchEvent(new Event("click"));
     assert.deepEqual(displays[0].area, preparationSelections[0]);
-    assert.match(controls.outlineStatus.textContent, /Loading/);
+    assert.equal(add.disabled, true);
     edit(h.view.setup.inputs.references.source, "raster:" + modelSourceKey(h.context.rasters[3]));
     edit(h.view.setup.inputs.stack.year, "2017"); await settle();
     assert.equal(h.view.setup.run.disabled, false);
-    assert.equal(displays.length, 1);
     await choosePreparationSelection(h, 1);
     assert.equal(displays[0].signal.aborted, true);
+    assert.equal(displays.length, 1, "choosing another area should not add it");
+    add.dispatchEvent(new Event("click"));
     assert.deepEqual(displays[1].area, preparationSelections[1]);
-    displays[0].resolve(false); await settle();
-    assert.equal(controls.outline.checked, true);
-    displays[1].resolve(true); await settle();
-    h.controller.setActive(false); h.controller.setActive(true);
-    assert.equal(displays[1].signal.aborted, false);
-    setCheckbox(controls.outline, false);
-    assert.equal(displays[1].signal.aborted, true);
-    setCheckbox(controls.outline, true);
-    displays[2].resolve(false); await settle();
-    assert.equal(controls.outline.checked, false);
-    assert.match(controls.outlineStatus.textContent, /Could not show the area outline/);
+    displays[0].resolve(); await settle();
+    assert.equal(add.disabled, true, "the stale reply cannot finish the current request");
+    displays[1].reject(new Error("Viewing this layer requires access.")); await settle();
+    assert.match(controls.mapStatus.textContent, /Viewing this layer requires access/);
+    assert.equal(add.disabled, false);
     assert.equal(h.view.setup.run.disabled, false);
+    add.dispatchEvent(new Event("click"));
+    displays[2].resolve(); await settle();
+    assert.match(controls.mapStatus.textContent, /Map layers/);
+    assert.equal(add.disabled, false);
+    h.controller.setActive(false); h.controller.setActive(true);
     await h.controller.submit();
     assert.deepEqual(h.requests[0].inputs.area, {kind: "catalogSelection", selection: preparationSelections[1]});
     assert.equal(h.requests[0].inputs.references.kind, "raster");
 });
 
-test("clearing the area, switching to manual inputs or replacing the draft removes its outline", async t => {
+test("a saved feature pick identifies the source layer before adding it and keeps the exact zoom selection", async t => {
+    const areas = [];
+    const h = await fixture({}, async area => { areas.push(area); });
+    t.after(() => h.controller.destroy());
+    const picked = {...preparationSelections[0], filter: {...preparationSelections[0].filter, featureIds: ["17"]}};
+    h.api.getHabitatPreparationSelections = async () => ({selections: [picked]});
+    h.controller.chooseModel(habitat); await settle();
+    await choosePreparationSelection(h);
+    const controls = h.view.setup.inputs.area.preparationSelection;
+    const add = controls.root.querySelector("button");
+    assert.equal(add.textContent, "Add source layer and zoom to selected features");
+    add.dispatchEvent(new Event("click")); await settle();
+    assert.deepEqual(areas, [picked]);
+    assert.match(controls.mapStatus.textContent, /full source layer/);
+});
+
+test("changing the area, input mode or draft cancels only unfinished map additions", async t => {
     const displays = [];
-    const h = await fixture({}, async (_selection, signal) => { displays.push(signal); return true; });
+    const h = await fixture({}, (_selection, signal) => new Promise(resolve => displays.push({signal, resolve})));
     t.after(() => h.controller.destroy());
     const controls = h.view.setup.inputs.area.preparationSelection;
+    const add = controls.root.querySelector("button");
     await choosePreparationSelection(h);
-    setCheckbox(controls.outline, true);
+    add.dispatchEvent(new Event("click"));
+    displays[0].resolve(); await settle();
     await choosePreparationSelection(h, null);
-    assert.equal(displays[0].aborted, true);
-    assert.equal(controls.outline.checked, false);
+    assert.equal(displays[0].signal.aborted, false, "Map layers owns the completed addition");
+    assert.equal(add.disabled, true);
     await choosePreparationSelection(h);
-    setCheckbox(controls.outline, true);
+    add.dispatchEvent(new Event("click"));
     edit(h.view.setup.inputs.stack.source, "manual");
-    assert.equal(displays[1].aborted, true);
+    assert.equal(displays[1].signal.aborted, true);
+    displays[1].resolve();
     edit(h.view.setup.inputs.stack.source, "earthEngine"); await settle();
-    assert.equal(controls.outline.checked, false);
-    setCheckbox(controls.outline, true);
+    assert.equal(displays.length, 2);
+    add.dispatchEvent(new Event("click"));
     h.controller.chooseModel(model);
-    assert.equal(displays[2].aborted, true);
+    assert.equal(displays[2].signal.aborted, true);
+    displays[2].resolve();
 });

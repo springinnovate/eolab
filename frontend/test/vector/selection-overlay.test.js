@@ -67,7 +67,7 @@ test("a failed optional outline neither mutates nor invalidates the analysis des
     assert.equal(overlay.layer, null);
 });
 
-test("showing an area draws the filtered polygon and zooms to its original bounds on request", async t => {
+test("sampling previews replace the filtered polygon without moving the map", async t => {
     const ring = [[10, 30], [14, 30], [10, 32], [10, 30]];
     const geometry = {type: "FeatureCollection", features: [
         {type: "Feature", properties: {}, geometry: {type: "Polygon", coordinates: [ring]}},
@@ -84,15 +84,11 @@ test("showing an area draws the filtered polygon and zooms to its original bound
     });
     await overlay.load({selection});
     assert.deepEqual(fitted, []);
-    await overlay.load({selection}, {fitBounds: true});
-    assert.deepEqual(fitted, [[[29, 9], [33, 15]]]);
+    await overlay.load({selection});
+    assert.deepEqual(fitted, []);
     assert.deepEqual(drawn, [geometry, geometry]);
     overlay.clear();
     assert.deepEqual(removed, [layer, layer]);
-    t.mock.method(globalThis, "fetch", async () => Response.json({geometry: {type: "FeatureCollection", features: []}, bbox: [0, 0, 0, 0]}));
-    assert.equal(await overlay.load({selection}, {fitBounds: true}), undefined);
-    assert.deepEqual(drawn, [geometry, geometry]);
-    assert.equal(fitted.length, 1);
 });
 
 test("a late outline response cannot redraw a superseded selection", async (t) => {
@@ -102,7 +98,7 @@ test("a late outline response cannot redraw a superseded selection", async (t) =
     const layer = {addTo: () => layer};
     const map = {fitBounds: () => calls.push("zoom")};
     const overlay = new VectorSelectionOverlay(map, {geoJSON() { calls.push("draw"); return layer; }});
-    const pending = overlay.load({ selection }, {fitBounds: true});
+    const pending = overlay.load({ selection });
     overlay.clear();
     finish({ ok: true, json: async () => ({ geometry: { type: "FeatureCollection", features: [
         {type: "Feature", properties: {}, geometry: {type: "Polygon", coordinates: [[[1, 2], [3, 2], [1, 4], [1, 2]]]}},
@@ -112,7 +108,7 @@ test("a late outline response cannot redraw a superseded selection", async (t) =
     assert.equal(overlay.layer, null);
 });
 
-test("polygon location marks are noninteractive paths and the map fits the basin extent", async t => {
+test("sampling previews draw polygon location marks without moving the map", async t => {
     const feature = {type: "Feature", properties: {}, geometry: {type: "Point", coordinates: [5, 5]}};
     const geometry = {type: "FeatureCollection", features: [feature]};
     t.mock.method(globalThis, "fetch", async () => Response.json({geometry, bbox: [0, 0, 10, 10]}));
@@ -124,8 +120,8 @@ test("polygon location marks are noninteractive paths and the map fits the basin
         },
         circleMarker(point, options) { marks.push({point, options}); return {}; },
     });
-    await overlay.load({selection}, {fitBounds: true});
-    assert.deepEqual(fits, [[[0, 0], [10, 10]]]);
+    await overlay.load({selection});
+    assert.deepEqual(fits, []);
     assert.equal(marks.length, 1);
     assert.equal(marks[0].options.interactive, false);
 });
