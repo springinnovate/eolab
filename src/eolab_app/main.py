@@ -53,6 +53,8 @@ from eolab_app.vector.field_calculation import FieldCalculationJobs
 from eolab_app.routes.shared_layer_admin import create_shared_layer_admin_router
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
 from eolab_app.catalog_keys import CatalogKeyStore
+from eolab_app.ask import AskAdviser, AskAllowance, AskSettings
+from eolab_app.routes.ask import create_ask_router
 from eolab_app.vector_field_values import CatalogVectorFieldValueQuery, VectorFieldValuePage
 from eolab_app.catalog.data_permissions import (
     CatalogPermissionDenied,
@@ -399,6 +401,9 @@ def create_app(
     )
     saved_maps = SavedMapStore(capacity=app_global_configuration.saved_map_capacity)
     catalog_keys = CatalogKeyStore()
+    ask_settings = AskSettings.from_environment()
+    ask_client = httpx2.AsyncClient(timeout=60)
+    ask_adviser = AskAdviser(ask_settings, ask_client, AskAllowance(catalog_keys, ask_settings.daily_calls).reserve)
     map_access = SharedMapAccess(
         saved_maps,
         catalog_keys,
@@ -813,6 +818,7 @@ def create_app(
             client_stack.push_async_callback(processing_events.close)
             processing_events.start()
             for client in (
+                ask_client,
                 catalog_client,
                 geoserver_wms_client,
                 geoserver_rest_client,
@@ -1002,6 +1008,7 @@ def create_app(
         CatalogPermissionMiddleware, keys=catalog_keys, shared_map_allows=map_access.allows_session
     )
     application.include_router(create_catalog_keys_router(catalog_keys, app_global_configuration.admin_password))
+    application.include_router(create_ask_router(ask_adviser, catalog_keys))
     application.include_router(
         create_saved_maps_admin_router(saved_maps, app_global_configuration.admin_password, map_access)
     )
