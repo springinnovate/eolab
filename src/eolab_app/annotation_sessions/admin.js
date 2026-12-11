@@ -309,7 +309,7 @@ async function changeMapDeletion(map) {
 document.querySelector('#refresh-maps').addEventListener('click', loadPublishedMaps);
 loadPublishedMaps();
 
-/** @typedef {{id:string, group_name:string, recipient:string, expires_at:string|null, revoked_at:string|null, active:boolean}} CatalogKey */
+/** @typedef {{id:string, group_name:string|null, ask_enabled:boolean, recipient:string, expires_at:string|null, revoked_at:string|null, active:boolean}} CatalogKey */
 const keyPath = '/api/admin/catalog-keys';
 const keyList = document.querySelector('#catalog-keys');
 const keyGroup = document.querySelector('#key-group');
@@ -338,13 +338,13 @@ document.querySelector('#copy-issued-key').addEventListener('click', async () =>
 async function loadCatalogKeys() {
   try {
     const [keys, groups] = await Promise.all([request(keyPath), request(keyPath + '/groups')]);
-    keyGroup.replaceChildren(...groups.map(name => new Option(name, name)));
+    keyGroup.replaceChildren(new Option('No folder access', ''), ...groups.map(name => new Option(name, name)));
     keyList.replaceChildren();
     for (const key of keys) {
       const row = document.createElement('li');
       const state = key.active ? 'Active' : (key.revoked_at ? 'Revoked' : 'Expired');
       const until = key.expires_at ? 'Expires ' + new Date(key.expires_at).toLocaleString() : 'No expiration';
-      row.append(document.createTextNode([key.recipient, key.group_name, state, until].join(' · ') + ' '));
+      row.append(document.createTextNode([key.recipient, key.group_name, key.ask_enabled && 'Ask EOLabs', state, until].filter(Boolean).join(' · ') + ' '));
       if (key.active) {
         for (const action of ['Replace', 'Revoke']) {
           const button = document.createElement('button');
@@ -366,7 +366,7 @@ async function loadCatalogKeys() {
       }
       keyList.append(row);
     }
-    keyStatus.textContent = !groups.length ? 'Scan a folder with a catalog guard to issue a key.' : (!keys.length ? 'No keys issued.' : '');
+    keyStatus.textContent = keys.length ? '' : 'No keys issued.';
   } catch (error) { keyStatus.textContent = error.message; }
 }
 document.querySelector('#refresh-keys').addEventListener('click', loadCatalogKeys);
@@ -375,9 +375,11 @@ document.querySelector('#catalog-key-issue').addEventListener('submit', async ev
   const submit = event.target.querySelector('button');
   submit.disabled = true;
   const expires = document.querySelector('#key-expiry').value;
+  const ask = document.querySelector('#key-ask').checked;
   try {
+    if (!keyGroup.value && !ask) throw new Error('Choose a folder group or enable Ask EOLabs.');
     showIssuedKey(await request(keyPath, 'POST', {
-      group_name: keyGroup.value, recipient: document.querySelector('#key-recipient').value,
+      group_name: keyGroup.value || null, ask_enabled: ask, recipient: document.querySelector('#key-recipient').value,
       expires_at: expires ? new Date(expires).toISOString() : null,
     }));
     await loadCatalogKeys();

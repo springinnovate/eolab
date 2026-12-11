@@ -32,6 +32,10 @@ def test_same_origin_and_administrator_routes() -> None:
     remember = SESSION + "/remember"
     with TestClient(app, base_url="https://example.test") as client:
         assert client.get(SESSION).json() == []
+        assert client.get(SESSION + "/permissions").json() == {
+            "groups": [],
+            "ask_enabled": False,
+        }
         assert client.get(API).status_code == 401
         assert (
             client.post(
@@ -160,6 +164,50 @@ def test_redeem_replace_and_revoke_across_browsers(
             )
             assert cur.fetchone()["renewed"]
         assert visitor.get(SESSION).json() == [group]
+        assert visitor.get(SESSION + "/permissions").json() == {
+            "groups": [group],
+            "ask_enabled": False,
+        }
+        for folder in (None, group):
+            ask = organizer.post(
+                API,
+                **admin,
+                json={
+                    "recipient": "Workshop",
+                    "group_name": folder,
+                    "ask_enabled": True,
+                },
+            )
+            assert ask.status_code == 201, ask.text
+            with TestClient(app, base_url="https://example.test") as participant:
+                assert participant.post(
+                    SESSION, headers=headers, json={"block": ask.json()["block"]}
+                ).is_success
+                expected_groups = [folder] if folder else []
+                assert participant.get(SESSION).json() == expected_groups
+                assert participant.get(SESSION + "/permissions").json() == {
+                    "groups": expected_groups,
+                    "ask_enabled": True,
+                }
+                replaced = organizer.post(
+                    f"{API}/{ask.json()['key']['id']}/replace", **admin
+                )
+                assert (
+                    replaced.status_code == 201
+                    and replaced.json()["key"]["ask_enabled"]
+                )
+                assert not participant.get(SESSION + "/permissions").json()[
+                    "ask_enabled"
+                ]
+                assert participant.post(
+                    SESSION, headers=headers, json={"block": replaced.json()["block"]}
+                ).is_success
+                assert organizer.delete(
+                    f"{API}/{replaced.json()['key']['id']}", **admin
+                ).is_success
+                assert not participant.get(SESSION + "/permissions").json()[
+                    "ask_enabled"
+                ]
         assert organizer.get(SESSION).json() == []
         assert visitor.get(API).status_code == 401
         expiring = store.issue(KeyRequest(group_name="seasonal", recipient="Visitor"))

@@ -9,6 +9,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from eolab_app.catalog_keys import (
+    BrowserKeyAccess,
     REMEMBER_BROWSER_DAYS,
     SESSION_COOKIE,
     CatalogKeyError,
@@ -110,7 +111,10 @@ def create_catalog_keys_router(
     @admin.post("", status_code=201)
     def issue(request: KeyRequest) -> IssuedKey:
         """Return a freshly issued key block once for private delivery to its recipient."""
-        if request.group_name not in store.list_groups():
+        if (
+            request.group_name is not None
+            and request.group_name not in store.list_groups()
+        ):
             raise CatalogKeyError(
                 422, "Choose a group from the scanned catalog guards."
             )
@@ -152,10 +156,15 @@ def create_catalog_keys_router(
         """Return the current browser's active groups without renewing any grant."""
         return sorted(store.active_groups(request.cookies.get(SESSION_COOKIE)))
 
+    @router.get(path + "/permissions")
+    def session_permissions(request: Request) -> BrowserKeyAccess:
+        """Return the active folder names and Ask EOLabs permission for this browser."""
+        return store.browser_access(request.cookies.get(SESSION_COOKIE))
+
     @router.post(path, dependencies=[Depends(require_catalog_write)])
     def redeem(
         body: KeyRedemption, request: Request, response: Response
-    ) -> dict[str, str]:
+    ) -> dict[str, str | None]:
         """Exchange a pasted key for catalog access that survives browser restarts.
 
         Args:
@@ -164,7 +173,7 @@ def create_catalog_keys_router(
             response: Private response that sets the persistent browser cookie.
 
         Returns:
-            The catalog group accepted for this browser.
+            The optional folder group accepted for this browser.
 
         Raises:
             CatalogKeyError: If the block is too large, invalid, expired or revoked,

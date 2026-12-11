@@ -1,4 +1,4 @@
-import {forgetCatalogAccess, getCatalogAccessGroups, redeemCatalogKey} from "./catalog-access-client.js";
+import {forgetCatalogAccess, getBrowserKeyAccess, redeemCatalogKey} from "./catalog-access-client.js";
 
 /** Wire the catalog key dialog to this browser's remembered access.
  * @param {Document} root Map page containing the Catalog and its access dialog.
@@ -17,8 +17,9 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
      * @returns {Promise<void>}
      */
     async function showGroups() {
-        const names = await getCatalogAccessGroups();
-        groups.textContent = names.length ? "Active groups: " + names.join(", ") : "You can search the entire catalog.";
+        const access = await getBrowserKeyAccess();
+        const names = [...access.groups, ...(access.ask_enabled ? ["Ask EOLabs"] : [])];
+        groups.textContent = names.length ? "Active access: " + names.join(", ") : "You can search the entire catalog.";
         forget.hidden = !names.length;
     }
 
