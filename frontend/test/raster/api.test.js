@@ -387,6 +387,18 @@ test("range recounts preserve selected area identity and validate counts and exa
     return Response.json(response);
   }, null, range);
   assert.deepEqual(result.windowHistogram, bins);
+  const wholeNumbers = {...SELECTED_RASTER_STATISTICS, histogram:{
+    integerBinWidth:1, edges:Array.from({length:42}, (_, i) => i - 10.5),
+    counts:[125, ...Array(39).fill(0), SELECTED_RASTER_STATISTICS.validSampleCount - 125],
+  }};
+  const singleton = {integerBinWidth:1, edges:[1.5, 2.5], counts:[0]};
+  const integerResult = await loadRasterStatistics(MOUNTED_GEOTIFF_ITEM, area, undefined,
+    async () => Response.json({...wholeNumbers, windowHistogram:singleton}), null, [2, 2]);
+  assert.deepEqual(integerResult.windowHistogram, singleton);
+  for (const badWindow of [{...singleton, edges:[2, 3]}, {...singleton, edges:[0.5, 1.5]}, {...singleton, integerBinWidth:0}]) {
+    await assert.rejects(loadRasterStatistics(MOUNTED_GEOTIFF_ITEM, area, undefined,
+      async () => Response.json({...wholeNumbers, windowHistogram:badWindow}), null, [2, 2]), /invalid bins/);
+  }
   for (const invalid of [null, {...bins, counts: [-1, ...bins.counts.slice(1)]},
     {...bins, edges: bins.edges.map(edge => edge + 1)}, {...bins, counts: [result.validSampleCount + 1, ...bins.counts.slice(1)]}]) {
     await assert.rejects(loadRasterStatistics(MOUNTED_GEOTIFF_ITEM, area, undefined,

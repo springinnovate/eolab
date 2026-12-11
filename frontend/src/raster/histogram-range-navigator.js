@@ -2,6 +2,7 @@
 import { formatHistogramMagnitude } from "./histogram-axes.js";
 import { formatRasterLabelWithUnit, formatRasterValue } from "./value-format.js";
 import { createHistogramPopover } from "./histogram-popover.js";
+import { histogramOverviewEdges, histogramValueRange } from "./histogram-bins.js";
 
 /** Format a raster limit for compact, editable display without dropping precision.
  * @param {number} value Finite raster value.
@@ -26,15 +27,16 @@ function clamp(value, low, high) {
 export class HistogramRangeNavigator {
     /** Create controls for resizing and panning the window.
      * @param {Document} doc Owning document.
-     * @param {{counts:number[],edges:number[]}} histogram Original full distribution.
+     * @param {import("./histogram-bins.js").HistogramBins} histogram Original full distribution.
      * @param {string} valueUnit Display unit for both limits of the window.
      * @param {(range:number[]|null)=>boolean} onChange Apply limits or restore the full range.
      * @param {()=>void} onInvalid Cancel a pending recount while a numeric edit is incomplete.
      */
     constructor(doc, histogram, valueUnit, onChange, onInvalid) {
         this.valueUnit = valueUnit;
-        this.low = histogram.edges[0];
-        this.high = histogram.edges.at(-1);
+        this.integer = Boolean(histogram.integerBinWidth);
+        [this.low, this.high] = histogramValueRange(histogram);
+        this.span = histogram.edges.at(-1) - histogram.edges[0];
         this.range = [this.low, this.high];
         this.onChange = onChange;
         this.onInvalid = onInvalid;
@@ -45,13 +47,16 @@ export class HistogramRangeNavigator {
         this.track = doc.createElement("div");
         this.track.className = "histogram-overview";
         const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("viewBox", `0 0 ${histogram.counts.length} 24`);
+        const overviewEdges = histogramOverviewEdges(histogram);
+        svg.setAttribute("viewBox", `0 0 ${overviewEdges.at(-1)} 24`);
         svg.setAttribute("preserveAspectRatio", "none");
         svg.setAttribute("aria-hidden", "true");
         const peak = Math.max(...histogram.counts);
         const bars = doc.createElementNS("http://www.w3.org/2000/svg", "path");
-        bars.setAttribute("d", histogram.counts.map((count, i) =>
-            `M${i},24v-${count / peak * 22}h1V24z`).join(""));
+        bars.setAttribute("d", histogram.counts.map((count, i) => {
+            const left = overviewEdges[i], width = overviewEdges[i + 1] - left;
+            return `M${left},24v-${count / peak * 22}h${width}V24z`;
+        }).join(""));
         svg.append(bars);
         this.track.append(svg);
         this.grips = new Map();
@@ -77,7 +82,7 @@ export class HistogramRangeNavigator {
             grip.addEventListener("pointermove", event => {
                 if (this.drag?.pointer !== event.pointerId) return;
                 const width = this.track.getBoundingClientRect().width;
-                this.#move(part, this.drag.range, (event.clientX - this.drag.x) / width * (this.high - this.low));
+                this.#move(part, this.drag.range, (event.clientX - this.drag.x) / width * this.span);
             });
             grip.addEventListener("lostpointercapture", () => { this.drag = null; });
             this.grips.set(part, grip);
@@ -86,7 +91,7 @@ export class HistogramRangeNavigator {
         const ticks = doc.createElement("div");
         ticks.className = "histogram-overview-ticks";
         const limits = [this.low, this.high];
-        const labels = limits.map(value => formatHistogramMagnitude(value, 6));
+        const labels = limits.map(value => this.integer ? formatLimit(value) : formatHistogramMagnitude(value, 6));
         const distinct = new Set(labels).size === limits.length;
         const {trigger, panel} = createHistogramPopover(doc, "Set range…", "Display range");
         this.rangeTrigger = trigger;
@@ -170,6 +175,7 @@ export class HistogramRangeNavigator {
             }
         });
         this.show(this.range);
+        if (this.low === this.high) this.setEnabled(false);
     }
 
     /** Apply complete numeric drafts within the full sample's range.
@@ -183,8 +189,10 @@ export class HistogramRangeNavigator {
         });
         let error = "";
         if (!range.every(Number.isFinite)) error = "Enter a number for both limits.";
-        else if (range[0] >= range[1]) error = "Minimum must be below maximum.";
-        else if (range[0] < this.low || range[1] > this.high) {
+        else if (this.integer && !range.every(Number.isInteger)) error = "Enter whole numbers for both limits.";
+        else if (this.integer ? range[0] > range[1] : range[0] >= range[1]) {
+            error = this.integer ? "Minimum must be at or below maximum." : "Minimum must be below maximum.";
+        } else if (range[0] < this.low || range[1] > this.high) {
             error = `Choose limits between ${formatLimit(this.low)} and ${formatLimit(this.high)}.`;
         }
         if (!error) {
@@ -206,7 +214,8 @@ export class HistogramRangeNavigator {
         const direction = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, Home: -Infinity, End: Infinity}[event.key];
         if (direction === undefined) return;
         event.preventDefault();
-        this.#move(part, this.range, direction * (this.range[1] - this.range[0]) * (event.shiftKey ? 0.1 : 0.01));
+        const step = (this.range[1] - this.range[0]) * (event.shiftKey ? 0.1 : 0.01);
+        this.#move(part, this.range, direction * (this.integer ? Math.max(1, Math.round(step)) : step));
     }
 
     /** Apply an edge displacement or translate both bounds by the same amount.
@@ -217,9 +226,9 @@ export class HistogramRangeNavigator {
      */
     #move(part, [min, max], delta) {
         // Pointer coordinates rarely land on readable values. Preserve finer precision on zoom.
-        const step = 10 ** Math.floor(Math.log10((max - min) / 1000));
+        const step = this.integer ? 1 : 10 ** Math.floor(Math.log10((max - min) / 1000));
         if (Number.isFinite(delta) && step > 0) delta = Math.round(delta / step) * step;
-        const gap = Math.min(max - min, Math.max((this.high - this.low) * 1e-9,
+        const gap = this.integer ? 0 : Math.min(max - min, Math.max((this.high - this.low) * 1e-9,
             Math.max(Math.abs(min), Math.abs(max)) * Number.EPSILON * 64));
         if (part === "minimum") min = clamp(min + delta, this.low, max - gap);
         else if (part === "maximum") max = clamp(max + delta, min + gap, this.high);
@@ -239,9 +248,8 @@ export class HistogramRangeNavigator {
         this.range = range;
         const [min, max] = range;
         this.track.dataset.full = String(min === this.low && max === this.high);
-        const span = this.high - this.low;
-        this.track.style.setProperty("--window-left", `${100 * clamp((min - this.low) / span, 0, 1)}%`);
-        this.track.style.setProperty("--window-right", `${100 * clamp((this.high - max) / span, 0, 1)}%`);
+        this.track.style.setProperty("--window-left", `${100 * clamp((min - this.low) / this.span, 0, 1)}%`);
+        this.track.style.setProperty("--window-right", `${100 * clamp((this.high - max) / this.span, 0, 1)}%`);
         for (const [part, grip] of this.grips) {
             grip.setAttribute("aria-valuemin", String(part === "maximum" ? min : this.low));
             grip.setAttribute("aria-valuemax", String(part === "minimum" ? max : part === "pan" ? this.high - (max - min) : this.high));
@@ -249,7 +257,7 @@ export class HistogramRangeNavigator {
             const text = part === "pan" ? `${formatLimit(min)} to ${formatLimit(max)}` : formatLimit(part === "maximum" ? max : min);
             grip.setAttribute("aria-valuetext", formatRasterValue(text, this.valueUnit));
         }
-        const limits = range.map(value => formatHistogramMagnitude(value, 4));
+        const limits = range.map(value => this.integer ? formatLimit(value) : formatHistogramMagnitude(value, 4));
         this.limitReadouts.forEach((readout, i) => {
             const exact = formatLimit(range[i]);
             readout.textContent = limits[0] === limits[1] ? exact : limits[i];
@@ -266,7 +274,7 @@ export class HistogramRangeNavigator {
      * @return {void}
      */
     setEnabled(enabled) {
-        for (const control of [...this.inputs, ...this.grips.values(), this.reset, this.rangeTrigger]) control.disabled = !enabled;
+        for (const control of [...this.inputs, ...this.grips.values(), this.reset, this.rangeTrigger]) control.disabled = !enabled || this.low === this.high;
         if (!enabled) this.drag = null;
     }
 }

@@ -1,4 +1,4 @@
-"""Exercise fixed histogram bins at float64 precision and magnitude limits."""
+"""Exercise raster histogram counts across integer ranges and float64 limits."""
 
 from pathlib import Path
 
@@ -74,6 +74,51 @@ def test_single_histogram_keeps_fixed_bins_and_exact_extrema(
         result.percentiles.p50,
         result.percentiles.p95,
     ) == tuple(expected_percentiles)
+
+
+@pytest.mark.parametrize(
+    ("values", "expected_counts", "width"),
+    [
+        pytest.param(
+            (0,) * 60 + (1,) * 170 + (2,) * 340 + (3,) * 240 + (4,) * 130 + (5,) * 60,
+            [60, 170, 340, 240, 130, 60],
+            1,
+            id="flooded-days",
+        ),
+        pytest.param((-3, -1, -1, 0), [1, 0, 2, 1], 1, id="missing-negative"),
+        pytest.param((7, 7), [2], 1, id="constant"),
+        pytest.param(
+            (-32, -31, 30, 31, 32), [2, *([0] * 30), 2, 1], 2, id="short-last-group"
+        ),
+    ],
+)
+def test_integer_histogram_counts_whole_values(
+    tmp_path: Path, values: tuple[int, ...], expected_counts: list[int], width: int
+) -> None:
+    """Count each source integer once and retain the original sample on zoom.
+
+    Args:
+        tmp_path: Directory for the signed-integer GeoTIFF.
+        values: Stored day counts, including repeats and gaps.
+        expected_counts: Exact populations of the adjacent whole-number bins.
+        width: Number of integers in a full bin.
+    """
+    pixels = numpy.array(values, dtype=numpy.int16).reshape(-1, min(40, len(values)))
+    source = write_source(tmp_path / "days.tif", pixels)
+    result = read_raster_statistics(source, WholeRasterSamplingArea())
+    assert result.sampling_method == "exactSourceWindow"
+    assert result.histogram.counts == expected_counts
+    assert result.histogram.integer_bin_width == width
+    assert result.histogram.edges == [
+        *(value - 0.5 for value in range(min(values), max(values) + 1, width)),
+        max(values) + 0.5,
+    ]
+    assert result.sample_mean == pytest.approx(numpy.mean(values))
+    value = values[len(values) // 2]
+    zoomed = result.with_histogram_window((value, value))
+    assert zoomed.window_histogram.counts == [values.count(value)]
+    assert zoomed.window_histogram.edges == [value - 0.5, value + 0.5]
+    assert zoomed.valid_sample_count == len(values)
 
 
 @pytest.mark.parametrize("values", SAMPLE_VALUES)

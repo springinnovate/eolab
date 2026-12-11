@@ -95,7 +95,8 @@ test("focused raster views validate only their semantic subgroup roots", async (
 
 test("histogram axis controls, transforms and markers have only local presentation dependencies", async () => {
     for (const [moduleName, expected] of [
-        ["continuous-histogram-controls.js", ["./histogram-axes.js", "./histogram-axis-scale.js", "./histogram-range-navigator.js"]],
+        ["continuous-histogram-controls.js", ["./histogram-axes.js", "./histogram-axis-scale.js", "./histogram-bins.js", "./histogram-range-navigator.js"]],
+        ["histogram-bins.js", []],
         ["histogram-axis-scale.js", []],
         ["histogram-threshold-markers.js", []],
     ]) {

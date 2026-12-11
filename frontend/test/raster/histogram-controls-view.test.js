@@ -438,6 +438,38 @@ test("zoom inputs debounce, repaint counted bins, and reject stale windows", asy
     view.unbind();
 });
 
+test("integer zoom selects a single whole value and keeps the full sample denominator", async t => {
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const view = new RasterHistogramControlsView(new FakeRasterControlDocument());
+    const sample = {...RASTER_STATISTICS, sampleMinimum:-2, sampleMaximum:2, validSampleCount:100,
+        histogram:{integerBinWidth:1, edges:[-2.5,-1.5,-0.5,0.5,1.5,2.5], counts:[10,0,40,20,30]}};
+    const requests = [];
+    view.bind({onLoadHistogramRange: async (_, range) => {
+        requests.push(range);
+        return {integerBinWidth:1, edges:[-0.5,0.5], counts:[40]};
+    }});
+    view.renderHistogram(sample, DEFAULT_RASTER_STYLE);
+    const nav = view.detailAxisControls.navigator;
+    assert.deepEqual(nav.inputs.map(input => input.value), ["-2","2"]);
+    nav.inputs[0].value = "-0.5";
+    nav.inputs[0].dispatchEvent(new Event("input"));
+    assert.match(nav.status.textContent, /whole numbers/);
+    for (const input of nav.inputs) {
+        input.value = "0";
+        input.dispatchEvent(new Event("input"));
+    }
+    t.mock.timers.tick(200);
+    await Promise.resolve();
+    assert.deepEqual(requests, [[0,0]]);
+    const bar = view.histogramChart.children.find(child => child.classList.contains("raster-histogram-bar"));
+    assert.match(bar.getAttribute("aria-label"), /40 pixels, 40.00%/);
+    assert.equal(nav.track.style.getPropertyValue("--window-left"), "40%");
+    assert.equal(nav.track.style.getPropertyValue("--window-right"), "40%");
+    nav.reset.dispatchEvent(new Event("click"));
+    assert.deepEqual(nav.inputs.map(input => input.value), ["-2","2"]);
+    view.unbind();
+});
+
 test("overview labels fit compact panels and keep close full-range endpoints distinguishable", () => {
     const view = new RasterHistogramControlsView(new FakeRasterControlDocument());
     for (const [low, high, labels, shortLimits] of [

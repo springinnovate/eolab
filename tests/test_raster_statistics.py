@@ -952,6 +952,9 @@ def test_raster_statistics_broad_source_uses_fixed_sample_grid(
     assert (statistics.sample_width, statistics.sample_height) == (127, 75)
     assert statistics.sampled_pixel_count == 127 * 75
     assert statistics.valid_sample_count == 127 * 75
+    assert statistics.histogram.integer_bin_width == math.ceil(
+        (statistics.sample_maximum - statistics.sample_minimum + 1) / 64
+    )
     assert 0 < len(dataset.read_windows) <= statistics.sampled_pixel_count
     assert len(set(dataset.read_windows)) == len(dataset.read_windows)
 

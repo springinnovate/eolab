@@ -144,6 +144,10 @@ test("raster sampling areas form one strict immutable union", () => {
 });
 
 test("raster histogram percentiles remain monotonic across the sample", () => {
+  const discrete = {...RASTER_STATISTICS, validSampleCount:4, sampleMinimum:0, sampleMaximum:2,
+    percentiles:{p05:0, p50:1, p95:2}, histogram:{integerBinWidth:1, counts:[2,0,2], edges:[-0.5,0.5,1.5,2.5]}};
+  assert.equal(estimateRasterHistogramPercentile(discrete, 25), 0);
+  assert.ok(Math.abs(estimateRasterHistogramPercentile(discrete, 40) - 0.4) < 1e-12);
   assert.equal(DEFAULT_RASTER_PERCENTILES.lower, 5);
   assert.equal(estimateRasterHistogramPercentile(RASTER_STATISTICS, 5), -4);
   assert.equal(estimateRasterHistogramPercentile(RASTER_STATISTICS, 25), 0);

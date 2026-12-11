@@ -185,8 +185,8 @@ class RasterStatisticsArea(BaseModel):
             {"percentAbove": 10} for a percentage.
         category_values: Optional distinct numeric classification codes. Labels,
             colors and opacity remain outside the analysis contract.
-        histogram_range: Optional inclusive value limits for an additional
-            64-bin distribution of the same continuous sample.
+        histogram_range: Inclusive value limits to recount the same numeric
+            sample. Equal limits select a single value on an integer band.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -223,7 +223,7 @@ class RasterStatisticsArea(BaseModel):
 
         Raises:
             ValueError: If areas or measurements conflict, category codes repeat,
-                or histogram limits are reversed or equal.
+                or histogram limits are reversed.
         """
         if (
             sum(
@@ -248,8 +248,8 @@ class RasterStatisticsArea(BaseModel):
         if self.histogram_range is not None:
             if self.measure != "distribution" or self.category_values is not None:
                 raise ValueError("histogramRange requires a continuous distribution")
-            if self.histogram_range[0] >= self.histogram_range[1]:
-                raise ValueError("Histogram minimum must be below maximum")
+            if self.histogram_range[0] > self.histogram_range[1]:
+                raise ValueError("Histogram minimum cannot exceed maximum")
         if self.category_values is not None and len(set(self.category_values)) != len(
             self.category_values
         ):
@@ -411,15 +411,25 @@ class RasterBoxPreview(BaseModel):
 
 
 class RasterHistogram(BaseModel):
-    """Fixed-bin histogram calculated from the bounded raster sample.
+    """Counts and boundaries of adjacent bins in a numeric raster sample.
 
     Attributes:
-        counts: Valid-sample counts for the fixed 64 bins.
-        edges: Strictly increasing 65 bin-edge values.
+        counts: Valid pixel counts in up to 64 integer bins or 64 continuous bins.
+        edges: Increasing bin boundaries, one more than the number of counts.
+        integer_bin_width: Number of consecutive integers in a full integer bin.
+            The last bin may be shorter. Its inclusive integer limits, like
+            those of every integer bin, are half a unit inside the two edges.
+            Omitted for continuous bins.
     """
 
     counts: list[int]
     edges: list[FiniteFloat]
+    integer_bin_width: int | None = Field(
+        default=None,
+        gt=0,
+        alias="integerBinWidth",
+        exclude_if=_exclude_none_from_response,
+    )
 
 
 class RasterPairedHistogram(BaseModel):
@@ -663,7 +673,7 @@ class RasterStatistics(BaseModel):
         sample_mean: Arithmetic mean of the valid values used for the histogram.
         sample_standard_deviation: Population standard deviation of those values, in band units.
         percentiles: Fixed percentiles of valid sampled values.
-        histogram: Fixed 64-bin distribution of valid sampled values.
+        histogram: Integer or continuous distribution of valid sampled values.
         window_histogram: Counts of valid values within the requested limits.
             Percentages use valid_sample_count for both distributions.
         suggested_range: Strict range suggested for downstream color controls.
@@ -780,8 +790,12 @@ class RasterStatistics(BaseModel):
         ):
             raise ValueError("statistics percentiles are not ordered")
         if (
-            len(self.histogram.counts) != RASTER_STATISTICS_BIN_COUNT
-            or len(self.histogram.edges) != RASTER_STATISTICS_BIN_COUNT + 1
+            not 1 <= len(self.histogram.counts) <= RASTER_STATISTICS_BIN_COUNT
+            or (
+                self.histogram.integer_bin_width is None
+                and len(self.histogram.counts) != RASTER_STATISTICS_BIN_COUNT
+            )
+            or len(self.histogram.edges) != len(self.histogram.counts) + 1
             or any(count < 0 for count in self.histogram.counts)
             or sum(self.histogram.counts) != self.valid_sample_count
         ):
