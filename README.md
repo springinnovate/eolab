@@ -77,7 +77,7 @@ If you already selected polygons, choose **Inspect raster inside polygons** for 
 <details>
 <summary>Example formulas, thresholds, and exact statistics</summary>
 
-Open **Choose statistics** to add a built-in measure or write a formula. For example, `mean(a)` gives the average valid value, `areaha(a > 10)` gives hectares above 10 in the raster’s units, and `pixelValue(a)` reads the last point you clicked. EOLab evaluates up to five formulas for each selected raster. Large sampling boxes can show an **Estimated** mean, standard deviation, or percentage above a threshold. Choose **Calculate exact** to use the original pixels.
+Open **Choose statistics** to add a built-in measure or write a formula. For example, `mean(a)` gives the average valid value, `areaha(a > 10)` gives hectares above 10 in the raster’s units, and `pixelValue(a)` reads the last point you clicked. EOLab evaluates up to five formulas for each selected raster. Clicking a sampling box starts its exact statistics automatically. For a large box, you may see an **Estimated** value while EOLab reads the original pixels. The panel shows progress and, when it can measure the reading speed, an approximate time remaining. Moving the box or leaving Raster statistics cancels unfinished work for that box.
 
 </details>
 

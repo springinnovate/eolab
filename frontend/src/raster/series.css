@@ -18,8 +18,7 @@
 #raster-series-reading:not([hidden]) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.7rem; }
 .raster-series-readout { flex: 1 1 8rem; min-width: 0; }
 .raster-series-readout p { margin: 0; font-variant-numeric: tabular-nums; line-height: 1.1; }
-#raster-series-precision { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
-#raster-series-precision, .raster-series-run-controls { font-size: var(--font-size-support); }
+.raster-series-run-controls { font-size: var(--font-size-support); }
 #raster-series-number { font-size: clamp(1.9rem, 3.2vw, 3rem); font-weight: 600; }
 #raster-series-reading.is-message #raster-series-number { font-size: 1rem; }
 #raster-series-unit { font-size: 1rem; color: var(--text-2); }
@@ -105,6 +104,7 @@
 #raster-series-plots { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.75rem; padding: 0.4rem 0 0; margin-bottom: 0; }
 #raster-series-plot-area { position: relative; }
 #raster-series-plot-area.is-calculating { min-height: 260px; }
+.raster-series-single-result #raster-series-plot-area.is-calculating { min-height: 9rem; }
 #raster-series-plot-progress { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 0.75rem; pointer-events: none; }
 #raster-series-plot-progress[hidden] { display: none; }
 #raster-series-plot-progress.is-summary { inset: auto; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); }

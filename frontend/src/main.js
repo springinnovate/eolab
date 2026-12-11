@@ -2322,7 +2322,18 @@ async function initializeCatalog(
     const initialLayers = mapLayerController.snapshots();
     rasterSeries.updateAvailableRasters(initialLayers.filter(layer => layer.capabilities?.calculations),
         temporalDatasets(initialLayers.filter(layer => layer.visible)));
-    mapInspection.subscribeActiveTool(tool => rasterSeries.updateSamplingForPanelVisibility(tool === "raster-series"));
+    /** Run interactive box statistics while their tool and browser tab are visible.
+     * @param {string|null} [tool=activeSamplingTool] Foreground map tool, or null when the dock is hidden.
+     * @return {void}
+     */
+    const updateRasterStatisticsVisibility = (tool = activeSamplingTool) =>
+        rasterSeries.updateSamplingForPanelVisibility(tool === "raster-series" && !document.hidden);
+    mapInspection.subscribeActiveTool(updateRasterStatisticsVisibility);
+    document.addEventListener("visibilitychange", () => updateRasterStatisticsVisibility());
+    window.addEventListener("pagehide", () => rasterSeries.updateSamplingForPanelVisibility(false));
+    window.addEventListener("pageshow", event => {
+        if (event.persisted) updateRasterStatisticsVisibility();
+    });
     for (const id of ["open-raster-series", "open-raster-series-dock"]) {
         document.querySelector(`#${id}`).addEventListener("click",
             /** Reopen the combined raster summary with its retained inputs and results.
