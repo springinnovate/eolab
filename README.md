@@ -394,6 +394,14 @@ Check the edited manifest, then build it. All observations must share a north-up
 
 Place a `*.eolab.yaml` file beside its data to add titles, citations, categories, or supporting files to the STAC (SpatioTemporal Asset Catalog). A description can also make a nonspatial table or document searchable. Use paths relative to the description and within the data mount. Rescan after edits. Temporal datasets use a separate `dataset.yaml` to describe their observations. [Metadata examples](tests/fixtures/catalog_descriptors) · [Metadata schema](catalog/schemas/eolab-item-v1.schema.json) · [Temporal dataset example](docs/dataset-examples/dataset.yaml)
 
+To prepare single-band rasters and their catalog descriptions together, run the [raster preparation command](scripts/prepare_rasters.py) from this checkout. Use Python 3.12 with GDAL's Python bindings, PyYAML and Pydantic 2, and put a signed-in Codex CLI on `PATH`.
+
+```sh
+python scripts/prepare_rasters.py "incoming/*.tif" -d prepared
+```
+
+Add the checkout's `scripts` directory to `PATH` to use `prepare_rasters --help` and the same arguments directly. Each missing `<output>.tif.eolab.yaml` is drafted from the original filenames, selected raster header fields and nearby provider notes. The command sends these to `codex exec` together. Put shared notes in a `README.md` or `data_dictionary.csv` beside the source rasters, or use a same-stem `.md` or `.txt` for a single raster. Review the descriptions before scanning the output folder. Rerunning fills in missing sidecars and preserves existing TIFFs and descriptions.
+
 To give a vector layer default field labels, units or number formats, download its CSV template from the Feature inspector, edit it, and preview the import. Save the CSV beside the dataset, declare it as a local `text/csv` asset, and set `field_display_asset` to that asset's key. For a multi-layer source, an `item_overrides` entry can select a different asset or clear the common choice with `null`. Rescan and add the layer to see the defaults. Existing views keep their own settings.
 
 Folder access declarations use `eolab-access.yaml` under `restricted_by_license/`. The root declares a recursive `admin_group` and defaults for `view`, `analyze`, `downloads` and `shared_maps`. Provider subfolders can add an `access_group`, permission overrides, provider name and license terms. Rescan after changing a declaration. Search results include guarded datasets and show their access requirements. A missing root declaration or invalid guard marks all four uses disabled. [Guard examples](tests/test_catalog_folder_access.py)
