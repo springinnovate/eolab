@@ -4,6 +4,7 @@ Adding a recipe reuses this registry. Adding an algorithm requires an operation
 adapter with its own contracts; YAML never imports or executes arbitrary Python.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
 from dataclasses import dataclass
 from datetime import datetime
@@ -234,7 +235,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
             or None when source is None.
         primary_raster_band: Whether the calculation reads band one or all
             bands of the primary GeoTIFF, as recorded in Run YAML.
-        extra_sources: Additional raster references to authorize and retain with the run.
+        extra_sources: Named raster files or exact observations to authorize for the run.
         training_rasters: Original rasters used to build a reusable fitted model.
         execution_inputs: Resolve ephemeral native arguments from the stored plan.
             Operations without a primary source supply a callback accepting None;
@@ -311,7 +312,10 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
         None
     )
     extra_sources: (
-        Callable[[Request | Queued | Prepared], dict[str, RasterSourceReference]] | None
+        Callable[
+            [Request | Queued | Prepared], Mapping[str, RasterAnalysisSourceReference]
+        ]
+        | None
     ) = None
     execution_inputs: Callable[
         [

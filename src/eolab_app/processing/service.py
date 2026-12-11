@@ -39,7 +39,6 @@ from eolab_jobs.scheduling import Urgency
 from eolab_app.processing.models import (
     ArtifactDownload,
     JobInputDocument,
-    JobInputFile,
     JobInputReference,
     JobSubmission,
     ProcessingError,
@@ -47,11 +46,11 @@ from eolab_app.processing.models import (
     PreparedJobPlan,
 )
 from eolab_app.raster.source_models import (
-    RasterSourceReference,
     RasterAnalysisSourceReference,
     RunArtifactReference,
     UploadedRasterReference,
     TemporalIntervalSelection,
+    TemporalRasterSelection,
     TemporalVariableMetadata,
 )
 from eolab_app.processing.clip_models import ClipJobRequest
@@ -106,6 +105,7 @@ from eolab_app.processing.model_run_contracts import (
     ModelRunRequest,
 )
 from eolab_app.processing.model_runs import (
+    ModelRasterSourceMetadata,
     build_model_job_submission,
     decode_model_run_cursor,
     encode_model_run_cursor,
@@ -135,7 +135,7 @@ from eolab_app.catalog_selection import (
     referenced_layers,
 )
 from eolab_app.vector_uploads import VectorUploadError, VectorUploadStore
-from eolab_app.upload_storage import UploadStorage, UploadRecord, UploadError
+from eolab_app.upload_storage import UploadStorage, UploadError
 
 ReceiveModelInputs = Callable[
     [dict[str, JobInputReference]], Awaitable[tuple[JobInputDocument, ...]]
@@ -1193,13 +1193,9 @@ class ProcessingService:
                 )
             polygons[role] = polygons_by_reference[reference]
         operation_plan = operation.queue(calculation, polygons)
-        source_metadata: (
-            tuple[int, int, int, int]
-            | TemporalVariableMetadata
-            | JobInputFile
-            | UploadRecord
-            | None
-        ) = None
+        source_metadata: ModelRasterSourceMetadata | TemporalVariableMetadata | None = (
+            None
+        )
         if isinstance(source, TemporalIntervalSelection):
             if self.model_authorizer is None:
                 raise ProcessingError(
@@ -1212,9 +1208,7 @@ class ProcessingService:
             operation_plan, source_metadata = await self._capture_model_raster_metadata(
                 owner, source, operation_plan, upload_owner
             )
-        additional_sources: dict[
-            str, tuple[int, int, int, int] | JobInputFile | UploadRecord
-        ] = {}
+        additional_sources: dict[str, ModelRasterSourceMetadata] = {}
         if additional_references:
             for name, additional_source in additional_references.items():
                 try:
@@ -1316,23 +1310,21 @@ class ProcessingService:
     async def _capture_model_raster_metadata(
         self,
         owner: str,
-        source: RasterSourceReference,
+        source: RasterAnalysisSourceReference,
         prepared: PreparedJobPlan,
         upload_owner: str | None = None,
-    ) -> tuple[
-        PreparedJobPlan, tuple[int, int, int, int] | JobInputFile | UploadRecord
-    ]:
+    ) -> tuple[PreparedJobPlan, ModelRasterSourceMetadata]:
         """Authorize a model raster, returning its metadata and updated job inputs.
 
         Args:
             owner: Processing session requesting the model run.
-            source: Catalog raster, browser upload or owned published-file reference.
+            source: Catalog raster, dated observation, browser upload or owned run file.
             prepared: Queued plan containing any previously captured inputs.
             upload_owner: Separate browser identity for uploaded raster sources.
 
         Returns:
             Plan retaining the private input when needed, and this source's
-            catalog metadata or published file identity for Run YAML.
+            catalog identity, verified observation selection or private file metadata for Run YAML.
 
         Raises:
             ProcessingError: If model authorization is unavailable or the
@@ -1373,6 +1365,9 @@ class ProcessingService:
                 "Model source authorization is unavailable.",
                 503,
             )
+        if isinstance(source, TemporalRasterSelection):
+            await self.model_authorizer.get_observations(source)
+            return prepared, source
         authorized = await self.model_authorizer.authorize(source)
         return prepared, tuple(authorized.source_signature.to_catalog())
 

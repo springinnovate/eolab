@@ -55,8 +55,16 @@ from eolab_app.processing.artifact_manifest import (
     read_artifact_manifest,
 )
 from eolab_app.processing.model_operations import get_model_operation
-from eolab_app.raster.source_models import TemporalVariableMetadata
+from eolab_app.raster.source_models import (
+    TemporalRasterSelection,
+    TemporalVariableMetadata,
+)
 from eolab_app.upload_storage import UploadRecord
+
+type ModelRasterSourceMetadata = tuple[
+    int, int, int, int
+] | TemporalRasterSelection | JobInputFile | UploadRecord
+"""Identity recorded at model admission for a raster file or a selected observation."""
 
 
 def describe_model_run_name(row: dict[str, Any]) -> dict[str, str]:
@@ -297,21 +305,21 @@ def build_model_calculation_request(
 
 
 def describe_model_raster_source(
-    metadata: tuple[int, int, int, int] | JobInputFile | UploadRecord,
+    metadata: ModelRasterSourceMetadata,
     *,
     band: Literal[1, "all"] = 1,
 ) -> dict[str, str | int]:
-    """Describe an admitted raster's immutable identity for Run YAML.
+    """Record which raster file or dated observation a model used in Run YAML.
 
     Args:
-        metadata: Catalog metadata, an upload record or a published run-file identity,
-            captured while authorizing that source.
+        metadata: Authorized catalog metadata, dated selection, upload record or run file.
         band: Band one or all bands, according to the registered operation.
 
     Returns:
         Source signature and band, plus the byte count for a private raster and
         published checksum for a run file. Upload identity uses its immutable UUID
-        and admitted byte count. No source files are opened or hashed.
+        and admitted byte count. An observation signature identifies its catalog
+        item, variable and UTC time across refreshes. No source files are opened or hashed.
     """
     if isinstance(metadata, UploadRecord):
         return {
@@ -328,22 +336,19 @@ def describe_model_raster_source(
             "bytes": metadata.size,
             "band": band,
         }
-    return {"sourceSignature": compute_document_checksum(metadata), "band": band}
+    identity = (
+        metadata.model_dump(mode="json", by_alias=True)
+        if isinstance(metadata, TemporalRasterSelection)
+        else metadata
+    )
+    return {"sourceSignature": compute_document_checksum(identity), "band": band}
 
 
 def build_model_job_submission(
     prepared: PreparedJobPlan,
     invocation: ModelInvocation,
-    source_metadata: (
-        tuple[int, int, int, int]
-        | TemporalVariableMetadata
-        | JobInputFile
-        | UploadRecord
-        | None
-    ),
-    additional_sources: (
-        dict[str, tuple[int, int, int, int] | JobInputFile | UploadRecord] | None
-    ) = None,
+    source_metadata: ModelRasterSourceMetadata | TemporalVariableMetadata | None,
+    additional_sources: dict[str, ModelRasterSourceMetadata] | None = None,
 ) -> PreparedJobPlan:
     """Create a model job submission and save its recipe, inputs and software identity.
 
@@ -354,8 +359,8 @@ def build_model_job_submission(
             metadata, admitted upload record or retained published-file identity.
             Uploads use their immutable UUID and byte count; run files use their
             published checksum. None for an operation with no primary source.
-        additional_sources: Additional raster identities keyed by operation input
-            name, using the same upload or published-file identities as the primary source.
+        additional_sources: Authorized raster files or exact observation selections,
+            keyed by the alias or input name used by the operation.
 
     Returns:
         A model job ready to queue, with the information needed for later Run YAML
