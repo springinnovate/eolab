@@ -11,7 +11,14 @@ from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import dict_row
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    model_validator,
+)
 
 from eolab_app.catalog.folder_access import GroupName
 
@@ -23,19 +30,28 @@ REMEMBER_BROWSER_DAYS = 365
 
 
 class KeyRequest(BaseModel):
-    """Name the recipient and folder group, with optional absolute expiry."""
+    """Issue a recipient folder access, Ask EOLabs access, or both until expiry."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    group_name: GroupName
+    group_name: GroupName | None = None
+    ask_enabled: StrictBool = False
     recipient: str = Field(min_length=1, max_length=180)
     expires_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def require_grant(self) -> "KeyRequest":
+        """Return the request with at least one grant, raising ValueError for an empty key."""
+        if self.group_name is None and not self.ask_enabled:
+            raise ValueError("Choose a folder group or enable Ask EOLabs.")
+        return self
 
 
 class KeyRecord(BaseModel):
     """Public-to-administrators inventory for one key, omitting its credential."""
 
     id: UUID
-    group_name: str
+    group_name: str | None
+    ask_enabled: bool
     recipient: str
     issued_at: datetime
     expires_at: datetime | None
@@ -48,6 +64,13 @@ class IssuedKey(BaseModel):
 
     key: KeyRecord
     block: str
+
+
+class BrowserKeyAccess(BaseModel):
+    """List this browser's active folder grants and its independent Ask permission."""
+
+    groups: list[str]
+    ask_enabled: bool
 
 
 class CatalogKeyError(Exception):
@@ -89,7 +112,7 @@ def read_key_block(block: str) -> str:
     return lines[-2]
 
 
-KEY_COLUMNS = """id, group_name, recipient, issued_at, expires_at, revoked_at,
+KEY_COLUMNS = """id, group_name, ask_enabled, recipient, issued_at, expires_at, revoked_at,
     (revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())) AS active"""
 
 
@@ -150,13 +173,14 @@ class CatalogKeyStore:
         """Insert a random key in the current transaction and format its single delivery."""
         token = secrets.token_urlsafe(32)
         cur.execute(
-            """INSERT INTO eolab_access.catalog_keys (id, group_name, recipient, digest, expires_at)
-            SELECT %s, %s, %s, %s, %s WHERE %s::timestamptz IS NULL OR %s > now()
+            """INSERT INTO eolab_access.catalog_keys (id, group_name, ask_enabled, recipient, digest, expires_at)
+            SELECT %s, %s, %s, %s, %s, %s WHERE %s::timestamptz IS NULL OR %s > now()
             RETURNING """
             + KEY_COLUMNS,
             (
                 uuid4(),
                 request.group_name,
+                request.ask_enabled,
                 request.recipient,
                 key_digest(token),
                 request.expires_at,
@@ -167,7 +191,17 @@ class CatalogKeyStore:
         row = cur.fetchone()
         if row is None:
             raise CatalogKeyError(422, "Choose an expiration in the future.")
-        block = f"EOLab catalog access key\nGroup: {request.group_name}\n{BEGIN}\n{token}\n{END}"
+        grants = [
+            grant
+            for grant in (
+                request.group_name,
+                "Ask EOLabs" if request.ask_enabled else None,
+            )
+            if grant
+        ]
+        block = (
+            f"EOLab access key\nAccess: {', '.join(grants)}\n{BEGIN}\n{token}\n{END}"
+        )
         return IssuedKey(key=KeyRecord.model_validate(row), block=block)
 
     def revoke(self, key_id: UUID) -> None:
@@ -186,7 +220,7 @@ class CatalogKeyStore:
             cur.execute(
                 """UPDATE eolab_access.catalog_keys SET revoked_at=now()
                 WHERE id=%s AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
-                RETURNING group_name, recipient, expires_at""",
+                RETURNING group_name, ask_enabled, recipient, expires_at""",
                 (key_id,),
             )
             row = cur.fetchone()
@@ -198,9 +232,13 @@ class CatalogKeyStore:
 
     def active_groups(self, session: str | None) -> frozenset[str]:
         """Read unexpired groups of a browser cookie, honoring key revocation on every call."""
+        return frozenset(self.browser_access(session).groups)
+
+    def browser_access(self, session: str | None) -> BrowserKeyAccess:
+        """Return current folder and Ask permissions for the supplied browser cookie."""
         if not session or not TOKEN.fullmatch(session):
-            return frozenset()
-        return self.groups_for_session_digest(key_digest(session))
+            return BrowserKeyAccess(groups=[], ask_enabled=False)
+        return self._session_access(key_digest(session))
 
     def groups_for_session_digest(self, digest: bytes) -> frozenset[str]:
         """Return the groups that the recorded session can currently use.
@@ -211,17 +249,27 @@ class CatalogKeyStore:
         Returns:
             Active groups after applying current session expiry and key revocation.
         """
+        return frozenset(self._session_access(digest).groups)
+
+    def _session_access(self, digest: bytes) -> BrowserKeyAccess:
+        """Read live key grants for the browser identified by its stored cookie digest."""
         with self.transaction() as cur:
             cur.execute(
-                """SELECT DISTINCT k.group_name FROM eolab_access.catalog_sessions s
+                """SELECT DISTINCT k.group_name, k.ask_enabled FROM eolab_access.catalog_sessions s
                 JOIN eolab_access.catalog_keys k ON k.id=s.key_id
                 WHERE s.session_digest=%s AND s.expires_at>now() AND k.revoked_at IS NULL
                 AND (k.expires_at IS NULL OR k.expires_at>now())""",
                 (digest,),
             )
-            return frozenset(row["group_name"] for row in cur)
+            grants = cur.fetchall()
+        return BrowserKeyAccess(
+            groups=sorted(
+                {row["group_name"] for row in grants if row["group_name"] is not None}
+            ),
+            ask_enabled=any(row["ask_enabled"] for row in grants),
+        )
 
-    def redeem(self, block: str, session: str | None) -> tuple[str, str]:
+    def redeem(self, block: str, session: str | None) -> tuple[str, str | None]:
         """Remember a live key for this browser.
 
         Args:
@@ -229,7 +277,7 @@ class CatalogKeyStore:
             session: Existing catalog cookie, if present.
 
         Returns:
-            The browser cookie and the group granted by this key.
+            The browser cookie and optional folder group granted by this key.
 
         Raises:
             CatalogKeyError: If the key is invalid, expired, revoked, or unavailable.
