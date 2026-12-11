@@ -6142,14 +6142,14 @@ test("uploaded raster composition uses ordinary styling, analysis, saved views a
         sampleCursorPixel: async raster => {pixels.push(raster); return {inBounds: true, value: 1};}}, {},
     {restoreRemovedLayer: (snapshot, isCurrent) => callbacks.restoreUploadedRaster(snapshot, isCurrent)});
     const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
-    const callbackSource = main.slice(main.indexOf("function getUploadedLayerKeys("), main.indexOf("const showDataSource ="));
+    const callbackSource = main.slice(main.indexOf("function getUploadedLayerKeys("), main.indexOf("const dataSources = initializeDataSources("));
     const destinations = [];
-    callbacks = new Function("mapLayerController", "vectorMapLayerAdapter", "rasterVisualization", "getRasterUpload", "describeRasterSource", "onRenderingWorkspaceRequested", "mapLayerStackView", "uploadsDialog", "showDataSource",
+    callbacks = new Function("mapLayerController", "vectorMapLayerAdapter", "rasterVisualization", "getRasterUpload", "describeRasterSource", "onRenderingWorkspaceRequested", "mapLayerStackView", "visitorAvailability", "dataSources",
         `${callbackSource}; return {addUploadedRaster, restoreUploadedRaster, restoreSavedUpload, removeDeletedUpload, getUploadedLayerKeys};`)(h.mapLayers, {}, h.viewer,
         async id => {assert.equal(id, upload.id); if (!available) throw new Error("Upload is unavailable"); return upload;},
         async identity => {metadataReads.push(identity); return {source, version: "c".repeat(64), bounds: [77, 20, 79, 24],
-            capabilities: {pixels: {supported: true}, statistics: {supported: true}}};}, () => {}, {announceStatus() {}}, {},
-        section => destinations.push(section));
+            capabilities: {pixels: {supported: true}, statistics: {supported: true}}};}, () => {}, {announceStatus() {}}, {rasterUploads: true},
+        {open: section => destinations.push(section)});
     try {
         const record = await callbacks.addUploadedRaster(upload); await flushPromises();
         const key = record.entry.key;
@@ -6320,7 +6320,7 @@ test("editing a raster range keeps it through new polygon histograms until match
         },
     });
     t.after(() => h.destroy());
-    const row = await h.viewer.showTemporal(temporalItem());
+    const row = await h.viewer.showTemporal(temporalItem(), {variable: "temperature", time: "2100-01-01T00:00:00Z"});
     const key = row.entry.key;
     h.viewer.setVectorSelection({selection, label: "Peru and Bolivia"}, {fromSelectedFeatures: true});
     await flushPromises();
@@ -6410,6 +6410,8 @@ test("independent temporal views preserve explicit saved selections and reset ra
         assert.notEqual(restoredKey, second.entry.key);
         assert.equal(fixture.mapLayers.getRecord(restoredKey).state.item.source.time, saved.temporalSource.time);
         assert.equal(fixture.mapLayers.getRecord(restoredKey).entry.isCustom, true);
+        assert.deepEqual(fixture.layerStackView.layers.map(layer => layer.typeLabel),
+            ["Temporal raster", "Temporal raster", "Temporal raster"]);
         const appearance = structuredClone(first.adapter.exportSavedState(first));
         appearance.continuous.definition.minimum = 100;
         appearance.continuous.definition.midpoint = 200;

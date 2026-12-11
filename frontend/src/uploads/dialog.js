@@ -1,5 +1,14 @@
 /** Manage this browser's uploaded files and their independent map layers. */
-import { deleteUploadedFile, getUploadStorageSummary, uploadFile } from "./api.js";
+import { deleteUploadedFile, getUploadStorageSummary, UPLOAD_EXTENSIONS, uploadFile, uploadKindForFilename } from "./api.js";
+
+/** @typedef {{polygonUploads:boolean,rasterUploads:boolean,mapContents:boolean}} UploadAvailability
+ * File types visitors may add and whether they may open Map layers.
+ */
+
+const FILE_DESCRIPTIONS = {
+    vector: "a polygon GeoPackage (.gpkg) or GeoJSON (.geojson, .json)",
+    raster: "a single-band Byte GeoTIFF mask (.tif, .tiff)",
+};
 
 /** Present stored uploads, their shared allowance and ordinary map actions. */
 export class UploadsDialog {
@@ -8,6 +17,7 @@ export class UploadsDialog {
      * @param {Object} options Browser document and upload/map operations.
      * @param {Document} options.document Browser document.
      * @param {string} options.appTitle Configured application name used in the upload policy.
+     * @param {UploadAvailability} [options.availability] File and panel choices. The personal map offers all three.
      * @param {(upload:import('./api.js').UploadSummary)=>Promise<void>} options.addToMap Add an authorized upload through ordinary rendering.
      * @param {(uploadId:string)=>boolean} options.isOnMap Whether an upload already has a map layer.
      * @param {(uploadId:string)=>void} options.revealOnMap Focus the topmost retained view of this upload.
@@ -18,7 +28,8 @@ export class UploadsDialog {
      * @param {typeof deleteUploadedFile} [options.deleteFile=deleteUploadedFile] Server-side deletion transport.
      */
     constructor({ document, appTitle, addToMap, isOnMap, revealOnMap, removeFromMap, onDeleted,
-        upload = uploadFile, list = getUploadStorageSummary, deleteFile = deleteUploadedFile }) {
+        upload = uploadFile, list = getUploadStorageSummary, deleteFile = deleteUploadedFile,
+        availability = {polygonUploads: true, rasterUploads: true, mapContents: true} }) {
         this.document = document;
         this.addToMap = addToMap;
         this.isOnMap = isOnMap;
@@ -94,13 +105,11 @@ export class UploadsDialog {
         fileLabel.textContent = "Choose file";
         this.file = document.createElement("input");
         this.file.type = "file";
-        this.file.accept = ".gpkg,.geojson,.json,.tif,.tiff";
         this.file.required = true;
         this.file.setAttribute("aria-describedby", "upload-polygons-file-help");
         fileLabel.append(this.file);
         this.fileHelp = document.createElement("p");
         this.fileHelp.id = "upload-polygons-file-help";
-        this.fileHelp.textContent = "Polygon GeoPackage (.gpkg) or GeoJSON (.geojson, .json), or single-band Byte GeoTIFF mask (.tif, .tiff): 1 marks reference sites, 0 excludes cells, and NoData is ignored.";
         this.quotaHelp = document.createElement("p");
         this.quotaHelp.textContent = "You've reached the upload limit. Delete an uploaded file to make room. Files still used by calculations keep their slots until those calculations stop.";
         this.quotaHelp.hidden = true;
@@ -150,10 +159,39 @@ export class UploadsDialog {
             if (this.dialog.open) return;
             this.trigger.focus();
         });
+        this.setAvailability(availability);
+    }
+
+    /** Offer the map's allowed file types in the picker, upload list and map actions.
+     * @param {UploadAvailability} availability Resolved file and panel choices for this map.
+     * @return {void}
+     */
+    setAvailability({polygonUploads, rasterUploads, mapContents}) {
+        this.allowedKinds = [];
+        if (polygonUploads) this.allowedKinds.push("vector");
+        if (rasterUploads) this.allowedKinds.push("raster");
+        this.mapContents = mapContents;
+        this.file.accept = this.allowedKinds.flatMap(kind => UPLOAD_EXTENSIONS[kind]).join(",");
+        const formats = this.allowedKinds.map(kind => FILE_DESCRIPTIONS[kind]);
+        this.filePrompt = formats.length ? `Choose ${formats.join(" or ")}.` : "File uploads are turned off for this map.";
+        this.formatHelp = this.filePrompt + (rasterUploads ? " In a mask, 1 marks reference sites, 0 excludes cells, and NoData is ignored." : "");
+        this.fileHelp.textContent = this.formatHelp;
+        if (this.confirming && !this.allowedKinds.includes(this.confirming.kind)) {
+            this.confirming = null;
+            this.confirmation.hidden = true;
+        }
+        const selected = this.file.files[0];
+        if (this.dialog.open && (!formats.length || (selected && !this.allowedKinds.includes(uploadKindForFilename(selected.name))))) {
+            this.dialog.close();
+        }
+        if (this.summary) this.applySummary(this.summary);
+        else this.renderUploads();
+        this.setBusy(this.pending);
     }
 
     /** Open the file form and refresh this browser's stored uploads. @return {Promise<void>} Completion after listing or a visible error. */
     async open() {
+        if (!this.allowedKinds.length) return;
         this.uploaded = null;
         this.confirming = null;
         this.confirmation.hidden = true;
@@ -242,13 +280,13 @@ export class UploadsDialog {
             ...(summary.retained_files ? [`${summary.retained_files} deleted or expired file${summary.retained_files === 1 ? " is" : "s are"} still used by calculations. Those slots become available when the calculations stop.`] : []),
             ...(pendingFiles ? [`${pendingFiles} file${pendingFiles === 1 ? " is" : "s are"} being uploaded or removed and still ${pendingFiles === 1 ? "uses a slot" : "use slots"}.`] : []),
         ].join(" ");
-        this.fileHelp.textContent = `Polygon GeoPackage (.gpkg) or GeoJSON (.geojson, .json), or single-band Byte GeoTIFF mask (.tif, .tiff): 1 marks reference sites, 0 excludes cells, and NoData is ignored. Up to ${formatUploadBytes(summary.max_file_bytes)} per file.`;
+        this.fileHelp.textContent = `${this.formatHelp} Up to ${formatUploadBytes(summary.max_file_bytes)} per file.`;
     }
 
     /** Render stored uploads with separate map and file actions. @return {void} */
     renderUploads() {
         this.uploadList.replaceChildren();
-        this.rows = this.uploads.map(upload => {
+        this.rows = this.uploads.filter(upload => this.allowedKinds.includes(upload.kind)).map(upload => {
             const row = this.document.createElement("li");
             const name = this.document.createElement("strong");
             name.textContent = upload.name;
@@ -299,7 +337,8 @@ export class UploadsDialog {
     syncMapActions() {
         for (const {upload, add, reveal, included} of this.rows) {
             const onMap = this.isOnMap(upload.id);
-            included.hidden = reveal.hidden = !onMap;
+            included.hidden = !onMap;
+            reveal.hidden = !onMap || !this.mapContents;
             add.textContent = onMap ? "Remove from map" : "Add to map";
             add.classList.toggle("layer-remove-action", onMap);
             add.setAttribute("aria-label", `${add.textContent}: ${upload.name}`);
@@ -367,6 +406,11 @@ export class UploadsDialog {
      * @return {Promise<void>} Resolves after map attachment or a visible error. A map retry reuses the admitted file.
      */
     async uploadAndAdd() {
+        const kind = uploadKindForFilename(this.file.files[0].name);
+        if (!this.allowedKinds.includes(kind)) {
+            this.message(this.filePrompt, true);
+            return;
+        }
         this.setBusy(true);
         try {
             if (this.uploaded === null) {
@@ -375,6 +419,7 @@ export class UploadsDialog {
                 this.uploaded = await this.upload(this.file.files[0], this.name.value.trim());
                 void this.refreshUsage();
             }
+            if (!this.allowedKinds.includes(kind)) return;
             this.message("Adding layer to map…");
             await this.addToMap(this.uploaded);
             this.dialog.close();
@@ -417,7 +462,7 @@ export class UploadsDialog {
         this.quotaHelp.hidden = !full;
         this.file.disabled = this.name.disabled = blocked || this.uploaded !== null || full || unavailable;
         this.submit.disabled = blocked || this.uploaded === null && (full || unavailable);
-        this.trigger.disabled = busy || this.confirming !== null;
+        this.trigger.disabled = !this.allowedKinds.length || busy || this.confirming !== null;
         this.cancel.disabled = busy;
         this.retry.disabled = blocked;
         this.confirmDelete.disabled = this.keep.disabled = busy;

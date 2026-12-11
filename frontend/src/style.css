@@ -3092,7 +3092,7 @@ div.chart-tooltip {
 .workspace-disclosure:hover { background: var(--surface-hover); }
 #map-layer-counts { font-size: .72rem; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 10px; background: var(--surface-selected); }
 .add-data-actions { display: flex; flex: 1; min-width: 0; }
-.add-data-actions:has(.workspace-disclosure[hidden]), .data-source-toggle[hidden],
+.add-data-actions:has(.workspace-disclosure[hidden]), .data-source-toggle[hidden], #data-source-options button[hidden],
 :is(.data-source-pane, .catalog-layout)[hidden] { display: none; }
 .add-data-actions .workspace-disclosure { flex: 1; white-space: nowrap; }
 .data-source-toggle {
@@ -5232,8 +5232,9 @@ article.raster-histogram-summary {
   font-size: 0.74rem;
 }
 .map-filter-information { flex: 1 1 180px; min-width: 0; }
-.map-filter-layer, .map-filter-summary { display: block; }
+.map-filter-layer, .map-filter-summary, .map-filter-zoom-status { display: block; }
 .map-filter-summary { margin-top: 2px; color: var(--text-2); }
+.map-filter-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 #raster-clips-panel {
     padding: 1rem;
     overflow-wrap: anywhere;

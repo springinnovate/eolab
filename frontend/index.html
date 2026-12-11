@@ -2177,7 +2177,7 @@
         <h2 id="publish-map-heading">Publish map</h2>
         <p class="models-help" data-private-result-notice hidden>Private result previews will not be published. The shared map includes only its other saved layers.</p>
         <p>Create a named map with your selected layers, styling, and starting view. Viewers can explore it without the catalog.</p>
-        <p>Uploaded polygons stay private to this browser. Other browsers can open the map, but cannot open your uploaded layers.</p>
+        <p>Uploaded polygons and raster masks stay private to the browser that uploaded them.</p>
         <p>Drawings saved through Planning are included as linked layers. People who can open this map can read the latest saved polygons. Only the browser that created a drawing can edit it.</p>
         <fieldset id="publish-map-fields">
           <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off"></label>
@@ -2214,6 +2214,8 @@
         <legend class="visually-hidden">Workspace panels</legend>
         <label><input type="checkbox" data-visitor-control="catalog"> Catalog</label>
         <label class="visitor-panel-initial"><input type="checkbox" data-visitor-panel-open="catalog"> Open Catalog when the map loads</label>
+        <label><input type="checkbox" data-visitor-control="polygonUploads"> Upload polygon files</label>
+        <label><input type="checkbox" data-visitor-control="rasterUploads"> Upload raster masks</label>
         <label><input type="checkbox" data-visitor-control="mapContents"> Map layers</label>
         <label class="visitor-panel-initial"><input type="checkbox" data-visitor-panel-open="mapContents"> Open Map layers when the map loads</label>
       </fieldset>

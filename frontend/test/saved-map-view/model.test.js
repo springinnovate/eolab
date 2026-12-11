@@ -214,19 +214,24 @@ test("saved map model round trips the versioned bounded contract", () => {
   assert.equal(Object.isFrozen(parsed.layers), true);
 });
 
-test("saved map model preserves more than two visible layers", () => {
-  const candidate = savedMapCandidate();
-  for (const id of ["temperature", "vegetation"]) {
-    candidate.layers.push({
-      ...structuredClone(candidate.layers[0]),
-      catalogItem: { collection: "rasters", id },
-    });
+test("reopening a saved map preserves every visible layer in order", () => {
+  for (const extraIds of [
+    ["temperature", "vegetation"],
+    Array.from({ length: 50 }, (_, index) => `raster-${index + 1}`),
+  ]) {
+    const candidate = savedMapCandidate();
+    for (const id of extraIds) {
+      candidate.layers.push({
+        ...candidate.layers[0],
+        catalogItem: { collection: "rasters", id },
+      });
+    }
+
+    const saved = createSavedMapView(candidate);
+    const reopened = parseSavedMapView(serializeSavedMapView(saved));
+    assert.deepEqual(reopened.layers.map(layer => layer.catalogItem.id), ["rainfall", ...extraIds]);
+    assert.ok(reopened.layers.every(layer => layer.visible));
   }
-
-  const saved = createSavedMapView(candidate);
-
-  assert.equal(saved.layers.length, 3);
-  assert.ok(saved.layers.every((layer) => layer.visible));
 });
 
 test("saved map model rejects incompatible and unbounded input", () => {
@@ -305,25 +310,29 @@ test("map legend preferences round-trip for catalog and shared layers", () => {
 test("visitor controls preserve parent overrides and default only unconfigured maps to the familiar profile", () => {
   const legacy = JSON.parse(readFileSync(new URL("../../../tests/fixtures/saved-map-shared.json", import.meta.url), "utf8"));
   const defaults = { inspectAndSelect: true, rasterValues: true, featurePicking: true, histogramBox: true, lasso: true,
-    workspacePanels: true, catalog: false, mapContents: true, styleEditing: true, runModels: true, allowedModelIds: null };
+    workspacePanels: true, catalog: false, mapContents: true, polygonUploads: true, rasterUploads: true,
+    styleEditing: true, runModels: true, allowedModelIds: null };
   assert.deepEqual(resolveVisitorControls(parseSavedMapView(JSON.stringify(legacy)).visitorControls), defaults);
   const candidate = { ...legacy, visitorControls: { version: 1, choices: { inspectAndSelect: false, featurePicking: true, lasso: true } } };
   const saved = parseSavedMapView(JSON.stringify(candidate));
   assert.deepEqual(saved, candidate);
   assert.deepEqual(visitorControlChoices(saved.visitorControls), {
     inspectAndSelect: false, rasterValues: false, featurePicking: true, histogramBox: false, lasso: true,
-    workspacePanels: false, catalog: false, mapContents: false, styleEditing: false, runModels: false,
+    workspacePanels: false, catalog: false, mapContents: false, polygonUploads: true, rasterUploads: true,
+    styleEditing: false, runModels: false,
   });
   assert.deepEqual(resolveVisitorControls(saved.visitorControls), {
     inspectAndSelect: false, rasterValues: false, featurePicking: false, histogramBox: false, lasso: false,
-    workspacePanels: false, catalog: false, mapContents: false, styleEditing: false, runModels: false, allowedModelIds: [],
+    workspacePanels: false, catalog: false, mapContents: false, polygonUploads: false, rasterUploads: false,
+    styleEditing: false, runModels: false, allowedModelIds: [],
   });
   const reenabled = parseSavedMapView(JSON.stringify({
     ...saved, visitorControls: { version: 1, choices: { ...saved.visitorControls.choices, inspectAndSelect: true, styleEditing: true } },
   }));
   assert.deepEqual(resolveVisitorControls(reenabled.visitorControls), {
     inspectAndSelect: true, rasterValues: false, featurePicking: true, histogramBox: false, lasso: true,
-    workspacePanels: false, catalog: false, mapContents: false, styleEditing: true, runModels: false, allowedModelIds: [],
+    workspacePanels: false, catalog: false, mapContents: false, polygonUploads: false, rasterUploads: false,
+    styleEditing: true, runModels: false, allowedModelIds: [],
   });
   for (const visitorControls of [null, {}, { version: 2, choices: {} }, { version: true, choices: {} },
     { version: 1, choices: [] }, { version: 1, choices: { lasso: "true" } }, { version: 1, choices: { zoom: true } },
@@ -362,6 +371,8 @@ test("workspace availability and initial disclosures round trip without changing
         const resolved = resolveVisitorControls(saved.visitorControls);
         assert.equal(resolved.catalog, workspacePanels && catalog);
         assert.equal(resolved.mapContents, workspacePanels && mapContents);
+        assert.equal(resolved.polygonUploads, workspacePanels);
+        assert.equal(resolved.rasterUploads, workspacePanels);
         assert.equal(resolved.featurePicking, true);
         assert.deepEqual(visitorInitialPanels(saved.visitorControls), settings.initialPanels);
       }

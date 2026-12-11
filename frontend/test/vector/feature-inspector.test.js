@@ -88,11 +88,12 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
       primaryGeometry: "geometry",
     },
   ];
-  const selectionTargets = [{ key: "catalog|parcels", label: "Parcels",
+  const selectionTargets = [{ key: "catalog|parcels", label: "Parcels", visible: true,
     selection: {collectionId: "vectors", itemId: "parcels", assetKey: "data", layerName: "parcels", filter: {}} }];
   const displays = [];
   const handlers = new Map();
   const removedLayers = [];
+  const attachedLayers = new Set();
   const mapContainer = documentContext.createElement();
   const leafletMap = {
     options: { crs: {
@@ -114,7 +115,8 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
     off(type, handler) {
       if (handlers.get(type) === handler) handlers.delete(type);
     },
-    removeLayer(layer) { removedLayers.push(layer); },
+    hasLayer: layer => attachedLayers.has(layer),
+    removeLayer(layer) { attachedLayers.delete(layer); removedLayers.push(layer); },
     latLngToContainerPoint: () => ({ x: 10, y: 20 }),
   };
   const highlights = [];
@@ -140,7 +142,7 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
       const layer = {
         feature,
         options,
-        addTo(map) { this.map = map; highlights.push(this); return this; },
+        addTo(map) { this.map = map; attachedLayers.add(this); highlights.push(this); return this; },
       };
       return layer;
     },
@@ -377,6 +379,7 @@ test("Lasso reads exact attributes from a hidden source with click picking disab
   });
   t.after(() => h.controller.destroy());
   h.targets.splice(0);
+  h.selectionTargets[0].visible = false;
   h.controller.setPickingEnabled(false);
   await h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
   const sample = h.sampleChanges.at(-1);
@@ -406,7 +409,7 @@ test("Lasso reads exact attributes from a hidden source with click picking disab
   assert.equal(h.wmsHighlights.length, 0);
   assert.equal(h.documentContext.querySelector("#open-vector-time-series").disabled, false);
   assert.equal(h.documentContext.querySelector("#zoom-inspected-vector-feature").disabled, true);
-  assert.deepEqual(h.displays.at(-1), {polygon: lassoPolygon, geometry: null, count: 3, label: "Parcels"});
+  assert.deepEqual(h.displays.at(-1), {key: h.selectionTargets[0].key, polygon: lassoPolygon, geometry: null, count: 3, label: "Parcels"});
   h.controller.close();
   h.controller.showResult(2);
   assert.equal(h.currentObservationChanges.at(-1).featureId, ids[2]);
@@ -442,7 +445,7 @@ test("renaming Lasso layers refreshes active and restored status without another
     });
     t.after(() => h.controller.destroy());
     const original = h.selectionTargets[0];
-    h.selectionTargets.push({key: "catalog|other", label: "Other layer", selection: {...original.selection, itemId: "other"}});
+    h.selectionTargets.push({key: "catalog|other", label: "Other layer", visible: true, selection: {...original.selection, itemId: "other"}});
     for (const target of h.selectionTargets) {
       await h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
     }
@@ -456,6 +459,22 @@ test("renaming Lasso layers refreshes active and restored status without another
       h.controller.highlightFeature(1);
       assert.equal(h.highlights.at(-1).feature.id, "2");
       assert.equal(h.currentObservationChanges.at(-1).featureId, "2");
+      const focused = h.highlights.at(-1);
+      original.visible = false;
+      h.controller.syncVisibleLayers();
+      assert.equal(h.leafletMap.hasLayer(focused), false, "Hide the focused polygon with its view");
+      assert.equal(h.sampleChanges.at(-1).observations.length, 2);
+      original.visible = true;
+      h.controller.syncVisibleLayers();
+      assert.equal(h.leafletMap.hasLayer(focused), true, "Restore the focused polygon without another plot click");
+      original.visible = false;
+      h.controller.syncVisibleLayers();
+      h.controller.highlightFeature(0);
+      assert.equal(h.currentObservationChanges.at(-1).featureId, "1");
+      assert.equal(h.highlights.at(-1), focused, "Choosing another row while hidden leaves the map clear");
+      original.visible = true;
+      h.controller.syncVisibleLayers();
+      assert.equal(h.highlights.at(-1).feature.id, "1", "Show the feature currently chosen in the plot");
       assert.equal(reads, readCount);
     }
     for (const label of ["Renamed parcels", "Latest parcels"]) {
