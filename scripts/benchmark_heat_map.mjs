@@ -1,6 +1,6 @@
 /** Time committed cutoff edits through the ordinary EOLab browser, worker and painted WMS tiles.
  * Usage: node scripts/benchmark_heat_map.mjs <isolated-eolab-url> <saved-map.json> [number-of-edits]
- * Use a saved local map of at least 21 accessible catalog rasters and an empty browser session.
+ * Use at least 21 accessible catalog rasters with overlapping, varying values in the saved viewport.
  * Install Playwright separately or set PLAYWRIGHT_MODULE to its module URL. CHROME_PATH selects a browser executable.
  */
 import assert from "node:assert/strict";
@@ -119,6 +119,10 @@ try {
     await page.locator("#heat-edit-mode").waitFor();
     await page.locator("#heat-exit-mode").click();
     await page.locator("#heat-mode-bar").waitFor({state:"hidden"});
-    await page.waitForFunction(oldPlan => [...document.querySelectorAll("#map img.leaflet-tile-loaded")].some(tile =>
-        tile.src.includes("/api/map-rendering/plans/") && !tile.src.includes(oldPlan) && !tile.closest("[hidden]")), prior.plan);
+    const hasVisibleInputs = view.layers.some(layer => layer.visible && layer.opacity > 0);
+    await page.waitForFunction(({oldPlan, hasVisibleInputs}) => {
+        const tiles = [...document.querySelectorAll("#map img.leaflet-tile-loaded")].filter(tile =>
+            tile.src.includes("/api/map-rendering/plans/") && !tile.closest("[hidden]"));
+        return tiles.every(tile => !tile.src.includes(oldPlan)) && (hasVisibleInputs ? tiles.length > 0 : tiles.length === 0);
+    }, {oldPlan: prior.plan, hasVisibleInputs});
 } finally { await browser.close(); }
