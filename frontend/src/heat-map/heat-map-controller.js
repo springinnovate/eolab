@@ -132,25 +132,38 @@ export class HeatMapController {
         const viewport = this.viewport();
         const waiting = rules.findIndex(rule => rule.cutoff === null);
         if (!included.length || !viewport || waiting >= 0) {
-            this.updateStartedAt = null;
             clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort(); this.signature = null;
             if (!included.length || !viewport) { this.display([]); this.dropResults(); this.entries = []; }
             const row = included[waiting];
+            if (viewport && row && !row.failure && !row.stats) {
+                this.#showUpdateStage("Reading layer histograms…");
+                return;
+            }
+            this.updateStartedAt = null;
             this.error = Boolean(row?.failure);
             this.message = !included.length ? "Include a raster to see matching areas." : !viewport ? "Move the map to a geographic area."
-                : row.failure ? row.label + " · " + row.failure : row.stats ? "No valid values in " + row.label + "." : "Reading layer histograms…";
+                : row.failure ? row.label + " · " + row.failure : "No valid values in " + row.label + ".";
             if (this.shown) this.message += " · Showing the previous result";
             this.render(); return;
         }
         const signature = JSON.stringify([rules, viewport]);
         if (this.signature === signature) { this.render(); return; }
+        if (this.signature !== null) this.updateStartedAt = null;
         this.signature = signature; clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort();
-        this.error = false;
-        if (this.result?.signature === signature) { this.updateStartedAt = null; void this.draw(this.result); return; }
-        this.updateStartedAt = performance.now();
-        this.message = this.shown ? "Updating · Showing the previous result" : "Calculating the heat map…";
+        if (this.result?.signature === signature) { void this.draw(this.result); return; }
         const request = new AbortController(); this.calculation = request;
         this.timer = setTimeout(() => void this.calculate(rules, viewport, signature, request.signal), 200);
+        this.#showUpdateStage("Calculating the heat map…");
+    }
+
+    /** Show the current operation and keep its elapsed clock running until the viewport is ready.
+     * @param {string} message User-facing description of the operation in progress.
+     * @return {void}
+     */
+    #showUpdateStage(message) {
+        this.updateStartedAt ??= performance.now();
+        this.message = message;
+        this.error = false;
         this.render();
     }
 
@@ -167,8 +180,13 @@ export class HeatMapController {
             }
             signal.throwIfAborted();
             counts = await calculateHeatCounts(this.api, this.recipe, rules, viewport, this.result, signal, job => this.release(job));
-            const publication = rules.length < 256 ? await this.publish({source: counts.source}, signal) : null;
             signal.throwIfAborted();
+            let publication;
+            if (rules.length < 256) {
+                this.#showUpdateStage("Preparing the map layer…");
+                publication = await this.publish({source: counts.source}, signal);
+                signal.throwIfAborted();
+            }
             if (this.result !== this.shown) this.release(this.result?.job);
             this.result = {...counts, signature, rules, viewport, total: rules.length, layerName: publication?.layerName};
             counts = null;
@@ -185,16 +203,19 @@ export class HeatMapController {
         const request = new AbortController(); this.paint = request;
         const min = this.minimum === "all" ? output.total : Math.min(output.total, Number(this.minimum));
         const {style, entries, thresholds} = heatMapStyle(output.total, min);
-        this.message = this.shown ? "Updating · Showing the previous result" : "Drawing the heat map…";
-        this.error = false; this.render();
         let shaded;
         try {
             let layerName = output.layerName;
             if (thresholds) {
+                this.#showUpdateStage("Calculating color ranges…");
                 shaded = await classifyHeatCounts(this.api, this.recipe, output, thresholds, request.signal, job => this.release(job));
+                request.signal.throwIfAborted();
+                this.#showUpdateStage("Preparing the map layer…");
                 layerName = (await this.publish({source: shaded.source}, request.signal)).layerName;
+                request.signal.throwIfAborted();
             }
             const layers = [{layerName, styleName: "dynamic-raster", styleDefinition: style, opacity: 1}];
+            this.#showUpdateStage("Drawing the heat map…");
             await this.prepare(layers, request.signal);
             request.signal.throwIfAborted();
             this.display(layers);
@@ -202,10 +223,8 @@ export class HeatMapController {
             if (old !== output) this.release(old?.job);
             this.release(this.shadingJob); this.shadingJob = shaded?.job ?? null; shaded = null;
             this.watchExpiry(output.job);
-            if (this.updateStartedAt !== null) {
-                this.lastUpdateMs = performance.now() - this.updateStartedAt;
-                this.updateStartedAt = null;
-            }
+            if (old !== output) this.lastUpdateMs = performance.now() - this.updateStartedAt;
+            this.updateStartedAt = null;
             this.entries = entries; this.message = "Heat map up to date"; this.render();
         } catch (error) {
             if (!request.signal.aborted) this.showFailure(error);

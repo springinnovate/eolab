@@ -117,6 +117,7 @@ select:hover:not(:disabled) {
 }
 
 /* Cover the Leaflet map pane (400) while keeping the map controls in color. */
+#map:has(~ #heat-map-progress:not([hidden]))::after,
 #map:has(~ #timeline-range-notice:not([hidden]))::after {
   content: "";
   position: absolute;

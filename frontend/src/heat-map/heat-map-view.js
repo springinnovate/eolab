@@ -153,7 +153,7 @@ export class HeatMapView {
         }
     }
 
-    /** Show elapsed time during a new calculation and the edit-to-display duration of the last completed update.
+    /** Update the elapsed clock on the map and show the last completed calculation's duration in both bars.
      * @param {number|null} start Monotonic start time in milliseconds, or null after completion or cancellation.
      * @param {number|null} previousMs Duration of the previous displayed calculation, if available.
      * @return {void}
@@ -168,25 +168,30 @@ export class HeatMapView {
             const elapsed = start === null ? "" : Math.floor((performance.now() - start) / 1000) + " s elapsed";
             const text = [elapsed, previous].filter(Boolean).join(" · ");
             for (const {timing} of this.bars) timing.textContent = text;
+            this.get("heat-map-progress-time").textContent = elapsed;
         };
         update();
         this.timingInterval = start === null ? null : setInterval(update, 1000);
     }
 
-    /** Draw both mode bars independently of the cutoff panel, with an exact legend for the displayed result.
+    /** Update the on-map progress, both mode bars and the legend independently of the cutoff panel.
      * @param {import("./heat-map-controller.js").HeatMapController} state Current cutoffs, map mode and displayed result. @return {void} */
     render(state) {
         this.state = state;
         const by = this.get, included = state.rows.filter(row => row.included).length;
+        const updating = state.active && state.updateStartedAt !== null;
+        by("heat-map-progress").hidden = !updating;
+        if (updating) by("heat-map-progress-stage").textContent = state.message;
+        const message = updating && state.shown ? state.message + " · Showing the previous result" : state.message;
         by("open-heat-map").hidden = !state.available;
         const summary = included ? included + (included === 1 ? " raster included" : " rasters included") : "No rasters included";
         for (const {bar, editButton, summary: count, status} of this.bars) {
             bar.hidden = !state.active;
             editButton.hidden = state.panel;
             count.textContent = summary + " · Individual layers hidden";
-            if (status.textContent !== state.message) {
-                status.textContent = state.message;
-                status.title = state.message;
+            if (status.textContent !== message) {
+                status.textContent = message;
+                status.title = message;
             }
         }
         this.showUpdateTime(state.updateStartedAt, state.shown ? state.lastUpdateMs : null);
