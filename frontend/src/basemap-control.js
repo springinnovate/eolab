@@ -63,11 +63,13 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
     /**
      * Create one single-world tile background from its configured provider.
      * @param {BasemapTileSettings} settings Provider settings.
+     * @param {boolean} isMapTiler Whether to send the site origin for MapTiler's domain-restricted keys.
      * @return {Object} Detached Leaflet tile layer.
      */
-    function tileBackground(settings) {
+    function tileBackground(settings, isMapTiler) {
         return leaflet.tileLayer(settings.url, {
             attribution: settings.attribution,
+            ...(isMapTiler ? { referrerPolicy: "strict-origin" } : {}),
             pane: paneName,
             className: "eolab-basemap",
             errorTileUrl: ERROR_TILE_URL,
@@ -111,6 +113,7 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
         select.removeAttribute("aria-busy");
         if (id === "none") return;
 
+        const isMapTiler = id === "maptiler" || id === "maptiler-streets";
         if (!layers.has(id)) {
             if (id === "outlines") {
                 const request = new AbortController();
@@ -142,13 +145,13 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
                 }
             } else {
                 const { tiles } = tileOptions.find(option => option.id === id);
-                layers.set(id, tileBackground(tiles));
+                layers.set(id, tileBackground(tiles, isMapTiler));
             }
         }
         activeLayer = layers.get(id);
         status.textContent = "";
         status.hidden = true;
-        if (id === "maptiler" || id === "maptiler-streets") {
+        if (isMapTiler) {
             activeLayer.on("tileerror", reportMapTilerTileError);
         }
         activeLayer.addTo(map);
