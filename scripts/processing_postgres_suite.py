@@ -131,6 +131,8 @@ def main() -> int:
                 *(str(root / "tests" / name) for name in SUITES),
                 str(root / "tests" / "test_catalog_access_keys.py")
                 + "::test_redeem_replace_and_revoke_across_browsers",
+                str(root / "tests" / "test_ask_conversation.py")
+                + "::test_shared_allowance_and_revocation",
                 str(root / "tests" / "test_processing_database_safety.py"),
                 str(root / "tests" / "test_processing_upload_retention.py"),
                 str(root / "tests" / "test_model_definitions.py"),
