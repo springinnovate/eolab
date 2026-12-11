@@ -790,6 +790,10 @@
           <p id="map-click-feature-status" class="map-inspection-raster-feedback" role="status" hidden></p>
         </div>
         <nav id="workspace-tool-actions" class="task-page" aria-labelledby="task-directory-heading">
+          <button id="open-ask-eolabs" class="task-row workspace-tool-action" type="button" aria-controls="ask-eolabs-page" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>
+            <span><strong>Ask EOLabs</strong><small>Find data and tools for your question.</small></span>
+          </button>
           <section class="task-section" aria-labelledby="inspect-map-heading">
             <h3 id="inspect-map-heading">Inspect the map</h3>
             <div class="task-list">
@@ -907,6 +911,19 @@
         </details>
       </nav>
         <div id="map-inspection-panels" class="map-inspection-panels">
+          <section id="ask-eolabs-page" class="task-page" aria-labelledby="ask-eolabs-heading" hidden>
+            <h2 id="ask-eolabs-heading" class="task-heading" tabindex="-1">Ask EOLabs</h2>
+            <p id="ask-status" role="status"></p>
+            <button id="ask-unlock" type="button" class="secondary-button" hidden>Enter EOLab access key</button>
+            <button id="ask-retry" type="button" class="secondary-button" hidden>Check access again</button>
+            <div id="ask-transcript" role="log" aria-label="Conversation"></div>
+            <form id="ask-form" hidden>
+              <label for="ask-question">Your question</label>
+              <textarea id="ask-question" rows="3" maxlength="4000" required></textarea>
+              <button id="ask-send" type="submit" class="secondary-button">Ask</button>
+              <button id="ask-cancel" type="button" class="secondary-button" hidden>Cancel</button>
+            </form>
+          </section>
           <section id="heat-map-page" class="task-page" aria-labelledby="heat-map-title" hidden>
             <header class="histogram-task-header"><h2 id="heat-map-title">Heat map</h2></header>
             <p class="map-inspection-context">Count matching rasters in the visible map area. Percentiles use each layer’s whole-raster distribution.</p>

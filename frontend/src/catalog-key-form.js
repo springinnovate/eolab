@@ -3,7 +3,7 @@ import {forgetCatalogAccess, getBrowserKeyAccess, redeemCatalogKey} from "./cata
 /** Wire the catalog key dialog to this browser's remembered access.
  * @param {Document} root Map page containing the Catalog and its access dialog.
  * @param {()=>Promise<void>} onAccessChanged Refresh results using the permissions returned by the server.
- * @returns {void}
+ * @returns {()=>Promise<void>} Open the shared access dialog and focus key entry.
  */
 export function initializeCatalogKeyForm(root, onAccessChanged) {
     const dialog = root.querySelector("#catalog-key-dialog");
@@ -23,12 +23,14 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
         forget.hidden = !names.length;
     }
 
-    root.querySelector("#catalog-key-open").addEventListener("click", async () => {
+    /** Open key entry from a map action and show active grants. @returns {Promise<void>} */
+    async function openKeyDialog() {
         status.textContent = "";
         dialog.showModal();
         value.focus();
         try { await showGroups(); } catch (error) { status.textContent = error.message; }
-    });
+    }
+    root.querySelector("#catalog-key-open").addEventListener("click", openKeyDialog);
     root.querySelector("#catalog-key-close").addEventListener("click", () => dialog.close());
     dialog.addEventListener("close", () => { value.value = ""; });
     /** Apply a catalog access change and refresh the dialog and current results.
@@ -49,4 +51,5 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
         void changeAccess(() => redeemCatalogKey(value.value), "Access remembered on this browser.");
     });
     forget.addEventListener("click", () => { void changeAccess(forgetCatalogAccess, "Catalog access ended."); });
+    return openKeyDialog;
 }
