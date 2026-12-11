@@ -488,6 +488,7 @@ export function initializeRasterViewer(
             paletteName: DEFAULT_RASTER_PALETTE_NAME,
             rasterStyleWasEdited: false,
             histogramPercentiles: { ...DEFAULT_RASTER_PERCENTILES, rescale: false },
+            stylePercentiles: null,
             histogramPercentileError: "",
             analysis: createRasterAnalysisState(initialPolygonSamplingArea()),
             layerHistogramController: null,
@@ -516,6 +517,7 @@ export function initializeRasterViewer(
             paletteName: DEFAULT_RASTER_PALETTE_NAME,
             rasterStyleWasEdited: false,
             histogramPercentiles: { ...DEFAULT_RASTER_PERCENTILES, rescale: false },
+            stylePercentiles: null,
             histogramPercentileError: "",
             analysis: createRasterAnalysisState(initialPolygonSamplingArea()),
         };
@@ -536,6 +538,7 @@ export function initializeRasterViewer(
         target.histogramPercentiles = { ...source.histogramPercentiles, rescale: false };
         if (target.hasSavedAppearance) return;
         target.rasterStyle = { ...source.rasterStyle };
+        target.stylePercentiles = source.stylePercentiles;
         target.paletteName = source.paletteName;
         target.rasterStyleWasEdited = source.rasterStyleWasEdited;
         target.hasSavedAppearance = source.hasSavedAppearance;
@@ -1037,8 +1040,8 @@ export function initializeRasterViewer(
                 session.rasterStyle, update.statistics, session.histogramPercentiles
             );
             try {
-                applySessionStyle(session, style, session.paletteName, true);
-                if (editingLayerKey === session.key) controlsView.setStyle(style, session.paletteName);
+                applySessionStyle(session, style, session.paletteName, true, session.histogramPercentiles);
+                if (editingLayerKey === session.key) controlsView.setStyle(style, session.paletteName, session.stylePercentiles);
             } catch (error) {
                 session.histogramPercentileError = `Could not rescale this raster: ${error.message}`;
             }
@@ -1596,7 +1599,9 @@ export function initializeRasterViewer(
         session.histogramPercentileError = "";
         if (samplingArea.kind === "wholeRaster") {
             const rangeChanged = initializeRasterRange(session, statistics);
-            if (rangeChanged && editingLayerKey === session.key) controlsView.setStyle(session.rasterStyle, session.paletteName);
+            if (rangeChanged && editingLayerKey === session.key) {
+                controlsView.setStyle(session.rasterStyle, session.paletteName, session.stylePercentiles);
+            }
         }
         scheduleHistogramStyleUpdate(session);
         renderLayerStack();
@@ -2319,7 +2324,7 @@ export function initializeRasterViewer(
                     ? presentation.xStyle
                     : presentation.yStyle;
             }
-            const definition = buildRasterLegend(presentationStyle);
+            const definition = buildRasterLegend(presentationStyle, opacityLocked ? null : record.state.stylePercentiles);
             return {
                 ...metadata, datasetKind: "raster",
                 opacityLocked,
@@ -2340,7 +2345,7 @@ export function initializeRasterViewer(
                     label: opacityLocked
                         ? `${record.entry.key === bivariateMode.xKey ? "X" : "Y"} color contribution; combines with the other raster on the map.`
                         : "Raster values",
-                    labels: [
+                    labels: definition.valueLabels?.filter(label => label !== null) ?? [
                         presentationStyle.minimum,
                         presentationStyle.midpoint,
                         presentationStyle.maximum,
@@ -2688,7 +2693,7 @@ export function initializeRasterViewer(
         controlsView.setControlsVisible(true);
         presentActiveRenderingAvailability(true);
         controlsView.setActiveLayer(entry.label);
-        presentActiveStyle(rasterStyle, session.paletteName);
+        presentActiveStyle(rasterStyle, session.paletteName, session.stylePercentiles);
 
         if (!bivariateMode.active) {
             rasterSampleWindowController.setWindowSize(
@@ -2747,7 +2752,7 @@ export function initializeRasterViewer(
         controlsView.setControlsVisible(true);
         presentActiveRenderingAvailability(false);
         controlsView.setActiveLayer(session.label);
-        presentActiveStyle(rasterStyle, session.paletteName);
+        presentActiveStyle(rasterStyle, session.paletteName, session.stylePercentiles);
         if (!bivariateMode.active) {
             rasterSampleWindowController.setWindowSize(
                 rasterAnalysis.selectedRasterWindowSizeKm ??
@@ -2973,11 +2978,12 @@ export function initializeRasterViewer(
      *
      * @param {Object} style Active raster's numeric range and color stops.
      * @param {string} paletteName Registered palette identity or "custom".
+     * @param {import("./style.js").RasterPercentileRanks|null} [ranks=null] Applied ranks for the legend.
      * @return {void}
      */
-    function presentActiveStyle(style, paletteName) {
+    function presentActiveStyle(style, paletteName, ranks = null) {
         if (editingLayerKey === null || editingLayerKey === activeLayerKey) {
-            controlsView.setStyle(style, paletteName);
+            controlsView.setStyle(style, paletteName, ranks);
         }
     }
 
@@ -2988,7 +2994,7 @@ export function initializeRasterViewer(
      */
     function presentSessionAppearance(session) {
         editingAppearanceMode = session.appearanceMode ?? "continuous";
-        controlsView.setStyle(session.rasterStyle, session.paletteName);
+        controlsView.setStyle(session.rasterStyle, session.paletteName, session.stylePercentiles);
         controlsView.setCategoricalStyle?.(session.categoricalStyle ?? null);
         controlsView.setAppearanceMode?.(editingAppearanceMode);
         controlsView.setAppearanceStatus("");
@@ -3165,15 +3171,17 @@ export function initializeRasterViewer(
      * @param {Object} style Numeric range and color stops to validate and apply.
      * @param {string} paletteName Registered palette identity or "custom".
      * @param {boolean} wasEdited Whether a user edit should block automatic ranges.
+     * @param {import("./style.js").RasterPercentileRanks|null} [ranks=null] Histogram ranks that produced these numeric values.
      * @return {void}
      * @throws {Error} If style validation or the renderer update fails.
      */
-    function applySessionStyle(session, style, paletteName, wasEdited) {
+    function applySessionStyle(session, style, paletteName, wasEdited, ranks = null) {
         const environment = buildRasterStyleEnvironment(style);
         if (session.layer) setRasterWmsStyle(session.layer,
             session.appearanceMode === "categorical"
                 ? buildRasterSessionWmsParameters(session) : { env: environment });
         session.rasterStyle = { ...style };
+        session.stylePercentiles = ranks;
         session.paletteName = paletteName;
         session.rasterStyleWasEdited = wasEdited;
         if (session.key === activeLayerKey) {
@@ -3334,7 +3342,7 @@ export function initializeRasterViewer(
         if (session.hasSavedAppearance || session.appearanceMode === "categorical" || session.temporal?.preserveRange) return false;
         const style = deriveInitialRasterStyleFromStatistics(session.rasterStyle, statistics, session.rasterStyleWasEdited);
         if (style === null) return false;
-        applySessionStyle(session, style, session.paletteName, false);
+        applySessionStyle(session, style, session.paletteName, false, DEFAULT_RASTER_PERCENTILES);
         return true;
     }
 
@@ -3462,7 +3470,7 @@ export function initializeRasterViewer(
             const initialRangeApplied = initializeRasterRange(session, statistics);
             if (initialRangeApplied) {
                 if (!isActiveAnalysisRaster()) renderLayerStack();
-                presentActiveStyle(rasterStyle, activePaletteName);
+                presentActiveStyle(rasterStyle, activePaletteName, session.stylePercentiles);
             }
             renderRasterStatistics(statistics, initialRangeApplied);
         }
@@ -4223,8 +4231,8 @@ export function initializeRasterViewer(
         } else {
             session.appearanceMode = "continuous";
             applySessionStyle(session, session.rasterStyle, session.paletteName,
-                session.rasterStyleWasEdited);
-            controlsView.setStyle(session.rasterStyle, session.paletteName);
+                session.rasterStyleWasEdited, session.stylePercentiles);
+            controlsView.setStyle(session.rasterStyle, session.paletteName, session.stylePercentiles);
             refreshSessionStatisticsForAppearance(session);
             renderBivariateAvailability();
             renderLayerStack();
@@ -4810,6 +4818,7 @@ export function initializeRasterViewer(
             session.appearanceMode = "continuous";
             session.categoricalStyle = null;
             session.rasterStyle = {...DEFAULT_RASTER_STYLE};
+            session.stylePercentiles = null;
             session.paletteName = DEFAULT_RASTER_PALETTE_NAME;
             session.rasterStyleWasEdited = false;
             session.hasSavedAppearance = false;

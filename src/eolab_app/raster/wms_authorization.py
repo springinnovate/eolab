@@ -72,8 +72,8 @@ def parse_raster_style_environment(
     """Read the continuous gradient and ordered color overrides for a WMS request.
 
     Args:
-        environment: WMS ``env`` with a threshold, color and opacity for each
-            gradient stop and optional exact-value and inclusive range overrides.
+        environment: WMS ``env`` with nondecreasing thresholds, a color and opacity
+            for each stop, and optional exact-value and inclusive range overrides.
 
     Returns:
         Gradient assignments and validated overrides ordered by matching priority.
@@ -122,7 +122,7 @@ def parse_raster_style_environment(
     if not (
         all(math.isfinite(value) for value in thresholds)
         and all(math.isfinite(value) and 0 <= value <= 1 for value in opacities)
-        and thresholds[0] < thresholds[1] < thresholds[2]
+        and thresholds[0] <= thresholds[1] <= thresholds[2]
         and all(
             _STYLE_COLOR_PATTERN.fullmatch(assignments[name])
             for name in ("cmin", "cmed", "cmax")
@@ -224,14 +224,18 @@ class PublishedRasterAuthorization:
         """
         normalized = {name.lower(): value for name, value in query}
         definition = normalized.get("raster_style")
-        environment = normalized.get("env", "")
+        environment = normalized.get("env")
+        document = None
         if definition is not None:
             style = parse_categorical_raster_style_json(definition)
             document = build_categorical_raster_sld(normalized["layers"], style, 1)
-        elif "vexact:" in environment or "ranges:" in environment:
+        elif environment is not None:
             assignments, overrides = parse_raster_style_environment(environment)
-            document = build_raster_composite_sld(normalized["layers"], assignments, overrides, 1)
-        else:
+            quantities = {float(assignments[name]) for name in ("min", "med", "max")}
+            if overrides or len(quantities) < 3:
+                layer = normalized["layer" if operation == "getlegendgraphic" else "layers"]
+                document = build_raster_composite_sld(layer, assignments, overrides, 1)
+        if document is None:
             # Global WMS and GeoWebCache identify workspace styles by their full name.
             return [
                 (
@@ -244,11 +248,13 @@ class PublishedRasterAuthorization:
         forwarded = [
             (name, value)
             for name, value in query
-            if name.lower() not in {"env", "raster_style", "styles", "tiled", "tilesorigin"}
+            if name.lower() not in {"env", "raster_style", "style", "styles", "tiled", "tilesorigin"}
         ]
         if definition is not None:
             forwarded.append(("interpolations", "nearest neighbor"))
-        return forwarded + [("styles", ""), ("sld_body", document.decode("utf-8"))]
+        if operation != "getlegendgraphic":
+            forwarded.append(("styles", ""))
+        return forwarded + [("sld_body", document.decode("utf-8"))]
 
     def composite_interpolation(
         self, style_definition: Mapping[str, object] | None

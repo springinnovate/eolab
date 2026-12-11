@@ -175,10 +175,51 @@ def test_raster_ranges_use_the_same_native_style_for_tiles_and_composites(exact:
         )
 
 
-def test_composite_plan_accepts_sixteen_full_precision_color_ranges() -> None:
-    """Carry all range rows through the composite request envelope and raster authorization."""
+@pytest.mark.parametrize("mid,high", [("0.0", "2"), ("2", "2"), ("-0", "0.0")])
+def test_tied_stops_use_the_same_color_map_for_tiles_and_composites(mid: str, high: str) -> None:
+    """Render repeated quantities with the same native style from both map entry points.
+
+    Args:
+        mid: Middle stop, including equivalent numeric spellings.
+        high: Upper stop for a two-value ramp or a three-way tie.
+    """
+    owner = PublishedRasterAuthorization()
+    env = f"min:0;med:{mid};max:{high};cmin:#000000;cmed:#ff0000;cmax:#ffffff;amin:0.2;amed:0.5;amax:1"
+    query = {"layers": "eolab:depth", "styles": "dynamic-raster", "env": env, "tiled": "true"}
+    owner.validate_parameters("getmap", query)
+    direct = dict(owner.prepare_query("getmap", list(query.items())))
+    assert "env" not in direct and "tiled" not in direct
+    assert direct["sld_body"] == owner.build_composite_sld("eolab:depth", "dynamic-raster", env, None, 1).decode()
+    color_map = ElementTree.fromstring(direct["sld_body"]).find(".//{*}ColorMap")
+    legend_query = [("layer", "eolab:depth"), ("style", "dynamic-raster"), ("env", env)]
+    assert dict(owner.prepare_query("getlegendgraphic", legend_query))["sld_body"] == direct["sld_body"]
+    if float(high) > 0:
+        fixture_name = "raster-tied-endpoints.sld"
+        assert color_map.get("type") == "ramp"
+        assert [(float(entry.get("quantity")), entry.get("color"), float(entry.get("opacity"))) for entry in color_map] == [
+            (0, "#000000", 0.2), (2, "#ffffff", 1),
+        ]
+    else:
+        fixture_name = "raster-tied-value.sld"
+        assert color_map.get("type") == "values"
+        assert {entry.get("color") for entry in color_map} == {"#000000", "#ff0000", "#ffffff"}
+    fixture = Path(__file__).parents[1] / "geoserver/reader-assessment/src/test/resources" / fixture_name
+    assert ElementTree.canonicalize(fixture.read_text(), strip_text=True, rewrite_prefixes=True) == (
+        ElementTree.canonicalize(direct["sld_body"], strip_text=True, rewrite_prefixes=True)
+    )
+
+
+@pytest.mark.parametrize("flat", [False, True])
+def test_composite_plan_accepts_sixteen_full_precision_color_ranges(flat: bool) -> None:
+    """Carry all user rules before the three fallback colors when stops coincide.
+
+    Args:
+        flat: Use a three-way tie with an explicit override for the tied value.
+    """
     ranges = "|".join(f"{index + 0.123456789012345},{index + 0.5},#ff00ff,0.75" for index in range(16))
-    env = f"min:0;med:50;max:100;cmin:#101010;cmed:#0000ff;cmax:#00ff00;amin:1;amed:1;amax:1;ranges:{ranges}"
+    stops = "min:0;med:0;max:0" if flat else "min:0;med:50;max:100"
+    exact = ";vexact:0;cexact:#123456;aexact:0" if flat else ""
+    env = f"{stops};cmin:#101010;cmed:#0000ff;cmax:#00ff00;amin:1;amed:1;amax:1{exact};ranges:{ranges}"
     layer = CompositeMapLayerRequest(
         layerName="eolab:depth", styleName="dynamic-raster", opacity=1, styleEnvironment=env
     )
@@ -186,4 +227,7 @@ def test_composite_plan_accepts_sixteen_full_precision_color_ranges() -> None:
         layer.layer_name, layer.style_name, layer.style_environment, layer.style_definition, layer.opacity
     )
     colors = ElementTree.fromstring(document).findall(".//{*}ColorMap[@type='values']/{*}ColorMapEntry")
-    assert [entry.get("quantity") for entry in colors] == [str(i) for i in range(1, 17)]
+    assert [entry.get("quantity") for entry in colors] == [str(i) for i in range(1, 21 if flat else 17)]
+    if flat:
+        assert colors[0].get("color") == "#123456" and float(colors[0].get("opacity")) == 0
+        assert [entry.get("label") for entry in colors[-3:]] == ["0", "Below 0", "Above 0"]

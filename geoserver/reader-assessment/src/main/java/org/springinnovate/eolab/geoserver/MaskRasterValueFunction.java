@@ -53,8 +53,9 @@ public final class MaskRasterValueFunction extends FunctionExpressionImpl {
             throw new IllegalArgumentException("Invalid raster mask bounds");
         }
         String[] rows = table.split("\\|", -1);
-        if (rows.length > 17) {
-            throw new IllegalArgumentException("A raster mask accepts one exact value and up to 16 ranges");
+        // One user exact value, sixteen user ranges and three fallback colors for coincident stops.
+        if (rows.length > 20) {
+            throw new IllegalArgumentException("A raster mask accepts up to 20 color rules");
         }
         for (String row : rows) {
             String[] pair = row.split(",", -1);

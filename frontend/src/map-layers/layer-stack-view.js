@@ -26,7 +26,7 @@ import { createLayerActionIcon } from "./action-icon.js";
  * @property {LegendSymbol} [symbol] Fixed symbol.
  * @property {{label:string,symbol:LegendSymbol}[]} [entries] Labeled symbols for categories or individual exceptions to a gradient.
  * @property {string} [gradient] CSS color ramp supplied by the raster owner.
- * @property {number[]} [labels] Minimum, midpoint, and maximum raster values.
+ * @property {Array<number|string>} [labels] Numeric raster stops or complete labels for coincident stops.
  * @property {string} [description] Accessible description of a raster ramp.
  *
  * @typedef {Object} MapLayerStackSnapshot

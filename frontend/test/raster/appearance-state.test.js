@@ -15,6 +15,7 @@ function appearance() {
 
 test("portable appearance preserves both styles and remains independent of its caller", () => {
     const candidate = appearance();
+    candidate.continuous.definition.midpoint = candidate.continuous.definition.minimum;
     candidate.continuous.definition.valueOverride = {value: -9999, color: "#223344", opacity: 0};
     candidate.continuous.definition.rangeOverrides = [
         {minimum: null, maximum: 1, color: "#223344", opacity: 1},

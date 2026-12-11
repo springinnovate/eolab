@@ -20,12 +20,14 @@ class RasterColorRange:
             Equal bounds select one exact value.
         color: Six-digit RGB hex color of matching samples.
         opacity: Fraction from transparent (0) through opaque (1).
+        label: Optional legend text for a renderer-defined fallback color.
     """
 
     minimum: float | None
     maximum: float | None
     color: str
     opacity: float
+    label: str | None = None
 
 
 def _select_raster_samples(
@@ -81,7 +83,10 @@ def build_raster_composite_sld(
     overrides: Sequence[RasterColorRange],
     opacity: float,
 ) -> bytes:
-    """Draw a continuous gradient with optional inclusive color and opacity overrides.
+    """Draw a raster using its distinct gradient stops and first-match color overrides.
+
+    Two distinct values interpolate between the endpoint colors. When all stops
+    coincide, classify samples below, at and above that value after user overrides.
 
     Args:
         layer_name: Current workspace-qualified GeoServer raster layer.
@@ -97,26 +102,42 @@ def build_raster_composite_sld(
     layer = ElementTree.SubElement(root, _SLD + "NamedLayer")
     ElementTree.SubElement(layer, _SLD + "Name").text = layer_name
     user_style = ElementTree.SubElement(layer, _SLD + "UserStyle")
-    stops = [
-        {
-            "quantity": assignments[stop],
-            "color": assignments[f"c{stop}"],
-            "opacity": assignments[f"a{stop}"],
-            "label": stop,
-        }
-        for stop in ("min", "med", "max")
-    ]
-    gradient = _append_color_map(user_style, "ramp", opacity, stops)
-    if overrides:
+    minimum, middle, maximum = (float(assignments[stop]) for stop in ("min", "med", "max"))
+    gradient = None
+    color_rules = overrides
+    if minimum == maximum:
+        # First match wins, so the exact value precedes both inclusive tails.
+        value = assignments["min"]
+        color_rules = [
+            *overrides,
+            RasterColorRange(minimum, minimum, assignments["cmed"], float(assignments["amed"]), value),
+            RasterColorRange(None, minimum, assignments["cmin"], float(assignments["amin"]), f"Below {value}"),
+            RasterColorRange(minimum, None, assignments["cmax"], float(assignments["amax"]), f"Above {value}"),
+        ]
+    else:
+        stop_names = ("min", "med", "max") if minimum < middle < maximum else ("min", "max")
+        stops = [
+            {
+                "quantity": assignments[stop],
+                "color": assignments[f"c{stop}"],
+                "opacity": assignments[f"a{stop}"],
+                "label": stop,
+            }
+            for stop in stop_names
+        ]
+        gradient = _append_color_map(user_style, "ramp", opacity, stops)
+    if color_rules:
         bounds = "|".join(
             ",".join("" if bound is None else str(bound) for bound in (rule.minimum, rule.maximum))
-            for rule in overrides
+            for rule in color_rules
         )
-        _select_raster_samples(gradient, "gradient", bounds)
+        if gradient is not None:
+            _select_raster_samples(gradient, "gradient", bounds)
         entries = [
-            {"quantity": str(index), "color": rule.color, "opacity": str(rule.opacity)}
-            for index, rule in enumerate(overrides, start=1)
-            if rule.opacity > 0
+            {"quantity": str(index), "color": rule.color, "opacity": str(rule.opacity),
+             **({"label": rule.label} if rule.label is not None else {})}
+            for index, rule in enumerate(color_rules, start=1)
+            if rule.opacity > 0 or gradient is None
         ]
         if entries:
             replacements = _append_color_map(user_style, "values", opacity, entries)

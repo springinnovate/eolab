@@ -90,6 +90,11 @@ export function buildLegendContents(documentContext, legend, opacity, compactVal
         labels.className = "map-layer-legend-values";
         for (const [index, value] of legend.labels.entries()) {
             const text = documentContext.createElement("span");
+            if (typeof value === "string") {
+                text.textContent = value;
+                labels.append(text);
+                continue;
+            }
             const caption = documentContext.createElement("span");
             caption.className = "map-layer-legend-value-label";
             caption.textContent = (compactValues ? ["Min", "Mid", "Max"] : ["Minimum", "Midpoint", "Maximum"])[index];

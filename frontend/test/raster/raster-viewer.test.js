@@ -670,7 +670,7 @@ test("automatic rescaling waits for accepted replacement samples and releases re
     } finally { h.destroy(); assert.equal(clock.pending.size, 0); }
 });
 
-test("rescaling reports rendering failures and keeps existing constant-histogram range handling", async () => {
+test("matching keeps a constant histogram value in the style and reports rendering failures", async () => {
     const clock = createManualClock();
     const h = visibleLayerFixture(async item => ({...createLayerStatistics(item),
         sampleMinimum: 5, sampleMaximum: 5, percentiles: {p05: 5, p50: 5, p95: 5},
@@ -681,12 +681,16 @@ test("rescaling reports rendering failures and keeps existing constant-histogram
         const settings = {lower: 10, middle: 40, upper: 90, rescale: true};
         h.controlsView.handlers.onHistogramPercentiles(record.entry.key, settings);
         clock.flush();
-        assert.ok(record.state.rasterStyle.minimum < 5 && record.state.rasterStyle.maximum > 5);
+        const {minimum, midpoint, maximum} = record.state.rasterStyle;
+        assert.deepEqual([minimum, midpoint, maximum], [5, 5, 5]);
+        assert.deepEqual(record.adapter.snapshot(record).legend.labels,
+            ["Below 5", "5 (10th, 40th, and 90th percentiles)", "Above 5"]);
         const previous = {...record.state.rasterStyle};
         record.state.layer.setParams = () => {throw new Error("Map layer unavailable");};
         h.controlsView.handlers.onHistogramPercentiles(record.entry.key, {...settings, middle: 60});
         assert.doesNotThrow(() => clock.flush());
         assert.deepEqual(record.state.rasterStyle, previous);
+        assert.match(record.adapter.snapshot(record).legend.labels[1], /40th/);
         assert.match(h.controlsView.layerHistograms[0].percentileMessage, /Could not rescale this raster: Map layer unavailable/);
     } finally { h.destroy(); }
 });
@@ -6439,7 +6443,7 @@ test("independent temporal views preserve explicit saved selections and reset ra
         assert.equal(first.adapter.renderDescriptor(first).styleEnvironment, buildRasterStyleEnvironment(DEFAULT_RASTER_STYLE));
         assert.equal(first.state.rasterStyleWasEdited, false);
         const suggestedRange = {minimum: 1147, midpoint: 1151, maximum: 1155};
-        rainfall.resolve({...createLayerStatistics(first.state.item), suggestedRange});
+        rainfall.resolve({...createLayerStatistics(first.state.item), suggestedRange, percentiles: {p05: 1147, p50: 1151, p95: 1155}});
         await flushPromises();
         assert.deepEqual(first.adapter.snapshot(first).legend.labels, [1147, 1151, 1155]);
         assert.equal(first.adapter.renderDescriptor(first).styleEnvironment,
@@ -6459,7 +6463,8 @@ test("timeline selections reuse the row, consume only admitted prepared times an
             await firstRange.promise;
             const suggestedRange = may.includes(item.source.time) ? {minimum: 235, midpoint: 280, maximum: 318} :
                 {minimum: 230, midpoint: 277, maximum: 310};
-            return {...createLayerStatistics(item, area), suggestedRange};
+            return {...createLayerStatistics(item, area), suggestedRange,
+                percentiles: {p05: suggestedRange.minimum, p50: suggestedRange.midpoint, p95: suggestedRange.maximum}};
         },
         loadTimes: async (_item, _variable, month = "2020-05") => {
             if (failLookup) throw new Error("Dates temporarily unavailable");

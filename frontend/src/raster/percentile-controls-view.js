@@ -1,5 +1,6 @@
 /** Inspect histogram percentiles and opt into rescaling one raster view. */
 import { estimateRasterHistogramPercentile } from "./statistics.js";
+import { getRasterStyleColor } from "./style.js";
 import { formatHistogramMagnitude } from "./histogram-axes.js";
 import { clampHistogramPercentileInput } from "./percentile-slider-input.js";
 
@@ -98,15 +99,17 @@ export class RasterPercentileControlsView {
 
     /**
      * Return raw percentile estimates for the existing histogram marker renderer.
-     * Constant values remain unchanged here; style range expansion belongs to styling.
+     * Coincident estimates share the same position on the histogram.
      * @return {Array<{label:string,value:number,color:string}>} Markers, or an empty list for invalid ordering.
      */
     get markers() {
         if (!this.ordered || this.statistics === null) return [];
+        const {minimum, midpoint, maximum} = this.style;
+        const matchingTiedStops = this.settings.rescale && (minimum === midpoint || midpoint === maximum);
         return PERCENTILE_STOPS.map(([name, , colorName]) => ({
             label: `${name} ${this.settings[name]}%`,
             value: this.estimates[name],
-            color: this.style[colorName],
+            color: matchingTiedStops ? getRasterStyleColor(this.style, this.estimates[name]) : this.style[colorName],
         }));
     }
 

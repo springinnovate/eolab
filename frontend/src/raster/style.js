@@ -5,10 +5,7 @@
  * from statistics, applies palettes, and builds legend/color values. WMS
  * serialization, control elements, and layer updates are intentionally separate.
  */
-import {
-    DEFAULT_RASTER_PERCENTILES,
-    estimateRasterHistogramPercentile
-} from "./statistics.js";
+import { DEFAULT_RASTER_PERCENTILES, estimateRasterHistogramPercentile } from "./statistics.js";
 
 /**
  * Numeric thresholds and colors for the dynamic raster color map.
@@ -138,9 +135,9 @@ export function validateRasterStyle(style) {
             "thresholds"
         );
     }
-    if (!(style.minimum < style.midpoint && style.midpoint < style.maximum)) {
+    if (style.minimum > style.midpoint || style.midpoint > style.maximum) {
         throw rasterStyleContractError(
-            "Minimum must be less than midpoint, and midpoint less than maximum.",
+            "Minimum must be at or below midpoint, and midpoint at or below maximum.",
             "thresholds"
         );
     }
@@ -205,84 +202,11 @@ export function validateRasterStyle(style) {
 }
 
 /**
- * Calculate scale-relative padding for repeated raster values.
- *
- * @param {number[]} values Finite raster values.
- * @return {number} Positive padding suitable for a strict range.
- */
-function rasterRangePadding(values) {
-    const magnitude = Math.max(...values.map(Math.abs));
-    if (magnitude === 0) {
-        return 1e-12;
-    }
-    return Math.max(magnitude * 1e-6, Number.MIN_VALUE);
-}
-
-/**
- * Expand repeated quantiles just enough to satisfy the strict style range.
- *
- * @param {number} minimum Approximate lower percentile value.
- * @param {number} midpoint Approximate middle percentile value.
- * @param {number} maximum Approximate upper percentile value.
- * @return {{minimum:number,midpoint:number,maximum:number}} Strict range.
- * @throws {Error} If finite inputs cannot form a strictly ordered range.
- */
-function makeRasterRangeStrict(minimum, midpoint, maximum) {
-    if (minimum < midpoint && midpoint < maximum) {
-        return { minimum, midpoint, maximum };
-    }
-
-    const padding = rasterRangePadding([minimum, midpoint, maximum]);
-    if (minimum === midpoint && midpoint === maximum) {
-        const expandedMinimum = midpoint - padding;
-        const expandedMaximum = midpoint + padding;
-        if (
-            Number.isFinite(expandedMinimum) &&
-            Number.isFinite(expandedMaximum) &&
-            expandedMinimum < midpoint &&
-            midpoint < expandedMaximum
-        ) {
-            return {
-                minimum: expandedMinimum,
-                midpoint,
-                maximum: expandedMaximum
-            };
-        }
-        if (Number.isFinite(expandedMinimum) && expandedMinimum < midpoint) {
-            return {
-                minimum: midpoint - 2 * padding,
-                midpoint: expandedMinimum,
-                maximum: midpoint
-            };
-        }
-        return {
-            minimum: midpoint,
-            midpoint: midpoint + padding,
-            maximum: midpoint + 2 * padding
-        };
-    }
-    if (minimum === midpoint) {
-        const expandedMinimum = minimum - padding;
-        if (Number.isFinite(expandedMinimum) && expandedMinimum < midpoint) {
-            return { minimum: expandedMinimum, midpoint, maximum };
-        }
-    }
-    if (midpoint === maximum) {
-        const expandedMaximum = maximum + padding;
-        if (Number.isFinite(expandedMaximum) && midpoint < expandedMaximum) {
-            return { minimum, midpoint, maximum: expandedMaximum };
-        }
-    }
-    throw new Error("Raster percentiles could not form an ordered range.");
-}
-
-/**
- * Apply histogram percentile values to the canonical raster style.
+ * Set the style to the selected histogram values, including coincident stops.
  *
  * @param {RasterStyle} style Current colors and thresholds.
  * @param {Object} statistics Validated raster statistics.
- * @param {{lower:number,middle:number,upper:number}} [percentiles=DEFAULT_RASTER_PERCENTILES]
- * Histogram positions used for the three thresholds.
+ * @param {RasterPercentileRanks} [percentiles=DEFAULT_RASTER_PERCENTILES] Ranks to match, normally 5, 50 and 95.
  * @return {RasterStyle} Style with bounded histogram-derived thresholds.
  * @throws {Error} If percentiles are nonfinite, unordered, or out of range.
  */
@@ -307,24 +231,11 @@ export function deriveRasterStyleFromStatistics(
         );
     }
 
-    let range = statistics.suggestedRange;
-    if (
-        lower !== DEFAULT_RASTER_PERCENTILES.lower ||
-        middle !== DEFAULT_RASTER_PERCENTILES.middle ||
-        upper !== DEFAULT_RASTER_PERCENTILES.upper
-    ) {
-        const values = [
-            estimateRasterHistogramPercentile(statistics, lower),
-            estimateRasterHistogramPercentile(statistics, middle),
-            estimateRasterHistogramPercentile(statistics, upper)
-        ];
-        range = makeRasterRangeStrict(...values);
-    }
     return {
         ...style,
-        minimum: range.minimum,
-        midpoint: range.midpoint,
-        maximum: range.maximum
+        minimum: estimateRasterHistogramPercentile(statistics, lower),
+        midpoint: estimateRasterHistogramPercentile(statistics, middle),
+        maximum: estimateRasterHistogramPercentile(statistics, upper)
     };
 }
 
@@ -371,34 +282,89 @@ export function applyRasterColorPalette(style, paletteName) {
     };
 }
 
+/** @typedef {{lower:number,middle:number,upper:number}} RasterPercentileRanks Ordered histogram ranks from 0 to 100. */
+/** @typedef {"minimum"|"midpoint"|"maximum"} RasterColorStop Named gradient stop in a raster style. */
+
+const ordinalRules = new Intl.PluralRules("en", {type: "ordinal"});
+const labelList = new Intl.ListFormat("en");
+
+/**
+ * Label a shared numeric stop with the ranks that produced it, or its manual stop names.
+ * @param {number} value Shared threshold.
+ * @param {Array<"lower"|"middle"|"upper">} names Coincident stops in ascending order.
+ * @param {RasterPercentileRanks|null} ranks Applied percentile ranks, when known.
+ * @return {string} One numeric label naming all coincident stops.
+ */
+function tiedValueLabel(value, names, ranks) {
+    const manualNames = {lower: "minimum", middle: "midpoint", upper: "maximum"};
+    const suffixes = {one: "st", two: "nd", few: "rd", other: "th"};
+    const labels = names.map(name => ranks
+        ? ranks[name] + suffixes[ordinalRules.select(ranks[name])] : manualNames[name]);
+    return `${value} (${labelList.format(labels)}${ranks ? " percentiles" : ""})`;
+}
+
+/**
+ * Return the fractional position within two distinct finite stops, even if their width overflows.
+ * @param {number} value Sample between the endpoints, inclusive.
+ * @param {number} low Lower endpoint.
+ * @param {number} high Upper endpoint.
+ * @return {number} Position from zero through one.
+ */
+function rampFraction(value, low, high) {
+    const width = high - low;
+    return Number.isFinite(width) ? (value - low) / width : (value / 2 - low / 2) / (high / 2 - low / 2);
+}
+
 /**
  * Build the visible and accessible legend from a validated raster style.
  *
  * @param {RasterStyle} style Committed raster style.
+ * @param {RasterPercentileRanks|null} [ranks=null] Ranks used to set this style, when known.
  * @return {{midpointPosition:number,gradient:string,description:string,
+ * valueLabels?:Array<string|null>,
  * overrides?:Array<{label:string,color:string,opacity:number}>}}
  * Gradient and text alternative, with swatches in matching priority order.
  */
-export function buildRasterLegend(style) {
-    const midpointPosition =
-        ((style.midpoint - style.minimum) /
-            (style.maximum - style.minimum)) * 100;
-    const transparent = ["minimum", "midpoint", "maximum"].some(
-        (stop) => (style[`${stop}Opacity`] ?? 1) !== 1
-    );
-    // Sample RGB and alpha separately: CSS otherwise premultiplies the ramp,
-    // unlike the independent color/opacity interpolation used by GeoServer.
-    const positions = [...new Set([
-        ...Array.from({ length: 33 }, (_, index) => index / 32),
-        midpointPosition / 100
-    ])].sort((a, b) => a - b);
-    const alphaGradient = transparent ? positions.map((position) => {
-        const value = style.minimum + position * (style.maximum - style.minimum);
-        const color = getRasterStyleColor(style, value);
-        const alpha = Math.round(getRasterStyleOpacity(style, value) * 255)
-            .toString(16).padStart(2, "0");
-        return `${color}${alpha} ${position * 100}%`;
-    }).join(", ") : null;
+export function buildRasterLegend(style, ranks = null) {
+    const {minimum, midpoint, maximum} = style;
+    const flat = minimum === maximum;
+    // The center swatch represents exactly one sample, so its winning override is known.
+    const centerOverride = flat && (style.valueOverride?.value === midpoint ? style.valueOverride
+        : style.rangeOverrides?.find(range => (range.minimum === null || range.minimum <= midpoint) &&
+            (range.maximum === null || midpoint <= range.maximum)));
+    const legendStyle = centerOverride
+        ? {...style, midpointColor: centerOverride.color, midpointOpacity: centerOverride.opacity} : style;
+    const midpointPosition = flat ? 50 : rampFraction(midpoint, minimum, maximum) * 100;
+    const stops = ["minimum", "midpoint", "maximum"];
+    let valueLabels;
+    if (flat) {
+        valueLabels = [`Below ${minimum}`, tiedValueLabel(midpoint, ["lower", "middle", "upper"], ranks), `Above ${maximum}`];
+    } else if (minimum === midpoint) {
+        valueLabels = [tiedValueLabel(minimum, ["lower", "middle"], ranks), null, String(maximum)];
+    } else if (midpoint === maximum) {
+        valueLabels = [String(minimum), null, tiedValueLabel(maximum, ["middle", "upper"], ranks)];
+    }
+    const visibleStops = valueLabels && !flat ? ["minimum", "maximum"] : stops;
+    const transparent = visibleStops.some(stop => (legendStyle[stop + "Opacity"] ?? 1) !== 1);
+    let colors;
+    if (flat) {
+        const bands = ["0% 33.333%", "33.333% 66.667%", "66.667% 100%"];
+        colors = stops.map((stop, index) => {
+            const alpha = Math.round((legendStyle[stop + "Opacity"] ?? 1) * 255).toString(16).padStart(2, "0");
+            return `${legendStyle[stop + "Color"]}${alpha} ${bands[index]}`;
+        });
+    } else if (transparent) {
+        // Sample RGB and alpha independently, as GeoServer does.
+        const positions = [...new Set([...Array.from({length: 33}, (_, i) => i / 32), midpointPosition / 100])];
+        colors = positions.sort((a, b) => a - b).map(position => {
+            const value = (1 - position) * minimum + position * maximum;
+            const alpha = Math.round(getRasterStyleOpacity(style, value) * 255).toString(16).padStart(2, "0");
+            return `${getRasterStyleColor(style, value)}${alpha} ${position * 100}%`;
+        });
+    } else {
+        const positions = {minimum: 0, midpoint: midpointPosition, maximum: 100};
+        colors = visibleStops.map(stop => `${style[stop + "Color"]} ${positions[stop]}%`);
+    }
     const overrides = [];
     if (style.valueOverride) {
         const {value, color, opacity} = style.valueOverride;
@@ -418,17 +384,13 @@ export function buildRasterLegend(style) {
     return {
         midpointPosition,
         ...(overrides.length ? { overrides } : {}),
-        gradient: alphaGradient === null
-            ? `linear-gradient(90deg, ${style.minimumColor} 0%, ` +
-                `${style.midpointColor} ${midpointPosition}%, ${style.maximumColor} 100%)`
-            : `linear-gradient(90deg, ${alphaGradient})`,
-        description:
-            `Color ramp: ${style.minimum} at ${style.minimumColor}, ` +
-            `${style.midpoint} at ${style.midpointColor}, and ` +
-            `${style.maximum} at ${style.maximumColor}.` +
-            (transparent ? " Color opacity (minimum, midpoint, maximum): " +
-                ["minimum", "midpoint", "maximum"].map(
-                    (stop) => `${Math.round((style[`${stop}Opacity`] ?? 1) * 100)}%`
+        ...(valueLabels ? {valueLabels} : {}),
+        gradient: `linear-gradient(90deg, ${colors.join(", ")})`,
+        description: "Color ramp: " + labelList.format(visibleStops.map(stop =>
+            `${valueLabels?.[stops.indexOf(stop)] ?? style[stop]} at ${legendStyle[stop + "Color"]}`)) + "." +
+            (transparent ? ` Color opacity (${visibleStops.join(", ")}): ` +
+                visibleStops.map(
+                    (stop) => `${Math.round((legendStyle[`${stop}Opacity`] ?? 1) * 100)}%`
                 ).join(", ") + "." : "") +
             overrides.map(entry => ` ${entry.label} (${entry.color}).`).join("")
     };
@@ -455,51 +417,48 @@ function interpolateRasterColor(startColor, endColor, position) {
 }
 
 /**
- * Return the active three-stop raster-ramp color for one pixel value.
- *
- * @param {RasterStyle} style Committed raster style.
- * @param {number} value Raster value to color.
- * @return {string} Interpolated six-digit hex color.
+ * Locate a sample between the color stops that actually define its gradient.
+ * At a three-way tie, samples below, equal to and above it select one stop each.
+ * @param {RasterStyle} style Committed thresholds.
+ * @param {number} value Finite sample to color.
+ * @return {{start:RasterColorStop,end:RasterColorStop,fraction:number}} Stop names and the fraction between them.
  */
-export function getRasterStyleColor(style, value) {
-    if (value <= style.minimum) {
-        return style.minimumColor;
+function rasterColorSegment(style, value) {
+    const {minimum, midpoint, maximum} = style;
+    if (minimum === maximum && value === midpoint) return {start: "midpoint", end: "midpoint", fraction: 0};
+    if (value <= minimum) return {start: "minimum", end: "minimum", fraction: 0};
+    if (value >= maximum) return {start: "maximum", end: "maximum", fraction: 0};
+    let start = "minimum";
+    let end = "maximum";
+    if (minimum < midpoint && midpoint < maximum) {
+        if (value <= midpoint) end = "midpoint";
+        else start = "midpoint";
     }
-    if (value <= style.midpoint) {
-        return interpolateRasterColor(
-            style.minimumColor,
-            style.midpointColor,
-            (value - style.minimum) / (style.midpoint - style.minimum)
-        );
-    }
-    if (value < style.maximum) {
-        return interpolateRasterColor(
-            style.midpointColor,
-            style.maximumColor,
-            (value - style.midpoint) / (style.maximum - style.midpoint)
-        );
-    }
-    return style.maximumColor;
+    const low = style[start];
+    const high = style[end];
+    return {start, end, fraction: rampFraction(value, low, high)};
 }
 
 /**
- * Interpolate value-dependent alpha independently of RGB and layer opacity.
- * Legacy styles without alpha fields are fully opaque. Endpoints clamp to
- * their stop opacity, matching the GeoServer continuous color-map contract.
- * @param {RasterStyle} style Validated raster style.
- * @param {number} value Finite raster value.
- * @return {number} Pixel opacity from zero through one.
+ * Return the gradient color for a sample, clamped to the two endpoint colors.
+ * @param {RasterStyle} style Committed numeric thresholds and colors.
+ * @param {number} value Raster value to color.
+ * @return {string} Six-digit RGB color before any explicit value or range override.
+ */
+export function getRasterStyleColor(style, value) {
+    const {start, end, fraction} = rasterColorSegment(style, value);
+    const first = style[start + "Color"];
+    return start === end ? first : interpolateRasterColor(first, style[end + "Color"], fraction);
+}
+
+/**
+ * Interpolate stop opacity independently of RGB and whole-layer opacity.
+ * @param {RasterStyle} style Committed gradient. Omitted stop opacities default to one.
+ * @param {number} value Finite raster sample.
+ * @return {number} Gradient opacity from zero through one, before explicit overrides.
  */
 export function getRasterStyleOpacity(style, value) {
-    const minimum = style.minimumOpacity ?? 1;
-    const midpoint = style.midpointOpacity ?? 1;
-    const maximum = style.maximumOpacity ?? 1;
-    if (value <= style.minimum) return minimum;
-    if (value >= style.maximum) return maximum;
-    const lower = value <= style.midpoint;
-    const start = lower ? minimum : midpoint;
-    const end = lower ? midpoint : maximum;
-    const startValue = lower ? style.minimum : style.midpoint;
-    const endValue = lower ? style.midpoint : style.maximum;
-    return start + (end - start) * (value - startValue) / (endValue - startValue);
+    const {start, end, fraction} = rasterColorSegment(style, value);
+    const first = style[start + "Opacity"] ?? 1;
+    return first + ((style[end + "Opacity"] ?? 1) - first) * fraction;
 }

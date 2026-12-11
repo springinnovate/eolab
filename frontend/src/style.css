@@ -1604,6 +1604,11 @@ h5 {
 #raster-legend-maximum { grid-column: 2; justify-self: end; text-align: end; }
 #raster-legend-midpoint { position: absolute; max-width: 46%; transform: translateX(-50%); }
 .raster-legend-labels.staggered #raster-legend-midpoint { position: relative; grid-area: 2 / 1 / auto / -1; }
+.raster-legend-classes + .raster-legend-labels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.raster-legend-classes + .raster-legend-labels #raster-legend-midpoint {
+  position: static; grid-column: 2; justify-self: center; max-width: 100%; text-align: center; transform: none;
+}
+.raster-legend-classes + .raster-legend-labels #raster-legend-maximum { grid-column: 3; }
 
 .raster-sample-window-size {
   display: grid;
