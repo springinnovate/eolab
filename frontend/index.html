@@ -2150,7 +2150,7 @@
       </form>
     </dialog>
 
-    <dialog id="shared-map-review" class="saved-map-view-dialog" aria-labelledby="shared-map-review-heading">
+    <dialog id="shared-map-review" class="saved-map-view-dialog" aria-labelledby="shared-map-review-heading" aria-describedby="shared-map-blocker-reasons">
       <form>
         <h2 id="shared-map-review-heading">Review datasets shared by this map</h2>
         <ul data-datasets></ul>
@@ -2159,7 +2159,14 @@
           <label data-password-label for="shared-map-new-password">Map password</label>
           <input id="shared-map-new-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256">
         </div>
-        <div class="saved-map-view-dialog-actions"><button type="button" data-cancel>Back</button><button type="submit">Publish map</button></div>
+        <div id="shared-map-blockers" hidden>
+          <strong>Map sharing is blocked</strong>
+          <ul id="shared-map-blocker-reasons"></ul>
+        </div>
+        <div class="saved-map-view-dialog-actions">
+          <button type="button" data-cancel>Back</button>
+          <button type="submit" aria-describedby="shared-map-blocker-reasons">Publish map</button>
+        </div>
       </form>
     </dialog>
     <dialog id="shared-map-unlock" class="saved-map-view-dialog" aria-labelledby="shared-map-unlock-heading">
