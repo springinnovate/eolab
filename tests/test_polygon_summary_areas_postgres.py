@@ -27,25 +27,48 @@ from test_processing_calculations import calculation_inputs, submit_calculation
 from test_polygon_summary_areas import rectangle
 
 
-def test_drawing_clip_retains_its_pixels_after_releasing_the_selection(boundary: Any) -> None:
-    """Download the accepted mask after picker cleanup and recover it with the same request ID.
+@pytest.mark.parametrize("count", [2, 501])
+def test_drawing_clip_retains_its_pixels_after_releasing_the_selection(boundary: Any, count: int) -> None:
+    """Queue original vector features, then recover the download without the editor or its attachments.
 
     Args:
         boundary: Real session, worker, original raster and disposable job database.
+        count: Two disjoint polygons or a shared selection larger than an interactive page.
     """
     client, worker, _, _, app = boundary
-    endpoint = "/api/processing/polygon-areas"
-    polygons = [rectangle(.001, 9.981, .019, 9.999), rectangle(.041, 9.981, .059, 9.999)]
-    response = client.post(endpoint, json={"polygons": polygons}, headers=HEADERS)
-    assert response.status_code == 200, response.text
-    reference = response.json()["polygonArea"]
-    inputs = {**SOURCE, "polygonArea": reference}
-    with TestClient(app, base_url="https://testserver") as other:
-        denied = other.post("/api/processing/raster-clips", json={**inputs, "requestId": uuid4().hex}, headers=HEADERS)
-        assert denied.status_code == 409, denied.text
+    endpoint = "/api/processing/raster-clips"
+    if count == 2:
+        polygons = [rectangle(.001, 9.981, .019, 9.999), rectangle(.041, 9.981, .059, 9.999)]
+        expected = [0, 1, 4, 5, 100, 101, 104, 105]
+    else:
+        expected = list(range(0, 2 * count, 2))
+        polygons = []
+        for value in expected:
+            row, column = divmod(value, 100)
+            x, y = column / 100, 10 - row / 100
+            polygons.append(rectangle(x + .001, y - .009, x + .009, y - .001))
+    features = [
+        {"type": "Feature", "id": str(index), "properties": {"name": str(index), "note": ""}, "geometry": polygon}
+        for index, polygon in enumerate(polygons)
+    ]
+    selection, documents = drawing_attachment({"type": "FeatureCollection", "name": "Survey", "features": features})
+    inputs = {**SOURCE, "catalogSelection": selection}
     key = uuid4().hex
-    job = submitted(client, inputs, key)
-    assert client.delete(endpoint + "/" + reference["id"], headers=HEADERS).status_code == 200
+    payload = b"\n".join([json.dumps({**inputs, "requestId": key}).encode(),
+                          json.dumps(list(documents)).encode(), *documents.values()])
+    headers = {**HEADERS, "Content-Type": "application/x-ndjson"}
+    if count == 2:
+        oversized = client.post(endpoint + "/with-inputs", content=b" " * 16_385, headers=headers)
+        assert oversized.status_code == 413, oversized.text
+        changed = client.post(endpoint + "/with-inputs", content=payload.replace(b"Survey", b"Edited"), headers=headers)
+        assert changed.status_code == 422, changed.text
+    response = client.post(endpoint + "/with-inputs", content=payload, headers=headers)
+    assert response.status_code == 202, response.text
+    job = response.json()
+    with TestClient(app, base_url="https://testserver") as other:
+        denied = other.post(endpoint, json={**inputs, "requestId": uuid4().hex}, headers=HEADERS)
+        assert denied.status_code == 409, denied.text
+    features.clear()
     assert submitted(client, inputs, key)["jobId"] == job["jobId"]
     assert asyncio.run(worker.run_once())
     ready = client.get("/api/processing/jobs/" + job["jobId"]).json()
@@ -53,7 +76,7 @@ def test_drawing_clip_retains_its_pixels_after_releasing_the_selection(boundary:
     response = client.get(ready["result"]["url"])
     assert response.status_code == 200
     with MemoryFile(response.content) as encoded, encoded.open() as raster:
-        assert raster.read(1, masked=True).compressed().tolist() == [0, 1, 4, 5, 100, 101, 104, 105]
+        assert raster.read(1, masked=True).compressed().tolist() == expected
 
 
 def test_vector_input_accounts_for_multilingual_notes_in_utf8(

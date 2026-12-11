@@ -8,12 +8,14 @@ export class HistogramAreaPicker {
      * @param {Object} actions Handlers supplied by browser composition.
      * @param {(area:"box"|"polygons")=>void} actions.chooseArea Open the task with its matching map pointer.
      * @param {(selection:Object,label:string)=>void} actions.samplePolygons Show raster results for the captured original polygons.
+     * @param {(selection:Object)=>Promise<Object>} [actions.prepareArea] Prepare a vector input for the interactive raster reader.
      * @param {(area:Object)=>void} [actions.releaseArea] Release a prepared session-owned drawing.
      * @param {()=>void} [actions.clearPolygons] Invalidate results when their selected membership changes.
      */
-    constructor(document, {chooseArea, samplePolygons, releaseArea = () => {}, clearPolygons = () => {}}) {
+    constructor(document, {chooseArea, samplePolygons, prepareArea = async selection => selection, releaseArea = () => {}, clearPolygons = () => {}}) {
         this.document = document;
         this.chooseArea = chooseArea;
+        this.prepareArea = prepareArea;
         this.releaseArea = releaseArea;
         this.clearPolygons = clearPolygons;
         this.prepared = null;
@@ -133,11 +135,13 @@ export class HistogramAreaPicker {
         if (!read || read.signal.aborted) return;
         try {
             const selection = await layer.read(read.signal);
-            if (read.signal.aborted) { this.releaseArea(selection); return; }
-            this.prepared = selection;
+            if (read.signal.aborted) return;
+            const area = await this.prepareArea(selection);
+            if (read.signal.aborted) { this.releaseArea(area); return; }
+            this.prepared = area;
             const label = layer.label + " · " + layer.count.toLocaleString() + (layer.count === 1 ? " polygon" : " polygons combined");
             this.scope.textContent = label;
-            this.samplePolygons(selection, label);
+            this.samplePolygons(area, label);
         } catch (error) {
             if (!read.signal.aborted) this.scope.textContent = error.message + " Choose Selected polygons to try again.";
         } finally {

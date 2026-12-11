@@ -40,7 +40,7 @@ from eolab_app.vector_uploads import VectorUploadStore
 from eolab_app.routes.vector_uploads import create_vector_uploads_router
 from test_polygon_summary_areas import rectangle
 from raster_source_support import SOURCE
-from test_processing_jobs import HEADERS, boundary, store
+from test_processing_jobs import HEADERS, boundary, store, submitted
 from test_processing_calculations import ENDPOINT, request_body
 from test_processing_uploaded_vectors import UploadBoundary, upload_boundary
 from test_vector_uploads import HEADERS as UPLOAD_HEADERS, write_layer
@@ -618,7 +618,7 @@ def test_overlapping_retry_returns_job_accepted_before_source_error(model_bounda
 def test_clip_pixels_match_for_all_four_vector_sources(
     model_boundary: Any, boundary: Any, store: PostgresJobStore, tmp_path: Path
 ) -> None:
-    """Clip the same raster with identical WGS84 features from four independent origins.
+    """Compare model and direct downloads for identical filtered features from four origins.
 
     Args:
         model_boundary: Processing API and native worker with private result storage.
@@ -705,6 +705,7 @@ def test_clip_pixels_match_for_all_four_vector_sources(
         "filter": predicate,
     }
     runs = []
+    downloads = []
     for source in (catalog, upload, artifact, drawing):
         body = model_request(
             client,
@@ -715,6 +716,7 @@ def test_clip_pixels_match_for_all_four_vector_sources(
             },
         )
         runs.append(submit(client, body, documents if source is drawing else None))
+        downloads.append(submitted(client, {"source": SOURCE, "catalogSelection": source}))
     with TestClient(client.app, base_url="https://testserver") as stranger:
         assert (
             stranger.post(
@@ -731,9 +733,10 @@ def test_clip_pixels_match_for_all_four_vector_sources(
     )
     assert client.delete(parent_url, headers=HEADERS).status_code == 200
     client.portal.call(worker.cleanup)
-    outputs = []
-    for run in runs:
+    for _ in runs + downloads:
         assert client.portal.call(worker.run_once)
+    outputs = []
+    for run in runs + downloads:
         ready = client.get(f"/api/processing/jobs/{run['jobId']}").json()
         assert ready["status"] == "ready", ready
         with (
@@ -757,6 +760,8 @@ def test_clip_pixels_match_for_all_four_vector_sources(
         numpy.testing.assert_array_equal(pixels, outputs[0][2])
         numpy.testing.assert_array_equal(mask, outputs[0][3])
 
+    for download in downloads:
+        assert client.delete(f"/api/processing/jobs/{download['jobId']}", headers=HEADERS).status_code == 200
     original_url = f"/api/processing/jobs/{runs[-1]['jobId']}"
     original = client.get(original_url + "/invocation").json()
     duplicate = submit(

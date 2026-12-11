@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { MapInspectionController } from "../src/map-inspection-controller.js";
+import { readLocalVectorInput } from "../src/model-vector-sources.js";
 import { HistogramAreaPicker } from "../src/histogram-area-picker.js";
 import { RasterSamplingAreaControlsView } from "../src/raster/sampling-area-controls-view.js";
 import { FakeRasterControlDocument } from "../test-support/raster/fake-controls-document.js";
@@ -1264,9 +1265,14 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     const viewer = {useHistogramBox: () => true, setVectorSelection: area => selectedAreas.push(area)};
     const [presentContext, picker] = new Function("document", "rasterControls", "mapInspection", "HistogramAreaPicker",
         "leafletMap", "visitorAvailability", "mapInteractionTools", "rasterVisualization", "latestHistogramPresentation",
+        "readLocalVectorInput", "releasePolygonSamplingArea", "annotations", "processingApi",
         `${composition}\nreturn [presentSamplingContext, histogramAreaPicker];`)(h.doc,
         {setSamplingAreaContext: (context, placingBox) => view.setAreaContext(context, placingBox)}, h.controller,
-        HistogramAreaPicker, {on() {}}, {histogramBox: true}, {restoreMode: mode => modes.push(mode)}, viewer, {});
+        HistogramAreaPicker, {on() {}}, {histogramBox: true}, {restoreMode: mode => modes.push(mode)}, viewer, {},
+        readLocalVectorInput, () => {}, {exportVectorLayer: () => ({features: [
+            {id: "east", geometry: {type: "Polygon", coordinates: [[[4, 0], [5, 0], [5, 1], [4, 0]]]}},
+            {id: "west", geometry: {type: "Polygon", coordinates: [[[1, 0], [2, 0], [2, 1], [1, 0]]]}},
+        ]})}, {uploadPolygonArea: async polygons => ({polygons})});
     view.setSampleWindowSize(200, 14000);
     view.setSamplingAreaMode("wholeRaster", "Whole raster");
     h.controller.inspectAreaHistogram(false);
@@ -1294,10 +1300,15 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-result-controls"));
     assert.equal(view.sampleWindowNumber.value, "200");
     const selection = {itemId: "counties", filter: {featureIds: ["3", "11"]}};
-    picker.setChoices([{key: "counties", label: "Counties", count: 2, read: async () => ({selection})}]);
+    picker.setChoices([{key: "counties", label: "Counties", count: 2, read: async () => selection}]);
     await picker.openPolygons("counties");
     assert.equal(modes.at(-1), "pan");
     assert.deepEqual(selectedAreas, [{selection, label: "Counties · 2 polygons combined"}]);
+    picker.setChoices([{key: "survey", label: "Survey", count: 1,
+        read: async () => ({kind: "localVector", key: "survey", featureIds: ["east"]})}]);
+    await picker.openPolygons("survey");
+    assert.deepEqual(selectedAreas.at(-1), {label: "Survey · 1 polygon",
+        polygons: [{type: "Polygon", coordinates: [[[4, 0], [5, 0], [5, 1], [4, 0]]]}]});
     assert.equal(picker.element.parentElement, h.doc.querySelector("#histogram-result-controls"));
     assert.equal(editor.hidden, true);
     picker.openBox();

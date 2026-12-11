@@ -1,6 +1,6 @@
 /** Same-origin Processing API for catalog rasters, owned polygon inputs and job results. */
 import { validateCalculationRows, validateModelResult } from "./model-results.js";
-import { normalizeRasterSamplingArea, validatePolygonAreaReference, validateVectorSelection } from "../selected-area.js";
+import { normalizeClipSubmissionArea, validatePolygonAreaReference, validateVectorSelection } from "../selected-area.js";
 import { normalizeCalculationArea } from "./calculation-area.js";
 import { calculationPixelPoint, chunkPixels, validateModelIdentity } from "./calculation-session.js";
 import { csvParse } from "d3";
@@ -348,23 +348,20 @@ export class ProcessingApiClient {
     }
 
     /** Submit complete clip inputs with a stable retry key.
-     * @param {Object} submission Captured raster source, explicit area and requestId.
+     * @param {Object} submission Captured raster source, explicit area, requestId and any local attachment IDs.
      * @return {Promise<Object>} Owned queued job; the worker supplies its grid later.
      * @throws {Error} If inputs, admission or the returned job are invalid.
      */
     async submitClip(submission) {
         const {source, requestId} = submission;
-        const selected = normalizeRasterSamplingArea(submission.area);
-        if (!submission.area) throw new Error("Choose a download area first.");
+        const selected = normalizeClipSubmissionArea(submission.area);
         const reference = processingRasterReference(source);
-        await this.ensureSession();
-        return validateJob(await this.request("/raster-clips", "POST", {
+        return this.submitWithInputs("/raster-clips", {
             source: reference, requestId,
             ...(selected.kind === "selectedArea" ? {selectedBounds: selected.selectedBounds}
                 : selected.kind === "samplingBox" ? {samplingBox: selected.samplingBox}
-                : selected.kind === "polygonArea" ? {polygonArea: selected.polygonArea}
                 : selected.kind === "wholeRaster" ? {wholeRaster: true} : {catalogSelection: selected.catalogSelection}),
-        }));
+        }, submission.attachmentIds);
     }
 
     /** Validate expressions without opening a raster. @param {Object[]} calculations Named expressions. @param {AbortSignal} signal Superseded edit. @return {Promise<Object>} Validation. */
@@ -571,20 +568,31 @@ export class ProcessingApiClient {
      * @throws {ProcessingRequestError|Error} If admission fails or the reply is invalid.
      */
     async submitModelRun(submission, attachmentIds = []) {
+        const job = await this.submitWithInputs("/model-runs", submission, attachmentIds);
+        if (job.operation !== "model.run.v1") throw new Error("Unexpected model submission response.");
+        return job;
+    }
+
+    /** Send the original documents with a job or recover an accepted job using its compact request.
+     * @param {"/raster-clips"|"/model-runs"} path Processing submission endpoint.
+     * @param {Object} submission Path-free job request with a stable retry ID.
+     * @param {string[]} [attachmentIds] Device-owned input documents, when newly captured.
+     * @return {Promise<Object>} Accepted job status.
+     * @throws {ProcessingRequestError|Error} If admission fails or local inputs are still needed.
+     */
+    async submitWithInputs(path, submission, attachmentIds = []) {
         await this.ensureSession();
         let body = submission, inputReadError;
         try { body = await this.modelInputs.forSubmission(submission, attachmentIds); }
         catch (error) { inputReadError = error; }
         let response;
-        try { response = await this.request(body instanceof Blob ? "/model-runs/with-inputs" : "/model-runs", "POST", body); }
+        try { response = await this.request(body instanceof Blob ? path + "/with-inputs" : path, "POST", body); }
         catch (error) {
             // Admission may already have committed. If it still needs the local bytes, keep the pending request for another try.
             if (inputReadError && error.code === "input_unavailable") throw inputReadError;
             throw error;
         }
-        const job = validateJob(response);
-        if (job.operation !== "model.run.v1") throw new Error("Unexpected model submission response.");
-        return job;
+        return validateJob(response);
     }
 
     /** Read a temporal stack's owned CSV without converting exact scalar text.
