@@ -18,9 +18,9 @@ export function modelSourceKey(source) {
  * @throws {Error} If the source is missing, unavailable or expired.
  */
 export function captureModelRaster(raster, sources) {
-    if (!raster || !sources.some(source => modelSourceKey(source) === modelSourceKey(raster)))
-        throw new Error("Choose a raster from Map layers, Your uploads, or Completed runs.");
-    if (raster.available === false || raster.kind === "runArtifact" && Date.parse(raster.expiresAt) <= Date.now())
+    if (raster?.available === false || raster?.kind === "runArtifact" && Date.parse(raster.expiresAt) <= Date.now())
         throw new Error("This raster is no longer available. Choose another input.");
+    if (!raster || !sources.some(source => modelSourceKey(source) === modelSourceKey(raster)))
+        throw new Error("Choose a raster from Map layers.");
     return rasterSourceReference(raster);
 }

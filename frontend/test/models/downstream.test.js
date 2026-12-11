@@ -5,7 +5,7 @@ import { ModelsView } from "../../src/models/view.js";
 import { captureModelSubmission } from "../../src/models/inputs.js";
 import { ProcessingApiClient } from "../../src/processing/api.js";
 import { SummaryControlDocument } from "../../test-support/processing/summary-document.js";
-import { downstreamModel, raster, selection, job, fileManifest } from "../../test-support/models/fixtures.js";
+import { downstreamModel, raster, selection, job, fileManifest, runRasterLayer } from "../../test-support/models/fixtures.js";
 
 /** Flush asynchronous discovery and selection callbacks.
  * @return {Promise<void>} Resolves after pending promise reactions.
@@ -161,6 +161,7 @@ test("parameters keep optional cutoff blank and reject invalid distance values",
 test("a completed raster can supply the values or starting mask and either choice survives duplication", async () => {
     const h = fixture(); await settle();
     const previous = job({status: "ready", expiresAt: "2099-01-01T00:00:00Z", artifacts: fileManifest()});
+    h.context.rasters.push(runRasterLayer(previous));
     h.controller.rememberRun(previous); h.controller.refreshMapLayers();
     const source = h.controller.state.draft.sources.find(value => value.kind === "runArtifact");
     h.controller.chooseArea("start", "raster");
