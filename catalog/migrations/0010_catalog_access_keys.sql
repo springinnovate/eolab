@@ -22,4 +22,9 @@ CREATE TABLE IF NOT EXISTS eolab_access.catalog_sessions (
 CREATE INDEX IF NOT EXISTS catalog_sessions_expiry
     ON eolab_access.catalog_sessions (expires_at);
 
+-- This migration is replayed on startup, including installations with folder-only keys.
+ALTER TABLE eolab_access.catalog_keys
+    ADD COLUMN IF NOT EXISTS ask_enabled boolean NOT NULL DEFAULT false,
+    ALTER COLUMN group_name DROP NOT NULL;
+
 COMMIT;

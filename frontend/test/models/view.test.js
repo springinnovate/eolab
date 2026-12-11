@@ -177,8 +177,8 @@ test("raster choices separate map layers from completed runs and explain unavail
     assert.equal(h.view.setup.inputs.raster.reason.hidden, false);
     assert.match(h.view.setup.inputs.raster.reason.textContent, /no longer available/);
     h.state.draft.inputs.raster.raster = null; h.view.render(h.state);
-    assert.match(h.view.setup.inputs.raster.reason.textContent, /Map layers, Your uploads, or Completed runs/);
-    assert.match(h.view.setup.inputs.raster.reason.textContent, /use a completed result directly/);
+    assert.match(h.view.setup.inputs.raster.reason.textContent, /Choose a raster from Map layers/);
+    assert.match(h.view.setup.inputs.raster.reason.textContent, /View runs.*Show on map/);
 });
 
 test("run history keeps its order and focused button when other runs appear or disappear", () => {
@@ -654,6 +654,7 @@ test("setup explains how to add a missing raster", () => {
         "All results share this name and the date and time of the run.");
     h.state.draft = createModelDraft(model, {}, "empty-map"); h.view.render(h.state);
     assert.match(h.view.setup.inputs.raster.reason.textContent, /Add a raster to Map layers/);
+    assert.match(h.view.setup.inputs.raster.reason.textContent, /View runs.*Show on map/);
     assert.equal(h.view.setup.inputs.raster.reason.hidden, false);
     assert.equal(h.view.setup.run.disabled, true);
     h.state.draft.sources = [raster]; h.view.render(h.state);

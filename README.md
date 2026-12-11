@@ -77,7 +77,7 @@ If you already selected polygons, choose **Inspect raster inside polygons** for 
 <details>
 <summary>Example formulas, thresholds, and exact statistics</summary>
 
-Open **Choose statistics** to add a built-in measure or write a formula. For example, `mean(a)` gives the average valid value, `areaha(a > 10)` gives hectares above 10 in the raster’s units, and `pixelValue(a)` reads the last point you clicked. EOLab evaluates up to five formulas for each selected raster. Large sampling boxes can show an **Estimated** mean, standard deviation, or percentage above a threshold. Choose **Calculate exact** to use the original pixels.
+Open **Choose statistics** to add a built-in measure or write a formula. For example, `mean(a)` gives the average valid value, `areaha(a > 10)` gives hectares above 10 in the raster’s units, and `pixelValue(a)` reads the last point you clicked. EOLab evaluates up to five formulas for each selected raster. Clicking a sampling box starts its exact statistics automatically. For a large box, you may see an **Estimated** value while EOLab reads the original pixels. The panel shows progress and, when it can measure the reading speed, an approximate time remaining. Moving the box or leaving Raster statistics cancels unfinished work for that box.
 
 </details>
 
@@ -144,7 +144,7 @@ To clip to several polygon layers, open **Map layers → Polygon groups → New 
 
 ### Calculate a raster from several layers
 
-In **Data tools**, choose **Raster calculator** and add rasters from **Map layers** or completed runs. If `a` is last year’s biomass and `b` is this year’s, `max(0, b - a)` maps gains and sets losses to zero.
+In **Data tools**, choose **Raster calculator** and select rasters from **Map layers**. To reuse a result, select **View runs** and choose **Show on map** first. If `a` is last year’s biomass and `b` is this year’s, `max(0, b - a)` maps gains and sets losses to zero.
 
 For a threshold mask, enter `a < 25`. Cells below 25 become 1, cells at or above 25 become 0, and missing cells stay NoData. Use `a >= 25` to select the other side of the cutoff.
 
@@ -234,7 +234,7 @@ remains NoData.
 
 **Map downstream areas and summarize raster values** uses the WWF model to trace and buffer downstream flow from a starting area, then calculates a statistic from positive raster values within the resulting area. For example, sum a population raster to estimate how many people are within the downstream area of a proposed restoration site.
 
-For **Flow starting area**, choose polygons or a raster from the Catalog, **Your uploads**, or **Completed runs**. Flow starts in valid cells greater than zero. To use your own mask, upload a single-band Byte GeoTIFF with a coordinate system, `1` for starting cells and `0` elsewhere. NoData cells are excluded.
+For **Flow starting area**, choose polygons or a raster from **Map layers**. Flow starts in valid cells greater than zero. To use your own mask, upload a single-band Byte GeoTIFF with a coordinate system, `1` for starting cells and `0` elsewhere. NoData cells are excluded.
 
 ![A teal downstream footprint near Tawau, Sabah, beside the completed run reporting a population total of 30,799.](docs/images/eolab-model-downstream-beneficiaries.jpg)
 
@@ -293,7 +293,9 @@ Private uploads are available to the uploading browser for seven days. **Your up
 
 Before you choose **Run tool**, edit **Run and output name** to preview the map layer names and download filenames. Each result keeps its own label and shares the run name and start time. Choose **Use tool name** to restore the default.
 
-Follow progress in **Runs** while you work. Choose **Cancel run** to stop a calculation, **Show on map** to inspect a supported output, or **Duplicate with changes** to try other inputs. Some tools accept a previous run’s raster. Runs are private to your browser and expire on the date shown. Download files to keep them or choose **Keep for another 7 days**.
+Select **View runs** to follow progress while you work. Choose **Cancel run** to stop a calculation or **Duplicate with changes** to try other inputs. To reuse a result in another tool, choose **Show on map** or **Add to map** beside that output. Hidden layers stay in the input list. Removing a layer from **Map layers** takes it out of the input list and keeps the result in your run history.
+
+Runs are private to your browser and expire on the date shown. Download files to keep them or choose **Keep for another 7 days**.
 
 To clear your run history, choose **Delete all finished runs**. Review the count, then confirm to permanently delete those runs and their result files, including outputs shown on the map. Active runs continue.
 
@@ -403,6 +405,8 @@ Folder access declarations use `eolab-access.yaml` under `restricted_by_license/
 For a layer that anyone can view and analyze, set both `view` and `analyze` to `public` in its provider declaration. Omitted uses inherit the folder defaults. Set `downloads` to `key_required` for keyed original-file access. Visitors can inspect fields and use the polygons in calculations. Without download access, Lasso and selection outlines show locations for selected areas, and clicking the map returns fields and bounds.
 
 In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group and a recipient, and issue the key. Copy the entire block and deliver it privately. Recipients can paste it into a locked catalog result and choose **Unlock**, or choose **Enter access key** in the Catalog actions menu. **How to get a key** gives them a request to send to their catalog administrator.
+
+Select **Use Ask EOLabs** when issuing a key for the adviser. Choose **No folder access** for a recipient working with public data, or select a folder group to grant both permissions.
 
 EOLab remembers access in the same browser profile across restarts. Each visit renews it for a year. An issued key's expiration, replacement, or revocation ends its access immediately. To forget all catalog keys on this browser, choose **Catalog actions → Enter access key → End catalog access**. Sharing a map keeps your personal catalog key private.
 

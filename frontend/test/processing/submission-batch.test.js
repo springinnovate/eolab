@@ -145,6 +145,7 @@ test("executors retain batch retry keys after lost replies and cancel only the s
             return Response.json({jobs: [...server.values()].filter(item => ids.includes(item.jobId)), unavailableJobIds: []});
         }
         if (path.endsWith("/cancel")) {
+            assert.equal(options.keepalive, true, "navigation must allow the cancellation to reach Processing");
             const id = path.split("/").at(-2);
             cancellations.push(id);
             const value = [...server.values()].find(item => item.jobId === id);

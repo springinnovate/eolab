@@ -31,14 +31,14 @@ export function isModelSpatialInput(type) {
     return ["summary_area", "clip_area", "explicit_area", "mask_source", "habitat_references"].includes(type);
 }
 
-/** List unexpired raster outputs available as inputs to another model run.
- * @param {Object[]} runs Run status and file lists already loaded by Models.
- * @return {Object[]} Source choices; display previews and transient files are excluded.
+/** Check whether a run still provides the selected raster for another calculation.
+ * @param {Object} run Latest known run status and file manifest.
+ * @param {string} artifactId File identity from the map layer.
+ * @return {boolean} Whether the file is an unexpired result or intermediate raster.
  */
-export function modelResultSources(runs) {
-    return runs.filter(run => run.status === "ready" && Date.parse(run.expiresAt) > Date.now() && run.artifacts?.availability === "available")
-        .flatMap(run => run.artifacts.files.filter(file => file.mediaType === "image/tiff" && ["result", "intermediate"].includes(file.role))
-            .map(file => ({kind: "runArtifact", jobId: run.jobId, artifactId: file.artifactId, label: file.displayName ?? `${file.label} · ${run.label}`, available: true, expiresAt: run.expiresAt})));
+export function isRunRasterAvailable(run, artifactId) {
+    return run.status === "ready" && Date.parse(run.expiresAt) > Date.now() && run.artifacts?.availability === "available" &&
+        run.artifacts.files.some(file => file.artifactId === artifactId && file.mediaType === "image/tiff" && ["result", "intermediate"].includes(file.role));
 }
 
 /** List the editable raster values used by a draft's declared inputs.

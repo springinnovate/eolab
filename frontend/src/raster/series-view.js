@@ -65,10 +65,10 @@ function setCaption(element, text) {
  * @property {SeriesValueRow[]|null} previousRows Retained values for pending replacements.
  * @property {string} message Progress, guidance or result summary.
  * @property {boolean} busy Whether calculations are running.
- * @property {{completed?:number|null,total?:number|null,unit?:string|null}|null} [workProgress] Measured temporal work; absent before the server reports counts.
+ * @property {{completed?:number|null,total?:number|null,unit?:string|null}|null} [workProgress] Measured work for a single raster or temporal calculation.
  * @property {"line"|"scatter"|"bar"} chartType Plot geometry.
  * @property {boolean} canDownload Whether current values can be exported.
- * @property {{formulas:SeriesStatistic[],sources:object[],areaChoice:string,area:object|null,areaLabel:string,canCalculateExactStatistics?:boolean,hasErrors:boolean,recoverable:boolean}} area Selected scope and retry/recovery availability.
+ * @property {{formulas:SeriesStatistic[],sources:object[],areaChoice:string,area:object|null,areaLabel:string,hasErrors:boolean,recoverable:boolean}} area Selected scope and retry/recovery availability.
  * @property {SeriesStatistic[]} statistics Statistic presentation.
  * @property {SeriesPlot[]} plots Display numbers and settings in plot order.
  * @property {"forward"|"reverse"} direction Display direction; temporal data and CSV retain observation order.
@@ -167,7 +167,6 @@ export class RasterSeriesView {
      * @param {()=>void} actions.onAddPlot Add a linear plot.
      * @param {(id:number)=>void} actions.onRemovePlot Remove a secondary plot.
      * @param {(id:number,change:Object)=>void} actions.onPlotOptions Change one plot's validated axes, point size and font settings.
-     * @param {()=>void} actions.onExactStatistics Calculate the selected statistics from native pixels in the displayed box.
      * @param {()=>void} actions.onRetry Retry failed sources.
      * @param {()=>void} actions.onCancel Cancel remaining work.
      * @param {()=>void} actions.onRecover Recover uncertain submission.
@@ -217,7 +216,7 @@ export class RasterSeriesView {
             actions.onAddFormula("custom");
         });
         this.document.querySelector("#raster-series-add-plot").addEventListener("click", actions.onAddPlot);
-        for (const [id, action] of [["retry", actions.onRetry], ["exact-statistics", actions.onExactStatistics],
+        for (const [id, action] of [["retry", actions.onRetry],
             ["cancel", actions.onCancel], ["recover", actions.onRecover]]) {
             this.document.querySelector("#raster-series-" + id).addEventListener("click", action);
         }
@@ -312,7 +311,7 @@ export class RasterSeriesView {
         if (this.plots.hidden !== hidePlots) this.plots.hidden = hidePlots;
         const hideAddPlot = singleResult || (!hasPlotValues && !preparingComparison);
         if (this.addPlot.hidden !== hideAddPlot) this.addPlot.hidden = hideAddPlot;
-        const hideToolbar = hideAddPlot && !calculating;
+        const hideToolbar = hideAddPlot && !(timeRange && calculating);
         if (this.chartToolbar.hidden !== hideToolbar) this.chartToolbar.hidden = hideToolbar;
         const hideChartStyle = state.styleEditingEnabled === false;
         if (this.chartStyle.hidden !== hideChartStyle) this.chartStyle.hidden = hideChartStyle;
@@ -375,9 +374,6 @@ export class RasterSeriesView {
                 this.reading.classList.toggle("is-message", row.state !== "value");
             }
         }
-        const exact = find("exact-statistics");
-        const exactContainer = showReading && row.method && row.method !== "exact" ? find("precision") : find("run-actions");
-        if (exact.parentElement !== exactContainer) exactContainer.append(exact);
         this.locator?.render(showReading ? state : null, statistic.expression);
         setCaption(this.resultButton, state.statistics[0].rows.length > 1 ? "Plot" : "Result");
         for (const [button, pressed] of [[this.resultButton, !this.valuesSelected], [this.valuesButton, this.valuesSelected]]) {
@@ -436,14 +432,16 @@ export class RasterSeriesView {
         if (this.plotContext.textContent !== context) this.plotContext.textContent = context;
     }
 
-    /** Show prominent temporal progress in the plot area without redrawing retained charts.
+    /** Show progress while a temporal calculation runs or a single sampling box awaits its first result.
      * Preparation remains indeterminate until the server supplies measured work.
      * Counts retain the server's unit; block counts are not relabelled as points or used to guess an ETA.
      * @param {SeriesPresentation} state Current calculation and measured progress.
-     * @return {boolean} Whether the plot area is displaying an active temporal calculation.
+     * @return {boolean} Whether the plot area is displaying calculation progress.
      */
     renderCalculationProgress(state) {
-        const calculating = Boolean(state.temporal && state.busy && state.area.area && !state.temporal.selectionError);
+        const waitingForBox = !state.temporal && state.area.area?.kind === "samplingBox" && state.statistics[0].rows.length === 1 &&
+            state.rows.every(row => row.state === "waiting");
+        const calculating = Boolean(state.busy && (waitingForBox || (state.temporal && state.area.area && !state.temporal.selectionError)));
         if (this.plotProgress.hidden !== !calculating) this.plotProgress.hidden = !calculating;
         const hideStatus = !state.message || (calculating && !this.valuesSelected);
         if (this.status.hidden !== hideStatus) this.status.hidden = hideStatus;
@@ -452,7 +450,7 @@ export class RasterSeriesView {
         if (!calculating) return false;
         const total = state.workProgress?.total;
         const completed = state.workProgress?.completed ?? 0;
-        const detail = state.message + (total > 0 ? ` · ${(total - completed).toLocaleString()} remaining` : "");
+        const detail = state.message + (state.temporal && total > 0 ? ` · ${(total - completed).toLocaleString()} remaining` : "");
         if (this.plotProgressDetail.textContent !== detail) this.plotProgressDetail.textContent = detail;
         if (total > 0) {
             for (const [name, value] of [["max", total], ["value", completed]]) {
@@ -592,8 +590,6 @@ export class RasterSeriesView {
             const pressed = String(choice === area.areaChoice);
             if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
         }
-        const exact = this.document.querySelector("#raster-series-exact-statistics");
-        if (exact.hidden !== !area.canCalculateExactStatistics) exact.hidden = !area.canCalculateExactStatistics;
         const retry = this.document.querySelector("#raster-series-retry");
         const hideRetry = state.busy || !area.hasErrors || area.recoverable;
         if (retry.hidden !== hideRetry) retry.hidden = hideRetry;

@@ -10,7 +10,7 @@ import { FakeRasterControlDocument } from "../../test-support/raster/fake-contro
 import { ProcessingJobs } from "../../src/processing/jobs.js";
 import { ProcessingRequestError } from "../../src/processing/api.js";
 import { captureModelSubmission, createModelDraft, modelSourceKey, modelViewportArea } from "../../src/models/inputs.js";
-import { model, raster, area, invocation, selection, job, clipModel, seriesModel, timeSeriesResult, fileManifest, previewText } from "../../test-support/models/fixtures.js";
+import { model, raster, area, invocation, selection, job, clipModel, seriesModel, timeSeriesResult, fileManifest, runRasterLayer, previewText } from "../../test-support/models/fixtures.js";
 
 /** Compose the real controller and observer with controllable boundary responses.
  * @param {Object} [overrides={}] API behavior replacements.
@@ -412,7 +412,7 @@ for (const type of ["raster", "raster_formula"]) test(`${type} observes deletion
         source: {type, label: "Input raster"}, area: {type: "explicit_area", label: "Analysis area"},
     }};
     const completed = job({status: "ready", expiresAt: "2099-01-01T00:00:00Z", artifacts: fileManifest()});
-    const selected = {kind: "runArtifact", jobId: completed.jobId, artifactId: completed.artifacts.files[0].artifactId};
+    const selected = runRasterLayer(completed);
     const deleted = {...completed, status: "deleted", updatedAt: "2098-01-01T00:00:00Z"};
     const reads = [], view = new ModelsView(new SummaryControlDocument());
     const h = fixture({
@@ -420,11 +420,13 @@ for (const type of ["raster", "raster_formula"]) test(`${type} observes deletion
         readJobStatuses: async ids => { reads.push(ids); return {jobs: [deleted], unavailableJobIds: []}; },
     }, view);
     t.after(() => { h.controller.destroy(); h.jobs.destroy(); });
+    h.context.rasters.push(selected);
     h.controller.setActive(true);
     await h.controller.loadRuns();
     h.controller.chooseModel(recipe);
     const editor = view.setup.inputs.source;
     const control = type === "raster_formula" ? editor.rows.get("a").source : editor.source;
+    assert.deepEqual(control.querySelectorAll("option").map(option => option.value), ["", modelSourceKey(raster), modelSourceKey(selected)]);
     const choose = source => { control.value = modelSourceKey(source); control.dispatchEvent(new Event("change")); };
     choose(selected);
     assert.equal(view.setup.run.disabled, false);
@@ -1052,7 +1054,7 @@ test("model setup supports temporal input types and omits unknown controls while
     h.controller.destroy();
 });
 
-test("published results are explicit model choices without previews or map layers", async () => {
+test("published results become explicit model choices only when added to Map layers", async () => {
     const artifacts = fileManifest(), parent = job({status: "ready", expiresAt: artifacts.expiresAt, artifacts});
     const h = fixture({listModelRuns: async () => ({jobs: [parent], nextCursor: null})});
     h.context.rasters = [];
@@ -1061,12 +1063,22 @@ test("published results are explicit model choices without previews or map layer
     h.controller.chooseModel(recipe);
     const draft = h.controller.state.draft;
     assert.equal(draft.inputs.habitat.raster, null);
+    assert.deepEqual(draft.sources, []);
+    h.context.rasters.push(runRasterLayer(parent), runRasterLayer(parent, 1));
+    h.controller.refreshMapLayers();
     assert.equal(draft.sources.length, 2);
     assert.ok(draft.sources.every(source => source.kind === "runArtifact"));
     h.controller.editInput("habitat", {raster: draft.sources[1]});
     const request = captureModelSubmission(draft, "request-private-result");
     assert.deepEqual(request.inputs.habitat, {kind: "runArtifact", jobId: parent.jobId, artifactId: artifacts.files[1].artifactId});
     assert.deepEqual(request.inputs.area, area);
+    const removed = h.context.rasters.pop();
+    h.controller.refreshMapLayers();
+    assert.equal(draft.inputs.habitat.raster.available, false);
+    assert.throws(() => captureModelSubmission(draft, "removed-result"), /no longer available/);
+    h.context.rasters.push(removed);
+    h.controller.refreshMapLayers();
+    assert.deepEqual(captureModelSubmission(draft, "restored-result").inputs, request.inputs);
     h.controller.rememberRun({...parent, status: "expired", artifacts: {...artifacts, availability: "unavailable", files: []}});
     h.controller.refreshMapLayers();
     assert.equal(draft.inputs.habitat.raster.available, false);
@@ -1386,13 +1398,25 @@ test("navigation during confirmation never deletes another run", async () => {
 test("displayed run rasters are deduplicated and reloading history preserves the chosen input", async () => {
     const artifacts = fileManifest(), parent = job({status: "ready", expiresAt: artifacts.expiresAt, artifacts});
     const h = fixture({listModelRuns: async () => ({jobs: [parent], nextCursor: null})});
-    h.context.rasters.push({kind: "runArtifact", jobId: parent.jobId, artifactId: artifacts.files[0].artifactId, label: "Displayed result"});
-    h.controller.chooseModel(model); await h.controller.loadRuns();
+    const layer = {...runRasterLayer(parent), label: "Displayed result", visible: false};
+    h.context.rasters.push(layer, {...layer});
+    h.controller.chooseModel(model);
     const draft = h.controller.state.draft;
-    assert.equal(draft.sources.length, 3, "Displayed results and run history refer to the same original source");
+    assert.deepEqual(draft.sources, [raster, layer], "A restored map can precede its history page");
+    await h.controller.loadRuns();
+    assert.deepEqual(draft.sources.map(modelSourceKey), [raster, layer].map(modelSourceKey),
+        "Loading history must not add the other output of the same run");
+    assert.equal(draft.sources[1].label, layer.label);
+    assert.equal(draft.sources[1].visible, false);
+    assert.equal(draft.sources[1].expiresAt, parent.expiresAt);
     h.controller.editInput("raster", {raster: draft.sources[1]});
     await h.controller.loadRuns();
     assert.equal(draft.inputs.raster.raster.artifactId, artifacts.files[0].artifactId);
+    h.api.listModelRuns = async () => ({jobs: [], nextCursor: null});
+    h.api.readJobStatuses = async () => ({jobs: [], unavailableJobIds: [parent.jobId]});
+    await h.controller.loadRuns("refresh");
+    assert.deepEqual(draft.sources, [raster], "A run confirmed unavailable cannot be offered through a lingering layer");
+    assert.equal(draft.inputs.raster.raster.available, false);
 });
 
 test("multiple visible rasters require a choice and suggestions come from the map", () => {
@@ -1503,7 +1527,7 @@ test("each named raster input offers the same sources and keeps its own selectio
     const recipe = {...model, inputs: {original: {type: "raster", label: "Original raster"},
         processed: {type: "raster", label: "Processed raster"}, area: model.inputs.area}};
     const upload = {kind: "uploadedRaster", uploadId: "75bdc2b7-dcc1-420a-b9b1-ed9db35e789d", label: "Uploaded mask", visible: false};
-    h.context.rasters.push(upload);
+    h.context.rasters.push(upload, runRasterLayer(parent));
     h.controller.rememberRun(parent); h.controller.chooseModel(recipe);
     const controls = view.setup.inputs, draft = h.controller.state.draft;
     assert.equal(controls.original.source.children[0].value, "");
@@ -1524,6 +1548,8 @@ test("each named raster input offers the same sources and keeps its own selectio
     assert.equal(view.setup.run.disabled, false);
     h.context.rasters = []; h.controller.refreshMapLayers();
     assert.equal(draft.inputs.original.raster, null); assert.equal(draft.inputs.processed.raster.artifactId, source.artifactId);
+    assert.equal(controls.original.source.querySelectorAll("option").length, 1, "Only the original field's placeholder remains");
+    assert.equal(controls.processed.source.querySelectorAll("option").find(option => option.value === modelSourceKey(source)).disabled, true);
     assert.equal(view.setup.run.disabled, true);
     h.controller.destroy();
 });
@@ -1678,7 +1704,7 @@ test("progress observation preserves setup and explicit cancellation targets jus
     h.controller.destroy();
 });
 
-test("Runs history controls load result inputs while preserving unfinished setup", async () => {
+test("browsing Runs preserves unfinished setup and only adds inputs through Map layers", async () => {
     const cursors = [], statusReads = [], artifacts = fileManifest();
     const result = job({status: "ready", expiresAt: artifacts.expiresAt, artifacts});
     const recent = job({jobId: "2".repeat(32), name: "Recent", createdAt: "2026-10-09T00:00:00Z", updatedAt: "2026-10-09T00:00:00Z"});
@@ -1718,7 +1744,10 @@ test("Runs history controls load result inputs while preserving unfinished setup
     assert.equal(draft.label, "Updated summary");
     assert.equal(view.document.activeElement, view.setup.label);
 
-    const source = draft.sources.find(value => value.kind === "runArtifact" && value.artifactId === artifacts.files[0].artifactId);
+    assert.deepEqual(draft.sources, [raster], "Loading older runs must not populate the picker");
+    const source = runRasterLayer(result);
+    h.context.rasters.push(source);
+    h.controller.refreshMapLayers();
     assert.ok(view.setup.inputs.raster.source.querySelectorAll("option").some(option => option.value === modelSourceKey(source)));
     view.setup.inputs.raster.source.value = modelSourceKey(source);
     view.setup.inputs.raster.source.dispatchEvent(new Event("change"));

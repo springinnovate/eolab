@@ -59,12 +59,12 @@ export function forgetCatalogAccess() {
 }
 
 /**
- * Read the folder groups currently available to this browser.
- * @returns {Promise<string[]>} Active catalog group names.
+ * Read the folder groups and Ask EOLabs permission currently available to this browser.
+ * @returns {Promise<{groups:string[],ask_enabled:boolean}>} Active key grants.
  * @throws {Error} If the groups cannot be retrieved.
  */
-export async function getCatalogAccessGroups() {
-    const response = await fetch(sessionPath, {cache: "no-store"});
+export async function getBrowserKeyAccess() {
+    const response = await fetch(sessionPath + "/permissions", {cache: "no-store"});
     if (!response.ok) throw new Error("Catalog access is temporarily unavailable.");
     return response.json();
 }

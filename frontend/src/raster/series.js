@@ -57,7 +57,6 @@ function getCapturedStatisticLabel(result, formula) {
  * @return {string} Label shared by the chart, table and download.
  */
 function boxStatisticLabel(label, statistic, method) {
-    if (method === "unavailable") return label;
     const description = method + " " + statistic.toLowerCase();
     return label === statistic ? description[0].toUpperCase() + description.slice(1) : `${label} (${description})`;
 }
@@ -90,23 +89,23 @@ function seriesValue(result, formula, item) {
         ? samplingBoxFormula(formula.preview) : null;
     if (!definition) {
         const unit = row && statisticUnit(formula, row.unit, result.job.grid?.storedUnit ?? getRasterBandDisplayUnit(item));
-        return {row: row && {...row, unit}, label, method: null, job: result?.job ?? null, error: result?.error || ""};
+        return {row: row && {...row, unit}, label, method: null, job: result?.job ?? null, error: result?.error || result?.boxPreview?.error || ""};
     }
     const preview = result.boxPreview;
     const sample = preview?.rows.get(formula.expression);
-    if (sample || preview?.error) {
+    if (sample && (preview.method === "exact" || (preview.method === "estimated" && !row))) {
         const {method} = preview;
         return {label: boxStatisticLabel(label, definition.label, method), method, job: null,
-            error: preview.error || (method === "unavailable" ? "Estimate unavailable." : ""),
-            row: {value: sample?.value == null ? null : String(sample.value), unit: sample?.unit,
-                state: sample?.value != null ? "ok" : method === "exact" ? "no_valid_data" : "error"}};
+            error: method === "estimated" ? result.error || "" : "",
+            row: {value: sample.value == null ? null : String(sample.value), unit: sample.unit,
+                state: sample.value == null ? "no_valid_data" : "ok"}};
     }
-    if (result.exactBox && row) {
+    if (row) {
         const unit = definition.unit ?? result.job.grid?.storedUnit;
         return {label: boxStatisticLabel(label, definition.label, "exact"), method: "exact",
             row: {...row, unit}, job: result.job, error: ""};
     }
-    return {label, method: null, row: undefined, job: null, error: result.exactBox ? result.error || "" : ""};
+    return {label, method: preview?.error ? "unavailable" : null, row: undefined, job: null, error: result.error || preview?.error || ""};
 }
 
 /** Point mode always reads one native pixel, including across temporal observations. */
@@ -165,7 +164,6 @@ export class RasterSeriesController {
             onRemovePlot: id => this.removePlot(id),
             onPlotOptions: (id, change) => this.setPlotOptions(id, change),
             onRetry: () => this.retryFailedCalculations(),
-            onExactStatistics: () => this.areaStatistics.calculateExactBoxStatistics(),
             onCancel: () => this.areaStatistics.cancelRemainingRasters(true),
             onRecover: () => void this.areaStatistics.retryInterruptedCalculations(),
             onTimeRange: key => void this.chooseTimeRange(key),
@@ -623,28 +621,29 @@ export class RasterSeriesController {
             return {key: source.key, label: source.label, statisticId: formula.id, statisticLabel: value.label,
                 method: value.method, state: row?.state === "ok" ? "value" : value.error ? "error" : row?.state ?? "waiting",
                 value: row?.value == null ? null : Number(row.value), rawValue: row?.value ?? null, valueType: row?.valueType, unit: row?.unit ?? "",
-                errorMessage: area.commonError ? "Not calculated. See the message above." : value.error ||
+                errorMessage: area.commonError && !row ? "Not calculated. See the message above." : value.error ||
                     (!row ? area.progress.get(source.key)?.message || "Waiting" : ""),
                 cached: !!value.job?.result?.cacheHit};
         });
         const statistics = this.formulas.map(formula => ({ ...formula, ...this.displayFor(formula.id), rows: rowsFor(area.results, formula) }));
         const rows = sources.flatMap((source, index) => statistics.map(statistic => statistic.rows[index]));
-        const completedRasters = sources.filter((_, index) => statistics.every(statistic => statistic.rows[index].state !== "waiting")).length;
+        const completedRasters = sources.filter((_, index) => statistics.every(({rows}) =>
+            rows[index].state !== "waiting" && (rows[index].method !== "estimated" || rows[index].errorMessage))).length;
         const completedSuccessfully = area.complete && !area.hasErrors && !area.commonError && !area.needsRecovery;
         const showProgress = !completedSuccessfully && sources.length > 1 && (area.busy || area.results.size > 0);
         const showingPrevious = !!(area.busy && !rows.some(row => row.state === "value") && area.previousResults);
         for (const statistic of statistics) statistic.previousRows = showingPrevious ? rowsFor(area.previousResults, statistic) : null;
+        const work = area.isInteractiveBox && sources.length === 1 ? area.progress.get(sources[0].key)?.work : null;
         this.view.render({
             active: this.active, styleEditingEnabled: this.canEditStyle(),
             area: { formulas: this.formulas, sources: area.sources, areaChoice: this.areaChoice,
                 area: this.getSelectedArea(), areaLabel: this.areaLabel,
                 results: area.results,
-                canCalculateExactStatistics: area.previewFormulas.length > 0 && [...area.results.values()].some(({boxPreview}) =>
-                    boxPreview && boxPreview.method !== "exact" && !boxPreview.outside),
                 recoverable: area.needsRecovery, hasErrors: area.hasErrors }, statistics, plots: this.plots,
             sources: this.sourceChoices(),
             rows, previousRows: showingPrevious ? statistics.flatMap(statistic => statistic.previousRows) : null,
-            showingPrevious, busy: area.busy, chartType: this.chartType, direction: this.direction,
+            showingPrevious, busy: area.busy, workProgress: work?.phase === "calculating" ? {completed: work.completedBlocks, total: work.totalBlocks} : null,
+            chartType: this.chartType, direction: this.direction,
             pixelPoint: area.pixelPoint,
             resultBounds: sources.length === 1 ? sources[0].bounds : null,
             message: !sources.length ? "No visible rasters." : !this.getSelectedArea() ? "" : [showProgress ? completedRasters + " of " + sources.length + " rasters complete." : "",

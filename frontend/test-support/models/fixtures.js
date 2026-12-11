@@ -56,6 +56,16 @@ export function job(changes = {}) {
         name, nameTimestamp, label: `${name} · ${nameTimestamp}`};
 }
 
+/** Describe a run output added to Map layers before setup reads the run history.
+ * @param {Object} run Completed run with a file manifest.
+ * @param {number} [index=0] Position of the raster in the manifest.
+ * @return {Object} Map input with the file identity, label and visibility.
+ */
+export function runRasterLayer(run, index = 0) {
+    const file = run.artifacts.files[index];
+    return {kind: "runArtifact", jobId: run.jobId, artifactId: file.artifactId, label: file.displayName, visible: true};
+}
+
 /** Installed clip recipe shape, using the same raster input and a restricted area. */
 export const clipModel = {...model, id: "raster-clip", title: "Raster clip", description: "Download a GeoTIFF within a chosen area.",
     inputs: {...model.inputs, area: {type: "clip_area", label: "Analysis area"}}, parameters: {},

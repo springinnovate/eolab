@@ -8,7 +8,7 @@ import { ModelsView } from "../../src/models/view.js";
 import { captureModelSubmission, createModelDraft, modelSourceKey } from "../../src/models/inputs.js";
 import { ProcessingRequestError } from "../../src/processing/api.js";
 import { SummaryControlDocument } from "../../test-support/processing/summary-document.js";
-import { model, selection, job, fileManifest, clipResult, previewText } from "../../test-support/models/fixtures.js";
+import { model, selection, job, fileManifest, runRasterLayer, clipResult, previewText } from "../../test-support/models/fixtures.js";
 
 const habitat = {...model, id: "habitat-condition", title: "Ecosystem Condition",
     description: "Fit expected habitat responses from reference sites and map their similarity.", parameters: {
@@ -493,6 +493,7 @@ test("Habitat duplicates a large mixed stack and preserves unavailable private s
     h.controller.rememberRun(parent);
     h.context.rasters.push(...Array.from({length: 17}, (_, index) => ({collectionId: "eolab-mounted-geotiffs",
         itemId: `geotiff-${(index + 10).toString(16).padStart(24, "0")}`, label: `Response ${index + 1}`})));
+    h.context.rasters.push(runRasterLayer(parent));
     h.controller.refreshMapLayers(); chooseStack(h);
     const source = h.controller.state.draft.sources.find(value => value.kind === "runArtifact");
     const controls = h.view.setup.inputs.stack;
@@ -576,6 +577,7 @@ test("Habitat keeps raster reference and assessment choices separate through dup
     artifacts.jobId = parentId;
     for (const file of artifacts.files) file.url = `/api/processing/jobs/${parentId}/artifacts/${file.artifactId}`;
     const parent = job({jobId: parentId, status: "ready", expiresAt: artifacts.expiresAt, artifacts});
+    h.context.rasters.push(runRasterLayer(parent));
     h.controller.rememberRun(parent); h.controller.refreshMapLayers();
     const privateReference = h.controller.state.draft.sources.find(source => source.kind === "runArtifact");
     const referenceControls = h.view.setup.inputs.references;
@@ -1212,6 +1214,7 @@ test("an expired selected reference output stays identified and explained by the
     const h = await fixture(); t.after(() => h.controller.destroy()); chooseStack(h);
     const parentId = "2".repeat(32), artifacts = fileManifest(); artifacts.jobId = parentId;
     const parent = job({jobId: parentId, status: "ready", expiresAt: artifacts.expiresAt, artifacts});
+    h.context.rasters.push(runRasterLayer(parent));
     h.controller.rememberRun(parent); h.controller.refreshMapLayers();
     const source = h.controller.state.draft.sources.find(value => value.kind === "runArtifact");
     const references = h.view.setup.inputs.references;
