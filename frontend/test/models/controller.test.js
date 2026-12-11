@@ -86,6 +86,20 @@ test("Raster clip captures every polygon group member and its own filter", async
     });
 });
 
+test("a tool recommendation opens the available version for editing and rechecks published choices", async t => {
+    const recipes = [model, clipModel];
+    const h = fixture({discoverModels: async () => recipes}, null, {allowedModelIds: [model.id]});
+    t.after(() => h.controller.destroy());
+    await assert.rejects(h.controller.openRecipeVersion(clipModel.id, clipModel.version), /unavailable/);
+    assert.equal(h.controller.state.active, false);
+    await h.controller.openRecipeVersion(model.id, model.version);
+    assert.equal(h.controller.state.page, "setup");
+    assert.equal(h.controller.state.draft.model.version, model.version);
+    recipes.splice(recipes.indexOf(model), 1);
+    await assert.rejects(h.controller.openRecipeVersion(model.id, model.version), /unavailable/);
+    assert.deepEqual(h.submitted, []);
+});
+
 test("published model choices govern search, retained setup and duplication while accepted runs stay accessible", async t => {
     const newer = {...model, version: "2.0.0", title: "New summary", definitionSha256: "b".repeat(64)};
     const recipes = [model, clipModel, newer];

@@ -287,6 +287,23 @@ export class ModelsController {
         await Promise.all([this.loadLibrary(), this.loadRuns()]);
     }
 
+    /** Open the selected installed version's normal editable setup from a recommendation.
+     * @param {string} id Installed recipe identifier.
+     * @param {string} version Exact version recommended to the visitor.
+     * @return {Promise<void>} Completes after the available recipe opens in Data tools.
+     * @throws {Error} If discovery failed or this map no longer offers the version.
+     */
+    async openRecipeVersion(id, version) {
+        await this.loadLibrary();
+        if (this.state.libraryError) throw new Error(this.state.libraryError);
+        const recipe = this.state.library.find(item => item.id === id && item.version === version);
+        if (!recipe) throw new Error("This version of the data tool is unavailable on this map.");
+        this.librarySelection = null;
+        this.chooseModel(recipe);
+        this.onOpen();
+        this.view.focusPage();
+    }
+
     /** Change visibility and refresh a map-linked setup without changing server work.
      * @param {boolean} active Whether Models is the visible Analysis tool.
      * @return {void}

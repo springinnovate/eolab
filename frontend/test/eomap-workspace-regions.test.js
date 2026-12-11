@@ -522,7 +522,7 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
     assert.ok(actions.start > dock.start && actions.end < dock.end);
     assert.doesNotMatch(actions.source, /popover="auto"/);
     assert.doesNotMatch(actions.source, /role="menu(?:item)?"/);
-    for (const id of ["open-raster-series", "open-raster-clips", "toggle-map-legend", "open-settings"]) {
+    for (const id of ["open-ask-eolabs", "open-raster-series", "open-raster-clips", "toggle-map-legend", "open-settings"]) {
         assert.match(actions.source, new RegExp(`id="${id}"`));
         assert.equal(countMarkupId(id), 1);
     }

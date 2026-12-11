@@ -1,0 +1,9 @@
+#ask-eolabs-page { overflow-wrap: anywhere; }
+#ask-eolabs-page p:empty { display: none; }
+#ask-transcript section { padding-block: .5rem; border-bottom: 1px solid var(--border-1); }
+#ask-transcript h3 { margin: 0; font-size: .9rem; }
+#ask-transcript p { margin: .3rem 0; white-space: pre-wrap; }
+#ask-transcript button { display: block; max-width: 100%; margin-block: .3rem; white-space: normal; text-align: start; }
+#ask-form { margin-block-start: .75rem; }
+#ask-form label, #ask-question { display: block; }
+#ask-question { width: 100%; box-sizing: border-box; resize: vertical; margin-block: .25rem .5rem; font: inherit; }

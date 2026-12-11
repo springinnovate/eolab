@@ -51,6 +51,8 @@ import { AnnotationSessionsController } from "./annotation-sessions/controller.j
 import "./annotation-sessions/style.css";
 import { CatalogVisualizationCoordinator } from "./catalog-visualization.js";
 import { initializeCatalogKeyForm } from "./catalog-key-form.js";
+import { initializeAskPanel } from "./ask-panel.js";
+import "./ask-panel.css";
 import { redeemCatalogKey, rememberCatalogAccess } from "./catalog-access-client.js";
 import { CatalogScanControls } from "./catalog-scan-controls.js";
 import { getCatalogItemKey } from "./catalog-item-identity.js";
@@ -949,6 +951,7 @@ async function initializeCatalog(
     let outputLayers = null;
     let savedMapViewController = null;
     let planning = null;
+    let askSelectionLabel = null;
     let vectorFeatureInspector = null;
     let featureAnalysis = null;
     let drawingTargets = new Map();
@@ -2158,6 +2161,8 @@ async function initializeCatalog(
         applyMapHeading,
         applyVisitorControls: settings => {
             visitorAvailability = resolveVisitorControls(settings);
+            document.querySelector("#open-ask-eolabs").hidden = !visitorAvailability.workspacePanels;
+            if (!visitorAvailability.workspacePanels && mapInspection.activeTool === "ask-eolabs") mapInspection.showToolActions();
             updateHeatAvailability();
             pointInspection.setAvailability(visitorAvailability);
             const { styleEditing } = visitorAvailability;
@@ -2566,6 +2571,9 @@ async function initializeCatalog(
             }
         },
         onSampleChange: (sample, update) => {
+            const labels = [...new Set(sample.observations.map(row => row.layerLabel))];
+            askSelectionLabel = sample.state === "ready" && labels.length
+                ? `Selected features (${sample.observations.length}) in ${labels.join(", ")}`.slice(0, 500) : null;
             featureAnalysis?.setSample(sample);
             if (update === "labels") pointInspection.setFeatureSample(sample);
             if (update !== "labels") {
@@ -3172,7 +3180,47 @@ async function initializeCatalog(
         catalogResultsScrollElement.scrollTop = scrollTop;
         if (key) catalogState.resultViews.get(key)?.showKeyResult(moveFocus && document.activeElement === document.body);
     }
-    initializeCatalogKeyForm(document, refreshCatalogAccess);
+    const openKeyDialog = initializeCatalogKeyForm(document, async () => {
+        await Promise.all([refreshCatalogAccess(), askPanel.refreshAccess()]);
+    });
+    /** Return whether Catalog is available in this workspace or published map. @returns {boolean} */
+    const askCatalogAvailable = () => !isSharedViewer || visitorAvailability.catalog;
+    const askPanel = initializeAskPanel(document, {
+        unlock: openKeyDialog,
+        workspace: () => {
+            const bounds = leafletMap.getBounds();
+            const extent = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map(value => value.toFixed(2));
+            return {
+                layers: mapLayerController.snapshots().filter(layer => layer.visible).slice(0, 30).map(layer => layer.label.slice(0, 200)),
+                area: askSelectionLabel ?? "Visible map bounds (west, south, east, north) " + extent.join(", "),
+                catalog: askCatalogAvailable(), histogram: visitorAvailability.histogramBox,
+                inspect_point: visitorAvailability.rasterValues || visitorAvailability.featurePicking,
+                run_models: visitorAvailability.runModels, model_ids: visitorAvailability.allowedModelIds,
+            };
+        },
+        openReference: async (ref, button) => {
+            if (ref.kind === "dataset" && askCatalogAvailable()) {
+                const item = await catalogItemClient.get({collection: ref.collection, id: ref.id});
+                if (!askCatalogAvailable()) throw new Error("Catalog is unavailable on this map.");
+                dataSources.open("catalog");
+                selectCatalogItem(item, null, button);
+                return;
+            }
+            if (ref.kind === "model" && visitorAvailability.runModels) {
+                await models.openRecipeVersion(ref.id, ref.version);
+                return;
+            }
+            const mode = ref.kind === "browser" && {point:"pixel","histogram-placement":"box"}[ref.id];
+            if (mode && mapInteractionTools.isModeAvailable(mode)) {
+                mapInteractionTools.requestMode(mode);
+                return;
+            }
+            throw new Error("This recommendation is unavailable on this map.");
+        },
+    });
+    document.querySelector("#open-ask-eolabs").hidden = !visitorAvailability.workspacePanels;
+    const unsubscribeAsk = mapInspection.subscribeActiveTool(page => askPanel.setActive(page === "ask-eolabs"));
+    leafletMap.on("unload", () => { unsubscribeAsk(); askPanel.destroy(); });
 
     /** Reload Catalog results and explicitly refresh retained temporal choices.
      * Server scans admit changed observations; this reload reads that availability.
