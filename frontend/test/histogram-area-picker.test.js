@@ -78,6 +78,7 @@ test("committed drawing polygons can be sampled before a pick and a lasso uses o
     const selection = {kind: "localVector", key: "survey", filter};
     features.setTargets([{key: "survey", label: "Survey", geometryKind: "polygon", numericFields: [], filter,
         selection, featureCounts: {total: 3, matched: 2}, committedSelection: {...selection, featureIds: ["west", "east"]}}]);
+    features.setSample({method: "click", state: "empty", observations: []});
     const polygons = document.getElementById("histogram-area-polygons");
     assert.equal(polygons.disabled, false, "committing a nonempty drawing makes it available");
     polygons.dispatchEvent(new Event("click"));
@@ -87,6 +88,9 @@ test("committed drawing polygons can be sampled before a pick and a lasso uses o
         observations: [{sourceId: "survey", layerLabel: "Survey", featureId: "east", properties: {}}]});
     await picker.openPolygons("survey");
     assert.deepEqual(samples.at(-1).featureIds, ["east"]);
+    picker.setActive(true);
+    features.setSample({method: "click", state: "empty", observations: []});
+    assert.equal(picker.usesPolygons, false, "an empty pick leaves committed drawings available for an explicit choice");
     features.setSample({method: "lasso", state: "empty", observations: []});
     assert.equal(polygons.disabled, true, "an empty lasso cannot silently expand to the whole drawing");
 });

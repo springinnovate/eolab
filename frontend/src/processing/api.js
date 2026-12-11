@@ -355,13 +355,14 @@ export class ProcessingApiClient {
     async submitClip(submission) {
         const {source, requestId} = submission;
         const selected = normalizeRasterSamplingArea(submission.area);
-        if (!submission.area || selected.kind === "polygonArea") throw new Error("Choose a download area first.");
+        if (!submission.area) throw new Error("Choose a download area first.");
         const reference = processingRasterReference(source);
         await this.ensureSession();
         return validateJob(await this.request("/raster-clips", "POST", {
             source: reference, requestId,
             ...(selected.kind === "selectedArea" ? {selectedBounds: selected.selectedBounds}
                 : selected.kind === "samplingBox" ? {samplingBox: selected.samplingBox}
+                : selected.kind === "polygonArea" ? {polygonArea: selected.polygonArea}
                 : selected.kind === "wholeRaster" ? {wholeRaster: true} : {catalogSelection: selected.catalogSelection}),
         }));
     }

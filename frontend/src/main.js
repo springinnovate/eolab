@@ -4,7 +4,7 @@ import {
     createCuratedMetadataView, catalogAssetReference, createCatalogReferenceLink,
     catalogReferenceIdentity, createCatalogDisclosure, safeCatalogHttpReference,
 } from "./catalog-curated-metadata.js";
-import { captureMapViewportArea, rasterSamplingAreaBounds, viewFilter, waitingForPolygonLayer } from "./selected-area.js";
+import { captureMapViewportArea, polygonSamplingArea, rasterSamplingAreaBounds, viewFilter, waitingForPolygonLayer } from "./selected-area.js";
 import { MapFeatureHover } from "./map-feature-hover.js";
 import { findVectorLayerAtPointer } from "./vector/feature-hover.js";
 import { getFeatureInfoViewport } from "./vector/feature-info-viewport.js";
@@ -964,6 +964,9 @@ async function initializeCatalog(
     let drawingEditing = false;
     let vectorFieldCalculator = null;
     let vectorSampling = null;
+    let selectedPolygonChoices = [];
+    let clipAreaMode = "box";
+    let latestClipBox = null;
     let summarySampling = null;
     let polygonGroups = null;
     let selectingMapClick = false;
@@ -1199,11 +1202,10 @@ async function initializeCatalog(
      * @return {{sources:Object[],area:Object|null,pixelPoint:{longitude:number,latitude:number}|null}} Current Processing context.
      */
     const processingContext = () => {
-        const area = rasterVisualization?.getSelectedArea() ?? null;
         return {
             sources: mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations)
                 .map(layer => describeCalculationSource(layer.source, layer.label)),
-            area: area?.kind === "polygonArea" ? null : area,
+            area: rasterClips?.formArea ?? null,
             pixelPoint,
         };
     };
@@ -1319,7 +1321,7 @@ async function initializeCatalog(
             viewport = captureMapViewportArea({west:bounds.getWest(), east:bounds.getEast(), south:bounds.getSouth(), north:bounds.getNorth()});
         } catch (error) { viewportError = error.message; }
         rasterClips.toggleLayer(key, describeCalculationSource(layer.source, layer.label),
-            {viewport, viewportError, selection: rasterVisualization?.getSelectedArea()});
+            {viewport, viewportError, selection: latestClipBox});
     };
     mapLayerController.onCalculate = () => mapInspection.showRasterSeries();
     void rasterClips.start();
@@ -1333,17 +1335,27 @@ async function initializeCatalog(
         inspectionInitiallyEnabled: !isSharedViewer,
         styleEditingEnabled: canEditStyle(),
         onSamplingAreaChange: (area, {waitingForPolygons, invalidatedArea}) => {
-            // A drawing reference belongs to this histogram selection and is released with it.
-            if (area?.kind === "polygonArea" || invalidatedArea?.kind === "polygonArea" ||
-                (waitingForPolygons && vectorSampling?.getSelectedTarget()?.item === null)) return;
-            rasterClips.setSelection(area);
+            if (["selectedArea", "samplingBox"].includes(area?.kind)) {
+                latestClipBox = area;
+                if (clipAreaMode === "box") rasterClips.setSelection(area);
+            }
+            if (area?.kind === "polygonArea" || invalidatedArea?.kind === "polygonArea" || waitingForPolygons) return;
             updateRasterSeriesArea(area, area?.kind === "catalogSelection" ? "Selected polygons" : ["selectedArea", "samplingBox"].includes(area?.kind) ? "Sampling box" : "Sample area");
         },
         onSamplingMethodChange: method => {
             histogramAreaPicker.reflectSamplingMethod(method);
             updateSamplingControls();
-            if (method === "vector") void vectorSampling.use();
-            else vectorSampling.invalidate("");
+            if (method === "vector") {
+                clipAreaMode = "vector";
+                const selected = selectedPolygonChoices.filter(choice => !choice.committed);
+                if (selected.length === 1) void vectorSampling.choose("features:" + selected[0].key);
+                else if (selected.length > 1) void vectorSampling.choose("");
+                else void vectorSampling.use();
+            } else if (activeSamplingTool === "raster-clips" && (method === "box" || method === "whole")) {
+                clipAreaMode = method;
+                vectorSampling.invalidate("");
+                rasterClips.setSelection(method === "box" ? latestClipBox : {kind: "wholeRaster"});
+            }
         },
         onHistogramRequested: () => mapInspection.showHistogram(null, {
             activate: !selectingMapClick && !["raster-series", "raster-clips", "models"].includes(mapInspection.activeTool),
@@ -2019,29 +2031,36 @@ async function initializeCatalog(
         spatialViews.follow(targets);
     };
     vectorSampling = new VectorSamplingController({
-        view: new VectorSamplingView(document, {
-            polygonAreaHelp: "For calculations, choose this layer in Raster statistics. For clips, choose a sampling box or a Catalog or uploaded polygon layer.",
-        }),
-        getTargets: getSamplingPolygonTargets,
-        createArea: createPolygonSamplingArea,
-        releaseArea: releasePolygonSamplingArea,
-        onEditFilter: key => vectorFilterControls.open(key),
-        /** Adopt filtered polygons through the interactive histogram lifecycle.
+        view: new VectorSamplingView(document),
+        getTargets: () => [...selectedPolygonChoices.filter(choice => !choice.committed).map(choice => ({
+            key: "features:" + choice.key, label: choice.label + " · " + choice.count.toLocaleString() + " selected",
+            sourceKey: choice.key, selected: choice, filter: EMPTY_VECTOR_FILTER, selectionIdentity: () => choice.identity,
+        })), ...getSamplingPolygonTargets()],
+        createArea: async (item, filter, signal, target) => {
+            if (!target.selected) return createPolygonSamplingArea(item, filter, signal, target);
+            const area = await target.selected.read(signal);
+            return {...area, matched: target.selected.count, total: target.selected.count};
+        },
+        releaseArea: area => rasterClips.releaseDrawing(area),
+        onEditFilter: key => vectorFilterControls.open(vectorSampling.getSelectedTarget()?.sourceKey ?? key),
+        onSelectionState: state => {
+            if (state.phase === "reading" || state.explicit && state.phase !== "active") {
+                clipAreaMode = "vector";
+                rasterClips.setSelection(null);
+            }
+        },
+        /** Set the exact polygon area reviewed for this download.
          * @param {Object} area Authoritative vector descriptor or private polygon reference and selection metadata.
          * @return {void}
          */
         onActivate: area => {
             if (area.selection) void showSamplingOutline(area);
             const label = `${area.label} · ${area.matched} of ${area.total} features`;
-            rasterVisualization.setVectorSelection({ ...area, label });
+            clipAreaMode = "vector";
+            rasterClips.setSelection(polygonSamplingArea(area), label);
         },
-        onInvalidate: selection => {
-            if (selection) {
-                vectorSamplingOverlay.clear();
-                modelArea = null; modelAreaDescription = "";
-                models.refreshMapArea();
-            }
-            rasterVisualization.setVectorSelection(null);
+        onInvalidate: () => {
+            if (clipAreaMode === "vector") rasterClips.setSelection(null);
         },
     });
     summarySampling = new VectorSamplingController({
@@ -2054,8 +2073,7 @@ async function initializeCatalog(
             const label = `${area.label} · ${area.matched} of ${area.total} features`;
             if (area.selection) void showSamplingOutline(area);
             else vectorSamplingOverlay.clear();
-            updateRasterSeriesArea(area.polygonArea ? {kind: "polygonArea", polygonArea: area.polygonArea}
-                : {kind: "catalogSelection", catalogSelection: area.selection}, label);
+            updateRasterSeriesArea(polygonSamplingArea(area), label);
             rasterSeries.setVectorSamplingArea({ selection: area.selection, polygonArea: area.polygonArea, label });
         },
         onInvalidate: () => rasterSeries.clearVectorSamplingArea(),
@@ -2570,7 +2588,12 @@ async function initializeCatalog(
             await vectorFeatureInspector.inspectSelection(retainedVectorInspectionTargets().find(target => target.key === source.key), null, signal);
             if (mapInspection.activeTool === "vector-statistics" && !mapInspection.minimized) mapInspection.showFeatureInspector();
         },
-        onPolygonChoices: choices => histogramAreaPicker.setChoices(choices.map(polygonAreaChoice)),
+        onPolygonChoices: choices => {
+            selectedPolygonChoices = choices.map(polygonAreaChoice);
+            histogramAreaPicker.setChoices(selectedPolygonChoices);
+            rasterClips.setPolygonChoices(selectedPolygonChoices);
+            vectorSampling?.refresh();
+        },
         openPolygonHistogram: key => histogramAreaPicker.openPolygons(key),
         openAnalysis: (source, action) => models.openForSelection(source, action === "means" ? "polygon-raster-statistics" : null),
     });

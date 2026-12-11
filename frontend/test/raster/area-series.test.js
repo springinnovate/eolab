@@ -1,4 +1,5 @@
 import test from "node:test";
+import {polygonSamplingArea} from "../../src/selected-area.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { csvParse } from "d3";
@@ -1160,8 +1161,9 @@ function samplingComposition(h, drawings = []) {
     composed = new Function("document", "VectorFilterControls", "VectorSamplingController", "VectorSamplingView",
         "createVectorSamplingArea", "VectorSelectionOverlay", "leafletMap", "L", "mapInspection", "mapLayerController",
         "vectorMapLayerAdapter", "annotations", "processingApi", "rasterSeries", "updateRasterSeriesArea",
-        "rasterVisualization", "models", "EMPTY_VECTOR_FILTER", "annotationSummaryPolygons", "rasterClips", "resultLocator", `
+        "rasterVisualization", "models", "EMPTY_VECTOR_FILTER", "annotationSummaryPolygons", "polygonSamplingArea", "rasterClips", "resultLocator", `
         let vectorFilterControls, vectorSampling, summarySampling, modelArea, modelAreaDescription;
+        let clipAreaMode = "box", latestClipBox = null, selectedPolygonChoices = [];
         ${editor} ${workflows}
         return {vectorFilterControls, vectorSampling, summarySampling, ${mapHandoff}};`)(document, VectorFilterControls,
         VectorSamplingController, VectorSamplingView, createArea, class {load() {} clear() {}}, viewport, leaflet, inspection,
@@ -1177,8 +1179,8 @@ function samplingComposition(h, drawings = []) {
             histogramAreas.push(area);
             if (area?.selection) updateArea({kind: "catalogSelection", catalogSelection: area.selection}, area.label);
         }},
-        {refreshMapArea() {}}, EMPTY_VECTOR_FILTER, annotationSummaryPolygons,
-        {setSelection: area => clipAreas.push(area)}, {setPolygon() {}});
+        {refreshMapArea() {}}, EMPTY_VECTOR_FILTER, annotationSummaryPolygons, polygonSamplingArea,
+        {setSelection: area => clipAreas.push(area), releaseDrawing: area => { if (area.polygonArea) released.push(area.polygonArea.id); }}, {setPolygon() {}});
     h.controller.onAreaChoice = (choice, explicit) => {
         if (!explicit) return;
         if (choice === "vector") void composed.summarySampling.use();
@@ -1205,7 +1207,7 @@ function samplingComposition(h, drawings = []) {
     };
 }
 
-test("the map picker prepares filtered drawings without replacing independent statistics or clip inputs", async () => {
+test("the clip picker replaces a prior box with the filtered drawing and preserves independent statistics", async () => {
     const layer = {key: "local:annotation:maui", name: "Maui drawings",
         polygons: [{name: "Maui", note: "", vertices: [[0, 0], [2, 0], [1, 2]]},
             {name: "Other", note: "", vertices: [[3, 0], [5, 0], [4, 2]]}],
@@ -1219,18 +1221,19 @@ test("the map picker prepares filtered drawings without replacing independent st
         const capturedArea = h.controller.getSelectedArea();
         c.onSamplingAreaChange(box(0), {waitingForPolygons: false, invalidatedArea: null});
         c.onSamplingAreaChange(null, {waitingForPolygons: true, invalidatedArea: null});
-        assert.deepEqual(c.clipAreas, [box(0), null], "the existing Catalog preparation clears the live clip area");
+        assert.deepEqual(c.clipAreas, [box(0)], "unrelated histogram preparation preserves the clip draft");
         c.onSamplingAreaChange(box(0), {waitingForPolygons: false, invalidatedArea: null});
 
         const read = c.vectorSampling.choose(layer.key);
+        assert.equal(c.clipAreas.at(-1), null, "the old box cannot be submitted during drawing preparation");
         c.onSamplingAreaChange(null, {waitingForPolygons: true, invalidatedArea: null});
         const selected = await read;
         const selectedArea = {kind: "polygonArea", polygonArea: selected.polygonArea};
         c.onSamplingAreaChange(selectedArea, {waitingForPolygons: false, invalidatedArea: null});
-        assert.deepEqual(c.clipAreas, [box(0), null, box(0)]);
+        assert.deepEqual(c.clipAreas.at(-1), selectedArea);
         assert.deepEqual(h.controller.getSelectedArea(), capturedArea);
         assert.deepEqual(c.uploaded, [[{type: "Polygon", coordinates: [[[0, 0], [2, 0], [1, 2], [0, 0]]]}]]);
-        assert.deepEqual(c.histogramAreas.at(-1).polygonArea, selected.polygonArea);
+        assert.deepEqual(c.histogramAreas, []);
         assert.match(c.vectorSampling.views[0].elements.status.textContent, /Sampling 1 of 2 features/);
 
         layer.polygons[0].vertices[1] = [3, 0];
@@ -1238,10 +1241,11 @@ test("the map picker prepares filtered drawings without replacing independent st
         assert.equal(c.uploaded.length, 2);
         assert.deepEqual(c.released, [selected.polygonArea.id]);
         c.onSamplingAreaChange(null, {waitingForPolygons: true, invalidatedArea: selectedArea});
-        assert.deepEqual(c.clipAreas, [box(0), null, box(0)]);
+        assert.equal(c.clipAreas.at(-1).kind, "polygonArea");
+        assert.notDeepEqual(c.clipAreas.at(-1), selectedArea);
         layer.filter.rules[0].value = "Missing";
         c.refresh(); await flush();
-        assert.equal(c.histogramAreas.at(-1), null);
+        assert.equal(c.clipAreas.at(-1), null);
         assert.match(c.vectorSampling.views[0].elements.status.textContent, /No polygons match this filter/);
         assert.deepEqual(h.controller.getSelectedArea(), capturedArea);
     } finally { c.close(); h.close(); }

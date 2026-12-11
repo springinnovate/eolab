@@ -24,7 +24,6 @@ export class PendingSubmissionStorage {
                 typeof value.label !== "string" || value.label.length > 512) return null;
             if (!value.area) return null;
             const area = normalizeRasterSamplingArea(value.area);
-            if (area.kind === "polygonArea") return null;
             return { source, area, requestId: value.requestId, label: value.label };
         } catch { return null; }
     }

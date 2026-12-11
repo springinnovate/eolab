@@ -1,6 +1,6 @@
 /** Submit raster clips, recover pending requests and present download progress. */
 import { labeledRasterSource, rasterSourceKey } from "../raster-source.js";
-import { normalizeRasterSamplingArea, WHOLE_RASTER_SAMPLING_AREA } from "../selected-area.js";
+import { normalizeRasterSamplingArea, polygonSamplingArea, WHOLE_RASTER_SAMPLING_AREA } from "../selected-area.js";
 import { ProcessingRequestError } from "./api.js";
 
 import { ProcessingJobs } from "./jobs.js";
@@ -18,22 +18,18 @@ function copyClipRasterSource(source) {
  */
 function normalizeClipArea(area) {
     if (area === null || area === undefined || ["wholeRaster", "wholeOverlap"].includes(area.kind)) return null;
-    const selection = normalizeRasterSamplingArea(area);
-    if (selection.kind === "polygonArea") {
-        throw new TypeError("Choose a sampling box, Catalog layer or uploaded polygon layer to clip a raster.");
-    }
-    return selection;
+    return normalizeRasterSamplingArea(area);
 }
 
 /** Offer only map selections the clip service can read alongside the captured viewport and full raster.
  * @param {Object|null} viewport Visible geographic area at the time the sheet opened.
- * @param {Object|null} selection Current sampling box or original vector selection.
+ * @param {Object|null} selection Latest placed sampling box.
  * @return {{viewport:Object|null,whole:Object,box:Object|null,polygons:Object|null}} File area choices for a single map item.
  */
 function layerDownloadAreas(viewport, selection) {
     return {viewport, whole: WHOLE_RASTER_SAMPLING_AREA,
         box: ["selectedArea", "samplingBox"].includes(selection?.kind) ? selection : null,
-        polygons: selection?.kind === "catalogSelection" ? selection : null};
+        polygons: null};
 }
 
 /** Retain clip state and show it only while the raster clip tool is active. */
@@ -56,6 +52,8 @@ export class RasterClipsController {
         clock = globalThis, requestId = () => globalThis.crypto.randomUUID() }) {
         Object.assign(this, { api, view, layerView, storage, getContext, getQuerySources, onOpen, clock, requestId });
         this.layerDrafts = new Map();
+        this.polygonChoices = [];
+        this.deferredRelease = new Set();
         this.layerKey = null;
         this.pendingDraft = null;
         this.state = { sources: [], source: null, area: null, jobs: [], currentJobId: null, review: false,
@@ -86,11 +84,13 @@ export class RasterClipsController {
         });
         layerView?.bind({
             onClose: focus => this.closeLayer(focus),
+            onPolygonLayer: key => { const draft = this.layerDrafts.get(this.layerKey); draft.polygonKey = key; void this.readLayerPolygons(draft); },
             onChoice: choice => {
                 const draft = this.layerDrafts.get(this.layerKey);
-                if (draft?.areas[choice] && !this.state.pending) {
+                if (draft && !this.state.pending && (draft.areas[choice] || choice === "polygons" && this.polygonChoices.length)) {
                     draft.choice = choice;
                     draft.message = "";
+                    if (choice === "polygons") void this.readLayerPolygons(draft);
                     this.render();
                 }
             },
@@ -130,6 +130,7 @@ export class RasterClipsController {
             this.state.review = source !== null || area !== undefined || !!this.editingArea || !this.state.currentJobId;
             if (this.state.review) {
                 this.state.area = normalizeClipArea(area === undefined ? context.area : area);
+                this.state.areaLabel = this.state.area && JSON.stringify(this.state.area) === JSON.stringify(this.formArea) ? this.formAreaLabel : "";
                 const fixed = source ?? (this.editingArea && this.sourceWasChosen ? this.state.source : null);
                 const chosen = fixed ?? (this.getQuerySources ? this.getQuerySources(this.state.area)[0] : this.state.sources[0]) ?? null;
                 this.sourceWasChosen = !!fixed;
@@ -148,11 +149,12 @@ export class RasterClipsController {
     /** Toggle the file sheet for a specific map view, including a renamed copy of the same source.
      * @param {string} key Map view identity.
      * @param {Object} source Labeled original raster or exact temporal observation.
-     * @param {{viewport:Object|null,selection:Object|null,viewportError?:string}} context Snapshot of the visible map and available sampling selection.
+     * @param {{viewport:Object|null,selection:Object|null,viewportError?:string}} context Visible map and the last placed sampling box.
      * @return {void}
      */
     toggleLayer(key, source, {viewport, selection, viewportError = ""}) {
         if (this.layerKey === key) { this.closeLayer(true); return; }
+        if (this.layerKey !== null) this.closeLayer(false);
         let draft = this.layerDrafts.get(key);
         if (!draft || rasterSourceKey(draft.source) !== rasterSourceKey(source)) {
             draft = {choice: viewport ? "viewport" : "whole", jobId: null, message: ""};
@@ -167,7 +169,7 @@ export class RasterClipsController {
         }
         this.layerKey = key;
         this.layerView.open(key);
-        this.render();
+        this.updateLayerChoices(draft);
     }
 
     /** Dismiss the active layer sheet while retaining its draft, captured submission and owned job.
@@ -176,6 +178,10 @@ export class RasterClipsController {
      */
     closeLayer(returnFocus) {
         if (this.layerKey === null) return;
+        const draft = this.layerDrafts.get(this.layerKey);
+        this.layerRead?.abort();
+        this.releaseDrawing(draft?.areas.polygons);
+        if (draft) draft.areas.polygons = null;
         this.layerKey = null;
         this.layerView.close(returnFocus);
     }
@@ -199,6 +205,71 @@ export class RasterClipsController {
         }
     }
 
+    /** Replace the map's available feature memberships and invalidate the previous sheet mask immediately.
+     * @param {Object[]} choices Polygon sources with labels, counts, membership identities and cancellable area readers.
+     * @return {void}
+     */
+    setPolygonChoices(choices) {
+        const previous = this.polygonChoices;
+        this.polygonChoices = choices;
+        const draft = this.layerDrafts.get(this.layerKey);
+        if (!draft) return;
+        const before = previous.find(choice => choice.key === draft.polygonKey);
+        const current = choices.find(choice => choice.key === draft.polygonKey);
+        if (current && before && current.identity === before.identity) {
+            draft.polygonChoices = choices;
+            this.render();
+        } else this.updateLayerChoices(draft);
+    }
+
+    /** Reconcile the sheet's explicitly chosen layer with the current selection.
+     * @param {Object} draft Open map-layer download.
+     * @return {void}
+     */
+    updateLayerChoices(draft) {
+        draft.polygonChoices = this.polygonChoices;
+        if (!this.polygonChoices.some(choice => choice.key === draft.polygonKey)) {
+            draft.polygonKey = this.polygonChoices.length === 1 ? this.polygonChoices[0].key : "";
+        }
+        if (draft.choice === "polygons" && !draft.jobId) void this.readLayerPolygons(draft);
+        else this.render();
+    }
+
+    /** Prepare only the selected layer's current whole features for the open sheet.
+     * @param {Object} draft Open map-layer download.
+     * @return {Promise<void>} Settles after preparation, cancellation or a displayed read error.
+     */
+    async readLayerPolygons(draft) {
+        this.layerRead?.abort();
+        const read = this.layerRead = new AbortController();
+        this.releaseDrawing(draft.areas.polygons);
+        draft.areas.polygons = null;
+        const choice = this.polygonChoices.find(item => item.key === draft.polygonKey);
+        draft.message = choice ? "Reading selected polygons…" : "Choose a polygon layer.";
+        this.render();
+        if (!choice) return;
+        try {
+            const result = await choice.read(read.signal);
+            if (read.signal.aborted) { this.releaseDrawing(result); return; }
+            draft.areas.polygons = polygonSamplingArea(result);
+            draft.message = "";
+        } catch (error) {
+            if (!read.signal.aborted) draft.message = error.message;
+        }
+        if (!read.signal.aborted) this.render();
+    }
+
+    /** Release a discarded drawing after any uncertain submission using it settles.
+     * @param {Object|null|undefined} area Area or prepared snapshot leaving its picker.
+     * @return {void}
+     */
+    releaseDrawing(area) {
+        const id = area?.polygonArea?.id;
+        if (!id) return;
+        if (this.state.pending?.area.polygonArea?.id === id) this.deferredRelease.add(id);
+        else void this.api.discardPolygonArea(id).catch(() => {});
+    }
+
     /** Select one offered catalog source. @param {number} index Source option index. @return {void} */
     selectSource(index) {
         if (this.state.pending || this.state.submitting) return;
@@ -217,15 +288,16 @@ export class RasterClipsController {
     /** Update the open map choices and Tools form after a shared sampling-area edit.
      * Submitted jobs and uncertain submissions retain their original inputs.
      * @param {Readonly<Object>|null} area Validated, immutable map box or polygon selection; null clears it.
+     * @param {string} [label] Selected layer and feature count for the form.
      * @return {void}
      */
-    setSelection(area) {
+    setSelection(area, label = "") {
+        this.formArea = area;
+        this.formAreaLabel = label;
         if (this.state.pending || this.state.submitting) return;
         const draft = this.layerDrafts.get(this.layerKey);
-        if (draft && !draft.jobId) {
-            draft.areas = layerDownloadAreas(draft.areas.viewport, area);
-        }
-        if (this.active && this.state.review) this.state.area = area;
+        if (draft && !draft.jobId && ["selectedArea", "samplingBox"].includes(area?.kind)) draft.areas.box = area;
+        if (this.active && this.state.review) { this.state.area = area; this.state.areaLabel = label; }
         if (draft || this.active && this.state.review) this.render();
     }
 
@@ -292,6 +364,10 @@ export class RasterClipsController {
         } finally {
             if (owner) owner.message = this.state.message;
             this.state.submitting = false;
+            if (!this.state.pending) {
+                for (const id of this.deferredRelease) void this.api.discardPolygonArea(id).catch(() => {});
+                this.deferredRelease.clear();
+            }
             this.render();
             this.scheduleRefresh();
         }
@@ -345,6 +421,7 @@ export class RasterClipsController {
 
     /** Release browser work without cancelling accepted server jobs. @return {void} */
     destroy() {
+        this.closeLayer(false);
         this.destroyed = true;
         this.state.message = "";
         this.unsubscribe();

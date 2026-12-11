@@ -46,6 +46,7 @@ import {
     getRasterDisplayName,
     getRasterDisplayStem,
 } from "./value-format.js";
+import { polygonSamplingArea } from "../selected-area.js";
 import { RasterSampleWindowController } from "./sample-window-controller.js";
 import {
     DEFAULT_RASTER_PERCENTILES,
@@ -5244,9 +5245,7 @@ export function initializeRasterViewer(
      */
     function validatePolygonSamplingSnapshot(value) {
         if (value === null) return null;
-        const area = normalizeRasterSamplingArea(value.polygonArea
-            ? { kind: "polygonArea", polygonArea: value.polygonArea }
-            : { kind: "catalogSelection", catalogSelection: value.selection });
+        const area = polygonSamplingArea(value);
         return Object.freeze({ area, id: JSON.stringify(area),
             filename: value.label, selectedDataset: area.catalogSelection?.layerName });
     }

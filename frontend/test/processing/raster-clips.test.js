@@ -119,22 +119,49 @@ test("map item toggles keep views of one raster distinct and return to their own
     assert.equal(h.controller.active, false);
     sheet.handlers.onNew();
     const polygons = {kind:"catalogSelection", catalogSelection:CATALOG_SELECTION};
-    h.controller.setSelection(polygons);
+    h.controller.setPolygonChoices([{key: "basins", label: "Basins", count: 1, identity: "first", read: async () => ({selection: CATALOG_SELECTION})}]);
+    sheet.handlers.onChoice("polygons");
+    await flush();
     assert.deepEqual(sheet.draft.areas.polygons, polygons);
     assert.deepEqual(sheet.draft.areas.viewport, box);
     h.controller.syncLayerDownloads([{key:"copy", source:second, label:second.label, capabilities:{calculations:true}}]);
     assert.equal(sheet.key, null);
 });
 
-test("the clip form rejects a histogram drawing without changing the selected clip area", async t => {
+test("choosing a drawing replaces the old box in the clip request and recovery record", async t => {
     const h = fixture();
     t.after(() => h.controller.destroy());
     h.controller.open(source, box);
     const drawing = {kind: "polygonArea", polygonArea: {id, sha256: "a".repeat(64)}};
-    assert.throws(() => h.controller.open(source, drawing), /uploaded polygon layer to clip/);
-    assert.deepEqual(h.view.state.area, box);
+    h.controller.open(source, drawing);
+    assert.deepEqual(h.view.state.area, drawing);
+    h.storage.write({source, area: drawing, label: source.label, requestId: "original-drawing-request"});
+    assert.deepEqual(h.storage.read().area, drawing);
     await h.controller.submit();
-    assert.deepEqual(h.requests.map(request => request.area), [box]);
+    assert.deepEqual(h.requests.map(request => request.area), [drawing]);
+});
+
+test("a layer download follows the latest lasso in the same layer and clears the old footprint while reading", async t => {
+    const sheet = {bind(handlers) { this.handlers = handlers; }, open() {}, close() {}, destroy() {},
+        render(draft) { this.draft = draft; }};
+    const h = fixture({}, new Map(), false, null, sheet);
+    t.after(() => h.controller.destroy());
+    const selected = id => ({...CATALOG_SELECTION, filter: {...CATALOG_SELECTION.filter, featureIds: [id]}});
+    const choice = (id, read) => ({key: "basins", label: "Basins", count: 1, identity: id, read});
+    h.controller.setPolygonChoices([choice("17", async () => ({selection: selected("17")}))]);
+    h.controller.toggleLayer("raster", source, {viewport: box, selection: box});
+    sheet.handlers.onChoice("polygons");
+    await flush();
+    assert.deepEqual(sheet.draft.areas.polygons.catalogSelection.filter.featureIds, ["17"]);
+    let finish;
+    h.controller.setPolygonChoices([choice("42", () => new Promise(resolve => { finish = resolve; }))]);
+    assert.equal(sheet.draft.areas.polygons, null);
+    await sheet.handlers.onPrepare();
+    assert.equal(h.requests.length, 0);
+    finish({selection: selected("42")});
+    await flush();
+    await sheet.handlers.onPrepare();
+    assert.deepEqual(h.requests[0].area.catalogSelection.filter.featureIds, ["42"]);
 });
 
 test("clip choices distinguish two files from the same run and preserve the chosen original source", async () => {
@@ -304,6 +331,11 @@ test("clip submission and recovery preserve source identities and exact areas wi
     assert.deepEqual(JSON.parse(uploadRequest.body), {source: {collectionId: source.collectionId, itemId: source.itemId},
         catalogSelection: uploaded, requestId: submission.requestId});
     assert.equal(uploadRequest.headers["X-EOLab-Processing"], "1");
+    const drawing = {...submission, area: {kind: "polygonArea", polygonArea: {id, sha256: "e".repeat(64)}}};
+    h.storage.write(drawing);
+    await api.submitClip(h.storage.read());
+    assert.deepEqual(JSON.parse(requests.at(-1)[1].body), {source: {collectionId: source.collectionId, itemId: source.itemId},
+        polygonArea: drawing.area.polygonArea, requestId: submission.requestId});
     const whole = {...submission, area: {kind: "wholeRaster"}};
     h.storage.write(whole);
     assert.deepEqual(h.storage.read(), whole);
