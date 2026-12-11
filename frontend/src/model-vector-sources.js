@@ -52,7 +52,7 @@ export function bindModelVectorInputs(inputs, sources, capture, onCaptured, isCu
     function collect(value) {
         if (!value || typeof value !== "object") return;
         if (value.selection?.kind === "localVector") {
-            const key = value.selection.key;
+            const key = JSON.stringify([value.selection.key, value.selection.featureIds]);
             if (!layers.has(key)) layers.set(key, []);
             layers.get(key).push(value);
         }
@@ -70,10 +70,14 @@ export function bindModelVectorInputs(inputs, sources, capture, onCaptured, isCu
     collect(inputs);
     const liveBoundaries = Array.from(boundaries.values()).filter(({area, document}) => area.drawingLayerId || document);
     if (!layers.size && !liveBoundaries.length) return;
-    const captures = Array.from(layers, ([key, uses]) => {
+    const captures = Array.from(layers.values(), uses => {
+        const {key, featureIds} = uses[0].selection;
         const collection = sources.readLayer(key);
         if (!collection) throw new Error("The chosen vector layer was removed. Choose another layer.");
-        return {document: collection, bind: reference => {
+        const ids = featureIds && new Set(featureIds);
+        const document = ids ? {...collection, features: collection.features.filter(feature => ids.has(feature.id))} : collection;
+        if (ids && ids.size !== document.features.length) throw new Error("The selected drawing features changed. Select them again.");
+        return {document, bind: reference => {
             for (const use of uses) use.selection = {kind: "capturedVector", reference, layerName: "features", filter: use.selection.filter};
         }};
     });

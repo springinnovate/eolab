@@ -113,10 +113,11 @@ export class SpatialFilterViews {
      * @param {Object} layer Detached drawing view being filtered.
      * @param {Object} filter Bound field and spatial conditions.
      * @param {()=>boolean} isCurrent Whether this edit still owns the result.
+     * @param {AbortSignal} [signal] Cancel an interactive lasso request in flight.
      * @return {Promise<string[]>} IDs matched in the completed requests.
      * @throws {Error} If a comparison fails or a linked revision is unavailable.
      */
-    async matchingDrawingIds(layer, filter, isCurrent) {
+    async matchingDrawingIds(layer, filter, isCurrent, signal) {
         const matches = [];
         let start = 0;
         while (start < layer.polygons.length && isCurrent()) {
@@ -132,7 +133,7 @@ export class SpatialFilterViews {
             const target = layer.drawingSource ? savedDrawingSelection(layer.drawingSource, polygons.map(polygon => polygon.id))
                 : {polygons: this.drawingGeometry(polygons, EMPTY_VECTOR_FILTER)};
             const properties = polygons.map(({name, note}) => ({name, note}));
-            const positions = await applySpatialFilter("drawings", {target, filter, properties});
+            const positions = await applySpatialFilter("drawings", {target, filter, properties}, signal);
             for (const index of positions) matches.push(polygons[index].id);
             start = end;
         }

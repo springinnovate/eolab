@@ -10,6 +10,8 @@ import {
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
 import { PointInspectionView } from "../../src/point-inspection-view.js";
 import { normalizeVectorStyle } from "../../src/vector/style.js";
+import { drawingSelectionTarget } from "../../src/annotations/selection.js";
+import { EMPTY_VECTOR_FILTER } from "../../src/vector/filter.js";
 
 const POLYGON_STYLE = normalizeVectorStyle({ geometryKind: "polygon", fillColor: "#228b22", fillOpacity: 0.6,
   strokeColor: "#000000", strokeOpacity: 1, strokeWidth: 1 });
@@ -25,6 +27,27 @@ function pressEscape(documentContext, origin) {
   documentContext.dispatchEvent(event);
   return event;
 }
+
+test("a drawing lasso retains the entire original ring and its editor ID for area consumers", async t => {
+  const h = createFixture(assert.fail);
+  t.after(() => h.controller.destroy());
+  const west = {id: "west", name: "Included", note: "", vertices: [[1, 1], [4, 1], [1, 4]]};
+  const east = {id: "east", name: "Outside", note: "", vertices: [[6, 1], [8, 1], [6, 3]]};
+  const drawn = drawingSelectionTarget({key: "sites", label: "Sites", polygons: [west, east], filter: EMPTY_VECTOR_FILTER},
+    async (layer, predicate, signal) => {
+      assert.deepEqual(layer.polygons, [west, east]);
+      assert.deepEqual(predicate.lasso, lassoPolygon);
+      assert.equal(signal.aborted, false);
+      return [west.id];
+    });
+  h.selectionTargets.splice(0, h.selectionTargets.length, {...drawn, visible: false});
+  await h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
+  const sample = h.sampleChanges.at(-1);
+  assert.deepEqual(sample.observations.map(row => [row.featureId, row.focus.bounds]), [["west", [1, 1, 4, 4]]]);
+  const [selected] = drawn.features(sample.selection.featureIds);
+  assert.deepEqual(selected.geometry.coordinates, [[...west.vertices, west.vertices[0]]]);
+  assert.deepEqual(h.displays.at(-1).geometry.features.map(feature => feature.id), ["west"]);
+});
 
 test("renaming a layer updates inspected feature labels without another query", async t => {
   let reads = 0;

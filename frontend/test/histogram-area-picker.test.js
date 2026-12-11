@@ -65,6 +65,32 @@ test("the histogram opens on original polygons, switches areas and defaults to a
     assert.equal(get("histogram-area-polygons").disabled, true);
 });
 
+test("committed drawing polygons can be sampled before a pick and a lasso uses only the chosen feature", async t => {
+    const document = new FakeRasterControlDocument();
+    document.getElementById = id => document.querySelector("#" + id);
+    const samples = [];
+    const picker = new HistogramAreaPicker(document, {chooseArea() {}, samplePolygons: area => samples.push(area)});
+    const features = new FeatureSelectionAnalysis({documentContext: document, getAvailability: resolveVisitorControls,
+        selectFiltered() {}, selectPointLayer() {}, openAnalysis() {}, onPolygonChoices: choices => picker.setChoices(choices),
+        openPolygonHistogram: key => picker.openPolygons(key)});
+    t.after(() => { features.destroy(); picker.destroy(); });
+    const filter = {enabled: true, match: "all", rules: []};
+    const selection = {kind: "localVector", key: "survey", filter};
+    features.setTargets([{key: "survey", label: "Survey", geometryKind: "polygon", numericFields: [], filter,
+        selection, featureCounts: {total: 3, matched: 2}, committedSelection: {...selection, featureIds: ["west", "east"]}}]);
+    const polygons = document.getElementById("histogram-area-polygons");
+    assert.equal(polygons.disabled, false, "committing a nonempty drawing makes it available");
+    polygons.dispatchEvent(new Event("click"));
+    await nextTurn();
+    assert.deepEqual(samples.at(-1).featureIds, ["west", "east"]);
+    features.setSample({method: "lasso", state: "ready", sourceId: "survey", selection: {...selection, featureIds: ["east"]},
+        observations: [{sourceId: "survey", layerLabel: "Survey", featureId: "east", properties: {}}]});
+    await picker.openPolygons("survey");
+    assert.deepEqual(samples.at(-1).featureIds, ["east"]);
+    features.setSample({method: "lasso", state: "empty", observations: []});
+    assert.equal(polygons.disabled, true, "an empty lasso cannot silently expand to the whole drawing");
+});
+
 test("a late or failed picked-feature lookup cannot replace another area or reopen a departed task", async t => {
     const document = new FakeRasterControlDocument();
     const pending = [], samples = [];

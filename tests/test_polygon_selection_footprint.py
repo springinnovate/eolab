@@ -1,0 +1,100 @@
+"""Compare the original features and raster cells used for four polygon origins."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import fiona
+import numpy as np
+import pytest
+from rasterio.transform import from_origin
+from shapely.geometry import box, mapping
+
+from catalog_selection_support import FixtureCatalog
+from raster_fixture_support import write_source
+from raster_source_support import LocalReadSlots
+from tests.test_raster_source_access import FileAuthority, PRIVATE
+from eolab_app.catalog_selection import ArtifactVectorSelection, CatalogSelection, UploadedSelection, VectorFilter
+from eolab_app.feature_intersection import match_features
+from eolab_app.polygon_areas import PolygonAreaReference, PolygonSummaryInput
+from eolab_app.raster.categorical_statistics import read_raster_categorical_statistics
+from eolab_app.raster.statistics import read_raster_statistics
+from eolab_app.sampling_area import CatalogSelectionSamplingArea, PolygonInputSamplingArea
+from eolab_app.vector.artifact_sources import ArtifactVectorSourceResolver
+from eolab_app.vector.models import ResolvedVectorSource
+from eolab_app.vector.sampling import VectorSamplingService
+from eolab_app.vector_uploads import VectorUploadStore
+
+
+@pytest.mark.parametrize("origin", ["drawing", "catalog", "upload", "runArtifact"])
+def test_lasso_uses_whole_original_polygons_for_the_raster(tmp_path: Path, origin: str) -> None:
+    """Select two disjoint polygons with a thin lasso and check every contributing cell.
+
+    Args:
+        tmp_path: Directory for source data, private uploads and the immutable result fixture.
+        origin: Browser source type used to authorize the two original features.
+    """
+    raster = write_source(tmp_path / "cells.tif", np.arange(1, 25, dtype="uint8").reshape(4, 6),
+                          transform=from_origin(0, 4, 1, 1))
+    polygons = [mapping(box(.1, .1, 1.9, 1.9)), mapping(box(2.1, 2.1, 3.9, 3.9)), mapping(box(4.1, .1, 5.9, 1.9))]
+    predicate = VectorFilter(lasso=mapping(box(.5, .7, 5.5, .9)))
+    expected = [13, 14, 17, 18, 19, 20, 23, 24]
+
+    def check_pixels(area: CatalogSelectionSamplingArea | PolygonInputSamplingArea) -> None:
+        """Check the numerical histogram and the individual category of every included cell.
+
+        Args:
+            area: Selected original file features or selected drawing polygons.
+        """
+        stats = read_raster_statistics(raster, area)
+        assert stats.valid_sample_count == sum(stats.histogram.counts) == len(expected)
+        assert (stats.sample_minimum, stats.sample_maximum) == (expected[0], expected[-1])
+        categories = tuple(range(1, 25))
+        measured = read_raster_categorical_statistics(raster, area, category_values=categories)
+        assert [value for value, hectares in zip(categories, measured.categorical_distribution.areas_hectares, strict=True)
+                if hectares > 0] == expected
+
+    if origin == "drawing":
+        original = PolygonSummaryInput(polygons=polygons)
+        ids = sorted(match_features(original.polygons, {}, predicate).ids)
+        assert ids == [0, 2]
+        selected = PolygonSummaryInput(polygons=[original.polygons[index] for index in ids])
+        check_pixels(PolygonInputSamplingArea(PolygonAreaReference(id="a" * 32, sha256=selected.geometry_hash()), selected))
+        return
+
+    path = tmp_path / "original.gpkg"
+    with fiona.open(path, "w", driver="GPKG", layer="polygons", crs="EPSG:4326",
+                    schema={"geometry": "Polygon", "properties": {"name": "str"}}) as collection:
+        for name, geometry in zip(("west", "omitted", "east"), polygons, strict=True):
+            collection.write({"geometry": geometry, "properties": {"name": name}})
+    catalog = FixtureCatalog(ResolvedVectorSource("mounted", "geopackage", path, "data", "polygons"))
+    slots = LocalReadSlots(1)
+    uploads = VectorUploadStore(tmp_path / "uploads", None)
+    authority = FileAuthority(path, "application/geopackage+sqlite3")
+    results = ArtifactVectorSourceResolver(authority.files(), slots)
+    reader = VectorSamplingService(catalog, catalog, uploads=uploads, artifact_sources=lambda: results)
+
+    async def file_bytes() -> AsyncIterator[bytes]:
+        """Yield the fixture through the upload admission boundary."""
+        yield path.read_bytes()
+
+    async def read_original() -> None:
+        """Hold the source authorization while applying the real lasso and raster readers."""
+        owner = "owner"
+        if origin == "upload":
+            owner = "a" * 64
+            uploads.initialize()
+            upload = await uploads.create(owner, "Polygons", file_bytes(), slots=slots)
+            selection = UploadedSelection(uploadId=upload.id, layerName="polygons", filter=predicate)
+        elif origin == "runArtifact":
+            selection = ArtifactVectorSelection(**PRIVATE, layerName="polygons", filter=predicate)
+        else:
+            selection = CatalogSelection(collectionId="eolab-mounted-vectors", itemId="original", assetKey="data",
+                                         layerName="polygons", filter=predicate)
+        with patch.object(reader, "compare_layers", AsyncMock(side_effect=match_features)):
+            async with reader.open_selection(selection, owner) as resolved:
+                assert sorted(resolved.matches.ids) == [1, 3]
+                check_pixels(CatalogSelectionSamplingArea(resolved))
+
+    asyncio.run(read_original())

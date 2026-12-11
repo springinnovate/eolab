@@ -128,6 +128,7 @@ test('release closes a freehand polygon and preserves the chosen hidden view and
     let request;
     const h=fixture(async(selection,area,signal)=>{request={selection,area,signal};return {matched:2,featureIds:[1,3],geometry:{type:'FeatureCollection',features:[]}};});
     const original=structuredClone(h.getTargets()[0].selection);
+    h.getTargets()[0].readFeatures = async () => ({features: []});
     h.tools.requestMode('lasso');
     const closePress = pointer(10, 10, '.leaflet-control');
     h.tools.beginStroke(closePress);

@@ -33,7 +33,7 @@ const MAX_SELECTION_HISTORY_ENTRIES = 20;
  */
 
 /**
- * @typedef {{key:string,label:string,visible:boolean,selection:Object}} VectorSelectionTarget
+ * @typedef {{key:string,label:string,visible:boolean,selection:Object,identity?:string,readFeatures?:(polygon:Object|null,signal:AbortSignal)=>Promise<Object>}} VectorSelectionTarget
  * Retained view identity, map visibility and path-free original source with its applied predicate.
  * @typedef {{key:string,polygon:Object,geometry:Object|null,count:number,label:string}} FeatureSelectionDisplay
  * Optional Lasso outlines for one retained view, independent of attributes and plotting eligibility.
@@ -546,8 +546,8 @@ export class VectorFeatureInspectorController {
                 target.bbox[1] < -90 ||
                 target.bbox[3] > 90 ||
                 target.bbox[1] > target.bbox[3] ||
-                typeof target?.publication?.layerName !== "string" ||
-                typeof target?.publication?.styleName !== "string" ||
+                (typeof target.readPoint !== "function" && (typeof target?.publication?.layerName !== "string" ||
+                    typeof target?.publication?.styleName !== "string")) ||
                 !["point", "line", "polygon"].includes(target?.geometryKind) ||
                 !Array.isArray(target?.propertyNames) ||
                 !target.propertyNames.every((name) =>
@@ -593,7 +593,7 @@ export class VectorFeatureInspectorController {
         if (this.#mapPoint && this.#mapPoint.signature !== visibleSignature) {
             this.#invalidateMapPoint("The visible layers or filters changed. Click the map to inspect again.");
         }
-        const retainedSignatures = new Map(retainedTargets.map(target => [target.key, JSON.stringify(target.selection)]));
+        const retainedSignatures = new Map(retainedTargets.map(target => [target.key, target.identity ?? JSON.stringify(target.selection)]));
         /** Check saved acquisition context against the sources from this layer refresh.
          * @param {FeatureSelectionContext} context Saved selection context. @return {boolean} Whether its sources still match.
          */
@@ -753,7 +753,7 @@ export class VectorFeatureInspectorController {
         this.abortController = abort;
         const selection = polygon ? {...target.selection, filter: {...target.selection.filter, lasso: polygon}} : target.selection;
         this.#selectionContext = {kind: polygon ? "lasso" : "filter", key: target.key, label: target.label,
-            signature: JSON.stringify(target.selection), selection: structuredClone(selection)};
+            signature: target.identity ?? JSON.stringify(target.selection), selection: structuredClone(selection)};
         this.#inspectionPosition = null;
         this.#selectionDisplay = null;
         this.clearResults();
@@ -769,10 +769,12 @@ export class VectorFeatureInspectorController {
         signal.addEventListener("abort", cancel, {once: true});
         let selected, currentTarget;
         try {
-            selected = await readSelectedFeatures(target.selection, polygon, abort.signal, this.fetchImplementation);
+            selected = target.readFeatures ? await target.readFeatures(polygon, abort.signal) :
+                await readSelectedFeatures(target.selection, polygon, abort.signal, this.fetchImplementation);
+            if (selected.selection && !abort.signal.aborted) this.#selectionContext.selection = selected.selection;
             abort.signal.throwIfAborted();
             currentTarget = this.getSelectionTargets().find(value => value.key === target.key);
-            if (!currentTarget || JSON.stringify(currentTarget.selection) !== this.#selectionContext.signature) {
+            if (!currentTarget || (currentTarget.identity ?? JSON.stringify(currentTarget.selection)) !== this.#selectionContext.signature) {
                 this.syncVisibleLayers();
                 throw new DOMException("The selected source changed.", "AbortError");
             }
@@ -905,7 +907,7 @@ export class VectorFeatureInspectorController {
             let results = [];
             let failure = null;
             try {
-                const features = await fetchVectorFeatureInfo({
+                const features = target.readPoint ? target.readPoint(position) : await fetchVectorFeatureInfo({
                     wmsUrl: this.wmsUrl,
                     publication: target.publication,
                     propertyNames: target.propertyNames,
@@ -914,7 +916,7 @@ export class VectorFeatureInspectorController {
                     signal: abortController.signal,
                 }, this.fetchImplementation);
                 results = features.map((feature) => ({
-                    feature: this.featureWithGeographicGeometry(feature),
+                    feature: target.readPoint ? feature : this.featureWithGeographicGeometry(feature),
                     target,
                     inspectionPosition: position,
                 }));
@@ -1226,8 +1228,8 @@ export class VectorFeatureInspectorController {
      * @return {string} Stable visible-publication signature.
      */
     #targetSignature(targets) {
-        return JSON.stringify(targets.map(({ sourceId, publication }) =>
-            JSON.stringify([sourceId, publication.layerName])
+        return JSON.stringify(targets.map(({ sourceId, publication, identity }) =>
+            JSON.stringify([sourceId, identity ?? publication.layerName])
         ).sort());
     }
 
@@ -1297,6 +1299,7 @@ export class VectorFeatureInspectorController {
         const context = this.#selectionContext;
         const result = this.results[index];
         if (!result || !context || context.kind === "click" || signal.aborted) return null;
+        if (context.selection.kind === "localVector" && result.feature.bbox) return focusForFeatureBounds(result.feature.bbox);
         if (this.#featureBounds.has(index)) return this.#featureBounds.get(index);
         const generation = this.requestGeneration;
         const selection = context.selection;

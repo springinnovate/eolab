@@ -50,7 +50,7 @@ function composition(fetchImplementation = null) {
     itemId, entry: { key: "catalog|" + itemId, label: itemId, visible: false }, adapter: vectorMapLayerAdapter,
   }));
   const dependencies = {
-    numericInspectorFields, vectorFilterSummary,
+    numericInspectorFields, vectorFilterSummary, drawingTargets: new Map(),
     pointInspection: {setFeatureSample(sample) { status.pointSample = sample; }},
     savedMapViewController: {scheduleRemember() {status.remembered = true;}},
     vectorMapLayerAdapter,
