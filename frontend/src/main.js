@@ -948,9 +948,9 @@ async function initializeCatalog(
     let outputLayers = null;
     let savedMapViewController = null;
     let planning = null;
+    let askSelectionLabel = null;
     let vectorFeatureInspector = null;
     let featureAnalysis = null;
-    let askSelectionLabel = null;
     const pointInspection = new PointInspectionView(document, (sourceId, position) => {
         if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position)) return false;
         mapInspection.showFeatureInspector();
