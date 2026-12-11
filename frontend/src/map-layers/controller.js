@@ -164,6 +164,7 @@ export class MapLayerController {
             onStyle: (key) => { if (this.canEditStyle()) this.onStyle?.(key); },
             onEditFieldDisplay: key => { if (this.canEditStyle()) this.onEditFieldDisplay?.(key); },
             onFilter: (key) => this.onFilter?.(key),
+            onZoomFiltered: (key, report) => this.onZoomFiltered?.(key, report),
             onCalculateFields: (key) => this.onCalculateFields?.(key),
             onEditGeometry: (key) => this.onEditGeometry?.(key),
             onDownload: (key) => this.onDownload?.(key),

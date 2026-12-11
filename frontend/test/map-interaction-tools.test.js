@@ -63,7 +63,7 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
     const actions=[], inspectionRequests=[];
     const tools=new MapInteractionTools({documentContext:document,map,leaflet,getTargets:()=>targets,
         availability,onActionsChange:active=>actions.push(active),onClearSelection:()=>{},
-        onModeRequested:mode=>inspectionRequests.push(mode),
+        onModeRequested:mode=>{ inspectionRequests.push(mode); },
         selectFeatures:async(target,area,signal)=>{
             const result=await selectFeatures(target.selection,area,signal);
             if (!signal.aborted) tools.setSelectionDisplay({key:target.key,polygon:area,geometry:result.geometry,count:result.matched,label:target.label});
@@ -304,7 +304,7 @@ test('published map choices govern inspection from the directory and keyboard', 
 
     h.tools.setAvailability(resolveVisitorControls({version:1, choices:{...choices, inspectAndSelect:true}}));
     assert.equal(h.tools.mode, 'pan');
-    assert.deepEqual(visibleLabels(), ['Inspect point', 'Inspect area histogram', 'Lasso features', 'Pan map']);
+    assert.deepEqual(visibleLabels(), ['Inspect point', 'Raster histogram', 'Lasso features', 'Pan map']);
     for (const button of h.directoryButtons) {
         assert.equal(button.disabled, false);
         button.dispatchEvent(new Event('click'));

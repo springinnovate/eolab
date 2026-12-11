@@ -86,18 +86,19 @@ function createCatalogPaneFixture() {
   };
 }
 
-test("Add data focuses each mounted search and restricts published maps to Catalog", () => {
+test("Add data focuses each mounted search and offers only the map's available sources", () => {
   const fixture = createCatalogPaneFixture();
   const bar = new FakeElement(), shortcut = new FakeElement(), picker = new FakeElement(), label = new FakeElement();
   const menu = new FakeElement(), uploads = new FakeElement(), shared = new FakeElement();
   const choices = ["catalog", "uploads", "shared"].map((value, index) => {
-    const button = new FakeElement();
+    const button = new FakeElement({}, fixture.document);
     button.value = value;
     button.textContent = ["Catalog", "Your uploads", "Shared layers"][index];
     return button;
   });
   menu.querySelectorAll = () => choices;
-  menu.hidePopover = () => {};
+  menu.hidePopover = () => { menu.open = false; };
+  menu.matches = () => menu.open;
   const lookup = fixture.document.querySelector;
   const extra = new Map([["#add-data-actions", bar], ["#toggle-catalog-workspace", shortcut], ["#choose-data-source", picker],
     ["#data-source-name", label], ["#data-source-options", menu], ["#source-uploads", uploads], ["#source-shared", shared]]);
@@ -108,11 +109,12 @@ test("Add data focuses each mounted search and restricts published maps to Catal
     pane.querySelector = () => search;
     return search;
   });
-  const sources = [], setSource = initializeDataSources(fixture.document, false, name => sources.push(name));
+  const sources = [], data = initializeDataSources(fixture.document, name => sources.push(name));
+  data.setAvailableSources({catalog: true, uploads: true, shared: true});
   fixture.resultsBody.scrollTop = 180;
   searches[0].value = "river";
   for (const choice of [...choices, choices[0]]) {
-    setSource(choice.value);
+    data.open(choice.value);
     assert.deepEqual(panes.map(pane => pane.hidden), choices.map(button => button !== choice));
     assert.equal(fixture.document.activeElement, searches[choices.indexOf(choice)]);
     assert.equal(label.textContent, choice.textContent);
@@ -122,13 +124,35 @@ test("Add data focuses each mounted search and restricts published maps to Catal
   assert.equal(fixture.resultsBody.scrollTop, 180);
   assert.equal(searches[0].value, "river");
   assert.equal(picker.hidden, false);
-  const visited = [], published = initializeDataSources(fixture.document, true, name => visited.push(name));
-  for (const name of ["catalog", "uploads", "shared"]) published(name);
+  sources.length = 0;
+  data.setAvailableSources({catalog: true, uploads: false, shared: false});
+  for (const name of ["catalog", "uploads", "shared"]) data.open(name);
   assert.equal(picker.hidden, true);
   assert.deepEqual([fixture.layout.hidden, uploads.hidden, shared.hidden], [false, true, true]);
   shortcut.disabled = true;
-  published("catalog");
-  assert.deepEqual(visited, ["catalog"]);
+  data.open("catalog");
+  assert.deepEqual(sources, ["catalog"]);
+  shortcut.disabled = false;
+  data.setAvailableSources({catalog: false, uploads: true, shared: false});
+  assert.equal(shortcut.value, "uploads");
+  assert.equal(picker.hidden, true);
+  assert.deepEqual(panes.map(pane => pane.hidden), [true, false, true]);
+  data.open("catalog");
+  data.open(shortcut.value);
+  assert.equal(fixture.document.activeElement, searches[1], "visitors can reach their private uploads");
+  assert.deepEqual(sources, ["catalog", "uploads"]);
+  data.setAvailableSources({catalog: true, uploads: true, shared: false});
+  assert.equal(shortcut.value, "catalog");
+  assert.equal(picker.hidden, false);
+  assert.deepEqual(choices.map(choice => choice.hidden), [false, false, true]);
+  menu.open = true;
+  choices[1].focus();
+  bar.dispatchEvent(Object.assign(new Event("keydown", {cancelable: true}), {key: "ArrowDown"}));
+  assert.equal(fixture.document.activeElement, choices[0]);
+  data.setAvailableSources({catalog: false, uploads: false, shared: false});
+  assert.ok(panes.every(pane => pane.hidden));
+  data.open("uploads");
+  assert.deepEqual(sources, ["catalog", "uploads"]);
 });
 
 test("retained information stays in Map layers and Back finds the row after a rebuild", () => {

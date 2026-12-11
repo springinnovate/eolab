@@ -21,7 +21,7 @@ export class MapInteractionTools {
      * @param {boolean} [options.editing=false] Whether a layer editor already owns the map pointer.
      * @param {(actions:Readonly<MapPointerActions>)=>void} options.onActionsChange Active pointer actions after mode and editing state are applied.
      * @param {(target:LassoTarget,polygon:Object,signal:AbortSignal)=>Promise<void>} options.selectFeatures Acquisition request passed to the selection owner through composition.
-     * @param {(mode:MapMode,fromShortcut:boolean)=>void} [options.onModeRequested] Navigate to the chosen task before its pointer replaces the previous map mode.
+     * @param {(mode:MapMode,fromShortcut:boolean)=>void|false} [options.onModeRequested] Navigate before replacing the pointer. Return false when the task chose its own pointer.
      * @param {()=>void} options.onClearSelection Explicit intent to clear selected features and plots.
      */
     constructor({documentContext, map, leaflet, getTargets, availability, editing = false, onActionsChange, selectFeatures, onClearSelection, onModeRequested = () => {}}) {
@@ -109,7 +109,7 @@ export class MapInteractionTools {
      */
     requestMode(mode, fromShortcut = false) {
         if (this.editing || !this.isModeAvailable(mode)) return;
-        this.onModeRequested(mode, fromShortcut);
+        if (this.onModeRequested(mode, fromShortcut) === false) return;
         this.#activateMode(mode);
         if (mode === 'pan') this.container.focus({preventScroll: true});
     }

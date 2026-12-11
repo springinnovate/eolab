@@ -133,7 +133,7 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   const el = name => elements.get(`#published-map-${name}`);
   let submitted;
   view.bind({ onSavePublishedMap: fields => { submitted = fields; } });
-  const visitorControls = { version: 1, choices: { inspectAndSelect: false, featurePicking: true, lasso: false } };
+  const visitorControls = { version: 1, choices: { inspectAndSelect: false, featurePicking: true, lasso: false, polygonUploads: false } };
   const controls = el("visitor-controls");
   const children = controls.querySelector("[data-visitor-inspection-children]");
   const [parent, rasterValues, featurePicking, histogramBox, lasso] = [...controls.querySelectorAll()];
@@ -152,7 +152,8 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   el("editor").dispatch("submit", { preventDefault() {} });
   assert.deepEqual(submitted, { title: "New title", subtitle: "Habitat", visitorControls: { version: 1,
     choices: { inspectAndSelect: true, rasterValues: false, featurePicking: true, histogramBox: false, lasso: false,
-      workspacePanels: false, catalog: false, mapContents: false, styleEditing: true, runModels: false }, modelIds: [],
+      workspacePanels: false, catalog: false, mapContents: false, polygonUploads: false, rasterUploads: true,
+      styleEditing: true, runModels: false }, modelIds: [],
       initialPanels: { catalog: false, mapContents: false } } });
   view.setPublishedMapSaving(true);
   assert.equal(el("cancel").hidden, true);
@@ -220,6 +221,62 @@ test("the editor keeps individual and missing model choices when Run models is t
   assert.equal(parent.validationMessage, "");
 });
 
+test("sharing review names every blocker beside the action and clears them on the next review", async () => {
+  const { view, elements } = viewFixture();
+  const doc = view.document;
+  const dialog = doc.createElement("dialog");
+  const form = doc.createElement("form");
+  elements.set("#shared-map-review", dialog);
+  dialog.querySelector = () => form;
+  const controls = new Map([
+    ["[data-datasets]", doc.createElement("ul")],
+    ["#shared-map-blockers", doc.createElement("div")],
+    ["#shared-map-blocker-reasons", doc.createElement("ul")],
+    ["[data-restricted]", doc.createElement("div")],
+    ["[data-password-label]", doc.createElement("label")],
+    ['button[type="submit"]', doc.createElement("button")],
+    ["[data-cancel]", doc.createElement("button")],
+  ]);
+  form.querySelector = selector => controls.get(selector);
+  const confirmed = doc.createElement("input"), password = doc.createElement("input");
+  form.elements = { confirmed, password };
+  form.reset = () => { confirmed.checked = false; password.value = ""; };
+
+  const eligible = { title: "Forest cover", licenses: [], actions: ["view"], blocker: null };
+  const provider = { ...eligible, title: "Routes", blocker: "Sharing is turned off." };
+  const missingKey = { ...eligible, title: "Wetlands", blocker: "Enter a sharing key." };
+  const review = { datasets: [provider, eligible, missingKey], password_required: true, review_id: "review" };
+  const notice = controls.get("#shared-map-blockers");
+  const reasons = controls.get("#shared-map-blocker-reasons");
+  const fields = controls.get("[data-restricted]");
+  const submit = controls.get('button[type="submit"]');
+  const blocked = view.reviewMapSharing(review, false);
+  assert.deepEqual(reasons.children.map(item => item.textContent), [
+    "Routes — Sharing is turned off.", "Wetlands — Enter a sharing key.",
+  ]);
+  assert.equal(notice.hidden, false);
+  assert.equal(submit.disabled, true);
+  assert.equal(fields.hidden, true);
+  assert.equal(password.required, false);
+  assert.equal(confirmed.required, false);
+  form.onsubmit({ preventDefault() {} });
+  assert.equal(dialog.open, true);
+  controls.get("[data-cancel]").onclick();
+  assert.equal(await blocked, null);
+
+  const allowed = view.reviewMapSharing({ ...review, datasets: [eligible] }, false);
+  assert.equal(notice.hidden, true);
+  assert.equal(reasons.children.length, 0);
+  assert.equal(submit.disabled, false);
+  assert.equal(fields.hidden, false);
+  assert.equal(password.required, true);
+  assert.equal(confirmed.required, true);
+  confirmed.checked = true;
+  password.value = "test map password";
+  form.onsubmit({ preventDefault() {} });
+  assert.deepEqual(await allowed, { confirmed: true, review_id: "review", password: "test map password" });
+});
+
 test("publication dialog shows separate public and private links after a successful save", async () => {
   const { view, elements } = viewFixture();
   const el = name => elements.get(`#publish-map-${name}`);
@@ -232,6 +289,10 @@ test("publication dialog shows separate public and private links after a success
   assert.equal(el("slug").value, "amazon-priorities");
   const controls = el("visitor-controls");
   const runModels = controls.querySelector('[data-visitor-control="runModels"]');
+  assert.equal(controls.querySelector('[data-visitor-control="polygonUploads"]').checked, true);
+  const rasterUploads = controls.querySelector('[data-visitor-control="rasterUploads"]');
+  assert.equal(rasterUploads.checked, true);
+  rasterUploads.checked = false;
   assert.match(runModels.validationMessage, /Loading/);
   runModels.checked = false;
   controls.dispatch("change");
@@ -260,7 +321,8 @@ test("publication dialog shows separate public and private links after a success
   el("form").dispatch("submit", { preventDefault() {} });
   assert.deepEqual(submitted, { title: "New title", subtitle: "", slug: "my-map", visitorControls: { version: 1,
     choices: { inspectAndSelect: false, rasterValues: true, featurePicking: true, histogramBox: true, lasso: true,
-      workspacePanels: true, catalog: false, mapContents: true, styleEditing: true, runModels: true }, modelIds: ["raster-clip"],
+      workspacePanels: true, catalog: false, mapContents: true, polygonUploads: true, rasterUploads: false,
+      styleEditing: true, runModels: true }, modelIds: ["raster-clip"],
       initialPanels: { catalog: false, mapContents: true } } });
   view.setPublicationBusy(true);
   assert.equal(el("fields").disabled, true);

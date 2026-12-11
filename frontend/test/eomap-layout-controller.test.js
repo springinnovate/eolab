@@ -286,15 +286,15 @@ for (const kind of ["uploaded raster", "generated vector"]) {
                 records.set(presentation.key, record);
                 return record;
             }},
-            uploadsDialog: null, mapLayerStackView: {announceStatus() {}},
+            visitorAvailability: {rasterUploads: false}, mapLayerStackView: {announceStatus() {}},
             vectorMapLayerAdapter: {publish: async () => ({}), added() {}},
             mapLayerController: {
                 addLocal: presentation => { const record = {entry: presentation}; records.set(presentation.key, record); return record; },
                 getRecord: key => records.get(key), setVisible() {}, reorder() {}, snapshots: () => [...records.values()],
             },
         };
-        const addStart = source.indexOf("            addToMap: async upload =>");
-        const addAction = source.slice(addStart, source.indexOf("            isOnMap:", addStart));
+        const addStart = source.indexOf("addToMap: async upload =>");
+        const addAction = source.slice(addStart, source.indexOf("isOnMap:", addStart));
         const {restoreUpload, restoreRaster, addVector, addUpload} = new Function(...Object.keys(dependencies),
             "getUploadedLayerKeys", `${functions}\n` +
             `return {restoreUpload: restoreSavedUpload, restoreRaster: restoreUploadedRaster, addVector: addGeneratedVector,
@@ -380,7 +380,7 @@ test("shared viewer omits catalog and status while retaining layer and sidebar c
     const fixture = createLayoutFixture();
     const layout = new EomapLayoutController({
         documentContext: fixture.document, schedule: fixture.schedule,
-        invalidateMapSize() {}, allowCatalog: false, allowOperationalStatus: false,
+        invalidateMapSize() {}, allowAddData: false, allowOperationalStatus: false,
         workspaceStorage: new SavedMapViewLocalStorage({
             getItem: () => '{"catalogOpen":true,"mapLayersOpen":true}',
         }),
@@ -404,19 +404,19 @@ test("shared viewer omits catalog and status while retaining layer and sidebar c
 });
 
 test("unavailable workspaces reject remembered state, clicks and composition requests", () => {
-    for (const allowCatalog of [false, true]) {
+    for (const allowAddData of [false, true]) {
         for (const allowMapContents of [false, true]) {
             const fixture = createLayoutFixture();
             const layout = new EomapLayoutController({
                 documentContext: fixture.document, schedule: fixture.schedule,
-                invalidateMapSize() {}, allowCatalog, allowMapContents, allowOperationalStatus: false,
+                invalidateMapSize() {}, allowAddData, allowMapContents, allowOperationalStatus: false,
                 workspaceStorage: new SavedMapViewLocalStorage({
                     getItem: () => '{"catalogOpen":true,"mapLayersOpen":true}',
                 }),
             });
             layout.setControlPanelCollapsed(true);
             for (const [name, allowed, toggle, region] of [
-                ["catalog", allowCatalog, fixture.catalogTab, fixture.catalogRegion],
+                ["catalog", allowAddData, fixture.catalogTab, fixture.catalogRegion],
                 ["map-layers", allowMapContents, fixture.renderingTab, fixture.renderingRegion],
             ]) {
                 layout.showWorkspace(name, true);
@@ -428,7 +428,7 @@ test("unavailable workspaces reject remembered state, clicks and composition req
                     assert.notEqual(fixture.document.activeElement, toggle);
                 }
             }
-            if (!allowCatalog && !allowMapContents) {
+            if (!allowAddData && !allowMapContents) {
                 layout.setControlPanelCollapsed(false);
                 fixture.openPanel.dispatchEvent(new Event("click"));
                 assert.equal(fixture.panel.hidden, true);
@@ -473,22 +473,22 @@ test("changing map options keeps an available destination and moves focus out of
     });
     layout.showWorkspace("catalog");
     fixture.document.activeElement = fixture.catalogContent;
-    layout.setWorkspaceOptions({ allowCatalog: false, allowMapContents: true });
+    layout.setWorkspaceOptions({ allowAddData: false, allowMapContents: true });
     assert.equal(fixture.document.activeElement, fixture.renderingTab);
     assert.equal(fixture.catalogRegion.hidden, true);
     layout.setControlPanelCollapsed(true);
     const menuOpener = fixture.document.querySelector("#open-map-layer-actions");
     assert.equal(menuOpener.hidden, false);
-    layout.setWorkspaceOptions({ allowCatalog: false, allowMapContents: true,
+    layout.setWorkspaceOptions({ allowAddData: false, allowMapContents: true,
         initialState: { catalog: false, mapContents: true } });
     assert.equal(menuOpener.hidden, true);
     assert.equal(fixture.document.activeElement, fixture.collapsePanel,
         "reapplying a map layout moves focus away from its now-hidden reopen button");
     layout.setControlPanelCollapsed(true);
-    layout.setWorkspaceOptions({ allowCatalog: false, allowMapContents: false });
+    layout.setWorkspaceOptions({ allowAddData: false, allowMapContents: false });
     assert.equal(menuOpener.hidden, true);
     assert.equal(fixture.document.activeElement, fixture.document.querySelector("#map"));
-    layout.setWorkspaceOptions({ allowCatalog: true, allowMapContents: false,
+    layout.setWorkspaceOptions({ allowAddData: true, allowMapContents: false,
         initialState: { catalog: true, mapContents: true } });
     assert.equal(fixture.panel.hidden, false);
     assert.equal(fixture.panel.inert, false);
@@ -496,7 +496,7 @@ test("changing map options keeps an available destination and moves focus out of
     assert.equal(fixture.renderingRegion.hidden, true);
     assert.equal(fixture.openPanel.textContent, "Show map panel");
     fixture.catalogTab.focus();
-    layout.setWorkspaceOptions({ allowCatalog: true, allowMapContents: true });
+    layout.setWorkspaceOptions({ allowAddData: true, allowMapContents: true });
     assert.equal(fixture.renderingRegion.hidden, true, "enabling Map layers preserves the selected Add data destination");
     assert.equal(fixture.document.activeElement, fixture.catalogTab, "enabling a peer does not steal focus");
     assert.ok(fixture.timers.every(timer => timer.delay === CONTROL_PANEL_TRANSITION_MILLISECONDS));

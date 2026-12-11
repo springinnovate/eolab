@@ -8,12 +8,22 @@ import { viewFilter } from "../selected-area.js";
 import { getVectorFieldValues, getVectorFilterExtent } from "./api.js";
 import { VectorFilterValuePicker } from "./filter-value-picker.js";
 
+/**
+ * Present feedback at the control that requested a filtered map extent.
+ * @callback FilterZoomFeedback
+ * @param {string} message Current progress, result or reason the map stayed in place.
+ * @param {(()=>void)|null} cancel Cancel this lookup while it is pending.
+ * @return {void}
+ */
+
 /** Own a rule-builder panel without reaching into style or inspection peers. */
 export class VectorFilterControls {
     /**
      * Bind a dedicated non-modal vector Filter panel.
      * @param {Object} options Panel dependencies.
-     * @param {(key:string)=>(Object & {source?:import("./api.js").VectorFieldValueSource})|null} options.getTarget Composition-owned target lookup; an immutable source identity enables prepared values.
+     * @param {(key:string)=>(Object & {source?:import("./api.js").VectorFieldValueSource,appliedFilter?:Object,
+     * visible?:boolean,getFilteredExtent?:()=>Awaited<ReturnType<typeof getVectorFilterExtent>>})|null} options.getTarget
+     * Current view and filter. Drawings supply their local extent and server-backed vectors supply their source identity.
      * @param {Object} options.inspection Neutral dock presentation.
      * @param {HTMLElement|null} [options.host=null] Inline container; keeps editing in the caller's panel.
      * @param {Document} [options.documentContext=document] Owning document.
@@ -96,7 +106,13 @@ export class VectorFilterControls {
         });
         this.zoomButton.hidden = true;
         this.cancelZoomButton.hidden = true;
-        this.#listen(this.zoomButton, "click", () => { void this.#zoomToFilteredFeatures(); });
+        /** @type {FilterZoomFeedback} Show progress and cancellation in the filter editor. */
+        this.reportEditorZoom = (message, cancel) => {
+            this.zoomStatus.textContent = message;
+            this.cancelZoomButton.hidden = !cancel;
+            this.zoomButton.setAttribute("aria-busy", String(Boolean(cancel)));
+        };
+        this.#listen(this.zoomButton, "click", () => { void this.zoomToFilteredFeatures(this.key); });
         this.#listen(this.cancelZoomButton, "click", () => {
             this.cancelZoom("Zoom cancelled."); this.zoomButton.focus();
         });
@@ -136,7 +152,7 @@ export class VectorFilterControls {
             if (this.timer !== null) void this.#apply();
         }
         this.#cancelTimer();
-        this.cancelZoom();
+        if (this.zoomRequest?.fromEditor) this.cancelZoom();
         this.zoomStatus.textContent = "";
         this.key = key;
         if (this.conditionChoices) {
@@ -163,6 +179,7 @@ export class VectorFilterControls {
 
     /** Refresh the layer name, applied state and counts without disrupting typing or activating the panel. @return {void} */
     refresh() {
+        this.#checkZoomTarget();
         if (this.key === null) return;
         const target = this.getTarget(this.key);
         if (!target) { this.close(); return; }
@@ -175,9 +192,6 @@ export class VectorFilterControls {
             }
         }
         this.zoomButton.hidden = !this.onZoom || !!this.host || !!this.action || !target.source;
-        if (this.zoomRequest && !this.#isZoomCurrent(this.zoomRequest)) {
-            this.cancelZoom("The applied filter changed. Zoom again to find its features.");
-        }
         this.title.textContent = target.label;
         if (!this.host) this.inspection.updateFilterName(target.label);
         const layerName = id => this.getPolygonLayers?.(this.key).find(choice => choice.id === id)?.label;
@@ -196,7 +210,7 @@ export class VectorFilterControls {
      */
     close({ focusOpener = true } = {}) {
         if (this.key === null) return;
-        this.cancelZoom();
+        if (this.zoomRequest?.fromEditor) this.cancelZoom();
         this.#clearValuePickers();
         if (this.timer !== null) { this.#cancelTimer(); if (!this.action) void this.#apply(); }
         this.action?.onClose?.();
@@ -219,59 +233,69 @@ export class VectorFilterControls {
     }
 
     /**
-     * Cancel this editor's pending zoom when the map moves or its context changes.
+     * Cancel the pending filtered zoom and update the control that started it.
      * @param {string} [message=""] Optional readable cancellation feedback.
      * @return {void}
      */
     cancelZoom(message = "") {
         if (this.zoomRequest === null) return;
-        this.zoomRequest.controller.abort();
+        const request = this.zoomRequest;
         this.zoomRequest = null;
-        this.cancelZoomButton.hidden = true;
-        this.zoomButton.setAttribute("aria-busy", "false");
-        this.zoomStatus.textContent = message;
+        request.controller.abort();
+        request.report(message, null);
     }
 
     /**
-     * Check the accepted source and predicate before moving the map.
-     * @param {{key:string,identity:string,controller:AbortController}} request Captured request.
-     * @return {boolean} Whether this request still owns the map action.
+     * Cancel an outstanding zoom if its control, source or applied predicate has changed.
+     * @return {boolean} Whether a current request can still move the map.
      */
-    #isZoomCurrent(request) {
+    #checkZoomTarget() {
+        const request = this.zoomRequest;
+        if (!request) return false;
         const target = this.getTarget(request.key);
-        return !this.destroyed && this.key === request.key && this.zoomRequest === request &&
-            target !== null && JSON.stringify([target.source, target.filter]) === request.identity;
+        if (target && (request.fromEditor ? this.key === request.key : target.visible) &&
+            JSON.stringify([target.source, target.appliedFilter ?? target.filter]) === request.identity) return true;
+        this.cancelZoom("The layer or its filter changed. Zoom again to find its features.");
+        return false;
     }
 
-    /** Find bounds of the accepted filter; drafts and stale replies cannot move the map. @return {Promise<void>} */
-    async #zoomToFilteredFeatures() {
-        const target = this.getTarget(this.key);
-        if (!this.onZoom || this.host || this.action || !target?.source) return;
+    /**
+     * Fit the map to one layer's applied filter and report progress where the user requested it.
+     * @param {string} key Retained layer to locate, independent of the open editor.
+     * @param {FilterZoomFeedback} [reportInList] Show progress at the list entry. Omit for the editor's own button.
+     * @return {Promise<void>} Settles after the map fit, an empty result, cancellation or a reported read error.
+     */
+    async zoomToFilteredFeatures(key, reportInList) {
+        const target = this.getTarget(key);
+        const fromEditor = !reportInList;
+        if (!this.onZoom || this.destroyed || !target) return;
+        const filter = target.appliedFilter ?? target.filter;
+        if (fromEditor && (this.host || this.action || !target.source)) return;
+        if (!fromEditor && (!target.visible || !filter.enabled || !filter.rules.length)) return;
         this.cancelZoom();
-        const request = { key: this.key, identity: JSON.stringify([target.source, target.filter]), controller: new AbortController() };
+        const report = reportInList ?? this.reportEditorZoom;
+        const request = {key, fromEditor, report, identity: JSON.stringify([target.source, filter]), controller: new AbortController()};
         this.zoomRequest = request;
-        this.zoomStatus.textContent = `Finding filtered features in ${target.label}…`;
-        this.zoomButton.setAttribute("aria-busy", "true");
-        this.cancelZoomButton.hidden = false;
+        report(`Finding filtered features in ${target.label}…`, () => {
+            if (this.zoomRequest === request) this.cancelZoom("Zoom cancelled.");
+        });
+        let bbox = null;
+        let message;
         try {
-            const result = await this.loadExtent(target.source, structuredClone(target.filter), request.controller.signal);
-            if (!this.#isZoomCurrent(request)) return;
-            // Release the request before composition moves the map and emits movestart.
-            this.zoomRequest = null;
-            this.zoomStatus.textContent = result.bbox === null
+            const result = target.getFilteredExtent ? target.getFilteredExtent()
+                : await this.loadExtent(target.source, structuredClone(filter), request.controller.signal);
+            bbox = result.bbox;
+            message = bbox === null
                 ? (result.matched === 0 ? "No features match the applied filter." : "Matching features have no coordinates to zoom to.")
                 : `Showing ${result.matched.toLocaleString()} matching ${result.matched === 1 ? "feature" : "features"}.`;
-            if (result.bbox !== null) this.onZoom(result.bbox);
         } catch (error) {
-            if (!this.#isZoomCurrent(request) || error.name === "AbortError") return;
-            this.zoomStatus.textContent = error.message;
-        } finally {
-            if (this.zoomRequest === request) this.zoomRequest = null;
-            if (this.zoomRequest === null) {
-                this.cancelZoomButton.hidden = true;
-                this.zoomButton.setAttribute("aria-busy", "false");
-            }
+            message = error.name === "AbortError" ? "" : error.message;
         }
+        if (this.zoomRequest !== request || !this.#checkZoomTarget()) return;
+        // Release ownership before fitBounds emits movestart.
+        this.zoomRequest = null;
+        report(message, null);
+        if (bbox !== null) this.onZoom(bbox);
     }
 
     /**

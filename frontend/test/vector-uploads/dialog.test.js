@@ -154,6 +154,42 @@ for (const extension of ["gpkg", "geojson", "JSON"]) test(`upload form sends ${e
     assert.equal(dialog.trigger.textContent, "Upload a file · 1 of 5");
 });
 
+test("a map offers only its enabled file types for new uploads and stored files", async () => {
+    const polygons = {id: "a", name: "Wetlands", kind: "vector"};
+    const mask = {id: "b", name: "Wetland mask", kind: "raster"};
+    for (const [allowed, filename] of [[polygons, "mask.TIFF"], [mask, "areas.geojson"]]) {
+        const requests = [], mapped = [];
+        const {dialog} = await setup(async url => {
+            requests.push(url);
+            return Response.json(allowed);
+        }, async upload => mapped.push(upload), {
+            availability: {polygonUploads: allowed === polygons, rasterUploads: allowed === mask, mapContents: false},
+            list: async () => [polygons, mask], isOnMap: () => true,
+        }, filename);
+        assert.deepEqual(dialog.rows.map(row => row.upload.id), [allowed.id]);
+        assert.equal(dialog.rows[0].reveal.hidden, true);
+        assert.equal(dialog.file.accept, allowed === polygons ? ".gpkg,.geojson,.json" : ".tif,.tiff");
+        assert.doesNotMatch(dialog.fileHelp.textContent, allowed === polygons ? /GeoTIFF/ : /GeoJSON/);
+        assert.match(dialog.usage.textContent, /2 of 5 files used/);
+        await dialog.uploadAndAdd();
+        assert.deepEqual(requests, []);
+        assert.deepEqual(mapped, []);
+        assert.equal(dialog.dialog.open, true);
+        assert.match(dialog.status.textContent, /choose/i);
+        dialog.file.files = [new File(["file"], allowed === polygons ? "area.GeoJSON" : "mask.TIF")];
+        dialog.file.dispatchEvent(new Event("change"));
+        await dialog.uploadAndAdd();
+        assert.equal(requests.length, 1);
+        assert.deepEqual(mapped, [allowed]);
+        assert.equal(dialog.dialog.open, false);
+        dialog.setAvailability({polygonUploads: false, rasterUploads: false, mapContents: true});
+        assert.equal(dialog.trigger.disabled, true);
+        await dialog.open();
+        assert.equal(dialog.dialog.open, false);
+        assert.equal(dialog.rows.length, 0);
+    }
+});
+
 test("an admission failure keeps the file and name editable and displays the server explanation", async () => {
     let mapCalls = 0;
     const { dialog, file } = await setup(async () => new Response(JSON.stringify({ detail: "Upload a GeoPackage with exactly one layer." }), { status: 422 }),

@@ -1098,7 +1098,7 @@ function samplingComposition(h, drawings = []) {
     const originalRender = h.view.render.bind(h.view);
     h.view.render = state => { originalRender(state); presentation.render(state); };
     const fields = [{name: "iso3", type: "string"}];
-    const records = ["countries", "copy"].map(key => ({entry: {key, label: key === "copy" ? "Other countries view" : "Countries"},
+    const records = ["countries", "copy"].map(key => ({entry: {key, visible: true, label: key === "copy" ? "Other countries view" : "Countries"},
         filter: structuredClone(EMPTY_VECTOR_FILTER)}));
     const reads = [], pendingFilters = [], pendingReads = [], uploaded = [], released = [], clipAreas = [], histogramAreas = [];
     let composed, delayedFilters = false, delayedReads = false, foreground = "raster-series";
@@ -1185,7 +1185,7 @@ function samplingComposition(h, drawings = []) {
         else composed.summarySampling.invalidate("");
     };
     h.controller.render();
-    return {...composed, document, samplingControls, presentation, records, reads, pendingFilters, pendingReads, viewportEvents, fits,
+    return {...composed, layers, document, samplingControls, presentation, records, reads, pendingFilters, pendingReads, viewportEvents, fits,
         uploaded, released, clipAreas, histogramAreas, refresh,
         get foreground() {return foreground;},
         delayFilters: () => {delayedFilters = true;}, delayReads: () => {delayedReads = true;},
@@ -1322,6 +1322,28 @@ test("zooming to filtered features preserves statistics inputs and rejects obsol
         pendingExtents[2].resolve(Response.json({matched: 1, bbox: [10, 10, 11, 11]})); await flush();
         assert.equal(c.fits.length, 1, "a user pan invalidates a pending composed fit");
         assert.equal(h.requests.length, committedCalls);
+
+        c.vectorFilterControls.close();
+        c.records[1].filter = {enabled: true, match: "all", rules: [{field: "iso3", operator: "eq", value: "ECU"}]};
+        c.records[1].requestedSpatialFilter = {enabled: true, match: "all", rules: [
+            {operator: "intersects", layerId: "d10e2ec6-2735-4dc7-b5ae-9c372a52fc47"}]};
+        const messages = [];
+        const zoom = c.layers.onZoomFiltered("copy", message => messages.push(message));
+        assert.equal(pendingExtents[3].input.filter.rules[0].value, "ECU");
+        pendingExtents[3].resolve(Response.json({matched: 1, bbox: [-81, -5, -75, 2]}));
+        await zoom;
+        assert.deepEqual(c.fits.at(-1).bounds.positions, [[-5, -81], [2, -75]]);
+        assert.match(messages.at(-1), /Showing 1 matching feature/);
+        assert.equal(c.foreground, "raster-series");
+        assert.equal(h.controller.getSelectedArea().catalogSelection.filter.rules[0].value, "PER");
+
+        const hiddenZoom = c.layers.onZoomFiltered("copy", message => messages.push(message));
+        c.records[1].entry.visible = false;
+        c.vectorFilterControls.refresh();
+        assert.equal(pendingExtents[4].signal.aborted, true);
+        pendingExtents[4].resolve(Response.json({matched: 1, bbox: [1, 2, 3, 4]}));
+        await hiddenZoom;
+        assert.equal(c.fits.length, 2);
     } finally {globalThis.fetch = originalFetch; c.close(); h.close();}
 });
 

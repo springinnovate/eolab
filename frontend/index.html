@@ -760,7 +760,7 @@
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><strong>Inspect point</strong><small>Read a pixel and the features at that location.</small></span>
               </button>
               <button id="task-inspect-histogram" class="task-row workspace-tool-action" type="button" data-task-mode="box">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Inspect area histogram</strong><small>Place a sampling box to see the distribution of its pixel values.</small></span>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Raster histogram</strong><small>Plot pixel values inside selected polygons or a sampling box.</small></span>
               </button>
               <button id="task-lasso-features" class="task-row workspace-tool-action" type="button" data-task-mode="lasso">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17c-5-3-3-11 5-12 7-1 12 4 9 9-2 4-8 5-12 3-3-2-5 0-4 2 1 3 6 2 6-1"/></svg><span><strong>Lasso features</strong><small>Draw around features in one vector layer.</small></span>
@@ -1493,10 +1493,19 @@
           </section>
           <section id="histogram-placement-page" class="task-page" aria-labelledby="histogram-placement-title" hidden>
             <div class="histogram-task-header" id="histogram-placement-header">
-              <h2 id="histogram-placement-title" class="task-heading" tabindex="-1">Inspect area histogram</h2>
+              <h2 id="histogram-placement-title" class="task-heading" tabindex="-1">Raster histogram</h2>
             </div>
-            <p id="histogram-placement-hint" class="task-description">Add a raster layer, then click the map to sample it.</p>
             <div id="histogram-placement-controls">
+              <div id="histogram-area-picker">
+                <strong id="histogram-area-label">Sample area</strong>
+                <div class="raster-series-switch" role="group" aria-labelledby="histogram-area-label">
+                  <button type="button" class="secondary-button" id="histogram-area-box" aria-pressed="true">Sampling box</button>
+                  <button type="button" class="secondary-button" id="histogram-area-polygons" aria-pressed="false" disabled>Selected polygons</button>
+                </div>
+                <label id="histogram-polygon-layer-choice" hidden>Polygon layer <select id="histogram-polygon-layer"></select></label>
+                <p id="histogram-area-scope" class="task-description" role="status"></p>
+              </div>
+              <p id="histogram-placement-hint" class="task-description">Add a raster layer, then click the map to sample it.</p>
               <div id="raster-sampling-editor">
                 <div id="raster-map-box-controls" title="Alt + scroll over the map to resize the box.">
                   <label class="sampling-width-title" for="raster-sample-window-range">Box width</label>
@@ -1520,7 +1529,7 @@
           <section id="map-histogram-panel" role="region"
             aria-labelledby="map-click-histogram" hidden>
             <div class="histogram-task-header" id="histogram-result-header">
-              <h2 id="histogram-result-title" class="task-heading" tabindex="-1">Area histogram</h2>
+              <h2 id="histogram-result-title" class="task-heading" tabindex="-1">Raster histogram</h2>
               <div id="histogram-header-statistics"></div>
               <section class="raster-bivariate-controls" id="raster-bivariate-controls"
                 data-eomap-region="raster-interpretation" aria-label="Histogram mode" hidden>
@@ -2150,7 +2159,7 @@
       </form>
     </dialog>
 
-    <dialog id="shared-map-review" class="saved-map-view-dialog" aria-labelledby="shared-map-review-heading">
+    <dialog id="shared-map-review" class="saved-map-view-dialog" aria-labelledby="shared-map-review-heading" aria-describedby="shared-map-blocker-reasons">
       <form>
         <h2 id="shared-map-review-heading">Review datasets shared by this map</h2>
         <ul data-datasets></ul>
@@ -2159,7 +2168,14 @@
           <label data-password-label for="shared-map-new-password">Map password</label>
           <input id="shared-map-new-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256">
         </div>
-        <div class="saved-map-view-dialog-actions"><button type="button" data-cancel>Back</button><button type="submit">Publish map</button></div>
+        <div id="shared-map-blockers" hidden>
+          <strong>Map sharing is blocked</strong>
+          <ul id="shared-map-blocker-reasons"></ul>
+        </div>
+        <div class="saved-map-view-dialog-actions">
+          <button type="button" data-cancel>Back</button>
+          <button type="submit" aria-describedby="shared-map-blocker-reasons">Publish map</button>
+        </div>
       </form>
     </dialog>
     <dialog id="shared-map-unlock" class="saved-map-view-dialog" aria-labelledby="shared-map-unlock-heading">
@@ -2177,7 +2193,7 @@
         <h2 id="publish-map-heading">Publish map</h2>
         <p class="models-help" data-private-result-notice hidden>Private result previews will not be published. The shared map includes only its other saved layers.</p>
         <p>Create a named map with your selected layers, styling, and starting view. Viewers can explore it without the catalog.</p>
-        <p>Uploaded polygons stay private to this browser. Other browsers can open the map, but cannot open your uploaded layers.</p>
+        <p>Uploaded polygons and raster masks stay private to the browser that uploaded them.</p>
         <p>Drawings saved through Planning are included as linked layers. People who can open this map can read the latest saved polygons. Only the browser that created a drawing can edit it.</p>
         <fieldset id="publish-map-fields">
           <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off"></label>
@@ -2214,6 +2230,8 @@
         <legend class="visually-hidden">Workspace panels</legend>
         <label><input type="checkbox" data-visitor-control="catalog"> Catalog</label>
         <label class="visitor-panel-initial"><input type="checkbox" data-visitor-panel-open="catalog"> Open Catalog when the map loads</label>
+        <label><input type="checkbox" data-visitor-control="polygonUploads"> Upload polygon files</label>
+        <label><input type="checkbox" data-visitor-control="rasterUploads"> Upload raster masks</label>
         <label><input type="checkbox" data-visitor-control="mapContents"> Map layers</label>
         <label class="visitor-panel-initial"><input type="checkbox" data-visitor-panel-open="mapContents"> Open Map layers when the map loads</label>
       </fieldset>

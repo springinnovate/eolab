@@ -21,6 +21,7 @@ test("saved basemaps expose provider IDs and unavailable providers report a fall
     assert.equal(await control.restore("maptiler"), null);
     assert.equal(control.snapshot(), "maptiler");
     assert.equal(calls.basemap.url, maptiler.url);
+    assert.equal(calls.basemap.options.referrerPolicy, "strict-origin");
     await choose(control, "none");
     assert.equal(calls.event, "basemapchange");
     for (const id of ["carto", "maptiler-streets"]) {
@@ -57,6 +58,7 @@ test("basemap control starts with configured tiles and omits unconfigured CARTO"
     assert.equal(calls.layers.length, 1);
     assert.equal(calls.basemap.url, configured.url);
     assert.equal(calls.basemap.options.maxNativeZoom, 17);
+    assert.ok(!calls.basemap.options.referrerPolicy, "Detailed tiles inherit the page referrer policy");
     assert.equal(map.getPane("eolab-basemap-pane").style.zIndex, "150");
     assert.equal(map.getPane("eolab-basemap-pane").style.pointerEvents, "none");
     assert.deepEqual(calls.stoppedClicks, [control.root]);
@@ -74,6 +76,7 @@ test("switching and None affect only backgrounds and keep other attributions and
     await choose(control, "carto");
     assert.equal(calls.basemap.url, carto.url);
     assert.equal(calls.basemap.options.maxNativeZoom, 20);
+    assert.ok(!calls.basemap.options.referrerPolicy, "CARTO tiles inherit the page referrer policy");
     assert.equal(calls.basemap.options.maxZoom, 22);
     assert.equal(calls.basemap.options.noWrap, true);
     assert.deepEqual(calls.basemap.options.bounds, bounds);
@@ -199,6 +202,7 @@ test("Street map loads on demand and restores from a saved map", async () => {
 
     assert.equal(await control.restore(restoredMap.basemap), null);
     assert.deepEqual([...map.attached], [dataLayer, streets]);
+    assert.equal(calls.basemap.options.referrerPolicy, "strict-origin");
     assert.equal(calls.layers.length, 3, "restoring reuses the street layer");
     assert.equal(calls.setView, viewport);
     control.remove();

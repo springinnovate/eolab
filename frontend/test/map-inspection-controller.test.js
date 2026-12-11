@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { MapInspectionController } from "../src/map-inspection-controller.js";
+import { HistogramAreaPicker } from "../src/histogram-area-picker.js";
 import { RasterSamplingAreaControlsView } from "../src/raster/sampling-area-controls-view.js";
 import { FakeRasterControlDocument } from "../test-support/raster/fake-controls-document.js";
 
@@ -1252,16 +1253,20 @@ test("choosing the area histogram task reopens the sampled square or starts plac
     h.controller.destroy();
 });
 
-test("one sidebar editor follows the active sampling task and keeps each task's area", () => {
+test("one sidebar editor follows the active sampling task and keeps each task's area", async () => {
     const h = fixture();
     const view = new RasterSamplingAreaControlsView(h.doc);
     const editor = h.doc.querySelector("#raster-sampling-editor");
     const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
     const composition = main.slice(main.indexOf("    let activeSamplingTool ="),
         main.indexOf("    const calculationRequests ="));
-    const presentContext = new Function("document", "rasterControls", "mapInspection",
-        `${composition}\nreturn presentSamplingContext;`)(h.doc,
-        {setSamplingAreaContext: (context, placingBox) => view.setAreaContext(context, placingBox)}, h.controller);
+    const modes = [], selectedAreas = [];
+    const viewer = {useHistogramBox: () => true, setVectorSelection: area => selectedAreas.push(area)};
+    const [presentContext, picker] = new Function("document", "rasterControls", "mapInspection", "HistogramAreaPicker",
+        "leafletMap", "visitorAvailability", "mapInteractionTools", "rasterVisualization", "latestHistogramPresentation",
+        `${composition}\nreturn [presentSamplingContext, histogramAreaPicker];`)(h.doc,
+        {setSamplingAreaContext: (context, placingBox) => view.setAreaContext(context, placingBox)}, h.controller,
+        HistogramAreaPicker, {on() {}}, {histogramBox: true}, {restoreMode: mode => modes.push(mode)}, viewer, {});
     view.setSampleWindowSize(200, 14000);
     view.setSamplingAreaMode("wholeRaster", "Whole raster");
     h.controller.inspectAreaHistogram(false);
@@ -1288,6 +1293,18 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     h.controller.showHistogram(1);
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-result-controls"));
     assert.equal(view.sampleWindowNumber.value, "200");
+    const selection = {itemId: "counties", filter: {featureIds: ["3", "11"]}};
+    picker.setChoices([{key: "counties", label: "Counties", count: 2, read: async () => selection}]);
+    await picker.openPolygons("counties");
+    assert.equal(modes.at(-1), "pan");
+    assert.deepEqual(selectedAreas, [{selection, label: "Counties · 2 polygons combined"}]);
+    assert.equal(picker.element.parentElement, h.doc.querySelector("#histogram-result-controls"));
+    assert.equal(editor.hidden, true);
+    picker.openBox();
+    assert.equal(modes.at(-1), "box");
+    assert.equal(editor.hidden, false);
+    assert.equal(h.controller.activeTool, "histogram");
+    picker.destroy();
     h.controller.destroy();
 });
 

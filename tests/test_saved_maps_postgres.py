@@ -140,14 +140,18 @@ def test_lower_layer_link_capacity_applies_when_the_store_starts(
     assert smaller.get_linked_layer(newer_id) == newer
 
 
+@pytest.mark.parametrize(
+    "publisher_group", ["regional-data-provider", "catalog-admins"]
+)
 def test_shared_map_publication_and_viewer_permissions(
-    store: SavedMapStore, monkeypatch: pytest.MonkeyPatch
+    store: SavedMapStore, monkeypatch: pytest.MonkeyPatch, publisher_group: str
 ) -> None:
     """Exercise licensed publishing, password redemption, revision changes and live restrictions.
 
     Args:
         store: Saved-map store on the explicitly disposable PostgreSQL database.
-        monkeypatch: Supply the synthetic provider's admitted group.
+        monkeypatch: Supply the groups admitted for the synthetic provider.
+        publisher_group: Provider group or inherited administrator group granted by the key.
     """
     keys = CatalogKeyStore(store.conninfo)
     with keys.transaction() as cursor:
@@ -157,10 +161,9 @@ def test_shared_map_publication_and_viewer_permissions(
                 / "catalog/migrations/0010_catalog_access_keys.sql"
             ).read_text()
         )
-    monkeypatch.setattr(keys, "list_groups", lambda: ["regional-data-provider"])
-    key = keys.issue(
-        KeyRequest(group_name="regional-data-provider", recipient="Map publisher")
-    )
+    groups = ["catalog-admins", "regional-data-provider"]
+    monkeypatch.setattr(keys, "list_groups", lambda: groups)
+    key = keys.issue(KeyRequest(group_name=publisher_group, recipient="Map publisher"))
     candidate = map_request("partner-map")
     layers = candidate["view"]["layers"]
     guarded = layers[1]["catalogItem"]
@@ -171,7 +174,7 @@ def test_shared_map_publication_and_viewer_permissions(
         "url": "https://provider.example/terms",
     }
     rule = {
-        "groups": ["regional-data-provider"],
+        "groups": groups,
         "view": "key_required",
         "analyze": "key_required",
         "shared_maps": "key_required",
@@ -196,7 +199,9 @@ def test_shared_map_publication_and_viewer_permissions(
     app.include_router(create_catalog_keys_router(keys, "site-admin-test"))
     app.include_router(create_saved_maps_router(store, map_access))
     app.add_middleware(
-        CatalogPermissionMiddleware, keys=keys, shared_map_allows=map_access.allows_session
+        CatalogPermissionMiddleware,
+        keys=keys,
+        shared_map_allows=map_access.allows_session,
     )
 
     @app.get("/dataset/{collection}/{item}/{action}")
@@ -391,6 +396,17 @@ def test_shared_map_publication_and_viewer_permissions(
         )
         assert guest.get(data + "downloads", headers=context).status_code == 403
         rule["shared_maps"] = "disabled"
+        blocked = author.post(BASE + "/review", json=candidate["view"]).json()
+        assert [
+            (dataset["title"], dataset["blocker"])
+            for dataset in blocked["datasets"]
+            if dataset["blocker"]
+        ] == [
+            (
+                "Regional boundaries",
+                "Sharing is turned off for this dataset. Remove it from the map to continue.",
+            )
+        ]
         assert guest.get(url).status_code == 403
         assert guest.get(data + "view", headers=context).status_code == 403
         assert author.get(data + "view").is_success
@@ -400,6 +416,32 @@ def test_shared_map_publication_and_viewer_permissions(
             ).status_code
             == 403
         )
+
+        for view_rule, share_rule, reason in (
+            (
+                "disabled",
+                "key_required",
+                "Viewing is turned off for this dataset. Remove it from the map to continue.",
+            ),
+            (
+                "public",
+                "key_required",
+                "Enter a catalog key that allows sharing this dataset.",
+            ),
+            (
+                "key_required",
+                "public",
+                "Enter a catalog key that allows viewing this dataset.",
+            ),
+            (
+                "key_required",
+                "key_required",
+                "Enter a catalog key that allows viewing and sharing this dataset.",
+            ),
+        ):
+            rule.update(view=view_rule, shared_maps=share_rule)
+            review = guest.post(BASE + "/review", json=candidate["view"]).json()
+            assert review["datasets"][1]["blocker"] == reason
 
 
 def test_create_retrieve_restart_and_http_errors(store: SavedMapStore) -> None:
@@ -433,6 +475,8 @@ def test_create_retrieve_restart_and_http_errors(store: SavedMapStore) -> None:
             "runModels": False,
             "catalog": True,
             "mapContents": True,
+            "polygonUploads": False,
+            "rasterUploads": True,
         },
         "initialPanels": {"catalog": True, "mapContents": False},
         "modelIds": ["raster-summary", "raster-clip"],
@@ -648,6 +692,8 @@ def test_admin_edit_preserves_identity_and_checks_revision(
             "runModels": True,
             "catalog": False,
             "mapContents": True,
+            "polygonUploads": True,
+            "rasterUploads": False,
         },
         "initialPanels": {"catalog": True, "mapContents": False},
         "modelIds": ["raster-clip", "uninstalled-model"],

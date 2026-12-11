@@ -263,7 +263,7 @@ test("filtered zoom uses the accepted predicate despite invalid drafts and keeps
     const doc = new FakeRasterControlDocument(), requests = [], fits = [];
     const targets = {
         first: {fields, source: {collectionId: "vectors", itemId: "quakes"}, filter: filter(2020), label: "First view", cancelPending() {}},
-        second: {fields, source: {collectionId: "vectors", itemId: "quakes"}, filter: filter(2024), label: "Second view", cancelPending() {}},
+        second: {fields, visible: true, source: {collectionId: "vectors", itemId: "quakes"}, filter: filter(2024), label: "Second view", cancelPending() {}},
     };
     const controls = new VectorFilterControls({documentContext: doc, getTarget: key => targets[key] ?? null,
         inspection: {showFilter() {}, hideFilter() {}, updateFilterName() {}}, onZoom: bbox => fits.push(bbox),
@@ -280,6 +280,14 @@ test("filtered zoom uses the accepted predicate despite invalid drafts and keeps
     assert.deepEqual(requests[1].accepted, filter(2024));
     assert.deepEqual(targets.first.filter, filter(2020));
     assert.match(controls.zoomStatus.textContent, /Showing 1 matching feature/);
+    controls.open("first");
+    const draftInput = controls.rules.children[0].children[2];
+    draftInput.value = ""; draftInput.dispatchEvent(new Event("input"));
+    await controls.zoomToFilteredFeatures("second", () => {});
+    assert.deepEqual(requests[2].accepted, filter(2024));
+    assert.equal(controls.key, "first");
+    assert.equal(draftInput.value, "");
+    assert.equal(controls.zoomStatus.textContent, "");
     controls.destroy();
 });
 

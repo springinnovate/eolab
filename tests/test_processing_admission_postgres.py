@@ -470,22 +470,35 @@ def test_concurrent_maintenance_and_submission_preserve_record_limit(
     assert admit(store, "owner", plan)["status"] == "queued"
 
 
-@pytest.mark.parametrize("installed_version", [22, 23, 24, 25, 26, 27, 28, 29, 30])
+@pytest.mark.parametrize(
+    ("installed_version", "has_legacy_deadline"),
+    [(version, False) for version in range(22, 31)]
+    + [pytest.param(29, True, id="29-with-deadline")],
+)
 def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
-    store: PostgresJobStore, installed_version: int
+    store: PostgresJobStore, installed_version: int, has_legacy_deadline: bool
 ) -> None:
     """Upgrade an existing job from each released queue layout and retain its service history.
 
     Args:
         store: Migrated disposable database with no active workers.
         installed_version: Released schema containing the job when the application upgrades.
+        has_legacy_deadline: Whether the installed view exposes the former job deadline before progress.
     """
     with psycopg.connect(store.conninfo, autocommit=True) as connection:
         connection.execute(
             "ALTER SCHEMA processing RENAME TO processing_before_upgrade"
         )
         try:
-            connection.execute(files("eolab_jobs").joinpath("schema.sql").read_text())
+            schema = files("eolab_jobs").joinpath("schema.sql").read_text()
+            if has_legacy_deadline:
+                schema = schema.replace(
+                    "lease_until timestamptz,",
+                    "lease_until timestamptz, deadline_at timestamptz,",
+                ).replace(
+                    "j.lease_until,j.progress", "j.lease_until,j.deadline_at,j.progress"
+                )
+            connection.execute(schema)
             connection.execute(
                 "INSERT INTO processing.jobs(id,status,operation,reserved_bytes,expires_at,started_at) "
                 "VALUES ('shared','ready','test',0,now(),now())"
@@ -516,8 +529,19 @@ def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
                 "INSERT INTO processing.jobs(id,status,operation,reserved_bytes,expires_at,started_at) "
                 "VALUES ('in-flight','running','test',0,now(),now())"
             )
+            if has_legacy_deadline:
+                assert connection.execute(
+                    "SELECT deadline_at,progress FROM processing.subscribed_jobs WHERE id='one'"
+                ).fetchone() == (None, {})
             store.migrate()
             store.migrate()
+            (owned,) = store.read_owned_jobs("served", ["one", "three"])
+            assert (
+                owned["id"],
+                owned["status"],
+                owned["catalog_inputs"],
+                owned["catalog_input_version"],
+            ) == ("one", "ready", None, 1)
             assert connection.execute(
                 "SELECT status,started_interactive,catalog_input_version FROM processing.jobs WHERE id='in-flight'"
             ).fetchone() == ("running", False, 1)
