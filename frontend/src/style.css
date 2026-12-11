@@ -3028,6 +3028,15 @@ div.chart-tooltip {
   gap: 8px;
 }
 
+#shared-map-blockers {
+  border-inline-start: 4px solid var(--status-danger);
+  padding: 8px 12px;
+  color: var(--status-danger);
+  overflow-wrap: anywhere;
+}
+
+#shared-map-blockers ul { margin-block-start: 4px; }
+
 
 .operational-status-region {
   grid-row: 3;

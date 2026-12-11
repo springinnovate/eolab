@@ -168,10 +168,37 @@ def license_notices(item: dict[str, Any]) -> list[LicenseNotice]:
     ]
 
 
+def _explain_sharing_blocker(
+    rules: tuple[FolderRule, ...], *, can_view: bool, can_share: bool
+) -> str | None:
+    """Explain how a publisher can address a dataset that blocks map sharing.
+
+    Args:
+        rules: Catalog rules used to decide the publisher's access to this dataset.
+        can_view: Whether those rules allow the publisher to view the dataset.
+        can_share: Whether those rules allow the publisher to include it in shared maps.
+
+    Returns:
+        None when both uses are allowed. Otherwise, explain whether a use is turned
+        off for everyone or which permission the publisher needs from a catalog key.
+    """
+    if can_view and can_share:
+        return None
+    if any(rule.shared_maps == "disabled" for rule in rules):
+        return "Sharing is turned off for this dataset. Remove it from the map to continue."
+    if any(rule.view == "disabled" for rule in rules):
+        return "Viewing is turned off for this dataset. Remove it from the map to continue."
+    if can_view:
+        return "Enter a catalog key that allows sharing this dataset."
+    if can_share:
+        return "Enter a catalog key that allows viewing this dataset."
+    return "Enter a catalog key that allows viewing and sharing this dataset."
+
+
 async def review_map(
     view: SavedMapView, groups: frozenset[str], lookup: ItemLookup
 ) -> tuple[PublicationReview, list[SharedMapLayerGrant]]:
-    """Resolve even initially hidden catalog layers and compute the publisher's delegable uses.
+    """Review sharing permissions for every catalog dataset, including hidden layers.
 
     Args:
         view: Validated portable map definition.
@@ -179,7 +206,8 @@ async def review_map(
         lookup: Trusted catalog identity lookup.
 
     Returns:
-        Dataset and license disclosure plus private, permissions for the listed map layers.
+        Each dataset's terms, permitted uses and any reason it blocks publication,
+        plus the per-layer permissions to store with an eligible map.
     """
     datasets: list[ReviewedDataset] = []
     grants: list[SharedMapLayerGrant] = []
@@ -194,18 +222,18 @@ async def review_map(
                     restricted=False,
                     licenses=[LicenseNotice(summary="License terms are unavailable.")],
                     actions=[],
-                    blocker="This dataset is no longer in the catalog.",
+                    blocker="This dataset is no longer in the catalog. Remove it from the map to continue.",
                 )
             )
             continue
         rules = catalog_rules(item)
         actions = [a for a in ACTIONS if permits(rules, a, groups)]
         protected = has_restricted_use(rules)
-        blocker = None
-        if protected and (
-            not permits(rules, "shared_maps", groups) or "view" not in actions
-        ):
-            blocker = "The provider’s rules or your catalog key prevent you from including this dataset in a shared map."
+        blocker = _explain_sharing_blocker(
+            rules,
+            can_view="view" in actions,
+            can_share=permits(rules, "shared_maps", groups),
+        )
         record = ReviewedDataset(
             collection=collection,
             item=item_id,

@@ -4,19 +4,30 @@ import { safeCatalogHttpReference } from "../catalog-curated-metadata.js";
 const actionLabels = { view: "View on the map", analyze: "Analyze", downloads: "Download source data" };
 
 /**
- * Show the catalog datasets, licenses and actions available to people who open this map.
+ * @typedef {Object} ReviewedDataset
+ * @property {string} title Catalog name of an included dataset.
+ * @property {Array<{summary:string, url:string|null}>} licenses Terms recorded for this dataset.
+ * @property {Array<keyof typeof actionLabels>} actions Uses available to map visitors.
+ * @property {string|null} blocker Reason this dataset cannot be shared, when applicable.
+ */
+
+/**
+ * Show each dataset's sharing terms and collect consent when the map can be shared.
  * @param {Document} doc Authoring page.
- * @param {Object} review Server-reviewed dataset list, rights, and disclosure identifier.
+ * @param {{datasets:ReviewedDataset[], password_required:boolean, review_id:string}} review Server decision for the captured map.
  * @param {boolean} editing Whether the map may already have a password.
- * @return {Promise<Object|undefined|null>} Consent for a protected map, undefined after public acceptance, or null on cancel.
+ * @return {Promise<{confirmed:boolean, review_id:string, password?:string}|undefined|null>} Consent for a protected map, undefined after public acceptance, or null on cancel.
  */
 export function reviewMapSharing(doc, review, editing) {
     const dialog = doc.querySelector("#shared-map-review");
     const form = dialog.querySelector("form");
     const list = form.querySelector("[data-datasets]");
+    const blockerNotice = form.querySelector("#shared-map-blockers");
+    const blockerReasons = form.querySelector("#shared-map-blocker-reasons");
     const submit = form.querySelector('button[type="submit"]');
     const { password, confirmed } = form.elements;
     list.replaceChildren();
+    blockerReasons.replaceChildren();
     for (const dataset of review.datasets) {
         const item = doc.createElement("li");
         const title = doc.createElement("strong");
@@ -36,25 +47,34 @@ export function reviewMapSharing(doc, review, editing) {
             }
             item.append(line);
         }
-        const uses = doc.createElement("p");
-        uses.textContent = dataset.blocker || dataset.actions.map(action => actionLabels[action]).join(" · ");
-        item.append(uses);
+        if (dataset.blocker) {
+            const reason = doc.createElement("li");
+            reason.textContent = `${dataset.title} — ${dataset.blocker}`;
+            blockerReasons.append(reason);
+        } else {
+            const uses = doc.createElement("p");
+            uses.textContent = dataset.actions.map(action => actionLabels[action]).join(" · ");
+            item.append(uses);
+        }
         list.append(item);
     }
     form.reset();
-    form.querySelector("[data-restricted]").hidden = !review.password_required;
-    confirmed.required = review.password_required;
-    password.required = review.password_required && !editing;
+    const hasBlockers = review.datasets.some(dataset => dataset.blocker);
+    const needsConsent = review.password_required && !hasBlockers;
+    blockerNotice.hidden = !hasBlockers;
+    form.querySelector("[data-restricted]").hidden = !needsConsent;
+    confirmed.required = needsConsent;
+    password.required = needsConsent && !editing;
     form.querySelector("[data-password-label]").textContent = editing
         ? "Map password (leave blank to keep the current password)" : "Map password";
     submit.textContent = editing ? "Save map" : "Publish map";
-    submit.disabled = review.datasets.some(dataset => dataset.blocker);
+    submit.disabled = hasBlockers;
     return new Promise(resolve => {
         let decision = null;
         form.onsubmit = event => {
             event.preventDefault();
             if (submit.disabled) return;
-            decision = review.password_required ? {
+            decision = needsConsent ? {
                 confirmed: confirmed.checked, review_id: review.review_id,
                 ...(password.value ? { password: password.value } : {}),
             } : undefined;
