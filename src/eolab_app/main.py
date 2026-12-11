@@ -401,7 +401,11 @@ def create_app(
     )
     saved_maps = SavedMapStore(capacity=app_global_configuration.saved_map_capacity)
     catalog_keys = CatalogKeyStore()
-    ask_settings = AskSettings.from_environment()
+    ask_settings = AskSettings(
+        api_key=app_global_configuration.openai_api_key,
+        model=app_global_configuration.openai_model,
+        daily_calls=app_global_configuration.ask_daily_calls,
+    )
     ask_client = httpx2.AsyncClient(timeout=60)
     ask_adviser = AskAdviser(ask_settings, ask_client, AskAllowance(catalog_keys, ask_settings.daily_calls).reserve)
     map_access = SharedMapAccess(

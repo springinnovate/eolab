@@ -5,7 +5,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import json
 import logging
-import os
 from typing import Annotated, Any, Literal
 
 import httpx2
@@ -32,18 +31,6 @@ class AskSettings:
     api_key: str = field(repr=False)
     model: str
     daily_calls: int
-
-    @classmethod
-    def from_environment(cls) -> "AskSettings":
-        """Read operator settings. A missing credential or model disables the adviser."""
-        limit = int(os.environ.get("EOLAB_ASK_DAILY_CALLS", "100"))
-        if limit < 0:
-            raise ValueError("EOLAB_ASK_DAILY_CALLS must be at least zero")
-        return cls(
-            os.environ.get("EOLAB_OPENAI_API_KEY", "").strip(),
-            os.environ.get("EOLAB_OPENAI_MODEL", "").strip(),
-            limit,
-        )
 
     @property
     def enabled(self) -> bool:
