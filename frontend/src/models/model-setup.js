@@ -36,7 +36,7 @@ import { habitatSetup } from "./habitat-setup.js";
  * @typedef {Object} ModelSetupDependencies
  * @property {Object} api Existing Processing API transport; the integration selects its own endpoints.
  * @property {(source:Object,signal?:AbortSignal)=>Promise<Object>} getCatalogItem Read exact Catalog metadata for display.
- * @property {(selection:Object,signal:AbortSignal)=>Promise<boolean>} showAreaOutline Draw the selected Catalog polygons and zoom to their bounds. Resolves false if unavailable. Aborting removes the outline and cancels a pending display.
+ * @property {(selection:Object,signal:AbortSignal)=>Promise<void>} addAreaToMap Show the selected Catalog polygons in Map layers and zoom to their bounds. Rejects if display fails. Aborting cancels unfinished work.
  * @property {()=>void} render Request a render while this draft is current.
  * @property {()=>void} closeInputEditor Close an active input editor while this draft is current.
  */

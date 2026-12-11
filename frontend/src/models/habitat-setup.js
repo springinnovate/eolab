@@ -1,5 +1,5 @@
 /** Own Habitat setup choices, coverage policy and request lifetime. */
-import { vectorSelectionsEqual } from "../selected-area.js";
+import { needsSourceLayerForSelection, vectorSelectionsEqual } from "../selected-area.js";
 import { HabitatInputMapPicker } from "./habitat-input-map-picker.js";
 import { habitatBandChoices, HabitatStackView } from "./habitat-stack-view.js";
 import { describePreparationAreas, HabitatPreparationSelectionView } from "./habitat-preparation-selection-view.js";
@@ -124,12 +124,12 @@ class HabitatSetupSession {
      * @param {import("./model-setup.js").ModelSetupDependencies} dependencies Explicit transport and UI callbacks.
      * @param {Object} dependencies.api Processing transport for Habitat metadata and coverage.
      * @param {(selection:Object,signal:AbortSignal)=>Promise<Object>} dependencies.getCatalogItem Read display metadata for an exact Item.
-     * @param {import("./model-setup.js").ModelSetupDependencies["showAreaOutline"]} dependencies.showAreaOutline Display the prepared polygon until its signal is aborted.
+     * @param {import("./model-setup.js").ModelSetupDependencies["addAreaToMap"]} dependencies.addAreaToMap Add the selected Catalog polygons to Map layers and zoom to them.
      * @param {()=>void} dependencies.render Notify the host that draft presentation changed.
      * @param {()=>void} dependencies.closeInputEditor Close an active editor before mode changes.
      */
-    constructor(draft, {api, getCatalogItem, showAreaOutline, render, closeInputEditor}) {
-        Object.assign(this, {draft, api, getCatalogItem, showAreaOutline, render, closeInputEditor});
+    constructor(draft, {api, getCatalogItem, addAreaToMap, render, closeInputEditor}) {
+        Object.assign(this, {draft, api, getCatalogItem, addAreaToMap, render, closeInputEditor});
         this.disposed = false;
     }
 
@@ -159,14 +159,14 @@ class HabitatSetupSession {
     }
 
     /** Dispatch an action emitted by Habitat's own setup controls.
-     * @param {string} action Input, outline or dataset-options action from the Habitat view.
-     * @param {unknown} value Selected descriptor, outline visibility or stack input name.
+     * @param {string} action Area selection, map display or dataset-options action from the Habitat view.
+     * @param {unknown} value Selected descriptor or stack input name, when required.
      * @return {Promise<void>|void} Completion for reads, or immediate selection change.
      */
     action(action, value) {
         if (action === "refresh-options") return this.loadOptions(this.draft, value);
         if (action === "select-preparation") return this.chooseSelection(value);
-        if (action === "show-outline") return this.setOutlineVisible(value);
+        if (action === "add-area-to-map") return this.addSelectedAreaToMap();
     }
 
     /** Cancel setup reads so replaced drafts cannot receive late updates.
@@ -208,12 +208,12 @@ class HabitatSetupSession {
         }
     }
 
-    /** Remove the prepared-area outline and cancel outstanding area and coverage reads.
+    /** Cancel unfinished map additions, area-list reads and coverage checks.
      * Draft replacement, input mode changes and disposal invalidate their late responses.
      * @return {void}
      */
     cancelPreparationReads() {
-        this.clearOutline();
+        this.cancelMapAddition();
         this.selectionsAbort?.abort(); this.coverageAbort?.abort();
         this.coverageKey = null;
         const state = this.draft?.setupState;
@@ -281,38 +281,45 @@ class HabitatSetupSession {
     chooseSelection(selection) {
         const draft = this.draft;
         if (!draft || !getHabitatEarthEngineInput(draft)) return;
-        const keepOutlineVisible = Boolean(this.outlineAbort);
+        this.cancelMapAddition();
         Object.assign(draft.setupState, {selectedSelection: selection, restoreSelection: null, unavailable: false});
         void this.refreshCoverage();
-        void this.setOutlineVisible(keepOutlineVisible);
     }
 
-    /** Remove this draft's displayed polygon and cancel any pending outline.
+    /** Cancel an unfinished map addition when the chosen area or draft changes.
      * @return {void}
      */
-    clearOutline() {
-        this.outlineAbort?.abort();
-        this.outlineAbort = null;
-        this.draft.setupState.outlineStatus = "hidden";
+    cancelMapAddition() {
+        this.mapAbort?.abort();
+        this.mapAbort = null;
+        Object.assign(this.draft.setupState, {addingToMap: false, mapMessage: ""});
     }
 
-    /** Show or hide the chosen area while leaving coverage and model inputs independent.
-     * @param {boolean} visible Whether to draw the selected Catalog polygons and zoom to them.
-     * @return {Promise<void>} Completion after the outline or its availability message is shown.
+    /** Add the chosen area to Map layers and zoom, independently of model readiness.
+     * @return {Promise<void>} Completion after display or retry feedback for the current area.
      */
-    async setOutlineVisible(visible) {
-        this.clearOutline();
+    async addSelectedAreaToMap() {
         const state = this.draft.setupState;
-        if (visible && state.selectedSelection) {
-            const abort = new AbortController();
-            this.outlineAbort = abort;
-            state.outlineStatus = "loading"; this.render();
-            const shown = await this.showAreaOutline(state.selectedSelection, abort.signal);
-            if (abort.signal.aborted) return;
-            if (!shown) this.clearOutline();
-            state.outlineStatus = shown ? "visible" : "unavailable";
-        }
+        if (!state.selectedSelection || this.mapAbort) return;
+        const abort = new AbortController();
+        this.mapAbort = abort;
+        state.addingToMap = true;
+        state.mapMessage = "Opening area on the map…";
         this.render();
+        try {
+            await this.addAreaToMap(state.selectedSelection, abort.signal);
+            if (!abort.signal.aborted) state.mapMessage = needsSourceLayerForSelection(state.selectedSelection.filter)
+                ? "Zoomed to the selected features. Map layers shows the full source layer."
+                : "Zoomed to the area. You can manage it in Map layers.";
+        } catch (error) {
+            if (!abort.signal.aborted) state.mapMessage = `Could not show this area on the map. ${error.message}`;
+        } finally {
+            if (!abort.signal.aborted) {
+                this.mapAbort = null;
+                state.addingToMap = false;
+                this.render();
+            }
+        }
     }
 
     /** Check the selected Catalog features and year, ignoring superseded replies.
@@ -366,7 +373,7 @@ function createState(model, inputs, context, {viewportArea}) {
         input.capturedArea = structuredClone(input.area);
     }
     return {selections: [], titles: {}, loaded: false, loading: false, error: "",
-        selectedSelection: null, restoreSelection: null, unavailable: false, outlineStatus: "hidden",
+        selectedSelection: null, restoreSelection: null, unavailable: false, addingToMap: false, mapMessage: "",
         coverage: null, coverageLoading: false, coverageError: ""};
 }
 
@@ -565,7 +572,7 @@ function buildInput(ui, handlers, name, definition, draft) {
     const controls = ui.buildSpatialInput(name, definition);
     controls.preparationSelection = new HabitatPreparationSelectionView({...ui, captureSelection: captureHabitatPreparationSelection}, {
         onHabitatPreparationSelection: selection => handlers.onSetupAction("select-preparation", selection),
-        onShowOutline: visible => handlers.onSetupAction("show-outline", visible),
+        onAddToMap: () => handlers.onSetupAction("add-area-to-map"),
     }, name, definition.label);
     ui.append(controls.preparationSelection.root);
     controls.renderModelInput = (value, state) => {

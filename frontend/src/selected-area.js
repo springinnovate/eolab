@@ -269,6 +269,17 @@ function validateSelectionFilter(input) {
     return Object.freeze(filter);
 }
 
+/** Does this selection depend on a map gesture, picked features, or another map's polygon view?
+ * Independent Catalog map layers can retain attribute rules. For a spatial selection the
+ * source layer can be displayed while the captured geometry determines the zoom bounds.
+ * @param {Object} filter Validated feature selection descriptor.
+ * @return {boolean} Whether an independent display needs the source layer and a separate selection extent.
+ */
+export function needsSourceLayerForSelection(filter) {
+    return filter.featureIds != null || filter.lasso != null ||
+        (filter.enabled && filter.rules.some(rule => rule.operator === "intersects"));
+}
+
 /** Compare the source, layer, definitions and filter of original-source vector selections.
  * @param {Object|null|undefined} left First selection descriptor.
  * @param {Object|null|undefined} right Second selection descriptor.

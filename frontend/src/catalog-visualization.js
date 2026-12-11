@@ -1,7 +1,9 @@
 /** Prepare catalog datasets and add or remove their raster and vector map layers. */
 
 import { getCatalogVisualization } from "./catalog.js";
-import { assessCatalogVector } from "./vector/api.js";
+import { assessCatalogVector, getVectorFilterExtent } from "./vector/api.js";
+import { needsSourceLayerForSelection, vectorSelectionsEqual } from "./selected-area.js";
+import { EMPTY_VECTOR_FILTER, vectorFilterSummary } from "./vector/filter.js";
 
 /** @type {string} Reader contract whose admitted vector assessments can be reused for publication. */
 const VECTOR_READER_CONTRACT = "geoserver-3.0.1-geotools-35.1-vector-v1";
@@ -75,6 +77,82 @@ export class CatalogVisualizationCoordinator {
         return descriptor.kind === "raster"
             ? this.rasterViewer.show(item)
             : this.mapLayerController.show(item, this.vectorMapLayerAdapter);
+    }
+
+    /**
+     * Show a Catalog area in Map layers and return the selected features’ WGS84 zoom bounds.
+     * Field conditions stay on the view. A lasso, feature pick or map-specific intersection
+     * zooms to its captured features while showing the full source layer.
+     * Reuse a matching map view with its existing appearance. Prepare other selections off-map
+     * so a canceled request or filter failure cannot leave an unfiltered layer behind.
+     * @param {Object} item Current Catalog Item fetched for the selection.
+     * @param {Object} selection Catalog collection, item, asset, native layer and captured feature filter.
+     * @param {AbortSignal} signal Cancels a superseded addition before it changes the map.
+     * @param {typeof getVectorFilterExtent} [getExtent] Find the bounds of the selected original features.
+     * @return {Promise<number[]>} West, south, east and north of the selected polygons.
+     * @throws {Error} If access, rendering, filter application or the extent lookup fails, or the request is canceled.
+     */
+    async showVectorSelection(item, selection, signal, getExtent = getVectorFilterExtent) {
+        const binding = item.properties?.["eolab:vector_source"];
+        if (item.collection !== selection.collectionId || item.id !== selection.itemId ||
+            binding?.asset_key !== selection.assetKey || binding.layer_name !== selection.layerName) {
+            throw new Error("The chosen area no longer matches its Catalog layer.");
+        }
+        const {filter} = selection;
+        const useFullSourceLayer = needsSourceLayerForSelection(filter);
+        const mapFilter = useFullSourceLayer || !filter.rules.length ? EMPTY_VECTOR_FILTER : filter;
+        const mapSelection = {...selection, filter: mapFilter};
+        const adapter = this.vectorMapLayerAdapter, layers = this.mapLayerController;
+        const filtered = filter.enabled && filter.rules.length > 0;
+        const extent = filtered || useFullSourceLayer ? await getExtent(selection, filter, signal) : null;
+        signal.throwIfAborted();
+        if (extent && !extent.bbox) throw new Error("No features match the chosen area.");
+        /** Find the topmost map view of the same source, fields and predicate. @return {Object|undefined} Matching vector record. */
+        const matchingView = () => layers.retainedRecords.find(record => {
+            if (record.adapter !== adapter || record.entry.item?.id !== item.id || record.entry.item.collection !== item.collection ||
+                !adapter.renderingAvailable(record)) return false;
+            const current = adapter.exportFilterState(record);
+            if (current.rules.some(rule => rule.operator === "intersects" && !rule.source)) return false;
+            return vectorSelectionsEqual({...adapter.describeSource(record).selection, filter: current.rules.length ? current : EMPTY_VECTOR_FILTER}, mapSelection);
+        });
+        let record = matchingView();
+        if (!record) {
+            const prepared = await this.prepare(item);
+            signal.throwIfAborted();
+            const assessment = this.describe(prepared)?.metadata;
+            if (!assessment?.eligible) throw new Error(assessment?.reason || "This area is unavailable for map display.");
+            const independentView = mapFilter.rules.length > 0 || layers.contains(item);
+            const label = mapFilter.enabled && mapFilter.rules.length ? adapter.label(prepared) + " · " + vectorFilterSummary(mapFilter) : null;
+            const staged = await this.stage(prepared, {visible: true, opacity: 1,
+                ...(independentView ? {key: `local:view:${crypto.randomUUID()}`} : {}),
+                customName: label && [...label].slice(0, 160).join("")});
+            /** Stop an unfinished server filter for this detached layer. @return {void} */
+            const cancelFilter = () => adapter.cancelPendingFilter(staged.record);
+            signal.addEventListener("abort", cancelFilter, {once: true});
+            try {
+                signal.throwIfAborted();
+                staged.record.fieldFormats = adapter.initialFieldFormats(prepared);
+                if (selection.calculatedFields?.length) {
+                    await adapter.restoreCalculatedFields(staged.record, selection.calculatedFields, signal);
+                    if (!adapter.renderingAvailable(staged.record)) throw new Error("The layer’s calculated fields could not be displayed.");
+                }
+                if (mapFilter.rules.length) await adapter.applyFilterState(staged.record, mapFilter);
+                signal.throwIfAborted();
+                record = matchingView();
+                if (!record) {
+                    layers.restoreStagedLayer(staged, 0);
+                    return extent?.bbox ?? staged.record.publication.bbox;
+                }
+            } finally {
+                signal.removeEventListener("abort", cancelFilter);
+                if (layers.getRecord(staged.key) !== staged.record) {
+                    adapter.discardStaged(staged.record);
+                    staged.layer.remove?.();
+                }
+            }
+        }
+        if (!record.entry.visible) layers.setVisible(record.entry.key, true);
+        return extent?.bbox ?? record.publication.bbox;
     }
 
     /**

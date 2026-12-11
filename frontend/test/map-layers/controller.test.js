@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { LeafletLayerSet } from "../../src/map-layers/leaflet-layer-set.js";
 
 import { getCatalogItemKey } from "../../src/catalog-item-identity.js";
+import { CatalogVisualizationCoordinator } from "../../src/catalog-visualization.js";
+import { EMPTY_VECTOR_FILTER } from "../../src/vector/filter.js";
 import { createVectorMapLayerAdapter } from "../../src/vector/map-layer-adapter.js";
 import { makeFieldFormatTemplate, parseFieldFormatCsv } from "../../src/vector/field-format-csv.js";
 import { MapLayerController } from "../../src/map-layers/controller.js";
@@ -295,6 +297,85 @@ function createAdapter(owner, publish = async (item) => ({ id: item.id })) {
         tileErrorMessage: `${owner} tiles unavailable`,
     };
 }
+
+test("adding a licensed Catalog area retains its WMS polygons and reuses only its matching view", async t => {
+    const map = createMap(), view = createView();
+    const layers = new MapLayerController({leafletMap: map, view});
+    t.after(() => layers.destroy());
+    const fullBounds = [12, -24, 31, -12], northBounds = [17, -19, 21, -16];
+    const item = {collection: "eolab-mounted-vectors", id: "kaza", properties: {
+        title: "KAZA", "eolab:vector_source": {asset_key: "data", layer_name: "aoi"},
+        "table:columns": [{name: "region", type: "str"}],
+        "eolab:vector_rendering": {policy: "vector-v1", eligible: true, geometry_kind: "polygon", reader_contract: "geoserver-3.0.1-geotools-35.1-vector-v1"},
+    }};
+    const selection = {collectionId: item.collection, itemId: item.id, assetKey: "data", layerName: "aoi", filter: EMPTY_VECTOR_FILTER};
+    const filter = {...EMPTY_VECTOR_FILTER, rules: [{field: "region", operator: "eq", value: "North"}]};
+    const north = {...selection, filter};
+    const requests = [];
+    let allowViewing = true, denyFilter = false;
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        requests.push(url);
+        if (url !== "/api/vector-rendering/layers" || !allowViewing) return Response.json({detail: "Viewing requires access."}, {status: 403});
+        assert.deepEqual(JSON.parse(options.body), {collectionId: item.collection, itemId: item.id});
+        return Response.json({bbox: fullBounds, layerName: "eolab:kaza", geometryKind: "polygon",
+            styleName: "vector-polygon", style: {geometryKind: "polygon", fillColor: "#2b83ba", fillOpacity: 0.5,
+                strokeColor: "#000000", strokeOpacity: 1, strokeWidth: 2, pointSize: null, categorical: null, graduated: null, label: null}});
+    });
+    const leaflet = {tileLayer: {wms(_url, parameters) { return {
+        parameters, addTo(target) {target.attached.add(this); return this;}, setZIndex() {}, setOpacity() {}, on() {}, once() {},
+        setParams(changes) { Object.assign(this.parameters, changes); },
+    }; }}};
+    const adapter = createVectorMapLayerAdapter({leaflet, leafletMap: map, wmsUrl: "/wms", fitToBounds: false, onTileError() {},
+        style: async (_source, style) => ({styleName: "vector-polygon", style}),
+        filter: async (_source, requested) => {
+            assert.deepEqual(requested, filter);
+            if (denyFilter) throw new Error("Filter publication unavailable.");
+            return {layerName: "eolab:kaza-north", count: {matched: 1, total: 2, complete: true}};
+        },
+    });
+    const catalog = new CatalogVisualizationCoordinator({}, layers, adapter);
+    const signal = new AbortController().signal;
+    const extent = async (source, requested) => { assert.deepEqual(requested, filter); assert.equal(source.itemId, item.id);
+        return {matched: 1, bbox: northBounds}; };
+    assert.deepEqual(await catalog.showVectorSelection(item, selection, signal, extent), fullBounds);
+    const [whole] = layers.retainedRecords;
+    assert.equal(whole.entry.label, "KAZA — aoi");
+    assert.equal([...map.attached][0].parameters.layers, "eolab:kaza");
+    layers.setVisible(whole.entry.key, false);
+    await catalog.showVectorSelection(item, selection, signal, extent);
+    assert.deepEqual(requests, ["/api/vector-rendering/layers"]);
+    assert.equal(map.attached.size, 1);
+    assert.equal(whole.entry.visible, true);
+
+    denyFilter = true;
+    await assert.rejects(catalog.showVectorSelection(item, north, signal, extent), /Filter publication unavailable/);
+    assert.equal(layers.snapshots().length, 1);
+    denyFilter = false;
+    assert.deepEqual(await catalog.showVectorSelection(item, north, signal, extent), northBounds);
+    assert.deepEqual([...map.attached].map(layer => layer.parameters.layers).sort(), ["eolab:kaza", "eolab:kaza-north"].sort());
+    const [filtered] = layers.retainedRecords;
+    assert.deepEqual(adapter.exportFilterState(filtered), filter);
+    assert.deepEqual(adapter.exportFilterState(whole), EMPTY_VECTOR_FILTER);
+    await catalog.showVectorSelection(item, north, signal, extent);
+    assert.equal(layers.snapshots().length, 2);
+    layers.removeKey(filtered.entry.key);
+    const cancel = new AbortController();
+    await assert.rejects(catalog.showVectorSelection(item, north, cancel.signal, async (...args) => {
+        cancel.abort(); return extent(...args);
+    }), {name: "AbortError"});
+    await assert.rejects(catalog.showVectorSelection(item, north, signal, async () => ({matched: 0, bbox: null})), /No features/i);
+    assert.deepEqual(layers.retainedRecords, [whole]);
+    const picked = {...selection, filter: {...EMPTY_VECTOR_FILTER, featureIds: ["17"]}};
+    assert.deepEqual(await catalog.showVectorSelection(item, picked, signal, async (_source, requested) => {
+        assert.deepEqual(requested.featureIds, ["17"]); return {matched: 1, bbox: northBounds};
+    }), northBounds);
+    assert.deepEqual(layers.retainedRecords, [whole], "a saved pick zooms to its own bounds and reuses the full source layer");
+    layers.removeKey(whole.entry.key);
+    allowViewing = false;
+    await assert.rejects(catalog.showVectorSelection(item, selection, signal, extent), /access|permission/i);
+    assert.deepEqual(layers.retainedRecords, []);
+    assert.deepEqual([...new Set(requests)], ["/api/vector-rendering/layers"], "display never requests an outline or original geometry");
+});
 
 test("controller owns cross-adapter visibility, ordering, and removal", async () => {
     const map = createMap();

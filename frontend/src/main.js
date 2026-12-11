@@ -120,7 +120,7 @@ import { SavedMapViewLocalStorage } from "./saved-map-view/local-storage.js";
 import { requireIndependentLayerFilter } from "./saved-map-view/model.js";
 import { PlanningController } from "./planning/controller.js";
 import { PlanningView } from "./planning/view.js";
-import { showFeatureLocation } from "./vector/leaflet.js";
+import { showFeatureLocation, vectorMapBounds } from "./vector/leaflet.js";
 import { readCatalogParcels } from "./vector/api.js";
 import { PlanningApiClient } from "./planning/api.js";
 import "./planning/style.css";
@@ -1845,15 +1845,16 @@ async function initializeCatalog(
         api: processingApi, jobs: processingJobs, view: new ModelsView(document), storage: browserSessionStorage(),
         allowedModelIds: visitorAvailability.allowedModelIds, recoveryScope: namedMapSlug ?? "",
         getCatalogItem: (source, signal) => catalogItemClient.get({collection: source.collectionId, id: source.itemId}, signal),
-        /** Zoom to the chosen polygons and keep their outline visible while the user works on the map.
+        /** Show the chosen Catalog polygons in Map layers and zoom to their bounds.
          * @param {Object} selection Exact Catalog asset, layer and feature filter.
-         * @param {AbortSignal} signal Cancel a pending outline or remove it after display.
-         * @return {Promise<boolean>} Whether the selected polygons could be displayed.
+         * @param {AbortSignal} signal Cancel a pending addition or zoom after the choice changes.
+         * @return {Promise<void>} Completion after the map shows the selected area.
+         * @throws {Error} If the area cannot be retrieved or displayed.
          */
-        showAreaOutline: async (selection, signal) => {
-            const outline = new VectorSelectionOverlay(leafletMap, L);
-            signal.addEventListener("abort", () => outline.clear(), {once: true});
-            return Boolean(await outline.load({selection}, {fitBounds: true}));
+        addAreaToMap: async (selection, signal) => {
+            const item = await catalogItemClient.get({collection: selection.collectionId, id: selection.itemId}, signal);
+            const bbox = await catalogVisualization.showVectorSelection(item, selection, signal);
+            if (!signal.aborted) leafletMap.fitBounds(vectorMapBounds(bbox), {padding: [24, 24], maxZoom: 14});
         },
         loadTemporalTimes,
         /** Show a requested result and reveal controls when a new generated vector attaches.
