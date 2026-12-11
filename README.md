@@ -406,6 +406,8 @@ In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group a
 
 Select **Use Ask EOLabs** when issuing a key for the adviser. Choose **No folder access** for a recipient working with public data, or select a folder group to grant both permissions.
 
+To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day. Each attempted request counts, including follow-ups after a tool lookup.
+
 EOLab remembers access in the same browser profile across restarts. Each visit renews it for a year. An issued key's expiration, replacement, or revocation ends its access immediately. To forget all catalog keys on this browser, choose **Catalog actions → Enter access key → End catalog access**. Sharing a map keeps your personal catalog key private.
 
 Saved calculation results inherit the access requirements of their original datasets, including inputs from earlier runs. Viewing a summary requires analysis access. Exporting original values, such as a clipped raster, also requires download access. After a key expires or is revoked, those permissions are checked again when opening a result, preview, or download. An older result whose inputs cannot be identified must be run again.

@@ -78,8 +78,12 @@ def test_configuration_endpoint_reads_environment(
     """Expose the deployment environment through the public configuration."""
     monkeypatch.setenv("APP_TITLE", "WWF EOLab")
     monkeypatch.setenv("CATALOG_URL", "https://catalog.example.test")
+    monkeypatch.setenv("EOLAB_OPENAI_API_KEY", "test-only-provider-credential")
+    monkeypatch.setenv("EOLAB_OPENAI_MODEL", "test-model")
+    monkeypatch.setenv("EOLAB_ASK_DAILY_CALLS", "12")
 
-    response = TestClient(create_app(version_file_path)).get("/api/config")
+    client = TestClient(create_app(version_file_path))
+    response = client.get("/api/config")
 
     assert response.status_code == 200
     assert response.json() == {
@@ -106,6 +110,9 @@ def test_configuration_endpoint_reads_environment(
         settings.composite_tile_cache_bytes,
     ) == (32, 134217728)
     assert "valid-admin-password" not in repr(settings)
+    assert settings.ask_daily_calls == 12
+    assert "test-only-provider-credential" not in repr(settings)
+    assert client.get("/api/ask/status").json() == {"enabled": True, "authorized": False}
     assert "http://geoserver:8080" not in response.text
     assert "http://geoserver:9404" not in response.text
 
@@ -1275,6 +1282,7 @@ def test_load_settings_rejects_blank_version(
         ("RASTER_STATISTICS_QUEUE_CAPACITY", "1.5"),
         ("RASTER_STATISTICS_MAX_WAITERS", "1.5"),
         ("RASTER_STATISTICS_QUEUE_WAIT_SECONDS", "invalid"),
+        ("EOLAB_ASK_DAILY_CALLS", "1.5"),
     ),
 )
 def test_load_settings_rejects_malformed_number(
@@ -1366,6 +1374,7 @@ def test_load_settings_rejects_invalid_scan_path_lists(
         ("RASTER_STATISTICS_QUEUE_WAIT_SECONDS", "0"),
         ("RASTER_STATISTICS_QUEUE_WAIT_SECONDS", "nan"),
         ("RASTER_STATISTICS_QUEUE_WAIT_SECONDS", "inf"),
+        ("EOLAB_ASK_DAILY_CALLS", "-1"),
     ),
 )
 def test_load_settings_rejects_out_of_range_number(

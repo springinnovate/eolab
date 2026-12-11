@@ -136,6 +136,8 @@ def test_application_image_context_excludes_sources_and_environment(
             assert not any(".env" in name or ".git" in name for name in names)
             assert "tests/test_processing_events_postgres.py" in names
             for fixture in (
+                "catalog/migrations/0010_catalog_access_keys.sql",
+                "catalog/migrations/0011_ask_usage.sql",
                 "tests/fixtures/saved-map-v5.json",
                 "tests/fixtures/drawing-admission.json",
             ):
