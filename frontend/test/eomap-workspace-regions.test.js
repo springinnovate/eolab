@@ -256,7 +256,8 @@ test("the left style sheet works alongside the independently retained inspection
     assert.match(rendering.source, /id="raster-layer-stack"/);
     assert.doesNotMatch(MARKUP, /id="open-histogram-map-layers"/);
     assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*position:\s*fixed/s);
-    assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*height:\s*calc\(100dvh - 32px - var\(--map-tools-height, 0px\) - var\(--heat-bar-height, 0px\)\)/s);
+    assert.match(STYLESHEET, /--map-workspace-height:\s*calc\(100dvh - 2 \* var\(--heat-bar-height, 0px\)\)/);
+    assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*height:\s*calc\(var\(--map-workspace-height\) - 2 \* var\(--workspace-edge\) - var\(--map-tools-height, 0px\)\)/s);
     assert.match(STYLESHEET, /\.map-inspection-panels\s*\{[^}]*min-height:\s*0[^}]*overflow:\s*hidden/s);
     assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*pointer-events:\s*none/s);
     assert.match(

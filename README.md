@@ -152,7 +152,7 @@ Choose a resampling method for each input, an analysis area, and an output grid.
 
 To open a downloaded calculator GeoTIFF in another application, use a reader that supports ZSTD compression.
 
-Choose **Choose a tool → Heat map** to shade the visible map by how many raster layers meet their cutoffs. The overall percentile applies to each included raster’s whole-layer histogram. Open a layer to set its own percentile or value, or clear its checkbox to leave it out. **Show areas where** controls the minimum number of matches. Cells missing data in any included raster stay unshaded. The mode banner stays visible when you hide the panel. **Exit heat map** restores your ordinary layers.
+Choose **Choose a tool → Heat map** to shade the visible map by how many raster layers meet their cutoffs. The overall percentile applies to each included raster’s whole-layer histogram. Open a layer to set its own percentile or value, or clear its checkbox to leave it out. **Show areas where** controls the minimum number of matches. Cells missing data in any included raster stay unshaded. Matching bars above and below the map show when an update finishes. If you hide the heat map controls, choose **Edit cutoffs** in either bar to reopen them. The data panel is grayed out during heat map mode. Choose **Exit heat map** in either bar to restore your ordinary layers and edit them again.
 
 ### Run environmental models
 

@@ -7,15 +7,18 @@ export class HeatMapController {
     /** @param {{api:import("../processing/api.js").ProcessingApiClient,view:{render:(state:HeatMapController)=>void},
      * viewport:()=>({bounds:Object,pixelSize:number}|null),loadStatistics:(source:Object,signal:AbortSignal)=>Promise<Object>,
      * publish:(request:{source:Object},signal:AbortSignal)=>Promise<{layerName:string}>,
-     * prepare:(layers:Object[],signal:AbortSignal)=>Promise<void>,display:(layers:Object[]|null)=>void}} options
-     * Calculator, source statistics, and map presentation supplied by browser composition. */
-    constructor({api, view, viewport, loadStatistics, publish, prepare, display}) {
-        Object.assign(this, {api, view, viewport, loadStatistics, publish, prepare, display});
+     * prepare:(layers:Object[],signal:AbortSignal)=>Promise<void>,display:(layers:Object[]|null)=>void,
+     * onModeChange?:(active:boolean)=>void}} options
+     * Calculator, source statistics, and map presentation supplied by browser composition.
+     * The mode callback reports entry and exit even when the cutoff panel is hidden. */
+    constructor({api, view, viewport, loadStatistics, publish, prepare, display, onModeChange = () => {}}) {
+        Object.assign(this, {api, view, viewport, loadStatistics, publish, prepare, display, onModeChange});
         this.rows = []; this.overall = 90; this.minimum = "1"; this.active = false; this.page = 0;
         this.openKey = null; this.panel = false; this.message = ""; this.error = false;
         this.statsRequests = new Map(); this.activeReadCount = 0; this.calculation = null; this.paint = null;
         this.result = null; this.shown = null; this.shadingJob = null; this.expiryTimer = null;
         this.recipe = null; this.timer = null; this.signature = null;
+        this.updateStartedAt = null; this.lastUpdateMs = null;
         this.entries = []; this.available = false;
     }
 
@@ -42,12 +45,14 @@ export class HeatMapController {
     /** Enter the map-wide display independently of its tool panel. @return {void} */
     enter() {
         if (!this.available || this.active) return;
-        this.active = true; this.display([]); this.loadMissing(); this.schedule();
+        this.active = true; this.onModeChange(true); this.display([]); this.loadMissing(); this.schedule();
     }
 
     /** Stop heat work, restore the retained map, and keep the user's cutoff choices. @return {void} */
     exit() {
-        this.active = false; clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort();
+        if (this.active) { this.active = false; this.onModeChange(false); }
+        this.updateStartedAt = null; this.lastUpdateMs = null;
+        clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort();
         for (const request of this.statsRequests.values()) request.abort();
         this.signature = null; this.entries = []; this.message = ""; this.error = false;
         this.display(null); this.dropResults(); this.render();
@@ -127,6 +132,7 @@ export class HeatMapController {
         const viewport = this.viewport();
         const waiting = rules.findIndex(rule => rule.cutoff === null);
         if (!included.length || !viewport || waiting >= 0) {
+            this.updateStartedAt = null;
             clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort(); this.signature = null;
             if (!included.length || !viewport) { this.display([]); this.dropResults(); this.entries = []; }
             const row = included[waiting];
@@ -140,7 +146,8 @@ export class HeatMapController {
         if (this.signature === signature) { this.render(); return; }
         this.signature = signature; clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort();
         this.error = false;
-        if (this.result?.signature === signature) { void this.draw(this.result); return; }
+        if (this.result?.signature === signature) { this.updateStartedAt = null; void this.draw(this.result); return; }
+        this.updateStartedAt = performance.now();
         this.message = this.shown ? "Updating · Showing the previous result" : "Calculating the heat map…";
         const request = new AbortController(); this.calculation = request;
         this.timer = setTimeout(() => void this.calculate(rules, viewport, signature, request.signal), 200);
@@ -195,6 +202,10 @@ export class HeatMapController {
             if (old !== output) this.release(old?.job);
             this.release(this.shadingJob); this.shadingJob = shaded?.job ?? null; shaded = null;
             this.watchExpiry(output.job);
+            if (this.updateStartedAt !== null) {
+                this.lastUpdateMs = performance.now() - this.updateStartedAt;
+                this.updateStartedAt = null;
+            }
             this.entries = entries; this.message = "Heat map up to date"; this.render();
         } catch (error) {
             if (!request.signal.aborted) this.showFailure(error);
@@ -204,6 +215,7 @@ export class HeatMapController {
     /** Mark an unsuccessful edit and identify any earlier map that is still on screen.
      * @param {Error} error Calculation, publication, or tile-loading error. @return {void} */
     showFailure(error) {
+        this.updateStartedAt = null;
         this.message = error.message + (this.shown ? " · Showing the previous result" : "");
         this.error = true; this.render();
     }

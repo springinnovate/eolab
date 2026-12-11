@@ -122,6 +122,16 @@ class FakeLayoutElement extends EventTarget {
     /** Dismiss the native menu during a workspace transition. @return {void} */
     hidePopover() { this.popoverOpen = false; }
 
+    /** Find open popovers throughout this fixture subtree.
+     * @param {string} selector Native open-popover selector used by the workspace.
+     * @return {FakeLayoutElement[]} Open menus beneath this element.
+     */
+    querySelectorAll(selector) {
+        assert.equal(selector, ":popover-open");
+        return [...this.descendants].flatMap(child =>
+            [...(child.popoverOpen ? [child] : []), ...child.querySelectorAll(selector)]);
+    }
+
     /**
      * Report whether this element recursively contains a candidate.
      *
@@ -190,6 +200,10 @@ function createLayoutFixture() {
     const openPanel = new FakeLayoutElement();
     openPanel.hidden = true;
     const menu = new FakeLayoutElement();
+    const workbench = new FakeLayoutElement();
+    const footer = new FakeLayoutElement();
+    const notice = new FakeLayoutElement();
+    notice.hidden = true;
     const operationalRegion = new FakeLayoutElement();
     const operationalToggle = new FakeLayoutElement({
         "aria-expanded": "false",
@@ -202,6 +216,7 @@ function createLayoutFixture() {
     operationalRegion.addDescendant(operationalBody);
 
     const catalogTab = new FakeLayoutElement({ "aria-expanded": "false" });
+    const sourceMenu = new FakeLayoutElement();
     const catalogRegion = new FakeLayoutElement();
     const catalogContent = new FakeLayoutElement();
     catalogRegion.addDescendant(catalogContent);
@@ -211,17 +226,9 @@ function createLayoutFixture() {
     renderingRegion.addDescendant(renderingContent);
     catalogRegion.hidden = true;
 
-    for (const child of [
-        collapsePanel,
-        operationalToggle,
-        operationalRegion,
-        catalogTab,
-        catalogRegion,
-        renderingTab,
-        renderingRegion,
-    ]) {
-        panel.addDescendant(child);
-    }
+    for (const child of [catalogTab, sourceMenu, catalogRegion, renderingTab, renderingRegion]) workbench.addDescendant(child);
+    footer.addDescendant(operationalToggle);
+    for (const child of [collapsePanel, operationalRegion, workbench, footer, notice]) panel.addDescendant(child);
     const elements = new Map([
         ["#map", new FakeLayoutElement()],
         ["#app", app],
@@ -230,10 +237,14 @@ function createLayoutFixture() {
         ["#open-panel", openPanel],
         ["#open-map-layer-actions", new FakeLayoutElement()],
         ["#map-layer-actions-menu", menu],
+        ["#eomap-tools-workbench", workbench],
+        [".panel-footer", footer],
+        ["#workspace-lock-notice", notice],
         ["#eomap-operational-status-region", operationalRegion],
         ["#toggle-operational-status", operationalToggle],
         ["#eomap-operational-status-body", operationalBody],
         ["#toggle-catalog-workspace", catalogTab],
+        ["#data-source-options", sourceMenu],
         ["#eomap-catalog-region", catalogRegion],
         ["#toggle-map-layers", renderingTab],
         ["#eomap-map-layers-region", renderingRegion],
@@ -773,6 +784,40 @@ test("whole sidebar collapse preserves workspace state, inertness, and focus", (
     }
     assert.equal(invalidationCount, 2);
     controller.destroy();
+});
+
+test("locking the data panel preserves its destination and blocks the compact layer menu through collapse and reopen", () => {
+    const fixture = createLayoutFixture(), doc = fixture.document;
+    const layout = new EomapLayoutController({documentContext: doc, schedule: fixture.schedule, invalidateMapSize() {}});
+    const controls = ["#eomap-tools-workbench", "#eomap-operational-status-region", ".panel-footer", "#map-layer-actions-menu"]
+        .map(selector => doc.querySelector(selector));
+    const notice = doc.querySelector("#workspace-lock-notice"), shortcut = doc.querySelector("#open-map-layer-actions");
+    layout.showWorkspace("catalog");
+    const sourceMenu = doc.querySelector("#data-source-options");
+    sourceMenu.popoverOpen = true;
+    sourceMenu.focus();
+    layout.setDataPanelLocked(true);
+    assert.equal(notice.hidden, false);
+    assert.ok(controls.every(element => element.inert));
+    assert.equal(sourceMenu.popoverOpen, false);
+    assert.equal(doc.activeElement, fixture.collapsePanel);
+    layout.setControlPanelCollapsed(true);
+    assert.equal(shortcut.hidden, true);
+    layout.showWorkspace("map-layers", true);
+    assert.equal(fixture.panel.inert, true);
+    layout.setControlPanelCollapsed(false);
+    assert.equal(fixture.panel.inert, false);
+    assert.equal(fixture.catalogRegion.hidden, false);
+    assert.ok(controls.every(element => element.inert));
+    layout.setControlPanelCollapsed(true);
+    layout.setDataPanelLocked(false);
+    assert.equal(notice.hidden, true);
+    assert.equal(shortcut.hidden, false);
+    assert.ok(controls.every(element => !element.inert));
+    assert.equal(fixture.panel.inert, true);
+    layout.setControlPanelCollapsed(false);
+    assert.equal(fixture.catalogRegion.hidden, false);
+    layout.destroy();
 });
 
 test("Escape inside the active destination hides the sidebar and focuses its opener", () => {

@@ -7,6 +7,21 @@ import {DEFAULT_RASTER_STYLE, RASTER_COLOR_PALETTES} from "../raster/style.js";
 import {heatCutoff} from "./heat-map-calculation.js";
 import {buildLegendContents} from "../map-layers/legend-view.js";
 
+/** Reserve both mode bars in the map layout and notify the map when its drawable area changes.
+ * @param {HTMLElement} map Map canvas container between the matching bars.
+ * @param {()=>void} invalidateSize Refresh the map's viewport measurements.
+ * @return {ResizeObserver} Disconnect this observer when the map is removed.
+ */
+export function observeHeatMapViewport(map, invalidateSize) {
+    const doc = map.ownerDocument, topBar = doc.getElementById("heat-mode-bar"), app = doc.getElementById("app");
+    const observer = new ResizeObserver(() => {
+        app.style.setProperty("--heat-bar-height", topBar.offsetHeight + "px");
+        invalidateSize();
+    });
+    observer.observe(topBar); observer.observe(map);
+    return observer;
+}
+
 /** Bind range and number inputs to one cutoff while allowing an unfinished number to be typed.
  * @param {HTMLInputElement} range Slider. @param {HTMLInputElement} number Numeric input.
  * @param {(value:number)=>void} change Store the latest valid value. @param {()=>void} restore Reset an invalid draft on blur. @return {void} */
@@ -16,7 +31,7 @@ function bindPair(range, number, change, restore) {
     number.addEventListener("blur", restore);
 }
 
-/** Manage the six visible rows, persistent mode indicator, and one expanded histogram. */
+/** Present the cutoff controls, one expanded histogram and matching mode bars above and below the map. */
 export class HeatMapView {
     /** @param {{doc:Document,edit:(action:string,value:number|string|boolean,key?:string)=>void,leave:()=>void,open:()=>void,
      * loadWindow:(source:Object,range:number[],signal:AbortSignal)=>Promise<Object>}} options Native DOM, tool actions and histogram recount.
@@ -26,8 +41,16 @@ export class HeatMapView {
         this.get = id => doc.getElementById(id);
         this.cards = new Map(); this.chart = null; this.legendEntries = null;
         const by = this.get;
-        by("heat-edit-mode").addEventListener("click", open);
-        by("heat-exit-mode").addEventListener("click", leave);
+        const template = by("heat-mode-controls");
+        this.bars = Array.from(doc.querySelectorAll(".heat-mode-bar"), bar => {
+            bar.replaceChildren(template.content.cloneNode(true));
+            const editButton = bar.querySelector(".heat-mode-edit"), status = bar.querySelector(".heat-mode-status");
+            editButton.addEventListener("click", open);
+            bar.querySelector(".heat-mode-exit").addEventListener("click", leave);
+            if (bar.id === "heat-mode-bar") status.setAttribute("role", "status");
+            return {bar, editButton, status, summary: bar.querySelector(".map-filter-summary"), timing: bar.querySelector(".heat-mode-timing")};
+        });
+        this.timingInterval = null; this.timingStart = null; this.previousDuration = null;
         bindPair(by("heat-overall"), by("heat-overall-number"), n => edit("overall", n),
             () => { by("heat-overall-number").value = this.state.overall; });
         for (const [id, step] of [["heat-next-page", 1], ["heat-previous-page", -1]]) {
@@ -130,17 +153,45 @@ export class HeatMapView {
         }
     }
 
-    /** Draw the map indicator independently of the form, with an exact legend for the displayed result.
-     * @param {Object} state Current heat map controller. @return {void} */
+    /** Show elapsed time during a new calculation and the edit-to-display duration of the last completed update.
+     * @param {number|null} start Monotonic start time in milliseconds, or null after completion or cancellation.
+     * @param {number|null} previousMs Duration of the previous displayed calculation, if available.
+     * @return {void}
+     */
+    showUpdateTime(start, previousMs) {
+        if (start === this.timingStart && previousMs === this.previousDuration) return;
+        this.timingStart = start; this.previousDuration = previousMs;
+        clearInterval(this.timingInterval);
+        const previous = previousMs === null ? "" : "Last update took " +
+            (previousMs < 1000 ? "under 1 s" : Math.round(previousMs / 1000) + " s");
+        const update = () => {
+            const elapsed = start === null ? "" : Math.floor((performance.now() - start) / 1000) + " s elapsed";
+            const text = [elapsed, previous].filter(Boolean).join(" · ");
+            for (const {timing} of this.bars) timing.textContent = text;
+        };
+        update();
+        this.timingInterval = start === null ? null : setInterval(update, 1000);
+    }
+
+    /** Draw both mode bars independently of the cutoff panel, with an exact legend for the displayed result.
+     * @param {import("./heat-map-controller.js").HeatMapController} state Current cutoffs, map mode and displayed result. @return {void} */
     render(state) {
         this.state = state;
         const by = this.get, included = state.rows.filter(row => row.included).length;
         by("open-heat-map").hidden = !state.available;
-        by("heat-mode-bar").hidden = !state.active;
-        by("heat-edit-mode").hidden = state.panel;
         const summary = included ? included + (included === 1 ? " raster included" : " rasters included") : "No rasters included";
-        by("heat-mode-summary").textContent = summary + " · Individual layers hidden";
-        if (by("heat-mode-status").textContent !== state.message) by("heat-mode-status").textContent = state.message;
+        for (const {bar, editButton, summary: count, status} of this.bars) {
+            bar.hidden = !state.active;
+            editButton.hidden = state.panel;
+            count.textContent = summary + " · Individual layers hidden";
+            if (status.textContent !== state.message) {
+                status.textContent = state.message;
+                status.title = state.message;
+            }
+        }
+        this.showUpdateTime(state.updateStartedAt, state.shown ? state.lastUpdateMs : null);
+        by("heat-error").hidden = !state.error;
+        if (state.error) by("heat-error").textContent = state.message;
         by("heat-retry").hidden = !state.error;
         if (state.entries !== this.legendEntries) {
             this.legendEntries = state.entries;

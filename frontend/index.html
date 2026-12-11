@@ -11,15 +11,16 @@
       <p id="map-startup-message" role="status">Loading map settings…</p>
       <button id="retry-map-startup" class="secondary-button" type="button" hidden>Try again</button>
     </section>
-    <section id="heat-mode-bar" aria-label="Active map display" hidden>
+    <template id="heat-mode-controls">
       <div class="map-filter-information"><strong class="map-filter-layer">Heat map mode</strong>
-        <span class="map-filter-summary" id="heat-mode-summary"></span></div>
-      <span id="heat-mode-status" role="status"></span>
+        <span class="map-filter-summary"></span></div>
+      <div class="heat-mode-feedback"><span class="heat-mode-status"></span><span class="heat-mode-timing"></span></div>
       <div class="map-filter-actions">
-        <button id="heat-edit-mode" class="map-panel-toggle" aria-controls="heat-map-page" type="button">Edit cutoffs</button>
-        <button id="heat-exit-mode" class="map-panel-toggle" type="button">Exit heat map</button>
+        <button class="map-panel-toggle heat-mode-edit" aria-controls="heat-map-page" type="button">Edit cutoffs</button>
+        <button class="map-panel-toggle heat-mode-exit" type="button">Exit heat map</button>
       </div>
-    </section>
+    </template>
+    <section id="heat-mode-bar" class="heat-mode-bar" aria-label="Heat map mode above the map" hidden></section>
     <main
       id="app"
       class="is-expanded-catalog-workspace"
@@ -694,6 +695,9 @@
               Catalog &amp; rendering
             </button>
         </footer>
+        <div id="workspace-lock-notice" class="workspace-lock-notice" hidden>
+          <p>Exit heat map mode to add or change data layers.</p>
+        </div>
       </section>
 
       <div class="map-panel-openers">
@@ -926,8 +930,9 @@
                 <button id="heat-next-page" class="histogram-text-action" type="button">Next</button>
               </div>
               <div id="heat-layers" class="raster-histogram-list"></div>
-              <p id="heat-empty" class="map-inspection-context" hidden>Add a numeric raster from Catalog, your uploads, or a completed run.</p>
-              <button id="heat-retry" class="secondary-button" type="button" hidden>Retry heat map</button>
+              <p id="heat-empty" class="map-inspection-context" hidden>Exit heat map mode to add a numeric raster from Catalog, your uploads, or a completed run.</p>
+              <p id="heat-error" class="map-inspection-context" hidden></p>
+              <button id="heat-retry" class="secondary-button" type="button" aria-describedby="heat-error" hidden>Retry heat map</button>
             </section>
           </section>
           <button id="task-parent" class="task-back task-parent" type="button" hidden>Selected features</button>
@@ -2149,6 +2154,7 @@
     </section>
 
     </main>
+    <section class="heat-mode-bar" aria-label="Heat map mode below the map" hidden></section>
 
     <dialog id="models-clear-dialog" class="models-clear-dialog" aria-labelledby="models-clear-title" aria-describedby="models-clear-warning models-clear-progress">
       <h2 id="models-clear-title">Delete all finished runs?</h2>

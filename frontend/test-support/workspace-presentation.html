@@ -26,6 +26,9 @@
     import { bindPanelFadeSettings } from "../src/panel-fade-settings.js";
     import { SavedMapViewLocalStorage } from "../src/saved-map-view/local-storage.js";
     import { MapInspectionController } from "../src/map-inspection-controller.js";
+    import { HeatMapController } from "../src/heat-map/heat-map-controller.js";
+    import { HeatMapView, observeHeatMapViewport } from "../src/heat-map/heat-map-view.js";
+    import "../src/heat-map/heat-map.css";
     import { MapLayerStackView } from "../src/map-layers/layer-stack-view.js";
     import { RasterAppearanceControlsView } from "../src/raster/appearance-controls-view.js";
     import { MapLayerStyleEditor } from "../src/map-layers/style-editor.js";
@@ -753,7 +756,7 @@
       check(commands.every(button => button.textContent.trim() && button.querySelector("svg")) &&
         boxes.every((box, i) => box.width > menu.clientWidth * .9 && (!i || box.top >= boxes[i - 1].bottom - 1)),
         "More must present a vertical list of labeled, full-width icon commands");
-      check(commands.at(-1).dataset.layerAction === "remove", "Remove must come last");
+      check(commands.at(-1).textContent.trim() === "Remove from map", "Remove must come last");
       more.click();
     }
 
@@ -869,6 +872,99 @@
       }
     }
 
+    /** Check both mode bars, cutoff editing and the locked workspace with a pending calculator result.
+     * @param {EomapLayoutController} layout Workspace mounted in the real application shell.
+     * @param {MapInspectionController} inspection Tool dock mounted beside the workspace.
+     * @returns {Promise<void>} Resolves after the ordinary workspace is restored.
+     * @throws {Error} If the bars disagree or a control cannot be used in its intended mode.
+     */
+    async function checkHeatMapWorkspace(layout, inspection) {
+      const by = id => document.getElementById(id);
+      const bars = [...document.querySelectorAll(".heat-mode-bar")];
+      const [top, bottom] = bars;
+      const submitted = Promise.withResolvers(), result = Promise.withResolvers();
+      let submissions = 0;
+      const open = () => by("open-heat-map").click();
+      const view = new HeatMapView({doc: document, open,
+        edit: (action, value, key) => heat.edit(action, value, key),
+        leave: () => { heat.exit(); inspection.showToolActions("#open-heat-map"); },
+        loadWindow: async () => RASTER_STATISTICS.histogram});
+      const heat = new HeatMapController({view, onModeChange: active => layout.setDataPanelLocked(active),
+        viewport: () => ({bounds: {west: 0, south: 0, east: 1, north: 1}, pixelSize: 50}),
+        loadStatistics: async () => RASTER_STATISTICS, prepare: async () => {}, display: () => {},
+        publish: async () => ({layerName: "rain-count"}),
+        api: {discoverModels: async () => [{id: "raster-calculator", version: "1", definitionSha256: "0".repeat(64)}],
+          submitModelRun: async () => {
+            const id = ++submissions;
+            submitted.resolve();
+            if (id > 2) throw new Error("The rainfall layer is unavailable.");
+            await result.promise;
+            return {status: "ready", jobId: String(id).padStart(32, "0"),
+              artifacts: {files: [{role: "result", mediaType: "image/tiff", artifactId: "b".repeat(32)}]}};
+          }, deleteModelRun: async () => {}}});
+      const resize = observeHeatMapViewport(by("map"), () => {});
+      const unsubscribe = inspection.subscribeActiveTool(tool => heat.setPanel(tool === "heat-map"));
+      const workbench = by("eomap-tools-workbench"), notice = by("workspace-lock-notice");
+      try {
+        heat.setAvailable(true);
+        heat.setLayers([{key: "rain", label: "Rain", source: {collectionId: "rain", itemId: "annual", assetKey: "data"}}]);
+        open();
+        await submitted.promise;
+        await settleLayout();
+        check(top.innerText === bottom.innerText && top.innerText.includes("1 raster included") &&
+          top.innerText.includes("Calculating") && top.innerText.includes("s elapsed"), "Both bars must show the same pending update");
+        check(bars.filter(bar => bar.querySelector('[role="status"]')).length === 1, "A heat map update should be announced once");
+        const upper = top.getBoundingClientRect(), lower = bottom.getBoundingClientRect();
+        const controls = by("map-inspection").getBoundingClientRect();
+        check(upper.height === lower.height && upper.left === lower.left && upper.width === lower.width &&
+          controls.top >= upper.bottom - 1 && controls.bottom <= lower.top + 1, "Both bars must fit around the tool dock");
+        check(isReachable(notice) && workbench.inert && !isReachable(by("toggle-catalog-workspace")) &&
+          isReachable(by("collapse-panel")), "The overlay must cover the data controls and leave Hide panel usable");
+        const cutoff = by("heat-overall-number");
+        cutoff.focus();
+        by("toggle-catalog-workspace").focus();
+        check(document.activeElement === cutoff, "A locked data control received keyboard focus");
+        cutoff.value = "50";
+        cutoff.dispatchEvent(new Event("input", {bubbles: true}));
+        check(by("heat-overall").value === "50", "The overall cutoff must remain editable while the workspace is locked");
+        by("collapse-panel").click();
+        await settleLayout();
+        check(isReachable(by("open-panel")) && by("open-map-layer-actions").hidden, "Collapsing the workspace exposed its layer actions");
+        by("open-panel").click();
+        by("toggle-map-inspection-dock").click();
+        await settleLayout();
+        check(workbench.inert && bars.every(bar => isReachable(bar.querySelector(".heat-mode-edit"))),
+          "A hidden cutoff panel must be reachable from either mode bar while the workspace stays locked");
+        bottom.querySelector(".heat-mode-edit").click();
+        result.resolve();
+        await settleLayout();
+        check(!by("heat-map-page").hidden && top.innerText === bottom.innerText && top.innerText.includes("Heat map up to date") &&
+          top.innerText.includes("Last update took") && !by("heat-map-key").hidden, "Both bars must show the completed cutoff edit");
+        cutoff.value = "60";
+        cutoff.dispatchEvent(new Event("input", {bubbles: true}));
+        await settleLayout();
+        check(top.innerText === bottom.innerText && !by("heat-retry").hidden &&
+          by("heat-error").innerText.includes("The rainfall layer is unavailable. · Showing the previous result"),
+          "A failed edit must keep the previous result and show the full error beside Retry");
+        bottom.querySelector(".heat-mode-exit").click();
+        check(bars.every(bar => bar.hidden) && notice.hidden && !workbench.inert && isReachable(by("toggle-catalog-workspace")),
+          "Exiting from the bottom bar must restore the data controls");
+        by("toggle-catalog-workspace").click();
+        check(document.activeElement === by("catalog-search"), "Add data must open catalog search after leaving heat map mode");
+        by("toggle-map-layers").click();
+        heat.setLayers([]);
+        open();
+        check(top.innerText === bottom.innerText && top.innerText.includes("No rasters included"), "The empty heat map needs matching bars");
+        top.querySelector(".heat-mode-exit").click();
+        check(bars.every(bar => bar.hidden) && !workbench.inert, "Exiting from the top bar must also restore the workspace");
+      } finally {
+        heat.setAvailable(false);
+        unsubscribe();
+        resize.disconnect();
+        by("app").style.removeProperty("--heat-bar-height");
+      }
+    }
+
     /** Exercise workspace scrolling, panel disclosures and result navigation at this viewport size.
      * @returns {Promise<void>} Resolves after the current viewport passes.
      * @throws {Error} If markup cannot load or a presentation outcome fails.
@@ -890,20 +986,31 @@
         stylesheet.onerror = () => reject(new Error("Application CSS could not be loaded"));
         document.head.append(stylesheet);
       });
-      await checkTimelineLoading();
+      const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
+      if (!heatMapOnly) await checkTimelineLoading();
       const layout = new EomapLayoutController({
         documentContext: document,
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
         invalidateMapSize() {},
       });
+      const inspection = new MapInspectionController({
+        onLayoutChange: state => layout.setInspectionLayout(state),
+      });
       const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange(), {
         mapLayersPane: document.querySelector("#eomap-map-layers-region"),
       });
       new CatalogSearchSuggestions(document);
-      initializeDataSources(document, false, source => {
+      const dataSources = initializeDataSources(document, source => {
         layout.showWorkspace("catalog");
         if (source === "catalog") catalog.showResults();
       });
+      dataSources.setAvailableSources({catalog: true, uploads: true, shared: true});
+      await checkHeatMapWorkspace(layout, inspection);
+      if (heatMapOnly) {
+        inspection.destroy();
+        layout.destroy();
+        return;
+      }
       const mapLayers = document.querySelector("#toggle-map-layers"), addData = document.querySelector("#toggle-catalog-workspace");
       const mapContents = document.querySelector("#eomap-map-layers-body");
       const catalogPane = document.querySelector("#eomap-catalog-region");
@@ -988,9 +1095,6 @@
       const layerView = new MapLayerStackView(document);
       layerView.render(layers, null);
       await settleLayout();
-      const inspection = new MapInspectionController({
-        onLayoutChange: state => layout.setInspectionLayout(state),
-      });
       checkMapLayerFilename(document.querySelector("#raster-layer-list > li"), filename);
       if (innerWidth === 320) {
         const firstRow = () => document.querySelector("#raster-layer-list > li");
@@ -1088,7 +1192,7 @@
           }
           addEventListener("message", receive);
         });
-        frame.src = `${location.pathname}?frame`;
+        frame.src = `${location.pathname}?frame${new URLSearchParams(location.search).has("heat-map") ? "&heat-map" : ""}`;
         document.body.append(frame);
         const outcome = await result;
         results.textContent += `${width}x${height}: ${outcome.workspacePresentation}${outcome.message ? ` - ${outcome.message}` : ""}\n`;

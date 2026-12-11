@@ -32,24 +32,32 @@ test("24 cutoff comparisons preserve absolute values, direction, and all sources
 });
 
 test("only the latest calculation paints, minimum changes reuse the result, and exit restores the ordinary map",async()=>{
-    const submissions=[],pending=[],drawn=[],released=[],reads=[];
+    const submissions=[],pending=[],drawn=[],released=[],reads=[],modeChanges=[];
     const api={discoverModels: async()=>[model],submitModelRun: req=>{submissions.push(req);return new Promise(done=>pending.push(done));},
         deleteModelRun: async id=>released.push(id)};
-    const c=new HeatMapController({api,view:{render(){}},viewport:()=>viewport,loadStatistics:async s=>{reads.push(s);return stats;},
+    const c=new HeatMapController({api,view:{render(){}},onModeChange:active=>modeChanges.push(active),viewport:()=>viewport,loadStatistics:async s=>{reads.push(s);return stats;},
         publish:async({source:s})=>({layerName:s.jobId}),prepare:async()=>{},display:layers=>drawn.push(layers)});
     c.setAvailable(true);
     c.setLayers(Array.from({length:24},(_,i)=>({key:"k"+i,source:source(i),label:"Layer "+i,visible:false})));
     c.setPanel(true);
     await pause(240);assert.equal(reads.length,24);assert.equal(submissions.length,1);
     c.edit("overall",50);c.edit("overall",95);await pause(240);
+    assert.ok(Number.isFinite(c.updateStartedAt));assert.equal(c.lastUpdateMs,null);
     assert.equal(submissions.length,2);assert.match(submissions[1].inputs.calculation.expression,/r23>=95/);
     const finish=(i,id)=>pending[i]({status:"ready",jobId:id,artifacts:{files:[{artifactId:"a",role:"result",mediaType:"image/tiff"}]}});
-    finish(1,"new"); await pause(1); finish(0,"obsolete");await pause(1);
+    finish(1,"new"); await pause(1);
+    const duration=c.lastUpdateMs;
+    assert.ok(Number.isFinite(duration));assert.equal(c.updateStartedAt,null);
+    finish(0,"obsolete");await pause(1);
     assert.equal(drawn.at(-1)[0].layerName,"new");assert.deepEqual(released,["obsolete"]);
     c.setPanel(false);assert.equal(c.active,true);c.edit("minimum","all");await pause(1);
+    assert.deepEqual(modeChanges,[true],"Hiding the heat controls keeps the data workspace locked");
     assert.deepEqual(drawn.at(-1)[0].styleDefinition.categories.map(r=>r.value),[24]);assert.equal(submissions.length,2);
+    assert.equal(c.lastUpdateMs,duration);
     c.exit();await pause(1);assert.equal(drawn.at(-1),null);assert.deepEqual(released,["obsolete","new"]);
     assert.equal(c.overall,95);
+    assert.equal(c.lastUpdateMs,null);
+    assert.deepEqual(modeChanges,[true,false]);
 });
 
 test("missing source statistics wait for the layer or an explicit value; no partial heat map is submitted",async()=>{
