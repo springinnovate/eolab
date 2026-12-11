@@ -134,6 +134,17 @@ export function normalizeRasterSamplingArea(
     throw new TypeError("Raster statistics sampling area is invalid.");
 }
 
+/** Return the exact raster footprint prepared by a polygon selection reader.
+ * @param {{selection?:Object,polygonArea?:Object}} snapshot Original vector predicate or session-owned drawing reference.
+ * @return {Readonly<Object>} Immutable sampling area accepted by histogram, raster statistics and download callers.
+ * @throws {TypeError} If the source identity or drawing reference is invalid.
+ */
+export function polygonSamplingArea(snapshot) {
+    return normalizeRasterSamplingArea(snapshot.polygonArea
+        ? {kind: "polygonArea", polygonArea: snapshot.polygonArea}
+        : {kind: "catalogSelection", catalogSelection: snapshot.selection});
+}
+
 /** Validate the opaque ID and checksum of an uploaded polygon snapshot.
  * @param {Object} reference Candidate browser-owned polygon input.
  * @return {Readonly<{id:string,sha256:string}>} Independent immutable reference.

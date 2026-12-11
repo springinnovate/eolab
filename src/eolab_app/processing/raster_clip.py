@@ -91,7 +91,7 @@ def _select_clip_area(
         dataset,
         area.kind,
         area.bounds,
-        geometries=(),
+        geometries=tuple(p.model_dump(mode="json") for p in area.polygons.polygons) if area.polygons else (),
         max_coordinates=None,
         resolved=area.resolved,
         sampling_box=area.samplingBox,
@@ -340,6 +340,7 @@ def create_clip(
                 skip_empty_polygon_blocks = spec.area.kind in {
                     "catalogSelection",
                     "polygonGroup",
+                    "polygons",
                 }
                 for index, (row, column) in enumerate(blocks):
                     native_window = source.block_window(1, row, column)
@@ -427,7 +428,8 @@ def create_clip(
             else {}
         ),
         **({"sourceChecksum": spec.sourceChecksum} if spec.sourceChecksum else {}),
-        "area": spec.area.model_dump(mode="json"),
+        "area": {**spec.area.model_dump(mode="json", exclude={"polygons"}),
+                 **({"geometryHash": spec.area.polygons.geometry_hash()} if spec.area.polygons else {})},
         "grid": spec.grid.model_dump(),
         "allTouched": spec.area.kind != "wholeRaster",
         "sourceValidity": RASTER_VALIDITY_POLICY,

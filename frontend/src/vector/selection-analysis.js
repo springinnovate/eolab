@@ -7,7 +7,7 @@ import { readPickedFeatureIds } from "./lasso.js";
 
 const METHODS = {click: "Point pick", lasso: "Lasso", filter: "Layer filter"};
 
-/** @typedef {{key:string,label:string,count:number,committed?:boolean,read:(signal:AbortSignal)=>Promise<Object>}} SelectedPolygonLayer Original polygon membership from one layer in the current selection. */
+/** @typedef {{key:string,label:string,count:number,identity?:string,committed?:boolean,read:(signal:AbortSignal)=>Promise<Object>}} SelectedPolygonLayer Original polygon membership from one layer in the current selection. */
 
 /** Return the original source and predicate for the selected rows in one layer.
  * @param {Object} source Map layer with its applied source filter.
@@ -178,14 +178,16 @@ export class FeatureSelectionAnalysis {
                 if (target.geometryKind !== "polygon" || !byLayer.has(target.key)) continue;
                 const members = byLayer.size === 1 ? rows : rows.filter(row => row.sourceId === target.key);
                 choices.push({key: target.key, label: target.label, count: members.length,
+                    identity: JSON.stringify([target.identity ?? target.selection, sample.selection, members.map(row => row.featureId)]),
                     read: signal => readSelectedMembership(target, sample, members, signal)});
             }
         }
-        if (!sample?.method && sample?.state !== "loading" && (access.featurePicking || access.lasso)) {
+        const canChooseDrawing = !sample?.method || sample.method === "click" && sample.state === "empty";
+        if (canChooseDrawing && sample?.state !== "loading" && (access.featurePicking || access.lasso)) {
             for (const target of this.targets) {
                 const committed = target.committedSelection;
                 if (committed?.featureIds.length) choices.push({key: target.key, label: target.label,
-                    count: committed.featureIds.length, committed: true, read: async () => committed});
+                    count: committed.featureIds.length, identity: target.identity, committed: true, read: async () => committed});
             }
         }
         this.onPolygonChoices(choices);

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import fiona
 import numpy as np
 import pytest
+import rasterio
 from rasterio.transform import from_origin
 from shapely.geometry import box, mapping
 
@@ -18,6 +19,9 @@ from tests.test_raster_source_access import FileAuthority, PRIVATE
 from eolab_app.catalog_selection import ArtifactVectorSelection, CatalogSelection, UploadedSelection, VectorFilter
 from eolab_app.feature_intersection import match_features
 from eolab_app.polygon_areas import PolygonAreaReference, PolygonSummaryInput
+from eolab_app.processing.clip_models import ClipArea
+from eolab_app.processing.raster_clip import create_clip
+from raster_clip_support import LIMITS, make_spec
 from eolab_app.raster.categorical_statistics import read_raster_categorical_statistics
 from eolab_app.raster.statistics import read_raster_statistics
 from eolab_app.sampling_area import CatalogSelectionSamplingArea, PolygonInputSamplingArea
@@ -54,6 +58,20 @@ def test_lasso_uses_whole_original_polygons_for_the_raster(tmp_path: Path, origi
         measured = read_raster_categorical_statistics(raster, area, category_values=categories)
         assert [value for value, hectares in zip(categories, measured.categorical_distribution.areas_hectares, strict=True)
                 if hectares > 0] == expected
+        if isinstance(area, PolygonInputSamplingArea):
+            clip_area = ClipArea(kind="polygons", bounds=area.polygons.bounds(), polygons=area.polygons)
+        else:
+            clip_area = ClipArea(kind="catalogSelection", bounds=(.1, .1, 5.9, 1.9),
+                                 catalogSelection=area.resolved.selection, resolved=area.resolved)
+        create_clip(raster, make_spec(raster, clip_area), tmp_path, LIMITS)
+        with rasterio.open(tmp_path / "result.tif") as downloaded:
+            pixels = downloaded.read(1, masked=True)
+            assert pixels.compressed().tolist() == expected
+            with rasterio.open(raster) as original:
+                for row, column in np.ndindex(pixels.shape):
+                    source_row, source_column = original.index(*downloaded.xy(row, column))
+                    value = 1 + source_row * 6 + source_column
+                    assert bool(pixels.mask[row, column]) == (value not in expected)
 
     if origin == "drawing":
         original = PolygonSummaryInput(polygons=polygons)

@@ -1966,8 +1966,9 @@ class ProcessingService:
         """
         request_hash = request.retry_hash()
         operation = get_model_operation("raster.clip.v1")
-        prepared = operation.queue(request, {})
         try:
+            polygons = await self.read_polygon_area(owner, request.polygonArea) if request.polygonArea else None
+            prepared = operation.queue(request, {"area": polygons} if polygons else {})
             prepared = replace(
                 prepared,
                 catalog_inputs=await self._catalog_inputs_for_request(

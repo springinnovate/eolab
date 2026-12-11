@@ -11,7 +11,7 @@ export class RasterDownloadSheet {
     constructor({document, map, list, scrollContainer, getButton}) {
         Object.assign(this, {document, map, list, scrollContainer, getButton});
         this.window = document.defaultView;
-        this.elements = Object.fromEntries(["sheet", "source", "areas", "file", "status", "close", "prepare", "cancel", "file-link", "new"]
+        this.elements = Object.fromEntries(["sheet", "source", "areas", "file", "status", "close", "prepare", "cancel", "file-link", "new", "polygon-choice", "polygon-layer"]
             .map(name => [name, document.getElementById(`raster-download-${name}`)]));
         this.radios = [...this.elements.areas.querySelectorAll("input")];
         this.key = null;
@@ -19,7 +19,7 @@ export class RasterDownloadSheet {
     }
 
     /** Connect local file actions to the session's clip controller.
-     * @param {{onChoice:(choice:string)=>void,onClose:(focus:boolean)=>void,onPrepare:()=>Promise<void>,onCancel:()=>Promise<void>,onNew:()=>void}} handlers Download actions.
+     * @param {{onChoice:(choice:string)=>void,onPolygonLayer:(key:string)=>void,onClose:(focus:boolean)=>void,onPrepare:()=>Promise<void>,onCancel:()=>Promise<void>,onNew:()=>void}} handlers Download actions.
      * @return {void}
      */
     bind(handlers) {
@@ -27,7 +27,10 @@ export class RasterDownloadSheet {
         this.bindings = new AbortController();
         const options = {signal:this.bindings.signal};
         this.elements.close.addEventListener("click", () => handlers.onClose(true), options);
-        this.elements.areas.addEventListener("change", event => handlers.onChoice(event.target.value), options);
+        this.elements.areas.addEventListener("change", event => {
+            if (event.target === this.elements["polygon-layer"]) handlers.onPolygonLayer(event.target.value);
+            else handlers.onChoice(event.target.value);
+        }, options);
         this.elements.prepare.addEventListener("click", () => void handlers.onPrepare(), options);
         this.elements.cancel.addEventListener("click", () => void handlers.onCancel(), options);
         this.elements.new.addEventListener("click", handlers.onNew, options);
@@ -137,12 +140,27 @@ export class RasterDownloadSheet {
         for (const radio of this.radios) {
             const area = draft.areas[radio.value];
             radio.checked = radio.value === draft.choice;
-            radio.disabled = !area || !!pending || blocked;
+            radio.disabled = (radio.value === "polygons" ? !draft.polygonChoices?.length : !area) || !!pending || blocked;
             const detail = radio.parentElement.querySelector("small");
             if (radio.value === "box") detail.textContent = area ? describeClipArea(area) : "Set a sampling box on the map";
-            if (radio.value === "polygons") detail.textContent = area ? area.catalogSelection.layerName : "Select a polygon layer in the sampling controls";
+            if (radio.value === "polygons") {
+                const choice = draft.polygonChoices?.find(item => item.key === draft.polygonKey);
+                detail.textContent = choice ? choice.label + " · " + choice.count.toLocaleString() + (choice.count === 1 ? " polygon" : " polygons")
+                    : draft.polygonChoices?.length ? "Choose a polygon layer" : "Pick or lasso polygons on the map";
+            }
             if (radio.value === "viewport") detail.textContent = draft.viewportError || "The view when you opened Download";
         }
+        const choices = draft.polygonChoices ?? [];
+        e["polygon-choice"].hidden = draft.choice !== "polygons" || choices.length < 2;
+        if (choices !== this.listedChoices) {
+            this.listedChoices = choices;
+            e["polygon-layer"].replaceChildren(...[{key: "", label: "Choose a polygon layer"}, ...choices].map(choice => {
+                const option = this.document.createElement("option");
+                option.value = choice.key; option.textContent = choice.label;
+                return option;
+            }));
+        }
+        e["polygon-layer"].value = draft.polygonKey ?? "";
         e.file.textContent = ready ? `${job.result.filename} · ${formatDownloadBytes(job.result.bytes)}` : "GeoTIFF · Original pixel values and resolution";
         const status = blocked ? "Another download is awaiting confirmation. Choose Download raster clip in Tools to check it."
             : error || (pending ? submitting ? "Preparing your download…" : "The request is unconfirmed. Retry to check the original download."

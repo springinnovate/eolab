@@ -12,6 +12,7 @@ import httpx2
 import numpy
 import pytest
 from fastapi.testclient import TestClient
+from rasterio.io import MemoryFile
 from shapely.geometry import Polygon
 
 from eolab_app.main import create_app
@@ -21,9 +22,38 @@ from app_support import mounted_geotiff_item
 from raster_fixture_support import write_source
 from raster_source_support import SOURCE
 from test_model_runs_postgres import drawing_attachment, model_boundary, model_request, submit
-from test_processing_jobs import boundary, store, HEADERS
+from test_processing_jobs import boundary, store, HEADERS, submitted
 from test_processing_calculations import calculation_inputs, submit_calculation
 from test_polygon_summary_areas import rectangle
+
+
+def test_drawing_clip_retains_its_pixels_after_releasing_the_selection(boundary: Any) -> None:
+    """Download the accepted mask after picker cleanup and recover it with the same request ID.
+
+    Args:
+        boundary: Real session, worker, original raster and disposable job database.
+    """
+    client, worker, _, _, app = boundary
+    endpoint = "/api/processing/polygon-areas"
+    polygons = [rectangle(.001, 9.981, .019, 9.999), rectangle(.041, 9.981, .059, 9.999)]
+    response = client.post(endpoint, json={"polygons": polygons}, headers=HEADERS)
+    assert response.status_code == 200, response.text
+    reference = response.json()["polygonArea"]
+    inputs = {**SOURCE, "polygonArea": reference}
+    with TestClient(app, base_url="https://testserver") as other:
+        denied = other.post("/api/processing/raster-clips", json={**inputs, "requestId": uuid4().hex}, headers=HEADERS)
+        assert denied.status_code == 409, denied.text
+    key = uuid4().hex
+    job = submitted(client, inputs, key)
+    assert client.delete(endpoint + "/" + reference["id"], headers=HEADERS).status_code == 200
+    assert submitted(client, inputs, key)["jobId"] == job["jobId"]
+    assert asyncio.run(worker.run_once())
+    ready = client.get("/api/processing/jobs/" + job["jobId"]).json()
+    assert ready["status"] == "ready", ready
+    response = client.get(ready["result"]["url"])
+    assert response.status_code == 200
+    with MemoryFile(response.content) as encoded, encoded.open() as raster:
+        assert raster.read(1, masked=True).compressed().tolist() == [0, 1, 4, 5, 100, 101, 104, 105]
 
 
 def test_vector_input_accounts_for_multilingual_notes_in_utf8(
