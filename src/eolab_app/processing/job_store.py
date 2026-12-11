@@ -192,6 +192,7 @@ class PostgresJobStore:
         Version 29 keeps private reusable attachments outside the public result metadata.
         Version 30 retains catalog permissions independently of input files and scratch data.
         Version 32 gives view-only subscribers a renewable lifetime outside run history.
+        Version 33 repairs prepared Habitat areas moved into licensed catalog folders.
         An up-to-date database is checked without changing its contents.
 
         Raises:
@@ -200,7 +201,7 @@ class PostgresJobStore:
         """
 
         resources = files("eolab_jobs")
-        latest_version = 32
+        latest_version = 33
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("SELECT to_regnamespace('processing') AS namespace")
             if cursor.fetchone()["namespace"] is None:
