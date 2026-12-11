@@ -14,9 +14,11 @@ from affine import Affine
 from rasterio.crs import CRS
 import yaml
 
+from eolab_app.cube_range_cache import UNAVAILABLE, read_cache_info
 from eolab_app.raster.errors import RasterAssetError, RasterConflictError
 from eolab_app.raster.geographic_bounds import covers_full_longitude_turn
 from eolab_app.raster.source_models import (
+    ObservationLabelInterval,
     TemporalIntervalSelection,
     TemporalRasterSelection,
     TemporalTimeChoices,
@@ -123,7 +125,10 @@ def get_temporal_observations(
         if isinstance(selection, TemporalRasterSelection):
             condition = "valid_time = ?"
             parameters = (selection.time.timestamp(),)
-        elif variables[selection.variable]["eolab:time_support"] == "instantaneous":
+        elif (
+            isinstance(selection, ObservationLabelInterval)
+            or variables[selection.variable]["eolab:time_support"] == "instantaneous"
+        ):
             condition = "valid_time >= ? AND valid_time < ?"
             parameters = (
                 selection.start_time.timestamp(),
@@ -135,40 +140,76 @@ def get_temporal_observations(
                 selection.end_time.timestamp(),
                 selection.start_time.timestamp(),
             )
-        rows = connection.execute(
-            "SELECT path, valid_time, reference_time, interval_start, interval_end, "
-            "transform, crs, nodata, width FROM observations "
-            f"WHERE variable = ? AND {condition} ORDER BY valid_time",
-            (selection.variable, *parameters),
+        catalog = None
+        if isinstance(selection, ObservationLabelInterval):
+            if not read_cache_info(connection, selection.variable):
+                raise RasterConflictError(UNAVAILABLE)
+            catalog = Path(connection.execute("PRAGMA database_list").fetchone()[2])
+        observations = read_archive_observations(
+            root, connection, selection.variable, condition, parameters, catalog
         )
-        observations: list[TemporalObservation] = []
-        for path, time, reference, start, end, grid, projection, nodata, width in rows:
-            member = Path(path)
-            raster_path = (root / member).resolve()
-            if member.is_absolute() or not raster_path.is_relative_to(root):
-                raise RasterAssetError("The selected raster is outside its archive.")
-            if not observations:
-                transform = Affine.from_gdal(*json.loads(grid))
-                crs = CRS.from_user_input(projection)
-                cyclic_x = covers_full_longitude_turn(crs, width * transform.a)
-            observations.append(
-                TemporalObservation(
-                    path=raster_path,
-                    time=observation_datetime(time),
-                    reference_time=(
-                        None if reference is None else observation_datetime(reference)
-                    ),
-                    interval_start=observation_datetime(start),
-                    interval_end=observation_datetime(end),
-                    transform=transform,
-                    crs=crs,
-                    nodata=None if nodata is None else float(nodata),
-                    cyclic_x=cyclic_x,
-                )
-            )
     if isinstance(selection, TemporalRasterSelection) and not observations:
         raise RasterConflictError(
             "No observation is available for this variable at the selected time."
+        )
+    return observations
+
+
+def read_archive_observations(
+    root: Path,
+    connection: sqlite3.Connection,
+    variable: str,
+    condition: str = "1",
+    parameters: tuple[float, ...] = (),
+    catalog: Path | None = None,
+) -> tuple[TemporalObservation, ...]:
+    """Locate ordered, confined GeoTIFF observations in an opened producer archive.
+
+    Args:
+        root: Resolved directory enclosing the archive.
+        connection: Producer observation index.
+        variable: Logical variable to read.
+        condition: Internal SQL selection on observation time.
+        parameters: Bound times for that selection.
+        catalog: Authorized cache index to carry into a label-based range read.
+
+    Returns:
+        Native metadata in chronological order.
+
+    Raises:
+        RasterAssetError: A member path escapes the archive.
+    """
+    rows = connection.execute(
+        "SELECT path, valid_time, reference_time, interval_start, interval_end, "
+        "transform, crs, nodata, width FROM observations "
+        f"WHERE variable = ? AND {condition} ORDER BY valid_time",
+        (variable, *parameters),
+    )
+    observations: list[TemporalObservation] = []
+    for path, time, reference, start, end, grid, projection, nodata, width in rows:
+        member = Path(path)
+        raster_path = (root / member).resolve()
+        if member.is_absolute() or not raster_path.is_relative_to(root):
+            raise RasterAssetError("The selected raster is outside its archive.")
+        if not observations:
+            transform = Affine.from_gdal(*json.loads(grid))
+            crs = CRS.from_user_input(projection)
+            cyclic_x = covers_full_longitude_turn(crs, width * transform.a)
+        observations.append(
+            TemporalObservation(
+                path=raster_path,
+                time=observation_datetime(time),
+                reference_time=(
+                    None if reference is None else observation_datetime(reference)
+                ),
+                interval_start=observation_datetime(start),
+                interval_end=observation_datetime(end),
+                transform=transform,
+                crs=crs,
+                nodata=None if nodata is None else float(nodata),
+                cyclic_x=cyclic_x,
+                range_catalog=catalog,
+            )
         )
     return tuple(observations)
 
@@ -290,7 +331,9 @@ def get_temporal_time_choices(
                 )
                 starts = tuple(_time_runs(start for (start,) in rows))
             timeline = TemporalTimeline(
-                tuple(_time_runs(time for (time,) in keys)), starts
+                tuple(_time_runs(time for (time,) in keys)),
+                starts,
+                read_cache_info(connection, query.variable),
             )
     return TemporalTimeChoices(
         months, selected_month, tuple(times), interval_starts, timeline

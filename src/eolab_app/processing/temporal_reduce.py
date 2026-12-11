@@ -6,6 +6,8 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import json
 import mmap
+import sqlite3
+import zlib
 from pathlib import Path
 import time
 from typing import Any, Literal, cast
@@ -16,6 +18,7 @@ import rasterio
 from rasterio.windows import Window, transform as window_transform
 
 from eolab_app.bounded_vector import PolygonRasterizer
+from eolab_app.cube_range_cache import TILE, UNAVAILABLE, cached_windows
 from eolab_app.execution.bounded_process import ProcessResultWriter
 from eolab_app.processing.aggregate_models import RasterAggregateLimits
 from eolab_app.processing.artifact_manifest import ProducedFile
@@ -390,6 +393,24 @@ def _reduce_windows(
         rasterio.errors.RasterioError: If a native TIFF cannot be opened or read.
     """
     try:
+        if spec.reduction.cacheOnly:
+            catalog = interval.observations[0].range_catalog
+            if catalog is None:
+                raise ProcessingError("range_cache_unavailable", UNAVAILABLE, 409)
+            try:
+                for result in cached_windows(
+                    catalog,
+                    spec.source.variable,
+                    tuple(int(obs.time.timestamp()) for obs in interval.observations),
+                    spec.reduction.reducer,
+                ):
+                    record_read()
+                    yield result
+            except (ValueError, sqlite3.Error, zlib.error) as error:
+                raise ProcessingError(
+                    "range_cache_unavailable", UNAVAILABLE, 409
+                ) from error
+            return
         if spec.reduction.reducer in {"median", "percentile"}:
             percentile = (
                 50.0
@@ -492,10 +513,15 @@ def create_temporal_map(
     stage = directory / "statistic-stage.tif"
     count_stage = directory / "count-stage.tif"
     valid_pixels = count_pixels = 0
-    total_reads = len(interval.observations) * grid.tileCount
+    total_reads = (
+        ((grid.width + TILE - 1) // TILE) * ((grid.height + TILE - 1) // TILE)
+        if spec.reduction.cacheOnly
+        else len(interval.observations) * grid.tileCount
+    )
+    progress_unit = "map tiles" if spec.reduction.cacheOnly else "raster reads"
     completed_reads = ordered_pixels = 0
     last_read_progress = last_ordering_progress = 0.0
-    write_progress(directory, "reducing", 0, total_reads, unit="raster reads")
+    write_progress(directory, "reducing", 0, total_reads, unit=progress_unit)
 
     def record_read() -> None:
         """Count a completed observation-window read and throttle its updates.
@@ -508,7 +534,7 @@ def create_temporal_map(
         now = time.monotonic()
         if completed_reads == total_reads or now - last_read_progress > 0.5:
             write_progress(
-                directory, "reducing", completed_reads, total_reads, unit="raster reads"
+                directory, "reducing", completed_reads, total_reads, unit=progress_unit
             )
             last_read_progress = now
 

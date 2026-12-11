@@ -111,6 +111,10 @@ Search the **Catalog** for `type:temporal` and add a layer to the map. The timel
 
 Drag the timeline to preview dates across the full series. Release to display an observation, or click the **On map** date to choose one directly. Use the arrows or **Play** to visit every observation or the first available observation of each day, month, or year. Choose **Layer** to switch between visible time layers. Close the timeline with **×**. While a time layer is visible, choose **Timeline** beside **Coordinates** to reopen it.
 
+For a cube variable with a prepared range cache, choose **Time range** in the timeline. Set both ends and choose **Sum**, **Mean**, **Minimum**, or **Maximum**. The timeline shows how many available observations fall between the two endpoints, including both, and gives a rough runtime. Editing leaves the map on its last displayed layer. Choose **Calculate for map** to follow progress and display the finished raster. Each pixel uses its valid observations, with equal weight for the mean. A pixel with no valid observations stays empty.
+
+Administrators can prepare a variable on a writable copy of the cube using `python -m eolab_app.prepare_cube_cache build path/to/dataset.yaml VARIABLE`. The summaries live in the cube’s observation index and travel with the cube. Run the same command with `clear` before replacing observation files in place, rebuild after the update finishes, then refresh the dataset and reopen the timeline. Changes to the observation index withdraw affected caches automatically.
+
 ![Hourly rainfall over the Atlantic and Africa, with July 1, 2026 at 06:00 UTC selected.](docs/images/eolab-temporal-map.jpg)
 
 *Rainfall at 06:00 UTC on July 1, 2026. A band of rain crosses the tropical Atlantic toward West Africa. Choose another available hour to see how the pattern changes.*

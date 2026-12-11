@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from eolab_app.cube_range_cache import RangeCacheInfo
 from eolab_app.raster.models import (
     CatalogRasterPairRequest,
     CatalogRasterRequest,
@@ -98,10 +99,12 @@ class TemporalTimeline:
     Attributes:
         times: Runs of (first Unix second, spacing in seconds, observation count).
         starts: Inclusive starts in the same observation order for explicit intervals.
+        rangeCache: Native grid dimensions when this variable has published range summaries.
     """
 
     times: tuple[tuple[int, int, int], ...]
     starts: tuple[tuple[int, int, int], ...] | None = None
+    rangeCache: RangeCacheInfo | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +165,10 @@ class TemporalIntervalSelection(TemporalVariableSelection):
         if self.end_time <= self.start_time:
             raise ValueError("endTime must be later than startTime")
         return self
+
+
+class ObservationLabelInterval(TemporalIntervalSelection):
+    """Select by observation label in a half-open UTC interval, including interval-end labels."""
 
 
 RasterSourceReference = (
