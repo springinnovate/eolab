@@ -30,7 +30,7 @@ export class HabitatPreparationSelectionView {
      * @param {(filter:Object)=>string} helpers.describeFilter Describe the exact feature predicate.
      * @param {(source:Object)=>string} helpers.sourceKey Identify the Catalog Item for display titles.
      * @param {(tag:string,text?:string,className?:string)=>HTMLElement} helpers.element Create text-only elements.
-     * @param {(label:string,action:()=>void)=>HTMLButtonElement} helpers.button Create a non-submitting action button.
+     * @param {(label:string,action:()=>void,className:string)=>HTMLButtonElement} helpers.button Create a styled, non-submitting action button.
      * @param {(id:string,caption:string,input:HTMLElement)=>HTMLLabelElement} helpers.field Label a control.
      * @param {(select:HTMLSelectElement,choices:Object[],selected:string)=>void} helpers.options Update select choices.
      * @param {{onHabitatPreparationSelection:(selection:Object|null)=>void,onAddToMap:()=>void}} handlers Choose an area or add its layer and zoom.
@@ -50,10 +50,12 @@ export class HabitatPreparationSelectionView {
         this.status = element("p", "", "models-help"); this.status.setAttribute("role", "status");
         this.status.id = "models-" + name + "-prepared-coverage";
         this.source.setAttribute("aria-describedby", this.status.id);
-        this.addToMap = button("Add to map and zoom to area", handlers.onAddToMap);
+        const mapChoice = element("div", "", "models-habitat-map-choice");
+        this.addToMap = button("Add to map and zoom to area", handlers.onAddToMap, "models-action");
         this.mapStatus = element("p", "", "models-help"); this.mapStatus.setAttribute("role", "status");
+        mapChoice.append(this.addToMap, this.mapStatus);
         this.root.append(field("models-" + name + "-preparation-selection", label, this.source),
-            this.addToMap, this.mapStatus, this.help, this.sourceDetails, this.status);
+            mapChoice, this.help, this.sourceDetails, this.status);
     }
 
     /** Show the selected Catalog polygons, their map action status and prepared-input coverage.

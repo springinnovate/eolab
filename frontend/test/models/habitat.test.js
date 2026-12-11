@@ -1653,6 +1653,8 @@ test("adding a prepared area is explicit and independent of coverage, reference 
     const controls = h.view.setup.inputs.area.preparationSelection;
     const add = controls.root.querySelector("button");
     assert.equal(add?.textContent, "Add to map and zoom to area");
+    assert.ok(add.className.split(" ").includes("models-action"), "use the same action style as the prepared-band map buttons");
+    assert.ok(add.parentElement.className.split(" ").includes("models-habitat-map-choice"), "size the action to its label");
     assert.equal(add.type, "button");
     assert.equal(add.disabled, true);
     await choosePreparationSelection(h);
