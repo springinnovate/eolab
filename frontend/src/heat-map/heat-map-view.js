@@ -5,7 +5,6 @@ import {clearRasterHistogramChart, renderRasterHistogramChart} from "../raster/h
 import {formatHistogramMagnitude} from "../raster/histogram-axes.js";
 import {DEFAULT_RASTER_STYLE, RASTER_COLOR_PALETTES} from "../raster/style.js";
 import {heatCutoff} from "./heat-map-calculation.js";
-import {buildLegendContents} from "../map-layers/legend-view.js";
 
 /** Reserve both mode bars in the map layout and notify the map when its drawable area changes.
  * @param {HTMLElement} map Map canvas container between the matching bars.
@@ -39,7 +38,7 @@ export class HeatMapView {
     constructor({doc, edit, leave, open, loadWindow}) {
         Object.assign(this, {doc, edit, loadWindow});
         this.get = id => doc.getElementById(id);
-        this.cards = new Map(); this.chart = null; this.legendEntries = null;
+        this.cards = new Map(); this.chart = null;
         const by = this.get;
         const template = by("heat-mode-controls");
         this.bars = Array.from(doc.querySelectorAll(".heat-mode-bar"), bar => {
@@ -174,7 +173,7 @@ export class HeatMapView {
         this.timingInterval = start === null ? null : setInterval(update, 1000);
     }
 
-    /** Update the on-map progress, both mode bars and the legend independently of the cutoff panel.
+    /** Update the on-map progress and both mode bars independently of the cutoff panel.
      * @param {import("./heat-map-controller.js").HeatMapController} state Current cutoffs, map mode and displayed result. @return {void} */
     render(state) {
         this.state = state;
@@ -198,13 +197,6 @@ export class HeatMapView {
         by("heat-error").hidden = !state.error;
         if (state.error) by("heat-error").textContent = state.message;
         by("heat-retry").hidden = !state.error;
-        if (state.entries !== this.legendEntries) {
-            this.legendEntries = state.entries;
-            const key = by("heat-map-key");
-            key.replaceChildren();
-            if (state.entries.length) key.append(buildLegendContents(this.doc, {kind: "categories", label: "Matching layers", entries: state.entries}, 1));
-            key.hidden = !state.entries.length;
-        }
         const start = state.page * 6, listed = state.panel && state.active ? state.rows.slice(start, start + 6) : [];
         if (this.chart && !listed.some(row => row === this.chart.row && row.key === state.openKey)) { this.chart.dispose(); this.chart = null; }
         if (!state.panel || !state.active) return;

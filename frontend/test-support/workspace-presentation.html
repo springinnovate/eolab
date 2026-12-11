@@ -885,7 +885,8 @@
       const histograms = Promise.withResolvers(), submitted = Promise.withResolvers(), result = Promise.withResolvers();
       const publishing = Promise.withResolvers(), published = Promise.withResolvers();
       const drawing = Promise.withResolvers(), painted = Promise.withResolvers();
-      let submissions = 0;
+      const lateSubmission = Promise.withResolvers(), lateResult = Promise.withResolvers();
+      let submissions = 0, failUpdate = false, finishAfterExit = false;
       const open = () => by("open-heat-map").click();
       const view = new HeatMapView({doc: document, open,
         edit: (action, value, key) => heat.edit(action, value, key),
@@ -893,26 +894,32 @@
         loadWindow: async () => RASTER_STATISTICS.histogram});
       const heat = new HeatMapController({view, onModeChange: active => layout.setDataPanelLocked(active),
         viewport: () => ({bounds: {west: 0, south: 0, east: 1, north: 1}, pixelSize: 50}),
-        loadStatistics: () => histograms.promise, display: () => {},
+        loadStatistics: () => histograms.promise,
+        display: (layers, scale) => legend.setDisplayLegend(layers !== null, scale),
         prepare: () => { drawing.resolve(); return painted.promise; },
         publish: async () => { publishing.resolve(); await published.promise; return {layerName: "rain-count"}; },
         api: {discoverModels: async () => [{id: "raster-calculator", version: "1", definitionSha256: "0".repeat(64)}],
           submitModelRun: async () => {
             const id = ++submissions;
             submitted.resolve();
-            if (id > 2) throw new Error("The rainfall layer is unavailable.");
+            if (failUpdate) throw new Error("The rainfall layer is unavailable.");
+            if (finishAfterExit) { lateSubmission.resolve(); await lateResult.promise; }
             await result.promise;
             return {status: "ready", jobId: String(id).padStart(32, "0"),
               artifacts: {files: [{role: "result", mediaType: "image/tiff", artifactId: "b".repeat(32)}]}};
           }, deleteModelRun: async () => {}}});
       const map = createSingleWorldMap(L, {initialView: {latitude: 0, longitude: 0, zoom: 2},
         basemap: {url: L.Util.emptyImageUrl, attribution: "Test map"}});
+      const legend = new OnMapLegend(L, map, {toggleButton: by("toggle-map-legend"), onInclusion: () => {}, onChange: () => {}});
+      legend.update([{key: "rain", label: "Annual rainfall", visible: true, opacity: 1, legend: {
+        kind: "gradient", gradient: "linear-gradient(90deg, white, blue)", labels: ["0", "100"], description: "Rainfall in mm"}}]);
       const resize = observeHeatMapViewport(map.getContainer(), () => map.invalidateSize({animate: false}));
       const unsubscribe = inspection.subscribeActiveTool(tool => heat.setPanel(tool === "heat-map"));
       const workbench = by("eomap-tools-workbench"), notice = by("workspace-lock-notice");
       try {
         heat.setAvailable(true);
-        heat.setLayers([{key: "rain", label: "Rain", source: {collectionId: "rain", itemId: "annual", assetKey: "data"}}]);
+        heat.setLayers(["Rain", "Flood", "Fire", "Footprint"].map(label => ({
+          key: label, label, source: {collectionId: "layers", itemId: label, assetKey: "data"}})));
         open();
         const progress = by("heat-map-progress");
         check(progress && !progress.hidden && progress.innerText.includes("Reading layer histograms"),
@@ -925,7 +932,8 @@
         const hit = document.elementFromPoint(point.clientX, point.clientY);
         const shade = getComputedStyle(by("map"), "::after");
         check(!progress.hidden && progress.innerText.includes("Calculating the heat map") && progress.innerText.includes("s elapsed") &&
-          shade.backdropFilter === "grayscale(1)" && shade.pointerEvents === "none" && by("map").contains(hit),
+          shade.backdropFilter === "grayscale(1)" && shade.pointerEvents === "none" && by("map").contains(hit) &&
+          !hit.closest(".leaflet-control"),
           "The spinner must appear on the exposed, grayed map and let input reach Leaflet");
         check(getComputedStyle(card, "::before").animationName ===
           (matchMedia("(prefers-reduced-motion: reduce)").matches ? "none" : "calculation-spin"),
@@ -934,7 +942,7 @@
         hit.dispatchEvent(new WheelEvent("wheel", {...point, deltaY: -160, bubbles: true, cancelable: true}));
         await zoomed;
         check(map.getZoom() > initialZoom && !progress.hidden, "Zooming through the progress indicator must work during a calculation");
-        check(top.innerText === bottom.innerText && top.innerText.includes("1 raster included") &&
+        check(top.innerText === bottom.innerText && top.innerText.includes("4 rasters included") &&
           top.innerText.includes("Calculating") && top.innerText.includes("s elapsed"), "Both bars must show the same pending update");
         check(bars.filter(bar => bar.querySelector('[role="status"]')).length === 1, "A heat map update should be announced once");
         const upper = top.getBoundingClientRect(), lower = bottom.getBoundingClientRect();
@@ -968,17 +976,36 @@
         painted.resolve();
         await settleLayout();
         check(progress.hidden && getComputedStyle(by("map"), "::after").content === "none", "The finished map must return to full color");
+        const shownScale = [...legend.root.querySelectorAll(".map-layer-legend-contents")].find(element => element.checkVisibility());
         check(!by("heat-map-page").hidden && top.innerText === bottom.innerText && top.innerText.includes("Heat map up to date") &&
-          top.innerText.includes("Last update took") && !by("heat-map-key").hidden, "Both bars must show the completed cutoff edit");
+          top.innerText.includes("Last update took"), "Both bars must show the completed cutoff edit");
+        check(shownScale?.querySelector(".map-layer-legend-field").textContent === "Matching layers" &&
+          shownScale.querySelector(".map-layer-legend-gradient") && !shownScale.querySelector("ul") &&
+          [...shownScale.querySelector(".map-layer-legend-values").children].map(label => label.textContent).join(",") === "1,2,3,4" &&
+          !legend.chooser.checkVisibility() && !legend.root.innerText.includes("Annual rainfall") && !by("heat-map-key"),
+          "Four included rasters must show one 1–4 scale in the existing legend");
+        if (!isReachable(shownScale)) {
+          by("collapse-panel").click();
+          await settleLayout();
+          check(isReachable(shownScale), "Hiding the data panel must expose the heat scale in the map legend");
+          by("open-panel").click();
+        }
+        by("temporal-scrubber").hidden = false;
+        check(legend.root.getBoundingClientRect().bottom <= by("temporal-scrubber").getBoundingClientRect().top,
+          "The heat scale must stay in the legend when the timeline is visible");
+        by("temporal-scrubber").hidden = true;
+        failUpdate = true;
         cutoff.value = "60";
         cutoff.dispatchEvent(new Event("input", {bubbles: true}));
-        check(!progress.hidden && !by("heat-map-key").hidden && top.innerText.includes("Showing the previous result"),
+        check(!progress.hidden && shownScale.checkVisibility() && top.innerText.includes("Showing the previous result"),
           "A cutoff edit must immediately shade the previous result");
         await settleLayout();
         check(progress.hidden && top.innerText === bottom.innerText && !by("heat-retry").hidden &&
           by("heat-error").innerText.includes("The rainfall layer is unavailable. · Showing the previous result"),
           "A failed edit must keep the previous result and show the full error beside Retry");
         bottom.querySelector(".heat-mode-exit").click();
+        check(legend.chooser.checkVisibility() && legend.root.innerText.includes("Annual rainfall") &&
+          !legend.root.innerText.includes("Matching layers"), "Exiting must restore the ordinary layer legend and its choices");
         check(bars.every(bar => bar.hidden) && notice.hidden && !workbench.inert && isReachable(by("toggle-catalog-workspace")),
           "Exiting from the bottom bar must restore the data controls");
         by("toggle-catalog-workspace").click();
@@ -989,10 +1016,36 @@
         check(progress.hidden && top.innerText === bottom.innerText && top.innerText.includes("No rasters included"), "The empty heat map needs matching bars without a spinner");
         top.querySelector(".heat-mode-exit").click();
         check(bars.every(bar => bar.hidden) && !workbench.inert, "Exiting from the top bar must also restore the workspace");
+        failUpdate = false;
+        heat.setLayers(Array.from({length: 20}, (_, index) => ({key: String(index), label: "Raster " + index,
+          source: {collectionId: "layers", itemId: String(index), assetKey: "data"}})));
+        open();
+        await settleLayout();
+        /** @returns {string} Visible count labels in the order shown along the scale. */
+        const visibleScaleLabels = () => [...legend.root.querySelectorAll(".map-layer-legend-values > span")]
+          .filter(element => element.checkVisibility()).map(element => element.textContent).join(",");
+        check(visibleScaleLabels() === "1,20", "With twenty included rasters the scale must end at twenty matches");
+        by("heat-minimum").value = "all";
+        by("heat-minimum").dispatchEvent(new Event("change", {bubbles: true}));
+        await settleLayout();
+        check(visibleScaleLabels() === "20", "Requiring all twenty layers must show only the count drawn on the map");
+        legend.collapse.click();
+        finishAfterExit = true;
+        cutoff.value = "5";
+        cutoff.dispatchEvent(new Event("input", {bubbles: true}));
+        await lateSubmission.promise;
+        top.querySelector(".heat-mode-exit").click();
+        lateResult.resolve();
+        await settleLayout();
+        check(progress.hidden && legend.collapsed && !workbench.inert, "A late result must keep the overlay cleared and respect the collapsed legend");
+        legend.collapse.click();
+        check(legend.root.innerText.includes("Annual rainfall") && !legend.root.innerText.includes("Matching layers"),
+          "A superseded result must not replace the restored ordinary legend");
       } finally {
         heat.setAvailable(false);
         unsubscribe();
         resize.disconnect();
+        legend.remove();
         map.remove();
         by("app").style.removeProperty("--heat-bar-height");
       }

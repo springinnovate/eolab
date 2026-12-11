@@ -7,10 +7,12 @@ export class HeatMapController {
     /** @param {{api:import("../processing/api.js").ProcessingApiClient,view:{render:(state:HeatMapController)=>void},
      * viewport:()=>({bounds:Object,pixelSize:number}|null),loadStatistics:(source:Object,signal:AbortSignal)=>Promise<Object>,
      * publish:(request:{source:Object},signal:AbortSignal)=>Promise<{layerName:string}>,
-     * prepare:(layers:Object[],signal:AbortSignal)=>Promise<void>,display:(layers:Object[]|null)=>void,
+     * prepare:(layers:Object[],signal:AbortSignal)=>Promise<void>,
+     * display:(layers:Object[]|null,legend?:import("../map-layers/layer-stack-view.js").LayerLegend)=>void,
      * onModeChange?:(active:boolean)=>void}} options
      * Calculator, source statistics, and map presentation supplied by browser composition.
-     * The mode callback reports entry and exit even when the cutoff panel is hidden. */
+     * Display receives the scale for the tiles being revealed, an empty layer list while no result is drawn,
+     * or null to restore the ordinary map. The mode callback reports entry and exit even when the cutoff panel is hidden. */
     constructor({api, view, viewport, loadStatistics, publish, prepare, display, onModeChange = () => {}}) {
         Object.assign(this, {api, view, viewport, loadStatistics, publish, prepare, display, onModeChange});
         this.rows = []; this.overall = 90; this.minimum = "1"; this.active = false; this.page = 0;
@@ -19,7 +21,7 @@ export class HeatMapController {
         this.result = null; this.shown = null; this.shadingJob = null; this.expiryTimer = null;
         this.recipe = null; this.timer = null; this.signature = null;
         this.updateStartedAt = null; this.lastUpdateMs = null;
-        this.entries = []; this.available = false;
+        this.available = false;
     }
 
     /** Apply map-author permissions to the chooser and leave the mode if permission is withdrawn.
@@ -54,7 +56,7 @@ export class HeatMapController {
         this.updateStartedAt = null; this.lastUpdateMs = null;
         clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort();
         for (const request of this.statsRequests.values()) request.abort();
-        this.signature = null; this.entries = []; this.message = ""; this.error = false;
+        this.signature = null; this.message = ""; this.error = false;
         this.display(null); this.dropResults(); this.render();
     }
 
@@ -133,7 +135,7 @@ export class HeatMapController {
         const waiting = rules.findIndex(rule => rule.cutoff === null);
         if (!included.length || !viewport || waiting >= 0) {
             clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort(); this.signature = null;
-            if (!included.length || !viewport) { this.display([]); this.dropResults(); this.entries = []; }
+            if (!included.length || !viewport) { this.display([]); this.dropResults(); }
             const row = included[waiting];
             if (viewport && row && !row.failure && !row.stats) {
                 this.#showUpdateStage("Reading layer histograms…");
@@ -202,7 +204,7 @@ export class HeatMapController {
         this.paint?.abort();
         const request = new AbortController(); this.paint = request;
         const min = this.minimum === "all" ? output.total : Math.min(output.total, Number(this.minimum));
-        const {style, entries, thresholds} = heatMapStyle(output.total, min);
+        const {style, legend, thresholds} = heatMapStyle(output.total, min);
         let shaded;
         try {
             let layerName = output.layerName;
@@ -218,14 +220,14 @@ export class HeatMapController {
             this.#showUpdateStage("Drawing the heat map…");
             await this.prepare(layers, request.signal);
             request.signal.throwIfAborted();
-            this.display(layers);
+            this.display(layers, legend);
             const old = this.shown; this.shown = output;
             if (old !== output) this.release(old?.job);
             this.release(this.shadingJob); this.shadingJob = shaded?.job ?? null; shaded = null;
             this.watchExpiry(output.job);
             if (old !== output) this.lastUpdateMs = performance.now() - this.updateStartedAt;
             this.updateStartedAt = null;
-            this.entries = entries; this.message = "Heat map up to date"; this.render();
+            this.message = "Heat map up to date"; this.render();
         } catch (error) {
             if (!request.signal.aborted) this.showFailure(error);
         } finally { this.release(shaded?.job); }
@@ -248,7 +250,7 @@ export class HeatMapController {
         this.expiryTimer = setTimeout(() => {
             if (this.shown?.job !== job) return;
             if (Date.now() < expiry) { this.watchExpiry(job); return; }
-            this.display([]); this.entries = []; this.release(this.shadingJob); this.shadingJob = null;
+            this.display([]); this.release(this.shadingJob); this.shadingJob = null;
             const expired = this.shown; this.shown = null;
             if (this.result === expired) this.result = null;
             if (this.signature === expired.signature) {
@@ -258,6 +260,6 @@ export class HeatMapController {
         }, Math.max(0, Math.min(2_147_483_647, expiry - Date.now())));
     }
 
-    /** Present the latest status, histogram rules, and categorical legend. @return {void} */
+    /** Present the latest update status and histogram rules. @return {void} */
     render() { this.view.render(this); }
 }

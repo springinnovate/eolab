@@ -134,9 +134,10 @@ export function classifyHeatCounts(api, model, output, thresholds, signal, relea
     return runFormula(api, calculatorRequest(model, [output.source], expression, output.viewport, crypto.randomUUID()), signal, release);
 }
 
-/** Choose a short legend and an exact category table from the same match counts.
+/** Style integer match counts and label their colors on one numeric scale.
  * @param {number} total Included raster count. @param {number} minimum Fewest matches to show.
- * @return {{style:Object,entries:Object[],thresholds:number[]|null}} Categorical style, legend, and optional count-to-class boundaries.
+ * @return {{style:Object,legend:import("../map-layers/layer-stack-view.js").LayerLegend,thresholds:number[]|null}}
+ * Exact-value map style, scale in actual matching layers, and any boundaries needed to encode large counts.
  */
 export function heatMapStyle(total, minimum) {
     const width = Math.max(1, Math.ceil((total - 1) / 4));
@@ -152,9 +153,17 @@ export function heatMapStyle(total, minimum) {
     const categories = thresholds ? ranges.map(([, , color], i) => ({value: i + 1, label: String(i + 1), color, opacity: 1})) :
         ranges.flatMap(([low, high, color]) => Array.from({length: high - low + 1},
         (_, i) => ({value: low + i, label: String(low + i), color, opacity: 1})));
-    const entries = ranges.map(([low, high, color]) => ({label: low === high ? String(low) : low + "–" + high,
-        symbol: {shape: "polygon", fill: color, fillOpacity: 1, stroke: "none", strokeOpacity: 0, strokeWidth: 0}}));
-    return {style: {mode: "categorical", categories, unmapped: {color: "#000000", opacity: 0}}, entries, thresholds};
+    const span = total - minimum;
+    /** @param {number} count Visible match count. @return {string} CSS position on the nonconstant count scale. */
+    const scalePosition = count => (count - minimum) / span * 100 + "%";
+    const stops = span === 0 ? [ranges[0][2], ranges[0][2]] : ranges.map(([low, high, color]) =>
+        low === high ? color + " " + scalePosition(low) : color + " " + scalePosition(low) + " " + scalePosition(high));
+    const labels = span <= 3 ? Array.from({length: span + 1}, (_, index) => String(minimum + index))
+        : [String(minimum), String(total)];
+    const legend = {kind: "gradient", label: "Matching layers", gradient: "linear-gradient(90deg, " + stops.join(", ") + ")",
+        labels, description: labels.length === 1 ? total + (total === 1 ? " matching layer" : " matching layers")
+            : minimum + "–" + total + " matching layers"};
+    return {style: {mode: "categorical", categories, unmapped: {color: "#000000", opacity: 0}}, legend, thresholds};
 }
 
 /** Wait for an admitted run using its authoritative Processing status and the caller's cancellation signal.

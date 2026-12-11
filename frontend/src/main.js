@@ -1136,7 +1136,10 @@ async function initializeCatalog(
         prepare: async (layers, signal) => {
             if (!await compositeLeafletRenderer.prepare(layers, signal)) throw new Error("Heat map tiles could not be drawn. Retry the heat map.");
         },
-        display: layers => leafletLayers.setDisplayOverride(layers),
+        display: (layers, legend) => {
+            leafletLayers.setDisplayOverride(layers);
+            mapLegend.setDisplayLegend(layers !== null, legend);
+        },
     });
     /** Honor the map author's choice of runnable models.
      * @return {void} */
