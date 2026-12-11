@@ -86,6 +86,7 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(key: string) => void} onStyle Open one retained layer style editor.
  * @property {(key: string) => void} [onEditFieldDisplay] Open the units and names editor for this layer.
  * @property {(key: string) => void} [onFilter] Open an adapter-supported filter editor.
+ * @property {(key:string,report:(message:string,cancel:(()=>void)|null)=>void)=>void} onZoomFiltered Fit the map to this entry's matches and report progress at its button.
  * @property {(key: string) => void} [onCalculateFields] Open the vector field calculator through composition.
  * @property {(key: string) => void} [onEditGeometry] Open the selected layer's polygon editor.
  * @property {(key: string) => void} [onDownload] Review a raster clip through composition.
@@ -542,8 +543,8 @@ export class MapLayerStackView {
     }
 
     /**
-     * Show each active layer filter in the persistent map toolbar.
-     * Retain each action while counts change so keyboard focus stays in place.
+     * Show each visible layer's active filter with actions to edit it and fit its matches.
+     * Retain both buttons across count updates and reordering to preserve keyboard focus.
      * @param {MapLayerStackSnapshot[]} layers Neutral retained-layer presentation snapshots.
      * @return {void}
      */
@@ -564,15 +565,38 @@ export class MapLayerStackView {
                 information.className = "map-filter-information";
                 const label = this.documentContext.createElement("strong");
                 label.className = "map-filter-layer";
+                label.id = `map-filter-layer-${encodeURIComponent(layer.key)}`;
                 const summary = this.documentContext.createElement("span");
                 summary.className = "map-filter-summary";
-                information.append(label, summary);
+                const status = this.documentContext.createElement("span");
+                status.className = "map-filter-zoom-status";
+                status.setAttribute("role", "status");
+                information.append(label, summary, status);
+                const actions = this.documentContext.createElement("div");
+                actions.className = "map-filter-actions";
                 const edit = this.documentContext.createElement("button");
                 edit.type = "button";
                 edit.className = "analysis-panel-action map-filter-edit";
                 edit.textContent = "Edit filter";
                 edit.addEventListener("click", () => this.handlers?.onFilter?.(layer.key));
-                root.append(information, edit);
+                const zoom = this.documentContext.createElement("button");
+                zoom.type = "button";
+                zoom.className = "analysis-panel-action map-filter-zoom";
+                zoom.textContent = "Zoom to matches";
+                zoom.id = `map-filter-zoom-${encodeURIComponent(layer.key)}`;
+                zoom.setAttribute("aria-labelledby", `${zoom.id} ${label.id}`);
+                zoom.setAttribute("aria-controls", "map");
+                let cancelZoom = null;
+                zoom.addEventListener("click", () => {
+                    if (cancelZoom) { cancelZoom(); return; }
+                    this.handlers?.onZoomFiltered?.(layer.key, (message, cancel) => {
+                        cancelZoom = cancel;
+                        zoom.textContent = cancel ? "Cancel zoom" : "Zoom to matches";
+                        status.textContent = message;
+                    });
+                });
+                actions.append(edit, zoom);
+                root.append(information, actions);
                 strip = {root, label, summary, edit};
                 this.filterStrips.set(layer.key, strip);
             }
@@ -581,9 +605,10 @@ export class MapLayerStackView {
             strip.edit.setAttribute("aria-label", `Edit filter for ${layer.label}`);
             strip.edit.title = `Edit filter for ${layer.label}. Counts cover the whole layer.`;
             if (container.children[index] !== strip.root) {
-                const focused = strip.root.contains(this.documentContext.activeElement);
+                const focused = this.documentContext.activeElement;
+                const restoreFocus = strip.root.contains(focused);
                 container.insertBefore(strip.root, container.children[index] ?? null);
-                if (focused) strip.edit.focus({preventScroll: true});
+                if (restoreFocus) focused.focus({preventScroll: true});
             }
         });
         container.hidden = active.length === 0;

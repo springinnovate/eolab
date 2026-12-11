@@ -10,6 +10,8 @@
  * @property {boolean} workspacePanels Allow workspace panels as a group.
  * @property {boolean} catalog Allow visitors to open Catalog.
  * @property {boolean} mapContents Allow visitors to open Map contents.
+ * @property {boolean} polygonUploads Allow visitors to add their own polygon files.
+ * @property {boolean} rasterUploads Allow visitors to add their own GeoTIFF masks.
  * @property {boolean} styleEditing Allow visitors to change layer and chart appearance.
  * @property {boolean} runModels Allow visitors to start runs of the selected models.
  */
@@ -38,22 +40,24 @@ export const VISITOR_CONTROL_PARENTS = Object.freeze({
     workspacePanels: null,
     catalog: "workspacePanels",
     mapContents: "workspacePanels",
+    polygonUploads: "workspacePanels",
+    rasterUploads: "workspacePanels",
     styleEditing: null,
     runModels: null,
 });
 
 /**
  * Return the choices to show in the publishing form, including checked children of a disabled parent.
- * Maps without settings and new forms start with styling, inspection and Map contents available,
- * and Catalog unavailable, preserving the earlier published-viewer profile.
- * A missing choice in an explicit configuration is off until the author enables it.
+ * New forms and unconfigured maps offer every choice except Catalog. Both upload types
+ * default on for existing maps too. Other omitted choices in an explicit profile are off.
  * @param {Readonly<VisitorControls>} [settings] Validated choices from one saved map.
  * @return {Readonly<VisitorControlChoices>} Stored choices expanded for the current viewer.
  */
 export function visitorControlChoices(settings) {
-    return Object.freeze(Object.fromEntries(Object.keys(VISITOR_CONTROL_PARENTS).map(id =>
-        [id, settings === undefined ? id !== "catalog" : settings.choices[id] === true]
-    )));
+    return Object.freeze(Object.fromEntries(Object.keys(VISITOR_CONTROL_PARENTS).map(id => {
+        const defaultEnabled = id === "polygonUploads" || id === "rasterUploads" || (settings === undefined && id !== "catalog");
+        return [id, settings?.choices[id] ?? defaultEnabled];
+    })));
 }
 
 /**
