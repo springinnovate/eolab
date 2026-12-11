@@ -1,0 +1,33 @@
+/* Reserve a persistent strip above both the map and its tools. */
+body:has(#heat-mode-bar:not([hidden])) { display: flex; flex-direction: column; }
+body:has(#heat-mode-bar:not([hidden])) #app { position: relative; flex: 1; min-height: 0; transform: translateZ(0); }
+#heat-mode-bar:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding: 7px 14px;
+  background: var(--surface-selected); border-inline-start: 4px solid var(--brand); border-bottom: 1px solid var(--border-1); }
+#heat-mode-bar .map-filter-layer { color: var(--brand-press); }
+#heat-mode-bar .map-filter-information { flex: 1 1 175px; }
+#heat-mode-bar .map-filter-summary, #heat-mode-status { font-size: var(--font-size-support); }
+#heat-mode-status { color: var(--text-2); }
+#heat-mode-bar .map-filter-actions { margin-inline-start: auto; }
+body:has(#heat-mode-bar:not([hidden])) .on-map-legend { display: none; }
+#heat-map-key { position: absolute; z-index: 900; bottom: calc(var(--timeline-clearance) + 4px);
+  left: var(--map-controls-left, 0px); max-width: min(31rem, 100%); padding: 5px 9px;
+  background: var(--surface-2); border: 1px solid var(--border-1); border-radius: var(--radius); pointer-events: none; }
+#heat-map-key .map-layer-legend-list { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+#heat-map-key .map-layer-legend-list li { display: flex; align-items: center; gap: 3px; }
+#heat-map-page .heat-cutoff { grid-template-columns: minmax(0, 1fr) 5.5em; align-items: end; }
+#heat-map-page :is(.heat-layer-pager, .heat-minimum) { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; }
+#heat-page-range { margin-inline-end: auto; font-size: var(--font-size-support); }
+#heat-map-page .heat-layer { grid-template-columns: minmax(0, 1fr); }
+#heat-map-page .heat-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
+#heat-map-page .raster-histogram-summary-select { grid-column: 2; }
+#heat-map-page .raster-histogram-summary-select > span { grid-column: 1; white-space: normal; overflow-wrap: anywhere; }
+#heat-map-page .raster-histogram-summary-select::after { content: "▸"; grid-column: 2; grid-row: 1 / 3; align-self: center; }
+#heat-map-page .raster-histogram-summary-select[aria-expanded="true"]::after { content: "▾"; }
+#heat-map-page :is(.heat-detail,.heat-custom,.heat-chart) { display: grid; gap: 5px; min-width: 0; }
+#heat-map-page .raster-histogram-threshold-marker { cursor: ew-resize; touch-action: none; }
+#heat-map-page [hidden], #heat-mode-bar [hidden] { display: none; }
+@media (max-width: 600px) {
+  #heat-mode-bar:not([hidden]) { padding: 4px 6px; gap: 2px 6px; }
+  #heat-mode-bar .map-filter-information { flex-basis: 138px; }
+  #heat-mode-status { width: 100%; order: 1; }
+}

@@ -297,6 +297,29 @@ test("local layers interleave with source grids and never enter a server composi
     assert.deepEqual(composites.at(-1), [{layerName: "eolab:raster", opacity: 1}]);
 });
 
+test("exclusive map display suppresses mixed overlays and restores the latest ordinary stack", () => {
+    const map = {attached: new Set(), removeLayer(layer) { this.attached.delete(layer); }};
+    const stacks = [];
+    const layers = new LeafletLayerSet(map, {clear() {}, update(stack) { stacks.push(stack); }});
+    const raster = createLayer(), outline = createLayer();
+    const ordinary = {layerName: "eolab:rain"}, heat = [{layerName: "eolab:heat", opacity: 1}];
+    layers.add("rain", raster, {visible: true, opacity: 0.7});
+    layers.add("outline", outline, {visible: true, opacity: 0.9});
+    const rows = [{key: "outline", visible: true, opacity: 0.9, descriptor: null},
+        {key: "rain", visible: true, opacity: 0.7, descriptor: ordinary}];
+    layers.render(rows);
+    assert.deepEqual(map.attached, new Set([outline, raster]));
+    layers.setDisplayOverride([]);
+    assert.equal(map.attached.size, 0);
+    layers.setDisplayOverride(heat);
+    layers.render([{...rows[1], opacity: 0.4}, {...rows[0], visible: false}]);
+    assert.deepEqual(stacks.at(-1), heat);
+    assert.equal(map.attached.size, 0);
+    layers.setDisplayOverride(null);
+    assert.deepEqual(stacks.at(-1), [{...ordinary, opacity: 0.4}]);
+    assert.deepEqual(layers.order, ["rain", "outline"]);
+});
+
 
 test("replacing one paired frame reveals it without waiting for an unchanged loaded grid", () => {
     const map = {attached: new Set(), removeLayer(layer) { this.attached.delete(layer); layer.getContainer().remove(); }};

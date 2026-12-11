@@ -1,0 +1,192 @@
+/** Translate retained raster choices into a raster calculator run and an exact-value GeoServer style. */
+import {rasterSourceKey, rasterSourceReference} from "../raster-source.js";
+import {estimateRasterHistogramPercentile} from "../raster/statistics.js";
+import {ACTIVE_JOB_STATES} from "../processing/jobs.js";
+
+/** Return a layer's effective cutoff in its stored units, or null while its percentile is unavailable.
+ * @param {Object} row Layer with an optional custom cutoff and whole-raster statistics.
+ * @param {number} overall Shared percentile. @return {number|null} Threshold for the numeric comparison.
+ */
+export function heatCutoff(row, overall) {
+    if (row.custom && row.unit === "value") return row.value;
+    if (!row.stats?.validSampleCount) return null;
+    return estimateRasterHistogramPercentile(row.stats, row.custom ? row.percentile : overall);
+}
+
+/** Add comparisons in a balanced tree so wide stacks stay within the calculator's expression-depth contract.
+ * @param {string[]} terms Nonempty numeric expressions. @return {string} Parenthesized addition.
+ */
+function sumTerms(terms) {
+    if (terms.length === 1) return terms[0];
+    const mid = Math.floor(terms.length / 2);
+    return "(" + sumTerms(terms.slice(0, mid)) + "+" + sumTerms(terms.slice(mid)) + ")";
+}
+
+/** Capture the visible area's grid and included cutoffs in the ordinary calculator request.
+ * @param {Object} model Discovered calculator recipe with its immutable definition digest.
+ * @param {Array<{source:Object,cutoff:number,atMost:boolean}>} rules Included comparisons in display order.
+ * @param {{bounds:Object,pixelSize:number}} viewport Visible WGS84 extent and Web Mercator map pixel size in meters.
+ * @param {string} requestId Stable idempotency key for this edit. @return {Object} Processing model submission.
+ */
+export function heatMapSubmission(model, rules, viewport, requestId) {
+    const terms = rules.map((rule, index) => comparison("r" + index, rule));
+    return calculatorRequest(model, rules.map(rule => rule.source), sumTerms(terms), viewport, requestId);
+}
+
+/** Make an inclusive numeric comparison in the calculator's expression language.
+ * @param {string} alias Raster variable. @param {{atMost:boolean,cutoff:number}} rule Numeric threshold.
+ * @return {string} Expression yielding one, zero, or missing data. */
+function comparison(alias, rule) {
+    return "(" + alias + (rule.atMost ? "<=" : ">=") + rule.cutoff + ")";
+}
+
+/** Bind raster variables and the formula to the same map-aligned calculator grid at every stage.
+ * @param {Object} model Discovered model. @param {Object[]} sources Original or temporary source identities.
+ * @param {string} expression Numeric formula using r0, r1, etc. @param {Object} viewport Captured extent and resolution.
+ * @param {string} requestId Idempotency key. @return {Object} Ordinary Processing submission. */
+function calculatorRequest(model, sources, expression, viewport, requestId) {
+    const layers = sources.map((source, index) => ({alias: "r" + index, source: rasterSourceReference(source), resampling: "nearest"}));
+    return {model: {id: model.id, version: model.version, definitionSha256: model.definitionSha256},
+        requestId, label: "Heat map", parameters: {}, utcOffsetMinutes: 0, inputs: {
+            calculation: {layers, expression, grid: {kind: "custom", crs: "EPSG:3857",
+                pixelSize: [viewport.pixelSize, viewport.pixelSize]}},
+            area: {kind: "selectedArea", selectedBounds: viewport.bounds},
+        }};
+}
+
+/** Run a heat-map formula and return the owned GeoTIFF, cleaning up failed and superseded runs.
+ * @param {Object} api Processing client. @param {Object} submission Calculator request.
+ * @param {AbortSignal} signal Edit lifetime. @param {(job:Object)=>void} release Retire a run this edit owns.
+ * @return {Promise<{job:Object,source:Object}>} Ready job and its result identity.
+ * @throws {Error} If the run fails or the edit is superseded. */
+async function runFormula(api, submission, signal, release) {
+    signal.throwIfAborted();
+    let job = await api.submitModelRun(submission);
+    try {
+        job = await waitForHeatRun(api, job, signal);
+        const file = job.artifacts?.files.find(file => file.role === "result" && file.mediaType === "image/tiff");
+        if (job.status !== "ready" || !file) throw new Error(job.error?.detail ?? job.error?.message ?? "Raster calculator could not produce a heat map.");
+        return {job, source: {kind: "runArtifact", jobId: job.jobId, artifactId: file.artifactId}};
+    } catch (error) { release(job); throw error; }
+}
+
+/** Choose a two-raster update when exactly one threshold changes on an otherwise identical map grid.
+ * @param {Object[]} rules Requested comparisons. @param {Object} viewport Requested grid.
+ * @param {Object|null} previous Owned count raster with the input rules and grid that produced it.
+ * @return {number} Changed row index or -1 when the counts must be rebuilt. */
+function changedCutoff(rules, viewport, previous) {
+    if (!previous || rules.length < 3 || previous.rules.length !== rules.length ||
+        JSON.stringify(viewport) !== JSON.stringify(previous.viewport) || Date.parse(previous.job.expiresAt) <= Date.now()) return -1;
+    let changed = -1;
+    for (const [index, rule] of rules.entries()) {
+        const old = previous.rules[index];
+        if (rasterSourceKey(rule.source) !== rasterSourceKey(old.source)) return -1;
+        if (old.atMost === rule.atMost && old.cutoff === rule.cutoff) continue;
+        if (changed !== -1) return -1;
+        changed = index;
+    }
+    return changed;
+}
+
+/** Calculate integer match counts on the captured grid. A single edit subtracts its old vote and adds its new vote.
+ * Larger formulas use ordinary calculator runs for partial sums, keeping each expression inside the parser's limits.
+ * @param {Object} api Processing client. @param {Object} model Discovered calculator. @param {Object[]} rules Included comparisons.
+ * @param {Object} viewport Captured grid. @param {Object|null} previous Previously prepared count raster.
+ * @param {AbortSignal} signal Edit lifetime. @param {(job:Object)=>void} release Retire a run this edit owns.
+ * @return {Promise<{job:Object,source:Object}>} Final owned count raster. @throws {Error} If calculation fails or is superseded. */
+export async function calculateHeatCounts(api, model, rules, viewport, previous, signal, release) {
+    const run = submission => runFormula(api, submission, signal, release);
+    const index = changedCutoff(rules, viewport, previous);
+    if (index !== -1) {
+        const expression = "r0-" + comparison("r1", previous.rules[index]) + "+" + comparison("r1", rules[index]);
+        return run(calculatorRequest(model, [previous.source, rules[index].source], expression, viewport, crypto.randomUUID()));
+    }
+    // Forty-eight comparisons, including negative literals, fit the calculator's 256-node expression limit.
+    const batchSize = 48;
+    if (rules.length <= batchSize) return run(heatMapSubmission(model, rules, viewport, crypto.randomUUID()));
+    const partials = [];
+    try {
+        let sources = [];
+        for (let first = 0; first < rules.length; first += batchSize) {
+            const part = await run(heatMapSubmission(model, rules.slice(first, first + batchSize), viewport, crypto.randomUUID()));
+            partials.push(part.job); sources.push(part.source);
+        }
+        while (sources.length > batchSize) {
+            const next = [];
+            for (let first = 0; first < sources.length; first += batchSize) {
+                const group = sources.slice(first, first + batchSize);
+                const formula = sumTerms(group.map((_, i) => "r" + i));
+                const result = await run(calculatorRequest(model, group, formula, viewport, crypto.randomUUID()));
+                partials.push(result.job); next.push(result.source);
+            }
+            sources = next;
+        }
+        return await run(calculatorRequest(model, sources, sumTerms(sources.map((_, i) => "r" + i)), viewport, crypto.randomUUID()));
+    } finally { partials.forEach(release); }
+}
+
+/** Encode the handful of visible legend ranges when exact counts exceed GeoServer's 256-category contract.
+ * @param {Object} api Processing client. @param {Object} model Calculator definition. @param {Object} output Owned count raster and grid.
+ * @param {number[]} thresholds Inclusive lower bounds of the visible ranges. @param {AbortSignal} signal Display lifetime.
+ * @param {(job:Object)=>void} release Retire an owned shading run. @return {Promise<{job:Object,source:Object}>} Ordinal category raster. */
+export function classifyHeatCounts(api, model, output, thresholds, signal, release) {
+    const expression = sumTerms(thresholds.map(cutoff => comparison("r0", {cutoff, atMost: false})));
+    return runFormula(api, calculatorRequest(model, [output.source], expression, output.viewport, crypto.randomUUID()), signal, release);
+}
+
+/** Choose a short legend and an exact category table from the same match counts.
+ * @param {number} total Included raster count. @param {number} minimum Fewest matches to show.
+ * @return {{style:Object,entries:Object[],thresholds:number[]|null}} Categorical style, legend, and optional count-to-class boundaries.
+ */
+export function heatMapStyle(total, minimum) {
+    const width = Math.max(1, Math.ceil((total - 1) / 4));
+    const palette = total <= 3 ? ["#f1cf71", "#e68d40"] : ["#f1cf71", "#eea451", "#dc7642", "#c44c40"];
+    const ranges = [];
+    if (minimum === 0) ranges.push([0, 0, "#cbdad2"]);
+    for (let first = 1; first < total; first += width) {
+        const low = Math.max(first, minimum), high = Math.min(first + width - 1, total - 1);
+        if (low <= high) ranges.push([low, high, palette[Math.floor((first - 1) / width)]]);
+    }
+    ranges.push([total, total, "#aa2d3b"]);
+    const thresholds = total >= 256 ? ranges.map(range => range[0]) : null;
+    const categories = thresholds ? ranges.map(([, , color], i) => ({value: i + 1, label: String(i + 1), color, opacity: 1})) :
+        ranges.flatMap(([low, high, color]) => Array.from({length: high - low + 1},
+        (_, i) => ({value: low + i, label: String(low + i), color, opacity: 1})));
+    const entries = ranges.map(([low, high, color]) => ({label: low === high ? String(low) : low + "–" + high,
+        symbol: {shape: "polygon", fill: color, fillOpacity: 1, stroke: "none", strokeOpacity: 0, strokeWidth: 0}}));
+    return {style: {mode: "categorical", categories, unmapped: {color: "#000000", opacity: 0}}, entries, thresholds};
+}
+
+/** Wait for an admitted run using its authoritative Processing status and the caller's cancellation signal.
+ * @param {Object} api Processing client. @param {Object} job Latest owned job snapshot.
+ * @param {AbortSignal} signal Lifetime of this edit. @return {Promise<Object>} Terminal job.
+ * @throws {Error} If cancelled or the status endpoint fails.
+ */
+export async function waitForHeatRun(api, job, signal) {
+    while (ACTIVE_JOB_STATES.has(job.status)) {
+        signal.throwIfAborted();
+        await new Promise((resolve, reject) => {
+            const stop = () => { clearTimeout(timer); reject(signal.reason); };
+            const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, 300);
+            signal.addEventListener("abort", stop, {once: true});
+        });
+        job = await api.getJob(job.jobId);
+    }
+    signal.throwIfAborted();
+    return job;
+}
+
+/** Cancel superseded work and release only the temporary run created for this heat map.
+ * @param {Object} api Processing client. @param {Object} job Last known owned job. @return {Promise<void>}
+ */
+export async function releaseHeatRun(api, job) {
+    if (!job) return;
+    if (ACTIVE_JOB_STATES.has(job.status)) {
+        job = await api.getJob(job.jobId);
+        if (ACTIVE_JOB_STATES.has(job.status)) {
+            if (job.status !== "cancelling") await api.cancelJob(job.jobId);
+            job = await waitForHeatRun(api, job, AbortSignal.timeout(120000));
+        }
+    }
+    if (!["deleted", "expired"].includes(job.status)) await api.deleteModelRun(job.jobId, {offerUndo: false});
+}

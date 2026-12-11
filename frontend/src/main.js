@@ -97,7 +97,12 @@ import { TemporalScrubber } from "./raster/temporal-scrubber.js";
 import { RasterControlsView } from "./raster/controls-view.js";
 import { HistogramAreaPicker } from "./histogram-area-picker.js";
 import { loadTemporalTimes } from "./raster/temporal-api.js";
-import { loadSamplingBoxPreview } from "./raster/analysis-api.js";
+import { loadRasterStatistics, loadSamplingBoxPreview } from "./raster/analysis-api.js";
+import { requestRasterStatistics } from "./raster/statistics-request.js";
+import { publishRasterSource } from "./raster/api.js";
+import { HeatMapController } from "./heat-map/heat-map-controller.js";
+import { HeatMapView } from "./heat-map/heat-map-view.js";
+import "./heat-map/heat-map.css";
 import { RasterSeriesCalculations } from "./processing/raster-series-calculations.js";
 import { RasterSeriesController } from "./raster/series.js";
 import { RasterSeriesView } from "./raster/series-view.js";
@@ -963,6 +968,7 @@ async function initializeCatalog(
     let latestHistogramPresentation = null;
     const mapLayerStackView = new MapLayerStackView(document, { allowRemoval: !isSharedViewer });
     let rasterClips = null;
+    let heatMap = null;
     const mapLegend = new OnMapLegend(L, leafletMap, {
         toggleButton: document.querySelector("#toggle-map-legend"),
         onRestoreRequested: () => mapInspection.showToolActions("#toggle-map-legend"),
@@ -1027,6 +1033,7 @@ async function initializeCatalog(
                 return;
             }
             const calculationLayers = layers.filter(layer => layer.capabilities?.calculations);
+            heatMap?.setLayers(calculationLayers.filter(layer => layer.source));
             rasterClips?.syncLayerDownloads(calculationLayers);
             refreshCatalogMapAction();
             uploadsDialog?.syncMapActions();
@@ -1082,6 +1089,56 @@ async function initializeCatalog(
     const processingApi = new ProcessingApiClient();
     showQueueActivity(document, processingApi);
     const processingJobs = new ProcessingJobs(processingApi);
+    /** Read the same whole-layer sample for cutoffs, histogram bars, and a zoomed histogram window.
+     * @param {Object} source Original raster identity. @param {AbortSignal} signal Reader cancellation.
+     * @param {number[]|null} [range] Optional inclusive display range. @return {Promise<Object>} Raster statistics.
+     */
+    const heatStatistics = (source, signal, range = null) => requestRasterStatistics(
+        () => loadRasterStatistics(source, {kind: "wholeRaster"}, signal, globalThis.fetch, null, range), signal);
+    const heatView = new HeatMapView({doc: document,
+        edit: (action, value, key) => heatMap.edit(action, value, key),
+        leave: () => {
+            const minimized = mapInspection.minimized;
+            heatMap.exit();
+            mapInspection.showToolActions("#open-heat-map");
+            if (minimized) document.querySelector("#toggle-map-inspection-dock").click();
+        },
+        open: () => { document.querySelector("#open-heat-map").click(); document.querySelector("#heat-overall").focus(); },
+        loadWindow: async (source, range, signal) => (await heatStatistics(source, signal, range)).windowHistogram,
+    });
+    heatMap = new HeatMapController({api: processingApi, view: heatView, loadStatistics: heatStatistics,
+        viewport: () => {
+            const b = leafletMap.getBounds(), crs = leafletMap.options.crs;
+            try {
+                const area = captureMapViewportArea({west:b.getWest(), east:b.getEast(), south:b.getSouth(), north:b.getNorth()});
+                return {bounds:area.selectedBounds, pixelSize:2 * Math.PI * crs.projection.R / crs.scale(leafletMap.getZoom())};
+            } catch { return null; }
+        },
+        publish: (source, signal) => publishRasterSource(source, globalThis.fetch, signal),
+        prepare: async (layers, signal) => {
+            if (!await compositeLeafletRenderer.prepare(layers, signal)) throw new Error("Heat map tiles could not be drawn. Retry the heat map.");
+        },
+        display: layers => leafletLayers.setDisplayOverride(layers),
+    });
+    /** Honor the map author's choice of runnable models.
+     * @return {void} */
+    const updateHeatAvailability = () => heatMap.setAvailable(visitorAvailability.runModels &&
+        (visitorAvailability.allowedModelIds === null || visitorAvailability.allowedModelIds.includes("raster-calculator")));
+    updateHeatAvailability();
+    heatMap.setLayers(mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations && layer.source));
+    mapInspection.subscribeActiveTool(tool => heatMap.setPanel(tool === "heat-map"));
+    leafletMap.on("moveend", () => heatMap.schedule());
+    const heatBar = document.querySelector("#heat-mode-bar");
+    const heatMapResize = new ResizeObserver(() => {
+        document.querySelector("#app").style.setProperty("--heat-bar-height", heatBar.offsetHeight + "px");
+        leafletMap.invalidateSize({animate:false});
+    });
+    heatMapResize.observe(heatBar);
+    heatMapResize.observe(leafletMap.getContainer());
+    leafletMap.once("unload", () => { heatMapResize.disconnect(); heatMap.exit(); });
+    document.querySelector("#toggle-map-inspection-dock").addEventListener("click", () => {
+        if (heatMap.active) document.querySelector("#heat-edit-mode").focus({preventScroll:true});
+    });
     outputLayers = new ModelOutputLayers({
         api: processingApi,
         onRunObserved: job => processingJobs.accept(job),
@@ -2063,6 +2120,7 @@ async function initializeCatalog(
         applyMapHeading,
         applyVisitorControls: settings => {
             visitorAvailability = resolveVisitorControls(settings);
+            updateHeatAvailability();
             pointInspection.setAvailability(visitorAvailability);
             const { styleEditing } = visitorAvailability;
             rasterVisualization.setStyleEditingEnabled(styleEditing);
