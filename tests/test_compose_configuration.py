@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from xml.etree import ElementTree
 
 import yaml
 
@@ -165,6 +166,27 @@ def test_app_and_geoserver_refuse_a_writable_scan_mount() -> None:
     assert '/proc/self/mountinfo' in guard
     assert '/scan-source ro(,| )' in guard
     assert 'exec "$@"' in guard
+
+
+def test_geoserver_builders_mirror_only_maven_central() -> None:
+    """Share the Central mirror across builders and leave OSGeo alone."""
+    root = COMPOSE_PATH.parent
+    dockerfile = (root / "Dockerfile.geoserver").read_text(encoding="utf-8")
+    base = dockerfile.partition("FROM geoserver-maven AS ")[0]
+    assert "COPY geoserver/maven-settings.xml /root/.m2/settings.xml" in base
+    for target in (
+        "reader-assessment-builder",
+        "imagen-nodata-builder",
+        "longitude-wrap-builder",
+    ):
+        assert f"FROM geoserver-maven AS {target}" in dockerfile
+
+    settings = ElementTree.parse(root / "geoserver/maven-settings.xml")
+    (mirror,) = settings.findall("{*}mirrors/{*}mirror")
+    assert mirror.findtext("{*}mirrorOf") == "central"
+    assert mirror.findtext("{*}url") == (
+        "https://maven-central.storage-download.googleapis.com/maven2/"
+    )
 
 
 def test_geoserver_requires_supported_vector_datastore_modules(

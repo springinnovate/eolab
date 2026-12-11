@@ -1,19 +1,42 @@
-/* Reserve a persistent strip above both the map and its tools. */
+/* Both mode bars reserve space outside the map and its tools. */
 body:has(#heat-mode-bar:not([hidden])) { display: flex; flex-direction: column; }
 body:has(#heat-mode-bar:not([hidden])) #app { position: relative; flex: 1; min-height: 0; transform: translateZ(0); }
-#heat-mode-bar:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding: 7px 14px;
+.heat-mode-bar:not([hidden]) { display: flex; flex: none; align-items: center; gap: 4px 14px; padding: 7px 14px;
   background: var(--surface-selected); border-inline-start: 4px solid var(--brand); border-bottom: 1px solid var(--border-1); }
-#heat-mode-bar .map-filter-layer { color: var(--brand-press); }
-#heat-mode-bar .map-filter-information { flex: 1 1 175px; }
-#heat-mode-bar .map-filter-summary, #heat-mode-status { font-size: var(--font-size-support); }
-#heat-mode-status { color: var(--text-2); }
-#heat-mode-bar .map-filter-actions { margin-inline-start: auto; }
-body:has(#heat-mode-bar:not([hidden])) .on-map-legend { display: none; }
-#heat-map-key { position: absolute; z-index: 900; bottom: calc(var(--timeline-clearance) + 4px);
-  left: var(--map-controls-left, 0px); max-width: min(31rem, 100%); padding: 5px 9px;
-  background: var(--surface-2); border: 1px solid var(--border-1); border-radius: var(--radius); pointer-events: none; }
-#heat-map-key .map-layer-legend-list { display: flex; flex-wrap: wrap; gap: 2px 10px; }
-#heat-map-key .map-layer-legend-list li { display: flex; align-items: center; gap: 3px; }
+.heat-mode-bar .map-filter-layer { color: var(--brand-press); }
+.heat-mode-bar .map-filter-information { flex: 1 1 175px; }
+.heat-mode-bar .map-filter-summary, .heat-mode-feedback { font-size: var(--font-size-support); }
+.heat-mode-feedback { flex: 1 1 175px; min-width: 0; text-align: end; color: var(--text-2); }
+.heat-mode-status, .heat-mode-timing { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.heat-mode-bar .map-filter-actions { margin-inline-start: auto; flex-shrink: 0; }
+#heat-map-progress:not([hidden]) {
+  position: absolute; z-index: 800; inset: 0 var(--inspection-space) var(--map-bottom-clearance, 0px) var(--map-controls-left, 0px);
+  display: grid; place-items: center; pointer-events: none;
+}
+.heat-map-progress-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 9px;
+  max-width: calc(100% - 12px); padding: 7px 12px; border: 1px solid var(--border-1);
+  border-radius: var(--radius); background: var(--surface-2); color: var(--text-1); box-shadow: var(--elevation-panel);
+}
+.heat-map-progress-card::before {
+  content: ""; grid-row: span 2; width: 1.15rem; height: 1.15rem; border: 2px solid var(--border-1);
+  border-top-color: var(--brand); border-radius: 50%; animation: calculation-spin .8s linear infinite;
+}
+#heat-map-progress-time { color: var(--text-2); font-size: var(--font-size-support); font-variant-numeric: tabular-nums; }
+@media (max-width: 1199px) {
+  #app:not(.is-control-panel-collapsed) #heat-map-progress { align-items: start; padding-top: 4px; }
+  .heat-map-progress-card { padding: 4px 9px; font-size: var(--font-size-support); }
+}
+@media (max-width: 700px) {
+  #app:not(.is-control-panel-collapsed) #heat-map-progress { padding-top: 2px; }
+  .heat-map-progress-card { display: flex; gap: 6px; padding: 2px 7px; font-size: 12px; line-height: 1.25; }
+  .heat-map-progress-card::before { width: 13px; height: 13px; flex: none; }
+  #heat-map-progress-time { font-size: inherit; white-space: nowrap; }
+  #app:not(.is-control-panel-collapsed):not([data-inspection-expanded="true"]) #heat-map-progress { top: 48%; align-items: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .heat-map-progress-card::before { animation: none; }
+}
 #heat-map-page .heat-cutoff { grid-template-columns: minmax(0, 1fr) 5.5em; align-items: end; }
 #heat-map-page :is(.heat-layer-pager, .heat-minimum) { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; }
 #heat-page-range { margin-inline-end: auto; font-size: var(--font-size-support); }
@@ -25,9 +48,9 @@ body:has(#heat-mode-bar:not([hidden])) .on-map-legend { display: none; }
 #heat-map-page .raster-histogram-summary-select[aria-expanded="true"]::after { content: "▾"; }
 #heat-map-page :is(.heat-detail,.heat-custom,.heat-chart) { display: grid; gap: 5px; min-width: 0; }
 #heat-map-page .raster-histogram-threshold-marker { cursor: ew-resize; touch-action: none; }
-#heat-map-page [hidden], #heat-mode-bar [hidden] { display: none; }
+#heat-map-page [hidden], .heat-mode-bar [hidden] { display: none; }
 @media (max-width: 600px) {
-  #heat-mode-bar:not([hidden]) { padding: 4px 6px; gap: 2px 6px; }
-  #heat-mode-bar .map-filter-information { flex-basis: 138px; }
-  #heat-mode-status { width: 100%; order: 1; }
+  .heat-mode-bar:not([hidden]) { flex-wrap: wrap; padding: 4px 6px; gap: 2px 6px; }
+  .heat-mode-bar .map-filter-information { flex-basis: 138px; }
+  .heat-mode-feedback { flex-basis: 100%; order: 1; min-height: 2lh; text-align: start; }
 }

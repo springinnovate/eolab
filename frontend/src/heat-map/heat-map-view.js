@@ -5,7 +5,21 @@ import {clearRasterHistogramChart, renderRasterHistogramChart} from "../raster/h
 import {formatHistogramMagnitude} from "../raster/histogram-axes.js";
 import {DEFAULT_RASTER_STYLE, RASTER_COLOR_PALETTES} from "../raster/style.js";
 import {heatCutoff} from "./heat-map-calculation.js";
-import {buildLegendContents} from "../map-layers/legend-view.js";
+
+/** Reserve both mode bars in the map layout and notify the map when its drawable area changes.
+ * @param {HTMLElement} map Map canvas container between the matching bars.
+ * @param {()=>void} invalidateSize Refresh the map's viewport measurements.
+ * @return {ResizeObserver} Disconnect this observer when the map is removed.
+ */
+export function observeHeatMapViewport(map, invalidateSize) {
+    const doc = map.ownerDocument, topBar = doc.getElementById("heat-mode-bar"), app = doc.getElementById("app");
+    const observer = new ResizeObserver(() => {
+        app.style.setProperty("--heat-bar-height", topBar.offsetHeight + "px");
+        invalidateSize();
+    });
+    observer.observe(topBar); observer.observe(map);
+    return observer;
+}
 
 /** Bind range and number inputs to one cutoff while allowing an unfinished number to be typed.
  * @param {HTMLInputElement} range Slider. @param {HTMLInputElement} number Numeric input.
@@ -16,7 +30,7 @@ function bindPair(range, number, change, restore) {
     number.addEventListener("blur", restore);
 }
 
-/** Manage the six visible rows, persistent mode indicator, and one expanded histogram. */
+/** Present the cutoff controls, one expanded histogram and matching mode bars above and below the map. */
 export class HeatMapView {
     /** @param {{doc:Document,edit:(action:string,value:number|string|boolean,key?:string)=>void,leave:()=>void,open:()=>void,
      * loadWindow:(source:Object,range:number[],signal:AbortSignal)=>Promise<Object>}} options Native DOM, tool actions and histogram recount.
@@ -24,10 +38,18 @@ export class HeatMapView {
     constructor({doc, edit, leave, open, loadWindow}) {
         Object.assign(this, {doc, edit, loadWindow});
         this.get = id => doc.getElementById(id);
-        this.cards = new Map(); this.chart = null; this.legendEntries = null;
+        this.cards = new Map(); this.chart = null;
         const by = this.get;
-        by("heat-edit-mode").addEventListener("click", open);
-        by("heat-exit-mode").addEventListener("click", leave);
+        const template = by("heat-mode-controls");
+        this.bars = Array.from(doc.querySelectorAll(".heat-mode-bar"), bar => {
+            bar.replaceChildren(template.content.cloneNode(true));
+            const editButton = bar.querySelector(".heat-mode-edit"), status = bar.querySelector(".heat-mode-status");
+            editButton.addEventListener("click", open);
+            bar.querySelector(".heat-mode-exit").addEventListener("click", leave);
+            if (bar.id === "heat-mode-bar") status.setAttribute("role", "status");
+            return {bar, editButton, status, summary: bar.querySelector(".map-filter-summary"), timing: bar.querySelector(".heat-mode-timing")};
+        });
+        this.timingInterval = null; this.timingStart = null; this.previousDuration = null;
         bindPair(by("heat-overall"), by("heat-overall-number"), n => edit("overall", n),
             () => { by("heat-overall-number").value = this.state.overall; });
         for (const [id, step] of [["heat-next-page", 1], ["heat-previous-page", -1]]) {
@@ -130,25 +152,51 @@ export class HeatMapView {
         }
     }
 
-    /** Draw the map indicator independently of the form, with an exact legend for the displayed result.
-     * @param {Object} state Current heat map controller. @return {void} */
+    /** Update the elapsed clock on the map and show the last completed calculation's duration in both bars.
+     * @param {number|null} start Monotonic start time in milliseconds, or null after completion or cancellation.
+     * @param {number|null} previousMs Duration of the previous displayed calculation, if available.
+     * @return {void}
+     */
+    showUpdateTime(start, previousMs) {
+        if (start === this.timingStart && previousMs === this.previousDuration) return;
+        this.timingStart = start; this.previousDuration = previousMs;
+        clearInterval(this.timingInterval);
+        const previous = previousMs === null ? "" : "Last update took " +
+            (previousMs < 1000 ? "under 1 s" : Math.round(previousMs / 1000) + " s");
+        const update = () => {
+            const elapsed = start === null ? "" : Math.floor((performance.now() - start) / 1000) + " s elapsed";
+            const text = [elapsed, previous].filter(Boolean).join(" · ");
+            for (const {timing} of this.bars) timing.textContent = text;
+            this.get("heat-map-progress-time").textContent = elapsed;
+        };
+        update();
+        this.timingInterval = start === null ? null : setInterval(update, 1000);
+    }
+
+    /** Update the on-map progress and both mode bars independently of the cutoff panel.
+     * @param {import("./heat-map-controller.js").HeatMapController} state Current cutoffs, map mode and displayed result. @return {void} */
     render(state) {
         this.state = state;
         const by = this.get, included = state.rows.filter(row => row.included).length;
+        const updating = state.active && state.updateStartedAt !== null;
+        by("heat-map-progress").hidden = !updating;
+        if (updating) by("heat-map-progress-stage").textContent = state.message;
+        const message = updating && state.shown ? state.message + " · Showing the previous result" : state.message;
         by("open-heat-map").hidden = !state.available;
-        by("heat-mode-bar").hidden = !state.active;
-        by("heat-edit-mode").hidden = state.panel;
         const summary = included ? included + (included === 1 ? " raster included" : " rasters included") : "No rasters included";
-        by("heat-mode-summary").textContent = summary + " · Individual layers hidden";
-        if (by("heat-mode-status").textContent !== state.message) by("heat-mode-status").textContent = state.message;
-        by("heat-retry").hidden = !state.error;
-        if (state.entries !== this.legendEntries) {
-            this.legendEntries = state.entries;
-            const key = by("heat-map-key");
-            key.replaceChildren();
-            if (state.entries.length) key.append(buildLegendContents(this.doc, {kind: "categories", label: "Matching layers", entries: state.entries}, 1));
-            key.hidden = !state.entries.length;
+        for (const {bar, editButton, summary: count, status} of this.bars) {
+            bar.hidden = !state.active;
+            editButton.hidden = state.panel;
+            count.textContent = summary + " · Individual layers hidden";
+            if (status.textContent !== message) {
+                status.textContent = message;
+                status.title = message;
+            }
         }
+        this.showUpdateTime(state.updateStartedAt, state.shown ? state.lastUpdateMs : null);
+        by("heat-error").hidden = !state.error;
+        if (state.error) by("heat-error").textContent = state.message;
+        by("heat-retry").hidden = !state.error;
         const start = state.page * 6, listed = state.panel && state.active ? state.rows.slice(start, start + 6) : [];
         if (this.chart && !listed.some(row => row === this.chart.row && row.key === state.openKey)) { this.chart.dispose(); this.chart = null; }
         if (!state.panel || !state.active) return;

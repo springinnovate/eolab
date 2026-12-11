@@ -103,7 +103,7 @@ import { loadRasterStatistics, loadSamplingBoxPreview } from "./raster/analysis-
 import { requestRasterStatistics } from "./raster/statistics-request.js";
 import { publishRasterSource } from "./raster/api.js";
 import { HeatMapController } from "./heat-map/heat-map-controller.js";
-import { HeatMapView } from "./heat-map/heat-map-view.js";
+import { HeatMapView, observeHeatMapViewport } from "./heat-map/heat-map-view.js";
 import "./heat-map/heat-map.css";
 import { RasterSeriesCalculations } from "./processing/raster-series-calculations.js";
 import { RasterSeriesController } from "./raster/series.js";
@@ -747,6 +747,7 @@ function renderCatalogItemInspector(
  * @param {() => void} [onLayoutChange=() => {}] Updates map size after editing-mode layout changes.
  * @param {(options:import("./eomap-layout-controller.js").WorkspacePanelOptions)=>void}
  * [onWorkspaceOptionsChange=() => {}] Applies visitor panel choices before restoring sources.
+ * @param {(locked:boolean)=>void} [onDataPanelLockChange=() => {}] Suspends or restores editing in the data workspace.
  * @return {Promise<Function>} Function that reloads the active catalog search.
  * @throws {TypeError} If the rendering-workspace callback is not callable.
  */
@@ -759,7 +760,8 @@ async function initializeCatalog(
     onRenderingWorkspaceRequested = () => {},
     onCatalogWorkspaceRequested = () => {},
     onLayoutChange = () => {},
-    onWorkspaceOptionsChange = () => {}
+    onWorkspaceOptionsChange = () => {},
+    onDataPanelLockChange = () => {}
 ) {
     if (
         typeof onRenderingWorkspaceRequested !== "function" ||
@@ -1124,6 +1126,10 @@ async function initializeCatalog(
         loadWindow: async (source, range, signal) => (await heatStatistics(source, signal, range)).windowHistogram,
     });
     heatMap = new HeatMapController({api: processingApi, view: heatView, loadStatistics: heatStatistics,
+        onModeChange: active => {
+            if (active) layerStyleEditor?.close({focusOpener:false});
+            onDataPanelLockChange(active);
+        },
         viewport: () => {
             const b = leafletMap.getBounds(), crs = leafletMap.options.crs;
             try {
@@ -1135,7 +1141,10 @@ async function initializeCatalog(
         prepare: async (layers, signal) => {
             if (!await compositeLeafletRenderer.prepare(layers, signal)) throw new Error("Heat map tiles could not be drawn. Retry the heat map.");
         },
-        display: layers => leafletLayers.setDisplayOverride(layers),
+        display: (layers, legend) => {
+            leafletLayers.setDisplayOverride(layers);
+            mapLegend.setDisplayLegend(layers !== null, legend);
+        },
     });
     /** Honor the map author's choice of runnable models.
      * @return {void} */
@@ -1145,16 +1154,10 @@ async function initializeCatalog(
     heatMap.setLayers(mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations && layer.source));
     mapInspection.subscribeActiveTool(tool => heatMap.setPanel(tool === "heat-map"));
     leafletMap.on("moveend", () => heatMap.schedule());
-    const heatBar = document.querySelector("#heat-mode-bar");
-    const heatMapResize = new ResizeObserver(() => {
-        document.querySelector("#app").style.setProperty("--heat-bar-height", heatBar.offsetHeight + "px");
-        leafletMap.invalidateSize({animate:false});
-    });
-    heatMapResize.observe(heatBar);
-    heatMapResize.observe(leafletMap.getContainer());
+    const heatMapResize = observeHeatMapViewport(leafletMap.getContainer(), () => leafletMap.invalidateSize({animate:false}));
     leafletMap.once("unload", () => { heatMapResize.disconnect(); heatMap.exit(); });
     document.querySelector("#toggle-map-inspection-dock").addEventListener("click", () => {
-        if (heatMap.active) document.querySelector("#heat-edit-mode").focus({preventScroll:true});
+        if (heatMap.active) document.querySelector("#heat-mode-bar .heat-mode-edit").focus({preventScroll:true});
     });
     outputLayers = new ModelOutputLayers({
         api: processingApi,
@@ -3539,7 +3542,8 @@ async function startApplication() {
         () => layoutController.showWorkspace("map-layers"),
         () => layoutController.showWorkspace("catalog"),
         () => layoutController.notifyLayoutChange(),
-        options => layoutController.setWorkspaceOptions(options)
+        options => layoutController.setWorkspaceOptions(options),
+        locked => layoutController.setDataPanelLocked(locked)
     );
     if (!isSharedViewer) await initializeScanner(refreshCatalog);
 }

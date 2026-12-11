@@ -88,7 +88,9 @@ export class OnMapLegend {
         this.chooser.append(summary, this.choices);
         this.contents = this.document.createElement("div");
         this.contents.className = "on-map-legend-entries";
-        this.body.append(this.chooser, this.contents);
+        this.displayContents = this.document.createElement("div");
+        this.displayContents.hidden = true;
+        this.body.append(this.chooser, this.contents, this.displayContents);
         this.root.append(header, this.body);
         this.onToggle = () => {
             this.visible = !this.visible;
@@ -213,6 +215,22 @@ export class OnMapLegend {
         this.updateLayout();
     }
 
+    /** Show the displayed result's key in the same map legend, preserving ordinary layer choices and disclosures.
+     * @param {boolean} active Whether a temporary result has replaced the ordinary map layers.
+     * @param {LayerLegend|null} [legend=null] Key for the visible result, or null while there are no result tiles.
+     * @return {void}
+     */
+    setDisplayLegend(active, legend = null) {
+        const focused = this.document.activeElement;
+        if (active && (this.chooser.contains(focused) || this.contents.contains(focused))) this.collapse.focus({preventScroll: true});
+        this.chooser.hidden = active;
+        this.contents.hidden = active;
+        this.displayContents.hidden = !active || !legend;
+        this.displayContents.replaceChildren();
+        if (active && legend) this.displayContents.append(buildLegendContents(this.document, legend, 1, true));
+        this.updateLayout();
+    }
+
     /** Show or hide the legend and label its command in the map tool chooser. @return {void} */
     refreshVisibility() {
         this.root.hidden = !this.visible;
@@ -236,8 +254,9 @@ export class OnMapLegend {
         const available = Math.max(80, Math.min(660, width - (width >= 900 ? 400 : 40)));
         const toolbarMargin = width < 900 ? "calc(var(--map-tools-top-offset, 0px) + var(--map-tools-height, 0px) + 10px)" : "10px";
         const topMargin = `max(${toolbarMargin}, var(--map-controls-top-clearance, 0px))`;
-        const contentHeight = [...this.contents.children].reduce((total, node) => total + node.offsetHeight + 12, 0);
-        const columns = Math.min(Math.max(1, this.contents.childElementCount),
+        const contents = this.contents.hidden ? this.displayContents : this.contents;
+        const contentHeight = [...contents.children].reduce((total, node) => total + node.offsetHeight + 12, 0);
+        const columns = Math.min(Math.max(1, contents.childElementCount),
             Math.max(1, Math.floor(available / 216)),
             Math.max(1, Math.ceil(contentHeight / Math.max(180, height * 0.45))));
         this.root.style.maxWidth = `min(${available}px, var(--map-controls-max-width, 100vw))`;

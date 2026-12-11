@@ -35,13 +35,13 @@ try {
         if (await tools.isVisible()) await tools.click();
     }
     await open.click();
-    const bar=page.locator("#heat-mode-summary"), status=page.locator("#heat-mode-status");
+    const bar=page.locator("#heat-mode-bar"), status=bar.locator(".heat-mode-status");
     assert.ok(view.layers.length >= 21, "Use a saved map with at least 21 numeric raster layers.");
-    await page.waitForFunction(expected => parseInt(document.querySelector("#heat-mode-summary")?.textContent,10) === expected, view.layers.length);
+    await page.waitForFunction(expected => parseInt(document.querySelector("#heat-mode-bar .map-filter-summary")?.textContent,10) === expected, view.layers.length);
     /** Wait for the current result or surface its actual application error.
      * @return {Promise<number>} Browser timestamp after the compositor has had a foreground paint opportunity. */
     async function ready() {
-        await page.waitForFunction(()=>document.querySelector("#heat-mode-status")?.textContent==="Heat map up to date" ||
+        await page.waitForFunction(()=>document.querySelector("#heat-mode-bar .heat-mode-status")?.textContent==="Heat map up to date" ||
             document.querySelector("#heat-retry")?.hidden===false);
         assert.equal(await status.textContent(),"Heat map up to date");
         return page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(performance.now())))));
@@ -64,7 +64,7 @@ try {
         });
     }
     let prior=await drawn();assert.ok(prior.plan && prior.tiles>0,"No painted GeoServer tiles.");
-    const initial=await bar.textContent(), measurements=[];
+    const initial=await bar.locator(".map-filter-summary").textContent(), measurements=[];
     /** Measure one committed control change through paint and check that a different result is visible.
      * @param {string} action Type of edit. @param {import("playwright").Locator} control Input to change.
      * @param {number|string} value New control value. @return {Promise<void>} Completes after verifying drawn pixels. */
@@ -116,8 +116,8 @@ try {
             ...summarize(times)}));
     }
     await page.locator("#toggle-map-inspection-dock").click();
-    await page.locator("#heat-edit-mode").waitFor();
-    await page.locator("#heat-exit-mode").click();
+    await bar.locator(".heat-mode-edit").waitFor();
+    await bar.locator(".heat-mode-exit").click();
     await page.locator("#heat-mode-bar").waitFor({state:"hidden"});
     const hasVisibleInputs = view.layers.some(layer => layer.visible && layer.opacity > 0);
     await page.waitForFunction(({oldPlan, hasVisibleInputs}) => {

@@ -222,6 +222,10 @@ export class EomapLayoutController {
             documentContext,
             "#eomap-operational-status-region"
         );
+        this.dataPanelLocked = false;
+        this.workspaceNotice = requireLayoutElement(documentContext, "#workspace-lock-notice");
+        this.dataControls = [requireLayoutElement(documentContext, "#eomap-tools-workbench"),
+            this.operationalRegion, requireLayoutElement(documentContext, ".panel-footer"), this.layerActionsMenu];
         this.operationalToggle = requireLayoutElement(
             documentContext,
             "#toggle-operational-status"
@@ -284,6 +288,28 @@ export class EomapLayoutController {
         this.#synchronizeWorkspacePresentation();
         this.#synchronizeControlPanelPresentation();
         this.#scheduleMapInvalidation();
+    }
+
+    /** Cover the data controls and suspend their pointer, keyboard and compact-menu access.
+     * The panel header remains usable. Unlocking restores the mounted destination and its controls.
+     * @param {boolean} locked Whether the current map display is using the data workspace read-only.
+     * @return {void}
+     */
+    setDataPanelLocked(locked) {
+        if (locked === this.dataPanelLocked) return;
+        this.dataPanelLocked = locked;
+        const focused = this.documentContext.activeElement;
+        const moveFocus = locked && this.dataControls.some(element => element.contains(focused));
+        if (locked) {
+            for (const popover of this.controlPanelElement.querySelectorAll(":popover-open")) popover.hidePopover();
+            this.controlPanelElement.setAttribute("aria-describedby", "workspace-lock-notice");
+        } else {
+            this.controlPanelElement.removeAttribute("aria-describedby");
+        }
+        for (const element of this.dataControls) element.inert = locked;
+        this.workspaceNotice.hidden = !locked;
+        this.#synchronizeControlPanelPresentation();
+        if (moveFocus) (this.controlPanelIsCollapsed ? this.openPanelButton : this.collapsePanelButton).focus();
     }
 
     /** Read the preferred destination from this browser's previous map visit.
@@ -360,7 +386,7 @@ export class EomapLayoutController {
         if (index < 0) {
             throw new RangeError(`Unknown EOMap workspace: ${name}`);
         }
-        if (!this.workspaceDisclosures[index].isAvailable) return;
+        if (this.dataPanelLocked || !this.workspaceDisclosures[index].isAvailable) return;
         if (this.controlPanelIsCollapsed) {
             this.controlPanelIsCollapsed = false;
             this.#synchronizeControlPanelPresentation();
@@ -506,7 +532,7 @@ export class EomapLayoutController {
      */
     #selectWorkspace(index, moveFocus) {
         const { configuration, isAvailable, toggle } = this.workspaceDisclosures[index];
-        if (!isAvailable) return;
+        if (this.dataPanelLocked || !isAvailable) return;
         if (this.activeWorkspace !== configuration.name) {
             this.activeWorkspace = configuration.name;
             this.#synchronizeWorkspacePresentation();
@@ -588,7 +614,7 @@ export class EomapLayoutController {
         const focused = this.documentContext.activeElement;
         const unavailable = !this.allowAddData && !this.allowMapContents;
         const collapsed = this.controlPanelIsCollapsed || unavailable;
-        const compactLayerActions = collapsed && this.allowMapContents;
+        const compactLayerActions = collapsed && this.allowMapContents && !this.dataPanelLocked;
         const focusOnLayerActions = this.layerActionsMenu.contains(focused) || focused === this.layerActionsOpener;
         this.layerActionsMenu.hidePopover();
         this.layerActionsOpener.hidden = !compactLayerActions;

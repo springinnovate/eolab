@@ -1,9 +1,13 @@
-FROM maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82 AS reader-assessment-builder
+FROM maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82 AS geoserver-maven
 
 WORKDIR /build
+# Keep repository IDs consistent when CI runs the reader tests offline.
+COPY geoserver/maven-settings.xml /root/.m2/settings.xml
+
+
+FROM geoserver-maven AS reader-assessment-builder
 
 COPY geoserver/reader-assessment/pom.xml ./pom.xml
-# All three modules resolve from Maven Central and the OSGeo repository in their POMs.
 RUN mvn --batch-mode --no-transfer-progress --ignore-transitive-repositories dependency:go-offline
 
 COPY geoserver/reader-assessment/src/ ./src/
@@ -12,16 +16,14 @@ COPY tests/fixtures/vectors/ /tests/fixtures/vectors/
 RUN mvn --batch-mode --no-transfer-progress --ignore-transitive-repositories package
 
 
-FROM maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82 AS imagen-nodata-builder
+FROM geoserver-maven AS imagen-nodata-builder
 
-WORKDIR /build
 COPY geoserver/imagen-nodata-fix/ ./
 RUN mvn --batch-mode --no-transfer-progress --ignore-transitive-repositories clean verify
 
 
-FROM maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82 AS longitude-wrap-builder
+FROM geoserver-maven AS longitude-wrap-builder
 
-WORKDIR /build
 COPY geoserver/longitude-wrap-fix/ ./
 RUN mvn --batch-mode --no-transfer-progress --ignore-transitive-repositories clean verify
 
