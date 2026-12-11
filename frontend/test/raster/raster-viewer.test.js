@@ -6400,6 +6400,23 @@ test("temporal time changes retain the row and style while late publication cann
         assert.equal(record.state.rasterStyle.minimum, -20);
         assert.equal(record.state.rasterStyle.maximum, 20);
         assert.equal(fixture.viewer.exportTemporal(record).temporalSource.time, "2020-01-01T02:00:00Z");
+        const source = {kind: "runArtifact", jobId: "a".repeat(32), artifactId: "b".repeat(32)};
+        fixture.viewer.showTemporalRange(record.entry.key,
+            {source, bbox: record.state.item.bbox, capabilities: {pixels: true, statistics: true}}, "Mean · January", new AbortController().signal);
+        assert.deepEqual(fixture.mapLayers.snapshots()[0].source, source, "Range analysis is available before map publication");
+        requests[2].resolve({layerName: "eolab:mean", bbox: record.state.item.bbox});
+        await flushPromises();
+        const [snapshot] = fixture.mapLayers.snapshots();
+        assert.equal(fixture.mapLayers.retainedRecords.length, 1);
+        assert.equal(snapshot.key, record.entry.key);
+        assert.deepEqual(snapshot.source, source, "Pixel and statistics requests use the aggregate");
+        assert.deepEqual(snapshot.timeline.range, {id: source.jobId, label: "Mean · January"});
+        assert.equal(snapshot.sourceOrigin, "catalog");
+        assert.equal(snapshot.opacity, .45);
+        assert.equal(record.state.rasterStyle.minimum, -20);
+        fixture.viewer.restoreTemporalObservation(record.entry.key);
+        assert.equal(record.publication.layerName, "eolab:new");
+        assert.equal(record.state.item.source.time, "2020-01-01T02:00:00Z");
     } finally {fixture.destroy();}
 });
 

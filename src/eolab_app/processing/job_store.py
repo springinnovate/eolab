@@ -50,6 +50,7 @@ from eolab_jobs.worker_claim import (
 from eolab_jobs.scheduling import request_scheduling_group
 
 UNFINISHED = ("queued", "running", "cancelling")
+VIEW_LEASE_SECONDS = 300
 
 
 def serialize_retained_metadata(value: dict[str, object] | None) -> Jsonb | None:
@@ -190,6 +191,7 @@ class PostgresJobStore:
         Version 28 allows live executor requests to wait for capacity without a deadline.
         Version 29 keeps private reusable attachments outside the public result metadata.
         Version 30 retains catalog permissions independently of input files and scratch data.
+        Version 32 gives view-only subscribers a renewable lifetime outside run history.
         An up-to-date database is checked without changing its contents.
 
         Raises:
@@ -198,7 +200,7 @@ class PostgresJobStore:
         """
 
         resources = files("eolab_jobs")
-        latest_version = 31
+        latest_version = 32
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("SELECT to_regnamespace('processing') AS namespace")
             if cursor.fetchone()["namespace"] is None:
@@ -635,6 +637,7 @@ class PostgresJobStore:
         outcomes: list[str | ProcessingError] = []
         new_jobs: list[tuple[Any, ...]] = []
         new_subscribers: list[tuple[Any, ...]] = []
+        view_subscribers: list[tuple[str, int]] = []
         new_inputs: list[tuple[Any, ...]] = []
         private_inputs: list[tuple[str, str]] = []
         documents = {
@@ -808,6 +811,8 @@ class PostgresJobStore:
                             "catalog_inputs": catalog_inputs,
                         }
                 group = expected.scheduling_group
+                if expected.view_only:
+                    view_subscribers.append((identifier, VIEW_LEASE_SECONDS))
                 if (
                     group is None
                     and (browser_group := request_scheduling_group.get()) is not None
@@ -853,6 +858,12 @@ class PostgresJobStore:
                     cursor.executemany(
                         "INSERT INTO processing.input_files(job_id,parent_id,run_id,artifact_id,sha256,bytes) VALUES (%s,%s,%s,%s,%s,%s)",
                         new_inputs,
+                    )
+                if view_subscribers:
+                    cursor.executemany(
+                        "INSERT INTO processing.view_leases(subscriber_id,expires_at) "
+                        "VALUES (%s,now()+%s*interval '1 second')",
+                        view_subscribers,
                     )
                 if private_inputs:
                     cursor.executemany(
@@ -1064,7 +1075,8 @@ class PostgresJobStore:
         """
         with self._transaction() as cursor:
             cursor.execute(
-                "SELECT * FROM processing.subscribed_jobs WHERE owner=%s AND status<>'deleted' "
+                "SELECT h.* FROM processing.subscribed_jobs h WHERE owner=%s AND status<>'deleted' "
+                "AND NOT EXISTS (SELECT FROM processing.view_leases WHERE subscriber_id=h.id) "
                 + ("AND operation=ANY(%s) " if operations is not None else "")
                 + "ORDER BY subscribed_at DESC LIMIT 50",
                 (owner, list(operations)) if operations is not None else (owner,),
@@ -1074,7 +1086,7 @@ class PostgresJobStore:
     def read_owned_jobs(
         self, owner: str, identifiers: list[str]
     ) -> list[dict[str, Any]]:
-        """Read requested session-owned jobs in one database query.
+        """Read requested session-owned jobs and renew any displayed preview for five minutes.
 
         Args:
             owner: Current session hash.
@@ -1085,6 +1097,13 @@ class PostgresJobStore:
             Foreign and nonexistent IDs are omitted.
         """
         with self._transaction() as cursor:
+            cursor.execute(
+                "UPDATE processing.view_leases v SET expires_at=now()+%s*interval '1 second' "
+                "FROM processing.job_subscribers s WHERE s.id=v.subscriber_id AND s.owner=%s "
+                "AND s.id=ANY(%s) AND s.status IS NULL AND v.expires_at>now() "
+                "AND v.expires_at<now()+%s*interval '1 second'",
+                (VIEW_LEASE_SECONDS, owner, identifiers, VIEW_LEASE_SECONDS - 30),
+            )
             cursor.execute(
                 "SELECT * FROM processing.subscribed_jobs WHERE owner=%s AND id=ANY(%s)",
                 (owner, identifiers),
@@ -1124,7 +1143,8 @@ class PostgresJobStore:
             raise ValueError("Invalid operation page limits")
         with self._transaction() as cursor:
             cursor.execute(
-                "SELECT * FROM processing.subscribed_jobs WHERE owner=%s "
+                "SELECT h.* FROM processing.subscribed_jobs h WHERE owner=%s "
+                "AND NOT EXISTS (SELECT FROM processing.view_leases WHERE subscriber_id=h.id) "
                 "AND operation=ANY(%s) AND status<>'deleted' "
                 + ("AND (created_at,id)<(%s,%s) " if before else "")
                 + "ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -1149,7 +1169,7 @@ class PostgresJobStore:
         Args:
             identifier: Caller-owned public job handle.
             owner: Current session hash.
-            delete: Delete a terminal handle instead of cancelling active work.
+            delete: Delete a terminal handle or release a view-only handle at any stage.
             undo_seconds: Optional deletion Undo window, from zero to sixty seconds.
                 Retried deletion requests preserve the original window.
 
@@ -1172,11 +1192,16 @@ class PostgresJobStore:
                     "job_not_found", "This processing job is unavailable.", 404
                 )
             if delete and row["status"] in UNFINISHED:
-                raise ProcessingError(
-                    "job_active",
-                    "Cancel this job and wait for it to stop before deleting it.",
-                    409,
+                cursor.execute(
+                    "SELECT FROM processing.view_leases WHERE subscriber_id=%s",
+                    (identifier,),
                 )
+                if undo_seconds or cursor.fetchone() is None:
+                    raise ProcessingError(
+                        "job_active",
+                        "Cancel this job and wait for it to stop before deleting it.",
+                        409,
+                    )
             if delete and row["status"] == "deleted":
                 return row
             if delete or row["status"] in UNFINISHED:
@@ -1193,16 +1218,8 @@ class PostgresJobStore:
                         identifier,
                     ),
                 )
-                cursor.execute(
-                    "UPDATE processing.jobs SET status=CASE "
-                    "WHEN status='queued' THEN 'cancelled' WHEN status='running' THEN 'cancelling' "
-                    "WHEN status='ready' THEN 'deleted' ELSE status END,updated_at=clock_timestamp() "
-                    "WHERE id=%s AND NOT EXISTS (SELECT 1 FROM processing.job_subscribers WHERE job_id=%s "
-                    "AND (status IS NULL OR deletion_undo_until>clock_timestamp())) RETURNING status",
-                    (row["job_id"], row["job_id"]),
-                )
-                stopped = cursor.fetchone()
-                if not delete and stopped and stopped["status"] == "cancelling":
+                stopped = self._stop_unobserved_jobs(cursor, [row["job_id"]])
+                if not delete and stopped == ["cancelling"]:
                     cursor.execute(
                         "UPDATE processing.job_subscribers SET status='cancelling' WHERE id=%s",
                         (identifier,),
@@ -1211,6 +1228,27 @@ class PostgresJobStore:
                 "SELECT * FROM processing.subscribed_jobs WHERE id=%s", (identifier,)
             )
             return cursor.fetchone()
+
+    @staticmethod
+    def _stop_unobserved_jobs(cursor: Any, identifiers: list[str]) -> list[str]:
+        """Stop work or withdraw files once the last subscriber and undo hold are gone.
+
+        Args:
+            cursor: Cursor holding the Processing lifecycle lock.
+            identifiers: Internal job IDs whose subscriber just left.
+
+        Returns:
+            New states for jobs without a remaining subscriber.
+        """
+        cursor.execute(
+            "UPDATE processing.jobs j SET status=CASE "
+            "WHEN status='queued' THEN 'cancelled' WHEN status='running' THEN 'cancelling' "
+            "WHEN status='ready' THEN 'deleted' ELSE status END,updated_at=clock_timestamp() "
+            "WHERE id=ANY(%s) AND NOT EXISTS (SELECT FROM processing.job_subscribers s WHERE s.job_id=j.id "
+            "AND (s.status IS NULL OR s.deletion_undo_until>clock_timestamp())) RETURNING status",
+            (identifiers,),
+        )
+        return [row["status"] for row in cursor.fetchall()]
 
     def resolve_deletion(
         self, identifier: str, owner: str, deletion_id: str, restore: bool
@@ -1946,6 +1984,15 @@ class PostgresJobStore:
 
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("DELETE FROM processing.transfers WHERE expires_at<=now()")
+            cursor.execute(
+                "WITH expired AS (DELETE FROM processing.view_leases WHERE expires_at<=now() "
+                "RETURNING subscriber_id) UPDATE processing.job_subscribers s "
+                "SET status='deleted',updated_at=clock_timestamp() FROM expired "
+                "WHERE s.id=expired.subscriber_id AND s.status IS DISTINCT FROM 'deleted' RETURNING s.job_id"
+            )
+            abandoned = [row["job_id"] for row in cursor.fetchall()]
+            if abandoned:
+                self._stop_unobserved_jobs(cursor, abandoned)
             self._delete_old_job_records(cursor)
             cursor.execute(
                 "DELETE FROM processing.job_turns t WHERE started_at < now()-interval '1 day' "

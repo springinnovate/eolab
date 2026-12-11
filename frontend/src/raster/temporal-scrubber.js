@@ -16,9 +16,9 @@ export class TemporalScrubber {
      * @param {{read:()=>string|null,write:(value:string)=>boolean}} [actions.storage] Browser visibility preference.
      * @param {()=>boolean} [actions.canCalculateRange] Whether this map offers the period-map tool.
      * @param {(request:Object,report:Function,signal:AbortSignal)=>Promise<Object>} [actions.calculateRange] Run a cached range and report progress.
-     * @param {(result:Object,current:()=>boolean)=>Promise<string|null>} [actions.showRange] Display the finished raster and return its layer key.
-     * @param {(key:string,visible:boolean)=>void} [actions.setRangeVisibility] Swap the observation and its finished raster.
-     * @param {(key:string)=>boolean} [actions.rangeVisible] Whether that result is still visible.
+     * @param {(key:string,result:Object,label:string,signal:AbortSignal)=>Promise<void>} [actions.showRange] Display the result in the chosen cube row.
+     * @param {(key:string)=>void} [actions.restoreObservation] Restore the observation in that cube row.
+     * @param {HTMLElement} [actions.notice] Nonblocking date comparison over the map.
      */
     constructor(root, actions) {
         this.root = root;
@@ -120,7 +120,8 @@ export class TemporalScrubber {
      * @return {void}
      */
     setLayers(layers) {
-        this.layers = layers.filter(layer => layer.timeline && layer.opacity > 0 && (layer.visible || this.range.represents(layer)));
+        this.layers = layers.filter(layer => layer.timeline && layer.opacity > 0 && layer.visible);
+        this.range.setLayers(this.layers);
         this.#chooseLayer(this.layer?.key);
     }
 
@@ -132,6 +133,7 @@ export class TemporalScrubber {
     setMapStatus(status, displayed) {
         this.phase = status.phase;
         this.displayed = displayed;
+        this.range.setFrames(displayed);
         this.#render();
     }
 
@@ -192,10 +194,11 @@ export class TemporalScrubber {
         this.root.hidden = !next || !this.expanded;
         this.actions.openButton.hidden = !next || this.expanded;
         this.actions.openButton.setAttribute("aria-expanded", String(!this.root.hidden));
-        if (this.root.hidden) {
-            this.range.render(this.layer, "");
+        if (!next) {
+            this.range.render(null, "");
             return;
         }
+        if (!this.expanded) { this.#render(); return; }
         const c = this.controls;
         setOptions(c.layer, this.layers.map((layer, i) => [layer.key, (this.layers.length > 1 ? (i + 1) + ". " : "") +
             layer.timeline.name + " · " + layer.timeline.variableLabel]));
@@ -216,7 +219,7 @@ export class TemporalScrubber {
     /** @return {Object|null} Frame actually visible for the selected variable. */
     #drawn() {
         const frame = this.displayed.get(this.layer.key);
-        return frame?.variable === this.layer.timeline.variable && !frame.outsideViewport ? frame : null;
+        return frame?.variable === this.layer.timeline.variable && !frame.outsideViewport && !frame.range ? frame : null;
     }
 
     /** @param {number} direction Positive for forward, negative for backward.
@@ -256,12 +259,12 @@ export class TemporalScrubber {
     /** @return {boolean} Whether the chosen raster has drawn or lies outside this viewport. */
     #selectionReady() {
         const t = this.layer.timeline, frame = this.displayed.get(this.layer.key);
-        return !t.loading && t.layerName != null && frame?.variable === t.variable && frame.time === t.time;
+        return !t.loading && t.layerName != null && frame?.variable === t.variable && !frame.range && frame.time === t.time;
     }
 
     /** Update playback, track and on-map caption from selection and tile readiness. @return {void} */
     #render() {
-        if (!this.layer || this.root.hidden) return;
+        if (!this.layer) return;
         const c = this.controls, t = this.layer.timeline, axis = t.axis;
         const frame = this.displayed.get(this.layer.key), drawn = this.#drawn();
         const ready = this.#selectionReady();
@@ -272,7 +275,10 @@ export class TemporalScrubber {
         const [date, clock] = drawn ? dateParts(drawn.time, t.period, drawn.intervalStart) :
             [frame?.outsideViewport && ready ? "Outside map area" : failed ? "Unavailable" : "Loading…", ""];
         c.onDate.textContent = date; c.onHour.textContent = clock; c.onHour.hidden = !clock;
-        this.range.render(this.layer, drawn ? [date,clock].filter(Boolean).join(" ") : "");
+        this.range.render(this.layer, drawn ? [date,clock].filter(Boolean).join(" ") : "",
+            frame?.variable === t.variable ? frame.range : null,
+            frame?.outsideViewport ? "outside" : this.phase);
+        if (this.root.hidden) return;
         c.jump.setAttribute("aria-label", "Jump to date. On map, " + [date, clock].filter(Boolean).join(" "));
         c.jump.disabled = !axis;
         c.back.disabled = !this.#neighbor(-1); c.forward.disabled = !next;

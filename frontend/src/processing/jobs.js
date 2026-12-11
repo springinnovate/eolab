@@ -10,6 +10,7 @@ export class ProcessingJobs {
         this.error = "";
         this.listeners = new Set();
         this.tracked = new Set();
+        this.views = new Map();
         /** @type {Set<string>|null} Jobs changed locally during the current refresh. */
         this.jobsChangedDuringRefresh = null;
         this.refreshing = null;
@@ -20,6 +21,21 @@ export class ProcessingJobs {
     }
     /** Observe shared history. @param {Function} listener Receives store. @return {Function} Unsubscribe. */
     subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
+    /** Follow an owned calculation for the lifetime of a view, outside saved run history.
+     * Status reads also renew the server's lease while the result is displayed.
+     * @param {Object} job Initial owned job snapshot.
+     * @param {(job:Object|null)=>void} listener Receives updates, or null when access ends.
+     * @return {()=>void} Stop observing and renewing this handle.
+     */
+    observeView(job, listener) {
+        this.views.set(job.jobId, {job, listener});
+        this.schedule();
+        return () => {
+            this.jobsChangedDuringRefresh?.add(job.jobId);
+            this.views.delete(job.jobId);
+            this.schedule();
+        };
+    }
     /** Send the latest job list and refresh error to subscribed views. @return {void} */
     notify() { if (!this.destroyed) for (const listener of this.listeners) listener(this); }
     /** Keep a submission or action response when an older status read is pending.
@@ -29,6 +45,13 @@ export class ProcessingJobs {
      */
     accept(job) {
         this.jobsChangedDuringRefresh?.add(job.jobId);
+        const view = this.views.get(job.jobId);
+        if (view) {
+            view.job = job;
+            view.listener(job);
+            this.schedule();
+            return;
+        }
         this.jobs = [job, ...this.jobs.filter(item => item.jobId !== job.jobId)];
         this.notify();
         this.schedule();
@@ -45,16 +68,26 @@ export class ProcessingJobs {
         const eventRevision = this.eventRevision;
         const requested = new Set([...this.tracked,
             ...this.jobs.filter(job => ACTIVE_JOB_STATES.has(job.status)).map(job => job.jobId)]);
+        const refreshHistory = requested.size === 0 &&
+            ![...this.views.values()].some(view => ACTIVE_JOB_STATES.has(view.job.status));
+        const viewIds = new Set(this.views.keys());
+        for (const id of viewIds) requested.add(id);
         this.refreshing = (async () => {
             try {
-                const {jobs, unavailableJobIds} = requested.size
-                    ? await this.api.readJobStatuses([...requested])
-                    : {jobs: await this.api.listJobs(), unavailableJobIds: []};
+                const [history, {jobs, unavailableJobIds}] = await Promise.all([
+                    refreshHistory ? this.api.listJobs() : [],
+                    requested.size ? this.api.readJobStatuses([...requested]) : {jobs: [], unavailableJobIds: []},
+                ]);
                 if (!this.destroyed) {
-                    const accepted = jobs.filter(job => !changedJobs.has(job.jobId));
+                    for (const job of jobs) {
+                        const view = this.views.get(job.jobId);
+                        if (view && !changedJobs.has(job.jobId)) { view.job = job; view.listener(job); }
+                    }
+                    const accepted = [...history, ...jobs].filter(job => !viewIds.has(job.jobId) && !changedJobs.has(job.jobId));
                     this.jobs = [...this.jobs.filter(job => changedJobs.has(job.jobId) ||
-                        (requested.size && !requested.has(job.jobId))), ...accepted];
-                    const unavailable = unavailableJobIds.filter(id => !changedJobs.has(id));
+                        (!refreshHistory && !requested.has(job.jobId))), ...accepted];
+                    for (const id of unavailableJobIds) if (viewIds.has(id)) this.views.get(id)?.listener(null);
+                    const unavailable = unavailableJobIds.filter(id => !viewIds.has(id) && !changedJobs.has(id));
                     this.error = unavailable.length ? "A requested processing job is unavailable. Retry the calculation." : "";
                     for (const id of unavailable) this.tracked.delete(id);
                 }
@@ -73,7 +106,8 @@ export class ProcessingJobs {
     /** Schedule progress/expiry updates. @return {void} */
     schedule() {
         this.clock.clearTimeout(this.timer);
-        const active = this.jobs.some(job => ACTIVE_JOB_STATES.has(job.status)) || this.tracked.size;
+        const active = this.jobs.some(job => ACTIVE_JOB_STATES.has(job.status)) || this.tracked.size ||
+            [...this.views.values()].some(view => ACTIVE_JOB_STATES.has(view.job.status));
         if (!this.destroyed && active && !this.stopEvents) this.stopEvents = this.api.watchJobs?.(() => {
             if (this.destroyed) return;
             this.eventRevision += 1;
@@ -94,7 +128,7 @@ export class ProcessingJobs {
     }
     /** Stop the shared poller. @return {void} */
     destroy() {
-        this.destroyed = true; this.clock.clearTimeout(this.timer); this.listeners.clear();
+        this.destroyed = true; this.clock.clearTimeout(this.timer); this.listeners.clear(); this.views.clear();
         this.stopEvents?.(); this.stopEvents = null;
     }
 }

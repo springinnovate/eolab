@@ -46,15 +46,17 @@ export class TimelineRange {
         this.root = root;
         this.c = controls;
         this.actions = actions;
+        this.notice = actions.notice;
         this.drafts = new Map();
         this.active = false;
         this.draft = null;
         const listen = (node, event, fn) => node.addEventListener(event, fn, {signal});
         listen(controls.view, "change", () => {
-            this.active = controls.view.value === "range" && Boolean(this.axis?.rangeCache);
+            if (!this.draft) return;
+            this.draft.active = controls.view.value === "range" && Boolean(this.axis?.rangeCache);
             onModeChange();
-            if (!this.active) this.hideResult();
-            this.render(this.layer, this.onMap);
+            if (!this.draft.active) this.release(this.draft);
+            this.render(this.layer, this.onMap, this.drawnRange, this.mapPhase);
         });
         for (const [side, grip] of [["start", controls.firstGrip], ["end", controls.lastGrip]]) {
             listen(controls[side], "input", () => { this.draft[side] = controls[side].value; this.update(); });
@@ -94,65 +96,88 @@ export class TimelineRange {
         listen(controls.metric,"change", () => { this.draft.metric = controls.metric.value; this.update(); });
         listen(controls.calculate,"click", () => { void this.calculate(); });
         listen(controls.stopRun,"click", () => this.draft.run?.abort());
+        root.ownerDocument.defaultView.addEventListener?.("pagehide", () => {
+            for (const draft of this.drafts.values()) this.release(draft);
+        }, {signal});
         signal.addEventListener("abort", () => {
-            this.disposed = true;
-            for (const draft of this.drafts.values()) draft.run?.abort();
+            for (const draft of this.drafts.values()) this.release(draft, false);
+            this.drafts.clear();
+            if (this.notice) this.notice.hidden = true;
         }, {once: true});
     }
 
-    /** Keep a cube selectable while its result represents the temporarily hidden observation.
-     * @param {Object} layer Map layer snapshot.
-     * @return {boolean} Whether the timeline is displaying a summary in this observation's place.
+    /** Forget previews whose layer, variable or admitted timeline is no longer visible.
+     * @param {Object[]} layers Currently visible temporal map rows.
+     * @return {void}
      */
-    represents(layer) {
-        return Boolean(this.draft?.sourceHidden && this.draft.sourceKey === layer.key &&
-            this.layer?.timeline.variable === layer.timeline.variable);
+    setLayers(layers) {
+        for (const [key, draft] of this.drafts) {
+            const layer = layers.find(item => item.key === draft.sourceKey);
+            const current = layer?.timeline;
+            const navigated = current && current.navigationRevision !== draft.revision;
+            if (current?.axis?.rangeCache && current.axis === draft.axis && !navigated && this.actions.canCalculateRange?.()) continue;
+            this.drafts.delete(key);
+            this.release(draft, !navigated);
+        }
     }
 
-    /** Restore the single observation and hide its previous range result. @return {void} */
-    hideResult() {
-        const draft = this.draft;
-        if (!draft?.shownKey) return;
-        const result = draft.shownKey;
-        const restore = draft.sourceHidden;
-        draft.shownKey = null;
-        draft.sourceHidden = false;
-        if (restore) this.actions.setRangeVisibility(draft.sourceKey, true);
-        this.actions.setRangeVisibility(result, false);
+    /** Release pending and displayed files after their cube view leaves range mode.
+     * @param {Object} draft Range state owned by one cube view.
+     * @param {boolean} [restore=true] Restore its observation if navigation is not already replacing it.
+     * @return {void}
+     */
+    release(draft, restore = true) {
+        const {result, run} = draft;
+        Object.assign(draft, {active: false, run: null, result: null, request: null, message: ""});
+        if (restore && result) this.actions.restoreObservation(draft.sourceKey);
+        run?.abort();
+        result?.lifetime.abort();
+        for (const lifetime of draft.retired.values()) lifetime.abort();
+        draft.retired.clear();
+    }
+
+    /** Release replaced files once the replacement frame actually reaches the map.
+     * @param {Map<string,Object>} frames Drawn or outside-viewport frames by view key.
+     * @return {void}
+     */
+    setFrames(frames) {
+        this.frames = frames;
+        for (const draft of this.drafts.values()) {
+            const drawn = frames.get(draft.sourceKey)?.range?.id;
+            for (const [id, lifetime] of draft.retired) {
+                if (id !== drawn) { draft.retired.delete(id); lifetime.abort(); }
+            }
+        }
     }
 
     /** Update range availability and restore the draft for the selected catalog variable.
      * @param {Object|null} layer Selected temporal view.
      * @param {string} onMap Label of the observation actually drawn.
+     * @param {{id:string,label:string}|null} [drawnRange=null] Range frame actually drawn for this view.
+     * @param {string} [mapPhase=""] Tile loading state, including a frame outside the map area.
      * @return {void}
      */
-    render(layer, onMap) {
+    render(layer, onMap, drawnRange = null, mapPhase = "") {
         const t = layer?.timeline, axis = t?.axis;
         const key = t ? JSON.stringify([layer.key,t.variable]) : null;
-        if (this.key !== key) { this.hideResult(); this.drag = null; }
-        this.layer = layer; this.key = key; this.onMap = onMap; this.axis = axis;
+        if (this.key !== key) this.drag = null;
+        this.layer = layer; this.key = key; this.onMap = onMap; this.axis = axis; this.drawnRange = drawnRange;
+        this.mapPhase = mapPhase;
         const allowed = Boolean(this.actions.canCalculateRange?.());
         this.c.viewField.hidden = !allowed;
         this.c.rangeOption.disabled = !axis?.rangeCache;
-        if (!allowed || !axis?.rangeCache) {
-            this.active = false;
-            this.hideResult();
-        }
-        this.root.dataset.range = String(this.active);
-        this.c.view.value = this.active ? "range" : "single";
         this.draft = this.drafts.get(key);
-        if (axis && !this.draft) {
-            this.draft = {sourceKey: layer.key, start: fieldValue(axis, 0), end: fieldValue(axis, axis.count - 1), metric: "sum"};
+        if (axis?.rangeCache && allowed && !this.draft) {
+            this.draft = {sourceKey: layer.key, axis, revision: t.navigationRevision, retired: new Map(),
+                start: fieldValue(axis, 0), end: fieldValue(axis, axis.count - 1), metric: "sum"};
             this.drafts.set(key, this.draft);
         }
-        if (axis && this.draft.axis !== axis) {
-            this.draft.run?.abort();
-            this.draft.axis = axis;
-            this.draft.result = null;
-            this.draft.request = null;
-        }
+        this.active = Boolean(allowed && axis?.rangeCache && this.draft?.active);
+        this.root.dataset.range = String(this.active);
+        this.c.view.value = this.active ? "range" : "single";
         this.c.feedback.hidden = !allowed || (!this.active && (!axis || Boolean(axis.rangeCache)));
         if (!this.active) {
+            if (this.notice) this.notice.hidden = true;
             this.c.calculate.hidden = this.c.stopRun.hidden = this.c.progress.hidden = true;
             this.c.rangeState.textContent = ""; this.c.rangePlan.textContent = "";
             this.c.rangeDetail.textContent = "Range summaries are unavailable. Ask an administrator to build the cache for this variable.";
@@ -214,90 +239,118 @@ export class TimelineRange {
         c.lastLimit.textContent = fieldValue(axis, final).replace("T", " ");
         c.metric.value = draft.metric;
         const signature = JSON.stringify([draft.start, draft.end, draft.metric]);
-        const running = Boolean(draft.run), submitted = running && draft.signature === signature;
-        const ready = draft.result?.signature === signature, shown = ready && draft.shownKey && this.actions.rangeVisible?.(draft.shownKey);
+        if (draft.run && draft.signature !== signature) {
+            draft.run.abort();
+            draft.run = null;
+            draft.request = null;
+        }
+        const running = Boolean(draft.run);
+        const ready = draft.result?.signature === signature;
+        const shown = ready && this.drawnRange?.id === draft.result.id;
         const megapixels = axis.rangeCache.width * axis.rangeCache.height / 1e6;
         const seconds = Math.ceil(2 + megapixels * (draft.metric === "min" || draft.metric === "max" ? 2 : 1));
         const estimate = seconds < 45 ? `roughly ${seconds}–${seconds * 3} seconds` :
             `roughly ${Math.ceil(seconds / 60)}–${Math.ceil(seconds * 3 / 60)} minutes`;
         this.estimate = {lowerSeconds: seconds, upperSeconds: seconds * 3};
         c.feedback.dataset.ready = String(Boolean(shown));
-        c.rangeState.textContent = error || (submitted ? "Calculating" : shown ? "On map" : ready ? "Result ready" : "Draft selection");
-        c.rangePlan.textContent = error ? "" : `${count} ${count === 1 ? "layer" : "layers"} included` +
+        const publicationFailed = ready && Boolean(this.layer.timeline.error);
+        const drawFailed = ready && !shown && (publicationFailed || ["incomplete", "error"].includes(this.mapPhase));
+        c.rangeState.textContent = error || (shown ? this.mapPhase === "outside" ? "Outside map area" : "On map" :
+            running ? "Calculating" : drawFailed ? "Could not draw range" : ready ? "Drawing range…" : "Draft selection");
+        c.rangePlan.textContent = error ? "" : `${count} ${count === 1 ? "observation" : "observations"} included` +
             (!running && !ready ? ` · ${estimate}` : "");
-        c.calculate.hidden = Boolean(shown || submitted); c.calculate.disabled = Boolean(error);
-        c.calculate.textContent = ready ? "Show on map" : running ? "Calculate instead" : "Calculate for map";
+        c.calculate.hidden = Boolean((ready && !publicationFailed) || running); c.calculate.disabled = Boolean(error);
+        c.calculate.textContent = publicationFailed ? "Retry map display" : "Calculate for map";
         c.stopRun.hidden = !running; c.progress.hidden = !running;
         if (running && draft.progress?.total) { c.progress.max = draft.progress.total; c.progress.value = draft.progress.done; }
         else c.progress.removeAttribute("value");
-        const displayed = draft.shownKey && this.actions.rangeVisible?.(draft.shownKey) ? draft.shownLabel :
-            draft.sourceHidden ? "" : this.onMap;
+        const displayed = this.mapPhase === "outside" ? "" : this.drawnRange?.label || this.onMap;
         c.rangeDetail.textContent = [running ? [draft.runLabel, draft.progress?.message || "Submitting…"].join(" · ") : draft.message,
             !shown && displayed ? "Map still shows "+displayed+"." : ""].filter(Boolean).join(" ");
+        if (this.notice) {
+            this.notice.hidden = Boolean(shown);
+            if (!shown) {
+                const detail = [this.layer.timeline.name, displayed ? "On map · "+displayed : "No cube data drawn here",
+                    error || "Selected · "+names[draft.metric]+" · "+draft.start.replace("T"," ")+" – "+draft.end.replace("T"," ")];
+                const text = detail.join("\n");
+                const caption = this.notice.querySelector("[data-range-caption]");
+                if (caption.textContent !== text) caption.textContent = text;
+                const heading = this.notice.querySelector("strong");
+                const message = running ? "Calculating selected range" : drawFailed ? "Could not draw the range. Retry the map." :
+                    ready ? "Drawing selected range" : "Selected range is not on the map";
+                if (heading.textContent !== message) heading.textContent = message;
+            }
+        }
     }
 
-    /** Submit a snapshot of the draft, or show its already-published result. @return {Promise<void>} */
+    /** Calculate the draft and keep the result only while this cube view owns it. @return {Promise<void>} */
     async calculate() {
         if (!this.active || !this.actions.canCalculateRange() || !this.axis?.rangeCache) return;
         const {first, last, error} = this.selection();
         if (error) return;
         const {draft, axis} = this, t = this.layer.timeline;
         const signature = JSON.stringify([draft.start, draft.end, draft.metric]);
-        if (draft.run && draft.signature === signature) return;
-        if (Date.parse(draft.result?.job?.expiresAt) <= Date.now()) {
-            draft.result = null;
-            draft.request = null;
+        if (draft.run) return;
+        if (draft.result?.signature === signature) {
+            if (t.error) {
+                try { await this.actions.showRange(draft.sourceKey, draft.result.output, draft.result.label, draft.result.lifetime.signal); }
+                catch (failure) { draft.message = failure.message; this.update(); }
+            }
+            return;
         }
-        draft.run?.abort();
         const run = new AbortController();
         draft.run = run; draft.signature = signature; draft.message = ""; draft.progress = null;
         draft.runLabel = `${names[draft.metric]} · ${draft.start.replace("T"," ")} – ${draft.end.replace("T"," ")}`;
-        const current = () => !this.disposed && this.active && this.draft === draft && this.axis === axis && draft.run === run && !run.signal.aborted;
         const transferFocus = this.root.ownerDocument.activeElement === this.c.calculate;
         this.update();
         if (transferFocus) this.c.stopRun.focus();
+        let accepted = false;
         try {
-            if (draft.result?.signature !== signature) {
-                if (draft.request?.signature !== signature) {
-                    draft.request = {signature, id: crypto.randomUUID(), offset: -new Date().getTimezoneOffset()};
-                }
-                const source = {
-                    collectionId: t.collectionId, itemId: t.itemId, variable: t.variable,
-                    startTime: axis.time(first), endTime: new Date(axis.keys.at(last) + 1000).toISOString(),
-                };
-                const output = await this.actions.calculateRange({
-                    ...draft.request, source, metric: draft.metric, estimate: this.estimate,
-                    label: (draft.runLabel + " · " + t.variableLabel).slice(0, 80),
-                }, progress => {
-                    if (draft.run !== run) return;
-                    draft.progress = progress;
+            if (draft.request?.signature !== signature) {
+                draft.request = {signature, id: crypto.randomUUID(), offset: -new Date().getTimezoneOffset()};
+            }
+            const source = {
+                collectionId: t.collectionId, itemId: t.itemId, variable: t.variable,
+                startTime: axis.time(first), endTime: new Date(axis.keys.at(last) + 1000).toISOString(),
+            };
+            const output = await this.actions.calculateRange({
+                ...draft.request, source, metric: draft.metric, estimate: this.estimate,
+                label: (draft.runLabel + " · " + t.variableLabel).slice(0, 80),
+            }, progress => {
+                if (progress.unavailable && draft.result?.lifetime === run) {
+                    draft.result = null;
+                    this.actions.restoreObservation(draft.sourceKey);
+                    draft.message = progress.message;
                     if (this.draft === draft) this.update();
-                }, run.signal);
-                if (draft.run !== run || run.signal.aborted) return;
-                draft.result = {...output, signature};
-            }
-            if (current()) {
-                const next = await this.actions.showRange(draft.result,current);
-                if (current() && next) {
-                    const previous = draft.shownKey;
-                    draft.shownKey = next;
-                    draft.shownLabel = draft.runLabel;
-                    draft.sourceHidden = true;
-                    this.actions.setRangeVisibility(draft.sourceKey, false);
-                    if (previous && previous !== next) this.actions.setRangeVisibility(previous, false);
+                    return;
                 }
-            }
+                if (draft.run !== run) return;
+                draft.progress = progress;
+                if (this.draft === draft) this.update();
+            }, run.signal);
+            accepted = true;
+            if (run.signal.aborted) return;
+            await this.actions.showRange(draft.sourceKey, output, draft.runLabel, run.signal);
+            if (run.signal.aborted) return;
+            if (draft.result) draft.retired.set(draft.result.id, draft.result.lifetime);
+            draft.result = {id: output.job.jobId, output, label: draft.runLabel, signature, lifetime: run};
+            if (this.frames) this.setFrames(this.frames);
+            draft.request = null;
         } catch (failure) {
-            if (draft.run === run) { draft.message = failure.message; if (run.signal.aborted || failure.jobId) draft.request = null; }
+            if (draft.run === run) {
+                draft.message = failure.message;
+                if (accepted || run.signal.aborted || failure.jobId) draft.request = null;
+            }
         } finally {
             if (draft.run === run) {
                 draft.run = null;
-                if (this.draft === draft && !this.disposed) {
+                if (this.draft === draft) {
                     const focused = this.root.ownerDocument.activeElement === this.c.stopRun;
                     this.update();
                     if (focused) (this.c.calculate.hidden ? this.c.view : this.c.calculate).focus();
                 }
             }
+            if (draft.result?.lifetime !== run) run.abort();
         }
     }
 }

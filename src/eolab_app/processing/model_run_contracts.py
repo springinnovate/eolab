@@ -99,6 +99,8 @@ class ModelRunRequest(ModelSchema):
     parameters use the recipe's defaults, and ``label`` names the run for the user.
     ``utcOffsetMinutes`` fixes its timestamp to the submitting browser's local
     time, expressed as minutes east of UTC.
+    Set ``viewOnly`` for a temporary result. It stays out of run history and
+    is released when its view closes or stops checking its status.
     """
 
     requestId: Annotated[
@@ -110,6 +112,7 @@ class ModelRunRequest(ModelSchema):
     parameters: dict[Name, JsonValue] = Field(default_factory=dict, max_length=32)
     label: RunName
     utcOffsetMinutes: UtcOffsetMinutes
+    viewOnly: Annotated[bool, Field(strict=True)] = False
 
     @model_validator(mode="after")
     def check_json_values(self) -> "ModelRunRequest":

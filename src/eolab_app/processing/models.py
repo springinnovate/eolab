@@ -79,6 +79,7 @@ class PreparedJobPlan:
         operation: Opaque versioned operation discriminator supplied by its owner.
         work_key: Complete computation identity; None means never join active work.
         presentation: Small caller-specific labels, separate from shared execution.
+        view_only: Keep only this subscriber alive while its view observes the job.
         retained_metadata: Optional operation details kept after scratch files are
             removed, for the configured metadata lifetime after the job finishes.
         input_files: Published files to authorize and retain atomically with admission.
@@ -110,6 +111,7 @@ class PreparedJobPlan:
     urgency: Urgency = Urgency.NORMAL
     scheduling_group: str | None = None
     catalog_inputs: tuple[CatalogUse, ...] = ()
+    view_only: bool = False
 
 
 @dataclass(frozen=True)

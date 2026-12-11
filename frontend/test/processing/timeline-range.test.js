@@ -16,8 +16,9 @@ test("the timeline follows the same Processing job through queue, measured progr
     t.after(() => jobs.destroy());
     const result = calculateTimelineRange(api, jobs, request, progress => reports.push(progress), new AbortController().signal);
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(submissions[0], {requestId: request.id, label: request.label, utcOffsetMinutes: 0, model, parameters: {},
+    assert.deepEqual(submissions[0], {requestId: request.id, label: request.label, utcOffsetMinutes: 0, viewOnly: true, model, parameters: {},
         inputs: {source: request.source, area: {kind: "wholeRaster"}, reduction: {reducer: "max", cacheOnly: true}}});
+    assert.deepEqual(jobs.jobs, [], "A timeline preview must stay out of the public run feed");
     assert.match(reports.at(-1).message, /Queued.*4–12 seconds/);
     const stage = {completed: 2, total: 5, startedAt: new Date(Date.now() - 2000).toISOString()};
     jobs.accept({jobId: "j", status: "running", progress: {...stage, unit: "map tiles", description: "Calculating", stages: [stage]}});
@@ -32,7 +33,7 @@ test("cancelling while submission is in flight cancels the accepted run", async 
     const cancelled = [];
     const api = {discoverModels: async () => [{id: "temporal-period-map"}],
         submitModelRun: () => new Promise(resolve => { accept = resolve; }),
-        cancelJob: async id => { cancelled.push(id); return {jobId: id, status: "cancelled"}; },
+        deleteJob: async id => { cancelled.push(id); return {jobId: id, status: "deleted"}; },
         listJobs: async () => []};
     const jobs = new ProcessingJobs(api), controller = new AbortController();
     t.after(() => jobs.destroy());

@@ -269,7 +269,10 @@ def test_cached_period_map_from_timeline_publishes_inclusive_observations(
     )
     request["inputs"]["area"] = {"kind": "wholeRaster"}
     request["inputs"]["reduction"] = {"reducer": "mean", "cacheOnly": True}
+    request["viewOnly"] = True
     job = submit_period(client, request)
+    assert client.get("/api/processing/model-runs").json()["jobs"] == []
+    assert client.get("/api/processing/jobs").json()["jobs"] == []
     assert client.portal.call(worker.run_once)
     ready = client.get(f"/api/processing/jobs/{job['jobId']}").json()
     assert ready["status"] == "ready", ready
@@ -289,6 +292,17 @@ def test_cached_period_map_from_timeline_publishes_inclusive_observations(
             assert [
                 pixel[0] for pixel in raster.sample([(-0.25, 0), (0, 0)])
             ] == expected
+    results = archive.parent / "outputs" / "results"
+    assert any(results.iterdir())
+    assert (
+        client.delete(f"/api/processing/jobs/{job['jobId']}", headers=HEADERS).json()[
+            "status"
+        ]
+        == "deleted"
+    )
+    assert client.get(file["url"]).status_code != 200
+    client.portal.call(worker.cleanup)
+    assert not any(results.iterdir())
 
 
 def test_period_map_outputs_are_owned_reusable_rasters(

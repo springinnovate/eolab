@@ -159,6 +159,7 @@ function canRetryRasterStatistics(error) {
  * @property {string} [intervalStart] Inclusive start of the selected raster, retained while browsing another month.
  * @property {Object<string,string>} [intervalStarts] Inclusive starts of explicit ranges by selection key.
  * @property {string} time Selected UTC observation, including an unavailable saved selection.
+ * @property {{id:string,label:string}|null} range Range statistic selected for display in this cube row.
  * @property {string} month Requested or selected UTC month, or an empty string while looking up the oldest available month.
  * @property {string[]} months Ordered populated months from the Catalog.
  * @property {string[]} times Actual UTC observations in the browsed month.
@@ -207,6 +208,8 @@ function canRetryRasterStatistics(error) {
  * while a calculation uses it, without changing the selected geometry.
  * @property {(item:Object,selection?:{variable:string,time?:string}|null,presentation?:Object)=>Promise<Object|null>} showTemporal Open a temporal variable or exact observation in an independent layer.
  * @property {(key:string,time:string)=>Promise<void>} selectTemporalTime Show an admitted observation in the named view.
+ * @property {(key:string,raster:Object,label:string,signal:AbortSignal)=>void} showTemporalRange Select an authorized statistic in its cube layer and start publishing it.
+ * @property {(key:string)=>void} restoreTemporalObservation Release the range display and restore the cube's selected observation.
  * @property {(key:string,month:string,edge:"first"|"last"|"firstOfLastDay")=>Promise<void>} selectTemporalMonth Browse to an observation at either end of a populated month.
  * @property {(key:string,time:string,signal:AbortSignal)=>Promise<{descriptor:Object,show:()=>void}|null>} prepareTemporalFrame Prepare an admitted timestamp anywhere in the series without changing the selected source.
  * @property {()=>Promise<void>} refreshTemporalLayers Reload retained temporal availability after server refresh.
@@ -2289,21 +2292,23 @@ export function initializeRasterViewer(
                 refreshActiveSessionPresentation();
             }
             const source = rasterSourceReference(record.state.item);
+            const selection = record.state.temporal?.selection;
             const metadata = {source, bounds: record.state.item.bbox,
-                sourceOrigin: source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
+                sourceOrigin: selection ? "catalog" : source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
                 canInfo: record.entry.item !== null || Boolean(record.state.lifecycle?.info),
                 ...(record.state.temporal ? {typeLabel: "Temporal raster", informationItem: record.state.temporal.item,
                     controls: record.state.temporal.controls.element,
                     observationPeriod: record.state.item.observationPeriod,
-                    timeline: source.time && (!styleEditingEnabled || !bivariateMode.active || bivariateMode.contains(record.entry.key)) ? {
+                    timeline: selection.time && (!styleEditingEnabled || !bivariateMode.active || bivariateMode.contains(record.entry.key)) ? {
                         name: record.entry.customName ?? record.state.temporal.item.properties.title ?? record.state.temporal.item.id,
                         collectionId: record.state.temporal.item.collection, itemId: record.state.temporal.item.id,
-                        variableLabel: record.state.temporal.item.properties["cube:variables"][source.variable]?.description ?? source.variable,
+                        variableLabel: record.state.temporal.item.properties["cube:variables"][selection.variable]?.description ?? selection.variable,
                         period: record.state.temporal.item.properties["eolab:time_labels"],
                         intervalStart: record.state.item.intervalStart,
                         intervalStarts: record.state.temporal.intervalStarts,
                         axis: record.state.temporal.axis, navigationRevision: record.state.temporal.navigationRevision,
-                        variable: source.variable, time: source.time, months: record.state.temporal.months,
+                        range: record.state.temporal.range ?? null,
+                        variable: selection.variable, time: selection.time, months: record.state.temporal.months,
                         month: record.state.temporal.month, times: record.state.temporal.times,
                         loading: record.state.temporal.loading, error: record.state.temporal.error,
                         layerName: record.publication?.layerName ?? null,
@@ -4792,7 +4797,7 @@ export function initializeRasterViewer(
         });
     }
 
-    /** Replace source identity and discard results from the previous observation.
+    /** Set the cube row's source and discard analysis from the previous raster.
      * An admitted observation becomes the exact target for subsequent retries.
      * Keeps the row, area and drawing order. A change of units ends the pair and resets its appearance.
      * @param {Object} record Retained temporal raster.
@@ -4800,9 +4805,10 @@ export function initializeRasterViewer(
      * @param {boolean} available Whether numerical readers may use the selection.
      * @param {Object|null} [publication] Already authorized publication for this exact observation.
      * @param {boolean} [keepPreviousFrame] Keep the drawn date visible while replacing it in the same variable.
+     * @param {{raster:Object,label:string}|null} [range] Display the statistic in this row while retaining its selected observation.
      * @return {void}
      */
-    function selectTemporalObservation(record, selection, available, publication = null, keepPreviousFrame = false) {
+    function selectTemporalObservation(record, selection, available, publication = null, keepPreviousFrame = false, range = null) {
         const session = record.state, temporal = session.temporal;
         cancelHistogramStyleUpdate(session.key);
         if (rasterStyleCommitTimeout !== null) commitRasterStyle();
@@ -4832,7 +4838,14 @@ export function initializeRasterViewer(
         temporal.unit = unit;
         temporal.selection = {...selection};
         if (available) temporal.pendingMonthChoice = undefined;
-        session.item = temporalRaster(temporal.item, selection, available, temporal.intervalStarts);
+        const observation = temporalRaster(temporal.item, selection, available, temporal.intervalStarts);
+        const leavingRange = temporal.range && !range;
+        if (range && !temporal.range) temporal.observationPublication = record.publication;
+        temporal.range = range ? {id: range.raster.source.jobId, label: range.label} : null;
+        if (!range) temporal.observationPublication = null;
+        session.item = range ? {...range.raster, assets: observation.assets,
+            label: [temporal.item.properties.title ?? temporal.item.id,
+                temporal.item.properties["cube:variables"][selection.variable]?.description ?? selection.variable, range.label].join(" · ")} : observation;
         session.analysis = {...createRasterAnalysisState(oldAnalysis.selectedPolygonSampling),
             selectedRasterBounds: oldAnalysis.selectedRasterBounds,
             selectedRasterCenter: oldAnalysis.selectedRasterCenter,
@@ -4840,7 +4853,7 @@ export function initializeRasterViewer(
         session.publishedRaster = publication ?? {bbox: session.item.bbox};
         record.publication = publication;
         record.error = null;
-        mapLayers.replaceLayer(record.entry.key, {keepPreviousFrame});
+        mapLayers.replaceLayer(record.entry.key, {keepPreviousFrame: keepPreviousFrame && !leavingRange});
         visibleHistogramSignature = null;
         mapLayers.updateLocalPresentation(record.entry.key, {sourceName: session.item.label});
         if (bivariateMode.contains(session.key)) {
@@ -4855,7 +4868,7 @@ export function initializeRasterViewer(
         mapLayers.render();
     }
 
-    /** Publish the selected observation while analysis reads its original source.
+    /** Publish the selected cube raster while analysis reads its original source.
      * The caller owns cancellation and the final row update for the whole request.
      * @param {Object} record Retained temporal view.
      * @param {AbortController} request Current view request.
@@ -4874,7 +4887,7 @@ export function initializeRasterViewer(
             if (bivariateMode.contains(record.entry.key)) applyBivariatePresentation();
         } catch (error) {
             if (request.signal.aborted) return;
-            temporal.error = `Could not display this observation: ${error.message}`;
+            temporal.error = `Could not display this ${temporal.range ? "range" : "observation"}: ${error.message}`;
         }
     }
 
@@ -4913,6 +4926,7 @@ export function initializeRasterViewer(
         const sameVariable = variable === selection.variable;
         temporal.navigationRevision++;
         if (!sameVariable) temporal.axis = null;
+        if (temporal.range) selectTemporalObservation(record, selection, true, temporal.observationPublication);
         if (monthChoice && month === undefined) temporal.months = [];
         temporal.month = month ?? "";
         if (selection.time) {
@@ -4985,6 +4999,40 @@ export function initializeRasterViewer(
             temporal.navigationRevision++;
             await changeTemporalTime(record, time);
         }
+    }
+
+    /** Select a range's original data for analysis and publish it in the existing cube row.
+     * @param {string} key Existing cube view.
+     * @param {Object} raster Original range source, bounds and analysis capabilities.
+     * @param {string} label Statistic and inclusive dates.
+     * @param {AbortSignal} signal Lifetime of this view's result.
+     * @return {void} Publication progress and failures are reported in the row.
+     */
+    function showTemporalRange(key, raster, label, signal) {
+        const record = mapLayers.getRecord(key), temporal = record?.state.temporal;
+        if (!temporal || signal.aborted) return;
+        temporal.request?.abort();
+        const request = temporal.request = new AbortController();
+        temporal.loading = true;
+        temporal.error = null;
+        if (temporal.range?.id !== raster.source.jobId) {
+            selectTemporalObservation(record, temporal.selection, true, null, true, {raster, label});
+        }
+        const cancel = () => request.abort();
+        signal.addEventListener("abort", cancel, {once: true});
+        void publishTemporalObservation(record, request).finally(() => {
+            signal.removeEventListener("abort", cancel);
+            finishTemporalRequest(record, request);
+        });
+    }
+
+    /** Return a displayed range to its selected observation, preserving this row and its appearance.
+     * @param {string} key Existing cube view.
+     * @return {void}
+     */
+    function restoreTemporalObservation(key) {
+        const record = mapLayers.getRecord(key), temporal = record?.state.temporal;
+        if (temporal?.range) void changeTemporalTime(record, temporal.selection.time, temporal.observationPublication);
     }
 
     /** Jump to a populated month, choosing its first or last observation for continued playback.
@@ -5412,6 +5460,8 @@ export function initializeRasterViewer(
         showSource,
         showTemporal,
         selectTemporalTime,
+        showTemporalRange,
+        restoreTemporalObservation,
         selectTemporalMonth,
         prepareTemporalFrame,
         refreshTemporalLayers,

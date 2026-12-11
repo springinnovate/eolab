@@ -358,7 +358,7 @@ class JobStore(Protocol):
     def read_owned_jobs(
         self, owner: str, identifiers: list[str]
     ) -> list[dict[str, Any]]:
-        """Read requested session-owned jobs regardless of recent-history limits.
+        """Read requested session-owned jobs and renew their active view leases.
 
         Args:
             owner: Current session hash.
@@ -368,6 +368,7 @@ class JobStore(Protocol):
             Matching owned records, including deleted jobs, in unspecified order.
             Foreign and nonexistent IDs are omitted.
         """
+
         ...
 
     def list_session_jobs_page(
@@ -409,7 +410,7 @@ class JobStore(Protocol):
         Args:
             identifier: Owned job ID.
             owner: Current session hash.
-            delete: Remove a terminal result; active jobs must first be cancelled.
+            delete: Release a view-only handle at any stage or remove a terminal result.
 
         Returns:
             Updated owned job.
