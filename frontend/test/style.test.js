@@ -26,6 +26,12 @@ test("controls retain distinct interactive and accessibility states", () => {
   assert.match(STYLESHEET, /\.secondary-button:active:not\(:disabled\)/);
   assert.match(STYLESHEET, /\[aria-busy="true"\]/);
   assert.match(STYLESHEET, /\[aria-disabled="true"\]/);
+  const hiddenLayerRow = STYLESHEET.match(/\.raster-layer-row\.is-hidden\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(
+    hiddenLayerRow,
+    /background-color:\s*color-mix\(in srgb, var\(--surface-4\) 50%, var\(--border-1\)\)/,
+    "A hidden map layer has a gray background across the whole row",
+  );
   assert.match(STYLESHEET, /\.catalog-result:has\(\.catalog-result-details\.is-selected\)/);
   assert.match(
     STYLESHEET,
