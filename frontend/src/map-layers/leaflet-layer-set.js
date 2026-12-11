@@ -25,6 +25,7 @@ export class LeafletLayerSet {
         this.layers = new Map();
         this.order = [];
         this.rendering = [];
+        this.displayOverride = null;
         this.individualRenderingKeys = null;
         this.individualRenderingGeneration = 0;
         this.pendingIndividualRendering = null;
@@ -69,6 +70,7 @@ export class LeafletLayerSet {
         const record = this.#require(key);
         record.visible = visible;
         if (!visible) this.#removeDrawnFrame(record);
+        if (this.displayOverride !== null) return;
         if (
             this.compositeRenderer !== null &&
             this.individualRenderingKeys === null
@@ -199,6 +201,16 @@ export class LeafletLayerSet {
         return this.layers.get(key)?.attached ?? false;
     }
 
+    /** Display an exclusive set of ordinary map-plan descriptors without editing retained layer choices.
+     * @param {Object[]|null} layers Empty while preparing, styled layers when ready, or null to restore the stack.
+     * @return {void}
+     */
+    setDisplayOverride(layers) {
+        this.displayOverride = layers;
+        this.activeIndividualRenderingSignature = null;
+        this.#applyRenderingStrategy();
+    }
+
     /**
      * Synchronize complete top-first descriptors with the current strategy.
      *
@@ -314,12 +326,12 @@ export class LeafletLayerSet {
      */
     #applyRenderingStrategy(keepPreviousFrame = false) {
         if (this.compositeRenderer === null) return;
-        if (this.rendering.some(candidate => candidate.descriptor === null && candidate.visible)) {
+        if (this.displayOverride === null && this.rendering.some(candidate => candidate.descriptor === null && candidate.visible)) {
             this.#renderWithLocalLayers();
             return;
         }
         this.#clearLocalTileRecovery();
-        if (this.individualRenderingKeys !== null) {
+        if (this.displayOverride === null && this.individualRenderingKeys !== null) {
             this.#prepareIndividualRendering();
             return;
         }
@@ -331,6 +343,10 @@ export class LeafletLayerSet {
                 this.leafletMap.removeLayer(record.layer);
                 record.attached = false;
             }
+        }
+        if (this.displayOverride !== null) {
+            this.compositeRenderer.update(this.displayOverride);
+            return;
         }
         const views = new Map(this.#visibleCompositeEntries().map(({key}) => [key, this.#require(key).frame]));
         this.compositeRenderer.update(this.#compositeLayers(), {keepPreviousFrame, views});
@@ -345,7 +361,7 @@ export class LeafletLayerSet {
      * @throws {Error} If the map plan cannot be prepared.
      */
     async prepareLayer(key, descriptor, signal) {
-        if (this.compositeRenderer && !this.showingLocalLayers && this.individualRenderingKeys === null &&
+        if (this.displayOverride === null && this.compositeRenderer && !this.showingLocalLayers && this.individualRenderingKeys === null &&
             this.rendering.some(layer => layer.key === key && layer.visible && layer.opacity > 0 && layer.descriptor)) {
             await this.compositeRenderer.prepare(this.#compositeLayers(key, descriptor), signal);
         }
@@ -397,7 +413,7 @@ export class LeafletLayerSet {
         for (const [layer, {key, recovery}] of this.localTileRecovery) {
             if (this.#require(key).layer === layer) recovery.retryFailedTiles();
         }
-        if (!this.showingLocalLayers && this.individualRenderingKeys !== null && this.activeIndividualRenderingSignature === null) {
+        if (this.displayOverride === null && !this.showingLocalLayers && this.individualRenderingKeys !== null && this.activeIndividualRenderingSignature === null) {
             this.#prepareIndividualRendering();
         }
     }

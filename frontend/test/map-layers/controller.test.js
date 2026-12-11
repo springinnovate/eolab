@@ -1392,7 +1392,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         "vectorFilterControls", "vectorFieldCalculator", "vectorSampling", "summarySampling", "models", "mapInspection",
         "temporalDatasets", "planning", "timeline", "refreshSpatialFilters", "mapInteractionTools", "rasterClips", "polygonGeometryEditor",
         "polygonGroups", "getPolygonGroupLayers", "uploadsDialog", "annotationSessions",
-        `let rasterClickSelected = true, featureAnalysis = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
+        `let rasterClickSelected = true, featureAnalysis = null, heatMap = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
         { update: layers => calls.push(["legend", layers]) }, { refresh: () => calls.push(["style"]) },
         { hide: () => calls.push(["hover"]) }, { scheduleRemember: () => { if (controller) saved.push(controller.snapshots()); } },
         () => calls.push(["catalog"]), { observeLayerOrder: () => calls.push(["annotations-order"]) },
