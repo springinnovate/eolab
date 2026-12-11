@@ -2,7 +2,7 @@
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { createModelInputMaps, getModelSetupIntegration } from "./model-setup.js";
 import { ProcessingRequestError } from "../processing/api.js";
-import { createModelDraft, captureModelSubmission, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, modelResultSources, getModelRasterFields, getModelRasterSources, isModelSpatialInput, updateClipPolygonGroup } from "./inputs.js";
+import { createModelDraft, captureModelSubmission, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, isRunRasterAvailable, getModelRasterFields, getModelRasterSources, isModelSpatialInput, updateClipPolygonGroup } from "./inputs.js";
 import { getTemporalStatistics } from "./temporal-inputs.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { eligibleVectorSources } from "./vector-input.js";
@@ -717,13 +717,26 @@ export class ModelsController {
         } finally { input.filterOpening = false; this.render(); }
     }
 
-    /** Combine map inputs with this session's published raster results.
-     * @return {Object} Existing map context with available completed-run inputs.
+    /** Offer each raster in Map layers once, including hidden layers.
+     * A restored layer can precede its run's history page. When the run is known,
+     * use its status and expiry without adding its other files to the picker.
+     * @return {Object} Current map inputs with one choice per available raster.
      */
     inputContext() {
         const context = this.getContext();
-        const choices = [...(context.rasters ?? []), ...modelResultSources([...this.runSnapshots.values()])];
-        return {...context, rasters: [...new Map(choices.map(source => [modelSourceKey(source), source])).values()]};
+        const rasters = new Map();
+        for (const source of context.rasters ?? []) {
+            const key = modelSourceKey(source);
+            if (source.kind !== "runArtifact") {
+                rasters.set(key, source);
+                continue;
+            }
+            if (this.unavailableRunIds.has(source.jobId)) continue;
+            const run = this.runSnapshots.get(source.jobId);
+            if (run && !isRunRasterAvailable(run, source.artifactId)) continue;
+            rasters.set(key, run ? {...source, expiresAt: run.expiresAt} : source);
+        }
+        return {...context, rasters: [...rasters.values()]};
     }
 
     /** Refresh map choices and recheck live vector inputs when their filter or formulas change.
@@ -752,7 +765,6 @@ export class ModelsController {
             if (!state[field] && selected && (optional || selected.kind === "runArtifact" || selected.kind === "uploadedRaster")) {
                 state[field] = {...selected, available: false,
                     label: selected.label ?? (selected.kind === "uploadedRaster" ? "Uploaded raster" : selected.kind === "runArtifact" ? "Raster from original run" : `${selected.collectionId} / ${selected.itemId}`)};
-                draft.sources.push(state[field]);
             }
         }
         for (const [name, input] of Object.entries(draft.inputs)) {

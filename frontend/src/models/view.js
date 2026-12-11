@@ -42,6 +42,16 @@ export function describeModelArea(area, names) {
     return "Saved polygon selection";
 }
 
+/** Keep a missing raster visible only in the field that selected it.
+ * @param {Object[]} sources Current raster choices from Map layers.
+ * @param {Object|null} selected Raster previously selected or copied into this field.
+ * @return {Object[]} Map choices plus a disabled entry for a missing selection.
+ */
+function rasterChoicesForField(sources, selected) {
+    if (!selected || sources.some(source => modelSourceKey(source) === modelSourceKey(selected))) return sources;
+    return [...sources, {...selected, available: false}];
+}
+
 /** Describe a saved raster using its Catalog identity, private upload origin or completed-run label.
  * @param {Object} source Catalog, uploaded raster or owned run-file reference.
  * @param {Object[]} runs Loaded run statuses and artifact manifests.
@@ -381,7 +391,7 @@ export class ModelsView {
      */
     renderRasterInput(controls, input, value, state) {
         const optional = input.type === "optional_raster";
-        const sources = state.draft.sources;
+        const sources = rasterChoicesForField(state.draft.sources, value.raster);
         this.options(controls.source, [{value: "", label: optional ? "None" : "Choose a raster…"}, ...sources.map(source => ({value: modelSourceKey(source),
             group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers",
             disabled: source.available === false,
@@ -392,9 +402,8 @@ export class ModelsView {
             controls.reason.textContent = [value.raster.kind === "uploadedRaster" ? "Uploaded by you · Raster mask" : "",
                 value.copiedFromRun ? "Copied from the original run; choose another raster to change it." : ""].filter(Boolean).join(". ");
         } else {
-            controls.reason.textContent = optional ? "" : sources.length
-                ? "Choose a raster from Map layers, Your uploads, or Completed runs. You can use a completed result directly."
-                : "Add a raster to Map layers, upload a raster mask, or run a tool that produces a raster.";
+            const guidance = sources.length ? "Choose a raster from Map layers." : "Add a raster to Map layers or upload a raster mask.";
+            controls.reason.textContent = optional ? "" : guidance + " To reuse a result, select View runs, then Show on map or Add to map.";
         }
         controls.reason.hidden = !controls.reason.textContent;
         return optional && !value.raster || Boolean(value.raster) && value.raster.available !== false;
@@ -431,8 +440,7 @@ export class ModelsView {
         }
         const maskRaster = value.maskRaster;
         if (usesRasterOrVector) {
-            const rasters = [...draft.sources];
-            if (maskRaster && !rasters.some(source => modelSourceKey(source) === modelSourceKey(maskRaster))) rasters.push({...maskRaster, available: false});
+            const rasters = rasterChoicesForField(draft.sources, maskRaster);
             areaChoices.push(...rasters.map(source => ({value: `raster:${modelSourceKey(source)}`,
                 label: `${source.label ?? "Previously selected raster"} · ${source.kind === "uploadedRaster" ? "Raster mask" : "Raster"}` + (source.available === false ? " (unavailable)" : source.visible === false ? " (hidden on map)" : ""),
                 group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Catalog layers", disabled: source.available === false})));

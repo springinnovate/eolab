@@ -67,7 +67,7 @@ export async function describeRasterSource(source, signal, fetcher = globalThis.
 export function outputRasterSource(source, file, metadata) {
     if (metadata.version !== file.sha256) throw new Error("This raster result changed. Reopen the run and try again.");
     const bbox = metadata.bounds;
-    if (!bbox) throw new Error("This raster cannot be placed on the map. Download it or choose it directly as a tool input.");
+    if (!bbox) throw new Error("This raster cannot be placed on the map. You can still download it from View runs.");
     if (bbox[0] >= bbox[2] || bbox[1] >= bbox[3]) throw new Error("This result crosses unsupported map bounds.");
     return {source, version: metadata.version, bbox, capabilities: {pixels: metadata.capabilities.pixels.supported,
         statistics: metadata.capabilities.statistics.supported, calculations: true, modelInput: true}};
