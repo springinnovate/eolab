@@ -11,7 +11,7 @@ import { setMapOverlayVisible } from './map.js';
 /** Map-tool controls and lasso drawing, independent of raster and vector implementations. */
 export class MapInteractionTools {
     /**
-     * Activate an allowed starting mode and connect the task directory, keyboard shortcut and map gestures.
+     * Activate an allowed starting mode and connect the task directory, keyboard shortcuts and map gestures.
      * @param {Object} options Map and UI dependencies.
      * @param {Document} options.documentContext Owning document.
      * @param {Object} options.map Leaflet map used to capture geographic positions.
@@ -62,22 +62,37 @@ export class MapInteractionTools {
         this.listen(this.container, 'pointerup', event => this.finishStroke(event), true);
         this.listen(this.container, 'pointercancel', () => this.cancelStroke(), true);
         this.listen(this.container, 'lostpointercapture', () => this.cancelStroke(), true);
+        // Let focused controls handle keys first, before document-wide Escape handlers.
+        this.listen(documentContext.body, 'keydown', event => this.#handleSamplerKey(event));
         this.listen(documentContext, 'keydown', event => {
             if ((event.key === 'p' || event.key === 'P') && !this.editing && this.isModeAvailable('pixel') &&
                 !event.ctrlKey && !event.metaKey && !event.altKey &&
                 !event.target?.closest?.('input, textarea, select, [contenteditable]')) {
-                event.preventDefault(); this.requestMode('pixel', true); return;
+                event.preventDefault(); this.requestMode('pixel', true);
             }
-            if (event.key !== 'Escape' || this.mode !== 'lasso' || this.editing) return;
-            if (!this.stroke && !this.abort) return;
-            event.preventDefault(); event.stopPropagation();
-            this.#cancelLassoWork();
-            this.status.textContent = 'Lasso cancelled. '+(this.selectionMessage || 'Drag around features to try again.');
         });
         this.onMapMove = () => this.cancelStroke();
         map.on('movestart zoomstart', this.onMapMove);
         this.refresh();
         this.#activateMode(this.mode);
+    }
+
+    /** Open the same enabled tool as a click on its advertised shortcut.
+     * @param {KeyboardEvent} event Key pressed on the map or in a sampler.
+     * @return {void}
+     */
+    #handleSamplerKey(event) {
+        if (event.defaultPrevented || event.repeat || event.isComposing ||
+            event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        const button = this.directoryButtons.find(control => control.getAttribute('aria-keyshortcuts') === event.key);
+        if (!button || button.disabled) return;
+        const target = event.target;
+        if (target !== this.document.body && !target.closest('[data-map-shortcuts]')) return;
+        if (target.closest('input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="menu"], .leaflet-control') ||
+            this.document.querySelector('dialog[open], [popover="auto"]:popover-open')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.requestMode(button.dataset.taskMode);
     }
 
     /** Register an event released when the map closes.
@@ -238,6 +253,7 @@ export class MapInteractionTools {
         const target = this.targets.find(value => value.key === this.layerSelect.value);
         if (!target) return;
         event.preventDefault(); event.stopImmediatePropagation();
+        this.container.focus({preventScroll:true});
         this.#cancelLassoWork();
         this.container.setPointerCapture(event.pointerId);
         const preview = this.leaflet.polygon([], {color:this.color, weight:2, dashArray:'6 4', fillOpacity:0.2, interactive:false}).addTo(this.map);
