@@ -8,10 +8,15 @@ export class HistogramAreaPicker {
      * @param {Object} actions Handlers supplied by browser composition.
      * @param {(area:"box"|"polygons")=>void} actions.chooseArea Open the task with its matching map pointer.
      * @param {(selection:Object,label:string)=>void} actions.samplePolygons Show raster results for the captured original polygons.
+     * @param {(area:Object)=>void} [actions.releaseArea] Release a prepared session-owned drawing.
+     * @param {()=>void} [actions.clearPolygons] Invalidate results when their selected membership changes.
      */
-    constructor(document, {chooseArea, samplePolygons}) {
+    constructor(document, {chooseArea, samplePolygons, releaseArea = () => {}, clearPolygons = () => {}}) {
         this.document = document;
         this.chooseArea = chooseArea;
+        this.releaseArea = releaseArea;
+        this.clearPolygons = clearPolygons;
+        this.prepared = null;
         this.samplePolygons = samplePolygons;
         this.element = document.querySelector("#histogram-area-picker");
         this.box = document.querySelector("#histogram-area-box");
@@ -45,6 +50,8 @@ export class HistogramAreaPicker {
     reflectSamplingMethod(method) {
         if (method === "selectedFeatures") return;
         this.read?.abort();
+        if (this.prepared) this.releaseArea(this.prepared);
+        this.prepared = null;
         this.read = null;
         this.refreshOnReturn = false;
         this.area = method === "box" ? "box" : null;
@@ -92,7 +99,7 @@ export class HistogramAreaPicker {
 
     /** Open the histogram on the current selection, or on the box when the selection has no polygons. @return {void} */
     open() {
-        if (this.choices.length) void this.openPolygons(this.layer.value);
+        if (this.choices.some(choice => !choice.committed) || this.usesPolygons && this.choices.length) void this.openPolygons(this.layer.value);
         else this.openBox();
     }
 
@@ -109,6 +116,8 @@ export class HistogramAreaPicker {
     async openPolygons(key) {
         if (!this.choices.length) return;
         this.read?.abort();
+        if (this.prepared) { this.clearPolygons(); this.releaseArea(this.prepared); }
+        this.prepared = null;
         this.area = "polygons";
         this.refreshOnReturn = false;
         this.layer.value = key;
@@ -120,7 +129,8 @@ export class HistogramAreaPicker {
         if (!read || read.signal.aborted) return;
         try {
             const selection = await layer.read(read.signal);
-            if (read.signal.aborted) return;
+            if (read.signal.aborted) { this.releaseArea(selection); return; }
+            this.prepared = selection;
             const label = layer.label + " · " + layer.count.toLocaleString() + (layer.count === 1 ? " polygon" : " polygons combined");
             this.scope.textContent = label;
             this.samplePolygons(selection, label);
@@ -147,5 +157,6 @@ export class HistogramAreaPicker {
         this.active = false;
         this.listeners.abort();
         this.read?.abort();
+        if (this.prepared) this.releaseArea(this.prepared);
     }
 }

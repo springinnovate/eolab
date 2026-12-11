@@ -7,7 +7,9 @@
  * @property {number} [opacity] Display opacity; hover skips fully transparent layers.
  * @property {number[]} bbox Authoritative Catalog Item west, south, east, north
  * bounds.
- * @property {{layerName:string,styleName:string,style:Object}} publication Authorized
+ * @property {string} [identity] Drawing revision used to invalidate stale point results.
+ * @property {(position:{lng:number,lat:number})=>Object[]} [readPoint] Read geographic features under a point in a committed drawing.
+ * @property {{layerName:string,styleName:string,style:Object}} [publication] Authorized
  * WMS identity and the complete appearance used by this map.
  * @property {"point"|"line"|"polygon"} geometryKind Geometry style family.
  * @property {string[]} propertyNames Catalog-declared non-geometry fields.

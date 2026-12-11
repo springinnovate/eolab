@@ -6,7 +6,7 @@ import { setMapOverlayVisible } from './map.js';
 /** @typedef {"pan"|"pixel"|"box"|"lasso"} MapMode */
 /** @typedef {{rasterValues:boolean,featurePicking:boolean,histogramBox:boolean}} MapPointerActions */
 /** @typedef {MapPointerActions & {lasso:boolean}} MapToolAvailability */
-/** @typedef {{key:string,label:string,visible:boolean,selection:Object,filterSummary:string}} LassoTarget A retained vector view and its applied filter. */
+/** @typedef {{key:string,label:string,visible:boolean,selection:Object,identity?:string,filterSummary:string}} LassoTarget A retained vector view and its applied filter. */
 
 /** Map-tool controls and lasso drawing, independent of raster and vector implementations. */
 export class MapInteractionTools {
@@ -202,7 +202,7 @@ export class MapInteractionTools {
         const target = this.targets.find(value => value.key === this.layerSelect.value);
         this.filterContext.hidden = !target;
         this.filterContext.textContent = target ? 'Layer filter · ' + target.filterSummary : '';
-        const signature = target ? JSON.stringify([target.key, target.selection]) : null;
+        const signature = target ? JSON.stringify([target.key, target.identity ?? target.selection]) : null;
         if (this.targetSignature !== signature) {
             this.#cancelLassoWork();
             if (this.mode === 'lasso') this.status.textContent = target ? 'Drag around features. Cross your line or release to select. Esc cancels.' : 'Add a vector layer to the map to use Lasso.';
@@ -241,7 +241,7 @@ export class MapInteractionTools {
         this.#cancelLassoWork();
         this.container.setPointerCapture(event.pointerId);
         const preview = this.leaflet.polygon([], {color:this.color, weight:2, dashArray:'6 4', fillOpacity:0.2, interactive:false}).addTo(this.map);
-        this.stroke = {pointer:event.pointerId, points:[], target:structuredClone(target), preview};
+        this.stroke = {pointer:event.pointerId, points:[], target:{...target, selection:structuredClone(target.selection)}, preview};
         this.status.textContent = 'Drawing lasso… Cross your line or release to select. Esc cancels.';
         this.moveStroke(event);
     }

@@ -1294,7 +1294,7 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-result-controls"));
     assert.equal(view.sampleWindowNumber.value, "200");
     const selection = {itemId: "counties", filter: {featureIds: ["3", "11"]}};
-    picker.setChoices([{key: "counties", label: "Counties", count: 2, read: async () => selection}]);
+    picker.setChoices([{key: "counties", label: "Counties", count: 2, read: async () => ({selection})}]);
     await picker.openPolygons("counties");
     assert.equal(modes.at(-1), "pan");
     assert.deepEqual(selectedAreas, [{selection, label: "Counties · 2 polygons combined"}]);

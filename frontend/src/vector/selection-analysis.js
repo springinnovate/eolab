@@ -7,7 +7,7 @@ import { readPickedFeatureIds } from "./lasso.js";
 
 const METHODS = {click: "Point pick", lasso: "Lasso", filter: "Layer filter"};
 
-/** @typedef {{key:string,label:string,count:number,read:(signal:AbortSignal)=>Promise<Object>}} SelectedPolygonLayer Original polygon membership from one layer in the current selection. */
+/** @typedef {{key:string,label:string,count:number,committed?:boolean,read:(signal:AbortSignal)=>Promise<Object>}} SelectedPolygonLayer Original polygon membership from one layer in the current selection. */
 
 /** Return the original source and predicate for the selected rows in one layer.
  * @param {Object} source Map layer with its applied source filter.
@@ -19,6 +19,7 @@ const METHODS = {click: "Point pick", lasso: "Lasso", filter: "Layer filter"};
  */
 async function readSelectedMembership(source, sample, rows, signal) {
     if (sample.method !== "click") return sample.selection;
+    if (source.committedSelection) return {...source.committedSelection, featureIds: rows.map(row => row.featureId)};
     const featureIds = await readPickedFeatureIds(source.selection, rows.map(row => row.featureId), signal);
     return {...source.selection, filter: {...source.selection.filter, featureIds}};
 }
@@ -98,7 +99,7 @@ export class FeatureSelectionAnalysis {
     }
 
     /** Reconcile the two independent layer choices against the retained original sources.
-     * @param {Object[]} targets Catalog, uploaded and result views with applied predicates.
+     * @param {Object[]} targets Vector source descriptions with applied predicates and any committed drawing membership.
      * @return {void}
      */
     setTargets(targets) {
@@ -172,12 +173,19 @@ export class FeatureSelectionAnalysis {
         this.actions.get("histogram").hidden = !ready || !polygons || !access.histogramBox;
         /** @type {SelectedPolygonLayer[]} */
         const choices = [];
-        if (ready && access.histogramBox) {
+        if (ready) {
             for (const target of this.targets) {
                 if (target.geometryKind !== "polygon" || !byLayer.has(target.key)) continue;
                 const members = byLayer.size === 1 ? rows : rows.filter(row => row.sourceId === target.key);
                 choices.push({key: target.key, label: target.label, count: members.length,
                     read: signal => readSelectedMembership(target, sample, members, signal)});
+            }
+        }
+        if (!sample?.method && sample?.state !== "loading" && (access.featurePicking || access.lasso)) {
+            for (const target of this.targets) {
+                const committed = target.committedSelection;
+                if (committed?.featureIds.length) choices.push({key: target.key, label: target.label,
+                    count: committed.featureIds.length, committed: true, read: async () => committed});
             }
         }
         this.onPolygonChoices(choices);

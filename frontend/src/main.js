@@ -8,6 +8,7 @@ import { captureMapViewportArea, rasterSamplingAreaBounds, viewFilter, waitingFo
 import { MapFeatureHover } from "./map-feature-hover.js";
 import { findVectorLayerAtPointer } from "./vector/feature-hover.js";
 import { getFeatureInfoViewport } from "./vector/feature-info-viewport.js";
+import { drawingSelectionTarget } from "./annotations/selection.js";
 import { annotationSummaryPolygons, filterAnnotationPolygons } from "./annotations/summary-area.js";
 import { SpatialFilterViews } from "./vector/spatial-filter.js";
 import { VectorSelectionOverlay } from "./vector/selection-overlay.js";
@@ -948,6 +949,7 @@ async function initializeCatalog(
     let planning = null;
     let vectorFeatureInspector = null;
     let featureAnalysis = null;
+    let drawingTargets = new Map();
     const pointInspection = new PointInspectionView(document, (sourceId, position) => {
         if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position)) return false;
         mapInspection.showFeatureInspector();
@@ -1050,8 +1052,8 @@ async function initializeCatalog(
             refreshCatalogMapAction();
             uploadsDialog?.syncMapActions();
             annotationSessions?.syncLibrary();
+            if (featureAnalysis) refreshSelectionSources();
             mapInteractionTools?.refresh();
-            if (featureAnalysis) featureAnalysis.setTargets(getModelVectorSources().filter(source => source.selection.kind !== "localVector"));
             if (polygonGeometryEditor?.key && !layers.some(layer => layer.key === polygonGeometryEditor.key)) {
                 polygonGeometryEditor.close();
             }
@@ -1229,8 +1231,10 @@ async function initializeCatalog(
             mapInteractionTools.restoreMode(box ? "box" : "pan");
             updateSamplingControls();
         },
-        samplePolygons: (selection, label) => {
-            rasterVisualization.setVectorSelection({selection, label}, {fromSelectedFeatures: true});
+        clearPolygons: () => rasterVisualization.setVectorSelection(null),
+        releaseArea: area => { if (area.polygonArea) releasePolygonSamplingArea(area); },
+        samplePolygons: (area, label) => {
+            rasterVisualization.setVectorSelection({...area, label}, {fromSelectedFeatures: true});
             mapInspection.showHistogram();
         },
     });
@@ -2417,6 +2421,14 @@ async function initializeCatalog(
      * @return {import("./vector/feature-info.js").VectorFeatureInspectionTarget[]} Visible targets.
      */
     function visibleVectorInspectionTargets() {
+        const drawings = [...drawingTargets.values()].flatMap(target => {
+            const entry = mapLayerController.getRecord(target.key)?.entry;
+            if (!entry?.visible || !entry.opacity || !target.committedSelection.featureIds.length) return [];
+            return [{sourceId: target.key, label: target.label, opacity: entry.opacity, bbox: [-180, -90, 180, 90],
+                identity: target.identity, geometryKind: "polygon", propertyNames: ["name", "note"], primaryGeometry: null,
+                readPoint: position => target.features(annotations.polygonsAt(position)
+                    .filter(hit => "local:annotation:" + hit.layerId === target.key).map(hit => hit.polygon.id))}];
+        });
         return mapLayerController.retainedRecords
             .filter((record) =>
                 record.entry.visible && record.adapter === vectorMapLayerAdapter && record.adapter.renderingAvailable(record)
@@ -2438,13 +2450,15 @@ async function initializeCatalog(
                     propertyNames: source.fields.map(({ name }) => name),
                     primaryGeometry: source.primaryGeometry,
                 };
-            });
+            }).concat(drawings);
     }
     /** Return each selectable vector view with its eye-toggle state for displaying outlines.
      * @return {(import("./vector/feature-inspector.js").VectorSelectionTarget & {filterSummary:string})[]} Retained views, including hidden ones, with their applied predicates.
      */
     function retainedVectorInspectionTargets() {
         return mapLayerController.retainedRecords.flatMap(record => {
+            const drawing = drawingTargets.get(record.entry.key);
+            if (drawing) return [{...drawing, visible: record.entry.visible, filterSummary: vectorFilterSummary(drawing.filter)}];
             if (record.adapter !== vectorMapLayerAdapter) return [];
             const source = record.adapter.describeSource(record);
             if (!source.selection) return [];
@@ -2474,6 +2488,34 @@ async function initializeCatalog(
             record.fieldFormats = fieldFormats;
             savedMapViewController.scheduleRemember();
             return true;
+        }};
+    }
+    /** Publish the same committed vector views to lasso, feature analysis and area pickers.
+     * @return {void}
+     */
+    function refreshSelectionSources() {
+        drawingTargets = new Map((annotations?.summaryTargets() ?? []).map(layer => {
+            const target = drawingSelectionTarget(layer, (view, filter, signal) =>
+                spatialViews.matchingDrawingIds(view, filter, () => !signal.aborted, signal));
+            return [layer.key, {...target, filter: layer.filter}];
+        }));
+        featureAnalysis.setTargets(getModelVectorSources().map(source => {
+            const drawing = drawingTargets.get(source.key);
+            return drawing ? {...source, identity: drawing.identity, committedSelection: drawing.committedSelection} : source;
+        }));
+    }
+    /** Give area consumers original file predicates or session-owned copies of the chosen drawing features.
+     * @param {import("./vector/selection-analysis.js").SelectedPolygonLayer} choice Original feature membership.
+     * @return {Object} Layer choice that prepares its exact area independently for each consumer.
+     */
+    function polygonAreaChoice(choice) {
+        const drawing = drawingTargets.get(choice.key);
+        return {...choice, read: async signal => {
+            const selection = await choice.read(signal);
+            signal.throwIfAborted();
+            if (!drawing) return {selection};
+            const selected = drawing.features(selection.featureIds);
+            return processingApi.uploadPolygonArea(selected.map(feature => feature.geometry));
         }};
     }
     vectorFeatureInspector = new VectorFeatureInspectorController({
@@ -2524,14 +2566,14 @@ async function initializeCatalog(
         documentContext: document, getAvailability: () => visitorAvailability,
         selectPointLayer: (key, position) => vectorFeatureInspector.selectPointLayer(key, position),
         selectFiltered: async (source, signal) => {
-            await vectorFeatureInspector.inspectSelection(source, null, signal);
+            await vectorFeatureInspector.inspectSelection(retainedVectorInspectionTargets().find(target => target.key === source.key), null, signal);
             if (mapInspection.activeTool === "vector-statistics" && !mapInspection.minimized) mapInspection.showFeatureInspector();
         },
-        onPolygonChoices: choices => histogramAreaPicker.setChoices(choices),
+        onPolygonChoices: choices => histogramAreaPicker.setChoices(choices.map(polygonAreaChoice)),
         openPolygonHistogram: key => histogramAreaPicker.openPolygons(key),
         openAnalysis: (source, action) => models.openForSelection(source, action === "means" ? "polygon-raster-statistics" : null),
     });
-    featureAnalysis.setTargets(getModelVectorSources().filter(source => source.selection.kind !== "localVector"));
+    refreshSelectionSources();
     mapInspection.subscribeActiveTool(page => featureAnalysis.setActivePage(page));
     document.querySelector("#show-lasso-selection").addEventListener("click", () => mapInspection.showFeatureInspector());
     leafletMap.on("unload", () => featureAnalysis.destroy());
@@ -2615,7 +2657,7 @@ async function initializeCatalog(
                 }
                 return annotationSessions.requestDrawing(id);
             },
-            onCommittedChange: () => { planning?.refreshMapLayers(); annotationSessions?.committedLayersChanged(); refreshSpatialFilters?.(); vectorSampling.refresh(); summarySampling.refresh(); vectorFilterControls.refresh(); savedMapViewController?.scheduleRemember(); },
+            onCommittedChange: () => { refreshSelectionSources(); vectorFeatureInspector.syncVisibleLayers(); mapInteractionTools?.refresh(); planning?.refreshMapLayers(); annotationSessions?.committedLayersChanged(); refreshSpatialFilters?.(); vectorSampling.refresh(); summarySampling.refresh(); vectorFilterControls.refresh(); savedMapViewController?.scheduleRemember(); },
             onFilter: key => vectorFilterControls.open(key),
             onHoverInvalidated: () => mapFeatureHover?.hide(),
             onInspectedPolygonsChange: (position, hits) => pointInspection.setDrawingHits(position, hits),
@@ -2677,7 +2719,7 @@ async function initializeCatalog(
             return hit ? `${hit.layerName}\n${hit.polygon.name}${hit.polygon.contributor ? ` — ${hit.polygon.contributor}` : ""}` : null;
         },
         findRemoteText: (event, signal) => findVectorLayerAtPointer({
-            targets: visibleVectorInspectionTargets().filter(target => target.opacity > 0),
+            targets: visibleVectorInspectionTargets().filter(target => target.publication && target.opacity > 0),
             viewport: getFeatureInfoViewport(leafletMap, event.containerPoint),
             wmsUrl: appGlobalConfiguration.wmsUrl,
             signal,
