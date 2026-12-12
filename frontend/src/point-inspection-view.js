@@ -3,11 +3,13 @@
 export class PointInspectionView {
     /**
      * @param {Document} documentContext Document containing the Inspect point page.
-     * @param {(sourceId:string,position:{lng:number,lat:number})=>boolean} openFeatures Open this point's hits on one layer.
+     * @param {(sourceId:string,position:{lng:number,lat:number},index:number)=>boolean} openFeatures Open a layer's hits at the chosen match.
+     * @param {(sourceId:string,position:{lng:number,lat:number},index:number)=>boolean} previewLine Highlight one line without changing selected rows.
      */
-    constructor(documentContext, openFeatures) {
+    constructor(documentContext, openFeatures, previewLine) {
         this.document = documentContext;
         this.openFeatures = openFeatures;
+        this.previewLine = previewLine;
         const get = id => documentContext.querySelector("#" + id);
         this.instructions = get("point-inspection-instructions");
         this.coordinate = get("point-inspection-position");
@@ -127,7 +129,7 @@ export class PointInspectionView {
         this.featureStatus.hidden = this.emptyVectorResult && hits.length > 0;
     }
 
-    /** Offer the exact layers intersecting this point once their feature inspection completes.
+    /** Show the point's matches by layer and let the user highlight alternatives at line crossings.
      * @param {import("./vector/inspection-observation.js").VectorInspectionSample} sample Original feature results.
      * @return {void}
      */
@@ -136,8 +138,8 @@ export class PointInspectionView {
             sample.position?.lng !== this.position.lng || sample.position?.lat !== this.position.lat) return;
         const layers = new Map();
         for (const observation of sample.observations) {
-            const group = layers.get(observation.sourceId) ?? {label: observation.layerLabel, count: 0};
-            group.count += 1;
+            const group = layers.get(observation.sourceId) ?? [];
+            group.push(observation);
             layers.set(observation.sourceId, group);
         }
         const messages = [];
@@ -148,18 +150,57 @@ export class PointInspectionView {
         this.emptyVectorResult = sample.state === "empty" && !layers.size && !sample.failedLayers;
         this.featureStatus.hidden = this.emptyVectorResult && !this.drawings.hidden;
         this.featureStatus.textContent = messages.join(" ");
-        this.features.replaceChildren(...Array.from(layers, ([sourceId, {label, count}]) => {
+        const position = this.position;
+        this.features.replaceChildren(...Array.from(layers, ([sourceId, matches]) => {
+            const {layerLabel: label, geometryKind} = matches[0];
+            const count = matches.length;
             const row = this.document.createElement("li"), layer = this.document.createElement("span"), action = this.document.createElement("button");
             layer.textContent = label;
             action.type = "button";
-            action.textContent = count + (count === 1 ? " feature" : " features");
-            action.setAttribute("aria-label", "View " + action.textContent + " from " + label);
+            const choices = geometryKind === "line" && count > 1 ? this.#lineChoices(matches, position) : null;
+            action.textContent = choices ? `View ${count} lines` : count + (count === 1 ? " feature" : " features");
+            action.setAttribute("aria-label", (choices ? "" : "View ") + action.textContent + " from " + label);
             action.disabled = sample.state !== "ready";
             action.addEventListener("click", () => {
-                if (!this.openFeatures(sourceId, this.position)) this.featureStatus.textContent = "Click this point again to open its features.";
+                if (!this.openFeatures(sourceId, position, Number(choices?.value ?? 0))) {
+                    this.featureStatus.textContent = "Click this point again to open its features.";
+                }
             });
             row.append(layer, action);
+            if (choices) {
+                choices.disabled = action.disabled;
+                row.className = "point-line-matches";
+                const control = this.document.createElement("label");
+                control.append("Highlight line", choices);
+                row.append(control);
+            }
             return row;
         }));
+    }
+
+    /**
+     * List lines in map-distance order, keeping unnamed and same-name branches distinct.
+     * @param {import("./vector/inspection-observation.js").VectorInspectionObservation[]} matches Lines in one layer.
+     * @param {{lng:number,lat:number}} position Click that supplied these alternatives.
+     * @return {HTMLSelectElement} Line preview control for this layer.
+     */
+    #lineChoices(matches, position) {
+        const choices = this.document.createElement("select");
+        const {sourceId, layerLabel} = matches[0];
+        choices.setAttribute("aria-label", "Highlight line in " + layerLabel);
+        matches.forEach(({properties}, index) => {
+            const option = this.document.createElement("option");
+            option.value = String(index);
+            const label = index === 0 ? "Closest" : "Line " + (index + 1);
+            const name = properties.name ?? properties.NAME;
+            option.textContent = typeof name === "string" && name.trim() ? label + " · " + name : label;
+            choices.append(option);
+        });
+        choices.addEventListener("change", () => {
+            if (this.position === position && !this.previewLine(sourceId, position, Number(choices.value))) {
+                this.featureStatus.textContent = "Click this point again to see nearby lines.";
+            }
+        });
+        return choices;
     }
 }

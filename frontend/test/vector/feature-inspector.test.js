@@ -380,8 +380,60 @@ test("a point layer opens just its own attributes and plots, and the neighboring
   assert.equal(h.controller.selectPointLayer("streams", {lng: 4, lat: 3}), false);
   assert.equal(h.controller.selectPointLayer("streams", {lng: 6, lat: 7}), true);
   assert.equal(h.currentObservationChanges.at(-1).properties.name, "Creek");
+  holdReads = false;
+  const selected = h.sampleChanges.at(-1), previous = h.wmsHighlights.at(-1);
+  await h.controller.inspect(inspectionEvent(1, 2, 3, 4), {onPointSample: sample => points.push(sample)});
+  assert.equal(h.removedLayers.at(-1), previous);
+  assert.equal(h.wmsHighlights.at(-1).options.featureid, "eolab:parcels.1");
+  assert.equal(h.sampleChanges.at(-1), selected);
   h.controller.clearSelection();
   assert.equal(h.controller.selectPointLayer("streams", position), false);
+});
+
+test("choose a line at a junction and inspect another location without replacing deliberate selections", async t => {
+  const h = createFixture(async (_url, {body}) => {
+    const names = {10: ["Red", "Blue"], 20: ["Green"]}[body.get("x")] ?? [];
+    return Response.json({type: "FeatureCollection", features: names.map(name => ({
+      type: "Feature", id: "roads." + name, geometry: null, properties: {name},
+    }))});
+  });
+  t.after(() => h.controller.destroy());
+  h.targets[0] = {...h.targets[0], geometryKind: "line", label: "Roads", sourceId: "roads",
+    publication: {layerName: "eolab:roads", styleName: "vector-line", style: normalizeVectorStyle({
+      geometryKind: "line", strokeColor: "#2b83ba", strokeWidth: 2, strokeOpacity: 1,
+    })}};
+  const page = new PointInspectionView(h.documentContext,
+    (key, position, index) => h.controller.selectPointLayer(key, position, index),
+    (key, position, index) => h.controller.previewPointLine(key, position, index));
+  page.setAvailability({featurePicking: true});
+  const inspect = x => {
+    const event = inspectionEvent(x, 20, x / 10, 5);
+    page.begin(event.latlng, true);
+    return h.controller.inspect(event, {onPointSample: sample => page.setFeatureSample(sample)});
+  };
+  await inspect(10);
+  assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Red");
+  const row = h.documentContext.querySelector("#point-feature-results").children[0];
+  const choices = row.querySelector("select");
+  assert.ok(choices, "Offer the matched lines directly in Inspect point");
+  assert.deepEqual(choices.children.map(option => option.textContent), ["Closest · Red", "Line 2 · Blue"]);
+  choices.value = "1";
+  choices.dispatchEvent(new Event("change"));
+  assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Blue");
+  row.querySelector("button").dispatchEvent(new Event("click"));
+  assert.equal(h.currentObservationChanges.at(-1).featureId, "roads.Blue");
+  const selected = h.sampleChanges.at(-1);
+  await inspect(20);
+  assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Green");
+  assert.equal(h.sampleChanges.at(-1), selected);
+  assert.equal(h.currentObservationChanges.at(-1).featureId, "roads.Blue");
+  choices.value = "0";
+  choices.dispatchEvent(new Event("change"));
+  assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Green");
+  await inspect(30);
+  assert.equal(h.removedLayers.at(-1), h.wmsHighlights.at(-1));
+  assert.equal(h.sampleChanges.at(-1), selected);
+  assert.match(h.documentContext.querySelector("#point-feature-status").textContent, /No features/);
 });
 
 test("Lasso reads exact attributes from a hidden source with click picking disabled", async t => {

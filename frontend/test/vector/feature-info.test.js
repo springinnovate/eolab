@@ -99,6 +99,55 @@ test("feature info accepts only a bounded GeoJSON FeatureCollection", async () =
   );
 });
 
+test("explicit line clicks try one screen pixel first and widen only after a successful miss", async () => {
+  const road = {type: "Feature", id: "roads.33436", geometry: null, properties: {name: "South"}};
+  const other = {...road, id: "roads.32747"};
+  const publication = {layerName: "eolab:roads", styleName: "vector-line", style: normalizeVectorStyle({
+    geometryKind: "line", strokeColor: "#2b83ba", strokeWidth: 2, strokeOpacity: 1,
+  })};
+  const config = {wmsUrl: "/wms", publication, propertyNames: ["name"], viewport: VIEWPORT,
+    includeBounds: true, signal: new AbortController().signal};
+  for (const [direct, nearby, expected] of [
+    [[road], [other, road], [road]], [[road, other], [], [road, other]], [[], [road], [road]], [[], [], []],
+  ]) {
+    const calls = [];
+    const found = await fetchVectorFeatureInfo(config, async (_url, {body, signal}) => {
+      calls.push(body);
+      assert.equal(signal, config.signal);
+      return Response.json({type: "FeatureCollection", features: body.get("buffer") === "1" ? direct : nearby});
+    });
+    assert.deepEqual(found, expected);
+    assert.deepEqual(calls.map(body => body.get("buffer")), direct.length ? ["1"] : ["1", "8"]);
+    for (const body of calls) {
+      const [west, south, east, north] = body.get("bbox").split(",").map(Number);
+      const dx = (east - west) / Number(body.get("width")), dy = (north - south) / Number(body.get("height"));
+      assert.equal(dx, 20 / VIEWPORT.width);
+      assert.equal(dy, 20 / VIEWPORT.height);
+      assert.equal(west + dx * Number(body.get("x")), 25);
+      assert.equal(north - dy * Number(body.get("y")), 25);
+      assert.equal(body.get("vector_feature_bounds"), "true");
+      assert.equal(body.get("feature_count"), "5");
+      assert.deepEqual(JSON.parse(body.get("vector_style")), publication.style);
+    }
+  }
+  const hover = [];
+  await fetchVectorFeatureInfo({...config, includeBounds: false}, async (_url, {body}) => {
+    hover.push(body.get("buffer"));
+    return Response.json({type: "FeatureCollection", features: []});
+  });
+  assert.deepEqual(hover, ["8"]);
+  for (const cancelled of [true, false]) {
+    const controller = new AbortController(), requests = [];
+    await assert.rejects(fetchVectorFeatureInfo({...config, signal: controller.signal}, async (_url, {body}) => {
+      requests.push(body.get("buffer"));
+      if (!cancelled) return Response.json({detail: "Layer unavailable"}, {status: 503});
+      controller.abort();
+      return Response.json({type: "FeatureCollection", features: []});
+    }), cancelled ? {name: "AbortError"} : /Layer unavailable/);
+    assert.deepEqual(requests, ["1"]);
+  }
+});
+
 test("feature info exposes safe proxy failures", async () => {
   await assert.rejects(
     () => fetchVectorFeatureInfo({
