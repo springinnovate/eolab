@@ -1,9 +1,13 @@
-"""Run the Processing PostgreSQL test suites and fail if any test is skipped."""
+"""Select and run the real Processing database tests without allowing skips."""
+
+from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import pytest
+if TYPE_CHECKING:
+    import pytest
 
 SUITES = (
     "test_vector_summary_postgres.py",
@@ -50,30 +54,65 @@ SUITES = (
     "test_processing_ground_area.py",
 )
 
+# These modules mix real database cases with other tests. Keep their exact
+# selections available to the changed-file selector without installing pytest.
+EXTRA_TESTS = (
+    "test_catalog_access_keys.py::test_redeem_replace_and_revoke_across_browsers",
+    "test_ask_conversation.py::test_shared_allowance_and_revocation",
+    "test_processing_database_safety.py",
+    "test_processing_upload_retention.py",
+    "test_model_definitions.py",
+    "test_model_progress.py",
+    "test_job_lifecycle.py",
+    "test_jobs_client.py",
+    "test_job_service.py::test_success_lifecycle_through_real_boundary",
+    "test_selection_jobs.py::test_lasso_respects_jobs_timeout_ceiling",
+    "test_selection_jobs.py::test_users_queue_selections_ahead_of_waiting_outlines",
+    "test_downstream_model.py",
+)
+SMOKE_TESTS = (
+    "test_processing_jobs.py::test_global_admission_concurrency_fencing_and_restart_recovery",
+    "test_processing_jobs.py::test_real_clip_worker_download_ranges_ownership_and_idempotency[True-False]",
+    "test_processing_jobs.py::test_queued_cancellation_never_publishes",
+    "test_processing_events_postgres.py::test_job_changes_notify_only_commits_and_changed_public_state",
+)
+
 
 class RequiredDatabaseTests:
-    """Require all database modules and successful execution without skips."""
+    """Require the selected real database coverage and reject skipped phases."""
 
-    def __init__(self) -> None:
-        """Initialize outcome tracking for one pytest invocation."""
+    def __init__(self, *, smoke: bool = False) -> None:
+        """Choose the coverage required of one pytest invocation.
+
+        Args:
+            smoke: Require exactly the four smoke cases instead of all modules.
+        """
+        self.smoke = smoke
         self.skipped = False
 
     def pytest_collection_finish(self, session: pytest.Session) -> None:
-        """Reject missing modules or tests that lost their real store fixture.
+        """Require the selected cases or modules and their real store fixtures.
 
         Args:
             session: Completed pytest collection.
 
         Raises:
-            pytest.UsageError: If any required module or database fixture is absent.
+            pytest.UsageError: If coverage is incomplete or a store fixture is absent.
         """
+        import pytest
+
         present = {item.path.name for item in session.items}
-        if not set(SUITES).issubset(present):
+        if self.smoke:
+            collected = [f"{item.path.name}::{item.name}" for item in session.items]
+            if sorted(collected) != sorted(SMOKE_TESTS):
+                raise pytest.UsageError("All four PostgreSQL smoke cases are required")
+        elif not set(SUITES).issubset(present):
             raise pytest.UsageError(
                 "The complete Processing PostgreSQL suite is required"
             )
         if any(
-            item.path.name in SUITES and "store" not in item.fixturenames
+            (self.smoke or item.path.name in SUITES)
+            and "store" not in item.fixturenames
             for item in session.items
         ):
             raise pytest.UsageError(
@@ -95,11 +134,13 @@ class RequiredDatabaseTests:
             session: Pytest result whose exit status is finalized here.
         """
         if self.skipped:
+            import pytest
+
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def main() -> int:
-    """Execute fixed database suites using an explicit disposable DSN.
+    """Run the full suite or four smoke cases using an explicit disposable DSN.
 
     Report each test name and the ten slowest test phases.
     The repository root makes shared test fixtures importable; application code
@@ -108,10 +149,14 @@ def main() -> int:
     Returns:
         Pytest exit code, nonzero for failures, absent coverage or skips.
     """
+    import pytest
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", required=True)
+    parser.add_argument("--smoke", action="store_true", help="Run four database cases")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
+    cases = SMOKE_TESTS if args.smoke else SUITES + EXTRA_TESTS
     return int(
         pytest.main(
             [
@@ -128,26 +173,9 @@ def main() -> int:
                 "--tb=short",
                 "--durations=10",
                 f"--processing-dsn={args.dsn}",
-                *(str(root / "tests" / name) for name in SUITES),
-                str(root / "tests" / "test_catalog_access_keys.py")
-                + "::test_redeem_replace_and_revoke_across_browsers",
-                str(root / "tests" / "test_ask_conversation.py")
-                + "::test_shared_allowance_and_revocation",
-                str(root / "tests" / "test_processing_database_safety.py"),
-                str(root / "tests" / "test_processing_upload_retention.py"),
-                str(root / "tests" / "test_model_definitions.py"),
-                str(root / "tests" / "test_model_progress.py"),
-                str(root / "tests" / "test_job_lifecycle.py"),
-                str(root / "tests" / "test_jobs_client.py"),
-                str(root / "tests" / "test_job_service.py")
-                + "::test_success_lifecycle_through_real_boundary",
-                str(root / "tests" / "test_selection_jobs.py")
-                + "::test_lasso_respects_jobs_timeout_ceiling",
-                str(root / "tests" / "test_selection_jobs.py")
-                + "::test_users_queue_selections_ahead_of_waiting_outlines",
-                str(root / "tests" / "test_downstream_model.py"),
+                *(str(root / "tests" / case) for case in cases),
             ],
-            plugins=[RequiredDatabaseTests()],
+            plugins=[RequiredDatabaseTests(smoke=args.smoke)],
         )
     )
 

@@ -3,12 +3,23 @@
 import argparse
 from collections.abc import Iterable, Sequence
 import fnmatch
+from functools import cache
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+import re
 import subprocess
 from typing import Literal
 
-CHECK_NAMES = ("application", "frontend", "reproducibility", "processing", "catalog")
+from processing_postgres_suite import EXTRA_TESTS, SUITES
+
+CHECK_NAMES = (
+    "application",
+    "frontend",
+    "reproducibility",
+    "processing",
+    "processing_full",
+    "catalog",
+)
 DOCUMENTATION_FILES = {"README.md", "LICENSE", "AGENTS.md", ".gitignore"}
 DOCUMENTATION_SUFFIXES = {
     ".md",
@@ -40,7 +51,24 @@ PROCESSING_FILES = {
     "scripts/processing_postgres_suite.py",
     "scripts/test_processing_postgres.py",
     "scripts/verify_processing_postgres.py",
+    "tests/test_processing_postgres_lane.py",
+    "catalog/migrations/0010_catalog_access_keys.sql",
+    "catalog/migrations/0011_ask_usage.sql",
+    "src/eolab_app/ask.py",
+    "src/eolab_app/catalog_keys.py",
+    "src/eolab_app/catalog/pgstac.py",
+    "src/eolab_app/catalog/search_counts.py",
+    "src/eolab_app/worker_cli.py",
+    "src/eolab_app/processing/habitat_preparation_selections.py",
+    "src/eolab_app/processing/models.py",
+    "src/eolab_app/processing/native_processes.py",
+    "src/eolab_app/processing/service.py",
+    "src/eolab_app/processing/worker.py",
+    "src/eolab_app/routes/catalog.py",
+    "src/eolab_app/routes/job_executor.py",
+    "src/eolab_infrastructure/worker_cpus.py",
 }
+PROCESSING_TESTS = {f"tests/{case.split('::')[0]}" for case in SUITES + EXTRA_TESTS}
 CATALOG_FILES = {
     "docker-compose.yml",
     "Dockerfile.catalog-migrate",
@@ -90,6 +118,53 @@ def is_frontend_source_or_test(path: str) -> bool:
     )
 
 
+@cache
+def imported_test_modules() -> set[str]:
+    """Find test modules that also supply fixtures or helpers to other tests.
+
+    Returns:
+        Repository-relative filenames for test imports in the current checkout.
+        A shared helper can affect PostgreSQL even if pytest never collects its
+        own tests in the database suite.
+    """
+    tests = Path(__file__).resolve().parents[1] / "tests"
+    imports = re.compile(r"^\s*(?:from|import)\s+(?:tests\.)?(test_\w+)\b", re.M)
+    return {
+        f"tests/{name}.py"
+        for source in tests.rglob("*.py")
+        for name in imports.findall(source.read_text(encoding="utf-8"))
+    }
+
+
+def needs_full_processing_tests(path: str) -> bool:
+    """Identify changes that need the full database suite before merging.
+
+    Args:
+        path: Repository-relative path, including deletions and old rename paths.
+
+    Returns:
+        True for database, worker, scheduler, dependency and test suite inputs.
+    """
+    if path in PROCESSING_FILES or path in PROCESSING_TESTS:
+        return True
+    if path.startswith("tests/"):
+        return (
+            not PurePosixPath(path).match("tests/test_*.py")
+            or (path.endswith("_postgres.py") and path not in CATALOG_FILES)
+            or path in imported_test_modules()
+        )
+    return path.startswith(
+        (
+            "src/eolab_jobs/",
+            "src/eolab_jobs_protocol/",
+            "src/eolab_app/execution/",
+            "src/eolab_app/processing/job_",
+            "services/jobs/job_service/",
+            "docs/model-examples/",
+        )
+    ) or (path.startswith("src/") and path.endswith((".sql", "/store.py")))
+
+
 def select_checks(
     paths: Iterable[str], *, event: Literal["pull_request", "push"]
 ) -> dict[str, bool]:
@@ -98,7 +173,8 @@ def select_checks(
     Every application change builds and tests the frontend. Pull requests
     confined to browser files and optional documentation also run the Python
     contracts that read browser files. A push or any other application input
-    selects the full application suite. CI policy changes select every check.
+    selects the full application suite. Relevant pushes and ordinary backend
+    PRs run a database smoke check. Sensitive PRs also run the complete suite.
 
     Args:
         paths: Changed repository-relative Git paths, including deleted paths and
@@ -107,7 +183,7 @@ def select_checks(
 
     Returns:
         Boolean choices for the full application, frontend, reproducibility,
-        Processing database and Catalog database checks. An empty or
+        Processing smoke, full Processing and Catalog database checks. An empty or
         documentation-only diff selects no checks.
     """
     checks = dict.fromkeys(CHECK_NAMES, False)
@@ -115,7 +191,9 @@ def select_checks(
         if path.startswith((".github/workflows/", ".github/tests/")) or path == (
             "scripts/select_ci_checks.py"
         ):
-            return dict.fromkeys(CHECK_NAMES, True)
+            return dict.fromkeys(CHECK_NAMES, True) | {
+                "processing_full": event == "pull_request"
+            }
         if is_documentation_path(path):
             continue
         checks["frontend"] = True
@@ -127,11 +205,10 @@ def select_checks(
         )
         if path in REPRODUCIBILITY_FILES or application_requirements:
             checks["reproducibility"] = True
-        if (
-            path.startswith(("src/", "tests/", "docs/model-examples/"))
-            or path in PROCESSING_FILES
-            or application_requirements
-        ):
+        if application_requirements or needs_full_processing_tests(path):
+            checks["processing"] = True
+            checks["processing_full"] = event == "pull_request"
+        elif path.startswith("src/"):
             checks["processing"] = True
         if path.startswith("catalog/") or path in CATALOG_FILES:
             checks["catalog"] = True
@@ -172,7 +249,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Print the checks selected for a GitHub event as lowercase key=value lines.
 
     Missing or all-zero base revisions conservatively select every check. Manual
-    dispatch also selects every check, with an option to omit the two cold builds.
+    dispatch and the nightly run select every check. Manual dispatch can omit
+    the two cold builds.
     A real Git comparison failure exits unsuccessfully rather than skipping work.
 
     Args:
@@ -187,13 +265,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--event", required=True, choices=("pull_request", "push", "workflow_dispatch")
+        "--event",
+        required=True,
+        choices=("pull_request", "push", "workflow_dispatch", "schedule"),
     )
     parser.add_argument("--base", default="")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--reproducibility", choices=("true", "false"), default="true")
     args = parser.parse_args(argv)
-    if args.event == "workflow_dispatch":
+    if args.event in ("workflow_dispatch", "schedule"):
         checks = dict.fromkeys(CHECK_NAMES, True)
         checks["reproducibility"] = args.reproducibility == "true"
     elif not args.base or not args.base.strip("0"):
