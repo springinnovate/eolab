@@ -162,6 +162,8 @@ To open a downloaded calculator GeoTIFF in another application, use a reader tha
 
 Choose **Choose a tool → Heat map** to shade the visible map by how many raster layers meet their cutoffs. The overall percentile applies to each included raster’s whole-layer histogram. Open a layer to set its own percentile or value, or clear its checkbox to leave it out. **Show areas where** controls the minimum number of matches. Cells missing data in any included raster stay unshaded. Pan or zoom to explore. The map stays in color while the mode bars report new areas loading. Returning to a recent area at the same zoom can reuse its counts. When you change a cutoff, the map turns gray and shows the current step and elapsed time until the new result is ready. In the map legend, **Matching layers** shows the actual counts on a single color scale, from the minimum you chose to the number of rasters included. If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. The data panel is grayed out during heat map mode. Choose **Exit heat map** in either bar to restore your ordinary layers and edit them again.
 
+In heat map mode, open **Reference layers** to show or hide vectors over the shading. These switches leave the match counts unchanged. Exiting heat map mode restores each vector’s usual visibility.
+
 ### Run environmental models
 
 **Map monthly actual evapotranspiration** estimates the millimetres of water returned

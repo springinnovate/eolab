@@ -184,7 +184,7 @@ export class HeatMapView {
         for (const {bar, editButton, summary: count, status} of this.bars) {
             bar.hidden = !state.active;
             editButton.hidden = state.panel;
-            count.textContent = summary + " · Individual layers hidden";
+            count.textContent = summary;
             if (status.textContent !== message) {
                 status.textContent = message;
                 status.title = message;
