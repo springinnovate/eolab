@@ -2,6 +2,7 @@
 import {observationDate} from "../observation-period.js";
 import {mapTileGrid, mapTileSelection, planMapTiles} from "../map-tiles.js";
 import {dateParts} from "./timeline-date-picker.js";
+import {formatRangeDescription} from "./temporal-layer-name.js";
 
 /** @typedef {{signature:string,source:Object,metric:string,label:string,runLabel:string}} RangeChoice
  * Immutable dates and statistic submitted with Calculate for map. */
@@ -351,7 +352,7 @@ export class TimelineRange {
             }
             return;
         }
-        const runLabel = `${names[draft.metric]} · ${draft.start.replace("T"," ")} – ${draft.end.replace("T"," ")}`;
+        const runLabel = formatRangeDescription(draft, axis, first, last);
         const source = {
             collectionId: t.collectionId, itemId: t.itemId, variable: t.variable,
             startTime: axis.time(first), endTime: new Date(axis.keys.at(last) + 1000).toISOString(),

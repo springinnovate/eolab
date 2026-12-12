@@ -1,6 +1,7 @@
 /** Present key-protected dataset and tool recommendations within the current map. */
 
 /** @typedef {{kind:"dataset"|"model"|"browser",id:string,title:string,collection?:string,version?:string}} AskReference */
+/** @typedef {"add"|"adding"|"reveal"|"on-map"|null} DatasetAction Map command or status, or null for Catalog only. */
 /** @typedef {{role:"user"|"assistant",text:string}} AskMessage */
 /** @typedef {{layers:string[],area:string|null,catalog:boolean,histogram:boolean,inspect_point:boolean,run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace */
 
@@ -9,11 +10,13 @@
  * @param {Object} options Actions provided by browser composition.
  * @param {()=>AskWorkspace} options.workspace Describe the map's current public context and available tools.
  * @param {()=>Promise<void>} options.unlock Show the site's EOLab key dialog.
- * @param {(ref:AskReference,button:HTMLElement)=>Promise<void>} options.openReference Open a verified result through its owning UI.
+ * @param {(ref:AskReference)=>DatasetAction} options.datasetAction Current map action for a verified dataset.
+ * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"add"|"reveal")=>Promise<void>} options.openReference
+ *     Open the recommendation, add its dataset or reveal its existing layer.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
- * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<void>,destroy:()=>void}} Panel lifecycle hooks.
+ * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<void>,refreshDatasets:()=>void,destroy:()=>void}} Panel lifecycle and layer updates.
  */
-export function initializeAskPanel(doc, {workspace, unlock, openReference, request = globalThis.fetch}) {
+export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openReference, request = globalThis.fetch}) {
     const form = doc.querySelector("#ask-form");
     const question = doc.querySelector("#ask-question");
     const send = doc.querySelector("#ask-send");
@@ -24,6 +27,8 @@ export function initializeAskPanel(doc, {workspace, unlock, openReference, reque
     const transcript = doc.querySelector("#ask-transcript");
     /** @type {AskMessage[]} */
     const history = [];
+    /** @type {Array<()=>void>} Refresh the map command beside each dataset in the conversation. */
+    const datasetUpdates = [];
     let active = false, authorized = false;
     /** @type {AbortController|null} */
     let accessRead = null;
@@ -66,6 +71,68 @@ export function initializeAskPanel(doc, {workspace, unlock, openReference, reque
         }
     }
 
+    /** Keep the map commands current while the conversation is visible. @returns {void} */
+    function refreshDatasets() {
+        if (active) for (const update of datasetUpdates) update();
+    }
+
+    /** Put the map action before the independent Catalog button for a numbered dataset.
+     * @param {AskReference} ref Verified dataset recommendation.
+     * @param {number} number Citation number in this answer.
+     * @param {HTMLButtonElement} catalog Button that opens the dataset details.
+     * @returns {HTMLElement} Dataset heading, paired actions and local map error.
+     */
+    function createDatasetRow(ref, number, catalog) {
+        const row = doc.createElement("div");
+        row.className = "ask-dataset";
+        const heading = doc.createElement("h4");
+        const citation = doc.createElement("span");
+        citation.textContent = "[" + number + "]";
+        heading.append(citation, " " + ref.title);
+        const actions = doc.createElement("div");
+        actions.className = "ask-dataset-actions";
+        actions.setAttribute("role", "group");
+        actions.setAttribute("aria-label", ref.title);
+        const map = doc.createElement("button");
+        map.type = "button";
+        map.className = "secondary-button ask-map-action";
+        catalog.textContent = "View in Catalog";
+        catalog.setAttribute("aria-label", "View in Catalog — " + ref.title);
+        actions.append(map, catalog);
+        const error = doc.createElement("p");
+        error.setAttribute("role", "alert");
+        row.append(heading, actions, error);
+        let adding = false;
+
+        /** Refresh the same button so focus survives a publication or layer change. @returns {void} */
+        function updateMapAction() {
+            const action = adding ? "adding" : datasetAction(ref);
+            map.hidden = action === null;
+            if (action === null || map.dataset.action === action) return;
+            map.dataset.action = action;
+            const onMap = action === "reveal" || action === "on-map";
+            if (onMap) error.textContent = "";
+            map.textContent = onMap ? "On map" : action === "adding" ? "Adding…" : "Add to map";
+            map.setAttribute("aria-label", action === "reveal" ? "On map — show " + ref.title + " in Map layers"
+                : map.textContent + " — " + ref.title);
+            map.setAttribute("aria-busy", String(action === "adding"));
+            map.setAttribute("aria-disabled", String(action === "adding" || action === "on-map"));
+        }
+        map.addEventListener("click", async () => {
+            const action = map.dataset.action;
+            if (action !== "add" && action !== "reveal") return;
+            adding = action === "add";
+            error.textContent = "";
+            updateMapAction();
+            try { await openReference(ref, map, action); }
+            catch (failure) { error.textContent = failure.message || "Could not open this layer. Try again."; }
+            finally { adding = false; updateMapAction(); }
+        });
+        datasetUpdates.push(updateMapAction);
+        updateMapAction();
+        return row;
+    }
+
     /** Add one visible message and buttons for the server's verified references.
      * @param {AskMessage} message The question or finished answer.
      * @param {AskReference[]} [references] Sources matching the numbered references in the answer.
@@ -82,14 +149,18 @@ export function initializeAskPanel(doc, {workspace, unlock, openReference, reque
             const button = doc.createElement("button");
             button.type = "button";
             button.className = "secondary-button";
-            button.textContent = "[" + (index + 1) + "] " + (ref.kind === "dataset" ? "View in Catalog" : "Open tool") + " · " + ref.title;
             button.addEventListener("click", async () => {
                 button.disabled = true;
-                try { await openReference(ref, button); }
+                try { await openReference(ref, button, "open"); }
                 catch (error) { status.textContent = error.message || "This recommendation is no longer available."; }
                 finally { button.disabled = false; }
             });
-            section.append(button);
+            if (ref.kind === "dataset") {
+                section.append(createDatasetRow(ref, index + 1, button));
+            } else {
+                button.textContent = "[" + (index + 1) + "] Open tool · " + ref.title;
+                section.append(button);
+            }
         });
         transcript.append(section);
         history.push(message);
@@ -138,17 +209,20 @@ export function initializeAskPanel(doc, {workspace, unlock, openReference, reque
     enterKey.addEventListener("click", unlock);
     retry.addEventListener("click", refreshAccess);
     return {
-        /** Recheck access when Ask becomes the visible task.
+        /** Refresh layer actions and check access when Ask becomes the visible task.
          * @param {boolean} next Whether this panel is visible.
          * @returns {void}
          */
         setActive(next) {
             if (active === next) return;
             active = next;
-            if (active) void refreshAccess();
-            else accessRead?.abort();
+            if (active) {
+                refreshDatasets();
+                void refreshAccess();
+            } else accessRead?.abort();
         },
         refreshAccess,
+        refreshDatasets,
         /** Stop in-flight requests when the map is disposed. @returns {void} */
         destroy() { active = false; accessRead?.abort(); pending?.abort(); },
     };

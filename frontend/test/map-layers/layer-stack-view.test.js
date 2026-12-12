@@ -871,6 +871,27 @@ const LAYERS = [
   },
 ];
 
+test("renaming a time cube edits the base and previews the changing observation", () => {
+  const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
+  const layer = {...LAYERS[0], item: null, sourceName: "Forest cover", customName: "Baseline",
+    nameSuffix: " (snapshot at 1999)", label: "Baseline (snapshot at 1999)"};
+  const saved = [];
+  view.bind({onRename: (key, name) => saved.push([key, name])});
+  view.render([layer], layer.key);
+  const list = doc.querySelector("#raster-layer-list");
+  actionControl(list.children[0], "rename").dispatchEvent(new Event("click"));
+  const form = elementsByClass(list, "map-layer-name-editor")[0];
+  const input = form.children[0].children[0];
+  assert.equal(input.value, "Baseline");
+  input.value = "Study 2010";
+  input.dispatchEvent(new Event("input"));
+  assert.match(subtreeText(form), /Study 2010 \(snapshot at 1999\)/);
+  view.render([{...layer, nameSuffix: " (snapshot at 2020)", label: "Baseline (snapshot at 2020)"}], layer.key);
+  assert.match(subtreeText(form), /Study 2010 \(snapshot at 2020\)/);
+  form.dispatchEvent(new Event("submit", {cancelable: true}));
+  assert.deepEqual(saved, [[layer.key, "Study 2010"]]);
+});
+
 test("inline Rename preserves draft text across refreshes, validates, saves and resets", () => {
   const documentContext = new FakeLayerStackDocument(), view = new MapLayerStackView(documentContext);
   const layer = { ...LAYERS[0], sourceName: "source.tif" }, renamed = [];

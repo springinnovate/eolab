@@ -336,6 +336,10 @@ test("pending row Add needs no selection, disables only its Item, and prevents d
   await attempt;
   assert.equal(row.state.pendingAction, null);
   assert.equal(row.state.retained, true);
+  // An exact lookup can finish after a different control has already added this Item.
+  await h.actions.toggle({ ...item }, { allowRemoval: false });
+  assert.equal(row.state.retained, true);
+  assert.deepEqual(h.calls, [["prepare", "pending"], ["show", "pending"]]);
   assert.equal(h.state.selectedItem, null);
   assert.equal(h.actionContainer.hidden, true);
   assert.equal(h.calls.some(([call]) => call === "reveal"), false);

@@ -1123,7 +1123,7 @@ h5 {
 .map-layer-name-editor { grid-column: 1 / -1; display: grid; gap: 6px; min-width: 0; }
 .map-layer-name-editor label { display: grid; gap: 4px; }
 .map-layer-name-editor input { width: 100%; min-width: 0; box-sizing: border-box; }
-.map-layer-name-editor small { overflow-wrap: anywhere; }
+.map-layer-name-editor small, .map-layer-name-editor output { overflow-wrap: anywhere; }
 .map-layer-name-editor > div { display: flex; flex-wrap: wrap; gap: 6px; }
 .map-layer-name-editor .secondary-button { padding: 3px 6px; font-size: inherit; }
 .map-layer-details {
@@ -1241,6 +1241,7 @@ h5 {
   border: 0; background: transparent; color: var(--text-1); cursor: pointer;
   text-overflow: ellipsis; white-space: nowrap; text-align: left; font: 600 .82rem/1.25 var(--font-sans);
 }
+.raster-layer-name.has-selection { white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
 .raster-layer-name:hover { color: var(--brand-hover); }
 .map-layer-role-badge {
   display: inline-block;

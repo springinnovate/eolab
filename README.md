@@ -111,6 +111,8 @@ Use **Data tools → Group polygons and calculate field statistics** to group po
 
 Search the **Catalog** for `type:temporal` and add a layer to the map. The timeline opens at the oldest available observation for the selected variable. In **Map layers**, choose a variable and an available observation. Duplicate the layer to compare two dates or variables.
 
+Use **Rename layer** to change the name before the date. The observation or calculated range stays visible in layer lists and tool inputs, for example **Forest cover (snapshot at 1999)** or **Forest cover (mean value, 2010–2022)**. Identical copies have a number until their names differ.
+
 Drag the timeline to preview dates across the full series. Release to display an observation, or click the **On map** date to choose one directly. Use the arrows or **Play** to visit every observation or the first available observation of each day, month, or year. Choose **Layer** to switch between visible time layers. Choose **Hide timeline** to collapse it and **Timeline** beside **Coordinates** to reopen it. Adding a time cube or showing a hidden one also reopens the timeline.
 
 For a cube variable with a prepared range cache, choose **Time range** in the timeline. Set both ends and choose **Sum**, **Mean**, **Minimum**, or **Maximum**. The timeline counts the available observations, including both endpoints, and estimates the runtime. The map turns gray while the selected range differs from what is displayed. A notice shows both. Choose **Calculate for map** to display the statistic for the visible area in the same cube layer. Pan or zoom out to load more tiles automatically. The map keeps using the last range and statistic you calculated until you apply your edits. The result and its statistics cover the loaded area. Color returns when the range is drawn. Each pixel uses its valid observations, with equal weight for the mean. A pixel with no valid observations stays empty.
@@ -416,7 +418,7 @@ Select **Use Ask EOLabs** when issuing a key for the adviser. Choose **No folder
 
 To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day. Each attempted request counts, including follow-ups after a tool lookup.
 
-Open **Choose a tool → Ask EOLabs** to find datasets or tools for a question. The adviser receives the question, recent conversation, visible layer names and a description of the selection or map extent. Use **View in Catalog** or **Open tool** under an answer to inspect the recommendation. Returning to Ask keeps the conversation until the page is reloaded.
+Open **Choose a tool → Ask EOLabs** to find datasets or tools for a question. The adviser receives the question, recent conversation, visible layer names and a description of the selection or map extent. Choose **Add to map** to display a recommended dataset or **View in Catalog** to inspect its details. **On map →** takes you to the existing layer in Map layers. Use **Open tool** for a recommended tool. Returning to Ask keeps the conversation until the page is reloaded.
 
 EOLab remembers access in the same browser profile across restarts. Each visit renews it for a year. An issued key's expiration, replacement, or revocation ends its access immediately. To forget all catalog keys on this browser, choose **Catalog actions → Enter access key → End catalog access**. Sharing a map keeps your personal catalog key private.
 
