@@ -25,6 +25,9 @@ VECTOR_STYLE_DOCUMENTS = {
     "vector-highlight-point": b"<highlight-point/>",
     "vector-highlight-line": b"<highlight-line/>",
     "vector-highlight-polygon": b"<highlight-polygon/>",
+    "vector-focus-point": b"<focus-point/>",
+    "vector-focus-line": b"<focus-line/>",
+    "vector-focus-polygon": b"<focus-polygon/>",
 }
 
 
@@ -191,7 +194,7 @@ def test_initialization_converges_every_fixed_vector_style() -> None:
             (201, b""),
             (404, b""),
             (201, b""),
-        ]
+        ] + [(404, b""), (201, b"")] * 3
     )
 
     initialize_geoserver(
@@ -223,6 +226,9 @@ def test_initialization_converges_every_fixed_vector_style() -> None:
             "/workspaces/eolab/styles?name=vector-highlight-polygon",
             b"<highlight-polygon/>",
         ),
+        ("/workspaces/eolab/styles?name=vector-focus-point", b"<focus-point/>"),
+        ("/workspaces/eolab/styles?name=vector-focus-line", b"<focus-line/>"),
+        ("/workspaces/eolab/styles?name=vector-focus-polygon", b"<focus-polygon/>"),
     ]
 
 

@@ -40,7 +40,26 @@ async def display_feature_ranges(
         return ""
     if layer.driver != "ESRI Shapefile":
         return await asyncio.to_thread(_format_ranges, native)
-    sidecar = layer.path.with_suffix(".fix")
+    return await shapefile_display_ranges(layer.path, native, slots)
+
+
+async def shapefile_display_ranges(path: Path, native: frozenset[int], slots: RequestSlots) -> str:
+    """Translate selected Shapefile records for a map filter or inspected feature.
+
+    Args:
+        path: Authorized original Shapefile.
+        native: Zero-based record numbers to display.
+        slots: Shared capacity for reading the optional GeoTools index.
+
+    Returns:
+        Inclusive ranges of persistent IDs, or one-based IDs without an index.
+
+    Raises:
+        SelectionUnavailableError: The index cannot identify every selected record.
+        VectorUpstreamError: No worker could be scheduled.
+        asyncio.CancelledError: The caller cancelled the read.
+    """
+    sidecar = path.with_suffix(".fix")
     if not await asyncio.to_thread(sidecar.exists):
         return await asyncio.to_thread(_format_ranges, (record + 1 for record in native))
 

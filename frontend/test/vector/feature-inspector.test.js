@@ -152,9 +152,11 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
           url,
           options,
           on(type, handler) { handlers.set(type, handler); return this; },
+          setOpacity(value) { this.opacity = value; },
           addTo(map) {
             this.map = map;
             this.handlers = handlers;
+            attachedLayers.add(this);
             wmsHighlights.push(this);
             return this;
           },
@@ -165,6 +167,7 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
       const layer = {
         feature,
         options,
+        getBounds() { return {isValid: () => false}; },
         /** Keep the focused overlay last in the fake map's draw order. @return {void} */
         bringToFront() { attachedLayers.delete(this); attachedLayers.add(this); },
         addTo(map) { this.map = map; attachedLayers.add(this); highlights.push(this); return this; },
@@ -529,10 +532,17 @@ test("Inspect one feature follows the lassoed road by native ID without moving t
   t.after(() => h.controller.destroy());
   const target = h.selectionTargets[0];
   target.label = "Global Roads";
+  target.geometryKind = "line";
+  target.publication = {layerName: "eolab:roads"};
   await h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
   const first = h.highlights.at(-1);
   assert.deepEqual(first?.feature, roads[1], "The first inspected road is highlighted above the selection");
   assert.equal(first.options.interactive, false);
+  h.controller.setDetailsActive(true);
+  const requested = h.wmsHighlights.at(-1);
+  assert.equal(requested?.options.featureid, "7", "Inspect requests the original road from the visible publication");
+  assert.equal(requested.options.styles, "vector-focus-line");
+  assert.equal(h.leafletMap.hasLayer(first), true, "Keep the local road while loading");
   const next = h.documentContext.querySelector("#next-vector-feature");
   const previous = h.documentContext.querySelector("#previous-vector-feature");
   next.focus();
@@ -542,17 +552,52 @@ test("Inspect one feature follows the lassoed road by native ID without moving t
   assert.deepEqual(h.highlights.at(-1).feature, roads[0]);
   assert.equal(h.documentContext.querySelector("#vector-feature-inspector-heading").textContent, "Market Road");
   assert.equal(h.currentObservationChanges.at(-1).properties.name, "Market Road");
+  assert.equal(h.wmsHighlights.at(-1).options.featureid, "12");
+  assert.ok(h.removedLayers.includes(requested));
+  requested.handlers.get("load")();
+  assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), true, "An obsolete tile cannot hide the new road");
+  h.wmsHighlights.at(-1).handlers.get("tileerror")();
+  assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), true, "A failed map keeps its permitted local shape");
   h.controller.close();
   assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), false);
   h.controller.setDetailsActive(true);
   assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), true);
   assert.deepEqual(h.highlights.at(-1).feature, roads[0]);
+  const restored = h.wmsHighlights.at(-1);
+  restored.handlers.get("load")();
+  assert.equal(restored.opacity, 1);
+  assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), false, "The published road replaces the local highlight");
+  assert.equal(h.leafletMap.hasLayer(restored), true);
   previous.click();
   assert.deepEqual(h.highlights.at(-1).feature, roads[1]);
+  h.controller.inspectLassoFeature("12");
+  assert.equal(h.currentObservationChanges.at(-1).properties.name, "Market Road");
+  assert.equal(h.wmsHighlights.at(-1).options.featureid, "12");
   assert.deepEqual(h.featureZoomRequests, []);
   assert.deepEqual(h.displays.at(-1).geometry.features, roads);
   h.controller.clearSelection();
   assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), false);
+});
+
+test("Zoom to selection fits the entire captured lasso without changing the inspected road", async t => {
+  const h = createFixture(async (url, options) => {
+    if (url.endsWith("/lasso")) return Response.json({
+      matched: 2, featureIds: ["7", "12"], geometry: null,
+      features: [{id: "7", properties: {}}, {id: "12", properties: {}}],
+    });
+    assert.equal(url, "/api/vector-sampling/extent");
+    assert.deepEqual(JSON.parse(options.body).filter, {lasso: lassoPolygon});
+    return Response.json({matched: 2, bbox: [-4, -2, 4, 6]});
+  });
+  t.after(() => h.controller.destroy());
+  await h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
+  h.controller.setDetailsActive(true);
+  h.documentContext.querySelector("#zoom-inspected-selection").click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.featureZoomRequests, [{center: [0, 2], bounds: [-4, -2, 4, 6]}]);
+  assert.equal(h.controller.resultIndex, 0);
+  h.controller.setDetailsActive(false);
+  assert.equal(h.documentContext.querySelector("#inspection-map-controls").hidden, true);
 });
 
 test("Zoom to feature uses original bounds and ignores superseded road locations", async t => {

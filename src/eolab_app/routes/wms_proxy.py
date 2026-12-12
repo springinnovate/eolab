@@ -17,7 +17,7 @@ from eolab_app.rendering.errors import (
     PublishedLayerNotAuthorizedError,
     PublishedLayerRequestError,
 )
-from eolab_app.rendering.ports import MapRenderQueue, PublishedLayerRegistry
+from eolab_app.rendering.ports import MapRenderQueue, PublishedLayerAuthorization, PublishedLayerRegistry
 from eolab_app.routes.geoserver_map import (
     forward_geoserver_feature_info,
     forward_geoserver_get_map,
@@ -39,6 +39,7 @@ VECTOR_HIGHLIGHT_STYLE_NAMES = frozenset(
         "vector-highlight-polygon",
     }
 )
+VECTOR_FOCUS_STYLES = frozenset({"vector-focus-point", "vector-focus-line", "vector-focus-polygon"})
 
 
 PUBLIC_WMS_COMMON_QUERY_PARAMETERS = frozenset(
@@ -239,6 +240,7 @@ def create_wms_proxy_router(
         Callable[[tuple[str, ...], Request], Awaitable[bool]] | None
     ) = None,
     hidden_layer: Callable[[str], bool] | None = None,
+    resolve_focus_id: Callable[[PublishedLayerAuthorization, str], Awaitable[str]] | None = None,
     use_layers: (
         Callable[[tuple[str, ...], Request], AbstractAsyncContextManager[None]] | None
     ) = None,
@@ -254,6 +256,8 @@ def create_wms_proxy_router(
             composite map tiles.
         authorize_layers: Current-session source-access check supplied by composition.
         hidden_layer: Identifies private publications omitted from public capabilities.
+        resolve_focus_id: Translate a single native feature ID for the fixed
+            inspection styles after the layer and its viewer have been authorized.
         use_layers: Retain layer resources using the originating request's ownership
             credentials until the upstream HTTP operation ends, including its
             execution deadline.
@@ -358,7 +362,7 @@ def create_wms_proxy_router(
             is_vector_highlight = (
                 operation == "getmap"
                 and "featureid" in normalized_query
-                and requested_style in VECTOR_HIGHLIGHT_STYLE_NAMES
+                and (requested_style in VECTOR_HIGHLIGHT_STYLE_NAMES or requested_style in VECTOR_FOCUS_STYLES)
             )
             if (
                 requested_style != ""
@@ -371,6 +375,12 @@ def create_wms_proxy_router(
                 )
             try:
                 authorization.validate_parameters(operation, normalized_query)
+                if requested_style in VECTOR_FOCUS_STYLES:
+                    if not is_vector_highlight or resolve_focus_id is None or "vector_style" in normalized_query:
+                        raise PublishedLayerRequestError("Inspection requires one native feature and a fixed style")
+                    display_id = await resolve_focus_id(authorization, normalized_query["featureid"])
+                    query_entries = [(key, display_id if key.lower() == "featureid" else value)
+                                     for key, value in query_entries]
                 if (
                     operation == "getfeatureinfo"
                     and getattr(request.state, "vector_feature_bounds_only", False)

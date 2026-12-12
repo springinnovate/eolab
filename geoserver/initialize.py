@@ -26,6 +26,9 @@ VECTOR_STYLE_NAMES = (
     "vector-highlight-point",
     "vector-highlight-line",
     "vector-highlight-polygon",
+    "vector-focus-point",
+    "vector-focus-line",
+    "vector-focus-polygon",
 )
 VECTOR_STYLE_PATHS = {
     style_name: Path(__file__).with_name(f"{style_name}.sld")

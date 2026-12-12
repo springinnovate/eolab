@@ -755,6 +755,11 @@
           <button type="button" value="layer-type" popovertarget="map-layer-actions-menu" popovertargetaction="hide">Group by data type</button>
         </fieldset>
       </div>
+      <div id="inspection-map-controls" data-map-panel data-pixel-picker-obstacle="left" hidden>
+        <button id="zoom-inspected-selection" class="map-panel-toggle" type="button" aria-controls="map"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2m8 0h2a2 2 0 0 1 2 2v2m0 8v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/></svg>Zoom to selection</button>
+        <button id="inspection-zoom-in" class="map-panel-toggle" type="button" aria-label="Zoom in" aria-controls="map"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+        <button id="inspection-zoom-out" class="map-panel-toggle" type="button" aria-label="Zoom out" aria-controls="map"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      </div>
       <div class="map-position" id="map-position" data-map-panel>0.000, 0.000</div>
       <div id="raster-cursor-marker" class="raster-cursor-marker"
         aria-hidden="true" hidden></div>
@@ -977,7 +982,7 @@
               <button id="heat-retry" class="secondary-button" type="button" aria-describedby="heat-error" hidden>Retry heat map</button>
             </section>
           </section>
-          <button id="task-parent" class="task-back task-parent" type="button" hidden>Selected features</button>
+          <button id="task-parent" class="task-back task-parent" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Selected features</button>
           <section id="settings-panel" role="region" aria-labelledby="map-inspection-tab-settings" tabindex="-1" hidden>
             <header class="map-histogram-toolbar">
               <h2>Panel fading</h2>
@@ -1346,55 +1351,57 @@
             <output id="feature-statistic-result" aria-live="polite"></output>
           </section>
           <section id="vector-feature-details-page" class="task-page" aria-labelledby="feature-details-title" data-map-shortcuts hidden>
-            <div class="sampler-heading">
+            <div class="sampler-heading visually-hidden">
               <h2 id="feature-details-title" tabindex="-1">Inspect one feature</h2>
             </div>
             <div id="vector-feature-inspector-details">
-              <header class="inspected-feature-header">
-                <div class="inspected-feature-source">
-                  <svg aria-hidden="true"><use href="#feature-nodes-icon"/></svg>
-                  <span id="vector-feature-layer"></span>
-                </div>
-                <h3 id="vector-feature-inspector-heading" aria-live="polite" aria-atomic="true">Feature inspector</h3>
-                <p id="vector-feature-highlight" class="task-description" hidden></p>
-              </header>
-              <p id="vector-feature-status" class="task-description" role="status">
-                Select a feature to see its attributes or plot its numeric fields.
-              </p>
+              <p id="vector-feature-status" class="task-description" role="status"></p>
               <article id="vector-feature-result" hidden>
-                <nav class="vector-feature-navigation" aria-label="Inspected features">
-                  <button id="previous-vector-feature" class="secondary-button" type="button">Previous</button>
-                  <span id="vector-feature-position" aria-live="polite"></span>
-                  <button id="next-vector-feature" class="secondary-button" type="button">Next</button>
-                </nav>
-                <div class="inspected-feature-zoom">
-                  <button id="zoom-inspected-vector-feature" class="summary-text-button" type="button"
-                    aria-controls="map" disabled>Zoom to feature</button>
-                  <button id="zoom-inspected-vector-layer" class="summary-text-button" type="button"
-                    aria-controls="map">Zoom to layer</button>
-                </div>
-                <details class="inspected-layer-tools">
-                  <summary>Layer tools</summary>
-                  <div>
-                    <button id="filter-inspected-vector-layer" class="summary-text-button" type="button" hidden>Filter layer</button>
-                    <button id="style-inspected-vector-layer" class="summary-text-button" type="button"
-                      aria-label="Style selected vector layer" aria-controls="layer-style-editor" hidden disabled>Style this layer</button>
-                    <button id="vector-feature-field-display" class="summary-text-button" type="button"
-                      aria-haspopup="dialog" aria-controls="vector-field-editor" hidden>Edit units and field names</button>
+                <header class="inspected-feature-header">
+                  <div class="inspected-feature-row">
+                    <div class="inspected-feature-source">
+                      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10c0 5-5.7 10.1-7.5 11.5a.8.8 0 0 1-1 0C9.7 20.1 4 15 4 10a8 8 0 0 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>
+                      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 10 7-4 12H6L2 9z"/></svg>
+                      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm14-12a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 18h10a3 3 0 0 0 0-6H6a3 3 0 0 1 0-6h10"/></svg>
+                      <span id="vector-feature-layer"></span>
+                    </div>
+                    <button id="zoom-inspected-vector-layer" class="summary-text-button" type="button"
+                      aria-controls="map">Zoom to layer<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2m8 0h2a2 2 0 0 1 2 2v2m0 8v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/></svg></button>
                   </div>
-                </details>
-                <section class="task-group" aria-labelledby="inspected-attributes-heading">
-                  <div class="sampler-heading">
+                  <div class="inspected-feature-row">
+                    <h3 id="vector-feature-inspector-heading" aria-live="polite" aria-atomic="true">Feature inspector</h3>
+                    <button id="zoom-inspected-vector-feature" class="summary-text-button" type="button"
+                      aria-controls="map" disabled>Zoom to feature<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 5.5 5.5 5.5M7.5 10.5h6m-3-3v6"/></svg></button>
+                  </div>
+                  <p id="vector-feature-highlight" class="task-description" hidden></p>
+                </header>
+                <nav class="vector-feature-navigation" aria-label="Inspected features">
+                  <button id="previous-vector-feature" class="summary-text-button" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Previous</button>
+                  <span id="vector-feature-position" aria-live="polite"></span>
+                  <button id="next-vector-feature" class="summary-text-button" type="button">Next<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+                </nav>
+                <section aria-labelledby="inspected-attributes-heading">
+                  <div class="inspected-attribute-actions">
                     <h3 id="inspected-attributes-heading">Feature attributes</h3>
                     <span class="immediate-action-help">
                       <button id="open-vector-feature-profile" class="summary-text-button" type="button"
-                        aria-controls="vector-feature-profile" aria-describedby="vector-feature-profile-action-help" disabled>Plot this feature</button>
+                        aria-controls="vector-feature-profile" aria-describedby="vector-feature-profile-action-help" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 20v-3m4 3v-8m5 8v-5m5 5v-9m4 9V7M2 12l6-6 5 4 8-8"/></svg>Plot this feature</button>
                       <span id="vector-feature-profile-action-help" class="immediate-action-tooltip"
                         role="tooltip">Plot the numeric fields on this feature.</span>
                     </span>
                   </div>
                   <dl id="vector-feature-attributes" class="vector-feature-attributes"></dl>
                 </section>
+                <details class="inspected-layer-tools">
+                  <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>Layer tools</summary>
+                  <div>
+                    <button id="filter-inspected-vector-layer" class="summary-text-button" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18M6 12h12M10 19h4"/></svg>Filter layer</button>
+                    <button id="style-inspected-vector-layer" class="summary-text-button" type="button"
+                      aria-label="Style selected vector layer" aria-controls="layer-style-editor" hidden disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20c4 0-2-6 3-6h2c8 0 6-14-5-14ZM7 12h.1M9 7h.1M15 7h.1M18 11h.1"/></svg>Style this layer</button>
+                    <button id="vector-feature-field-display" class="summary-text-button" type="button"
+                      aria-haspopup="dialog" aria-controls="vector-field-editor" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h4m4 0h10M3 16h10m4 0h4M7 5h4v6H7zm6 8h4v6h-4z"/></svg>Edit units and field names</button>
+                  </div>
+                </details>
               </article>
             </div>
           </section>

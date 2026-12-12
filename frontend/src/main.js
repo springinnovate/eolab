@@ -265,6 +265,15 @@ async function loadAppGlobalConfiguration() {
 function initializeMap(appGlobalConfiguration) {
     const panels = [document.getElementById("control-panel"), document.getElementById("map-inspection")];
     const leafletMap = createSingleWorldMap(L, appGlobalConfiguration, control => { basemapControl = control; }, panels);
+    leafletMap.createPane("inspection");
+    const inspectionControls = L.control({position: "topleft"});
+    /** Place selection zoom controls above the map without starting a map gesture. @return {HTMLElement} */
+    inspectionControls.onAdd = () => {
+        const buttons = document.querySelector("#inspection-map-controls");
+        L.DomEvent.disableClickPropagation(buttons);
+        return buttons;
+    };
+    inspectionControls.addTo(leafletMap);
     addBottomLeftMapButton(L, leafletMap, document.querySelector("#show-unavailable-map-layers"));
     // Leaflet prepends bottom controls. Add Coordinates last so Timeline follows it in the same row.
     addBottomLeftMapButton(L, leafletMap, document.querySelector("#open-map-timeline"));
@@ -2569,7 +2578,9 @@ async function initializeCatalog(
     function retainedVectorInspectionTargets() {
         return mapLayerController.retainedRecords.flatMap(record => {
             const target = vectorTargets.get(record.entry.key);
-            return target ? [{...target, label: record.entry.label, visible: record.entry.visible,
+            const publication = record.adapter === vectorMapLayerAdapter && record.entry.visible &&
+                record.adapter.renderingAvailable(record) ? {layerName: record.publication.layerName} : null;
+            return target ? [{...target, publication, label: record.entry.label, visible: record.entry.visible,
                 filterSummary: vectorFilterSummary(target.filter)}] : [];
         });
     }
@@ -2607,7 +2618,7 @@ async function initializeCatalog(
             const layer = layers.get(key);
             const target = layer ? drawingSelectionTarget(layer, source.allSelection, (view, predicate, signal) =>
                 spatialViews.matchingDrawingIds(view, predicate, () => !signal.aborted, signal)) : {key, label, selection};
-            vectorTargets.set(key, {...target, filter});
+            vectorTargets.set(key, {...target, filter, geometryKind: layer ? "polygon" : source.geometryKind});
             return {...source, identity: target.identity, selection: target.selection};
         }));
     }
@@ -2678,6 +2689,7 @@ async function initializeCatalog(
     refreshSelectionSources();
     mapInspection.subscribeActiveTool(page => {
         featureAnalysis.setActivePage(page);
+        mapInteractionTools?.setSelectionPicking(page === "feature-details");
         vectorFeatureInspector.setDetailsActive(page === "feature-details");
     });
     document.querySelector("#show-lasso-selection").addEventListener("click", () => mapInspection.showFeatureInspector());
@@ -2839,6 +2851,7 @@ async function initializeCatalog(
         availability: visitorAvailability,
         editing: mapLayerEditing,
         getTargets: retainedVectorInspectionTargets,
+        onInspectFeature: id => vectorFeatureInspector.inspectLassoFeature(id),
         onModeRequested: (mode, fromShortcut) => {
             if (fromShortcut && mode === "pixel" && mapInspection.activeTool === "raster-series" && visitorAvailability.rasterValues) {
                 rasterSeries.chooseArea("point");
