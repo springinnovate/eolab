@@ -8,7 +8,7 @@ import { ModelsView } from "../../src/models/view.js";
 import { captureModelSubmission, createModelDraft, modelSourceKey } from "../../src/models/inputs.js";
 import { ProcessingRequestError } from "../../src/processing/api.js";
 import { SummaryControlDocument } from "../../test-support/processing/summary-document.js";
-import { model, selection, job, fileManifest, runRasterLayer, clipResult } from "../../test-support/models/fixtures.js";
+import { model, selection, job, fileManifest, runRasterLayer, clipResult, previewText } from "../../test-support/models/fixtures.js";
 
 const habitat = {...model, id: "habitat-condition", title: "Ecosystem Condition",
     description: "Fit expected habitat responses from reference sites and map their similarity.", parameters: {
@@ -29,7 +29,12 @@ const habitat = {...model, id: "habitat-condition", title: "Ecosystem Condition"
     minimum_predictor_coverage: 0.8, maximum_row_missing_fraction: 0.2, spline_knot_count: 6,
     minimum_response_coverage: 0.5, ridge_alpha: 1, samples_per_class_per_block: 100,
     random_seed: 42, tile_size_pixels: 128, tile_origin: [0, 0], window_size_pixels: 256, covariance_shrinkage: 0.1,
-}}}, parameters: {family: {parameter: "family"}}}], outputs: {
+}}}, parameters: {family: {parameter: "family"}}}], outputFiles: {
+    reference_similarity: {label: "Reference similarity", mediaType: "image/tiff", multipleFiles: false},
+    observed_minus_expected: {label: "Observed minus expected", mediaType: "image/tiff", multipleFiles: true},
+    diagnostics: {label: "Response diagnostics", mediaType: "application/zip", multipleFiles: false},
+}, outputs: {
+    observed_minus_expected: {type: "raster", source: "calculate.observed_minus_expected", role: "result", presentation: "map", saveEligible: true},
     reference_similarity: {type: "raster", label: "Reference similarity", source: "calculate.reference_similarity", role: "result", presentation: "map", saveEligible: true},
     diagnostics: {type: "raster", label: "Response diagnostics", source: "calculate.diagnostics", role: "intermediate", presentation: "download", saveEligible: false},
 }};
@@ -217,6 +222,12 @@ test("Habitat starts with all datasets selected in collapsed role groups", async
     assert.equal(h.view.elements["setup-heading"].textContent, "Ecosystem Condition");
     assert.equal(h.view.setup.fields.getAttribute("aria-labelledby"), "models-setup-heading");
     assert.equal(h.view.setup.label.value, "Ecosystem Condition");
+    const names = h.view.setup.fields.children.at(-2);
+    const collection = names.querySelector("details");
+    assert.equal(collection.querySelector("summary").textContent, "Observed minus expected · 3 map layers");
+    assert.deepEqual(collection.querySelectorAll("li").map(previewText), ["Growing cycles", "NDVI 95th percentile", "NDVI median"]);
+    assert.match(previewText(names), /response_\[number\]_\[band\]_observed_minus_expected_ecosystem-condition_\[date_time\].tif/);
+    assert.match(previewText(names), /diagnostics_ecosystem-condition_\[date_time\].zip/);
     assert.equal(stack.source.value, "earthEngine");
     assert.equal(stack.source.parentElement.textContent, "Input data");
     assert.equal(stack.source.children[0].textContent, "Prepared Earth Engine rasters");
@@ -704,6 +715,9 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     await chooseVector(h, "references", h.context.vectors[1], "South");
     setCheckbox(stack.bandGroups.predictor.controls.get("d20").checkbox, false);
     setCheckbox(stack.bandGroups.response.controls.get("d04").checkbox, false);
+    const collection = h.view.setup.fields.children.at(-2).querySelector("details");
+    assert.equal(collection.querySelector("summary").textContent, "Observed minus expected · 2 map layers");
+    assert.deepEqual(collection.querySelectorAll("li").map(previewText), ["NDVI 95th percentile", "NDVI median"]);
     const weight = stack.bandGroups.predictor.controls.get("d25").weight;
     edit(weight, "0", "input");
     assert.match(stack.status.textContent, /positive, finite distance weight/);

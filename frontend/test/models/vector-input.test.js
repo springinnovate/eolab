@@ -11,7 +11,7 @@ import {captureModelSubmission, createModelDraft} from "../../src/models/inputs.
 import {getModelInputHandler, supportsModelInput} from "../../src/models/input-handlers.js";
 import {validateModelResult} from "../../src/processing/model-results.js";
 import {SummaryControlDocument} from "../../test-support/processing/summary-document.js";
-import {model, job, clipResult, fileManifest} from "../../test-support/models/fixtures.js";
+import {model, job, clipResult, fileManifest, previewText} from "../../test-support/models/fixtures.js";
 
 const definition = {type: "vector", label: "Observations", geometry: "polygon", fields: {
     identifier: {label: "Location identifier", kind: "scalar"}, measurement: {label: "Measured amount", kind: "numeric"},
@@ -39,6 +39,7 @@ const source = {geometryKind: "polygon", key: "view-1", label: "Region observati
 function recipeFor(input = definition) {
     return {...model, id: "configured-vector-example", title: "Configured vector example", description: "Choose a vector and its attributes.",
         inputs: {features: input}, parameters: {scale: {type: "number", label: "Scale", unit: "factor", minimum: 0, default: 1}},
+        outputFiles: {vector: {label: "Configured vector", mediaType: "application/geopackage+sqlite3", multipleFiles: false}},
         outputs: {vector: {source: "calculate.vector", role: "result", presentation: "map", saveEligible: false}}};
 }
 
@@ -79,6 +80,7 @@ test("registered vector inputs use configured labels and roles in ordinary Proce
     await h.controller.loadLibrary();
     assert.equal(h.controller.state.library.length, 1);
     const controls = h.view.setup.inputs.features;
+    assert.equal(previewText(h.view.setup.fields.querySelector("code")), "vector_configured-vector-example_[date_time].gpkg");
     assert.equal(h.view.setup.run.disabled, true);
     assert.deepEqual(Object.keys(controls.fields), ["identifier", "measurement"]);
     assert.ok(controls.root.querySelectorAll("label").some(label => label.textContent === "Measured amount"));

@@ -203,6 +203,15 @@ export function createModelDraft(model, context, id, integration = getModelSetup
     };
 }
 
+/** Check an editable run name using the server's limit in Unicode characters.
+ * @param {string} label Name from setup or an existing run.
+ * @return {string} Feedback for an invalid name, or an empty string when ready.
+ */
+export function modelRunNameError(label) {
+    const name = label.trim();
+    return name && [...name].length <= 80 ? "" : "Name this run using 1–80 characters.";
+}
+
 /** Capture the checked model inputs independently of later map and draft edits.
  * Source adapters bind local layer selections before the request is sent or saved.
  * Registered integrations capture their owned inputs through the same invocation contract.
@@ -213,7 +222,8 @@ export function createModelDraft(model, context, id, integration = getModelSetup
  * @throws {Error} If a required input, label, area or parameter is missing or a choice is not declared by the recipe.
  */
 export function captureModelSubmission(draft, requestId, utcOffsetMinutes = -new Date().getTimezoneOffset()) {
-    if (!draft.label.trim() || [...draft.label.trim()].length > 80) throw new Error("Name this run using 1–80 characters.");
+    const nameError = modelRunNameError(draft.label);
+    if (nameError) throw new Error(nameError);
     const inputs = {};
     for (const [name, input] of Object.entries(draft.model.inputs)) {
         const state = draft.inputs[name];

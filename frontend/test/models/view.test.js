@@ -269,6 +269,8 @@ test("tool rows describe their task and the description remains searchable and v
     h.doc.querySelector("#open-models").dispatchEvent(new Event("click"));
     assert.deepEqual(h.actions.map(([action, page]) => action === "Page" ? page : action), ["library", "Open"]);
     const recipe = {...model, description: "Valid pixels have equal weight; missing values are excluded.",
+        outputFiles: {summary_result: {...model.outputFiles.statistics, label: "Summary statistic"},
+            masked_values: model.outputFiles.statistics, "valid-pixel_count": model.outputFiles.statistics},
         outputs: {summary_result: {...model.outputs.statistics, label: "Summary statistic"},
             masked_values: {...model.outputs.statistics},
             "valid-pixel_count": {...model.outputs.statistics, label: null}}};
@@ -648,7 +650,8 @@ test("setup explains how to add a missing raster", () => {
     assert.equal(h.view.setup.rasterSearch, undefined); assert.equal(h.view.setup.vectorSearch, undefined);
     assert.equal(h.view.setup.inputs.raster.reason.hidden, true);
     assert.equal(h.view.setup.inputs.raster.reason.textContent, "");
-    assert.equal(h.view.setup.fields.querySelectorAll("p").find(node => node.id === "models-run-name-help").textContent, "Date and time are added automatically.");
+    assert.equal(h.view.setup.fields.querySelectorAll("p").find(node => node.id === "models-run-name-help").textContent,
+        "All results share this name and the date and time of the run.");
     h.state.draft = createModelDraft(model, {}, "empty-map"); h.view.render(h.state);
     assert.match(h.view.setup.inputs.raster.reason.textContent, /Add a raster to Map layers/);
     assert.match(h.view.setup.inputs.raster.reason.textContent, /View runs.*Show on map/);

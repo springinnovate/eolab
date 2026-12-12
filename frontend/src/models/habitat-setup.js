@@ -609,7 +609,17 @@ function buildRunInputMap(ui) {
     return picker;
 }
 
+/** List the selected observed responses while final band names await calculation.
+ * @param {Object} draft Editable Habitat setup with prepared or manual rasters.
+ * @return {string[]} Response labels in the order used for submission.
+ */
+function getOutputBandLabels(draft) {
+    const stack = draft.inputs[draft.model.steps[0].inputs.stack.input];
+    if (stack.kind === "manual") return stack.responses.map(row => row.name.trim() || "Unnamed response");
+    return stack.configuration?.bands.response.filter(band => stack.responseBands.includes(band.id)).map(band => band.label) ?? [];
+}
+
 /** Habitat integration registered once at the model setup boundary.
  * @type {import("./model-setup.js").ModelSetupIntegration}
  */
-export const habitatSetup = Object.freeze({buildRunInputMap, showRunNameHelp: false, createState, createInput, captureInput, restoreInput, restoreState, describeInput, describeSubmissionWait, buildInput, createSession});
+export const habitatSetup = Object.freeze({buildRunInputMap, getOutputBandLabels, createState, createInput, captureInput, restoreInput, restoreState, describeInput, describeSubmissionWait, buildInput, createSession});

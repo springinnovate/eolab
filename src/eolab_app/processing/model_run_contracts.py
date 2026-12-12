@@ -1,5 +1,6 @@
 """Request, status and YAML-export schemas for model runs."""
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -11,6 +12,7 @@ from pydantic import (
     SerializeAsAny,
     TypeAdapter,
     ValidationInfo,
+    computed_field,
     field_validator,
     model_validator,
 )
@@ -43,7 +45,11 @@ from eolab_app.sampling_box import Wgs84SamplingBox
 from eolab_app.raster.models import Wgs84Bounds
 from eolab_app.raster.source_models import RasterSourceReference
 from eolab_app.processing.model_yaml import encode_canonical_json
-from eolab_app.processing.model_operations import get_model_operation
+from eolab_app.processing.model_operations import (
+    ModelOperation,
+    OperationOutput,
+    get_model_operation,
+)
 from eolab_app.processing.model_result_contracts import ModelResult, RasterResultGrid
 from eolab_app.processing.vector_input_models import VectorFieldSelection
 from eolab_app.processing.artifact_manifest import (
@@ -529,6 +535,45 @@ class ModelRunList(ModelSchema):
     nextCursor: str | None
 
 
+def resolve_model_outputs(
+    definition: ModelDefinition, operation: ModelOperation[Any, Any, Any]
+) -> dict[str, OperationOutput]:
+    """Return the same output labels and formats for setup and run submission.
+
+    Args:
+        definition: Validated recipe selecting and optionally relabelling outputs.
+        operation: Registered calculation bound to the recipe.
+
+    Returns:
+        Contracts keyed by recipe output name, retaining each operation name for
+        matching the files produced by the worker.
+    """
+    contracts = {
+        item.name: item for item in (operation.output, *operation.additional_outputs)
+    }
+    resolved = {}
+    for name, output in definition.outputs.items():
+        contract = contracts[output.source.split(".")[1]]
+        resolved[name] = (
+            replace(contract, label=output.label) if output.label else contract
+        )
+    return resolved
+
+
+class ModelOutputFile(ModelSchema):
+    """Describe a declared download before a run has produced its files.
+
+    Attributes:
+        label: Recipe label, or the operation's default when omitted.
+        mediaType: Format used to preview the filename extension.
+        multipleFiles: Whether the operation assigns names to individual members.
+    """
+
+    label: str
+    mediaType: MediaType
+    multipleFiles: bool
+
+
 class AvailableModel(ModelDefinition):
     """An installed recipe and the checksums accepted for its setup.
 
@@ -536,6 +581,7 @@ class AvailableModel(ModelDefinition):
         definitionSha256: Exact checksum to submit for a new run.
         previousDefinitionSha256: Earlier setup that can be copied with recipe defaults.
         equivalentDefinitionSha256: Earlier setup with the same inputs and parameters.
+        output_files: Labels, formats and collections shown only during setup.
     """
 
     definitionSha256: Digest
@@ -545,6 +591,24 @@ class AvailableModel(ModelDefinition):
     previousDefinitionSha256: Digest | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+
+    @computed_field(alias="outputFiles")
+    @property
+    def output_files(self) -> dict[str, ModelOutputFile]:
+        """Return file descriptions for setup without changing the recipe or checksum.
+
+        Returns:
+            Download metadata keyed by the output names in this recipe.
+        """
+        operation = get_model_operation(self.steps[0].operation)
+        return {
+            name: ModelOutputFile(
+                label=output.label,
+                mediaType=output.media_type,
+                multipleFiles=output.multiple_files,
+            )
+            for name, output in resolve_model_outputs(self, operation).items()
+        }
 
 
 class ModelLibrary(ModelSchema):

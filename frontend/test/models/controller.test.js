@@ -10,7 +10,7 @@ import { FakeRasterControlDocument } from "../../test-support/raster/fake-contro
 import { ProcessingJobs } from "../../src/processing/jobs.js";
 import { ProcessingRequestError } from "../../src/processing/api.js";
 import { captureModelSubmission, createModelDraft, modelSourceKey, modelViewportArea } from "../../src/models/inputs.js";
-import { model, raster, area, invocation, selection, job, clipModel, seriesModel, timeSeriesResult, fileManifest, runRasterLayer } from "../../test-support/models/fixtures.js";
+import { model, raster, area, invocation, selection, job, clipModel, seriesModel, timeSeriesResult, fileManifest, runRasterLayer, previewText } from "../../test-support/models/fixtures.js";
 
 /** Compose the real controller and observer with controllable boundary responses.
  * @param {Object} [overrides={}] API behavior replacements.
@@ -327,7 +327,9 @@ test("Models navigation retains an unfinished setup and focuses actual model and
 });
 
 test("Raster calculator keeps formula aliases and captures the chosen output grid", async t => {
-    const calculator = {...model, id: "raster-calculator", title: "Raster calculator", parameters: {}, inputs: {
+    const calculator = {...model, id: "raster-calculator", title: "Raster calculator", parameters: {},
+        outputs: {raster: {source: "calculate.raster", role: "result", presentation: "map"}},
+        outputFiles: {raster: {label: "Calculated raster", mediaType: "image/tiff", multipleFiles: false}}, inputs: {
         calculation: {type: "raster_formula", label: "Input rasters"},
         area: {type: "explicit_area", label: "Analysis area"},
     }};
@@ -377,7 +379,30 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     change(editor.rows.get("c").source, modelSourceKey(second));
     change(editor.formula, "min(a, c)^2", "input");
     assert.equal(view.setup.run.disabled, false);
+    const {fields, label, run} = view.setup;
+    const names = fields.children.at(-2);
+    assert.equal(fields.children.at(-1), run);
+    assert.equal(names.contains(label), true);
+    assert.equal(names.querySelector("label").textContent, "Run and output name");
+    label.focus();
+    for (const invalid of ["   ", "🌳".repeat(81)]) {
+        change(label, invalid, "input");
+        assert.equal(run.disabled, true);
+        assert.equal(label.getAttribute("aria-invalid"), "true");
+    }
+    change(label, "🌳".repeat(80), "input");
+    assert.equal(run.disabled, false);
+    assert.equal(previewText(names.querySelector("code")), "raster_model-run_[date_time].tif");
+    change(label, "  Café / biomass: 2021  ", "input");
+    assert.equal(previewText(names.querySelector("code")), "raster_cafe-biomass-2021_[date_time].tif");
+    names.querySelectorAll("button").find(button => button.textContent === "Use tool name").dispatchEvent(new Event("click"));
+    assert.equal(label.value, "Raster calculator");
+    assert.equal(doc.activeElement, label);
+    change(label, " Sabah biomass gain ", "input");
+    assert.match(previewText(names), /Calculated raster · Sabah biomass gain · \[date and time\]/);
+    assert.equal(previewText(names.querySelector("code")), "raster_sabah-biomass-gain_[date_time].tif");
     await h.controller.submit();
+    assert.equal(h.submitted[0].label, "Sabah biomass gain");
     assert.equal(h.submitted[0].inputs.calculation.expression, "min(a, c)^2");
     assert.deepEqual(h.submitted[0].inputs.calculation.layers.map(row => row.alias), ["a", "c"]);
 });
@@ -1079,7 +1104,8 @@ test("renewal updates the shared observer and all run consumers without resubmit
 test("renaming an active run refreshes its consumers and duplicates the name without the old timestamp", async () => {
     const original = job({status: "running"}), renamed = job({status: "running", name: "Cuba biomass", updatedAt: "2026-10-09T00:00:00Z"});
     const requests = [], changes = [];
-    const h = fixture({getJob: async () => original, renameModelRun: async (...args) => { requests.push(args); return renamed; }});
+    const view = new ModelsView(new SummaryControlDocument());
+    const h = fixture({getJob: async () => original, renameModelRun: async (...args) => { requests.push(args); return renamed; }}, view);
     h.controller.onRunChange = value => changes.push(value);
     await h.controller.loadLibrary(); await h.controller.showRun(original.jobId);
     assert.equal(await h.controller.renameRun(" Cuba biomass "), true);
@@ -1091,6 +1117,8 @@ test("renaming an active run refreshes its consumers and duplicates the name wit
     h.controller.state.invocation = {...h.controller.state.invocation, label: original.name};
     await h.controller.duplicateRun();
     assert.equal(h.controller.state.draft.label, "Cuba biomass");
+    assert.equal(view.setup.label.value, "Cuba biomass");
+    assert.equal(previewText(view.setup.fields.querySelector("code")), "statistics_cuba-biomass_[date_time].csv");
     assert.deepEqual(h.submitted, []); assert.deepEqual(h.cancelled, []);
 });
 

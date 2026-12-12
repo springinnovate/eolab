@@ -43,7 +43,9 @@ function fixture(reply) {
 
 test("discovery, pagination and saved inputs establish a same-origin session", async () => {
     const models = [model, {...model, version: "20261204.202612041230.1234567890"}];
-    const h = fixture(url => url.endsWith("/models") ? {models} : url.endsWith("/invocation") ? invocation : {jobs: [job()], nextCursor: null});
+    const saved = structuredClone(invocation);
+    delete saved.model.definition.outputFiles;
+    const h = fixture(url => url.endsWith("/models") ? {models} : url.endsWith("/invocation") ? saved : {jobs: [job()], nextCursor: null});
     assert.deepEqual(await h.api.discoverModels(), models);
     await h.api.listModelRuns("a+b/="); await h.api.readModelInvocation(job().jobId);
     assert.match(h.calls[2].url, /cursor=a%2Bb%2F%3D/);
@@ -187,6 +189,8 @@ test("whole-run completion estimates contain a complete ordered range or explici
 test("malformed model definitions and inconsistent progress are rejected", async () => {
     const h = fixture(() => ({models: [{...model, id: "../other"}]}));
     await assert.rejects(h.api.discoverModels(), /model identity/);
+    const missingFile = fixture(() => ({models: [{...model, outputFiles: {}}]}));
+    await assert.rejects(missingFile.api.discoverModels(), /output file/);
     const broken = fixture(() => job({progress: {completed: 4, total: 2}}));
     await assert.rejects(broken.api.getJob(job().jobId), /model run details/);
 });
