@@ -903,7 +903,7 @@
       const publishing = Promise.withResolvers(), published = Promise.withResolvers();
       const drawing = Promise.withResolvers(), painted = Promise.withResolvers();
       const lateSubmission = Promise.withResolvers(), lateResult = Promise.withResolvers();
-      let submissions = 0, failUpdate = false, finishAfterExit = false;
+      let submissions = 0, draws = 0, failUpdate = false, finishAfterExit = false;
       let west = 0;
       const open = () => by("open-heat-map").click();
       const view = new HeatMapView({doc: document, open,
@@ -914,7 +914,7 @@
         viewport: () => ({bounds: {west, south: 0, east: west + 1, north: 1}, pixelSize: 50}),
         loadStatistics: () => histograms.promise,
         display: (layers, scale) => legend.setDisplayLegend(layers !== null, scale),
-        prepare: () => { drawing.resolve(); return painted.promise; },
+        prepare: () => { draws++; drawing.resolve(); return painted.promise; },
         publish: async () => { publishing.resolve(); await published.promise; return {layerName: "rain-count"}; },
         api: {discoverModels: async () => [{id: "raster-calculator", version: "1", definitionSha256: "0".repeat(64)}],
           submitModelRun: async () => {
@@ -988,7 +988,8 @@
         check(document.activeElement === cutoff, "A locked data control received keyboard focus");
         cutoff.value = "50";
         cutoff.dispatchEvent(new Event("input", {bubbles: true}));
-        check(by("heat-overall").value === "50", "The overall cutoff must remain editable while the workspace is locked");
+        check(by("heat-overall").value === "50" && by("heat-percentile-label").textContent === "50th percentile or higher",
+          "The default cutoff and its label must stay in sync while the workspace is locked");
         by("collapse-panel").click();
         await settleLayout();
         check(isReachable(by("open-panel")) && by("open-map-layer-actions").hidden, "Collapsing the workspace exposed its layer actions");
@@ -1078,9 +1079,28 @@
           "The heat map must not require page navigation");
         checkScrollRegion(panel, "Heat map");
         check(isReachable(layers.at(-1)), "Scrolling the heat map must expose the last layer's checkbox");
-        by("heat-minimum").value = "all";
-        by("heat-minimum").dispatchEvent(new Event("change", {bubbles: true}));
+        const minimum = by("heat-minimum"), beforeMinimum = submissions, beforeDraw = draws;
+        check(minimum.type === "range" && minimum.max === "20" && minimum.value === "1", "Match slider must cover all included rasters");
+        for (const value of [2, 4, 9]) {
+          minimum.value = String(value);
+          minimum.dispatchEvent(new Event("input", {bubbles: true}));
+        }
+        check(by("heat-match-label").textContent === "At least 9 of 20" && draws === beforeDraw && visibleScaleLabels() === "1,20",
+          "While dragging, the thumb and label must move without repainting the previous map or legend");
         await settleLayout();
+        check(visibleScaleLabels() === "9,20" && draws === beforeDraw + 1, "Pausing should draw just the latest minimum");
+        minimum.dispatchEvent(new Event("change", {bubbles: true}));
+        minimum.value = "0";
+        minimum.dispatchEvent(new Event("input", {bubbles: true}));
+        minimum.dispatchEvent(new Event("change", {bubbles: true}));
+        check(progress.hidden && draws === beforeDraw + 2, "Release must redraw once without graying out the overlap");
+        await settleLayout();
+        check(visibleScaleLabels() === "0,20", "Zero matches must be available");
+        minimum.value = minimum.max;
+        minimum.dispatchEvent(new Event("input", {bubbles: true}));
+        minimum.dispatchEvent(new Event("change", {bubbles: true}));
+        await settleLayout();
+        check(submissions === beforeMinimum && draws === beforeDraw + 3, "Changing the minimum should only redraw tiles");
         check(visibleScaleLabels() === "20", "Requiring all twenty layers must show only the count drawn on the map");
         legend.collapse.click();
         finishAfterExit = true;

@@ -4,7 +4,10 @@ import {HistogramStatisticsMenu} from "../raster/histogram-statistics-menu.js";
 import {clearRasterHistogramChart, renderRasterHistogramChart} from "../raster/histogram-view.js";
 import {formatHistogramMagnitude} from "../raster/histogram-axes.js";
 import {DEFAULT_RASTER_STYLE, RASTER_COLOR_PALETTES} from "../raster/style.js";
-import {heatCutoff} from "./heat-map-calculation.js";
+import {heatCutoff, heatMapStyle} from "./heat-map-calculation.js";
+
+const ordinal = new Intl.PluralRules("en", {type: "ordinal"});
+const suffix = {one: "st", two: "nd", few: "rd", other: "th"};
 
 /** Reserve both mode bars in the map layout and notify the map when its drawable area changes.
  * @param {HTMLElement} map Map canvas container between the matching bars.
@@ -52,8 +55,65 @@ export class HeatMapView {
         this.timingInterval = null; this.timingStart = null; this.previousDuration = null;
         bindPair(by("heat-overall"), by("heat-overall-number"), n => edit("overall", n),
             () => { by("heat-overall-number").value = this.state.overall; });
-        by("heat-minimum").addEventListener("change", event => edit("minimum", event.target.value));
+        const minimum = by("heat-minimum");
+        this.minimumTimer = null;
+        /** Apply the last preview after a pause or immediately on release. @return {void} */
+        const commitMinimum = () => {
+            clearTimeout(this.minimumTimer);
+            this.minimumTimer = null;
+            edit("minimum", minimum.value === minimum.max ? "all" : minimum.value);
+        };
+        minimum.addEventListener("input", () => {
+            this.showMinimum(minimum.valueAsNumber, Number(minimum.max));
+            clearTimeout(this.minimumTimer);
+            this.minimumTimer = setTimeout(commitMinimum, 150);
+        });
+        minimum.addEventListener("change", commitMinimum);
         by("heat-retry").addEventListener("click", () => edit("retry", true));
+    }
+
+    /** Update the visible threshold and mask the colors below it while the thumb moves.
+     * @param {number} value Fewest matching rasters to shade.
+     * @param {number} count Number of included rasters. @return {void} */
+    showMinimum(value, count) {
+        const slider = this.get("heat-minimum");
+        const summary = !count ? "Select a raster" : !value ? "Include zero matches" :
+            value < count ? "At least " + value + " of " + count :
+            count === 1 ? "1 match" : count === 2 ? "Both rasters" : "All " + count;
+        this.get("heat-match-label").textContent = summary;
+        slider.setAttribute("aria-valuetext", summary);
+        slider.style.setProperty("--match-position", (count ? value / count * 100 : 0) + "%");
+    }
+
+    /** Keep a drag in progress across background updates. Rebuild the scale only when the stack changes.
+     * @param {number} count Number of included rasters.
+     * @param {string} minimum Requested count or "all" to follow the stack size. @return {void} */
+    syncMinimum(count, minimum) {
+        const slider = this.get("heat-minimum");
+        if (slider.dataset.count !== String(count)) {
+            clearTimeout(this.minimumTimer);
+            this.minimumTimer = null;
+            slider.dataset.count = String(count);
+            slider.max = String(count);
+            slider.disabled = count === 0;
+            this.get("heat-match-range").hidden = count === 0;
+            const ticks = this.get("heat-match-ticks");
+            ticks.replaceChildren();
+            if (count) {
+                slider.style.setProperty("--match-scale", heatMapStyle(count, 0).legend.gradient);
+                const intervals = Math.min(4, count);
+                for (let i = 0; i <= intervals; i++) {
+                    const tick = this.doc.createElement("span");
+                    const point = Math.round(i * count / intervals);
+                    tick.textContent = String(point);
+                    tick.style.left = (100 * point / count) + "%";
+                    ticks.append(tick);
+                }
+            }
+        }
+        if (this.minimumTimer !== null) return;
+        slider.value = minimum === "all" ? slider.max : minimum;
+        this.showMinimum(slider.valueAsNumber, count);
     }
 
     /** Build a row from trusted static form markup and insert source labels as text.
@@ -62,7 +122,7 @@ export class HeatMapView {
         const card = this.doc.createElement("section");
         card.className = "raster-histogram-summary heat-layer";
         card.innerHTML = '<div class="heat-row"><input type="checkbox"><button type="button" class="raster-histogram-summary-select"><span class="raster-histogram-summary-name"></span><span class="raster-histogram-summary-status"></span></button></div>' +
-            '<div class="heat-detail" hidden><div class="histogram-bar-height-scale" role="group" aria-label="Cutoff source"><button type="button" class="secondary-button" data-mode="overall">Use overall</button><button type="button" class="secondary-button" data-mode="custom">Custom cutoff</button></div>' +
+            '<div class="heat-detail" hidden><div class="histogram-bar-height-scale" role="group" aria-label="Cutoff source"><button type="button" class="secondary-button" data-mode="overall">Use default</button><button type="button" class="secondary-button" data-mode="custom">Custom cutoff</button></div>' +
             '<div class="heat-custom"><div class="histogram-range-fields"><label>Match values<select class="heat-direction"><option value="ge">At least</option><option value="le">At most</option></select></label><label>Cutoff type<select class="heat-unit"><option value="percentile">Percentile</option><option value="value">Layer value</option></select></label></div>' +
             '<div class="raster-percentile-controls heat-cutoff"><label><span class="heat-unit-label"></span><input type="range"></label><label><span class="visually-hidden">Custom cutoff</span><input type="number" required></label></div></div><article class="heat-chart raster-histogram-summary"></article></div>';
         const on = (selector, event, func) => card.querySelector(selector).addEventListener(event, func);
@@ -118,7 +178,7 @@ export class HeatMapView {
      * @param {Object} row Raster settings. @param {HTMLElement} card Row element. @param {Object} state Heat map state. @return {void} */
     showRow(row, card, state) {
         const get = s => card.querySelector(s), cutoff = heatCutoff(row, state.overall), unit = row.valueUnit ?? "";
-        const label = row.custom ? "Custom" : "Overall";
+        const label = row.custom ? "Custom" : "Default";
         const rank = row.custom && row.unit === "value" ? "" : " P" + (row.custom ? row.percentile : state.overall);
         get(".raster-histogram-summary-name").textContent = row.label;
         get(".raster-histogram-summary-status").textContent = (row.included ? "" : "Excluded · ") + label + rank +
@@ -176,7 +236,8 @@ export class HeatMapView {
         this.state = state;
         const by = this.get, included = state.rows.filter(row => row.included).length;
         const updating = state.active && state.updateStartedAt !== null;
-        by("heat-map-progress").hidden = !updating || state.navigating;
+        const restyling = state.shown && state.shown === state.result;
+        by("heat-map-progress").hidden = !updating || state.navigating || Boolean(restyling);
         if (updating) by("heat-map-progress-stage").textContent = state.message;
         const message = updating && state.shown ? state.message + " · Showing the previous result" : state.message;
         by("open-heat-map").hidden = !state.available;
@@ -199,21 +260,17 @@ export class HeatMapView {
             this.chart.dispose();
             this.chart = null;
         }
-        if (!panelRows) return;
-        by("heat-overall").value = state.overall;
-        if (by("heat-overall-number") !== this.doc.activeElement) by("heat-overall-number").value = state.overall;
-        const select = by("heat-minimum");
-        if (select.dataset.total !== String(included)) {
-            select.dataset.total = String(included); select.replaceChildren();
-            if (!included) select.add(new Option("Select a raster", "none"));
-            else {
-                select.add(new Option("Any number of layers match", "0"));
-                for (let n=1; n < included; n++) select.add(new Option("At least " + n + " of " + included + " match", String(n)));
-                select.add(new Option("All " + included + " match", "all"));
-            }
+        if (!panelRows) {
+            clearTimeout(this.minimumTimer);
+            this.minimumTimer = null;
+            return;
         }
-        select.disabled = !included;
-        select.value = !included ? "none" : Number(state.minimum) >= included ? "all" : state.minimum;
+        by("heat-overall").value = state.overall;
+        const percentile = state.overall + suffix[ordinal.select(state.overall)] + " percentile or higher";
+        by("heat-percentile-label").textContent = percentile;
+        by("heat-overall").setAttribute("aria-valuetext", percentile);
+        if (by("heat-overall-number") !== this.doc.activeElement) by("heat-overall-number").value = state.overall;
+        this.syncMinimum(included, state.minimum);
         by("heat-empty").hidden = state.rows.length > 0;
         const list = by("heat-layers");
         for (const [row, card] of this.cards) if (!panelRows.has(row)) { card.remove(); this.cards.delete(row); }
