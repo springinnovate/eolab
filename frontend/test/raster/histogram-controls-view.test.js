@@ -807,6 +807,44 @@ test("each histogram inspects percentiles immediately and keeps controls through
     view.unbind();
 });
 
+test("cutoff drafts keep focus and direction through missing results, filtered charts and reset", () => {
+    const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);
+    const received = [];
+    view.bind({onHistogramFilter: (key, choice) => received.push({key, ...choice})});
+    const layer = {key: "a", label: "Rainfall", valueUnit: "mm", automatic: true, state: "ready",
+        statistics: RASTER_STATISTICS, counts: RASTER_STATISTICS.histogram.counts, style: DEFAULT_RASTER_STYLE,
+        percentileSettings: {lower: 5, middle: 50, upper: 95, rescale: false}, canRescale: true, percentileMessage: ""};
+    view.renderLayerHistograms([layer], layer.key);
+    const card = view.summaryCards.get(layer.key), controls = card.percentileControls;
+    const [all, nonzero] = controls.filterButtons;
+    assert.equal(all.getAttribute("aria-pressed"), "true");
+    assert.equal(controls.cutoff.getAttribute("aria-label"), "Histogram cutoff (mm)");
+    nonzero.click();
+    assert.deepEqual(received.at(-1), {key: "a", mode: "nonzero", cutoff: ""});
+    controls.cutoff.focus();
+    controls.cutoff.value = "1.25";
+    controls.cutoff.dispatchEvent(new Event("input"));
+    assert.deepEqual(received.at(-1), {key: "a", mode: "below", cutoff: "1.25"});
+    const filter = {...received.at(-1), total: 100000, included: 0};
+    view.renderLayerHistograms([{...layer, filter, statistics: null, counts: null,
+        canRescale: false, percentileMessage: "No sampled pixels match."}], layer.key);
+    assert.equal(doc.activeElement, controls.cutoff);
+    assert.equal(card.chart, null);
+    assert.equal(controls.inputs.middle.disabled, true);
+    assert.equal(controls.status.textContent, "No sampled pixels match.");
+    controls.direction.value = "above";
+    controls.direction.dispatchEvent(new Event("change"));
+    assert.deepEqual(received.at(-1), {key: "a", mode: "above", cutoff: "1.25"});
+    view.renderLayerHistograms([{...layer, filter: {...filter, mode: "above", included: 862}}], layer.key);
+    assert.equal(view.summaryCards.get(layer.key).percentileControls, controls);
+    assert.match(controls.count.textContent, /862 of .* pixels \(0[.,]862%\)/);
+    assert.equal(controls.inputs.middle.disabled, false);
+    assert.ok(card.chart);
+    all.click();
+    assert.deepEqual(received.at(-1), {key: "a", mode: "all", cutoff: ""});
+    view.unbind();
+});
+
 test("detached histogram percentile inspection works without a rendering target and survives redraw", () => {
     const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);
     const received = [];

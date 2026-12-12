@@ -128,7 +128,8 @@ export async function sampleRasterPixel(
  * Browser fetch implementation.
  * @param {number[]|null} [categoryValues=null] Optional exact category codes.
  * @param {[number,number]|null} [histogramRange=null] Inclusive value limits for a histogram of the same sample.
- * @return {Promise<Object>} Validated full statistics and the requested window or category distribution.
+ * @param {"nonzero"|{direction:"below"|"above",value:number}|null} [histogramFilter=null] Exclude zero or values strictly beyond a cutoff before computing the distribution.
+ * @return {Promise<Object>} Validated statistics for the included pixels and any window or category distribution.
  * @throws {Error} If the area or response violates the analysis contract.
  */
 export async function loadRasterStatistics(
@@ -137,7 +138,8 @@ export async function loadRasterStatistics(
     signal,
     fetchImplementation = globalThis.fetch,
     categoryValues = null,
-    histogramRange = null
+    histogramRange = null,
+    histogramFilter = null
 ) {
     const normalizedArea = normalizeRasterSamplingArea(samplingArea);
     const codes = categoryValues === null ? null : normalizeCategoryValues(categoryValues);
@@ -154,6 +156,7 @@ export async function loadRasterStatistics(
     }
     if (codes !== null) requestDocument.categoryValues = codes;
     if (histogramRange !== null) requestDocument.histogramRange = histogramRange;
+    if (histogramFilter !== null) requestDocument.histogramFilter = histogramFilter;
     const response = await requestRasterStatistics(item, requestDocument, signal, fetchImplementation);
     const statistics = validateRasterStatisticsForSelection(await response.json(), normalizedArea);
     if (!rasterStatisticsMatchCategories(statistics, codes)) {

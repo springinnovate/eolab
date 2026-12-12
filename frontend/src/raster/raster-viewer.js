@@ -99,6 +99,17 @@ import { RasterControlsView } from "./controls-view.js";
  * @property {"idle"|"loading"|"ready"|"error"} selectedRasterStatisticsState Request status.
  * @property {Error|null} selectedRasterStatisticsError Current selected-area failure.
  * @property {string|null} statisticsCategoryIdentity Category codes used by the latest request.
+ * @property {HistogramFilterState|null} histogramFilter Filtered presentation, kept separate from the original sample.
+ */
+
+/**
+ * @typedef {Object} HistogramFilterState
+ * @property {import("./percentile-controls-view.js").HistogramFilterChoice} choice View-local controls.
+ * @property {Object} sample Original valid sample for this distribution.
+ * @property {Object|null} statistics Filtered statistics once available.
+ * @property {number|null} included Matching count, or null until known.
+ * @property {string} message Explanation of pending, empty or unavailable results.
+ * @property {AbortController} request Cancels both the delay and the statistics request.
  */
 
 const RASTER_STYLE_DEBOUNCE_MILLISECONDS = 200;
@@ -495,6 +506,7 @@ export function initializeRasterViewer(
     function createRasterAnalysisState(selection = null) {
         return {
             rasterStatistics: null,
+            histogramFilter: null,
             rasterStatisticsIsApplicable: false,
             wholeRasterStatistics: null,
             wholeRasterStatisticsState: "idle",
@@ -802,8 +814,9 @@ export function initializeRasterViewer(
         syncBivariateCandidate(session);
         refreshStyle();
         if (session.analysis.rasterStatistics && session.appearanceMode !== "categorical") {
-            controlsView.renderHistogram(session.analysis.rasterStatistics, session.rasterStyle,
-                getRasterBandDisplayUnit(session.item), getHistogramPercentileContext(session));
+            const context = getHistogramPercentileContext(session);
+            controlsView.renderHistogram(context.filter ? context.statistics : session.analysis.rasterStatistics,
+                session.rasterStyle, getRasterBandDisplayUnit(session.item), context);
         }
         publishHistogramPresentation();
     }
@@ -1040,29 +1053,129 @@ export function initializeRasterViewer(
     }
 
     /**
+     * Apply a layer's filter to its current authorized sample. Only the unfiltered
+     * result is used for initial colors and restoring the original distribution.
+     * @param {Object} session Raster session owning these controls.
+     * @param {Object} sample Unfiltered statistics for the displayed area.
+     * @param {import("./percentile-controls-view.js").HistogramFilterChoice} choice Values to exclude.
+     * @return {void}
+     */
+    function filterHistogram(session, sample, choice) {
+        const {analysis} = session;
+        analysis.histogramFilter?.request.abort();
+        analysis.histogramFilter = null;
+        cancelHistogramStyleUpdate(session.key);
+        if (choice.mode === "all") return;
+
+        const request = new AbortController();
+        const state = {choice, sample, request, statistics: null, included: null, message: "Updating histogram…"};
+        analysis.histogramFilter = state;
+        const value = Number(choice.cutoff);
+        if (choice.mode !== "nonzero" && (!choice.cutoff.trim() || !Number.isFinite(value))) {
+            state.message = "Enter a number for the cutoff or choose All values.";
+            return;
+        }
+        const empty = choice.mode === "nonzero" ? sample.sampleMinimum === 0 && sample.sampleMaximum === 0
+            : choice.mode === "below" ? value > sample.sampleMaximum : value < sample.sampleMinimum;
+        if (empty) {
+            state.included = 0;
+            state.message = "No sampled pixels match. Try another cutoff or choose All values.";
+            return;
+        }
+        const filter = choice.mode === "nonzero" ? "nonzero" : {direction: choice.mode, value};
+        const {item, area} = histogramSampleRequests.get(sample);
+        const {signal} = request;
+        const timer = clock.setTimeout(async () => {
+            try {
+                const statistics = await requestRasterStatistics(
+                    () => loadStatistics(item, area, signal, undefined, null, null, filter), signal, clock);
+                if (signal.aborted) return;
+                histogramSampleRequests.set(statistics, {item, area, filter});
+                state.statistics = statistics;
+                state.included = statistics.validSampleCount;
+                state.message = "";
+            } catch (error) {
+                if (signal.aborted) return;
+                state.message = `Could not filter this histogram. ${error.message}`;
+            }
+            if (session.analysis !== analysis || getLayerHistogramPresentation(session).statistics !== sample) return;
+            refreshFilteredHistogram(session);
+        }, choice.mode === "nonzero" ? 0 : RASTER_STYLE_DEBOUNCE_MILLISECONDS);
+        signal.addEventListener("abort", () => clock.clearTimeout(timer), {once: true});
+    }
+
+    /**
+     * Reapply an existing filter when the layer starts displaying a different area.
+     * @param {Object} session Raster session that received statistics.
+     * @param {Object} sample New unfiltered distribution.
+     * @return {void}
+     */
+    function restoreHistogramFilter(session, sample) {
+        const state = session.analysis.histogramFilter;
+        if (state && session.appearanceMode !== "categorical" &&
+            (state.sample !== sample || state.request.signal.aborted)) {
+            filterHistogram(session, sample, state.choice);
+        }
+    }
+
+    /**
+     * Refresh both histogram presentations and any opted-in color matching.
+     * @param {Object} session Layer whose filter or result changed.
+     * @return {void}
+     */
+    function refreshFilteredHistogram(session) {
+        session.histogramPercentileError = "";
+        scheduleHistogramStyleUpdate(session);
+        if (session.key === activeLayerKey) refreshActiveSessionPresentation();
+        renderLayerHistogramSummaries();
+    }
+
+    /**
+     * Change which sampled values one layer uses for its chart and percentile estimates.
+     * @param {string} key Map layer or detached raster identifier.
+     * @param {import("./percentile-controls-view.js").HistogramFilterChoice} choice Current filter controls.
+     * @return {void}
+     */
+    function handleHistogramFilter(key, choice) {
+        const session = key === analysisRasterSession?.key ? analysisRasterSession : mapLayers.getRecord(key)?.state;
+        if (!session) return;
+        const {state, statistics} = getLayerHistogramPresentation(session);
+        if (state !== "ready") return;
+        filterHistogram(session, statistics, choice);
+        refreshFilteredHistogram(session);
+    }
+
+    /**
      * Describe percentile inspection and whether this view can rescale now.
      * Pending samples retain their style but cannot recolor from older results.
      * @param {Object} session Raster session owning the sample and style.
-     * @return {{key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings,canRescale:boolean,message:string}} Histogram controls context.
+     * @return {{key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings,filter:import("./percentile-controls-view.js").HistogramFilterPresentation|null,statistics:Object|null,canRescale:boolean,message:string}} Histogram controls context.
      */
     function getHistogramPercentileContext(session) {
         const presentation = getLayerHistogramPresentation(session);
+        const filtered = session.analysis.histogramFilter;
+        const current = filtered && filtered.sample === presentation.statistics ? filtered : null;
+        const statistics = current ? current.statistics : presentation.statistics;
+        const filter = current ? {...current.choice, total: current.sample.validSampleCount, included: current.included} : null;
         let message = "";
         if (session.appearanceMode === "categorical" || bivariateMode.contains(session.key)) {
             message = "Color rescaling is available for continuous raster colors.";
         } else if (rasterSampleWindowResizeTimeout !== null || pendingVectorSelection ||
             presentation.state !== "ready" || !session.analysis.rasterStatisticsIsApplicable) {
             message = "Waiting for a usable histogram for this area. Current colors are unchanged.";
+        } else if (current?.message) {
+            message = current.message;
         } else {
             try {
-                deriveRasterStyleFromStatistics(session.rasterStyle, presentation.statistics, session.histogramPercentiles);
+                deriveRasterStyleFromStatistics(session.rasterStyle, statistics, session.histogramPercentiles);
             } catch (error) {
                 message = error.message;
             }
         }
         if (!message && !session.layer) message = "Add this raster to the map to rescale its colors.";
         if (!message) message = session.histogramPercentileError;
-        return { key: session.key, settings: session.histogramPercentiles, canRescale: styleEditingEnabled && !message, message };
+        return { key: session.key, settings: session.histogramPercentiles, filter, statistics,
+            canRescale: styleEditingEnabled && !message, message };
     }
 
     /**
@@ -1085,11 +1198,12 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function scheduleHistogramStyleUpdate(session) {
-        if (!session.histogramPercentiles.rescale || !getHistogramPercentileContext(session).canRescale) {
+        const context = session.histogramPercentiles.rescale ? getHistogramPercentileContext(session) : null;
+        if (!context?.canRescale) {
             cancelHistogramStyleUpdate(session.key);
             return;
         }
-        const statistics = getLayerHistogramPresentation(session).statistics;
+        const {statistics} = context;
         const pending = histogramStyleTimers.get(session.key);
         if (pending) {
             pending.statistics = statistics;
@@ -1098,9 +1212,10 @@ export function initializeRasterViewer(
         const update = { statistics, timer: null };
         update.timer = clock.setTimeout(() => {
             histogramStyleTimers.delete(session.key);
+            const current = getHistogramPercentileContext(session);
             if (mapLayers.getRecord(session.key)?.state !== session ||
-                !session.histogramPercentiles.rescale || !getHistogramPercentileContext(session).canRescale ||
-                getLayerHistogramPresentation(session).statistics !== update.statistics) return;
+                !session.histogramPercentiles.rescale || !current.canRescale ||
+                current.statistics !== update.statistics) return;
             const style = deriveRasterStyleFromStatistics(
                 session.rasterStyle, update.statistics, session.histogramPercentiles
             );
@@ -1163,7 +1278,7 @@ export function initializeRasterViewer(
         const presentation = getLayerHistogramPresentation(session);
         const percentiles = getHistogramPercentileContext(session);
         const categorical = session.appearanceMode === "categorical";
-        const counts = presentation.statistics?.histogram?.counts;
+        const counts = percentiles.statistics?.histogram?.counts;
         const error = session.analysis.selectedPolygonSampling !== null || session.analysis.selectedRasterBounds !== null
             ? session.analysis.selectedRasterStatisticsError : session.analysis.wholeRasterStatisticsError;
         return {
@@ -1175,7 +1290,8 @@ export function initializeRasterViewer(
                 ? [...counts] : null,
             automatic: followsVisibleLayers,
             valueUnit: getRasterBandDisplayUnit(session.item),
-            statistics: !categorical && presentation.state === "ready" ? presentation.statistics : null,
+            statistics: !categorical && presentation.state === "ready" ? percentiles.statistics : null,
+            filter: percentiles.filter,
             categorical: categorical && presentation.state === "ready" &&
                 rasterStatisticsMatchCategories(presentation.statistics, sessionCategoryValues(session))
                 ? presentCategoricalRasterDistribution(presentation.statistics, session.categoricalStyle) : null,
@@ -1604,6 +1720,7 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function markRasterStatisticsLoading(analysis, scope) {
+        analysis.histogramFilter?.request.abort();
         if (scope === "wholeRaster") {
             analysis.wholeRasterStatisticsState = "loading";
             analysis.wholeRasterStatisticsError = null;
@@ -1663,6 +1780,7 @@ export function initializeRasterViewer(
         storeRasterStatisticsResult(session.analysis, statistics, samplingArea.kind);
         session.analysis.rasterStatistics = statistics;
         session.analysis.rasterStatisticsIsApplicable = true;
+        restoreHistogramFilter(session, statistics);
         session.histogramPercentileError = "";
         if (samplingArea.kind === "wholeRaster") {
             const rangeChanged = initializeRasterRange(session, statistics);
@@ -2531,6 +2649,7 @@ export function initializeRasterViewer(
          * preserves detached analysis; undefined keeps normal inactive removal.
          */
         beforeRemove(record, { wasActive }) {
+            record.state.analysis?.histogramFilter?.request.abort();
             cancelHistogramStyleUpdate(record.entry.key);
             if (editingLayerKey === record.entry.key) closeStyle();
             if (record.state.temporal) {
@@ -2923,6 +3042,7 @@ export function initializeRasterViewer(
         if (item !== null && matchingAnalysisSession(item) === null) {
             return;
         }
+        analysisRasterSession.analysis.histogramFilter?.request.abort();
         mapLayers.recordIntent();
         const wasActive = isActiveAnalysisRaster();
         if (wasActive) {
@@ -3452,6 +3572,7 @@ export function initializeRasterViewer(
         }
         const session = activeDetachedRasterSession() ?? mapLayers.getRecord(activeLayerKey)?.state;
         if (session) session.histogramPercentileError = "";
+        if (session && rasterAnalysis.rasterStatisticsIsApplicable) restoreHistogramFilter(session, statistics);
         if (session) scheduleHistogramStyleUpdate(session);
 
         const excludedCount =
@@ -4731,6 +4852,7 @@ export function initializeRasterViewer(
     function clear() {
         polygonForNextRaster = null;
         clearing = true;
+        rasterAnalysis.histogramFilter?.request.abort();
         for (const key of histogramStyleTimers.keys()) cancelHistogramStyleUpdate(key);
         pendingVectorSelection = false;
         controlsView.cancelCategoricalImport?.();
@@ -4872,6 +4994,7 @@ export function initializeRasterViewer(
      */
     function selectTemporalObservation(record, selection, available, publication = null, keepPreviousFrame = false, range = null) {
         const session = record.state, temporal = session.temporal;
+        session.analysis.histogramFilter?.request.abort();
         cancelHistogramStyleUpdate(session.key);
         if (rasterStyleCommitTimeout !== null) commitRasterStyle();
         const unit = temporal.item.properties["cube:variables"][selection.variable]?.unit;
@@ -5440,6 +5563,7 @@ export function initializeRasterViewer(
         onPaletteChange: createManualStyleHandler(handlePaletteChange),
         onResetStyle: createManualStyleHandler(handleResetStyle),
         onHistogramPercentiles: handleHistogramPercentiles,
+        onHistogramFilter: handleHistogramFilter,
         /** Recount the displayed sample while preserving its source and area.
          * @param {Object} statistics Full continuous result shown by the chart.
          * @param {[number,number]} range Inclusive value limits.
@@ -5447,9 +5571,9 @@ export function initializeRasterViewer(
          * @return {Promise<{edges:number[],counts:number[]}>} Newly counted window.
          */
         async onLoadHistogramRange(statistics, range, signal) {
-            const {item, area} = histogramSampleRequests.get(statistics);
+            const {item, area, filter} = histogramSampleRequests.get(statistics);
             const result = await requestRasterStatistics(
-                () => loadStatistics(item, area, signal, undefined, null, range), signal, clock);
+                () => loadStatistics(item, area, signal, undefined, null, range, filter), signal, clock);
             return result.windowHistogram;
         },
         onRetryStatistics: handleRetryStatistics,

@@ -3510,9 +3510,12 @@ div.chart-tooltip {
 }
 
 .raster-histogram-percentiles {
-  margin: 2px 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 6px;
+  margin: 6px 0 2px;
   border: 0;
-  padding: 0;
+  border-top: 1px solid var(--border-1);
+  padding: 6px 0 0;
 }
 .raster-percentile-controls > p:empty { display: none; }
 .raster-histogram-percentiles > legend {
@@ -3521,7 +3524,73 @@ div.chart-tooltip {
   align-self: center;
   padding: 0;
   color: var(--text-2);
-  font-size: 0.68rem;
+  font-size: var(--font-size-support);
+  font-weight: 600;
+}
+.histogram-included-count {
+  align-self: center;
+  color: var(--text-3);
+  text-align: right;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.histogram-value-filter:not([hidden]), .histogram-cutoff {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--font-size-support);
+}
+.histogram-value-filter {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  margin-block: 2px;
+}
+.histogram-cutoff {
+  flex: 1 1 auto;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.histogram-value-filter :is(.secondary-button, select, input) {
+  margin: 0;
+  min-height: 28px;
+  padding: 3px 6px;
+  font-size: inherit;
+}
+.histogram-cutoff :is(select, input) {
+  min-width: 0;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+.histogram-cutoff input {
+  width: 5.5rem;
+  flex: 1 1 auto;
+  text-align: right;
+}
+.histogram-cutoff input[aria-invalid="true"] { border-color: var(--status-danger); }
+.histogram-value-filter .secondary-button[aria-pressed="true"],
+.histogram-cutoff select:has(option:checked:not(:disabled)) {
+  background: var(--brand-hover);
+  color: var(--surface-2);
+}
+.histogram-cutoff option { background: var(--surface-2); color: var(--text-1); }
+.raster-histogram-percentiles label:not(.raster-histogram-rescale) {
+  grid-column: 1 / -1;
+  grid-template-columns: 5.3em minmax(2rem, 1fr) minmax(0, 9.5em);
+  gap: 5px;
+  font-size: var(--font-size-support);
+  font-weight: 400;
+}
+.raster-histogram-percentiles output {
+  font-size: 0.78rem;
+  text-align: right;
+}
+@media (pointer: coarse) {
+  .histogram-value-filter :is(.secondary-button, select, input) { min-height: 44px; }
+  .histogram-cutoff :is(select, input) { font-size: 16px; }
 }
 .raster-percentile-controls :is(.raster-histogram-rescale, .raster-bivariate-rescale) {
   grid-column: 1 / -1;
@@ -3530,10 +3599,10 @@ div.chart-tooltip {
   font-weight: 400;
 }
 .raster-histogram-percentiles .raster-histogram-rescale {
-  grid-area: 1 / 2 / 2 / -1;
-  justify-self: end;
+  font-size: var(--font-size-support);
 }
-.raster-histogram-percentiles label:not(.raster-histogram-rescale) { grid-row: 2; }
+.raster-histogram-rescale input { margin: 0; accent-color: var(--brand); }
+.raster-histogram-rescale + p { padding-left: 19px; }
 .raster-histogram-percentiles .raster-histogram-rescale[hidden] {
   display: none;
 }
@@ -3541,6 +3610,17 @@ div.chart-tooltip {
   grid-column: 1 / -1;
   margin: 0;
   font-size: 0.68rem;
+}
+.raster-percentile-status:has(+ .raster-histogram-percentiles) {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  text-align: center;
 }
 
 .raster-histogram-overview {

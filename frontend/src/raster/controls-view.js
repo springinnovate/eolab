@@ -27,6 +27,7 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * @property {() => void} onResetStyle Restores the initial raster style.
  * @property {(key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings)=>void}
  * onHistogramPercentiles Updates percentile inspection and optional rescaling for one view.
+ * @property {import("./histogram-controls-view.js").RasterHistogramHandlers["onHistogramFilter"]} onHistogramFilter Choose the values used by one histogram.
  * @property {import("./histogram-controls-view.js").RasterHistogramHandlers["onLoadHistogramRange"]} onLoadHistogramRange Recount the displayed raster and area.
  * @property {() => void} onRetryStatistics Retries raster statistics.
  * @property {(key: string) => void} onSelectHistogram Activates one retained
@@ -294,10 +295,11 @@ export class RasterControlsView {
     /**
      * Render the fixed-bin histogram using the committed raster style.
      *
-     * @param {Object} statistics Validated raster statistics.
+     * @param {Object|null} statistics Included distribution, or null while the filter has no result.
      * @param {Object} style Committed raster style.
      * @param {string} [valueUnit=""] Display unit of the sampled raster band.
      * @param {{key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings,
+     * filter?:import("./percentile-controls-view.js").HistogramFilterPresentation|null,
      * canRescale:boolean,message:string}|null} [percentileContext=null] View identity and rescaling availability.
      * @return {void}
      */

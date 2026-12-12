@@ -882,6 +882,60 @@ def test_raster_statistics_exact_read_filters_nodata_and_nonfinite_values(
     ]
 
 
+def test_histogram_filters_use_the_original_valid_sample(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Check filtered distributions and zoom against one zero-heavy read.
+
+    Args:
+        monkeypatch: Supplies a band with signed fractions, NoData and NaN.
+    """
+    values = numpy.zeros((20, 30))
+    values[0, :6] = [-2, 0.25, 1.5, 10000, 99, numpy.nan]
+    dataset = _NativeStatisticsDataset(
+        values, Path("raster.tif"), block_shape=values.shape, nodata=99,
+    )
+    monkeypatch.setattr("eolab_app.raster.reader.GeoTiffReader", lambda _: dataset)
+    authorizer = _SourceAuthorizer()
+    service = RasterStatisticsService(
+        RasterSourceAccess(authorizer), LocalReadSlots(1), 32
+    )
+    identity = {"collectionId": "eolab-mounted-geotiffs", "itemId": ITEM_ID}
+
+    async def compare_distributions() -> None:
+        """Verify each filter starts from the cached, unfiltered sample."""
+        full = await service.get(CatalogRasterStatisticsRequest.model_validate(identity))
+        assert full.valid_sample_count == 598
+        assert full.percentiles.p95 == 0
+        for selection, expected in (
+            ("nonzero", [-2, 0.25, 1.5, 10000]),
+            ({"direction": "below", "value": 0.25}, [0.25, 1.5, 10000]),
+            ({"direction": "above", "value": 0.25}, [-2, *([0] * 594), 0.25]),
+            ({"direction": "above", "value": -2}, [-2]),
+        ):
+            result = await service.get(CatalogRasterStatisticsRequest.model_validate({
+                **identity, "histogramFilter": selection, "histogramRange": [-2, 1],
+            }))
+            assert result.sampled_pixel_count == values.size
+            assert result.valid_sample_count == sum(result.histogram.counts) == len(expected)
+            assert result.sample_minimum == min(expected)
+            assert result.sample_maximum == max(expected)
+            assert result.sample_mean == pytest.approx(numpy.mean(expected))
+            assert result.sample_standard_deviation == pytest.approx(numpy.std(expected))
+            assert result.percentiles.p50 == pytest.approx(numpy.median(expected))
+            assert result.percentiles.p95 == pytest.approx(numpy.percentile(expected, 95))
+            assert result.window_histogram.counts == numpy.histogram(expected, 64, (-2, 1))[0].tolist()
+        with pytest.raises(RasterConflictError, match="No sampled pixels"):
+            await service.get(CatalogRasterStatisticsRequest.model_validate({
+                **identity, "histogramFilter": {"direction": "below", "value": 10001},
+            }))
+        assert await service.get(CatalogRasterStatisticsRequest.model_validate(identity)) is full
+
+    asyncio.run(compare_distributions())
+    assert dataset.read_windows == [Window(0, 0, 30, 20)]
+    assert authorizer.authorization_count == 7
+
+
 def test_histogram_window_separates_values_in_one_original_bin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

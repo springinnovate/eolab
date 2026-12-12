@@ -573,6 +573,69 @@ function createManualClock() {
     };
 }
 
+test("filters change one distribution and its zoom and only match colors to the latest result", async () => {
+    const clock = createManualClock(), requests = [];
+    const h = visibleLayerFixture(async (item, area, signal, _fetch, _codes, range, filter) => {
+        const sample = createLayerStatistics(item, area);
+        if (!filter) return sample;
+        const request = {...createDeferred(), area, signal, range, filter};
+        requests.push(request);
+        if (range) return {windowHistogram: {edges: range, counts: [1]}};
+        return request.promise;
+    }, {clock});
+    try {
+        await h.viewer.show(createRasterItem("sparse")); await flushPromises();
+        const first = h.mapLayers.retainedRecords[0];
+        await h.viewer.show(createRasterItem("different-sample"));
+        await flushPromises();
+        const other = h.mapLayers.retainedRecords.find(record => record !== first);
+        const key = first.entry.key, actions = h.controlsView.handlers;
+        const original = {...first.state.rasterStyle}, base = first.state.analysis.rasterStatistics;
+        const settings = {lower: 5, middle: 50, upper: 95, rescale: true};
+        actions.onHistogramPercentiles(key, settings);
+        actions.onHistogramFilter(key, {mode: "nonzero", cutoff: ""});
+        clock.flush(); await flushPromises();
+        const obsolete = requests.at(-1);
+        assert.equal(obsolete.filter, "nonzero");
+        assert.deepEqual(first.state.rasterStyle, original);
+        actions.onHistogramFilter(key, {mode: "below", cutoff: "0.25"});
+        assert.equal(obsolete.signal.aborted, true);
+        clock.flush(); await flushPromises();
+        const current = requests.at(-1);
+        assert.deepEqual(current.filter, {direction: "below", value: 0.25});
+        const filtered = {...base, validSampleCount: 3, sampleMinimum: 1, sampleMaximum: 21,
+            percentiles: {p05: 2, p50: 11, p95: 20}, histogram: {edges: [0.5, 10.5, 20.5, 21.5],
+                counts: [1, 1, 1], integerBinWidth: 10}};
+        current.resolve(filtered); await flushPromises();
+        obsolete.resolve(base); await flushPromises();
+        clock.flush();
+        const summary = h.controlsView.layerHistograms.find(layer => layer.key === key);
+        assert.equal(summary.statistics, filtered);
+        assert.equal(summary.filter.total, base.validSampleCount);
+        assert.equal(summary.filter.included, 3);
+        assert.equal(other.state.analysis.rasterStatistics.validSampleCount, base.validSampleCount);
+        assert.deepEqual(first.state.rasterStyle, deriveRasterStyleFromStatistics(original, filtered, settings));
+        await actions.onLoadHistogramRange(filtered, [1, 10], new AbortController().signal);
+        assert.deepEqual(requests.at(-1).filter, current.filter);
+        assert.deepEqual(requests.at(-1).area, current.area);
+        const matched = {...first.state.rasterStyle};
+        for (const cutoff of ["", "1e", String(base.sampleMaximum + 1)]) {
+            actions.onHistogramFilter(key, {mode: "below", cutoff});
+            clock.flush(); await flushPromises();
+            const unavailable = h.controlsView.layerHistograms.find(layer => layer.key === key);
+            assert.equal(unavailable.statistics, null);
+            assert.equal(unavailable.canRescale, false);
+            assert.deepEqual(first.state.rasterStyle, matched);
+        }
+        assert.equal(requests.length, 3);
+        actions.onHistogramPercentiles(key, {...settings, rescale: false});
+        actions.onHistogramFilter(key, {mode: "all", cutoff: ""});
+        clock.flush();
+        assert.equal(h.controlsView.layerHistograms.find(layer => layer.key === key).statistics, base);
+        assert.deepEqual(first.state.rasterStyle, matched);
+    } finally { h.destroy(); }
+});
+
 test("histogram rescaling is opt-in, coalesced during input, and isolated to one view", async () => {
     const clock = createManualClock();
     const item = createRasterItem("percentile-views");
