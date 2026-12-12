@@ -3649,6 +3649,57 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     h.destroy();
 });
 
+test("paired zoom uses the original sources and area and follows each raster through an axis swap", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const view = new BivariateRasterControlsView(new FakeRasterControlDocument());
+    const controlsView = createFakeControlsView();
+    controlsView.renderPairedStatistics = view.renderStatistics.bind(view);
+    controlsView.clearPairedStatistics = view.clearStatistics.bind(view);
+    const first = createRasterItem("Y"), second = createRasterItem("X");
+    const reads = [];
+    const h = visibleLayerFixture(undefined, {controlsView,
+        loadPairedStatistics: async (x, y, area, signal, _fetch, limits) => {
+            reads.push({x, y, area, signal, limits});
+            const result = pairedStatistics();
+            if (x.id === first.id) {
+                [result.histogram.xEdges, result.histogram.yEdges] = [result.histogram.yEdges, result.histogram.xEdges];
+                Object.assign(result, {xMinimum: 100, xMaximum: 132, yMinimum: 0, yMaximum: 32});
+            }
+            if (limits) {
+                const edges = ([lo, hi]) => Array.from({length: 33}, (_, i) => lo + i * (hi - lo) / 32);
+                result.windowHistogram = {...result.histogram, xEdges: edges(limits.x), yEdges: edges(limits.y)};
+            }
+            return result;
+        },
+    });
+    view.bind(controlsView.handlers);
+    await h.viewer.show(first);
+    await h.viewer.show(second);
+    controlsView.handlers.onBivariateModeChange("bivariate");
+    await flushPromises();
+    const original = view.zoom.sample;
+    view.zoom.x.inputs[0].value = "3";
+    view.zoom.x.inputs[0].dispatchEvent(new Event("input"));
+    t.mock.timers.tick(200);
+    await flushPromises();
+    assert.deepEqual(reads[1].limits, {x: [3, 32], y: [100, 132]});
+    assert.equal(reads[1].x, reads[0].x);
+    assert.equal(reads[1].y, reads[0].y);
+    assert.equal(reads[1].area, reads[0].area);
+    assert.equal(view.axes.x.minimum, 3);
+    assert.equal(view.zoom.sample, original);
+    assert.equal(original.histogram.xEdges[0], 0);
+    view.swapButton.dispatchEvent(new Event("click"));
+    await flushPromises();
+    t.mock.timers.tick(200);
+    await flushPromises();
+    assert.equal(reads.at(-1).x, reads[0].y);
+    assert.deepEqual(reads.at(-1).limits, {x: [100, 132], y: [3, 32]});
+    assert.equal(view.axes.y.minimum, 3);
+    view.unbind();
+    h.destroy();
+});
+
 test("2D live matching follows the source's marginal and retained settings after an axis swap", async () => {
     const clock = createManualClock();
     const first = createRasterItem("Y"), second = createRasterItem("X");

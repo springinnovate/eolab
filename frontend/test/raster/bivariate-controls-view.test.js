@@ -16,7 +16,14 @@ class FakeElement extends EventTarget {
     this.children = [];
     this.attributes = new Map();
     this.dataset = {};
-    this.style = {};
+    this.style = {
+      /** Store a plot dimension for the slider layout.
+       * @param {string} name CSS property.
+       * @param {string} value Relative position or size.
+       * @return {void}
+       */
+      setProperty(name, value) { this[name] = value; },
+    };
     this.hidden = false;
     this.disabled = false;
     this.checked = false;
@@ -103,6 +110,9 @@ class FakeBivariateDocument {
       "#raster-bivariate-statistics-y-label",
       "#retry-raster-paired-statistics",
       "#raster-bivariate-histogram",
+      "#raster-bivariate-zoom",
+      "#raster-bivariate-sliders",
+      "#raster-bivariate-limits",
       "#raster-bivariate-histogram-summary",
       "#raster-bivariate-style-ranges",
       ...["x", "y"].flatMap((axis) => [
@@ -191,6 +201,86 @@ const PRESENTATION = {
     maximumColor: "#00ffff",
   },
 };
+
+test("paired zoom coalesces axes, preserves full percentages, and cancels replaced windows", async t => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const view = new BivariateRasterControlsView(new FakeBivariateDocument());
+  const sample = pairedStatistics();
+  const requests = [];
+  view.bind({
+    onLoadPairedHistogramWindow: (source, limits, signal) => new Promise(resolve =>
+      requests.push({source, limits, signal, resolve})),
+  });
+  view.renderStatistics(sample, PRESENTATION);
+  const {x, y, toggle, reset} = view.zoom;
+  const yMax = y.grips.get("maximum");
+  assert.equal(yMax.getAttribute("aria-orientation"), "vertical");
+  assert.equal(view.zoomHosts.sliders.hidden, false);
+  x.inputs[0].value = "2";
+  x.inputs[0].dispatchEvent(new Event("input"));
+  y.track.getBoundingClientRect = () => ({width: 26, height: 320});
+  yMax.setPointerCapture = () => {};
+  yMax.dispatchEvent(Object.assign(new Event("pointerdown"), {button: 0, pointerId: 5, clientY: 30}));
+  yMax.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 5, clientY: 110}));
+  yMax.dispatchEvent(new Event("lostpointercapture"));
+  t.mock.timers.tick(200);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].source, sample);
+  assert.deepEqual(requests[0].limits, {x: [2, 32], y: [0, 24]});
+  const window = {
+    xEdges: Array.from({length: 33}, (_, i) => 2 + i * 30 / 32),
+    yEdges: Array.from({length: 33}, (_, i) => i * 24 / 32),
+    counts: Array.from({length: 32}, () => Array(32).fill(0)),
+    xMarginalCounts: Array(32).fill(0),
+    yMarginalCounts: Array(32).fill(0),
+  };
+  const empty = structuredClone(window);
+  window.counts[31][31] = window.xMarginalCounts[31] = window.yMarginalCounts[31] = 3;
+  requests[0].resolve(window);
+  await Promise.resolve();
+  assert.match(view.statisticsStatus.textContent, /3 of 9 paired pixels/);
+  assert.match(view.histogramSummary.textContent, /33\.3%/);
+  assert.equal(view.axes.y.maximum, 24);
+  view.highlightPair(32, 24);
+  assert.match(view.histogramSummary.textContent, /^Probe/);
+  const originalTrack = x.track;
+  toggle.dispatchEvent(new Event("click"));
+  view.renderStatistics(sample, {...PRESENTATION, paletteName: "steelRose"});
+  assert.equal(view.zoomHosts.sliders.hidden, true);
+  assert.equal(view.zoom.x.track, originalTrack);
+  assert.equal(view.axes.x.minimum, 2);
+  assert.equal(view.axes.y.maximum, 24);
+  toggle.dispatchEvent(new Event("click"));
+  x.reset.dispatchEvent(new Event("click"));
+  t.mock.timers.tick(200);
+  assert.deepEqual(requests[1].limits, {x: [0, 32], y: [0, 24]});
+  y.inputs[1].value = "20";
+  y.inputs[1].dispatchEvent(new Event("input"));
+  assert.ok(requests[1].signal.aborted);
+  t.mock.timers.tick(200);
+  empty.xEdges = sample.histogram.xEdges;
+  empty.yEdges = Array.from({length: 33}, (_, i) => i * 20 / 32);
+  requests[2].resolve(empty);
+  await Promise.resolve();
+  requests[1].resolve(window);
+  await Promise.resolve();
+  assert.match(view.histogramSummary.textContent, /No paired pixels/);
+  assert.equal(view.axes.y.maximum, 20);
+  assert.equal(view.cells.size, 0);
+  reset.dispatchEvent(new Event("click"));
+  assert.equal(view.axes.y.maximum, 32);
+  assert.equal(view.cells.size, 1);
+  assert.ok(reset.disabled);
+  y.inputs[0].value = "1";
+  y.inputs[0].dispatchEvent(new Event("input"));
+  t.mock.timers.tick(200);
+  view.clearStatistics();
+  assert.ok(requests[3].signal.aborted);
+  requests[3].resolve(window);
+  await Promise.resolve();
+  assert.equal(view.histogram.children.length, 0);
+  assert.deepEqual(sample, pairedStatistics());
+});
 
 test("bivariate controls render labeled legend and inspectable ESOS-C histogram", () => {
   const documentContext = new FakeBivariateDocument();

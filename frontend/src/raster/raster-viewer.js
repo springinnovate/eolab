@@ -277,7 +277,7 @@ function canRetryRasterStatistics(error) {
  * setEnabled?:Function,bind?:Function,unbind?:Function,
  * refreshPresentation?:(projectSnapshot:(snapshot:Object)=>Object)=>void}|null}
  * [cursorValuesView=null] Transient pixel-picker presentation adapter.
- * @property {(xItem:Object,yItem:Object,area:Object,signal:AbortSignal)
+ * @property {(xItem:Object,yItem:Object,area:Object,signal:AbortSignal,fetchImplementation?:typeof fetch,limits?:import("./paired-statistics.js").PairedHistogramWindow)
  * =>Promise<Object>} [loadPairedStatistics=loadRasterPairedStatistics]
  * Loads paired X-reference statistics.
  * @property {{setTimeout: (callback: () => void, delay: number) => *,
@@ -966,10 +966,13 @@ export function initializeRasterViewer(
          * Ignores the response if 2D mode or its pair is no longer available.
          *
          * @param {Object} statistics Validated paired histogram and its marginal distributions.
+         * @param {{xItem:Object,yItem:Object}} pair Ordered sources used by this result.
+         * @param {Object} area Normalized sampling area used for the pair.
          * @return {void}
          */
-        (statistics) => {
+        (statistics, pair, area) => {
             if (!bivariateMode.active) return;
+            histogramSampleRequests.set(statistics, {pair, area});
             bivariateStatistics = statistics;
             pairedHistogramState = "ready";
             if (getBivariatePairCandidates() === null) return;
@@ -2134,14 +2137,14 @@ export function initializeRasterViewer(
     /**
      * Request paired statistics for the current ordered roles and area.
      *
-     * @return {void}
+     * @return {Promise<Object|null>} Current result or null if unavailable or superseded.
      */
-    function requestBivariateStatistics() {
-        if (!bivariateMode.active || pendingVectorSelection) return;
+    async function requestBivariateStatistics() {
+        if (!bivariateMode.active || pendingVectorSelection) return null;
         const presentation = getBivariatePresentation();
         bivariateStatistics = null;
         controlsView.clearPairedStatistics?.();
-        void pairedStatisticsController.activate(
+        return pairedStatisticsController.activate(
             {
                 xItem: presentation.xItem,
                 yItem: presentation.yItem,
@@ -4438,16 +4441,16 @@ export function initializeRasterViewer(
     /**
      * Swap X/Y roles, including reference-grid statistics and retained values.
      *
-     * @return {void}
+     * @return {Promise<Object|null>} New full sample for restoring the swapped display limits.
      */
-    function handleBivariateSwapAxes() {
-        if (!styleEditingEnabled || !bivariateMode.active) return;
+    async function handleBivariateSwapAxes() {
+        if (!styleEditingEnabled || !bivariateMode.active) return null;
         bivariateStatistics = null;
         bivariateMode.swap();
         applyBivariatePresentation();
         pointSamplesController.synchronize(rasterPointSampleParticipants());
         renderLayerStack();
-        requestBivariateStatistics();
+        return requestBivariateStatistics();
     }
 
     /**
@@ -5450,6 +5453,18 @@ export function initializeRasterViewer(
             const {item, area} = histogramSampleRequests.get(statistics);
             const result = await requestRasterStatistics(
                 () => loadStatistics(item, area, signal, undefined, null, range), signal, clock);
+            return result.windowHistogram;
+        },
+        /** Count a display window on the original ordered pair without replacing its color statistics.
+         * @param {Object} statistics Full paired distribution retained by the plot.
+         * @param {import("./paired-statistics.js").PairedHistogramWindow} limits Inclusive X and Y limits.
+         * @param {AbortSignal} signal Cancelled by a new zoom, sample or pair.
+         * @return {Promise<Object>} Paired grid and marginals for the requested window.
+         */
+        async onLoadPairedHistogramWindow(statistics, limits, signal) {
+            const {pair, area} = histogramSampleRequests.get(statistics);
+            const result = await requestRasterStatistics(
+                () => loadPairedStatistics(pair.xItem, pair.yItem, area, signal, undefined, limits), signal, clock);
             return result.windowHistogram;
         },
         onRetryStatistics: handleRetryStatistics,

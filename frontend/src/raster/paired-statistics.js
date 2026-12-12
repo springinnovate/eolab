@@ -10,6 +10,8 @@ export const WHOLE_RASTER_OVERLAP_SAMPLING_AREA = Object.freeze({
     kind: "wholeOverlap",
 });
 
+/** @typedef {{x:number[],y:number[]}} PairedHistogramWindow Inclusive value limits for each axis. */
+
 /**
  * Estimate a percentile from one marginal of the current paired sample.
  * Only cells valid in both rasters contribute, exactly as in the 2D chart.
@@ -175,7 +177,23 @@ export function validateRasterPairedStatistics(statistics) {
     ) {
         throw pairedContractError("axis ranges");
     }
-    const histogram = statistics.histogram;
+    validatePairedHistogram(statistics.histogram, statistics.pairedSampleCount);
+    const {xEdges, yEdges} = statistics.histogram;
+    if (xEdges[0] > statistics.xMinimum || xEdges.at(-1) < statistics.xMaximum ||
+        yEdges[0] > statistics.yMinimum || yEdges.at(-1) < statistics.yMaximum) {
+        throw pairedContractError("histogram totals");
+    }
+    return statistics;
+}
+
+/** Check matrix orientation, marginal totals and requested display limits.
+ * @param {Object} histogram Full or zoomed grid returned by the API.
+ * @param {number} total Number of pairs in the original sample.
+ * @param {PairedHistogramWindow|null} [limits=null] Requested window, or null for all pairs.
+ * @return {void}
+ * @throws {Error} If boundaries, counts or marginals do not match the request.
+ */
+function validatePairedHistogram(histogram, total, limits = null) {
     const binCount = RASTER_PAIRED_HISTOGRAM_BIN_COUNT;
     if (
         histogram === null || typeof histogram !== "object" ||
@@ -195,6 +213,7 @@ export function validateRasterPairedStatistics(statistics) {
     const yMarginals = histogram.counts.map((row) =>
         row.reduce((sum, count) => sum + count, 0)
     );
+    const inView = xMarginals.reduce((sum, count) => sum + count, 0);
     if (
         !xMarginals.every(
             (count, index) => count === histogram.xMarginalCounts[index]
@@ -202,16 +221,14 @@ export function validateRasterPairedStatistics(statistics) {
         !yMarginals.every(
             (count, index) => count === histogram.yMarginalCounts[index]
         ) ||
-        xMarginals.reduce((sum, count) => sum + count, 0) !==
-            statistics.pairedSampleCount ||
-        histogram.xEdges[0] > statistics.xMinimum ||
-        histogram.xEdges.at(-1) < statistics.xMaximum ||
-        histogram.yEdges[0] > statistics.yMinimum ||
-        histogram.yEdges.at(-1) < statistics.yMaximum
+        (limits ? inView > total : inView !== total)
     ) {
         throw pairedContractError("histogram totals");
     }
-    return statistics;
+    if (limits && ["x", "y"].some(axis => {
+        const edges = histogram[axis + "Edges"];
+        return edges[0] !== limits[axis][0] || edges.at(-1) !== limits[axis][1];
+    })) throw pairedContractError("histogram window");
 }
 
 /**
@@ -219,14 +236,17 @@ export function validateRasterPairedStatistics(statistics) {
  *
  * @param {Object} statistics Candidate response document.
  * @param {Object} samplingArea Requested paired sampling-area union.
+ * @param {PairedHistogramWindow|null} [limits=null] Expected limits of a requested recount.
  * @return {Object} Validated matching response.
  * @throws {Error} If the response describes another area.
  */
 export function validateRasterPairedStatisticsForSelection(
     statistics,
     samplingArea,
+    limits = null,
 ) {
     const validated = validateRasterPairedStatistics(statistics);
+    if (limits) validatePairedHistogram(validated.windowHistogram, validated.pairedSampleCount, limits);
     const area = normalizeRasterPairedSamplingArea(samplingArea);
     if (area.kind === "polygonArea") {
         if (validated.scope !== "polygonArea" || !polygonAreaReferencesEqual(validated.polygonArea, area.polygonArea)) throw pairedContractError("polygon-area identity");

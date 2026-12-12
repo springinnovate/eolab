@@ -44,8 +44,9 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * overlay/bivariate mode.
  * @property {(paletteName: string) => void} onBivariatePaletteChange Changes
  * the coordinated two-axis palette.
- * @property {() => void} onBivariateSwapAxes Swaps deterministic X/Y roles.
+ * @property {() => Promise<Object|null>} onBivariateSwapAxes Return the statistics for the swapped reference grid, or null if unavailable.
  * @property {() => void} onRetryPairedStatistics Retries paired statistics.
+ * @property {(statistics:Object,limits:import("./paired-statistics.js").PairedHistogramWindow,signal:AbortSignal)=>Promise<Object>} onLoadPairedHistogramWindow Recount both axes of the same authorized sample.
  * @property {(axis:"x"|"y") => void} onBivariatePercentileInput Updates paired percentiles and optional color matching.
  */
 
