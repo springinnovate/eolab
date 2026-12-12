@@ -159,16 +159,22 @@ select:hover:not(:disabled) {
   --timeline-focus: light-dark(#005e95, #94d8ff);
   --timeline-shadow: light-dark(rgb(28 48 59 / 13%), rgb(0 0 0 / 30%));
   --timeline-thumb: 16px;
+  --timeline-date-width: 174px;
   color: var(--timeline-ink);
   font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   font-variant-numeric: tabular-nums; isolation: isolate;
   position: absolute; z-index: 801; inset: auto auto var(--timeline-bottom) 50%; transform: translateX(-50%);
-  width: min(392px, calc(100% - 12px)); display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content;
+  width: min(440px, calc(100% - 12px)); display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content;
   grid-template-areas: "heading heading heading" "picker picker picker" "range range range" "transport stride speed";
   align-items: end; column-gap: 8px; margin: 0; padding: 7px 9px 8px;
   border: 1px solid var(--timeline-line); border-radius: 4px; background: var(--timeline-paper); box-shadow: 0 1px 4px var(--timeline-shadow);
 }
-#temporal-scrubber .timeline-heading { grid-area: heading; display: grid; grid-template-columns: minmax(0, .91fr) minmax(0, 1.09fr) auto; gap: 8px; align-items: end; }
+#temporal-scrubber .timeline-heading {
+  grid-area: heading; display: grid; grid-template-columns: minmax(0, 1fr) var(--timeline-date-width) auto;
+  grid-template-areas: "layer date close"; gap: 8px; align-items: end;
+}
+#temporal-scrubber .timeline-layer { grid-area: layer; }
+#temporal-scrubber .timeline-date-field { grid-area: date; }
 #temporal-scrubber :is(.timeline-layer, .timeline-date-field, .timeline-stride, .timeline-speed, .timeline-picker label) { display: grid; min-width: 0; gap: 2px; }
 #temporal-scrubber .timeline-caption, #temporal-scrubber .timeline-picker label { color: var(--timeline-muted); font-size: 12px; }
 #temporal-scrubber button, #temporal-scrubber select, #temporal-scrubber input:not([type=range]) {
@@ -177,7 +183,8 @@ select:hover:not(:disabled) {
 }
 #temporal-scrubber select, #temporal-scrubber input:not([type=range]) { width: 100%; height: 29px; padding: 2px 5px; }
 #temporal-scrubber button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 29px; padding: 3px 7px; }
-#temporal-scrubber .timeline-close { width: 29px; padding: 0; font-size: 19px; line-height: 1; }
+#temporal-scrubber .timeline-close { grid-area: close; justify-self: end; font-size: 12px; white-space: nowrap; }
+.timeline-close .map-panel-icon { transform: rotate(-90deg); }
 #temporal-scrubber .timeline-jump { display: flex; justify-content: space-between; width: 100%; text-align: left; color: var(--timeline-action); }
 #temporal-scrubber .timeline-date { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; }
 #temporal-scrubber .timeline-date > * { white-space: nowrap; }
@@ -227,21 +234,13 @@ select:hover:not(:disabled) {
 #temporal-scrubber .timeline-error { margin: 0; color: light-dark(#982e25, #ffb3a9); font-size: 12px; }
 #temporal-scrubber .timeline-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 365px), (pointer: coarse) {
-  #temporal-scrubber { grid-template-columns: max-content minmax(0, 1fr) max-content auto; grid-template-areas: "layer layer speed close" "date date date date" "picker picker picker picker" "range range range range" "transport stride stride stride"; column-gap: 4px; padding-inline: 6px; }
-  #temporal-scrubber .timeline-heading { display: contents; }
-  #temporal-scrubber .timeline-close { grid-area: close; }
-  #temporal-scrubber .timeline-layer { grid-area: layer; }
-  #temporal-scrubber .timeline-speed { justify-self: end; }
-  #temporal-scrubber .timeline-heading .timeline-date-field { grid-area: date; display: flex; align-items: center; gap: 6px; margin-top: 5px; }
-  #temporal-scrubber .timeline-date-field > .timeline-caption { flex: none; }
-  #temporal-scrubber .timeline-jump { width: auto; flex: 1; }
+  #temporal-scrubber { column-gap: 4px; padding-inline: 6px; }
   #temporal-scrubber .timeline-stride select { padding-inline: 3px 1px; }
   #temporal-scrubber .timeline-tick.timeline-minor { visibility: hidden; }
 }
 @media (pointer: coarse) {
   .map-frame { --timeline-bottom: 76px; }
   #temporal-scrubber { --timeline-thumb: 18px; }
-  #temporal-scrubber .timeline-close { width: 44px; }
   #temporal-scrubber :is(button, select, input:not([type=range])) { min-height: 44px; }
   #temporal-scrubber :is(select, input:not([type=range])) { font-size: 16px; }
   #temporal-scrubber .timeline-transport button, #temporal-scrubber .timeline-transport .timeline-play { min-width: 44px; }
@@ -254,18 +253,13 @@ select:hover:not(:disabled) {
 }
 #temporal-scrubber:not([data-range=true]) .range-only { display: none; }
 #temporal-scrubber:not([data-range=true]):has(.timeline-view:not([hidden])) {
-  width: min(540px, calc(100% - 14px));
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
-  grid-template-areas: "heading heading heading" "picker picker picker" "range range range" "transport stride speed";
+  width: min(560px, calc(100% - 14px));
 }
-#temporal-scrubber:not([data-range=true]):has(.timeline-view:not([hidden])) .timeline-heading {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+#temporal-scrubber:not([data-range=true]) .timeline-heading:has(.timeline-view:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) auto var(--timeline-date-width) auto;
   grid-template-areas: "layer view date close";
 }
 #temporal-scrubber .timeline-view { grid-area: view; }
-#temporal-scrubber .timeline-heading:has(.timeline-view:not([hidden])) .timeline-layer { grid-area: layer; }
-#temporal-scrubber .timeline-heading:has(.timeline-view:not([hidden])) .timeline-date-field { grid-area: date; }
-#temporal-scrubber .timeline-heading:has(.timeline-view:not([hidden])) .timeline-close { grid-area: close; }
 #temporal-scrubber :is(.timeline-view,.timeline-first,.timeline-last,.timeline-statistic) { display: grid; gap: 2px; min-width: 0; }
 #temporal-scrubber .timeline-range-feedback { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 2px 8px; margin-top: 4px; padding-top: 5px; border-top: 1px solid var(--timeline-line); color: var(--timeline-muted); font-size: 12px; }
 #temporal-scrubber .timeline-range-feedback strong { color: var(--timeline-ink); }
@@ -277,7 +271,7 @@ select:hover:not(:disabled) {
 #temporal-scrubber[data-range=true] { width: min(700px, calc(100% - 14px)); grid-template-columns: minmax(0,1fr); grid-template-areas: "heading" "editor" "feedback"; row-gap: 3px; }
 #temporal-scrubber[data-range=true] > :is(.timeline-picker,.timeline-range,.timeline-transport,.timeline-stride,.timeline-speed,.timeline-status),
 #temporal-scrubber[data-range=true] .timeline-date-field { display: none; }
-#temporal-scrubber[data-range=true] .timeline-heading { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1.1fr) minmax(0,1.1fr) auto; grid-template-areas: "layer view first last close"; gap: 6px; }
+#temporal-scrubber[data-range=true] .timeline-heading { grid-template-columns: minmax(0,1fr) auto minmax(0,1.1fr) minmax(0,1.1fr) auto; grid-template-areas: "layer view first last close"; gap: 6px; }
 #temporal-scrubber .timeline-first { grid-area: first; }
 #temporal-scrubber .timeline-last { grid-area: last; }
 #temporal-scrubber .timeline-range-editor { grid-area: editor; display: grid; grid-template-columns: minmax(0,1fr) minmax(98px,auto); gap: 8px; align-items: end; }
@@ -288,16 +282,33 @@ select:hover:not(:disabled) {
 #temporal-scrubber [data-timeline=rangeRail] input { pointer-events: none; }
 #temporal-scrubber [data-timeline=rangeRail] input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--timeline-focus); outline-offset: 2px; }
 #temporal-scrubber { container: timeline / inline-size; }
-@container timeline (max-width: 590px) {
-  #temporal-scrubber[data-range=true] .timeline-heading { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; grid-template-areas: "layer view close" "first last last"; }
+@container timeline (max-width: 640px) {
+  #temporal-scrubber[data-range=true] .timeline-heading { grid-template-columns: minmax(0,1fr) auto auto; grid-template-areas: "layer view close" "first last last"; }
+}
+@container timeline (max-width: 510px) {
+  #temporal-scrubber:not([data-range=true]) .timeline-heading:has(.timeline-view:not([hidden])) {
+    grid-template-columns: minmax(0,1fr) auto auto; grid-template-areas: "layer view close" "date date date";
+  }
 }
 @container timeline (max-width: 425px) {
   #temporal-scrubber[data-range=true] .timeline-heading { grid-template-areas: "layer view close" "first first first" "last last last"; }
-  #temporal-scrubber:has(.timeline-view:not([hidden])):not([data-range=true]) .timeline-heading { grid-area: heading; grid-template-columns: minmax(0,1fr) auto auto; grid-template-areas: "layer view close" "date date date"; }
   #temporal-scrubber .timeline-range-detail { grid-column: 1 / -1; }
   #temporal-scrubber .timeline-range-actions { grid-row: 1; }
 }
+@container timeline (max-width: 390px) {
+  #temporal-scrubber .timeline-heading { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "layer close" "date date"; }
+}
+@container timeline (max-width: 340px) {
+  #temporal-scrubber:not([data-range=true]) .timeline-heading:has(.timeline-view:not([hidden])) {
+    grid-template-columns: 42% minmax(0,1fr); grid-template-areas: "layer close" "view date";
+  }
+  #temporal-scrubber[data-range=true] .timeline-heading { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "layer close" "view view" "first first" "last last"; }
+}
 @media (max-width: 445px) {
+  #temporal-scrubber:has(.timeline-view[hidden]) {
+    grid-template-areas: "layer layer close" "date date speed" "picker picker picker" "range range range" "transport stride stride";
+  }
+  #temporal-scrubber .timeline-heading:has(.timeline-view[hidden]) { display: contents; }
   #temporal-scrubber:has(.timeline-view:not([hidden])):not([data-range=true]) { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "heading heading" "picker picker" "range range" "transport speed" "stride stride"; }
 }
 #temporal-scrubber[hidden], #temporal-scrubber [hidden], #temporal-scrubber .timeline-picker label[hidden] { display: none; }
@@ -1120,10 +1131,12 @@ h5 {
 }
 .map-layer-name-editor input:focus { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
 .map-layer-name-editor input[aria-invalid="true"] { outline-color: var(--status-danger); }
-.map-layer-name-editor p {
-  grid-column: 1 / -1; margin: 0; color: var(--status-danger);
+.map-layer-name-editor p, .map-layer-name-editor output {
+  grid-column: 1 / -1; margin: 0;
   font-size: var(--font-size-title); overflow-wrap: anywhere;
 }
+.map-layer-name-editor p { color: var(--status-danger); }
+.map-layer-name-editor output:empty { display: none; }
 .map-layer-details {
   grid-column: 1 / -1;
   display: grid;
@@ -1239,6 +1252,7 @@ h5 {
   border: 0; background: transparent; color: var(--text-1); cursor: pointer;
   text-overflow: ellipsis; white-space: nowrap; text-align: left; font: 600 .82rem/1.25 var(--font-sans);
 }
+.raster-layer-name.has-selection { white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
 .raster-layer-name:hover { color: var(--brand-hover); }
 .map-layer-role-badge {
   grid-column: 3;
@@ -4055,7 +4069,7 @@ article.raster-histogram-summary {
   border-bottom: 1px solid var(--border-1);
   pointer-events: auto;
 }
-.map-tools-header svg {
+.map-tools-header svg:not(.map-panel-icon) {
   flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor;
   stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
 }
@@ -4079,6 +4093,7 @@ article.raster-histogram-summary {
 }
 #map-task-back svg { width: 14px; height: 14px; }
 .task-hide { font-size: 12px; }
+.task-hide .map-panel-icon { transform: scaleX(-1); }
 #map-task-back:hover, .task-hide:hover { background: var(--surface-hover); color: var(--text-1); }
 .map-tools-header .immediate-action-help:has(> button[hidden]) { display: none; }
 #map-task-back-to {

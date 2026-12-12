@@ -40,6 +40,7 @@ test("selected attributes preserve exact IDs, missing values and private ownersh
         assert.equal(options.headers["X-EOLab-Processing"], "1");
         return Response.json({...membership, features});
     });
+    assert.deepEqual(selected.selection, {...selection, filter: {lasso: polygon}});
     assert.deepEqual(selected.features, [{...features[0], properties:{...features[0].properties, parcel:-9007199254740993n}}, features[1]]);
     for (const invalid of [[], features.slice(1), [...features].reverse(),
         [features[0], {...features[1], id: Number(featureIds[1])}],

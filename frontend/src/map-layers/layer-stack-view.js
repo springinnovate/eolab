@@ -1,6 +1,7 @@
 import { buildLegendSymbol, buildLegendGradient, buildLegendContents } from "./legend-view.js";
 
 import { createLayerActionIcon } from "./action-icon.js";
+import { getLayerNamesWithSuffix } from "./layer-stack.js";
 
 /**
  * Accessible DOM presentation for the retained map-layer stack.
@@ -32,7 +33,6 @@ import { createLayerActionIcon } from "./action-icon.js";
  * @typedef {Object} MapLayerStackSnapshot
  * @property {string} key Stable retained-layer identity.
  * @property {string} label Current display name.
- * @property {string|null} [customName] Map-specific name that can be reset to the source name.
  * @property {boolean} isCustom Whether this is a user-created Custom layer rather than an ordinary Catalog layer.
  * @property {"upload"|"catalog"|"runArtifact"} [sourceOrigin] Source owner's origin, independent of Custom presentation.
  * @property {{collection:string,id:string}|null} item Catalog identity, or null for an owner-supplied layer.
@@ -48,6 +48,9 @@ import { createLayerActionIcon } from "./action-icon.js";
  * @property {{canCopy:boolean,canPaste:boolean,pasting:boolean,sourceLabel:string|null,pasteReason:string|null}} [styleClipboard] Owner-reported compatibility and pending paste state.
  * @property {string|null} error Visible layer failure, when present.
  * @property {string|null} [sourceName] Current source name for resetting custom names; null for owner-specific editors.
+ * @property {string|null} [customName] Editable text chosen for this layer.
+ * @property {string} [nameSuffix] Read-only selection details supplied by the layer owner.
+ * @property {number} retentionOrder Creation order used to distinguish copies in a rename preview.
  * @property {boolean} [canEditFieldDisplay] This view supplies fields for the units and names editor.
  * @property {boolean} [canFilter] Owner supports filtering.
  * @property {boolean} [canCalculateFields] Owner supports view-owned numeric fields.
@@ -198,7 +201,7 @@ export class MapLayerStackView {
         this.legends = new Map();
         /** @type {Map<string,{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement}>} Source details and utility disclosure state for each retained layer. */
         this.details = new Map();
-        /** @type {{key:string,form:HTMLFormElement,input:HTMLInputElement,error:HTMLParagraphElement}|null} Name being edited across row refreshes. */
+        /** @type {{key:string,form:HTMLFormElement,input:HTMLInputElement,error:HTMLParagraphElement,updatePreview:()=>void}|null} Draft and selection preview retained across row refreshes. */
         this.renameEditor = null;
         this.layers = [];
         this.activeKey = null;
@@ -684,6 +687,7 @@ export class MapLayerStackView {
         const name = this.#button(layer.label, `Layer information for ${layer.label}`, layer.key, "name",
             () => this.handlers?.onInfo(layer), focusTargets);
         name.className = "raster-layer-name";
+        if (layer.nameSuffix) name.classList.add("has-selection");
         name.title = `${layer.label} · Layer information`;
         const title = this.documentContext.createElement("div");
         title.className = "map-layer-title";
@@ -694,6 +698,7 @@ export class MapLayerStackView {
         kind.title = `${layer.sourceOrigin === "upload" ? "Your uploads" : layer.isCustom ? "Custom" : "Catalog"} · ${typeLabel}`;
         const canRename = layer.item !== null || Boolean(layer.sourceName);
         if (this.renameEditor?.key === layer.key) {
+            this.renameEditor.updatePreview();
             title.replaceChildren(this.renameEditor.form);
             this.#rememberFocusTarget(focusTargets, this.renameEditor.input);
         } else if (canRename) {
@@ -1054,7 +1059,8 @@ export class MapLayerStackView {
 
     /**
      * Replace the name with a selected text field. Enter or the check mark saves and Escape cancels.
-     * Keep the draft and focus across unrelated layer updates.
+     * Keep the draft and focus across layer updates. Preview selection details and
+     * copy numbers separately so only the editable name is saved.
      * @param {MapLayerStackSnapshot} layer Layer whose display name the user wants to change.
      * @return {void}
      */
@@ -1063,7 +1069,7 @@ export class MapLayerStackView {
         form.className = "map-layer-name-editor";
         const input = this.documentContext.createElement("input");
         input.type = "text";
-        input.value = layer.label;
+        input.value = layer.nameSuffix === undefined ? layer.label : layer.customName ?? layer.sourceName;
         input.dataset.layerKey = layer.key;
         input.dataset.layerAction = "rename";
         input.enterKeyHint = "done";
@@ -1086,6 +1092,18 @@ export class MapLayerStackView {
         save.setAttribute("aria-label", save.title);
         save.textContent = "✓";
         form.append(input, save, error);
+        const preview = this.documentContext.createElement("output");
+        /** Show the name the layer will have after saving, including any copy number. @return {void} */
+        const updatePreview = () => {
+            if (layer.nameSuffix === undefined) return;
+            const name = input.value.trim();
+            preview.textContent = name ? getLayerNamesWithSuffix(this.layers, {key: layer.key, name}).get(layer.key) : "";
+        };
+        if (layer.nameSuffix !== undefined) {
+            preview.setAttribute("aria-label", "Layer name preview");
+            form.append(preview);
+            input.addEventListener("input", updatePreview);
+        }
         form.addEventListener("submit", event => { event.preventDefault(); this.#saveLayerName(input.value); });
         form.addEventListener("keydown", event => {
             if (event.key === "Escape" && !event.isComposing) {
@@ -1093,7 +1111,7 @@ export class MapLayerStackView {
             }
         });
         this.#toggleDetails(layer.key, false);
-        this.renameEditor = { key: layer.key, form, input, error };
+        this.renameEditor = { key: layer.key, form, input, error, updatePreview };
         this.render(this.layers, this.activeKey, {key: layer.key, action: "rename"});
         input.select?.();
     }

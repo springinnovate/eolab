@@ -2,7 +2,7 @@
 
 import { getCatalogItemKey } from "../catalog-item-identity.js";
 import { LeafletLayerSet } from "./leaflet-layer-set.js";
-import { MapLayerStack } from "./layer-stack.js";
+import { MapLayerStack, getLayerNamesWithSuffix } from "./layer-stack.js";
 import { MapLayerStackView } from "./layer-stack-view.js";
 
 /**
@@ -203,7 +203,7 @@ export class MapLayerController {
      * createState, createLayer and snapshot, plus optional lifecycle callbacks.
      * Providing sourceName enables the standard name editor, preserving custom names
      * when the owner later updates its source name.
-     * @param {{key:string,label:string,isCustom?:boolean,isDuplicate?:boolean,sourceName?:string,customName?:string|null,group?:Object,visible?:boolean,opacity?:number,publication?:Object,canAddView?:boolean}} source Local presentation and optional publication; canAddView opts into independent restoration of the same source. isCustom defaults to true for owner-created layers; temporal Catalog owners explicitly supply false.
+     * @param {{key:string,label:string,isCustom?:boolean,isDuplicate?:boolean,sourceName?:string,nameSuffix?:string,customName?:string|null,group?:Object,visible?:boolean,opacity?:number,publication?:Object,canAddView?:boolean}} source Local presentation and optional publication. A nameSuffix keeps selection details visible after renaming. canAddView opts into independent restoration of the same source. isCustom defaults to true for owner-created layers. Temporal Catalog owners explicitly supply false.
      * @param {Object} adapter Owner's rendering and presentation methods.
      * @return {Object} Retained record.
      * @throws {Error} If the identity is duplicated or construction fails.
@@ -266,7 +266,8 @@ export class MapLayerController {
             if (source.sourceName !== undefined) {
                 entry.sourceName = source.sourceName;
                 entry.customName = normalizeCustomLayerName(source.customName ?? null);
-                entry.label = entry.customName ?? entry.sourceName;
+                if (source.nameSuffix !== undefined) entry.nameSuffix = source.nameSuffix;
+                entry.label = (entry.customName ?? entry.sourceName) + (entry.nameSuffix ?? "");
             }
             if (source.group) entry.group = source.group;
             stack.setVisible(entry.key, source.visible ?? true);
@@ -448,6 +449,7 @@ export class MapLayerController {
                 entry.customName = presentation.customName ?? null;
                 entry.isCustom = presentation.isCustom;
                 if (presentation.sourceName !== undefined) entry.sourceName = presentation.sourceName;
+                if (presentation.nameSuffix !== undefined) entry.nameSuffix = presentation.nameSuffix;
                 if (presentation.group) entry.group = presentation.group;
                 record.entry = entry;
                 this.records.set(key, record);
@@ -1247,11 +1249,12 @@ export class MapLayerController {
      * Rebuild a retained layer after its owner changes the source or publication.
      * Keep its row, appearance, visibility and drawing position.
      * @param {string} key Retained map-layer key.
-     * @param {{keepPreviousFrame?:boolean}} [options] Keep the drawn observation during a date change in the same variable.
+     * @param {{keepPreviousFrame?:boolean,nameParts?:{sourceName:string,nameSuffix:string}}} [options] Update the name together with the new source. Optionally keep the previous frame while the new one draws.
      * @return {void}
      */
-    replaceLayer(key, {keepPreviousFrame = false} = {}) {
+    replaceLayer(key, {keepPreviousFrame = false, nameParts} = {}) {
         const record = this.#requireRecord(key);
+        if (nameParts) Object.assign(record.entry, nameParts);
         const retainFrame = this.leafletLayers.replace(key, this.#createLayer(record), {
             keepPreviousFrame, awaitingPublication: record.publication === null,
         });
@@ -1309,6 +1312,9 @@ export class MapLayerController {
      * @return {void}
      */
     render(requestedFocus = null, opacityKey = null, keepPreviousFrame = false) {
+        for (const [key, label] of getLayerNamesWithSuffix(this.stack.entries)) {
+            this.records.get(key).entry.label = label;
+        }
         const layers = this.snapshots();
         if (this.removals.length) this.#positionRemovalCards();
         this.leafletLayers.render(
