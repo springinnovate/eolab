@@ -288,7 +288,10 @@ def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
         from_origin(0, 128000, 250, 250),
         "EPSG:3857",
     )
-    limits = RasterAggregateLimits(tile_cache_path=tmp_path / "tiles.sqlite")
+    # A small scalar result cache must not evict map tiles during a pan.
+    limits = RasterAggregateLimits(
+        tile_cache_path=tmp_path / "tiles.sqlite", calculation_cache_capacity=1
+    )
     sources = RasterCalculatorSources({"a": source}, None, ["authorized", "a>=2", 250])
     calculation = RasterFormulaInput(
         layers=(RasterFormulaLayer(alias="a", source=SOURCE, resampling="nearest"),),

@@ -184,7 +184,10 @@ def test_range_tiles_across_the_native_seam(era5_archive: Path, tmp_path: Path) 
             "updated": "2026-12-01T00:00:00Z",
         },
     }
-    limits = RasterAggregateLimits(tile_cache_path=tmp_path / "tiles.sqlite")
+    # Both sides of the seam must survive even with a single scalar result slot.
+    limits = RasterAggregateLimits(
+        tile_cache_path=tmp_path / "tiles.sqlite", calculation_cache_capacity=1
+    )
 
     def display(
         name: str,
