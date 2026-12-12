@@ -954,16 +954,21 @@
           </section>
           <section id="heat-map-page" class="task-page" aria-labelledby="heat-map-title" hidden>
             <header class="histogram-task-header"><h2 id="heat-map-title">Heat map</h2></header>
-            <p class="map-inspection-context">Count matching rasters in the visible map area. Percentiles use each layer’s whole-raster distribution.</p>
             <section class="task-section" aria-labelledby="heat-overall-title">
-              <h3 id="heat-overall-title">Overall cutoff</h3>
+              <h3 id="heat-overall-title">Default cutoff</h3>
               <div class="raster-percentile-controls heat-cutoff">
-                <label>Percentile<input id="heat-overall" type="range" min="0" max="100" step="0.1" value="90"></label>
-                <label><span class="visually-hidden">Overall percentile</span><input id="heat-overall-number" type="number" min="0" max="100" step="0.1" value="90" required></label>
+                <label><span id="heat-percentile-label">90th percentile or higher</span><input aria-label="Default percentile cutoff per raster" id="heat-overall" type="range" min="0" max="100" step="0.1" value="90"></label>
+                <label><span class="visually-hidden">Default percentile per raster</span><input id="heat-overall-number" type="number" min="0" max="100" step="0.1" value="90" required></label>
               </div>
             </section>
-            <label class="heat-minimum">Show areas where<select id="heat-minimum"></select></label>
-            <p class="map-inspection-context">Areas below the minimum or missing a value in any included raster are unshaded.</p>
+            <section class="task-section heat-match-count" aria-labelledby="heat-minimum-title">
+              <h3 id="heat-minimum-title"><label for="heat-minimum">Matching rasters</label></h3>
+              <output id="heat-match-label" for="heat-minimum"></output>
+              <div class="raster-percentile-controls" id="heat-match-range">
+                <input id="heat-minimum" type="range" min="0" max="1" step="1" value="1">
+                <div id="heat-match-ticks" aria-hidden="true"></div>
+              </div>
+            </section>
             <section class="task-section" aria-labelledby="heat-layers-title">
               <h3 id="heat-layers-title">Raster layers</h3>
               <div id="heat-layers" class="raster-histogram-list"></div>

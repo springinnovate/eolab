@@ -57,6 +57,14 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
     assert.ok(Number.isFinite(duration));assert.equal(c.updateStartedAt,null);
     finish(0,"obsolete");await pause(1);
     assert.equal(drawn.at(-1)[0].layerName,"new");assert.deepEqual(released,["obsolete"]);
+    c.edit("minimum",5);await pause(1);
+    const styled=drawn.at(-1)[0];
+    assert.equal(styled.layerName,"new");
+    assert.deepEqual(styled.styleDefinition.categories.map(r=>r.value),Array.from({length:20},(_,i)=>i+5));
+    assert.equal(styled.styleDefinition.unmapped.opacity,0);
+    const paints=drawn.length;
+    c.edit("minimum",5);await pause(1);
+    assert.equal(drawn.length,paints,"releasing the slider after a pause must not request the same tiles twice");
     c.setPanel(false);assert.equal(c.active,true);c.edit("minimum","all");await pause(1);
     assert.deepEqual(modeChanges,[true],"Hiding the heat controls keeps the data workspace locked");
     assert.deepEqual(drawn.at(-1)[0].styleDefinition.categories.map(r=>r.value),[24]);assert.equal(submissions.length,2);
