@@ -821,7 +821,7 @@
           <p id="map-click-feature-status" class="map-inspection-raster-feedback" role="status" hidden></p>
         </div>
         <nav id="workspace-tool-actions" class="task-page" aria-labelledby="task-directory-heading" data-map-shortcuts>
-          <button id="open-ask-eolabs" class="task-row workspace-tool-action" type="button" aria-controls="ask-eolabs-page" hidden>
+          <button id="open-ask-eolabs" class="task-row workspace-tool-action" type="button" aria-controls="ask-eolabs-page" aria-haspopup="dialog" aria-expanded="false" hidden>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>
             <span><strong>Ask EOLabs</strong><small>Find data and tools for your question.</small></span>
           </button>
@@ -948,19 +948,6 @@
         </details>
       </nav>
         <div id="map-inspection-panels" class="map-inspection-panels">
-          <section id="ask-eolabs-page" class="task-page" aria-labelledby="ask-eolabs-heading" hidden>
-            <h2 id="ask-eolabs-heading" class="task-heading" tabindex="-1">Ask EOLabs</h2>
-            <p id="ask-status" role="status"></p>
-            <button id="ask-unlock" type="button" class="secondary-button" hidden>Enter EOLab access key</button>
-            <button id="ask-retry" type="button" class="secondary-button" hidden>Check access again</button>
-            <div id="ask-transcript" role="log" aria-label="Conversation"></div>
-            <form id="ask-form" hidden>
-              <label for="ask-question">Your question</label>
-              <textarea id="ask-question" rows="3" maxlength="4000" required></textarea>
-              <button id="ask-send" type="submit" class="secondary-button">Ask</button>
-              <button id="ask-cancel" type="button" class="secondary-button" hidden>Cancel</button>
-            </form>
-          </section>
           <section id="heat-map-page" class="task-page" aria-labelledby="heat-map-title" hidden>
             <header class="histogram-task-header"><h2 id="heat-map-title">Heat map</h2></header>
             <p class="map-inspection-context">Count matching rasters in the visible map area. Percentiles use each layer’s whole-raster distribution.</p>
@@ -1852,6 +1839,65 @@
 </section>
         </div>
       </aside>
+      <section id="ask-eolabs-page" popover="manual" role="dialog" aria-labelledby="ask-eolabs-heading" data-map-panel data-pixel-picker-obstacle>
+        <header class="map-tools-header">
+          <button type="button" id="ask-move" aria-label="Move Ask EOLabs with the arrow keys" title="Drag to move or use the arrow keys">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path stroke-width="3" d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"/></svg>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>
+            <span id="ask-eolabs-heading">Ask EOLabs</span>
+          </button>
+          <button type="button" id="ask-minimize" aria-label="Minimize Ask EOLabs" title="Minimize">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+          </button>
+          <button type="button" id="ask-restore" aria-label="Restore Ask EOLabs" title="Restore" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7"/></svg>
+          </button>
+          <button type="button" id="ask-close" aria-label="Close Ask EOLabs" title="Close">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg>
+          </button>
+        </header>
+        <div id="ask-greeting" hidden>
+          <h2>What would you like to know?</h2>
+          <p>Ask about your map or try a question below.</p>
+          <button type="button" class="secondary-button">How do I read a raster histogram?</button>
+          <button type="button" class="secondary-button">How can I compare two areas?</button>
+          <button type="button" class="secondary-button">How can I check a single pixel?</button>
+        </div>
+        <div id="ask-answer-nav" role="group" aria-label="Navigate answers" hidden>
+          <button id="ask-prev" type="button" title="Previous answer" aria-label="Previous answer">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
+          </button>
+          <span id="ask-index" aria-live="polite"></span>
+          <button id="ask-next" type="button" title="Next answer" aria-label="Next answer">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+          <button id="ask-start" type="button" aria-label="Start of this answer">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16m-8 16V8m-6 6 6-6 6 6"/></svg>
+            <span>Start of answer</span>
+          </button>
+        </div>
+        <div id="ask-transcript" role="log" aria-label="Conversation" tabindex="0" hidden></div>
+        <div id="ask-edge-nav" hidden>
+          <button id="ask-end" type="button" aria-label="End of this answer">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20h16M12 4v12m-6-6 6 6 6-6"/></svg>
+            <span>End of answer</span>
+          </button>
+        </div>
+        <footer>
+          <p id="ask-status" role="status"></p>
+          <button id="ask-unlock" type="button" class="secondary-button" hidden>Enter EOLab access key</button>
+          <button id="ask-retry" type="button" class="secondary-button" hidden>Check access again</button>
+          <form id="ask-form" hidden>
+            <label for="ask-question">Your question</label>
+            <textarea id="ask-question" rows="2" maxlength="4000" placeholder="Ask about this map…" required></textarea>
+            <button id="ask-send" type="submit" class="secondary-button">Ask</button>
+            <button id="ask-cancel" type="button" class="secondary-button" hidden>Cancel</button>
+          </form>
+          <button id="ask-resize" type="button" aria-label="Resize Ask EOLabs with the arrow keys" title="Drag to resize or use the arrow keys">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10V4h6m-6 0 16 16m-6 0h6v-6"/></svg>
+          </button>
+        </footer>
+      </section>
       <section id="layer-style-editor" class="layer-style-sheet" popover="manual" data-map-panel data-pixel-picker-obstacle="left" hidden aria-labelledby="layer-style-title">
         <header class="layer-style-header">
           <strong id="layer-style-heading">Layer style</strong>

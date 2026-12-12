@@ -54,7 +54,6 @@ export class MapInspectionController {
         this.backButton.addEventListener("click", this.onBack);
         this.parentButton = documentContext.querySelector("#task-parent");
         this.taskPages = new Map([
-            ["ask-eolabs", "#ask-eolabs-page"],
             ["heat-map", "#heat-map-page"],
             ["histogram-placement", "#histogram-placement-page"], ["point", "#point-inspection-page"], ["lasso", "#lasso-task-page"],
             ["vector-statistics", "#vector-statistics-page"], ["feature-details", "#vector-feature-details-page"],
@@ -65,7 +64,6 @@ export class MapInspectionController {
         this.mapToolsButton.addEventListener("click", this.onHome);
         this.parentButton.addEventListener("click", this.onParent);
         this.pageCommands = new Map([
-            ["#open-ask-eolabs", "ask-eolabs"],
             ["#open-heat-map", "heat-map"],
             ["#open-vector-statistics", "vector-statistics"],
             ["#open-selected-feature-details", "feature-details"],
@@ -265,6 +263,14 @@ export class MapInspectionController {
         const group = target?.closest?.("details");
         if (group) group.open = true;
         (target || this.homeHeading).focus();
+    }
+
+    /** Restore the previous tool when a directory command opens outside the panel.
+     * Leave the directory visible if there is no previous task.
+     * @returns {void}
+     */
+    returnFromDirectory() {
+        if (this.activeTool === "home") this.#goBack();
     }
 
     /** Connect the map owner's current pointer choice, availability and restoration to panel visits.

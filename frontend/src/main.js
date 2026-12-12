@@ -52,7 +52,9 @@ import "./annotation-sessions/style.css";
 import { CatalogVisualizationCoordinator } from "./catalog-visualization.js";
 import { initializeCatalogKeyForm } from "./catalog-key-form.js";
 import { initializeAskPanel } from "./ask-panel.js";
+import { initializeAskWindow } from "./ask-window.js";
 import "./ask-panel.css";
+import "./ask-markdown.css";
 import { redeemCatalogKey, rememberCatalogAccess } from "./catalog-access-client.js";
 import { CatalogScanControls } from "./catalog-scan-controls.js";
 import { getCatalogItemKey } from "./catalog-item-identity.js";
@@ -852,6 +854,8 @@ async function initializeCatalog(
     const canEditStyle = () => visitorAvailability.styleEditing;
     /** @type {ReturnType<typeof initializeAskPanel>|null} The conversation is bound after map startup. */
     let askPanel = null;
+    /** @type {ReturnType<typeof initializeAskWindow>|null} Floating conversation controls after map startup. */
+    let askWindow = null;
     const catalogMapActions = new CatalogMapActions({
         canEditStyle,
         removalTarget: item => catalogVisualization.removalTarget(item),
@@ -2225,7 +2229,7 @@ async function initializeCatalog(
             visitorAvailability = resolveVisitorControls(settings);
             askPanel?.refreshDatasets();
             document.querySelector("#open-ask-eolabs").hidden = !visitorAvailability.workspacePanels;
-            if (!visitorAvailability.workspacePanels && mapInspection.activeTool === "ask-eolabs") mapInspection.showToolActions();
+            if (!visitorAvailability.workspacePanels) askWindow?.close();
             updateHeatAvailability();
             pointInspection.setAvailability(visitorAvailability);
             const { styleEditing } = visitorAvailability;
@@ -3305,8 +3309,17 @@ async function initializeCatalog(
         },
     });
     document.querySelector("#open-ask-eolabs").hidden = !visitorAvailability.workspacePanels;
-    const unsubscribeAsk = mapInspection.subscribeActiveTool(page => askPanel.setActive(page === "ask-eolabs"));
-    leafletMap.on("unload", () => { unsubscribeAsk(); askPanel.destroy(); });
+    askWindow = initializeAskWindow(document, {
+        leftPanel: document.querySelector("#control-panel"),
+        dock: document.querySelector("#map-inspection"),
+        onLaunch: () => mapInspection.returnFromDirectory(),
+        onActiveChange: askPanel.setActive,
+        returnFocus: () => {
+            const launchers = ["#open-ask-eolabs", "#map-tool-chooser", "#open-map-tools"];
+            launchers.map(selector => document.querySelector(selector)).find(button => button.getClientRects().length)?.focus();
+        },
+    });
+    leafletMap.on("unload", () => { askWindow.destroy(); askPanel.destroy(); });
 
     /** Reload Catalog results and explicitly refresh retained temporal choices.
      * Server scans admit changed observations; this reload reads that availability.

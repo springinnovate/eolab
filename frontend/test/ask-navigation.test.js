@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {initializeAskNavigation} from "../src/ask-navigation.js";
+import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
+import {createFakeResizeObservers} from "../test-support/raster/fakes.js";
+
+/** @typedef {import("../test-support/raster/fake-controls-document.js").FakeRasterControlElement} Control */
+
+/**
+ * Lay out question and answer sections in a scrolling window. The bottom action takes 30 pixels when shown.
+ * @returns {{doc:FakeRasterControlDocument, get:(id:string)=>Control, transcript:Control,
+ *   navigation:ReturnType<typeof initializeAskNavigation>, addAnswer:(height:number)=>Control,
+ *   observer:{resize:(width:number)=>void, disconnected:boolean}}} Controls with measurable answer positions.
+ */
+function mountConversation() {
+    const doc = new FakeRasterControlDocument();
+    const {ResizeObserver, instances} = createFakeResizeObservers();
+    doc.defaultView.ResizeObserver = ResizeObserver;
+    const get = id => doc.querySelector("#ask-" + id);
+    const transcript = get("transcript");
+    const edge = get("edge-nav");
+    const top = 75;
+    transcript.offsetHeight = 200;
+    transcript.getBoundingClientRect = () => ({top});
+    let scrollTop = 0;
+    Object.defineProperties(transcript, {
+        clientHeight: {get: () => transcript.hidden ? 0 : transcript.offsetHeight - (edge.hidden ? 0 : 30)},
+        scrollHeight: {get: () => transcript.children.reduce((total, section) => total + section.offsetHeight, 0)},
+        scrollTop: {
+            get: () => scrollTop,
+            set: value => {scrollTop = Math.max(0, Math.min(value, transcript.scrollHeight - transcript.clientHeight));},
+        },
+    });
+    const navigation = initializeAskNavigation(doc);
+
+    /** Append a question and start its answer, allowing subsequent changes to its height.
+     * @param {number} height Starting reply height in pixels.
+     * @returns {Control} New assistant section.
+     */
+    function addAnswer(height) {
+        const question = doc.createElement("section");
+        question.offsetHeight = 40;
+        const answer = doc.createElement("section");
+        answer.offsetHeight = height;
+        const offset = transcript.scrollHeight + question.offsetHeight;
+        answer.getBoundingClientRect = () => ({
+            top: top + offset - transcript.scrollTop,
+            bottom: top + offset + answer.offsetHeight - transcript.scrollTop,
+        });
+        transcript.append(question, answer);
+        navigation.begin(answer);
+        return answer;
+    }
+    return {doc, get, transcript, navigation, addAnswer, observer: instances[0]};
+}
+
+test("jump to the edges of the selected answer without including its question or the next turn", () => {
+    const {doc, get, transcript, navigation, addAnswer} = mountConversation();
+    addAnswer(520);
+    navigation.finish();
+    addAnswer(450);
+    navigation.finish();
+    assert.equal(get("index").textContent, "Answer 2 of 2");
+    assert.equal(get("next").disabled, true);
+    get("prev").click();
+    transcript.dispatchEvent(new Event("scroll"));
+    assert.equal(get("index").textContent, "Answer 1 of 2");
+    assert.equal(get("prev").disabled, true);
+    assert.equal(transcript.scrollTop, 40);
+    // An enlarged viewport clamps scrollTop before the resize notification can arrive.
+    transcript.offsetHeight = 1200;
+    transcript.scrollTop = 0;
+    transcript.dispatchEvent(new Event("scroll"));
+    assert.equal(get("index").textContent, "Answer 1 of 2");
+    assert.equal(get("edge-nav").hidden, true);
+    transcript.offsetHeight = 200;
+    navigation.refresh();
+    assert.equal(transcript.scrollTop, 40);
+    assert.equal(get("edge-nav").hidden, false);
+    get("end").focus();
+    get("end").click();
+    assert.equal(transcript.scrollTop + transcript.clientHeight, 560);
+    assert.equal(get("edge-nav").hidden, true);
+    assert.equal(doc.activeElement, get("start"));
+    get("next").click();
+    assert.equal(transcript.scrollTop, 600);
+    get("end").click();
+    assert.equal(transcript.scrollTop + transcript.clientHeight, 1050);
+    get("start").click();
+    assert.equal(transcript.scrollTop, 600);
+});
+
+test("scrolling up pauses live text and following again includes final actions without taking tool focus", () => {
+    const {doc, get, transcript, navigation, addAnswer} = mountConversation();
+    const tool = doc.querySelector("#histogram-area-box");
+    tool.focus();
+    const answer = addAnswer(320);
+    answer.offsetHeight += 100;
+    navigation.update();
+    assert.equal(transcript.scrollTop, 260);
+    transcript.scrollTop = 120;
+    // The next chunk can arrive before the browser dispatches the scroll event.
+    answer.offsetHeight += 75;
+    navigation.update();
+    assert.equal(transcript.scrollTop, 120);
+    transcript.dispatchEvent(new Event("scroll"));
+    assert.equal(get("end").getAttribute("aria-label"), "Follow live answer");
+    assert.equal(get("edge-nav").hidden, false);
+    get("end").click();
+    assert.equal(transcript.scrollTop, 335);
+    answer.offsetHeight += 50;
+    navigation.finish();
+    assert.equal(transcript.scrollTop, 385);
+    assert.equal(get("end").getAttribute("aria-label"), "End of this answer");
+    assert.equal(doc.activeElement, tool);
+});
+
+test("reading an older answer survives streaming, resizing, reopening and cancellation", () => {
+    const {get, transcript, addAnswer, navigation, observer} = mountConversation();
+    addAnswer(400);
+    navigation.finish();
+    const live = addAnswer(560);
+    transcript.scrollTop = 125;
+    transcript.dispatchEvent(new Event("scroll"));
+    assert.equal(get("index").textContent, "Answer 1 of 2");
+    assert.equal(get("end").getAttribute("aria-label"), "End of this answer");
+    live.offsetHeight += 170;
+    navigation.update();
+    assert.equal(transcript.scrollTop, 125);
+    get("end").click();
+    transcript.offsetHeight = 270;
+    observer.resize(410);
+    assert.equal(transcript.scrollTop + transcript.clientHeight, 440);
+    transcript.hidden = true;
+    transcript.scrollTop = 0;
+    navigation.update();
+    transcript.hidden = false;
+    navigation.refresh();
+    assert.equal(transcript.scrollTop + transcript.clientHeight, 440);
+    transcript.replaceChildren(...transcript.children.slice(0, 2));
+    navigation.discard();
+    assert.equal(get("index").textContent, "Answer 1 of 1");
+    assert.equal(get("next").disabled, true);
+    navigation.destroy();
+    assert.equal(observer.disconnected, true);
+    get("start").click();
+    assert.equal(transcript.scrollTop, 170);
+});
+
+test("an explicit start stays put as a live reply grows and finishes", () => {
+    const {doc, get, addAnswer, navigation, transcript} = mountConversation();
+    const answer = addAnswer(300);
+    get("start").focus();
+    get("start").click();
+    answer.offsetHeight = 450;
+    navigation.update();
+    assert.equal(transcript.scrollTop, 40);
+    navigation.finish();
+    assert.equal(transcript.scrollTop, 40);
+    assert.equal(get("start").disabled, true);
+    assert.equal(get("end").disabled, false);
+    assert.equal(doc.activeElement, get("end"));
+    transcript.offsetHeight = 600;
+    navigation.refresh();
+    assert.equal(doc.activeElement, transcript);
+});
