@@ -8,7 +8,8 @@ import unittest
 
 SELECTOR = Path(__file__).resolve().parents[2] / "scripts" / "select_ci_checks.py"
 APPLICATION_CHECKS = {"application", "frontend"}
-CHECK_NAMES = APPLICATION_CHECKS | {"reproducibility", "processing", "catalog"}
+FULL_PROCESSING = APPLICATION_CHECKS | {"processing", "processing_full"}
+CHECK_NAMES = FULL_PROCESSING | {"reproducibility", "catalog"}
 
 
 class SelectCiChecksTests(unittest.TestCase):
@@ -166,7 +167,29 @@ class SelectCiChecksTests(unittest.TestCase):
                 application_processing | {"catalog"},
             ),
             ("src/eolab_app/catalog/scanner.py", application_processing),
-            ("tests/test_temporal_source_access.py", application_processing),
+            ("tests/test_temporal_source_access.py", FULL_PROCESSING),
+            ("tests/test_compose_configuration.py", APPLICATION_CHECKS),
+            ("tests/test_polygon_selection_footprint.py", APPLICATION_CHECKS),
+            ("tests/test_processing_jobs.py", FULL_PROCESSING),
+            ("tests/test_job_lifecycle.py", FULL_PROCESSING),
+            ("tests/test_ask_conversation.py", FULL_PROCESSING),
+            ("tests/conftest.py", FULL_PROCESSING),
+            ("tests/test_future_postgres.py", FULL_PROCESSING),
+            (
+                "tests/test_catalog_ingestion_postgres.py",
+                APPLICATION_CHECKS | {"catalog"},
+            ),
+            ("src/eolab_jobs/schema_33.sql", FULL_PROCESSING),
+            ("src/eolab_jobs/scheduling.py", FULL_PROCESSING),
+            ("src/eolab_app/processing/worker.py", FULL_PROCESSING),
+            ("src/eolab_app/processing/job_store.py", FULL_PROCESSING),
+            (
+                "src/eolab_app/processing/habitat_preparation_selections.py",
+                FULL_PROCESSING,
+            ),
+            ("src/eolab_app/drawings/store.py", FULL_PROCESSING),
+            ("services/jobs/job_service/app.py", FULL_PROCESSING),
+            ("catalog/migrations/0011_ask_usage.sql", FULL_PROCESSING | {"catalog"}),
             ("frontend/src/catalog/catalog-pane.js", {"frontend"}),
             ("frontend/index.html", {"frontend"}),
             ("frontend/src/style.css", {"frontend"}),
@@ -180,15 +203,15 @@ class SelectCiChecksTests(unittest.TestCase):
             ("deployment/application-runtime-requirements.txt", CHECK_NAMES),
             (
                 "deployment/application-gdal-requirements.txt",
-                application_processing | {"reproducibility"},
+                FULL_PROCESSING | {"reproducibility"},
             ),
             (
                 "deployment/build-beneficiaries.py",
-                application_processing | {"reproducibility"},
+                FULL_PROCESSING | {"reproducibility"},
             ),
             (
                 "deployment/build-pyflwdir.py",
-                application_processing | {"reproducibility"},
+                FULL_PROCESSING | {"reproducibility"},
             ),
             (
                 "catalog/migrations/0007_partition_maintenance_locking.sql",
@@ -198,10 +221,10 @@ class SelectCiChecksTests(unittest.TestCase):
             ("docker-compose.yml", APPLICATION_CHECKS | {"catalog"}),
             (
                 "scripts/test_processing_postgres.py",
-                application_processing | {"catalog"},
+                FULL_PROCESSING | {"catalog"},
             ),
             ("scripts/test_catalog_postgres.py", APPLICATION_CHECKS | {"catalog"}),
-            ("docs/model-examples/raster-summary.run.yaml", application_processing),
+            ("docs/model-examples/raster-summary.run.yaml", FULL_PROCESSING),
             (".github/workflows/application-build-inputs.yml", CHECK_NAMES),
             (".github/tests/test_select_ci_checks.py", CHECK_NAMES),
             ("scripts/select_ci_checks.py", CHECK_NAMES),
@@ -225,7 +248,29 @@ class SelectCiChecksTests(unittest.TestCase):
         self.assert_selection({"frontend"})
         self.assert_selection(APPLICATION_CHECKS, event="push")
         self.commit_files({"tests/fixtures/saved-map-shared.json": "{}"})
-        self.assert_selection(APPLICATION_CHECKS | {"processing"})
+        self.assert_selection(FULL_PROCESSING)
+
+    def test_processing_coverage_for_mixed_changes_and_merges(self) -> None:
+        """Keep the strongest PR coverage and use the short check after merge."""
+        self.commit_files(
+            {
+                "frontend/src/main.js": "changed",
+                "tests/test_compose_configuration.py": "independent",
+            }
+        )
+        for event in ("pull_request", "push"):
+            self.assert_selection(APPLICATION_CHECKS, event=event)
+        self.commit_files(
+            {
+                "src/eolab_app/processing/worker.py": "worker",
+                "src/eolab_app/raster/models.py": "other backend",
+            }
+        )
+        self.assert_selection(FULL_PROCESSING)
+        self.assert_selection(APPLICATION_CHECKS | {"processing"}, event="push")
+        self.commit_files({".github/workflows/processing-postgres.yml": "policy"})
+        self.assert_selection(CHECK_NAMES)
+        self.assert_selection(CHECK_NAMES - {"processing_full"}, event="push")
 
     def test_documentation_only_changes_and_no_changes_skip_work(self) -> None:
         """Leave prose, screenshots and an unchanged tree out of expensive suites."""
@@ -288,9 +333,10 @@ class SelectCiChecksTests(unittest.TestCase):
 
     def test_manual_dispatch_runs_all_or_omits_only_reproducibility(self) -> None:
         """Preserve full manual verification and the explicit regular-check option."""
+        self.assert_selection(CHECK_NAMES, event="schedule")
         self.assert_selection(CHECK_NAMES, event="workflow_dispatch")
         self.assert_selection(
-            APPLICATION_CHECKS | {"processing", "catalog"},
+            FULL_PROCESSING | {"catalog"},
             event="workflow_dispatch",
             reproducibility=False,
         )

@@ -39,7 +39,7 @@ class TemporalMapNumericalPolicy(BaseModel):
     version: Literal["temporal.reduce.v1"] = "temporal.reduce.v1"
     grid: Literal["native"] = "native"
     resampling: Literal["none"] = "none"
-    numericInclusion: Literal["cell_center"] = "cell_center"
+    numericInclusion: Literal["cell_center", "all_touched"] = "cell_center"
     timeSupport: Literal["instantaneous", "mean_rate", "accumulation"]
     weighting: Literal["equal_observation", "interval_duration", "overlap_duration"] = (
         "equal_observation"
@@ -299,6 +299,7 @@ def describe_temporal_policy(spec: TemporalMapSpec) -> TemporalMapNumericalPolic
     """
     total = spec.reduction.reducer == "precipitation_total"
     return TemporalMapNumericalPolicy(
+        numericInclusion="all_touched" if spec.all_touched else "cell_center",
         timeSupport=spec.timeSupport,
         weighting="overlap_duration" if total else "equal_observation",
         reduction=spec.reduction,

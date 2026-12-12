@@ -121,7 +121,7 @@ def verify_run(
 
 
 def main() -> int:
-    """Exercise the real lifecycle acceptance checks on a Linux Docker host.
+    """Run the full suite and lifecycle checks with the same image inputs on Linux.
 
     Returns:
         Zero after the complete suite, concurrent failure and SIGTERM checks pass.
@@ -130,17 +130,19 @@ def main() -> int:
         RuntimeError: If any lifecycle acceptance check fails.
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--application-image")
+    images = parser.add_mutually_exclusive_group()
+    images.add_argument("--application-image")
+    images.add_argument("--dependency-image")
     args = parser.parse_args()
     if sys.platform == "win32":
         parser.error(
             "SIGTERM cleanup verification requires Linux; use the normal launcher on Windows"
         )
-    options = (
-        ["--application-image", args.application_image]
-        if args.application_image
-        else []
-    )
+    options = []
+    if args.application_image:
+        options = ["--application-image", args.application_image]
+    elif args.dependency_image:
+        options = ["--dependency-image", args.dependency_image]
     result = verify_run(options, check_failure_isolation=True)
     if result[0] != 0:
         raise RuntimeError(f"Complete PostgreSQL suite failed: {result}")

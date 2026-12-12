@@ -5,6 +5,7 @@ import {initializeAskNavigation} from "./ask-navigation.js";
 /** @typedef {{kind:"dataset"|"model"|"browser",id:string,title:string,collection?:string,version?:string}} AskReference */
 /** @typedef {"add"|"adding"|"reveal"|"on-map"|null} DatasetAction Map command or status, or null for Catalog only. */
 /** @typedef {{role:"user"|"assistant",text:string}} AskMessage */
+/** @typedef {{enabled:boolean,authorized:boolean}} AskAccess */
 /** @typedef {{layers:string[],area:string|null,catalog:boolean,histogram:boolean,inspect_point:boolean,run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace */
 
 /**
@@ -42,12 +43,12 @@ async function readAnswer(response, preview) {
  * @param {Document} doc Map document containing the Ask page.
  * @param {Object} options Actions provided by browser composition.
  * @param {()=>AskWorkspace} options.workspace Describe the map's current public context and available tools.
- * @param {()=>Promise<void>} options.unlock Show the site's EOLab key dialog.
+ * @param {(focusQuestion:()=>void)=>Promise<void>} options.unlock Open key entry and return focus after confirmed Ask access.
  * @param {(ref:AskReference)=>DatasetAction} options.datasetAction Current map action for a verified dataset.
  * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"add"|"reveal")=>Promise<void>} options.openReference
  *     Open the recommendation, add its dataset or reveal its existing layer.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
- * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<void>,refreshDatasets:()=>void,destroy:()=>void}} Panel lifecycle and layer updates.
+ * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,destroy:()=>void}} Panel lifecycle and layer updates.
  */
 export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openReference, request = globalThis.fetch}) {
     const form = doc.querySelector("#ask-form");
@@ -86,9 +87,11 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         form.setAttribute("aria-busy", String(Boolean(pending)));
     }
 
-    /** Check this browser's current grant when the window opens or key entry finishes. @returns {Promise<void>} */
+    /** Update the question form when Ask opens or this browser's keys change.
+     * @returns {Promise<AskAccess|null>} The server's decision, or null for an inactive panel, superseded check or failed request.
+     */
     async function refreshAccess() {
-        if (!active) return;
+        if (!active) return null;
         accessRead?.abort();
         const read = new AbortController();
         accessRead = read;
@@ -96,18 +99,20 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             const response = await request("/api/ask/status", {cache:"no-store",signal:read.signal});
             if (!response.ok) throw new Error("Could not check Ask access.");
             const access = await response.json();
-            if (read.signal.aborted) return;
+            if (read.signal.aborted) return null;
             authorized = access.enabled && access.authorized;
             enterKey.hidden = !access.enabled || authorized;
             retry.hidden = true;
             if (!pending) status.textContent = !access.enabled ? "Ask EOLabs is not enabled on this site." :
                 authorized ? "" : "Enter an EOLab key with Ask access to ask a question.";
+            return access;
         } catch (error) {
-            if (read.signal.aborted) return;
+            if (read.signal.aborted) return null;
             authorized = false;
             enterKey.hidden = true;
             retry.hidden = false;
             status.textContent = "Could not check Ask access. Check your connection and try again.";
+            return null;
         } finally {
             if (accessRead === read && !read.signal.aborted) {
                 updateControls();
@@ -294,7 +299,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     }, options);
     form.addEventListener("submit", submit, options);
     cancel.addEventListener("click", () => pending?.abort(), options);
-    enterKey.addEventListener("click", unlock, options);
+    enterKey.addEventListener("click", () => void unlock(() => question.focus({preventScroll:true})), options);
     retry.addEventListener("click", refreshAccess, options);
     return {
         /** Refresh layer actions, reading position and access when the window opens.

@@ -59,10 +59,12 @@ class AuthorizedRaster:
     Attributes:
         source_path: Canonical authorized GeoTIFF path.
         source_signature: Captured catalog identity, or None for a published file.
+        catalog_updated: Publication time for a refreshable temporal observation.
     """
 
     source_path: Path
     source_signature: RasterSourceIdentity | None
+    catalog_updated: str | None = None
 
 
 @dataclass(frozen=True)

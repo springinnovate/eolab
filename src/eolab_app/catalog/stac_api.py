@@ -1,9 +1,12 @@
 """Scan-scoped STAC Transactions HTTP adapter."""
 
+from datetime import datetime, timezone
 from typing import Any, NoReturn
 from urllib.parse import quote
 
 import httpx2
+
+from eolab_app.catalog.collections import TEMPORAL_COLLECTION_ID
 
 DEFAULT_CATALOG_WRITE_TIMEOUT_SECONDS = 120
 DEFAULT_CATALOG_ERROR_DETAIL_LIMIT = 500
@@ -160,6 +163,9 @@ class StacApiWriteSession:
     async def upsert_items(self, items: list[dict[str, Any]]) -> None:
         """Create or replace one nonempty, single-Collection Item batch.
 
+        Stamp temporal Items at publication so an explicit refresh invalidates
+        derived values even when an operator replaced data at the same dates.
+
         Args:
             items: Nonempty batch belonging to one Collection.
 
@@ -172,6 +178,12 @@ class StacApiWriteSession:
             raise RuntimeError("Catalog write session has not been opened")
 
         collection_identifier = items[0]["collection"]
+        if collection_identifier == TEMPORAL_COLLECTION_ID:
+            updated = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            items = [
+                {**item, "properties": {**item["properties"], "updated": updated}}
+                for item in items
+            ]
         write_response = await self.client.post(
             f"/collections/{collection_identifier}/bulk_items",
             json={

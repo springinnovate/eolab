@@ -1000,7 +1000,18 @@ async function initializeCatalog(
             leafletLayers.retryFailedTiles();
         },
     );
+    /** Capture the clipped geographic viewport and current Web Mercator resolution.
+     * @return {import("./map-tiles.js").MapViewport|null} Map extent or null outside the world.
+     */
+    function calculationViewport() {
+        const b = leafletMap.getBounds(), crs = leafletMap.options.crs;
+        try {
+            const area = captureMapViewportArea({west:b.getWest(), east:b.getEast(), south:b.getSouth(), north:b.getNorth()});
+            return {bounds:area.selectedBounds, pixelSize:2 * Math.PI * crs.projection.R / crs.scale(leafletMap.getZoom())};
+        } catch { return null; }
+    }
     const timeline = new TemporalScrubber(document.querySelector("#temporal-scrubber"), {
+        viewport: calculationViewport,
         canCalculateRange: () => visitorAvailability.allowedModelIds === null || visitorAvailability.allowedModelIds.includes("temporal-period-map"),
         calculateRange: (request, report, signal) => calculateTimelineRange(processingApi, processingJobs, request, report, signal),
         showRange: async (key, {job, file}, label, signal) => {
@@ -1140,13 +1151,7 @@ async function initializeCatalog(
             if (active) layerStyleEditor?.close({focusOpener:false});
             onDataPanelLockChange(active);
         },
-        viewport: () => {
-            const b = leafletMap.getBounds(), crs = leafletMap.options.crs;
-            try {
-                const area = captureMapViewportArea({west:b.getWest(), east:b.getEast(), south:b.getSouth(), north:b.getNorth()});
-                return {bounds:area.selectedBounds, pixelSize:2 * Math.PI * crs.projection.R / crs.scale(leafletMap.getZoom())};
-            } catch { return null; }
-        },
+        viewport: calculationViewport,
         publish: (source, signal) => publishRasterSource(source, globalThis.fetch, signal),
         prepare: async (layers, signal) => {
             if (!await compositeLeafletRenderer.prepare(layers, signal)) throw new Error("Heat map tiles could not be drawn. Retry the heat map.");
@@ -1163,7 +1168,10 @@ async function initializeCatalog(
     updateHeatAvailability();
     heatMap.setLayers(mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations && layer.source));
     mapInspection.subscribeActiveTool(tool => heatMap.setPanel(tool === "heat-map"));
-    leafletMap.on("moveend", () => heatMap.schedule());
+    leafletMap.on("moveend", () => {
+        timeline.viewportChanged();
+        heatMap.schedule();
+    });
     const heatMapResize = observeHeatMapViewport(leafletMap.getContainer(), () => leafletMap.invalidateSize({animate:false}));
     leafletMap.once("unload", () => { heatMapResize.disconnect(); heatMap.exit(); });
     document.querySelector("#toggle-map-inspection-dock").addEventListener("click", () => {
@@ -3200,8 +3208,9 @@ async function initializeCatalog(
         catalogResultsScrollElement.scrollTop = scrollTop;
         if (key) catalogState.resultViews.get(key)?.showKeyResult(moveFocus && document.activeElement === document.body);
     }
-    const openKeyDialog = initializeCatalogKeyForm(document, async () => {
-        await Promise.all([refreshCatalogAccess(), askPanel.refreshAccess()]);
+    const openKeyDialog = initializeCatalogKeyForm(document, () => {
+        void refreshCatalogAccess();
+        return askPanel.refreshAccess();
     });
     /** Return whether Catalog is available in this workspace or published map. @returns {boolean} */
     const askCatalogAvailable = () => !isSharedViewer || visitorAvailability.catalog;

@@ -1,11 +1,11 @@
 /** Own heat-map edits and the lifecycle of their temporary calculator results. */
 import {rasterSourceKey} from "../raster-source.js";
 import {calculateHeatCounts, changedCutoff, classifyHeatCounts, heatCutoff, heatMapStyle, releaseHeatRun} from "./heat-map-calculation.js";
-import {heatGrid, heatSelection, MAX_HEAT_BATCHES, planHeatTiles} from "./heat-map-tiles.js";
+import {mapTileGrid, mapTileSelection, MAX_TILE_BATCHES, planMapTiles} from "../map-tiles.js";
 
-/** @typedef {import("./heat-map-tiles.js").HeatGrid} HeatGrid */
+/** @typedef {import("../map-tiles.js").MapTileGrid} MapTileGrid */
 /** @typedef {{job:Object,layerName:string,minimum:number}} Shading */
-/** @typedef {{grid:HeatGrid,viewport:import("./heat-map-tiles.js").HeatViewport,rules:Object[],
+/** @typedef {{grid:MapTileGrid,viewport:import("../map-tiles.js").MapViewport,rules:Object[],
  * job?:Object,source?:Object,layerName?:string,shading?:Shading}} CountBatch */
 /** @typedef {{signature:string,ruleKey:string,batches:CountBatch[],total:number,minimum?:string,replaceCache:boolean}} HeatFrame */
 
@@ -196,7 +196,7 @@ export class HeatMapController {
             if (this.shown) this.message += " · Showing the previous result";
             this.render(); return;
         }
-        const grid = heatGrid(viewport);
+        const grid = mapTileGrid(viewport);
         const ruleKey = JSON.stringify(rules.map(({source, cutoff, atMost}) => [rasterSourceKey(source), cutoff, atMost]));
         const signature = JSON.stringify([ruleKey, grid]);
         if (!retry && this.signature === signature) { this.render(); return; }
@@ -211,7 +211,7 @@ export class HeatMapController {
         const singleEdit = !sameRules && !retry && this.cache.length > 0 && changedCutoff(rules, this.cache[0].rules) !== -1;
         const candidates = this.cache.filter(batch => batchExpiry(batch) > Date.now() &&
             (sameRules || (singleEdit && batch.source)));
-        const {reuse, missing, compact} = planHeatTiles(grid, candidates);
+        const {reuse, missing, compact} = planMapTiles(grid, candidates);
         const frame = {signature, ruleKey, replaceCache: !sameRules || compact, total: rules.length, batches: sameRules ? reuse : []};
         const jobs = missing.map(area => ({grid: area, previous: null}));
         if (!sameRules) {
@@ -248,7 +248,7 @@ export class HeatMapController {
 
     /** Calculate only the requested rectangles and hand their ownership to the next frame together.
      * @param {Object[]} rules Numeric comparisons.
-     * @param {{grid:HeatGrid,previous:CountBatch|null}[]} jobs Missing blocks or aligned cutoff updates.
+     * @param {{grid:MapTileGrid,previous:CountBatch|null}[]} jobs Missing blocks or aligned cutoff updates.
      * @param {HeatFrame} frame Cached neighbors to keep alongside the new counts.
      * @param {AbortSignal} signal Lifetime of this selection. @return {Promise<void>} */
     async calculate(rules, jobs, frame, signal) {
@@ -262,7 +262,7 @@ export class HeatMapController {
             for (const [index, {grid, previous}] of jobs.entries()) {
                 signal.throwIfAborted();
                 if (jobs.length > 1) this.#showUpdateStage(`Calculating area ${index + 1} of ${jobs.length}…`);
-                const viewport = heatSelection(grid);
+                const viewport = mapTileSelection(grid);
                 let counts;
                 try {
                     counts = await calculateHeatCounts(this.api, this.recipe, rules, viewport, previous, signal, job => this.release(job));
@@ -352,7 +352,7 @@ export class HeatMapController {
     #retainFrame(frame) {
         const previous = this.cache;
         const older = frame.replaceCache ? [] : previous.filter(batch => !frame.batches.includes(batch));
-        this.cache = [...older, ...frame.batches].slice(-MAX_HEAT_BATCHES);
+        this.cache = [...older, ...frame.batches].slice(-MAX_TILE_BATCHES);
         this.cacheKey = frame.ruleKey;
         frame.replaceCache = false;
         this.shown = frame;

@@ -33,6 +33,7 @@ function fixture(actions = {}, times = [...jan, ...may], period) {
     const heading = doc.createElement("strong"), caption = doc.createElement("span");
     const notice = {hidden: true, querySelector: selector => selector === "strong" ? heading : caption};
     const widget = new TemporalScrubber(root, {
+        viewport: () => ({bounds: {west: -20, south: -10, east: 20, north: 10}, pixelSize: 1000}),
         selectTime: async (...args) => { calls.push(args); },
         openButton, notice, prepare: async () => null, ...actions,
     });
@@ -131,6 +132,81 @@ test("range edits count available observations, keep the map, and display the su
     assert.deepEqual([controls.start.value, controls.end.value, controls.metric.value], ["2021", "2023", "max"]);
     assert.equal(controls.rangeState.textContent, "Draft selection");
     assert.equal(requests.length, 3, "Showing the layer does not resubmit a cancelled calculation");
+});
+
+test("range navigation follows the applied dates, stops stale areas and keeps one live raster", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const requests = [], shown = [];
+    const pixelSize = 2 * Math.PI * 6378137 / 65536;
+    let west = 0.1, size = pixelSize;
+    const {widget, controls, layer, drawn} = fixture({
+        viewport: () => ({bounds: {west, east: west + 2, south: 0.1, north: 2}, pixelSize: size}),
+        canCalculateRange: () => true,
+        calculateRange: (request, report, signal) => new Promise(resolve => {
+            requests.push({...request, signal, resolve});
+        }),
+        showRange: async (key, result, label) => { shown.push([key, result.job.jobId, label]); },
+        restoreObservation: () => {},
+    });
+    t.after(() => widget.destroy());
+    layer.timeline.axis.rangeCache = {width: 1440, height: 720};
+    widget.setLayers([layer]);
+    controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
+    const move = longitude => {
+        west = longitude;
+        widget.viewportChanged();
+        t.mock.timers.tick(210);
+    };
+    const finish = async index => {
+        requests[index].resolve({job: {jobId: String(index)}, file: {name: "raster"}});
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    move(0.2);
+    assert.equal(requests.length, 0, "editing never submits a draft");
+    controls.calculate.click();
+    assert.equal(requests[0].bounds.west, 0);
+    assert.ok(Math.abs(requests[0].bounds.east - 360 * 512 / 65536) < 1e-12);
+    assert.ok(requests[0].estimate.upperSeconds > 0);
+    await finish(0);
+    drawn(jan[0], {range: {id: "0", label: "Sum"}});
+    move(0.5);
+    assert.equal(requests.length, 1, "same blocks");
+    size /= 2;
+    move(0.5);
+    assert.equal(requests.length, 1, "zooming inside a native result needs no new job");
+    size = pixelSize;
+    west = 4;
+    widget.viewportChanged();
+    move(0.2);
+    assert.equal(requests.length, 1, "returning before the debounce cancels the new area");
+    controls.metric.value = "max"; controls.metric.dispatchEvent(new Event("change"));
+    controls.close.click();
+    move(2);
+    assert.equal(requests[1].metric, "sum");
+    assert.equal(requests[1].bounds.east, requests[0].bounds.east * 2);
+    assert.equal(requests[0].signal.aborted, false);
+    size *= 2;
+    move(6);
+    assert.equal(requests[1].signal.aborted, true);
+    assert.notEqual(requests[2].id, requests[1].id);
+    await finish(1);
+    assert.equal(shown.length, 1, "late area cannot take over");
+    await finish(2);
+    assert.equal(shown[1][2], shown[0][2]);
+    assert.equal(requests[0].signal.aborted, false, "keep the actual displayed file until handoff");
+    drawn(jan[0], {range: {id: "2", label: "Sum"}});
+    assert.equal(requests[0].signal.aborted, true);
+    assert.equal(controls.rangeState.textContent, "Draft selection");
+    widget.setLayers([{...layer, visible: false}]);
+    move(12);
+    assert.equal(requests.length, 3, "an unchecked layer does no work");
+    widget.setLayers([layer]);
+    t.mock.timers.tick(210);
+    assert.equal(requests.length, 4, "newly visible area loads after showing the layer");
+    assert.equal(requests[3].metric, "sum");
+    widget.setLayers([]);
+    assert.equal(requests.at(-1).signal.aborted, true);
+    assert.equal(requests[2].signal.aborted, true);
 });
 
 test("two cube rows keep independent range previews across visibility toggles and release obsolete files", async t => {
