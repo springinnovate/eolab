@@ -122,6 +122,13 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {string|null} error Source owner's explanation when restoration can be retried.
  * @typedef {{key:string,row:HTMLLIElement,undo:HTMLButtonElement,undoLabel:HTMLSpanElement,dismiss:HTMLButtonElement,error:HTMLElement,
  * groupId:string|undefined,detailsExpanded:boolean,legendExpanded:boolean}} RemovalCard
+ *
+ * @typedef {Object} LayerActions
+ * @property {HTMLDivElement} panel Commands for this layer.
+ * @property {HTMLButtonElement} name Layer name button.
+ * @property {HTMLButtonElement} more More actions button.
+ * @property {boolean} expanded Whether the commands are visible.
+ * @property {"name"|"more"} opener Button to refocus on Escape, even after the row is rebuilt.
  */
 
 /** Own the map layer-list elements and their direct event listeners. */
@@ -199,7 +206,7 @@ export class MapLayerStackView {
         this.keyboardDrag = null;
         /** @type {Map<string,{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement,contents:HTMLDivElement,preview:HTMLSpanElement|null}>} Presentation-owned legend state and controls. */
         this.legends = new Map();
-        /** @type {Map<string,{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement}>} Source details and utility disclosure state for each retained layer. */
+        /** @type {Map<string,LayerActions>} Commands and disclosure state for each retained layer. */
         this.details = new Map();
         /** @type {{key:string,form:HTMLFormElement,input:HTMLInputElement,error:HTMLParagraphElement,updatePreview:()=>void}|null} Draft and selection preview retained across row refreshes. */
         this.renameEditor = null;
@@ -684,14 +691,10 @@ export class MapLayerStackView {
         visibility.title = `${layer.visible ? "Hide" : "Show"} ${layer.label} on the map`;
         visibility.addEventListener("change", () => this.handlers?.onVisibility(layer.key, visibility.checked));
         this.#rememberFocusTarget(focusTargets, visibility);
-        const name = this.#button(layer.label, `Layer information for ${layer.label}`, layer.key, "name",
-            () => this.handlers?.onInfo(layer), focusTargets);
-        name.className = "raster-layer-name";
-        if (layer.nameSuffix) name.classList.add("has-selection");
-        name.title = `${layer.label} · Layer information`;
+        const details = this.#buildDetails(layer, focusTargets);
         const title = this.documentContext.createElement("div");
         title.className = "map-layer-title";
-        title.append(name);
+        title.append(details.name);
         const kind = this.documentContext.createElement("span");
         kind.className = "map-layer-kind";
         kind.textContent = layer.sourceOrigin === "upload" ? `Uploaded ${typeLabel.toLowerCase()}` : typeLabel;
@@ -715,7 +718,6 @@ export class MapLayerStackView {
             roleBadge.setAttribute("aria-label", layer.roleBadge.description);
             title.append(roleBadge);
         }
-        const details = this.#buildDetails(layer, focusTargets);
         const layerActions = details.panel;
         const stylePreview = this.#buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
         const zoom = this.#button("", `Zoom to ${accessibleName}`, layer.key, "zoom",
@@ -828,7 +830,7 @@ export class MapLayerStackView {
         } else if (stylePreview) {
             row.append(stylePreview);
         }
-        row.append(details.trigger);
+        row.append(details.more);
         if (layer.controls) details.panel.append(layer.controls);
         if (this.allowRemoval) {
             /** Remove this map view and offer Undo in its row. @return {void} */
@@ -903,22 +905,37 @@ export class MapLayerStackView {
         }
     }
 
-    /** Build the More disclosure and restore its open state after a layer refresh.
+    /** Give the layer name and More button one actions panel and restore its state after a refresh.
      * @param {MapLayerStackSnapshot} layer Retained layer that owns the menu.
      * @param {Map<string,Element>} focusTargets Controls keyed for focus restoration.
-     * @return {{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement}} Named menu and its toggle.
+     * @return {LayerActions} Panel and both buttons that toggle it.
      */
     #buildDetails(layer, focusTargets) {
+        const previous = this.details.get(layer.key);
         const panel = this.documentContext.createElement("div");
         panel.className = "map-layer-details";
         panel.id = `map-layer-details-${encodeURIComponent(layer.key)}`;
         panel.setAttribute("role", "group");
-        panel.setAttribute("aria-label", `More actions for ${layer.label}`);
-        const trigger = this.#button("•••", `More actions for ${layer.label}`, layer.key, "details",
-            () => this.#toggleDetails(layer.key, !this.details.get(layer.key)?.expanded), focusTargets);
-        trigger.setAttribute("aria-controls", panel.id);
-        const state = { expanded: this.details.get(layer.key)?.expanded ??
-            (this.restoringCard?.key === layer.key && this.restoringCard.detailsExpanded), trigger, panel };
+        const label = `More actions for ${layer.label}`;
+        panel.setAttribute("aria-label", label);
+        /** Toggle this layer's actions and remember where Escape should return focus.
+         * @param {"name"|"more"} opener Button the user activated.
+         * @return {void}
+         */
+        const toggleActions = opener => {
+            state.opener = opener;
+            this.#toggleDetails(layer.key, !state.expanded);
+        };
+        const name = this.#button(layer.label, `${layer.label} · More actions`, layer.key, "name",
+            () => toggleActions("name"), focusTargets);
+        name.className = "raster-layer-name";
+        if (layer.nameSuffix) name.classList.add("has-selection");
+        const more = this.#button("•••", label, layer.key, "details", () => toggleActions("more"), focusTargets);
+        for (const button of [name, more]) button.setAttribute("aria-controls", panel.id);
+        const state = {
+            name, more, panel, opener: previous?.opener ?? "more",
+            expanded: previous?.expanded ?? (this.restoringCard?.key === layer.key && this.restoringCard.detailsExpanded),
+        };
         this.details.set(layer.key, state);
         this.#toggleDetails(layer.key, state.expanded);
         panel.addEventListener("keydown", event => {
@@ -926,14 +943,14 @@ export class MapLayerStackView {
                 event.preventDefault();
                 event.stopPropagation();
                 this.#toggleDetails(layer.key, false);
-                trigger.focus({ preventScroll: true });
+                state[state.opener].focus({ preventScroll: true });
             }
         });
         return state;
     }
 
     /**
-     * Show one layer’s More commands or close them, preserving focus and map state.
+     * Show or hide one layer’s commands and keep both buttons in sync with the panel.
      * @param {string} key Retained layer identity with rendered details.
      * @param {boolean} expanded Whether details and utility actions are visible.
      * @return {void}
@@ -942,7 +959,7 @@ export class MapLayerStackView {
         const state = this.details.get(key);
         if (!state) return;
         state.expanded = expanded;
-        state.trigger.setAttribute("aria-expanded", String(expanded));
+        for (const button of [state.name, state.more]) button.setAttribute("aria-expanded", String(expanded));
         state.panel.hidden = !expanded;
         if (expanded) {
             for (const [otherKey, other] of this.details) {

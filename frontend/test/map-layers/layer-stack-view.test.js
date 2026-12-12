@@ -667,11 +667,13 @@ test("full names stay on the card while More actions preserves disclosure and ut
   const name = elementsByClass(row, "raster-layer-name")[0];
   assert.equal(subtreeText(name), layers[0].label);
   assert.equal(name.tagName, "BUTTON");
+  assert.equal(name.getAttribute("aria-label"), `${layers[0].label} · More actions`);
   actionControl(row, "zoom").focus();
   view.render([layers[1], layers[0], layers[2]], layers[0].key);
   row = list.children[1];
   panel = elementsByClass(row, "map-layer-details")[0];
   assert.equal(panel.hidden, false);
+  assert.equal(actionControl(row, "name").getAttribute("aria-expanded"), "true");
   assert.equal(subtreeText(elementsByClass(row, "raster-layer-name")[0]), layers[0].label);
   assert.equal(doc.activeElement, actionControl(row, "zoom"));
   panel.dispatchEvent(interactionEvent("keydown", { key: "Escape" }));
@@ -879,6 +881,10 @@ test("renaming a time cube edits the base and previews the changing observation"
   view.bind({onRename: (key, name) => saved.push([key, name])});
   view.render([layer], layer.key);
   const list = doc.querySelector("#raster-layer-list");
+  const name = actionControl(list.children[0], "name");
+  assert.ok(name.classList.contains("has-selection"), "the time selection can wrap with the layer name");
+  name.dispatchEvent(new Event("click"));
+  assert.equal(list.querySelector(".map-layer-details").hidden, false);
   actionControl(list.children[0], "rename").dispatchEvent(new Event("click"));
   const form = elementsByClass(list, "map-layer-name-editor")[0];
   assert.ok(form.closest(".map-layer-title"));
@@ -1060,7 +1066,7 @@ test("an uploaded vector keeps map controls without an unavailable Catalog Info 
   for (const action of ["style", "filter", "zoom", "visibility", "copy-style", "remove"]) actionControl(row, action);
 });
 
-test("compact rows expose Zoom directly, inspect by name and reserve More for layer commands", () => {
+test("compact rows expose Zoom directly and open the same layer actions from the name and More", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const raster = {...LAYERS[0], datasetKind: "raster", capabilities: {calculations: true}, legend: {kind: "fixed", label: "Raster"}};
   const vector = {...LAYERS[1], datasetKind: "vector", capabilities: undefined, canFilter: true, canEditFieldDisplay: true, visible: false};
@@ -1074,10 +1080,18 @@ test("compact rows expose Zoom directly, inspect by name and reserve More for la
     const [grip, eye, zoom, title, style, more, remove] = row.children;
     assert.deepEqual([grip, eye, zoom, title.children[0], style, more].map(element => element.dataset.layerAction),
       ["reorder", "visibility", "zoom", "name", "style", "details"]);
+    const openedBeforeClick = opened.length;
     name.dispatchEvent(new Event("click"));
+    assert.equal(menu.hidden, false, "the layer name opens More actions");
+    assert.equal(opened.length, openedBeforeClick, "the name does not open layer information");
+    assert.equal(name.getAttribute("aria-controls"), menu.id);
+    assert.equal(name.getAttribute("aria-expanded"), "true");
+    assert.equal(more.getAttribute("aria-expanded"), "true");
+    actionControl(row, "info").dispatchEvent(new Event("click"));
     assert.equal(opened.at(-1), row.dataset.layerKey);
-    assert.equal(name.getAttribute("aria-expanded"), null);
+    menu.dispatchEvent(interactionEvent("keydown", { key: "Escape" }));
     assert.equal(menu.hidden, true);
+    assert.equal(doc.activeElement, name);
     assert.equal(remove.dataset.layerAction, "remove", "the quick remove button follows More on the row");
     assert.equal(remove.textContent, "×");
     assert.ok(remove.getAttribute("aria-label").includes(name.textContent));
@@ -1101,9 +1115,11 @@ test("compact rows expose Zoom directly, inspect by name and reserve More for la
       assert.equal(button.children[0].getAttribute("aria-hidden"), "true");
       assert.equal(button.children[0].getAttribute("focusable"), "false");
     }
-    more.dispatchEvent(new Event("click"));
+    assert.equal(name.getAttribute("aria-expanded"), "true");
+    name.dispatchEvent(new Event("click"));
     assert.equal(menu.hidden, true);
-    assert.equal(name.getAttribute("aria-expanded"), null);
+    assert.equal(name.getAttribute("aria-expanded"), "false");
+    assert.equal(more.getAttribute("aria-expanded"), "false");
   }
   actionControl(rasterRow, "details").dispatchEvent(new Event("click"));
   for (const action of ["calculate", "legend", "download"]) assert.ok(actionControl(rasterRow, action).closest(".map-layer-details"));
@@ -1111,7 +1127,10 @@ test("compact rows expose Zoom directly, inspect by name and reserve More for la
   assert.equal(actionControl(rasterRow, "style").textContent, "Style", "layers without a swatch keep a visible Style action");
   assert.equal(actionControl(vectorRow, "info").textContent, "Vector information");
   assert.throws(() => actionControl(vectorRow, "download"), /expected one download/);
-  actionControl(vectorRow, "details").dispatchEvent(new Event("click"));
+  actionControl(vectorRow, "name").dispatchEvent(new Event("click"));
+  assert.equal(elementsByClass(rasterRow, "map-layer-details")[0].hidden, true);
+  assert.equal(actionControl(rasterRow, "name").getAttribute("aria-expanded"), "false");
+  assert.equal(actionControl(rasterRow, "details").getAttribute("aria-expanded"), "false");
   const editor = actionControl(vectorRow, "edit-field-display");
   assert.ok(editor.closest(".map-layer-details"));
   assert.ok(actionControl(vectorRow, "filter").closest(".map-layer-details"));
