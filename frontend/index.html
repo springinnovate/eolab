@@ -1294,7 +1294,7 @@
             <section id="feature-attribute-actions" class="task-section" aria-labelledby="feature-attributes-title" hidden>
               <h3 id="feature-attributes-title">Feature attributes</h3>
               <div class="task-list">
-                <button id="open-selected-feature-details" class="task-row" type="button" aria-controls="vector-feature-details-page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5h4m8 0h4v4M4 15v4h4m8 0h4v-4M8 12h8"/></svg><span><strong>Inspect one feature</strong><small>Read its attributes or plot its numeric fields.</small></span></button>
+                <button id="open-selected-feature-details" class="task-row" type="button" aria-controls="vector-feature-details-page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5h4m8 0h4v4M4 15v4h4m8 0h4v-4M8 12h8"/></svg><span><strong>Inspect one feature</strong><small>Find a feature on the map, read its attributes or plot its values.</small></span></button>
                 <button id="open-vector-time-series" class="task-row" type="button" aria-controls="vector-time-series" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Compare features</strong><small id="vector-time-series-action-help">Compare numeric fields across the selected features.</small></span></button>
                 <button id="open-selected-field-summary" class="task-row" type="button" aria-controls="vector-feature-summary-page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5zm3 4h8m-7 5h1m4 0h1m-6 4h1m4 0h1"/></svg><span><strong>Summarize a field</strong><small>Calculate statistics from the selected features’ values.</small></span></button>
               </div>
@@ -1349,43 +1349,56 @@
             <label for="feature-statistic-field">Numeric field</label><select id="feature-statistic-field"></select>
             <output id="feature-statistic-result" aria-live="polite"></output>
           </section>
-          <section id="vector-feature-details-page" class="task-page" aria-labelledby="feature-details-title" hidden>
-            <h2 id="feature-details-title" tabindex="-1">Inspect one feature</h2>
+          <section id="vector-feature-details-page" class="task-page" aria-labelledby="feature-details-title" data-map-shortcuts hidden>
+            <div class="sampler-heading">
+              <h2 id="feature-details-title" tabindex="-1">Inspect one feature</h2>
+            </div>
             <div id="vector-feature-inspector-details">
-              <h3 id="vector-feature-inspector-heading">Feature attributes</h3>
-              <div class="vector-feature-inspector-plots">
-                <span class="immediate-action-help">
-                  <button id="open-vector-feature-profile" class="secondary-button"
-                    type="button" aria-controls="vector-feature-profile"
-                    aria-describedby="vector-feature-profile-action-help" disabled>Plot this feature</button>
-                  <span id="vector-feature-profile-action-help" class="immediate-action-tooltip"
-                    role="tooltip">Plot the numeric fields on this feature.</span>
-                </span>
-              </div>
-              <p id="vector-feature-status" class="vector-feature-status" role="status">
+              <header class="inspected-feature-header">
+                <div class="inspected-feature-source">
+                  <svg aria-hidden="true"><use href="#feature-nodes-icon"/></svg>
+                  <span id="vector-feature-layer"></span>
+                </div>
+                <h3 id="vector-feature-inspector-heading" aria-live="polite" aria-atomic="true">Feature inspector</h3>
+                <p id="vector-feature-highlight" class="task-description" hidden></p>
+              </header>
+              <p id="vector-feature-status" class="task-description" role="status">
                 Select a feature to see its attributes or plot its numeric fields.
               </p>
               <article id="vector-feature-result" hidden>
-                <div class="vector-feature-result-heading">
-                  <h3 id="vector-feature-layer"></h3>
-                  <button id="filter-inspected-vector-layer" class="secondary-button"
-                    type="button" hidden>Filter layer</button>
-                  <button id="style-inspected-vector-layer" class="secondary-button"
-                    type="button" aria-label="Style selected vector layer"
-                    aria-controls="layer-style-editor" hidden disabled>Style this layer</button>
-                </div>
                 <nav class="vector-feature-navigation" aria-label="Inspected features">
-                  <button id="previous-vector-feature" class="secondary-button"
-                    type="button">Previous</button>
-                  <span id="vector-feature-position"></span>
-                  <button id="next-vector-feature" class="secondary-button"
-                    type="button">Next</button>
-                  <button id="zoom-inspected-vector-feature" class="secondary-button"
-                    type="button" aria-controls="map" disabled>Zoom to feature</button>
+                  <button id="previous-vector-feature" class="secondary-button" type="button">Previous</button>
+                  <span id="vector-feature-position" aria-live="polite"></span>
+                  <button id="next-vector-feature" class="secondary-button" type="button">Next</button>
                 </nav>
-                <button id="vector-feature-field-display" class="secondary-button" type="button"
-                  aria-haspopup="dialog" aria-controls="vector-field-editor" hidden>Edit units and field names</button>
-                <dl id="vector-feature-attributes" class="vector-feature-attributes"></dl>
+                <div class="inspected-feature-zoom">
+                  <button id="zoom-inspected-vector-feature" class="summary-text-button" type="button"
+                    aria-controls="map" disabled>Zoom to feature</button>
+                  <button id="zoom-inspected-vector-layer" class="summary-text-button" type="button"
+                    aria-controls="map">Zoom to layer</button>
+                </div>
+                <details class="inspected-layer-tools">
+                  <summary>Layer tools</summary>
+                  <div>
+                    <button id="filter-inspected-vector-layer" class="summary-text-button" type="button" hidden>Filter layer</button>
+                    <button id="style-inspected-vector-layer" class="summary-text-button" type="button"
+                      aria-label="Style selected vector layer" aria-controls="layer-style-editor" hidden disabled>Style this layer</button>
+                    <button id="vector-feature-field-display" class="summary-text-button" type="button"
+                      aria-haspopup="dialog" aria-controls="vector-field-editor" hidden>Edit units and field names</button>
+                  </div>
+                </details>
+                <section class="task-group" aria-labelledby="inspected-attributes-heading">
+                  <div class="sampler-heading">
+                    <h3 id="inspected-attributes-heading">Feature attributes</h3>
+                    <span class="immediate-action-help">
+                      <button id="open-vector-feature-profile" class="summary-text-button" type="button"
+                        aria-controls="vector-feature-profile" aria-describedby="vector-feature-profile-action-help" disabled>Plot this feature</button>
+                      <span id="vector-feature-profile-action-help" class="immediate-action-tooltip"
+                        role="tooltip">Plot the numeric fields on this feature.</span>
+                    </span>
+                  </div>
+                  <dl id="vector-feature-attributes" class="vector-feature-attributes"></dl>
+                </section>
               </article>
             </div>
           </section>

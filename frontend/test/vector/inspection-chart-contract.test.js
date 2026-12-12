@@ -56,7 +56,14 @@ function composition(fetchImplementation = null) {
     pointInspection: {setFeatureSample(sample) { status.pointSample = sample; }},
     savedMapViewController: {scheduleRemember() {status.remembered = true;}},
     vectorMapLayerAdapter,
-    mapLayerController: { retainedRecords: records, getRecord: key => records.find(record => record.entry.key === key) },
+    mapLayerController: {
+      retainedRecords: records, getRecord: key => records.find(record => record.entry.key === key),
+      /** Record the view chosen by the inspector.
+       * @param {string} key Retained layer identity.
+       * @return {boolean} Whether the fake map handled the request.
+       */
+      zoomToLayer(key) { status.zoomedLayer = key; return true; },
+    },
     mapInteractionTools: {setSelectionDisplay: display => {status.display = display;}},
     VectorTimeSeriesController: function (options) {
       return new VectorTimeSeriesController({...options, documentContext});
@@ -69,7 +76,6 @@ function composition(fetchImplementation = null) {
       return {
         ...options,
         showResult: index => mapActions.push({highlight: index}),
-        highlightFeature: index => mapActions.push({highlight: index}),
         navigateSelection: direction => selectionDirections.push(direction),
       };
     },
@@ -282,6 +288,8 @@ test("Lasso attributes feed real scatterplots and remain available after closing
   assert.equal(status.feature.position, null);
   assert.equal(status.display.geometry, null);
   assert.equal(status.display.key, records[0].entry.key);
+  doc.querySelector("#zoom-inspected-vector-layer").click();
+  assert.equal(status.zoomedLayer, records[0].entry.key);
   assert.equal(inspector.getSelectionTargets()[0].visible, false);
   records[0].entry.visible = true;
   assert.equal(inspector.getSelectionTargets()[0].visible, true);

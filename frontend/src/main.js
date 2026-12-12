@@ -2469,7 +2469,7 @@ async function initializeCatalog(
          * @param {number} index Position in the current inspector sample.
          * @return {void}
          */
-        onFeatureSelect: index => vectorFeatureInspector.highlightFeature(index),
+        onFeatureSelect: index => vectorFeatureInspector.showResult(index),
         prepareFeatureFocus: (index, signal) => vectorFeatureInspector.readSelectedFeatureFocus(index, signal),
         /** Restore the completed inspection chosen in Selection history.
          * @param {number} id Stable ID supplied by the inspector.
@@ -2648,6 +2648,7 @@ async function initializeCatalog(
         onStyleRequested: (sourceId) => layerStyleEditor.open(sourceId),
         onFilterRequested: (sourceId) => vectorFilterControls.open(sourceId),
         onFeatureZoomRequested: zoomInspectedVectorFeature,
+        onLayerZoomRequested: key => mapLayerController.zoomToLayer(key),
     });
     featureAnalysis = new FeatureSelectionAnalysis({
         documentContext: document, getAvailability: () => visitorAvailability,
@@ -2666,7 +2667,10 @@ async function initializeCatalog(
         openAnalysis: (source, action) => models.openForSelection(source, action === "means" ? "polygon-raster-statistics" : null),
     });
     refreshSelectionSources();
-    mapInspection.subscribeActiveTool(page => featureAnalysis.setActivePage(page));
+    mapInspection.subscribeActiveTool(page => {
+        featureAnalysis.setActivePage(page);
+        vectorFeatureInspector.setDetailsActive(page === "feature-details");
+    });
     document.querySelector("#show-lasso-selection").addEventListener("click", () => mapInspection.showFeatureInspector());
     leafletMap.on("unload", () => featureAnalysis.destroy());
     /**
