@@ -726,11 +726,11 @@
       check(inspection.activeTool === "filter" && isReachable(chooser), "Closing a task lost the retained layer filter");
     }
 
-    /** Check that a compact layer row keeps the complete catalog filename, layer type and horizontal style button aligned.
+    /** Check that a compact row keeps its filename and controls aligned and both buttons toggle the same actions.
      * @param {HTMLElement} row First rendered layer row.
      * @param {string} filename Expected complete source name.
      * @returns {void}
-     * @throws {Error} If the row spacing or style controls change, the filename is lost, or the layer commands wrap.
+     * @throws {Error} If the filename, controls, or layout of the layer actions changes unexpectedly.
      */
     function checkMapLayerFilename(row, filename) {
       const checkbox = row.querySelector('[data-layer-action="visibility"]');
@@ -758,8 +758,8 @@
       const more = row.querySelector('[data-layer-action="details"]');
       const menu = row.querySelector(".map-layer-details");
       name.click();
-      check(menu.hidden, "The layer name opened More actions");
-      more.click();
+      check(!menu.hidden && isReachable(menu.querySelector('[data-layer-action="info"]')),
+        "Selecting the layer name must reveal the information action");
       const commands = [...menu.querySelectorAll("button")].filter(button => button.offsetWidth);
       const boxes = commands.map(button => button.getBoundingClientRect());
       check(commands.every(button => button.textContent.trim() && button.querySelector("svg")) &&
@@ -767,6 +767,7 @@
         "More must present a vertical list of labeled, full-width icon commands");
       check(commands.at(-1).textContent.trim() === "Remove from map", "Remove must come last");
       more.click();
+      check(menu.hidden, "More must close the actions opened by the layer name");
     }
 
     /** Check the visible gradient, its scale and editable stop rows in an open raster editor.
