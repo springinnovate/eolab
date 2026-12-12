@@ -2,6 +2,28 @@
 /** @typedef {import('./layer-stack-view.js').LayerLegend} LayerLegend */
 /** @typedef {import('./layer-stack-view.js').LegendSymbol} LegendSymbol */
 
+/** Build a compact layer key for a visibility row using the same symbols as its expanded legend.
+ * @param {Document} doc Page displaying the layer controls.
+ * @param {LayerLegend} legend Fixed, classified or continuous appearance.
+ * @param {number} opacity Whole-layer opacity applied to its individual colors.
+ * @return {SVGSVGElement|HTMLSpanElement|null} Decorative graphic, or null when no colors are defined.
+ */
+export function buildLegendSwatch(doc, legend, opacity) {
+    if (legend.kind === "gradient") return buildLegendGradient(doc, legend, opacity);
+    if (!legend.entries?.length) return legend.symbol ? buildLegendSymbol(doc, legend.symbol, opacity) : null;
+    const strip = doc.createElement("span");
+    strip.className = "map-layer-legend-palette";
+    strip.setAttribute("aria-hidden", "true");
+    for (const {symbol} of legend.entries) {
+        const swatch = doc.createElement("span");
+        const isLine = symbol.shape === "line";
+        swatch.style.backgroundColor = isLine ? symbol.stroke : symbol.fill;
+        swatch.style.opacity = String((isLine ? symbol.strokeOpacity : symbol.fillOpacity) * opacity);
+        strip.append(swatch);
+    }
+    return strip;
+}
+
 /** Schematic geometry for the two examples displayed in a style sheet. */
 const SAMPLE_POLYGONS = [
     "8,24 21,10 51,6 74,10 101,5 125,12 135,26 123,34 86,36 62,32 32,37",

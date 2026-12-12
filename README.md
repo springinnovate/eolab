@@ -172,6 +172,8 @@ Move **Matching rasters** to set the fewest matches to show. Zero includes areas
 
 If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to restore the ordinary map and unlock the data panel.
 
+In heat map mode, open **Reference layers** to show or hide vectors over the shading. These switches leave the match counts unchanged. Exiting heat map mode restores each vector’s usual visibility.
+
 ### Run environmental models
 
 **Map monthly actual evapotranspiration** estimates the millimetres of water returned

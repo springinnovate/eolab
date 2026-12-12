@@ -86,6 +86,7 @@ import { MapLayerController } from "./map-layers/controller.js";
 import { MapLayerStackView } from "./map-layers/layer-stack-view.js";
 import { MapPolygonGroups } from "./map-layers/polygon-groups.js";
 import { OnMapLegend } from "./map-layers/on-map-legend.js";
+import { buildLegendSwatch } from "./map-layers/legend-view.js";
 import { LeafletLayerSet } from "./map-layers/leaflet-layer-set.js";
 import { CompositeMapPlanClient } from "./map-layers/composite-api.js";
 import {
@@ -108,6 +109,7 @@ import { requestRasterStatistics } from "./raster/statistics-request.js";
 import { publishRasterSource } from "./raster/api.js";
 import { HeatMapController } from "./heat-map/heat-map-controller.js";
 import { HeatMapView, observeHeatMapViewport } from "./heat-map/heat-map-view.js";
+import { HeatMapReferences } from "./heat-map/reference-layers.js";
 import "./heat-map/heat-map.css";
 import { RasterSeriesCalculations } from "./processing/raster-series-calculations.js";
 import { RasterSeriesController } from "./raster/series.js";
@@ -1089,6 +1091,7 @@ async function initializeCatalog(
         onStatus: presentMapStatus,
         onLayerStatus: (key, status) => mapLayerController.updateTileStatus(key, status),
     });
+    const heatReferences = new HeatMapReferences(document, buildLegendSwatch, keys => leafletLayers.setDisplayOverlays(keys));
     const mapLayerController = new MapLayerController({
         canEditStyle,
         leafletMap,
@@ -1096,6 +1099,7 @@ async function initializeCatalog(
         leafletLayers,
         onLayersChange: (layers, change) => {
             mapLegend.update(layers);
+            if (heatMap?.active) heatReferences.setLayers(layers.filter(layer => layer.datasetKind === "vector"));
             timeline.setLayers(layers);
             planning?.refreshMapLayers();
             if (change?.kind === "opacity") {
@@ -1181,6 +1185,7 @@ async function initializeCatalog(
     heatMap = new HeatMapController({api: processingApi, view: heatView, loadStatistics: heatStatistics,
         onModeChange: active => {
             if (active) layerStyleEditor?.close({focusOpener:false});
+            heatReferences.setLayers(active ? mapLayerController.snapshots().filter(layer => layer.datasetKind === "vector") : []);
             onDataPanelLockChange(active);
         },
         viewport: calculationViewport,
