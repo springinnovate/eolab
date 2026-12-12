@@ -27,6 +27,9 @@
     import { SavedMapViewLocalStorage } from "../src/saved-map-view/local-storage.js";
     import { MapInspectionController } from "../src/map-inspection-controller.js";
     import { HeatMapController } from "../src/heat-map/heat-map-controller.js";
+    import { HeatMapReferences } from "../src/heat-map/reference-layers.js";
+    import { LeafletLayerSet } from "../src/map-layers/leaflet-layer-set.js";
+    import { buildLegendSwatch } from "../src/map-layers/legend-view.js";
     import { HeatMapView, observeHeatMapViewport } from "../src/heat-map/heat-map-view.js";
     import "../src/heat-map/heat-map.css";
     import { MapLayerStackView } from "../src/map-layers/layer-stack-view.js";
@@ -903,18 +906,24 @@
       const publishing = Promise.withResolvers(), published = Promise.withResolvers();
       const drawing = Promise.withResolvers(), painted = Promise.withResolvers();
       const lateSubmission = Promise.withResolvers(), lateResult = Promise.withResolvers();
-      let submissions = 0, failUpdate = false, finishAfterExit = false;
+      let submissions = 0, draws = 0, failUpdate = false, finishAfterExit = false;
       let west = 0;
       const open = () => by("open-heat-map").click();
       const view = new HeatMapView({doc: document, open,
         edit: (action, value, key) => heat.edit(action, value, key),
         leave: () => { heat.exit(); inspection.showToolActions("#open-heat-map"); },
         loadWindow: async () => RASTER_STATISTICS.histogram});
-      const heat = new HeatMapController({view, onModeChange: active => layout.setDataPanelLocked(active),
+      const heat = new HeatMapController({view, onModeChange: active => {
+          layout.setDataPanelLocked(active);
+          references.setLayers(active ? vectors : []);
+        },
         viewport: () => ({bounds: {west, south: 0, east: west + 1, north: 1}, pixelSize: 50}),
         loadStatistics: () => histograms.promise,
-        display: (layers, scale) => legend.setDisplayLegend(layers !== null, scale),
-        prepare: () => { drawing.resolve(); return painted.promise; },
+        display: (layers, scale) => {
+          retained.setDisplayOverride(layers);
+          legend.setDisplayLegend(layers !== null, scale);
+        },
+        prepare: () => { draws++; drawing.resolve(); return painted.promise; },
         publish: async () => { publishing.resolve(); await published.promise; return {layerName: "rain-count"}; },
         api: {discoverModels: async () => [{id: "raster-calculator", version: "1", definitionSha256: "0".repeat(64)}],
           submitModelRun: async () => {
@@ -931,6 +940,16 @@
       const legend = new OnMapLegend(L, map, {toggleButton: by("toggle-map-legend"), onInclusion: () => {}, onChange: () => {}});
       legend.update([{key: "rain", label: "Annual rainfall", visible: true, opacity: 1, legend: {
         kind: "gradient", gradient: "linear-gradient(90deg, white, blue)", labels: ["0", "100"], description: "Rainfall in mm"}}]);
+      const composites = [];
+      const retained = new LeafletLayerSet(map, {clear() {}, update: layers => composites.push(layers)});
+      const references = new HeatMapReferences(document, buildLegendSwatch, keys => retained.setDisplayOverlays(keys));
+      const vectors = ["Rivers", "Cities"].map((label, index) => ({
+        label, key: label, visible: index === 0, opacity: 0.75, descriptor: {layerName: label},
+        legend: {kind: "fixed", symbol: {shape: index ? "point" : "line", pointSize: 8, fill: "#335511",
+          fillOpacity: 1, stroke: "#003377", strokeOpacity: 1, strokeWidth: 2}},
+      }));
+      for (const vector of vectors) retained.add(vector.key, L.tileLayer(L.Util.emptyImageUrl), vector);
+      retained.render(vectors);
       const resize = observeHeatMapViewport(map.getContainer(), () => map.invalidateSize({animate: false}));
       const unsubscribe = inspection.subscribeActiveTool(tool => heat.setPanel(tool === "heat-map"));
       const workbench = by("eomap-tools-workbench"), notice = by("workspace-lock-notice");
@@ -988,7 +1007,8 @@
         check(document.activeElement === cutoff, "A locked data control received keyboard focus");
         cutoff.value = "50";
         cutoff.dispatchEvent(new Event("input", {bubbles: true}));
-        check(by("heat-overall").value === "50", "The overall cutoff must remain editable while the workspace is locked");
+        check(by("heat-overall").value === "50" && by("heat-percentile-label").textContent === "50th percentile or higher",
+          "The default cutoff and its label must stay in sync while the workspace is locked");
         by("collapse-panel").click();
         await settleLayout();
         check(isReachable(by("open-panel")) && by("open-map-layer-actions").hidden, "Collapsing the workspace exposed its layer actions");
@@ -1007,6 +1027,20 @@
         painted.resolve();
         await settleLayout();
         check(progress.hidden && getComputedStyle(by("map"), "::after").content === "none", "The finished map must return to full color");
+        const [rivers, cities] = by("heat-reference-list").querySelectorAll(".layer-eye");
+        const priorDraws = composites.length, priorRuns = submissions;
+        check(rivers.checked && !cities.checked && map.hasLayer(retained.get("Rivers")) && !map.hasLayer(retained.get("Cities")) &&
+          by("heat-reference-list").querySelector("svg path") && by("heat-reference-list").querySelector("svg circle") &&
+          !top.innerText.includes("Individual layers hidden"), "References must start with the ordinary map’s symbols and visibility");
+        cities.click();
+        rivers.click();
+        by("heat-reference-toggle").click();
+        check(by("heat-reference-list").hidden && by("heat-reference-toggle").getAttribute("aria-expanded") === "false",
+          "The reference list can collapse without toggling its layers");
+        by("heat-reference-toggle").click();
+        check(!map.hasLayer(retained.get("Rivers")) && map.hasLayer(retained.get("Cities")) &&
+          progress.hidden && priorDraws === composites.length && priorRuns === submissions,
+          "Reference changes must leave the calculator, map tiles and progress indicator alone");
         const beforePan = submissions;
         west = 0.02;
         heat.schedule();
@@ -1021,6 +1055,8 @@
         await settleLayout();
         check(submissions === beforePan + 1 && top.innerText.includes("Heat map up to date"),
           "One new strip should finish in a single run");
+        check(cities.checked && map.hasLayer(retained.get("Cities")) && !map.hasLayer(retained.get("Rivers")),
+          "New heat tiles must preserve the chosen references");
         const shownScale = [...legend.root.querySelectorAll(".map-layer-legend-contents")].find(element => element.checkVisibility());
         check(!by("heat-map-page").hidden && top.innerText === bottom.innerText && top.innerText.includes("Heat map up to date") &&
           top.innerText.includes("Last update took"), "Both bars must show the completed cutoff edit");
@@ -1051,6 +1087,9 @@
         bottom.querySelector(".heat-mode-exit").click();
         check(legend.chooser.checkVisibility() && legend.root.innerText.includes("Annual rainfall") &&
           !legend.root.innerText.includes("Matching layers"), "Exiting must restore the ordinary layer legend and its choices");
+        check(composites.at(-1).map(layer => layer.layerName).join() === "Rivers" && !map.hasLayer(retained.get("Cities")),
+          "Exit must restore the ordinary map without the temporary vector choices");
+        vectors.length = 0;
         check(bars.every(bar => bar.hidden) && notice.hidden && !workbench.inert && isReachable(by("toggle-catalog-workspace")),
           "Exiting from the bottom bar must restore the data controls");
         by("toggle-catalog-workspace").click();
@@ -1059,6 +1098,7 @@
         heat.setLayers([]);
         open();
         check(progress.hidden && top.innerText === bottom.innerText && top.innerText.includes("No rasters included"), "The empty heat map needs matching bars without a spinner");
+        check(by("heat-references").hidden, "Hide the reference section when no vectors are loaded");
         top.querySelector(".heat-mode-exit").click();
         check(bars.every(bar => bar.hidden) && !workbench.inert, "Exiting from the top bar must also restore the workspace");
         failUpdate = false;
@@ -1078,9 +1118,28 @@
           "The heat map must not require page navigation");
         checkScrollRegion(panel, "Heat map");
         check(isReachable(layers.at(-1)), "Scrolling the heat map must expose the last layer's checkbox");
-        by("heat-minimum").value = "all";
-        by("heat-minimum").dispatchEvent(new Event("change", {bubbles: true}));
+        const minimum = by("heat-minimum"), beforeMinimum = submissions, beforeDraw = draws;
+        check(minimum.type === "range" && minimum.max === "20" && minimum.value === "1", "Match slider must cover all included rasters");
+        for (const value of [2, 4, 9]) {
+          minimum.value = String(value);
+          minimum.dispatchEvent(new Event("input", {bubbles: true}));
+        }
+        check(by("heat-match-label").textContent === "At least 9 of 20" && draws === beforeDraw && visibleScaleLabels() === "1,20",
+          "While dragging, the thumb and label must move without repainting the previous map or legend");
         await settleLayout();
+        check(visibleScaleLabels() === "9,20" && draws === beforeDraw + 1, "Pausing should draw just the latest minimum");
+        minimum.dispatchEvent(new Event("change", {bubbles: true}));
+        minimum.value = "0";
+        minimum.dispatchEvent(new Event("input", {bubbles: true}));
+        minimum.dispatchEvent(new Event("change", {bubbles: true}));
+        check(progress.hidden && draws === beforeDraw + 2, "Release must redraw once without graying out the overlap");
+        await settleLayout();
+        check(visibleScaleLabels() === "0,20", "Zero matches must be available");
+        minimum.value = minimum.max;
+        minimum.dispatchEvent(new Event("input", {bubbles: true}));
+        minimum.dispatchEvent(new Event("change", {bubbles: true}));
+        await settleLayout();
+        check(submissions === beforeMinimum && draws === beforeDraw + 3, "Changing the minimum should only redraw tiles");
         check(visibleScaleLabels() === "20", "Requiring all twenty layers must show only the count drawn on the map");
         legend.collapse.click();
         finishAfterExit = true;

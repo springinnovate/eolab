@@ -160,7 +160,13 @@ Choose a resampling method for each input, an analysis area, and an output grid.
 
 To open a downloaded calculator GeoTIFF in another application, use a reader that supports ZSTD compression.
 
-Choose **Choose a tool → Heat map** to shade the visible map by how many raster layers meet their cutoffs. The overall percentile applies to each included raster’s whole-layer histogram. Open a layer to set its own percentile or value, or clear its checkbox to leave it out. **Show areas where** controls the minimum number of matches. Cells missing data in any included raster stay unshaded. Pan or zoom to explore. The map stays in color while the mode bars report new areas loading. Returning to a recent area at the same zoom can reuse its counts. When you change a cutoff, the map turns gray and shows the current step and elapsed time until the new result is ready. In the map legend, **Matching layers** shows the actual counts on a single color scale, from the minimum you chose to the number of rasters included. If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. The data panel is grayed out during heat map mode. Choose **Exit heat map** in either bar to restore your ordinary layers and edit them again.
+Choose **Choose a tool → Heat map** to shade the visible map by how many rasters meet their cutoffs. **Default cutoff** uses the same percentile of each included raster’s whole-layer histogram. Open a raster to set a custom cutoff or clear its checkbox to exclude it.
+
+Move **Matching rasters** to set the fewest matches to show. Zero includes areas with no matches. The right end requires every included raster to match. Areas missing data in any included raster stay unshaded. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts and temporarily grays the map. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
+
+If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to restore the ordinary map and unlock the data panel.
+
+In heat map mode, open **Reference layers** to show or hide vectors over the shading. These switches leave the match counts unchanged. Exiting heat map mode restores each vector’s usual visibility.
 
 ### Run environmental models
 

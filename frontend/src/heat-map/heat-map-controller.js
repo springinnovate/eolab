@@ -117,10 +117,11 @@ export class HeatMapController {
             for (const item of this.rows) item.failure = null;
         } else if (action === "overall") this.overall = Number(value);
         else if (action === "minimum") {
+            if (this.minimum === String(value)) return;
             this.minimum = String(value);
             if (this.result?.signature === this.signature) {
-                this.navigating = false;
                 void this.draw(this.result);
+                return;
             }
             this.render(); return;
         } else if (action === "marker" && row) {

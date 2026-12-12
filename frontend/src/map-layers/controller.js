@@ -1320,9 +1320,11 @@ export class MapLayerController {
         this.leafletLayers.render(
             layers.map(entry => {
                 const record = this.#requireRecord(entry.key);
+                const available = record.adapter.renderingAvailable?.(record) !== false;
                 return {
                     key: entry.key,
-                    visible: entry.visible && record.adapter.renderingAvailable?.(record) !== false,
+                    available,
+                    visible: entry.visible && available,
                     opacity: entry.opacity,
                     descriptor: record.publication === null ? null : record.adapter.renderDescriptor(record),
                     observation: entry.timeline ? {variable: entry.timeline.variable, time: entry.timeline.time,

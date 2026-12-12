@@ -1,4 +1,4 @@
-import { buildLegendSymbol, buildLegendGradient, buildLegendContents } from "./legend-view.js";
+import { buildLegendSwatch, buildLegendContents } from "./legend-view.js";
 
 import { createLayerActionIcon } from "./action-icon.js";
 import { getLayerNamesWithSuffix } from "./layer-stack.js";
@@ -1468,41 +1468,15 @@ export class MapLayerStackView {
         const key = this.documentContext.createElement("span");
         key.className = "map-layer-color-key";
         key.setAttribute("role", "img");
-        if (legend.kind === "gradient") {
-            key.append(buildLegendGradient(this.documentContext, legend, opacity));
-        } else if (legend.entries?.length) {
-            key.append(this.#buildClassColorStrip(legend.entries, opacity));
-        } else if (legend.symbol) {
-            key.append(buildLegendSymbol(this.documentContext, legend.symbol, opacity));
-        }
-        if (!key.childElementCount) return null;
+        const swatch = buildLegendSwatch(this.documentContext, legend, opacity);
+        if (!swatch) return null;
+        key.append(swatch);
         const description = legend.description ?? (legend.entries
             ? `${legend.label}: ${legend.entries.length} ${legend.entries.length === 1 ? "class" : "classes"}. Open More actions, then Legend for all values.`
             : `${legend.label}: fill ${legend.symbol?.fill ?? "none"}, outline ${legend.symbol?.stroke}.`);
         key.title = description;
         key.setAttribute("aria-label", description);
         return key;
-    }
-
-    /**
-     * Show every class color in order, dividing the compact strip into equal parts.
-     * Use stroke colors for lines and fill colors for polygons and points.
-     * @param {{label:string,symbol:LegendSymbol}[]} entries All classified legend entries.
-     * @param {number} opacity Effective whole-layer opacity, from zero through one.
-     * @return {HTMLSpanElement} Decorative palette; full symbols remain in the expanded legend.
-     */
-    #buildClassColorStrip(entries, opacity) {
-        const strip = this.documentContext.createElement("span");
-        strip.className = "map-layer-legend-palette";
-        strip.setAttribute("aria-hidden", "true");
-        for (const { symbol } of entries) {
-            const swatch = this.documentContext.createElement("span");
-            const isLine = symbol.shape === "line";
-            swatch.style.backgroundColor = isLine ? symbol.stroke : symbol.fill;
-            swatch.style.opacity = String((isLine ? symbol.strokeOpacity : symbol.fillOpacity) * opacity);
-            strip.append(swatch);
-        }
-        return strip;
     }
 
     /**

@@ -26,6 +26,7 @@ export class LeafletLayerSet {
         this.order = [];
         this.rendering = [];
         this.displayOverride = null;
+        this.displayOverlays = new Set();
         this.individualRenderingKeys = null;
         this.individualRenderingGeneration = 0;
         this.pendingIndividualRendering = null;
@@ -201,21 +202,31 @@ export class LeafletLayerSet {
         return this.layers.get(key)?.attached ?? false;
     }
 
-    /** Display an exclusive set of ordinary map-plan descriptors without editing retained layer choices.
+    /** Display an alternate composite below the selected overlays without editing retained layer choices.
      * @param {Object[]|null} layers Empty while preparing, styled layers when ready, or null to restore the stack.
      * @return {void}
      */
     setDisplayOverride(layers) {
         this.displayOverride = layers;
+        if (layers === null) this.displayOverlays.clear();
         this.activeIndividualRenderingSignature = null;
         this.#applyRenderingStrategy();
+    }
+
+    /** Show retained grids above an alternate composite without replacing its tiles.
+     * @param {string[]} keys Layer keys selected for this display, independent of ordinary visibility.
+     * @return {void} The selection starts with the next override if none is active and ends on exit.
+     */
+    setDisplayOverlays(keys) {
+        this.displayOverlays = new Set(keys);
+        if (this.displayOverride !== null) this.#syncLocalLayers();
     }
 
     /**
      * Synchronize complete top-first descriptors with the current strategy.
      *
-     * @param {Array<{key:string,visible:boolean,opacity:number,descriptor:Object|null,observation?:{variable:string,time:string,intervalStart?:string}|null}>}
-     * rendering Complete retained-layer rendering state.
+     * @param {Array<{key:string,visible:boolean,available?:boolean,opacity:number,descriptor:Object|null,observation?:{variable:string,time:string,intervalStart?:string}|null}>}
+     * rendering Retained layers in map order. Unavailable sources must stay hidden in every display.
      * @param {{keepPreviousFrame?:boolean}} [options] Whether this render follows a same-variable date replacement.
      * @return {void}
      * @throws {Error} If keys do not match the retained layer set.
@@ -294,6 +305,7 @@ export class LeafletLayerSet {
             this.leafletMap.removeLayer(record.layer);
         }
         this.layers.delete(key);
+        this.displayOverlays.delete(key);
         this.order = this.order.filter((candidate) => candidate !== key);
         this.rendering = this.rendering.filter(
             (candidate) => candidate.key !== key
@@ -326,12 +338,19 @@ export class LeafletLayerSet {
      */
     #applyRenderingStrategy(keepPreviousFrame = false) {
         if (this.compositeRenderer === null) return;
-        if (this.displayOverride === null && this.rendering.some(candidate => candidate.descriptor === null && candidate.visible)) {
+        if (this.displayOverride !== null) {
+            this.#cancelPendingIndividualRendering();
+            this.showingLocalLayers = false;
+            this.#syncLocalLayers();
+            this.compositeRenderer.update(this.displayOverride);
+            return;
+        }
+        if (this.rendering.some(candidate => candidate.descriptor === null && candidate.visible)) {
             this.#renderWithLocalLayers();
             return;
         }
         this.#clearLocalTileRecovery();
-        if (this.displayOverride === null && this.individualRenderingKeys !== null) {
+        if (this.individualRenderingKeys !== null) {
             this.#prepareIndividualRendering();
             return;
         }
@@ -343,10 +362,6 @@ export class LeafletLayerSet {
                 this.leafletMap.removeLayer(record.layer);
                 record.attached = false;
             }
-        }
-        if (this.displayOverride !== null) {
-            this.compositeRenderer.update(this.displayOverride);
-            return;
         }
         const views = new Map(this.#visibleCompositeEntries().map(({key}) => [key, this.#require(key).frame]));
         this.compositeRenderer.update(this.#compositeLayers(), {keepPreviousFrame, views});
@@ -395,11 +410,24 @@ export class LeafletLayerSet {
         this.activeIndividualRenderingSignature = null;
         if (!this.showingLocalLayers) this.compositeRenderer.clear();
         this.showingLocalLayers = true;
-        this.#watchLocalTiles();
-        for (const candidate of this.rendering) {
-            const record = this.#require(candidate.key);
-            const visible = candidate.visible && (candidate.descriptor === null ||
-                this.individualRenderingKeys === null || this.individualRenderingKeys.has(candidate.key));
+        this.#syncLocalLayers();
+    }
+
+    /** Attach only the local layers selected by the active display and watch their published tiles.
+     * @return {void} Existing attachments and their styles survive unrelated display changes. */
+    #syncLocalLayers() {
+        const selected = new Set();
+        for (const {key, descriptor, available, visible} of this.rendering) {
+            if (this.displayOverride !== null) {
+                if (available !== false && descriptor && this.displayOverlays.has(key)) selected.add(key);
+            } else if (visible && (descriptor === null || this.individualRenderingKeys === null || this.individualRenderingKeys.has(key))) {
+                selected.add(key);
+            }
+        }
+        this.#watchLocalTiles(selected);
+        for (const {key} of this.rendering) {
+            const record = this.#require(key);
+            const visible = selected.has(key);
             if (!visible) this.#removeDrawnFrame(record);
             if (visible && !record.attached) record.layer.addTo(this.leafletMap);
             if (!visible && record.attached) this.leafletMap.removeLayer(record.layer);
@@ -427,12 +455,13 @@ export class LeafletLayerSet {
         return this.localTileRecovery.has(this.layers.get(key)?.layer);
     }
 
-    /** Observe only visible catalog grids; annotations have no server tiles. @return {void} */
-    #watchLocalTiles() {
+    /** Observe only selected published grids. Annotations have no server tiles.
+     * @param {Set<string>} selected Layer keys to attach in this display. @return {void} */
+    #watchLocalTiles(selected) {
         if (!this.tileStatus) return;
         const watched = new Set();
-        for (const {key, descriptor, visible} of this.rendering) {
-            if (!visible || !descriptor || (this.individualRenderingKeys && !this.individualRenderingKeys.has(key))) continue;
+        for (const {key, descriptor} of this.rendering) {
+            if (!selected.has(key) || !descriptor) continue;
             const record = this.#require(key), layer = record.layer;
             watched.add(layer);
             if (record.drawnFrame) watched.add(record.drawnFrame.layer);
