@@ -5547,7 +5547,7 @@ test("histogram clicks use visible coverage without requesting unused pixel valu
 test("hover, click and copy show the same original pixel value with its band unit", async t => {
     const document = new FakeRasterControlDocument(), clock = createManualClock(), copied = [];
     const cursor = new RasterCursorValuesView(document, {writeText: async text => copied.push(text)});
-    const point = new PointInspectionView(document, () => false);
+    const point = new PointInspectionView(document, {});
     const layers = [
         {name: "Flood SSP1-2.6", unit: "%", value: 10, expected: "10 %"},
         {name: "Flood SSP3-7.0", unit: "%", value: 30, expected: "30 %"},

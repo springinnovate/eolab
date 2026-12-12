@@ -259,6 +259,8 @@ export function vectorFeatureAttributes(
 /** The point page follows its WMS sources until the map changes or a newer point replaces it.
  * @typedef {Object} MapPointInspection
  * @property {string} signature Visible source and map filter identities at the click.
+ * @property {InspectionPosition} position Coordinates of this click.
+ * @property {InspectedVectorFeature[]} results Hits available for field previews while other layers load.
  * @property {AbortController|null} controller Active read, or null after completion.
  * @property {(state:import("./inspection-observation.js").VectorInspectionSample["state"],results:InspectedVectorFeature[],message:string,failedLayers?:number)=>void} publish Display this point's latest outcome.
  */
@@ -850,7 +852,8 @@ export class VectorFeatureInspectorController {
         const context = {kind: "click", signature: this.#targetSignature(visibleTargets)};
         const pointOnly = Boolean(onPointSample && (keepSelection || this.#selectionContext?.key));
         const selectionGeneration = this.requestGeneration;
-        const point = onPointSample ? {signature: context.signature, controller: null, publish: (state, results, message, failedLayers = 0) => {
+        const point = onPointSample ? {signature: context.signature, position, results: [], controller: null, publish: (state, results, message, failedLayers = 0) => {
+            point.results = results;
             if (pointOnly && state === "ready") {
                 this.#completedPoint = {context, position, results};
                 if (!keepSelection && selectionGeneration === this.requestGeneration && !this.highlightLayer) {
@@ -947,7 +950,7 @@ export class VectorFeatureInspectorController {
         return true;
     }
 
-    /** Publish the point result in map layer order while preserving the feature already being viewed.
+    /** Show the first hit in map order for Inspect point and preserve the viewed feature in the full inspector.
      * @param {Object} progress Current inspection progress.
      * @param {Object[]} progress.targetResults Ordered per-target result slots.
      * @param {number} progress.startedAt Monotonic inspection start time.
@@ -983,7 +986,7 @@ export class VectorFeatureInspectorController {
         const previouslySelected = this.results[this.resultIndex];
         this.results = results;
         this.#refreshResultNames(this.visibleTargets());
-        if (count) this.showResult(Math.max(0, results.indexOf(previouslySelected)));
+        if (count) this.showResult(point ? 0 : Math.max(0, results.indexOf(previouslySelected)));
         this.#updateTimeSeriesAction(count);
         this.status.textContent = message;
         if (pending) {
@@ -1086,29 +1089,44 @@ export class VectorFeatureInspectorController {
      * Return one layer's ordered hits only while they belong to the displayed point.
      * @param {string} sourceId Map layer chosen on the point page.
      * @param {InspectionPosition} position Coordinates shown with the choices.
+     * @param {{position:InspectionPosition,results:InspectedVectorFeature[]}|null} [point] Pass the in-progress point only to preview fields.
      * @return {InspectedVectorFeature[]} Current matches, or none after a change.
      */
-    #pointLayerResults(sourceId, position) {
-        const point = this.#completedPoint;
+    #pointLayerResults(sourceId, position, point = this.#completedPoint) {
         if (!point || point.position.lng !== position.lng || point.position.lat !== position.lat) return [];
         return point.results.filter(row => row.target.sourceId === sourceId);
     }
 
     /**
-     * Highlight a line from the last click without changing the selected rows or plots.
-     * @param {string} sourceId Layer containing the line.
+     * Return formatted fields as soon as a point hit arrives, before analysis is available.
+     * @param {string} sourceId Layer containing the feature.
+     * @param {InspectionPosition} position Click displayed in the point panel.
+     * @param {number} index Zero-based match within that layer.
+     * @return {{name:string,value:string}[]} Source fields followed by the full feature ID, or no fields for an expired hit.
+     */
+    pointAttributes(sourceId, position, index) {
+        const result = this.#pointLayerResults(sourceId, position, this.#mapPoint)[index];
+        if (!result) return [];
+        const fields = vectorFeatureAttributes(result.feature, result.target.primaryGeometry, this.getFieldDisplay(sourceId)?.formats);
+        if (result.feature.id != null) fields.push(fields.shift());
+        return fields;
+    }
+
+    /**
+     * Highlight a feature from the last click without changing selected rows or plots.
+     * @param {string} sourceId Layer containing the feature.
      * @param {InspectionPosition} position Coordinates displayed on the point page.
-     * @param {number} index Zero-based line within this layer's ordered matches.
+     * @param {number} index Zero-based feature within this layer's ordered matches.
      * @return {boolean} Whether the choice still belongs to the displayed point.
      */
-    previewPointLine(sourceId, position, index) {
+    previewPointFeature(sourceId, position, index) {
         const result = this.#pointLayerResults(sourceId, position)[index];
-        if (result?.target.geometryKind !== "line") return false;
+        if (!result) return false;
         this.#drawFeatureHighlight(result.target, result.feature, true);
         return true;
     }
 
-    /** Inspect one layer from the last completed point, starting with the chosen line when provided.
+    /** Inspect one layer from the last completed point, starting with the chosen feature when provided.
      * @param {string} sourceId Retained map layer chosen from the point results.
      * @param {InspectionPosition} position Coordinates displayed on the point page.
      * @param {number} [index=0] Zero-based match to highlight within the layer's results.

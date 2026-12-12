@@ -958,12 +958,31 @@ async function initializeCatalog(
     let vectorFeatureInspector = null;
     let featureAnalysis = null;
     let vectorTargets = new Map();
-    const pointInspection = new PointInspectionView(document, (sourceId, position, index) => {
-        if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position, index)) return false;
-        mapInspection.showFeatureInspector();
-        return true;
-    }, (sourceId, position, index) => visitorAvailability.featurePicking &&
-        vectorFeatureInspector.previewPointLine(sourceId, position, index));
+    const pin = document.querySelector("#point-pin");
+    const pointIcon = L.divIcon({className: "point-map-marker", html: pin, iconSize: [16, 16]});
+    let pointMarker = null;
+    const pointInspection = new PointInspectionView(document, {
+        openFeatures: (sourceId, position, index) => {
+            if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position, index)) return false;
+            mapInspection.showFeatureInspector();
+            return true;
+        },
+        previewFeature: (sourceId, position, index) => visitorAvailability.featurePicking &&
+            vectorFeatureInspector.previewPointFeature(sourceId, position, index),
+        getAttributes: (sourceId, position, index) => vectorFeatureInspector.pointAttributes(sourceId, position, index),
+        zoomFeature: zoomInspectedVectorFeature,
+        setPin: position => {
+            if (!position) {
+                pointMarker?.remove();
+                pointMarker = null;
+            } else if (pointMarker) pointMarker.setLatLng(position);
+            else {
+                pin.hidden = false;
+                pointMarker = L.marker(position, {icon: pointIcon, interactive: false, keyboard: false}).addTo(leafletMap);
+            }
+        },
+    });
+    mapInspection.subscribeActiveTool(tool => pointInspection.setActive(tool === "point"));
     pointInspection.setAvailability(visitorAvailability);
     let mapFeatureHover = null;
     let mapInteractionTools = null;
@@ -2589,7 +2608,7 @@ async function initializeCatalog(
             askSelectionLabel = sample.state === "ready" && labels.length
                 ? `Selected features (${sample.observations.length}) in ${labels.join(", ")}`.slice(0, 500) : null;
             featureAnalysis?.setSample(sample);
-            if (update === "labels") pointInspection.setFeatureSample(sample);
+            if (update === "labels") pointInspection.setFeatureSample(sample, {rename: true});
             if (update !== "labels") {
                 const returned = sample.observations.length;
                 let message = sample.message;

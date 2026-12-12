@@ -1,16 +1,89 @@
-/** Present the raster cells and feature hits at the last explicitly inspected point. */
+/** Present raster values and browsable vector features for one map click. */
+
+/** @typedef {import("./vector/inspection-observation.js").VectorInspectionObservation} Observation */
+/** @typedef {Readonly<{lng:number,lat:number}>} Position */
+/** @typedef {{observation:Observation,index:number,count:number,title:string}} PointMatch A hit and its position within its own layer. */
+
+const PREVIEW_FIELDS = 4;
+
+/**
+ * Give each match a stable layer-relative index for preview and analysis.
+ * @param {ReadonlyArray<Observation>} observations Topmost layers first, with lines in distance order.
+ * @return {PointMatch[]} Matches in the original order, including unnamed features.
+ */
+function pointMatches(observations) {
+    const layers = new Map();
+    for (const {sourceId} of observations) layers.set(sourceId, (layers.get(sourceId) ?? 0) + 1);
+    const positions = new Map();
+    const titles = new Map();
+    const matches = observations.map(observation => {
+        const {sourceId, properties, geometryKind, featureId} = observation;
+        const index = positions.get(sourceId) ?? 0;
+        positions.set(sourceId, index + 1);
+        const name = properties.name ?? properties.NAME ?? properties.Name;
+        const kind = {line: "Line", polygon: "Polygon", point: "Point"}[geometryKind] ?? "Feature";
+        // WMS qualifies row numbers with the publication name. Keep the full ID in the attributes.
+        const id = typeof featureId === "string" ? featureId.match(/\.(-?\d+)$/)?.[1] ?? featureId : featureId;
+        const title = typeof name === "string" && name.trim() ? name.trim() : kind + " " + (id ?? index + 1);
+        titles.set(title, (titles.get(title) ?? 0) + 1);
+        return {observation, index, count: layers.get(sourceId), title};
+    });
+    matches.forEach((hit, i) => {
+        if (titles.get(hit.title) > 1) hit.title += " · " + (i + 1);
+    });
+    return matches;
+}
+
 /** Display one captured point while raster and feature results arrive independently. */
 export class PointInspectionView {
     /**
      * @param {Document} documentContext Document containing the Inspect point page.
-     * @param {(sourceId:string,position:{lng:number,lat:number},index:number)=>boolean} openFeatures Open a layer's hits at the chosen match.
-     * @param {(sourceId:string,position:{lng:number,lat:number},index:number)=>boolean} previewLine Highlight one line without changing selected rows.
+     * @param {Object} actions Map and feature operations supplied by browser composition.
+     * @param {(sourceId:string,position:Position,index:number)=>boolean} actions.openFeatures Open the hit's layer for analysis.
+     * @param {(sourceId:string,position:Position,index:number)=>boolean} actions.previewFeature Highlight a match without changing selected rows.
+     * @param {(sourceId:string,position:Position,index:number)=>{name:string,value:string}[]} actions.getAttributes Formatted feature fields.
+     * @param {(focus:NonNullable<Observation["focus"]>)=>boolean} actions.zoomFeature Fit the map to the feature's bounds.
+     * @param {(position:Position|null)=>void} actions.setPin Position the map readout or remove it.
      */
-    constructor(documentContext, openFeatures, previewLine) {
+    constructor(documentContext, actions) {
         this.document = documentContext;
-        this.openFeatures = openFeatures;
-        this.previewLine = previewLine;
+        this.actions = actions;
+        this.active = false;
         const get = id => documentContext.querySelector("#" + id);
+        this.page = get("point-inspection-page");
+        this.description = get("point-tool-description");
+        this.cell = get("point-pin-cell");
+        this.shapes = get("point-pin-shapes");
+        this.pinRaster = get("point-pin-raster");
+        this.pinFeatures = get("point-pin-features");
+        this.rasterCount = get("point-raster-count");
+        this.featureCount = get("point-feature-count");
+        this.breakdown = get("point-feature-breakdown");
+        this.details = get("point-feature-details");
+        this.name = get("point-feature-name");
+        this.layer = get("point-feature-layer");
+        this.zoom = get("point-feature-zoom");
+        this.navigation = get("point-feature-navigation");
+        this.previous = get("point-feature-previous");
+        this.next = get("point-feature-next");
+        this.counter = get("point-feature-position");
+        this.attributes = get("point-feature-attributes");
+        this.more = get("point-more-attributes");
+        this.choices = get("point-feature-choices");
+        this.analyze = get("point-analyze-layer");
+        this.previous.addEventListener("click", () => this.#choose(this.current - 1));
+        this.next.addEventListener("click", () => this.#choose(this.current + 1));
+        this.more.addEventListener("click", () => this.#showFields(this.more.getAttribute("aria-expanded") !== "true"));
+        this.zoom.addEventListener("click", () => {
+            const focus = this.matches[this.current].observation.focus;
+            if (focus?.bounds && !this.actions.zoomFeature(focus)) this.featureStatus.textContent = "Unable to zoom to this feature.";
+        });
+        this.analyze.addEventListener("click", () => {
+            const {observation, index} = this.matches[this.current];
+            if (!this.actions.openFeatures(observation.sourceId, this.position, index)) {
+                this.featureStatus.textContent = "Click this point again to open its features.";
+            }
+        });
         this.instructions = get("point-inspection-instructions");
         this.coordinate = get("point-inspection-position");
         this.rasterGroup = get("point-raster-group");
@@ -24,6 +97,20 @@ export class PointInspectionView {
         this.position = null;
         this.rasterEnabled = false;
         this.featuresEnabled = false;
+        this.#resetFeatures();
+    }
+
+    /** Limit the pin to the foreground point page, including when returning from analysis.
+     * @param {boolean} active Whether the point panel is visible.
+     * @return {void}
+     */
+    setActive(active) {
+        this.active = active;
+        this.actions.setPin(active ? this.position : null);
+        if (active && this.ready) {
+            const {observation, index} = this.matches[this.current];
+            this.actions.previewFeature(observation.sourceId, this.position, index);
+        }
     }
 
     /** Show only the inspections enabled for this map.
@@ -34,9 +121,12 @@ export class PointInspectionView {
         if ((this.rasterEnabled && !rasterValues) || (this.featuresEnabled && !featurePicking)) this.clear();
         this.rasterEnabled = rasterValues;
         this.featuresEnabled = featurePicking;
-        this.instructions.textContent = rasterValues && featurePicking ? "Click a location on the map to read raster values and find features." :
+        this.cell.hidden = !rasterValues;
+        this.shapes.hidden = !featurePicking;
+        this.instructions.textContent = rasterValues && featurePicking ? "Click once to see raster values and vector features." :
             rasterValues ? "Click a location on the map to read raster values." :
             featurePicking ? "Click a location on the map to find features." : "Point inspection is unavailable on this map.";
+        this.description.textContent = this.instructions.textContent;
         this.rasterGroup.hidden = !this.position || !rasterValues;
         this.featureGroup.hidden = !this.position || !featurePicking;
     }
@@ -44,13 +134,17 @@ export class PointInspectionView {
     /** Release every result from the previous map or inspection permission. @return {void} */
     clear() {
         this.position = null;
+        if (this.active) this.actions.setPin(null);
         this.instructions.hidden = false;
         this.coordinate.textContent = "";
         this.coordinate.hidden = true;
         this.rasterGroup.hidden = true;
         this.featureGroup.hidden = true;
         this.rasters.replaceChildren();
-        this.features.replaceChildren();
+        this.rasters.classList.remove("point-single-raster");
+        this.rasterCount.textContent = "Raster values";
+        this.pinRaster.textContent = this.pinFeatures.textContent = "";
+        this.#resetFeatures();
         this.drawings.replaceChildren();
         this.drawings.hidden = true;
         this.featureStatus.hidden = false;
@@ -65,17 +159,23 @@ export class PointInspectionView {
      */
     begin(position, hasFeatureLayers) {
         this.position = Object.freeze({lng: position.lng, lat: position.lat});
+        this.page.scrollTop = 0;
         this.instructions.hidden = true;
         this.coordinate.hidden = false;
         this.coordinate.textContent = "Latitude " + position.lat.toFixed(5) + "° · Longitude " + position.lng.toFixed(5) + "°";
         this.rasterGroup.hidden = !this.rasterEnabled;
         this.featureGroup.hidden = !this.featuresEnabled;
         this.rasters.replaceChildren();
-        this.features.replaceChildren();
+        this.rasters.classList.remove("point-single-raster");
+        this.#resetFeatures();
         this.drawings.replaceChildren();
         this.drawings.hidden = true;
         this.featureStatus.hidden = false;
         this.rasterStatus.textContent = "Reading raster values…";
+        this.rasterCount.textContent = "Raster values";
+        this.pinRaster.textContent = "Reading…";
+        this.pinFeatures.textContent = hasFeatureLayers ? "Looking…" : "No layers";
+        if (this.active) this.actions.setPin(this.position);
         this.emptyVectorResult = !hasFeatureLayers;
         this.featureStatus.textContent = hasFeatureLayers ? "Looking for features…" : "No visible feature layers.";
     }
@@ -88,6 +188,11 @@ export class PointInspectionView {
         if (!this.rasterEnabled || !this.position) return;
         if (snapshot && (snapshot.position.longitude !== this.position.lng || snapshot.position.latitude !== this.position.lat)) return;
         const samples = snapshot?.samples ?? [];
+        const values = samples.filter(sample => sample.state === "value");
+        const pending = samples.some(sample => sample.state === "loading");
+        this.rasterCount.textContent = pending ? "Raster values" : values.length + (values.length === 1 ? " raster value" : " raster values");
+        this.pinRaster.textContent = pending ? "Reading…" : values.length === 1 ? values[0].displayValue :
+            values.length ? values.length + " values" : "No value";
         this.rasters.classList.toggle("point-single-raster", samples.length === 1);
         this.rasterStatus.textContent = !samples.length ? "No raster values available at this point." :
             snapshot.omittedCount ? "Showing the first " + samples.length + " raster layers. " + snapshot.omittedCount + " more omitted." : "";
@@ -129,78 +234,136 @@ export class PointInspectionView {
         this.featureStatus.hidden = this.emptyVectorResult && hits.length > 0;
     }
 
-    /** Show the point's matches by layer and let the user highlight alternatives at line crossings.
-     * @param {import("./vector/inspection-observation.js").VectorInspectionSample} sample Original feature results.
+    /** Discard the previous point's navigation and attributes before a new result can arrive.
      * @return {void}
      */
-    setFeatureSample(sample) {
-        if (!this.featuresEnabled || !this.position || sample.sourceId || sample.method !== "click" ||
-            sample.position?.lng !== this.position.lng || sample.position?.lat !== this.position.lat) return;
-        const layers = new Map();
-        for (const observation of sample.observations) {
-            const group = layers.get(observation.sourceId) ?? [];
-            group.push(observation);
-            layers.set(observation.sourceId, group);
-        }
-        const messages = [];
-        if (sample.state === "loading") messages.push("Looking for features…");
-        else if (sample.state === "interrupted" || sample.state === "invalidated") messages.push(sample.message);
-        else if (!layers.size && !sample.failedLayers) messages.push("No features found at this point.");
-        if (sample.failedLayers) messages.push(sample.failedLayers + (sample.failedLayers === 1 ? " layer could" : " layers could") + " not be inspected.");
-        this.emptyVectorResult = sample.state === "empty" && !layers.size && !sample.failedLayers;
-        this.featureStatus.hidden = this.emptyVectorResult && !this.drawings.hidden;
-        this.featureStatus.textContent = messages.join(" ");
-        const position = this.position;
-        this.features.replaceChildren(...Array.from(layers, ([sourceId, matches]) => {
-            const {layerLabel: label, geometryKind} = matches[0];
-            const count = matches.length;
-            const row = this.document.createElement("li"), layer = this.document.createElement("span"), action = this.document.createElement("button");
-            layer.textContent = label;
-            action.type = "button";
-            const choices = geometryKind === "line" && count > 1 ? this.#lineChoices(matches, position) : null;
-            action.textContent = choices ? `View ${count} lines` : count + (count === 1 ? " feature" : " features");
-            action.setAttribute("aria-label", (choices ? "" : "View ") + action.textContent + " from " + label);
-            action.disabled = sample.state !== "ready";
-            action.addEventListener("click", () => {
-                if (!this.openFeatures(sourceId, position, Number(choices?.value ?? 0))) {
-                    this.featureStatus.textContent = "Click this point again to open its features.";
-                }
-            });
-            row.append(layer, action);
-            if (choices) {
-                choices.disabled = action.disabled;
-                row.className = "point-line-matches";
-                const control = this.document.createElement("label");
-                control.append("Highlight line", choices);
-                row.append(control);
-            }
-            return row;
-        }));
+    #resetFeatures() {
+        this.matches = [];
+        this.ready = false;
+        this.current = 0;
+        this.fields = [];
+        this.analyze.textContent = "";
+        this.analyze.removeAttribute("aria-label");
+        this.details.hidden = this.choices.hidden = this.analyze.hidden = true;
+        this.featureCount.textContent = "Vector features";
+        this.breakdown.textContent = this.name.textContent = this.layer.textContent = this.counter.textContent = "";
+        this.features.replaceChildren();
+        this.attributes.replaceChildren();
     }
 
-    /**
-     * List lines in map-distance order, keeping unnamed and same-name branches distinct.
-     * @param {import("./vector/inspection-observation.js").VectorInspectionObservation[]} matches Lines in one layer.
-     * @param {{lng:number,lat:number}} position Click that supplied these alternatives.
-     * @return {HTMLSelectElement} Line preview control for this layer.
+    /** Show matches across all layers in the order returned by the inspector.
+     * @param {import("./vector/inspection-observation.js").VectorInspectionSample} sample Original point results.
+     * @param {{rename?:boolean}} [options] Preserve the highlighted row during a layer rename.
+     * @return {void}
      */
-    #lineChoices(matches, position) {
-        const choices = this.document.createElement("select");
-        const {sourceId, layerLabel} = matches[0];
-        choices.setAttribute("aria-label", "Highlight line in " + layerLabel);
-        matches.forEach(({properties}, index) => {
-            const option = this.document.createElement("option");
-            option.value = String(index);
-            const label = index === 0 ? "Closest" : "Line " + (index + 1);
-            const name = properties.name ?? properties.NAME;
-            option.textContent = typeof name === "string" && name.trim() ? label + " · " + name : label;
-            choices.append(option);
-        });
-        choices.addEventListener("change", () => {
-            if (this.position === position && !this.previewLine(sourceId, position, Number(choices.value))) {
-                this.featureStatus.textContent = "Click this point again to see nearby lines.";
-            }
-        });
-        return choices;
+    setFeatureSample(sample, {rename = false} = {}) {
+        if (!this.featuresEnabled || !this.position || sample.sourceId || sample.method !== "click" ||
+            sample.position?.lng !== this.position.lng || sample.position?.lat !== this.position.lat) return;
+        const position = this.position;
+        const active = rename ? this.current : 0;
+        this.#resetFeatures();
+        const {observations, state, failedLayers} = sample;
+        const count = observations.length;
+        const ready = state === "ready";
+        const messages = [];
+        if (state === "loading") messages.push(count ? "Looking for more features…" : "Looking for features…");
+        else if (state === "interrupted" || state === "invalidated") messages.push(sample.message);
+        else if (!count && !failedLayers) messages.push("No features found at this point.");
+        if (failedLayers) messages.push(failedLayers + (failedLayers === 1 ? " layer could" : " layers could") + " not be inspected.");
+        this.emptyVectorResult = state === "empty" && !count && !failedLayers;
+        this.featureStatus.hidden = this.emptyVectorResult && !this.drawings.hidden;
+        this.featureStatus.textContent = messages.join(" ");
+        this.pinFeatures.textContent = state === "loading" && !count ? "Looking…" : count ? count + (count === 1 ? " feature" : " features") :
+            this.emptyVectorResult ? "No features" : "Unavailable";
+        if (!ready && !this.emptyVectorResult && !(state === "loading" && count)) return;
+        this.featureCount.textContent = count + (count === 1 ? " vector feature" : " vector features");
+        if (!count) return;
+        const kinds = new Map();
+        for (const {geometryKind} of observations) {
+            if (geometryKind) kinds.set(geometryKind, (kinds.get(geometryKind) ?? 0) + 1);
+        }
+        const layers = new Set(observations.map(row => row.sourceId)).size;
+        this.breakdown.textContent = kinds.size === 1 && layers > 1 ? layers + " layers" :
+            Array.from(kinds, ([kind, n]) => n + " " + kind + (n === 1 ? "" : "s")).join(" · ");
+        this.matches = pointMatches(observations);
+        this.ready = ready;
+        this.details.hidden = false;
+        this.analyze.hidden = !ready;
+        this.choices.hidden = this.navigation.hidden = !ready || count === 1;
+        this.features.replaceChildren(...this.matches.map(({observation, index, count, title}, i) => {
+            const item = this.document.createElement("li"), button = this.document.createElement("button");
+            const name = this.document.createElement("strong"), layer = this.document.createElement("span");
+            button.type = "button";
+            button.dataset.kind = observation.geometryKind;
+            name.textContent = title;
+            const nearest = observation.geometryKind === "line" && count > 1 && !index;
+            layer.textContent = (nearest ? "Closest · " : "") + observation.layerLabel;
+            layer.title = observation.layerLabel;
+            button.disabled = !ready;
+            button.setAttribute("aria-label", (i + 1) + " of " + this.matches.length + ", " + title + ", " + layer.textContent);
+            button.addEventListener("click", () => {
+                if (this.position === position) this.#choose(i);
+            });
+            button.append(name, layer);
+            item.append(button);
+            return item;
+        }));
+        this.#display(active);
+    }
+
+    /** Preview another match without altering the point, its raster values or a saved selection.
+     * @param {number} index Index in the full list across layers.
+     * @return {void}
+     */
+    #choose(index) {
+        const match = this.matches[index];
+        if (!match) return;
+        if (!this.actions.previewFeature(match.observation.sourceId, this.position, match.index)) {
+            this.featureStatus.textContent = "Click this point again to see its features.";
+            return;
+        }
+        const focused = this.document.activeElement;
+        this.#display(index);
+        if (focused === this.next && this.next.disabled) this.previous.focus();
+        if (focused === this.previous && this.previous.disabled) this.next.focus();
+    }
+
+    /** Show the selected feature and keep its layer-relative analysis action in sync.
+     * @param {number} index Index in the current point's ordered matches.
+     * @return {void}
+     */
+    #display(index) {
+        this.current = index;
+        const hit = this.matches[index];
+        const {sourceId, layerLabel, focus} = hit.observation;
+        this.name.textContent = hit.title;
+        this.layer.textContent = layerLabel;
+        this.zoom.hidden = !this.ready || !focus?.bounds;
+        this.previous.disabled = index === 0;
+        this.next.disabled = index === this.matches.length - 1;
+        this.counter.textContent = (index + 1) + " of " + this.matches.length;
+        this.matches.forEach((_, i) => this.features.children[i].children[0].setAttribute("aria-pressed", String(i === index)));
+        this.analyze.textContent = "Analyze " + hit.count + (hit.count === 1 ? " feature" : " features") + " in this layer";
+        this.analyze.setAttribute("aria-label", this.analyze.textContent + " · " + layerLabel);
+        this.fields = this.actions.getAttributes(sourceId, this.position, hit.index);
+        this.#showFields(false);
+    }
+
+    /** Keep the match list near the first fields even for wide source tables.
+     * @param {boolean} expanded Whether to show every field.
+     * @return {void}
+     */
+    #showFields(expanded) {
+        this.more.hidden = this.fields.length <= PREVIEW_FIELDS;
+        this.more.setAttribute("aria-expanded", String(expanded));
+        this.more.textContent = expanded ? "Show fewer attributes" : "Show all " + this.fields.length + " attributes";
+        const fields = this.fields.length ? this.fields : [{name: "Attributes", value: "No user-facing attributes were returned."}];
+        this.attributes.replaceChildren();
+        for (const field of expanded ? fields : fields.slice(0, PREVIEW_FIELDS)) {
+            const term = this.document.createElement("dt"), value = this.document.createElement("dd");
+            term.textContent = field.name;
+            value.textContent = field.value;
+            this.attributes.append(term, value);
+        }
     }
 }
