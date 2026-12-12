@@ -2953,10 +2953,15 @@ test('accepting a vector area without a raster keeps its editor available withou
 test("the first visible histogram uses the picked polygon even when its whole-raster result is cached", async t => {
     const selection = {...CATALOG_SELECTION, filter: {...CATALOG_SELECTION.filter, featureIds: ["7"]}};
     for (const hidden of [false, true]) await t.test(hidden ? "show a hidden raster" : "add a raster", async () => {
-        const requests = [];
+        const requests = [], wholeReads = [];
         const h = visibleLayerFixture(async (item, area) => {
+            if (area.kind === "wholeRaster") {
+                wholeReads.push(item);
+                return createLayerStatistics(item);
+            }
             requests.push(area);
-            return {...createLayerStatistics(item, area), catalogSelection: area.catalogSelection};
+            return {...createLayerStatistics(item, area), catalogSelection: area.catalogSelection,
+                percentiles: {p05: 7, p50: 12, p95: 16}};
         });
         try {
             const item = createRasterItem("rain");
@@ -2975,8 +2980,126 @@ test("the first visible histogram uses the picked polygon even when its whole-ra
             assert.deepEqual(requests, [area]);
             assert.deepEqual(h.viewer.getSelectedArea(), area);
             assert.deepEqual(h.controlsView.layerHistograms[0].statistics.catalogSelection, selection);
+            assert.equal(h.controlsView.layerHistograms[0].statistics.percentiles.p50, 12);
+            assert.deepEqual(h.mapLayers.snapshots()[0].legend.labels, [-4, 3, 20]);
+            assert.deepEqual(wholeReads, [item], "Revealing a layer reuses its existing whole-raster range");
         } finally { h.destroy(); }
     });
+});
+
+test("placing a box during the first read keeps the box histogram and initializes the map colors", async t => {
+    const whole = createDeferred(), reads = [];
+    const h = visibleLayerFixture(async (item, area) => {
+        reads.push(area.kind);
+        if (area.kind === "wholeRaster") return whole.promise;
+        return {...createLayerStatistics(item, area), percentiles: {p05: 7, p50: 12, p95: 16}};
+    });
+    t.after(h.destroy);
+    const item = createRasterItem("biomass");
+    await h.viewer.show(item);
+    h.viewer.openStyle(h.mapLayers.snapshots()[0].key);
+    h.viewer.exploreAt({lng: -74, lat: 41});
+    await flushPromises();
+    const box = h.controlsView.displayedStatistics;
+    assert.equal(box.scope, "samplingBox");
+    assert.equal(box.percentiles.p50, 12);
+    whole.resolve(createLayerStatistics(item));
+    await flushPromises();
+
+    assert.deepEqual(h.mapLayers.snapshots()[0].legend.labels, [-4, 3, 20]);
+    assert.equal(h.controlsView.style.midpoint, 3);
+    assert.match(h.wmsLayers[0].wmsParams.env, /min:-4;med:3;max:20/);
+    assert.equal(h.controlsView.displayedStatistics, box);
+    assert.equal(h.controlsView.layerHistograms[0].statistics, box);
+    assert.deepEqual(reads, ["wholeRaster", "samplingBox"]);
+    h.viewer.selectWholeRaster();
+    await flushPromises();
+    assert.equal(h.controlsView.displayedStatistics.scope, "wholeRaster");
+    assert.deepEqual(reads, ["wholeRaster", "samplingBox"]);
+});
+
+test("initial raster colors follow each visible layer while polygon results stay cached", async t => {
+    const reads = [];
+    const h = visibleLayerFixture(async (item, area, signal) => {
+        if (area.kind !== "wholeRaster") return CATALOG_SELECTION_RASTER_STATISTICS;
+        const pending = createDeferred();
+        reads.push({item, signal, pending});
+        return pending.promise;
+    });
+    t.after(h.destroy);
+    h.viewer.setVectorSelection({selection: CATALOG_SELECTION, label: "Peru"});
+    const first = createRasterItem("biomass"), second = createRasterItem("height");
+    await h.viewer.show(first);
+    await flushPromises();
+    const firstKey = h.mapLayers.snapshots()[0].key;
+    await h.viewer.show(second);
+    await flushPromises();
+    const secondKey = h.mapLayers.snapshots()[0].key;
+    h.viewer.openStyle(secondKey);
+    assert.deepEqual(reads.map(read => read.item), [first, second]);
+    assert.equal(reads[0].signal.aborted, false);
+    reads[0].pending.resolve(createLayerStatistics(first));
+    await flushPromises();
+    assert.deepEqual(h.mapLayers.snapshots().find(layer => layer.key === firstKey).legend.labels, [-4, 3, 20]);
+    assert.equal(h.controlsView.style.midpoint, 50, "The other layer's open editor is unchanged");
+
+    h.mapLayers.setVisible(secondKey, false);
+    assert.equal(reads[1].signal.aborted, true);
+    h.mapLayers.setVisible(secondKey, true);
+    await flushPromises();
+    assert.deepEqual(reads.map(read => read.item), [first, second, second]);
+    reads[1].pending.resolve(createLayerStatistics(second));
+    await flushPromises();
+    assert.deepEqual(h.mapLayers.snapshots()[0].legend.labels, [0, 50, 100]);
+    reads[2].pending.resolve({...createLayerStatistics(second), percentiles: {p05: 1, p50: 4, p95: 9}});
+    await flushPromises();
+    assert.deepEqual(h.mapLayers.snapshots()[0].legend.labels, [1, 4, 9]);
+    assert.equal(h.controlsView.displayedStatistics.scope, "catalogSelection");
+});
+
+test("initial raster colors respect edits and leave selected histograms usable on failure", async t => {
+    for (const outcome of ["manual edit", "empty whole sample"]) await t.test(outcome, async t => {
+        const whole = createDeferred();
+        const h = visibleLayerFixture(async (_item, area) =>
+            area.kind === "wholeRaster" ? whole.promise : CATALOG_SELECTION_RASTER_STATISTICS);
+        t.after(h.destroy);
+        h.viewer.setVectorSelection({selection: CATALOG_SELECTION, label: "Peru"});
+        await h.viewer.show(createRasterItem("biomass"));
+        await flushPromises();
+        h.viewer.openStyle(h.mapLayers.snapshots()[0].key);
+        const status = h.controlsView.statisticsStatus;
+        if (outcome === "manual edit") {
+            h.controlsView.style.maximum = 350;
+            h.controlsView.handlers.onStyleInput(false);
+            h.controlsView.handlers.onStyleChange();
+            whole.resolve(RASTER_STATISTICS);
+        } else {
+            whole.reject(new Error("No finite, non-nodata pixels were found in the bounded raster sample"));
+        }
+        await flushPromises();
+        assert.deepEqual(h.mapLayers.snapshots()[0].legend.labels, [0, 50, outcome === "manual edit" ? 350 : 100]);
+        assert.equal(h.controlsView.statisticsStatus, status);
+        assert.equal(h.controlsView.displayedStatistics, CATALOG_SELECTION_RASTER_STATISTICS);
+        assert.equal(h.controlsView.layerHistograms[0].canRescale, true);
+    });
+});
+
+test("initial raster colors never present the whole raster as a failed polygon sample", async t => {
+    const selected = createDeferred();
+    const h = visibleLayerFixture(async (_item, area) =>
+        area.kind === "wholeRaster" ? RASTER_STATISTICS : selected.promise);
+    t.after(h.destroy);
+    h.viewer.setVectorSelection({selection: CATALOG_SELECTION, label: "Peru"});
+    await h.viewer.show(createRasterItem("biomass"));
+    await flushPromises();
+    assert.deepEqual(h.mapLayers.snapshots()[0].legend.labels, [-4, 3, 20]);
+    assert.match(h.controlsView.statisticsStatus, /Calculating/);
+    assert.equal(h.controlsView.displayedStatistics, null);
+    selected.reject(new Error("No valid pixels in Peru"));
+    await flushPromises();
+    assert.match(h.controlsView.statisticsStatus, /No valid pixels in Peru/);
+    assert.equal(h.controlsView.displayedStatistics, null);
+    assert.equal(h.controlsView.layerHistograms[0].state, "error");
 });
 
 test('a vector AOI drives both histogram modes and invalidation cannot fall back to the whole raster', async () => {
