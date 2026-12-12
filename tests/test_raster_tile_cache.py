@@ -1,6 +1,8 @@
 """Check numerical tile retention across independent worker connections."""
 
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 from unittest.mock import patch
 
 from rasterio.windows import Window
@@ -27,7 +29,11 @@ def test_tile_capacity_expiry_and_recovery(tmp_path: Path) -> None:
         assert other.read(west, 3) is None
         assert second.read(Window(-512, 0, 256, 512), 3) is None
         now.return_value = 29
-        assert second.read(west, 3) == b"abc"
+        # Another worker can still be retrieving a tile when this one records a hit.
+        with closing(sqlite3.connect(path)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT data FROM tiles").fetchone()
+            assert second.read(west, 3) == b"abc"
         other.write(west, b"ghi")
         assert first.read(east, 3) is None
         assert first.read(west, 3) == b"abc"

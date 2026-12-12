@@ -40,6 +40,15 @@ class RasterTileCache:
         ).hexdigest()
         self.capacity = capacity
         self.ttl_seconds = ttl_seconds
+        # Let a worker record a hit while others are fetching tiles. Two
+        # first-time openers can race to switch the same file into WAL mode.
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                raise
+        # A power failure can lose recent entries in this disposable cache.
+        db.execute("PRAGMA synchronous=NORMAL")
         db.execute(
             "CREATE TABLE IF NOT EXISTS tiles (key TEXT PRIMARY KEY, "
             "expires REAL NOT NULL, used INTEGER NOT NULL, data BLOB NOT NULL)"
