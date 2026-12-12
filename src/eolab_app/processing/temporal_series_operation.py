@@ -53,7 +53,9 @@ class TemporalSeriesNumericalPolicy(BaseModel):
     )
     standardDeviation: Literal["population"] = "population"
     statistic: AreaStatistic
-    timeSupport: Literal["instantaneous", "mean_rate", "accumulation"]
+    timeSupport: Literal[
+        "instantaneous", "mean_rate", "accumulation", "minimum", "maximum"
+    ]
     unit: str
     observationCount: int
     firstObservation: datetime

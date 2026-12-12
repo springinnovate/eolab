@@ -224,7 +224,7 @@ def _parse_variable_metadata(
         units: Raw unit label, required to be a nonempty string.
         dtype: NumPy numeric dtype supplied by the observation catalog.
         nodata: Optional numeric NoData value, including the published NaN string.
-        temporal_type: Published instant, mean or accumulation semantics.
+        temporal_type: Published instant or interval mean, accumulation or extremum.
 
     Returns:
         The variable's normalized data-cube metadata, preserving its native dtype.
@@ -237,6 +237,8 @@ def _parse_variable_metadata(
         "instant": "instantaneous",
         "mean": "mean_rate",
         "accumulation": "accumulation",
+        "minimum": "minimum",
+        "maximum": "maximum",
     }
     if (
         not isinstance(variable, str)

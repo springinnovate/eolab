@@ -181,7 +181,9 @@ class TemporalMapSpec(BaseModel):
     area: AggregateArea
     grid: TemporalReadGrid
     unit: str
-    timeSupport: Literal["instantaneous", "mean_rate", "accumulation"]
+    timeSupport: Literal[
+        "instantaneous", "mean_rate", "accumulation", "minimum", "maximum"
+    ]
     conversionFactor: float
     observationCount: int
     firstObservation: datetime
