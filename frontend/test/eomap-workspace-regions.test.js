@@ -504,10 +504,9 @@ test("map overlays retain explicit non-reparenting region ownership", () => {
     const timeline = requireElementRange("temporal-scrubber");
     assert.ok(map.end <= timeline.start || timeline.end <= map.start,
         "Timeline controls must be outside the map's pointer event path");
-    const mismatchShade = STYLESHEET.match(/#map:has\(~ #timeline-range-notice:not\(\[hidden\]\)\)::after\s*\{([^}]+)\}/)?.[1] ?? "";
-    assert.match(mismatchShade, /inset:\s*0;/, "A range mismatch must shade the entire map viewport");
-    assert.match(mismatchShade, /backdrop-filter:\s*grayscale\(1\)/);
-    assert.match(mismatchShade, /pointer-events:\s*none/, "The shaded map must still accept input");
+    assert.equal(/#map:has\([^{}]*(?:timeline-range|heat-map-progress)[^{}]*::after/.test(STYLESHEET), false,
+        "Calculation progress must leave the map in color");
+    assert.match(timeline.source, /data-timeline="feedback"[^>]*role="status"/);
     assert.match(
         map.source,
         /id="map"[^>]*role="region"[^>]*data-eomap-region="map-layers"/s

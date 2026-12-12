@@ -18,7 +18,6 @@ export class TemporalScrubber {
      * @param {(request:Object,report:Function,signal:AbortSignal)=>Promise<Object>} [actions.calculateRange] Run a cached range and report progress.
      * @param {(key:string,result:Object,label:string,signal:AbortSignal)=>Promise<void>} [actions.showRange] Display the result in the chosen cube row.
      * @param {(key:string)=>void} [actions.restoreObservation] Restore the observation in that cube row.
-     * @param {HTMLElement} [actions.notice] Nonblocking date comparison over the map.
      */
     constructor(root, actions) {
         this.root = root;
@@ -136,7 +135,7 @@ export class TemporalScrubber {
         this.#chooseLayer();
     }
 
-    /** Update applied ranges for the new area even when the timeline is collapsed.
+    /** Update visible ranges for the new area even when the timeline is collapsed.
      * @return {void}
      */
     viewportChanged() { this.range.viewportChanged(); }

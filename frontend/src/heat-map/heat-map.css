@@ -14,24 +14,21 @@ body:has(#heat-mode-bar:not([hidden])) #app { position: relative; flex: 1; min-h
   display: grid; place-items: center; pointer-events: none;
 }
 .heat-map-progress-card {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 9px;
-  max-width: calc(100% - 12px); padding: 7px 12px; border: 1px solid var(--border-1);
+  display: flex; align-items: center; gap: 6px; font-size: var(--font-size-support);
+  max-width: calc(100% - 12px); padding: 4px 9px; border: 1px solid var(--border-1);
   border-radius: var(--radius); background: var(--surface-2); color: var(--text-1); box-shadow: var(--elevation-panel);
 }
 .heat-map-progress-card::before {
-  content: ""; grid-row: span 2; width: 1.15rem; height: 1.15rem; border: 2px solid var(--border-1);
+  content: ""; width: 1em; height: 1em; flex: none; border: 2px solid var(--border-1);
   border-top-color: var(--brand); border-radius: 50%; animation: calculation-spin .8s linear infinite;
 }
-#heat-map-progress-time { color: var(--text-2); font-size: var(--font-size-support); font-variant-numeric: tabular-nums; }
+#heat-map-progress-time { color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 1199px) {
   #app:not(.is-control-panel-collapsed) #heat-map-progress { align-items: start; padding-top: 4px; }
-  .heat-map-progress-card { padding: 4px 9px; font-size: var(--font-size-support); }
 }
 @media (max-width: 700px) {
   #app:not(.is-control-panel-collapsed) #heat-map-progress { padding-top: 2px; }
-  .heat-map-progress-card { display: flex; gap: 6px; padding: 2px 7px; font-size: 12px; line-height: 1.25; }
-  .heat-map-progress-card::before { width: 13px; height: 13px; flex: none; }
-  #heat-map-progress-time { font-size: inherit; white-space: nowrap; }
+  .heat-map-progress-card { padding: 2px 7px; font-size: 12px; line-height: 1.25; }
   #app:not(.is-control-panel-collapsed):not([data-inspection-expanded="true"]) #heat-map-progress { top: 48%; align-items: center; }
 }
 @media (prefers-reduced-motion: reduce) {

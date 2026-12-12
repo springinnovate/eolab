@@ -51,9 +51,9 @@
       if (!condition) throw new Error(message);
     }
 
-    /** Check that timeline transitions preserve the map controls and the position of Play.
+    /** Check the observation player, then enable range summaries and change the statistic during a calculation.
      * @returns {Promise<void>} Completion after the map has laid out each state.
-     * @throws {Error} If a control changes position or the timeline cannot be reopened.
+     * @throws {Error} If controls move, become unreachable or fail to update the requested range.
      */
     async function checkTimelineLoading() {
       const root = document.querySelector("#temporal-scrubber");
@@ -83,15 +83,25 @@
       }
       const play = root.querySelector('[data-timeline="play"]');
       const dates = ["2000-01-02T01:00:00Z", "2000-01-02T02:00:00Z"];
+      const requests = [];
+      let rangesAvailable = false;
       const timeline = new TemporalScrubber(root, {
         openButton, selectTime: async () => {}, prepare: async () => null,
+        canCalculateRange: () => rangesAvailable,
+        viewport: () => ({bounds: {west: -1, east: 1, south: -1, north: 1}, pixelSize: 1000}),
+        calculateRange: (request, report, signal) => {
+          requests.push({request, signal});
+          report({message: "Reading cached tiles", done: 1, total: 2});
+          return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), {once: true}));
+        },
       });
       try {
-        timeline.setLayers([{key: "rain", visible: true, opacity: 1, timeline: {
-          axis: new ObservationAxis({times: [[Date.parse(dates[0]) / 1000, 3600, 2]]}),
+        const rain = {key: "rain", label: "Rainfall", visible: true, opacity: 1, timeline: {
+          axis: new ObservationAxis({times: [[Date.parse(dates[0]) / 1000, 3600, 2]], rangeCache: {width: 20, height: 10}}),
           name: "Rainfall", variable: "rain", variableLabel: "Rain", times: dates, time: dates[0],
           months: ["2000-01"], month: "2000-01", loading: false, error: null, layerName: "first",
-        }}]);
+        }};
+        timeline.setLayers([rain]);
         await settleLayout();
         checkCorners();
         const loading = root.getBoundingClientRect();
@@ -121,7 +131,27 @@
         openButton.click();
         check(!root.hidden && openButton.hidden && document.activeElement === close, "The timeline did not reopen with keyboard focus");
         checkCorners();
+        rangesAvailable = true;
+        timeline.setLayers([rain]);
+        const view = root.querySelector("[data-timeline=view]"), metric = root.querySelector("[data-timeline=metric]");
+        check(isReachable(view), "The range chooser must be reachable");
+        view.value = "range";
+        view.dispatchEvent(new Event("change"));
+        await settleLayout();
+        const feedback = root.querySelector("[data-timeline=feedback]");
+        check(requests.length === 1 && feedback.innerText.includes("Reading cached tiles") &&
+          feedback.innerText.includes("Map still shows") && feedback.getAttribute("role") === "status" &&
+          getComputedStyle(document.getElementById("map"), "::after").content === "none" &&
+          isReachable(metric) && root.scrollWidth <= root.clientWidth,
+          "The range should start automatically, identify the previous observation and keep the full-color map usable");
+        metric.focus();
+        metric.value = "max";
+        metric.dispatchEvent(new Event("change"));
+        check(requests[0].signal.aborted && document.activeElement === metric, "Editing must cancel work without moving focus");
+        await settleLayout();
+        check(requests.length === 2 && requests[1].request.metric === "max", "The new statistic should run automatically");
         timeline.setLayers([{key: "ordinary", visible: true, opacity: 1}]);
+        check(requests[1].signal.aborted, "Removing the cube must cancel its unfinished range");
         check(root.hidden && openButton.hidden, "An ordinary raster exposed timeline controls");
         checkCorners();
       } finally { timeline.destroy(); map.remove(); }
@@ -957,8 +987,6 @@
         heat.setAvailable(true);
         heat.setLayers(["Rain", "Flood", "Fire", "Footprint"].map(label => ({
           key: label, label, source: {collectionId: "layers", itemId: label, assetKey: "data"}})));
-        const rangeNotice = by("timeline-range-notice");
-        rangeNotice.hidden = false;
         open();
         const progress = by("heat-map-progress");
         check(progress && !progress.hidden && progress.innerText.includes("Reading layer histograms"),
@@ -969,11 +997,11 @@
         const card = progress.firstElementChild, badge = card.getBoundingClientRect();
         const point = {clientX: badge.left + badge.width / 2, clientY: badge.top + badge.height / 2};
         const hit = document.elementFromPoint(point.clientX, point.clientY);
-        const shade = getComputedStyle(by("map"), "::after");
+        const mapOverlay = getComputedStyle(by("map"), "::after");
         check(!progress.hidden && progress.innerText.includes("Calculating the heat map") && progress.innerText.includes("s elapsed") &&
-          shade.backdropFilter === "grayscale(1)" && shade.pointerEvents === "none" && by("map").contains(hit) &&
+          mapOverlay.content === "none" && mapOverlay.backdropFilter === "none" && by("map").contains(hit) &&
           !hit.closest(".leaflet-control"),
-          "The spinner must appear on the exposed, grayed map and let input reach Leaflet");
+          "The compact progress message must keep the map in color and let input reach Leaflet");
         check(getComputedStyle(card, "::before").animationName ===
           (matchMedia("(prefers-reduced-motion: reduce)").matches ? "none" : "calculation-spin"),
           "The busy indicator must honor the browser's motion preference");
@@ -1022,14 +1050,13 @@
         bottom.querySelector(".heat-mode-edit").click();
         result.resolve();
         await publishing.promise;
-        check(!progress.hidden && progress.innerText.includes("Preparing the map layer"), "The map must stay gray until publication finishes");
+        check(!progress.hidden && progress.innerText.includes("Preparing the map layer"), "Report publication progress");
         published.resolve();
         await drawing.promise;
-        check(!progress.hidden && progress.innerText.includes("Drawing the heat map"), "The map must stay gray until its tiles are ready");
+        check(!progress.hidden && progress.innerText.includes("Drawing the heat map"), "Report tile loading");
         painted.resolve();
         await settleLayout();
-        check(progress.hidden && getComputedStyle(by("map"), "::after").content === "none", "The finished map must return to full color");
-        check(!rangeNotice.checkVisibility(), "The ordinary time range notice must stay off the heat map");
+        check(progress.hidden && mapOverlay.content === "none", "The finished map must have no progress overlay");
         const [rivers, cities] = by("heat-reference-list").querySelectorAll(".layer-eye");
         const priorDraws = composites.length, priorRuns = submissions;
         check(rivers.checked && !cities.checked && map.hasLayer(retained.get("Rivers")) && !map.hasLayer(retained.get("Cities")) &&
@@ -1081,8 +1108,8 @@
         failUpdate = true;
         cutoff.value = "60";
         cutoff.dispatchEvent(new Event("input", {bubbles: true}));
-        check(!progress.hidden && shownScale.checkVisibility() && top.innerText.includes("Showing the previous result"),
-          "A cutoff edit must immediately shade the previous result");
+        check(!progress.hidden && mapOverlay.content === "none" && shownScale.checkVisibility() && top.innerText.includes("Showing the previous result"),
+          "A cutoff edit must identify the previous result and keep its colors and legend");
         await settleLayout();
         check(progress.hidden && top.innerText === bottom.innerText && !by("heat-retry").hidden &&
           by("heat-error").innerText.includes("The rainfall layer is unavailable. · Showing the previous result"),
@@ -1095,9 +1122,7 @@
         vectors.length = 0;
         check(bars.every(bar => bar.hidden) && notice.hidden && !workbench.inert && isReachable(by("toggle-catalog-workspace")),
           "Exiting from the bottom bar must restore the data controls");
-        check(rangeNotice.checkVisibility() && getComputedStyle(by("map"), "::after").backdropFilter === "grayscale(1)",
-          "An outstanding time range warning must shade the ordinary map again on exit");
-        rangeNotice.hidden = true;
+        check(mapOverlay.content === "none", "The ordinary map must remain in color on exit");
         by("toggle-catalog-workspace").click();
         check(document.activeElement === by("catalog-search"), "Add data must open catalog search after leaving heat map mode");
         by("toggle-map-layers").click();
@@ -1192,6 +1217,7 @@
       });
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
       if (!heatMapOnly) await checkTimelineLoading();
+      if (new URLSearchParams(location.search).has("timeline")) return;
       const layout = new EomapLayoutController({
         documentContext: document,
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
@@ -1375,6 +1401,7 @@
       const results = document.querySelector("#results");
       results.textContent = "";
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
+      const timelineOnly = new URLSearchParams(location.search).has("timeline");
       const viewports = [[1280, 720], [320, 690], [390, 844]];
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
       for (const [width, height] of viewports) {
@@ -1399,7 +1426,7 @@
           }
           addEventListener("message", receive);
         });
-        frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : ""}`;
+        frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : timelineOnly ? "&timeline" : ""}`;
         document.body.append(frame);
         const outcome = await result;
         results.textContent += `${width}x${height}: ${outcome.workspacePresentation}${outcome.message ? ` - ${outcome.message}` : ""}\n`;
