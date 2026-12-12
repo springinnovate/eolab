@@ -97,6 +97,56 @@ test("delayed tiles remain loading; transparent PNG counts as successfully loade
     f.renderer.destroy();
 });
 
+test("a new range replaces its previous grid on the first tile without blending dates or waiting for neighbors", async t => {
+    const f = fixture();
+    t.after(() => f.renderer.destroy());
+    f.update([{layerName: "rain"}]);
+    await flush();
+    const previous = f.grids[0];
+    previous.emit("tileload", {tile: f.tile()});
+    await flush();
+    let left, right;
+    f.map.onLayerAdd = () => { left = f.tile(); right = f.tile(1); };
+    const descriptor = {layerName: "mean"};
+    const views = new Map([["0", {descriptor, observation: {range: {id: "mean", label: "Mean"}}}]]);
+    f.renderer.update([descriptor], {keepPreviousFrame: true, views});
+    await flush();
+    const incoming = f.grids.at(-1);
+    assert.equal(incoming.getContainer().hidden, true);
+    incoming.emit("tileload", {tile: left});
+    await flush();
+    assert.deepEqual([...f.map.attached], [incoming]);
+    assert.equal(incoming.getContainer().hidden, false);
+    assert.deepEqual(f.displayed.at(-1), ["mean"]);
+    assert.equal(f.status().phase, "loading");
+    incoming.emit("tileload", {tile: right});
+    await flush();
+    assert.equal(f.status().phase, "complete");
+});
+
+test("a heat map can adopt its first visible tile while the rest of the same grid loads", async t => {
+    const f = fixture(), controller = new AbortController();
+    t.after(() => f.renderer.destroy());
+    let left, right, ready;
+    f.map.onLayerAdd = () => { left = f.tile(); right = f.tile(1); };
+    const layers = [{layerName: "counts", opacity: 1}];
+    void f.renderer.prepare(layers, controller.signal, {revealOnFirstTile: true}).then(result => { ready = result; });
+    await flush();
+    const grid = f.grids[0];
+    assert.equal(ready, undefined);
+    grid.emit("tileload", {tile: left});
+    await flush();
+    assert.equal(ready, true);
+    f.renderer.update(layers);
+    await flush();
+    assert.equal(grid.getContainer().hidden, false);
+    assert.equal(f.status().loaded, 1);
+    grid.emit("tileload", {tile: right});
+    await flush();
+    assert.equal(f.status().phase, "complete");
+    assert.equal(f.grids.length, 1);
+});
+
 test("a prepared map is hidden until its exact styled stack is selected and pausing releases unused tiles", async () => {
     const f = fixture(), first = [{layerName: "January", opacity: 1}];
     const second = [{layerName: "May", opacity: 0.4}], controller = new AbortController();

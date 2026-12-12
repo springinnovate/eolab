@@ -455,7 +455,7 @@ export class LeafletLayerSet {
         return this.localTileRecovery.has(this.layers.get(key)?.layer);
     }
 
-    /** Observe only selected published grids. Annotations have no server tiles.
+    /** Observe selected published grids and reveal range rasters as their tiles arrive.
      * @param {Set<string>} selected Layer keys to attach in this display. @return {void} */
     #watchLocalTiles(selected) {
         if (!this.tileStatus) return;
@@ -476,7 +476,10 @@ export class LeafletLayerSet {
                 watch.recovery = new TileRecovery(this.leafletMap, layer, status => {
                     watch.status = status;
                     if (record.layer === layer) {
-                        if (status.phase === "complete" && (watch.recovery.hasLoadedTilesInView || this.#heldFrame(record))) this.#revealFrame(record);
+                        if ((status.loaded > 0 && record.frame?.observation?.range) ||
+                            (status.phase === "complete" && (watch.recovery.hasLoadedTilesInView || this.#heldFrame(record)))) {
+                            this.#revealFrame(record);
+                        }
                         this.tileStatus.onLayerStatus(key, status);
                     }
                     this.#reportLocalTileStatus();

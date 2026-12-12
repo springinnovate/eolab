@@ -116,30 +116,6 @@ select:hover:not(:disabled) {
   background: var(--surface-1);
 }
 
-/* A time range can remain pending while the heat map replaces the ordinary layers. */
-body:has(#heat-mode-bar:not([hidden])) #timeline-range-notice { display: none; }
-
-/* Cover the Leaflet map pane (400) while keeping the map controls in color. */
-#map:has(~ #heat-map-progress:not([hidden]))::after,
-:where(body:has(#heat-mode-bar[hidden])) #map:has(~ #timeline-range-notice:not([hidden]))::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 401;
-  pointer-events: none;
-  background: rgb(88 88 88 / 42%);
-  backdrop-filter: grayscale(1);
-}
-
-#timeline-range-notice:not([hidden]) {
-  position: absolute; z-index: 800; top: 19%; left: 50%; transform: translateX(-50%);
-  display: flex; align-items: flex-start; gap: .65rem; width: max-content; max-width: calc(100% - 24px);
-  padding: .65rem .9rem; border-radius: 5px; pointer-events: none;
-  background: light-dark(#fff7df, #392f1f); color: light-dark(#382b12, #fff1d4);
-  border-inline-start: 4px solid light-dark(#98600c, #dfae62); box-shadow: 0 2px 8px rgb(0 0 0 / 22%);
-}
-#timeline-range-notice .range-notice-clock { font-size: 1.75rem; line-height: 1; }
-#timeline-range-notice [data-range-caption] { display: block; white-space: pre-line; overflow-wrap: anywhere; font-size: .86rem; }
 
 .leaflet-container {
   font-family: inherit;
