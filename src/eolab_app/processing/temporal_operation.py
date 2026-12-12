@@ -40,7 +40,9 @@ class TemporalMapNumericalPolicy(BaseModel):
     grid: Literal["native"] = "native"
     resampling: Literal["none"] = "none"
     numericInclusion: Literal["cell_center"] = "cell_center"
-    timeSupport: Literal["instantaneous", "mean_rate", "accumulation"]
+    timeSupport: Literal[
+        "instantaneous", "mean_rate", "accumulation", "minimum", "maximum"
+    ]
     weighting: Literal["equal_observation", "interval_duration", "overlap_duration"] = (
         "equal_observation"
     )

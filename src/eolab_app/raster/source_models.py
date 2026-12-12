@@ -54,12 +54,14 @@ class TemporalVariableMetadata:
 
     Attributes:
         unit: Unit of the stored values, without conversion.
-        time_support: Whether a value represents an instant, a mean rate over
-            an interval, or an accumulation over an interval.
+        time_support: Whether a value represents an instant or an interval's
+            mean, accumulation, minimum or maximum.
     """
 
     unit: str
-    time_support: Literal["instantaneous", "mean_rate", "accumulation"]
+    time_support: Literal[
+        "instantaneous", "mean_rate", "accumulation", "minimum", "maximum"
+    ]
 
 
 class TemporalTimeQuery(TemporalVariableSelection):

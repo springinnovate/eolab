@@ -60,7 +60,9 @@ class TemporalSeriesSpec(BaseModel):
     area: AggregateArea
     grid: TemporalReadGrid
     unit: str
-    timeSupport: Literal["instantaneous", "mean_rate", "accumulation"]
+    timeSupport: Literal[
+        "instantaneous", "mean_rate", "accumulation", "minimum", "maximum"
+    ]
     observationCount: int
     firstObservation: datetime
     lastObservation: datetime

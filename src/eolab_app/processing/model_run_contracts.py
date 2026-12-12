@@ -705,7 +705,9 @@ class ResolvedTemporalModelSource(ModelSchema):
 
     kind: Literal["temporalInterval"]
     unit: str
-    timeSupport: Literal["instantaneous", "mean_rate", "accumulation"]
+    timeSupport: Literal[
+        "instantaneous", "mean_rate", "accumulation", "minimum", "maximum"
+    ]
 
 
 class ModelExecutionLimits(ModelSchema):

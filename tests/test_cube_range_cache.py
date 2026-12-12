@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 import rasterio
 
+from eolab_app.catalog.models import DatasetCandidate
+from eolab_app.catalog.temporal import build_temporal_items, prepare_temporal_candidate
 from eolab_app.cube_range_cache import cached_windows, read_cache_info
 from eolab_app.prepare_cube_cache import prepare_range_cache
 from eolab_app.processing.aggregate_models import AggregateArea, RasterAggregateLimits
@@ -25,12 +27,21 @@ from tests.test_catalog_temporal import (
     era5_archive,
     observation_path,
     publish_month,
+    publish_observation_summary,
     PRECIPITATION,
 )
 
 
+@pytest.mark.parametrize(
+    ("statistic", "support"),
+    [("mean", "mean_rate"), ("minimum", "minimum"), ("maximum", "maximum")],
+)
 def test_cached_range_outputs_and_refresh(
-    era5_archive: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    era5_archive: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    statistic: str,
+    support: str,
 ) -> None:
     """Verify inclusive labels, spatial NoData, prefix precision and update-before-rebuild.
 
@@ -38,6 +49,8 @@ def test_cached_range_outputs_and_refresh(
         era5_archive: Existing published-interval producer fixture.
         tmp_path: Native output attempt directories.
         monkeypatch: Prevent reading original pixels after cache publication.
+        statistic: Published statistic over each observation interval.
+        support: Time support expected in the catalog and period-map request.
     """
     variable = PRECIPITATION
     descriptor = era5_archive / "dataset.yaml"
@@ -67,12 +80,17 @@ def test_cached_range_outputs_and_refresh(
     selection = ObservationLabelInterval(
         **source, startTime="2000-02-01T01:00:00Z", endTime="2000-02-01T05:00:01Z"
     )
-    item = {
-        "assets": {"eolab:temporal-source": {"href": descriptor.as_uri()}},
-        "properties": {
-            "cube:variables": {variable: {"eolab:time_support": "mean_rate"}}
-        },
-    }
+    with closing(sqlite3.connect(catalog)) as db, db:
+        db.execute("UPDATE coverage SET temporal_type=?, units='mm'", (statistic,))
+    for compact in (False, True):
+        if compact:
+            publish_observation_summary(era5_archive)
+        candidate = prepare_temporal_candidate(
+            tmp_path, DatasetCandidate(descriptor, "temporal_cog")
+        )
+        (item,) = build_temporal_items(tmp_path, candidate)
+        metadata = item["properties"]["cube:variables"][variable]
+        assert metadata["eolab:time_support"] == support
     assert (
         get_temporal_time_choices(item, query, era5_archive.parent).timeline.rangeCache
         is None
@@ -89,7 +107,9 @@ def test_cached_range_outputs_and_refresh(
     observations = get_temporal_observations(item, selection, era5_archive.parent)
     assert [obs.time.hour for obs in observations] == [1, 3, 4, 5]
     times = tuple(int(o.time.timestamp()) for o in observations)
-    interval = ResolvedTemporalInterval(observations, "mm", "mean_rate")
+    interval = ResolvedTemporalInterval(
+        observations, metadata["unit"], metadata["eolab:time_support"]
+    )
 
     def unexpected_read(*args: object, **kwargs: object) -> None:
         """Fail if a cache-only period map tries to read source pixels."""
