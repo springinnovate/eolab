@@ -96,11 +96,11 @@ export function formatSingleWorldPosition(position) {
 }
 
 /**
- * Add fine zoom with Shift and the wheel or +/- keys while preserving ordinary map navigation.
- * These map-local subclasses delegate to the pinned Leaflet 1.9.4 hooks; they
- * do not modify Leaflet's prototypes or any other map instance.
- * @param {Object} leaflet Leaflet namespace.
- * @param {Object} map Initialized Leaflet map.
+ * Zoom proportionally on small scrolls and use finer steps with Shift and the wheel or +/- keys.
+ * These map-local subclasses delegate to the pinned Leaflet 1.9.4 hooks without
+ * modifying Leaflet's prototypes or any other map instance.
+ * @param {typeof import("leaflet")} leaflet Leaflet namespace.
+ * @param {import("leaflet").Map} map Initialized Leaflet map.
  * @return {void}
  */
 function addFineMapZoom(leaflet, map) {
@@ -112,25 +112,74 @@ function addFineMapZoom(leaflet, map) {
         if (map._animatingZoom) map._onZoomTransitionEnd();
     }
     const wheel = leaflet.Map.ScrollWheelZoom.prototype;
+    // Pixel events do not identify the device. Treat 100 CSS pixels as a
+    // typical wheel notch so shorter movements can use fractional zoom.
+    const pixelsPerNotch = 100;
     const FineWheelZoom = leaflet.Map.ScrollWheelZoom.extend({
-        /** Keep normal and Shift wheel input in separate native debounce batches.
+        /** Signed CSS pixels left to apply, or null for a batch containing a wheel notch.
+         * @type {number|null}
+         */
+        pendingPixels: 0,
+        /** @type {number} Timestamp of the last vertical movement in milliseconds. */
+        lastWheelTime: 0,
+        /** Collect small pixel movements while Leaflet batches input and tracks the pointer.
          * @param {WheelEvent} event Map wheel event. @return {void}
          */
         _onWheelScroll(event) {
-            if (this._startTime && this.fineZoom !== event.shiftKey) {
+            const {deltaMode, deltaY, shiftKey, timeStamp} = event;
+            if (deltaY === 0) {
+                leaflet.DomEvent.stop(event);
+                return;
+            }
+            if (this._startTime && this.fineZoom !== shiftKey) {
                 clearTimeout(this._timer);
                 this._performZoom();
             }
-            this.fineZoom = event.shiftKey;
+            // Two batch intervals allow a brief gap across the timer boundary.
+            // Opposite movements within one batch still cancel each other.
+            if (!this._startTime && (this.fineZoom !== shiftKey ||
+                timeStamp - this.lastWheelTime > 2 * map.options.wheelDebounceTime ||
+                this.pendingPixels * deltaY < 0)) {
+                this.pendingPixels = 0;
+            }
+            this.lastWheelTime = timeStamp;
+            this.fineZoom = shiftKey;
+            if (deltaMode !== 0 || Math.abs(deltaY) >= pixelsPerNotch) {
+                this.pendingPixels = null;
+            } else if (this.pendingPixels !== null) {
+                this.pendingPixels += deltaY;
+            }
             wheel._onWheelScroll.call(this, event);
         },
-        /** Run Leaflet's wheel calculation with fine or ordinary sensitivity.
+        /** Zoom by the distance scrolled in small pixel batches. Keep Leaflet's
+         * wheel curve for notches, line and page input.
          * @return {void}
          */
         _performZoom() {
-            finishZoomAnimation();
             const {zoomSnap, wheelPxPerZoomLevel} = map.options;
-            map.options.zoomSnap = this.fineZoom ? 0.1 : 1;
+            if (this.pendingPixels !== null) {
+                this._delta = 0;
+                this._startTime = null;
+                const pixelsPerStep = this.fineZoom ? pixelsPerNotch : pixelsPerNotch * zoomSnap;
+                const steps = Math.trunc(this.pendingPixels / pixelsPerStep);
+                this.pendingPixels %= pixelsPerStep;
+                if (!steps) return;
+
+                finishZoomAnimation();
+                // Match Leaflet's four-level limit per batch and anchor at the bounded zoom.
+                const change = Math.max(-4, Math.min(4, steps * zoomSnap));
+                const zoom = map.getZoom();
+                const target = map._limitZoom(zoom - change);
+                if (target !== zoom) map.setZoomAround(this._lastMousePos, target);
+                return;
+            }
+            this.pendingPixels = 0;
+            if (this._delta === 0) {
+                this._startTime = null;
+                return;
+            }
+            finishZoomAnimation();
+            map.options.zoomSnap = this.fineZoom ? zoomSnap : 1;
             map.options.wheelPxPerZoomLevel *= this.fineZoom ? 10 : 1;
             try {
                 wheel._performZoom.call(this);
@@ -138,13 +187,14 @@ function addFineMapZoom(leaflet, map) {
                 Object.assign(map.options, {zoomSnap, wheelPxPerZoomLevel});
             }
         },
-        /** Detach native wheel input and discard its pending zoom batch.
+        /** Detach native wheel input and discard its pending zoom batch and partial step.
          * @return {void}
          */
         removeHooks() {
             clearTimeout(this._timer);
             this._delta = 0;
             this._startTime = null;
+            this.pendingPixels = 0;
             wheel.removeHooks.call(this);
         },
     });

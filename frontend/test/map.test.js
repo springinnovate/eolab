@@ -133,7 +133,7 @@ function fineZoomMap() {
 
 test("wheel modifiers use separate native batches and restore ordinary sensitivity", () => {
   const {leafletMap: map, calls} = fineZoomMap();
-  const normal = {shiftKey: false}, fine = {shiftKey: true};
+  const normal = {shiftKey: false, deltaMode: 0, deltaY: -100}, fine = {...normal, shiftKey: true};
   map.scrollWheelZoom._onWheelScroll(normal);
   map._animatingZoom = true;
   map.scrollWheelZoom._onWheelScroll(fine);
@@ -149,6 +149,41 @@ test("wheel modifiers use separate native batches and restore ordinary sensitivi
   assert.equal(calls.wheelEvent, normal);
   assert.equal(map.options.zoomSnap, 0.1);
   assert.equal(map.options.wheelPxPerZoomLevel, 60);
+  const horizontal = {shiftKey: false, deltaMode: 0, deltaX: 40, deltaY: 0};
+  map.scrollWheelZoom._onWheelScroll(horizontal);
+  assert.equal(calls.wheelEvent, normal, "a horizontal swipe must not queue a whole-level zoom");
+});
+
+test("small scrolls carry partial zoom steps only within the same gesture", context => {
+  const {leafletMap: map, calls} = fineZoomMap();
+  map.setZoomAround = context.mock.fn();
+  const wheel = map.scrollWheelZoom;
+  /** Finish one group of pixel movements at the map's wheel handler.
+   * @param {number} timeStamp Time in milliseconds since the page opened.
+   * @param {number} deltaY Vertical CSS pixels.
+   * @param {boolean} [shiftKey] Whether fine zoom is active.
+   * @return {void}
+   */
+  function scroll(timeStamp, deltaY, shiftKey = false) {
+    wheel._onWheelScroll({timeStamp, deltaMode: 0, deltaY, shiftKey});
+    wheel._performZoom();
+  }
+  scroll(0, -6);
+  assert.equal(calls.wheelBatches, undefined, "a partial step must not trigger whole-level zoom");
+  assert.equal(map.setZoomAround.mock.callCount(), 0);
+  scroll(140, -4);
+  assert.equal(map.setZoomAround.mock.calls[0].arguments[1], 2.1);
+  scroll(280, -6);
+  scroll(420, 10);
+  assert.equal(map.setZoomAround.mock.calls[1].arguments[1], 1.9, "reversing discards the partial step");
+  scroll(560, 9);
+  scroll(1100, 1);
+  scroll(1240, 99, true);
+  scroll(1380, 9);
+  wheel.disable();
+  wheel.enable();
+  scroll(1520, 1);
+  assert.equal(map.setZoomAround.mock.callCount(), 2, "idle, Shift and disabling must clear partial steps");
 });
 
 test("focused-map keys retain fine and ordinary zoom", () => {

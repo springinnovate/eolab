@@ -952,6 +952,19 @@
         hit.dispatchEvent(new WheelEvent("wheel", {...point, deltaY: -160, bubbles: true, cancelable: true}));
         await zoomed;
         check(map.getZoom() > initialZoom && !progress.hidden, "Zooming through the progress indicator must work during a calculation");
+        const beforeScroll = map.getZoom();
+        for (let batch = 0; batch < 2; batch++) {
+          for (let i = 0; i < 5; i++) {
+            hit.dispatchEvent(new WheelEvent("wheel", {...point, deltaY: -4, bubbles: true, cancelable: true}));
+          }
+          await settleLayout();
+        }
+        check(Math.abs(map.getZoom() - beforeScroll - 0.4) < 1e-6,
+          `40 pixels across two trackpad batches changed zoom from ${beforeScroll} to ${map.getZoom()}`);
+        const fractionalZoom = map.getZoom();
+        hit.dispatchEvent(new WheelEvent("wheel", {...point, deltaX: 40, bubbles: true, cancelable: true}));
+        await settleLayout();
+        check(map.getZoom() === fractionalZoom, "A horizontal swipe changed the fractional zoom");
         check(top.innerText === bottom.innerText && top.innerText.includes("4 rasters included") &&
           top.innerText.includes("Calculating") && top.innerText.includes("s elapsed"), "Both bars must show the same pending update");
         check(bars.filter(bar => bar.querySelector('[role="status"]')).length === 1, "A heat map update should be announced once");
