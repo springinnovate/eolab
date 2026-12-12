@@ -125,7 +125,7 @@ For a cube variable with a prepared range cache, choose **Time range** in the ti
 
 Use the eye icon in **Map layers** to hide and show a layer without losing its observation, range dates, statistic, or last completed result. Hiding the layer stops playback and cancels unfinished range calculations. Choose **Calculate for map** to try a cancelled calculation again. Closing the timeline keeps the result visible. Returning to **Observation**, setting opacity to zero, or removing the layer releases the temporary result.
 
-Time ranges and heat maps can reuse recently calculated tiles across sessions with access to the same Catalog data. By default the worker keeps up to 1,000 tiles for up to 24 hours and discards the least recently used tiles first. Each session keeps its own results and downloads.
+Time ranges and heat maps can reuse recently calculated tiles across sessions with access to the same Catalog data. Workers using the same Processing volume share a cache of up to 10,000 calculated tiles. Tiles expire after 24 hours. When the cache fills up, it discards the least recently used tiles first. Each session keeps its own results and downloads.
 
 Administrators can prepare a variable on a writable copy of the cube using `python -m eolab_app.prepare_cube_cache build path/to/dataset.yaml VARIABLE`. The summaries live in the cube’s observation index and travel with the cube. Run the same command with `clear` before replacing observation files in place, rebuild after the update finishes, then refresh the dataset and reopen the timeline. Changes to the observation index withdraw affected caches automatically.
 
