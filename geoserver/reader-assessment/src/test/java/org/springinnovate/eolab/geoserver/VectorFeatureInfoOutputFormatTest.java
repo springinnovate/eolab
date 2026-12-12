@@ -32,8 +32,10 @@ import org.geotools.referencing.CRS;
 import org.geotools.referencing.crs.DefaultGeographicCRS;
 import org.junit.jupiter.api.Test;
 import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.Envelope;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
+import org.locationtech.jts.geom.MultiLineString;
 import org.locationtech.jts.io.WKTReader;
 import org.springframework.beans.factory.xml.XmlBeanDefinitionReader;
 import org.springframework.context.support.GenericApplicationContext;
@@ -135,6 +137,56 @@ final class VectorFeatureInfoOutputFormatTest {
         assertBounds(protectedFeatures.get(0), 0, 0, 10, 20);
         assertTrue(protectedFeatures.get(1).path("bbox").isNull());
         assertTrue(protectedFeatures.get(2).path("bbox").isNull());
+    }
+
+    /**
+     * Rank actual line segments in screen pixels, including multipart roads and tied crossings.
+     *
+     * @throws Exception if constructing or encoding the native feature results fails
+     */
+    @Test
+    void putsTheClickedLineBeforeNearbyRoadsWithoutPublishingGeometry() throws Exception {
+        var crs = CRS.decode("EPSG:3857", true);
+        var builder = new SimpleFeatureTypeBuilder();
+        builder.setName("roads");
+        builder.setCRS(crs);
+        builder.add("shape", MultiLineString.class);
+        builder.add("name", String.class);
+        var roads = builder.buildFeatureType();
+        var matches = new DefaultFeatureCollection(null, roads);
+        var reader = new WKTReader();
+        // Pixel (10, 30) is (100, 70). The first road's envelope contains it, but neither part does.
+        for (String[] row : List.of(
+                new String[]{"1", "((50 67, 150 67), (50 75, 150 75))"},
+                new String[]{"2", "((110 50, 110 90))"},
+                new String[]{"3", "((50 80, 60 80), (50 70, 150 70))"},
+                new String[]{"4", "((100 50, 100 90))"})) {
+            matches.add(SimpleFeatureBuilder.build(roads, new Object[]{
+                reader.read("MULTILINESTRING " + row[1]), "Road " + row[0]
+            }, "roads." + row[0]));
+        }
+        var result = WfsFactory.eINSTANCE.createFeatureCollectionType();
+        result.getFeature().add(matches);
+        var map = new GetMapRequest();
+        map.setCrs(crs);
+        map.setBbox(new Envelope(0, 1000, 0, 100));
+        map.setWidth(100);
+        map.setHeight(100);
+        var request = new GetFeatureInfoRequest();
+        request.setGetMapRequest(map);
+        request.setXPixel(10);
+        request.setYPixel(30);
+        var output = new ByteArrayOutputStream();
+        new VectorFeatureInfoOutputFormat(configuration()).write(result, request, output);
+        JsonNode features = JSON.readTree(output.toByteArray()).path("features");
+        assertEquals(4, features.size());
+        for (int i = 0; i < 4; i++) {
+            int id = List.of(3, 4, 2, 1).get(i);
+            assertEquals("roads." + id, features.get(i).path("id").asText());
+            assertEquals("Road " + id, features.get(i).path("properties").path("name").asText());
+            assertTrue(features.get(i).path("geometry").isNull());
+        }
+        assertBounds(features.get(3), 0.000449158, 0.000601871, 0.001347473, 0.000673736);
     }
 
     /**

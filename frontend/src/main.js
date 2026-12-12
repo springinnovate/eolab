@@ -958,11 +958,12 @@ async function initializeCatalog(
     let vectorFeatureInspector = null;
     let featureAnalysis = null;
     let vectorTargets = new Map();
-    const pointInspection = new PointInspectionView(document, (sourceId, position) => {
-        if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position)) return false;
+    const pointInspection = new PointInspectionView(document, (sourceId, position, index) => {
+        if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position, index)) return false;
         mapInspection.showFeatureInspector();
         return true;
-    });
+    }, (sourceId, position, index) => visitorAvailability.featurePicking &&
+        vectorFeatureInspector.previewPointLine(sourceId, position, index));
     pointInspection.setAvailability(visitorAvailability);
     let mapFeatureHover = null;
     let mapInteractionTools = null;
