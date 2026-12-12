@@ -1679,9 +1679,17 @@ export class VectorFeatureInspectorController {
     #requestFocusTiles(name, kind) {
         const layer = this.leaflet.tileLayer.wms(this.wmsUrl, {
             layers: name, styles: `vector-focus-${kind}`, featureid: this.results[this.resultIndex].feature.id,
-            format: "image/png", transparent: true, version: "1.1.1", maxZoom: 22, pane: "inspection", opacity: 0,
+            format: "image/png", transparent: true, version: "1.1.1", maxZoom: 22, noWrap: true,
+            pane: "inspection", opacity: 0,
         });
         this.#focusTiles = {name, layer, state: "loading"};
+        /** Keep a shape at the new scale while Leaflet replaces tiles after a pan or zoom. @return {void} */
+        const showLocalShape = () => {
+            if (this.#focusTiles?.layer !== layer || this.#focusTiles.state !== "ready" || !this.highlightLayer) return;
+            this.#focusTiles.state = "loading";
+            layer.setOpacity(0);
+            this.#syncLassoHighlight(this.getSelectionTargets());
+        };
         /** Only replace the local shape after a complete set of tiles loaded successfully. @return {void} */
         const showTiles = () => {
             if (this.#focusTiles?.layer !== layer || this.#focusTiles.state !== "loading") return;
@@ -1697,7 +1705,7 @@ export class VectorFeatureInspectorController {
             this.#syncLassoHighlight(this.getSelectionTargets());
             queueMicrotask(() => setMapOverlayVisible(this.map, layer, false));
         };
-        layer.on("tileerror", restoreShape).on("load", showTiles).addTo(this.map);
+        layer.on("loading", showLocalShape).on("tileerror", restoreShape).on("load", showTiles).addTo(this.map);
     }
 
     /** Detach the previous publication before navigating, hiding the layer or leaving details. @return {void} */
@@ -1720,8 +1728,9 @@ export class VectorFeatureInspectorController {
         if (this.#mapLabel || !this.highlightLayer) return;
         const bounds = this.highlightLayer.getBounds();
         if (!bounds.isValid()) return;
-        const anchor = bounds.getCenter();
-        if (this.#markerKind !== "point") anchor.lat = bounds.getNorth();
+        // The center of the top edge can be far from a winding road or multipart shoreline.
+        const anchor = this.#markerKind === "point" ? bounds.getCenter()
+            : this.highlightLayer.getLayers()[0].getLatLngs().flat(2).find(vertex => vertex.lat === bounds.getNorth());
         const text = this.document.createElement("span");
         text.textContent = this.heading.textContent;
         this.#mapLabel = this.leaflet.tooltip({

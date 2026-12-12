@@ -144,7 +144,17 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
   };
   const highlights = [];
   const wmsHighlights = [];
+  const labels = [];
   const leaflet = {
+    /** Record the map position and text visible above the inspected shape. @return {Object} Tooltip adapter. */
+    tooltip() {
+      return {
+        setLatLng(position) { this.position = position; return this; },
+        setContent(text) { this.text = text.textContent; return this; },
+        addTo() { labels.push(this); return this; },
+        remove() { this.removed = true; },
+      };
+    },
     tileLayer: {
       wms(url, options) {
         const handlers = new Map();
@@ -231,6 +241,7 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
     handlers,
     highlights,
     wmsHighlights,
+    labels,
     removedLayers,
     inspectionChanges,
     sampleChanges,
@@ -524,7 +535,7 @@ test("Lasso reads exact attributes from a hidden source with click picking disab
 
 test("Inspect one feature follows the lassoed road by native ID without moving the map", async t => {
   const roads = [12, 7].map(id => ({type: "Feature", id, properties: {},
-    geometry: {type: "MultiLineString", coordinates: [[[id, 0], [id, 1]], [[id, 2], [id, 3]]]}}));
+    geometry: {type: "MultiLineString", coordinates: [[[id, 0], [id, 1]], [[id, 2], [id + 4, 3]]]}}));
   const h = createFixture(async () => Response.json({
     matched: 2, featureIds: ["7", "12"], geometry: {type: "FeatureCollection", features: roads},
     features: [{id: "7", properties: {name: "Coast Road"}}, {id: "12", properties: {name: "Market Road"}}],
@@ -538,10 +549,19 @@ test("Inspect one feature follows the lassoed road by native ID without moving t
   const first = h.highlights.at(-1);
   assert.deepEqual(first?.feature, roads[1], "The first inspected road is highlighted above the selection");
   assert.equal(first.options.interactive, false);
+  first.getBounds = () => ({isValid: () => true, getCenter: () => ({lng: 9, lat: 1.5}), getNorth: () => 3});
+  first.getLayers = () => [{getLatLngs: () => roads[1].geometry.coordinates.map(part =>
+    part.map(([lng, lat]) => ({lng, lat})))}];
   h.controller.setDetailsActive(true);
   const requested = h.wmsHighlights.at(-1);
   assert.equal(requested?.options.featureid, "7", "Inspect requests the original road from the visible publication");
   assert.equal(requested.options.styles, "vector-focus-line");
+  await t.test("Label points to a road vertex even when the bounding box midpoint is empty", () => {
+    assert.deepEqual(h.labels.at(-1).position, {lng: 11, lat: 3});
+  });
+  await t.test("World zoom displays the inspected feature only once", () => {
+    assert.equal(requested.options.noWrap, true);
+  });
   assert.equal(h.leafletMap.hasLayer(first), true, "Keep the local road while loading");
   const next = h.documentContext.querySelector("#next-vector-feature");
   const previous = h.documentContext.querySelector("#previous-vector-feature");
@@ -568,6 +588,12 @@ test("Inspect one feature follows the lassoed road by native ID without moving t
   assert.equal(restored.opacity, 1);
   assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), false, "The published road replaces the local highlight");
   assert.equal(h.leafletMap.hasLayer(restored), true);
+  await t.test("Zoom keeps the local shape while replacement tiles load", () => {
+    restored.handlers.get("loading")?.();
+    assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), true);
+    restored.handlers.get("load")();
+    assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), false);
+  });
   previous.click();
   assert.deepEqual(h.highlights.at(-1).feature, roads[1]);
   h.controller.inspectLassoFeature("12");
