@@ -310,7 +310,7 @@ export class FakeRasterControlDocument extends EventTarget {
     }
 
     /**
-     * Resolve or create one fake element for a raster selector.
+     * Resolve a raster control, mounting the pixel picker in a full-window workspace on first use.
      *
      * @param {string} selector CSS selector.
      * @return {FakeRasterControlElement} Stable fake element.
@@ -331,6 +331,13 @@ export class FakeRasterControlDocument extends EventTarget {
                 selector,
                 new FakeRasterControlElement(type, this)
             );
+            if (selector === "#raster-cursor-values") {
+                const workspace = this.querySelector("#app");
+                workspace.append(this.querySelector("#raster-cursor-marker"), this.elements.get(selector));
+                workspace.getBoundingClientRect = () => ({
+                    left: 0, top: 0, right: this.defaultView.innerWidth, bottom: this.defaultView.innerHeight,
+                });
+            }
         }
         if (selector === "#raster-series-formula-help") {
             this.elements.get(selector).content ??= {cloneNode: () => this.createElement("details")};

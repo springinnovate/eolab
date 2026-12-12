@@ -227,6 +227,17 @@ test("pixel picker anchors its marker and keeps the readout clear of active filt
   assert.equal(root.style.left, "85px");
   assert.equal(root.style.top, "146px", "the readout flips above the pick at the bottom-right corner");
 
+  // Heat map bars reserve space above and below the picker's containing block.
+  const workspace = documentContext.querySelector("#app");
+  const fullWindow = workspace.getBoundingClientRect;
+  workspace.getBoundingClientRect = () => ({ left: 0, right: 300, top: 32.5, bottom: 187.5 });
+  view.move({ clientX: 180, clientY: 125 });
+  view.render({ ...snapshot, position: { latitude: -11.48, longitude: -50.61 } });
+  assert.equal(parseFloat(marker.style.top) + 32.5, 125, "the marker stays on the pointer below the top bar");
+  assert.equal(parseFloat(root.style.top) + 32.5, 63, "the readout flips above the pick to clear the bottom bar");
+  assert.equal(root.style.left, "85px", "the readout still clears the toolbar");
+  workspace.getBoundingClientRect = fullWindow;
+
   timeline.getBoundingClientRect = () => ({ left: 70, right: 205, top: 155, bottom: 210 });
   view.move({ clientX: 185, clientY: 125 });
   view.render({ ...snapshot, position: { latitude: 9, longitude: 4 } });

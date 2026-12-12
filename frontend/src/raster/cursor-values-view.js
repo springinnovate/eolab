@@ -2,7 +2,7 @@
 import { requireRasterControl } from "./required-control.js";
 
 const POINTER_OFFSET_PIXELS = 14;
-const VIEWPORT_EDGE_PIXELS = 8;
+const WORKSPACE_EDGE_PIXELS = 8;
 const PANEL_GAP_PIXELS = 5;
 const COPY_FEEDBACK_MILLISECONDS = 1200;
 
@@ -35,38 +35,39 @@ function formatPosition(position) {
 
 /**
  * Place the readout below the pick, stopping horizontally at the side panels.
- * Try above the pick when the space below is blocked, then try panel and viewport
+ * Try above the pick when the space below is blocked, then try panel and workspace
  * edges. If space is too tight, use the position with the least panel overlap.
  * @param {{clientX:number,clientY:number}} anchor Accepted pick in viewport coordinates.
  * @param {{width:number,height:number}} size Rendered readout dimensions in CSS pixels.
- * @param {number} viewportWidth Browser viewport width in CSS pixels.
- * @param {number} viewportHeight Browser viewport height in CSS pixels.
+ * @param {DOMRect} workspace Bounds of the picker's workspace in viewport coordinates.
  * @param {ReadonlyArray<{side:string,rect:DOMRect}>} panels Visible map controls.
  * Left and right controls bound horizontal placement. Bottom controls can trigger a flip above.
  * @return {{left:number,top:number}} Top-left corner of the readout in viewport coordinates.
  */
-function chooseReadoutPosition(anchor, { width, height }, viewportWidth, viewportHeight, panels) {
-    const viewportMaxLeft = viewportWidth - width - VIEWPORT_EDGE_PIXELS;
-    const maxTop = Math.max(VIEWPORT_EDGE_PIXELS, viewportHeight - height - VIEWPORT_EDGE_PIXELS);
+function chooseReadoutPosition(anchor, { width, height }, workspace, panels) {
+    const leftEdge = workspace.left + WORKSPACE_EDGE_PIXELS;
+    const rightEdge = workspace.right - WORKSPACE_EDGE_PIXELS;
+    const minTop = workspace.top + WORKSPACE_EDGE_PIXELS;
+    const maxTop = Math.max(minTop, workspace.bottom - height - WORKSPACE_EDGE_PIXELS);
     const candidateTops = [
         anchor.clientY + POINTER_OFFSET_PIXELS,
         anchor.clientY - height - POINTER_OFFSET_PIXELS,
         ...panels.flatMap(({ rect }) => [rect.bottom + PANEL_GAP_PIXELS, rect.top - height - PANEL_GAP_PIXELS]),
-        VIEWPORT_EDGE_PIXELS, maxTop,
+        minTop, maxTop,
     ];
     let bestPosition;
     let leastOverlap = Infinity;
     for (const top of candidateTops) {
-        if (top < VIEWPORT_EDGE_PIXELS || top > maxTop) continue;
+        if (top < minTop || top > maxTop) continue;
         const row = panels.filter(({ rect }) => top < rect.bottom && top + height > rect.top);
-        let minLeft = VIEWPORT_EDGE_PIXELS;
-        let maxLeft = viewportMaxLeft;
+        let minLeft = leftEdge;
+        let maxLeft = rightEdge - width;
         for (const { side, rect } of row) {
             if (side === "left") minLeft = Math.max(minLeft, rect.right + PANEL_GAP_PIXELS);
             if (side === "right") maxLeft = Math.min(maxLeft, rect.left - width - PANEL_GAP_PIXELS);
         }
         const desiredLeft = Math.max(minLeft, anchor.clientX + POINTER_OFFSET_PIXELS);
-        const left = Math.max(VIEWPORT_EDGE_PIXELS, Math.min(desiredLeft, maxLeft));
+        const left = Math.max(leftEdge, Math.min(desiredLeft, maxLeft));
         const overlap = row.reduce((area, { rect }) => {
             const overlapWidth = Math.max(0, Math.min(left + width, rect.right) - Math.max(left, rect.left));
             const overlapHeight = Math.min(top + height, rect.bottom) - Math.max(top, rect.top);
@@ -169,7 +170,7 @@ export class RasterCursorValuesView {
     }
 
     /**
-     * Bind picker shortcuts and keep the current readout clear as map panels resize.
+     * Bind picker shortcuts and reposition the readout when the workspace or its panels resize.
      *
      * @param {{onHide:()=>void,onShow:()=>void}} handlers Interaction callbacks.
      * @return {void}
@@ -190,7 +191,7 @@ export class RasterCursorValuesView {
             this.layoutObserver = new this.documentContext.defaultView.ResizeObserver(
                 () => this.#applyPointerPosition()
             );
-            for (const element of [this.documentContext.documentElement, this.root, ...this.placementObstacles]) {
+            for (const element of [this.root.parentElement, this.root, ...this.placementObstacles]) {
                 this.layoutObserver.observe(element, { box: "border-box" });
             }
         }
@@ -409,22 +410,27 @@ export class RasterCursorValuesView {
         this.#showCopyFeedback();
     }
 
-    /** Anchor the marker at the accepted pixel and fit the readout around visible map controls. @return {void} */
+    /**
+     * Center the marker on the accepted pick and fit the readout around visible map controls.
+     * Compare the pointer and panels in viewport coordinates, then position both overlays
+     * relative to their shared workspace, which can start below the top of the window.
+     * @return {void}
+     */
     #applyPointerPosition() {
         if (this.anchorPosition === null || this.root.hidden) return;
         const { clientX, clientY } = this.anchorPosition;
-        this.marker.style.left = `${clientX}px`;
-        this.marker.style.top = `${clientY}px`;
-        this.marker.hidden = false;
+        const workspace = this.root.parentElement.getBoundingClientRect();
         const panels = this.placementObstacles.map(element => ({
             side: element.getAttribute("data-pixel-picker-obstacle") || "right",
             rect: element.getBoundingClientRect(),
         })).filter(({ rect }) => rect.right > rect.left && rect.bottom > rect.top);
         const { left, top } = chooseReadoutPosition(this.anchorPosition, this.root.getBoundingClientRect(),
-            this.documentContext.defaultView?.innerWidth ?? 1024,
-            this.documentContext.defaultView?.innerHeight ?? 768, panels);
-        this.root.style.left = `${left}px`;
-        this.root.style.top = `${top}px`;
+            workspace, panels);
+        this.marker.style.left = `${clientX - workspace.left}px`;
+        this.marker.style.top = `${clientY - workspace.top}px`;
+        this.marker.hidden = false;
+        this.root.style.left = `${left - workspace.left}px`;
+        this.root.style.top = `${top - workspace.top}px`;
     }
 
     /** Restore pointer sampling when the on-map prompt is available. @return {void} */
