@@ -27,6 +27,7 @@ export class TemporalScrubber {
         const c = this.controls;
         this.layers = [];
         this.layer = null;
+        this.preferredLayerKey = null;
         this.displayed = new Map();
         this.phase = "idle";
         this.frames = new Map();
@@ -41,7 +42,10 @@ export class TemporalScrubber {
         const options = {signal: this.events.signal};
         this.picker = new TimelineDatePicker(c, time => this.#select(time), options.signal);
         this.range = new TimelineRange(root, c, actions, options.signal, () => { this.pause(); this.picker.close(); });
-        c.layer.addEventListener("change", () => this.#chooseLayer(c.layer.value), options);
+        c.layer.addEventListener("change", () => {
+            this.preferredLayerKey = c.layer.value;
+            this.#chooseLayer();
+        }, options);
         c.stride.addEventListener("change", () => { this.pause(); this.#render(); }, options);
         c.speed.addEventListener("change", () => { clearTimeout(this.clock); this.clock = null; this.#render(); }, options);
         c.back.addEventListener("click", () => this.#select(this.#neighbor(-1)), options);
@@ -115,14 +119,16 @@ export class TemporalScrubber {
         this.resize.observe(root);
     }
 
-    /** Follow visible temporal views while retaining the chosen view across reorders.
+    /** Keep the chosen cube across visibility changes and offer only visible cubes in the timeline.
      * @param {TimelineLayer[]} layers Current Map contents snapshots in drawing order.
      * @return {void}
      */
     setLayers(layers) {
-        this.layers = layers.filter(layer => layer.timeline && layer.opacity > 0 && layer.visible);
-        this.range.setLayers(this.layers);
-        this.#chooseLayer(this.layer?.key);
+        const cubes = layers.filter(layer => layer.timeline && layer.opacity > 0);
+        this.layers = cubes.filter(layer => layer.visible);
+        this.range.setLayers(cubes);
+        if (!cubes.some(layer => layer.key === this.preferredLayerKey)) this.preferredLayerKey = null;
+        this.#chooseLayer();
     }
 
     /** Report what has actually drawn in the viewport, independently of publication.
@@ -173,17 +179,18 @@ export class TemporalScrubber {
             this.pause();
             this.picker.close();
         }
-        this.#chooseLayer(this.layer?.key);
+        this.#chooseLayer();
         (expanded ? this.controls.close : this.actions.openButton).focus({preventScroll: true});
     }
 
-    /** Apply a view change or row selection without interrupting playback's own updates.
-     * @param {string} [key] Preferred temporal view.
+    /** Show a visible fallback while the preferred cube is hidden, without changing the user's choice.
      * @return {void}
      */
-    #chooseLayer(key) {
+    #chooseLayer() {
         const old = this.layer, before = old?.timeline;
-        this.layer = this.layers.find(layer => layer.key === key) ?? this.layers[0];
+        this.layer = this.layers.find(layer => layer.key === this.preferredLayerKey) ??
+            this.layers.find(layer => layer.key === old?.key) ?? this.layers[0];
+        this.preferredLayerKey ??= this.layer?.key;
         const next = this.layer?.timeline;
         const changedAxis = next?.axis !== before?.axis || this.layer?.key !== old?.key;
         if (changedAxis) this.tickWidth = undefined;
