@@ -8,6 +8,15 @@
   </head>
   <body>
     <svg class="visually-hidden" aria-hidden="true">
+      <symbol id="raster-cell-icon" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="18" height="18" rx="2"/>
+        <path d="M9 3v18m6-18v18M3 9h18M3 15h18"/>
+      </symbol>
+      <symbol id="feature-nodes-icon" viewBox="0 0 24 24">
+        <path d="m6 10 5-5M7 12h10m-4 7 5-5"/>
+        <circle cx="5" cy="12" r="2.2"/><circle cx="13" cy="4" r="2.2"/>
+        <circle cx="19" cy="12" r="2.2"/><circle cx="11" cy="20" r="2.2"/>
+      </symbol>
       <symbol id="hide-panel-icon" viewBox="0 0 24 24">
         <rect x="3" y="3" width="18" height="18" rx="2"/>
         <path d="M9 3v18m7-6-3-3 3-3"/>
@@ -829,7 +838,7 @@
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Heat map</strong><small>Shade areas where raster layers meet their cutoffs.</small></span>
               </button>
               <button id="task-inspect-point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel" aria-keyshortcuts="1">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><span class="sampler-label"><strong>Inspect point</strong><kbd aria-hidden="true">1</kbd></span><small>Read a pixel and the features at that location.</small></span>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><span class="sampler-label"><strong>Inspect point</strong><kbd aria-hidden="true">1</kbd></span><small id="point-tool-description">Click once to see raster values and vector features.</small></span>
               </button>
               <button id="task-inspect-histogram" class="task-row workspace-tool-action" type="button" data-task-mode="box" aria-keyshortcuts="2">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><span class="sampler-label"><strong>Raster histogram</strong><kbd aria-hidden="true">2</kbd></span><small>Plot pixel values inside selected polygons or a sampling box.</small></span>
@@ -1247,16 +1256,42 @@
             </div>
             <p id="point-inspection-instructions" class="task-description">Click a location on the map.</p>
             <p id="point-inspection-position" class="task-metric" hidden></p>
+            <div id="point-pin" aria-hidden="true" hidden>
+              <span class="point-pin-summary">
+                <span id="point-pin-cell"><svg aria-hidden="true"><use href="#raster-cell-icon"/></svg><span id="point-pin-raster"></span></span>
+                <span id="point-pin-shapes"><svg aria-hidden="true"><use href="#feature-nodes-icon"/></svg><span id="point-pin-features"></span></span>
+              </span>
+            </div>
             <section id="point-raster-group" class="task-group" aria-labelledby="point-raster-heading" hidden>
-              <h3 id="point-raster-heading">Raster values</h3>
+              <h3 id="point-raster-heading"><svg aria-hidden="true"><use href="#raster-cell-icon"/></svg><span id="point-raster-count">Raster values</span></h3>
               <p id="point-raster-status" role="status"></p>
-              <ul id="point-raster-results" class="point-result-list"></ul>
+              <ul id="point-raster-results" class="point-result-list" aria-live="polite"></ul>
             </section>
             <section id="point-feature-group" class="task-group" aria-labelledby="point-feature-heading" hidden>
-              <h3 id="point-feature-heading">Features at this point</h3>
+              <h3 id="point-feature-heading"><svg aria-hidden="true"><use href="#feature-nodes-icon"/></svg><span id="point-feature-count">Vector features</span><span id="point-feature-breakdown"></span></h3>
               <p id="point-feature-status" role="status"></p>
               <ul id="point-drawing-results" class="point-result-list" aria-label="Drawn polygons" hidden></ul>
-              <ul id="point-feature-results" class="point-result-list"></ul>
+              <div id="point-feature-details" hidden>
+                <div class="point-feature-title">
+                  <div aria-live="polite" aria-atomic="true"><strong id="point-feature-name"></strong><p id="point-feature-layer" class="task-description"></p></div>
+                  <button id="point-feature-zoom" type="button" class="secondary-button">Zoom to feature</button>
+                </div>
+                <nav id="point-feature-navigation" class="vector-feature-navigation" aria-label="Features at this point">
+                  <button id="point-feature-previous" class="secondary-button" type="button">Previous</button>
+                  <span id="point-feature-position" aria-live="polite"></span>
+                  <button id="point-feature-next" class="secondary-button" type="button">Next</button>
+                </nav>
+                <section class="task-group">
+                  <h3>Feature attributes</h3>
+                  <dl id="point-feature-attributes" class="vector-feature-attributes"></dl>
+                  <button id="point-more-attributes" type="button" class="summary-text-button" aria-controls="point-feature-attributes" aria-expanded="false" hidden>Show all attributes</button>
+                </section>
+              </div>
+              <section id="point-feature-choices" class="task-group" hidden>
+                <h3>All features at this point</h3>
+                <ul id="point-feature-results" class="point-result-list"></ul>
+              </section>
+              <button id="point-analyze-layer" type="button" class="secondary-button" hidden>Analyze features</button>
             </section>
           </section>
           <section id="vector-feature-inspector" class="task-page" aria-labelledby="selected-feature-heading" hidden>

@@ -369,7 +369,14 @@ test("a point layer opens just its own attributes and plots, and the neighboring
   const older = h.controller.inspect(inspectionEvent(30, 40, 4, 3), background);
   const newer = h.controller.inspect(inspectionEvent(50, 60, 6, 7), background);
   assert.equal(h.sampleChanges.at(-1), original, "Starting another point must keep the selected parcel values");
-  delayed.splice(2).forEach(finish => finish());
+  delayed.pop()();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(points.at(-1).state, "loading");
+  assert.deepEqual(h.controller.pointAttributes("streams", {lng: 6, lat: 7}, 0), [
+    {name: "name", value: "Creek"}, {name: "rank", value: "3"}, {name: "Feature ID", value: "eolab:streams.1"},
+  ]);
+  assert.equal(h.controller.selectPointLayer("streams", {lng: 6, lat: 7}), false);
+  delayed.pop()();
   await newer;
   assert.deepEqual(points.at(-1).position, {lng: 6, lat: 7});
   assert.equal(points.at(-1).observations.length, 3);
@@ -388,6 +395,7 @@ test("a point layer opens just its own attributes and plots, and the neighboring
   assert.equal(h.sampleChanges.at(-1), selected);
   h.controller.clearSelection();
   assert.equal(h.controller.selectPointLayer("streams", position), false);
+  assert.deepEqual(h.controller.pointAttributes("streams", {lng: 3, lat: 4}, 0), []);
 });
 
 test("choose a line at a junction and inspect another location without replacing deliberate selections", async t => {
@@ -402,9 +410,11 @@ test("choose a line at a junction and inspect another location without replacing
     publication: {layerName: "eolab:roads", styleName: "vector-line", style: normalizeVectorStyle({
       geometryKind: "line", strokeColor: "#2b83ba", strokeWidth: 2, strokeOpacity: 1,
     })}};
-  const page = new PointInspectionView(h.documentContext,
-    (key, position, index) => h.controller.selectPointLayer(key, position, index),
-    (key, position, index) => h.controller.previewPointLine(key, position, index));
+  const page = new PointInspectionView(h.documentContext, {
+    openFeatures: (key, position, index) => h.controller.selectPointLayer(key, position, index),
+    previewFeature: (key, position, index) => h.controller.previewPointFeature(key, position, index),
+    getAttributes: (key, position, index) => h.controller.pointAttributes(key, position, index),
+  });
   page.setAvailability({featurePicking: true});
   const inspect = x => {
     const event = inspectionEvent(x, 20, x / 10, 5);
@@ -413,22 +423,22 @@ test("choose a line at a junction and inspect another location without replacing
   };
   await inspect(10);
   assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Red");
-  const row = h.documentContext.querySelector("#point-feature-results").children[0];
-  const choices = row.querySelector("select");
-  assert.ok(choices, "Offer the matched lines directly in Inspect point");
-  assert.deepEqual(choices.children.map(option => option.textContent), ["Closest · Red", "Line 2 · Blue"]);
-  choices.value = "1";
-  choices.dispatchEvent(new Event("change"));
+  const rows = h.documentContext.querySelector("#point-feature-results").children;
+  const first = rows[0].querySelector("button");
+  assert.deepEqual(rows.map(row => row.children[0].children[0].textContent), ["Red", "Blue"]);
+  assert.match(first.getAttribute("aria-label"), /Closest/);
+  assert.equal(h.documentContext.querySelector("#point-feature-name").textContent, "Red");
+  assert.equal(h.documentContext.querySelector("#point-feature-attributes").children.at(-1).textContent, "roads.Red");
+  rows[1].querySelector("button").click();
   assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Blue");
-  row.querySelector("button").dispatchEvent(new Event("click"));
+  h.documentContext.querySelector("#point-analyze-layer").click();
   assert.equal(h.currentObservationChanges.at(-1).featureId, "roads.Blue");
   const selected = h.sampleChanges.at(-1);
   await inspect(20);
   assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Green");
   assert.equal(h.sampleChanges.at(-1), selected);
   assert.equal(h.currentObservationChanges.at(-1).featureId, "roads.Blue");
-  choices.value = "0";
-  choices.dispatchEvent(new Event("change"));
+  first.click();
   assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Green");
   await inspect(30);
   assert.equal(h.removedLayers.at(-1), h.wmsHighlights.at(-1));
@@ -1577,7 +1587,7 @@ test("Inspect point retires unavailable hits and finishes interrupted reads on B
     ]})};
     let finish;
     const h = createFixture(async () => finish === null ? new Promise(resolve => { finish = resolve; }) : response);
-    const page = new PointInspectionView(h.documentContext, (key, point) => h.controller.selectPointLayer(key, point));
+    const page = new PointInspectionView(h.documentContext, {getAttributes: (...args) => h.controller.pointAttributes(...args)});
     const results = h.documentContext.querySelector("#point-feature-results");
     const status = h.documentContext.querySelector("#point-feature-status");
     const event = inspectionEvent(2, 3);
@@ -1588,7 +1598,8 @@ test("Inspect point retires unavailable hits and finishes interrupted reads on B
     page.setAvailability({featurePicking: true});
     try {
       await inspect();
-      assert.equal(results.children[0]?.children[1].textContent, "1 feature");
+      assert.equal(h.documentContext.querySelector("#point-feature-count").textContent, "1 vector feature");
+      assert.equal(h.documentContext.querySelector("#point-feature-name").textContent, "Marsh");
       h.targets[0].publication = {...h.targets[0].publication, layerName: "eolab:filtered-parcels"};
       h.controller.syncVisibleLayers();
       assert.equal(results.children.length, 0);

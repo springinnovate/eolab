@@ -330,7 +330,7 @@ test("the layer sheet edits the drawing's own appearance without replacing an in
 
 test("Inspect point lists drawings with vector hits and opens the chosen polygon's details", () => {
     const h = inspectionController(), doc = new FakeRasterControlDocument();
-    const page = new PointInspectionView(doc, () => true);
+    const page = new PointInspectionView(doc, {getAttributes: () => []});
     const position = {lat: 0.5, lng: 1};
     const drawings = doc.querySelector("#point-drawing-results"), status = doc.querySelector("#point-feature-status");
     h.own.name = "Audit marsh"; h.own.note = "Seasonal wetland";
@@ -342,8 +342,8 @@ test("Inspect point lists drawings with vector hits and opens the chosen polygon
     assert.equal(drawings.children.length, 2);
     assert.equal(status.hidden, true);
     page.setFeatureSample({method: "click", position, state: "ready", failedLayers: 0,
-        observations: [{sourceId: "parcels", layerLabel: "Parcels"}]});
-    assert.equal(doc.querySelector("#point-feature-results").children[0].children[1].textContent, "1 feature");
+        observations: [{sourceId: "parcels", layerLabel: "Parcels", properties: {}, geometryKind: "polygon"}]});
+    assert.equal(doc.querySelector("#point-feature-count").textContent, "1 vector feature");
     const row = drawings.children[1];
     assert.match(row.children[0].textContent, /Audit marsh/);
     row.children[1].dispatchEvent(new Event("click"));
