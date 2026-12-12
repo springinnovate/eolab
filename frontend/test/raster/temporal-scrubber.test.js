@@ -38,7 +38,7 @@ function fixture(actions = {}, times = [...jan, ...may], period) {
     });
     const axis = new ObservationAxis({times: times.map(time => [Date.parse(time) / 1000, 0, 1])}, period);
     const months = [...new Set(times.map(time => time.slice(0, 7)))];
-    const layer = {key: "rain", visible: true, opacity: 1, timeline: {
+    const layer = {key: "rain", label: "Rain (total, 2020)", visible: true, opacity: 1, timeline: {
         axis, period, name: "Weather", variable: "rain", variableLabel: "Rain", month: months[0], months,
         times: axis.monthChoices(months[0]).times, time: times[0], loading: false, error: null, layerName: "first",
     }};
@@ -80,6 +80,7 @@ test("range edits count available observations, keep the map, and display the su
     widget.setLayers([layer]);
     controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
     assert.match(controls.rangePlan.textContent, /3 observations included.*seconds/);
+    assert.equal(controls.layer.options[0].textContent, layer.label);
     controls.start.value = "2021"; controls.start.dispatchEvent(new Event("input"));
     controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(controls.rangeState.textContent, "Draft selection");
@@ -95,17 +96,17 @@ test("range edits count available observations, keep the map, and display the su
     assert.match(controls.rangeDetail.textContent, /2 seconds left/);
     complete({job: {jobId: "1"}, file: {name: "raster"}});
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(swaps, [["rain", "1", "Mean · 2021 – 2023"]]);
+    assert.deepEqual(swaps, [["rain", "1", "mean value, 2021–2023"]], "Keep the submitted window even when its first year has no data");
     assert.equal(controls.rangeState.textContent, "Drawing range…");
     assert.equal(notice.hidden, false, "Publication is not a displayed frame");
-    drawn(times[0], {range: {id: "1", label: "Mean · 2021 – 2023"}});
+    drawn(times[0], {range: {id: "1", label: "mean value, 2021–2023"}});
     assert.equal(notice.hidden, true);
     controls.close.click();
     assert.equal(lifetime.aborted, false, "Collapsing the timeline keeps a visible range");
     openButton.click();
     controls.metric.value = "max"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(controls.rangeState.textContent, "Draft selection");
-    assert.match(controls.rangeDetail.textContent, /Map still shows Mean/);
+    assert.match(controls.rangeDetail.textContent, /Map still shows mean value, 2021–2023/);
     controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(controls.rangeState.textContent, "On map");
     controls.view.value = "single"; controls.view.dispatchEvent(new Event("change"));

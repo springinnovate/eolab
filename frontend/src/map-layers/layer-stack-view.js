@@ -1,6 +1,7 @@
 import { buildLegendSymbol, buildLegendGradient, buildLegendContents } from "./legend-view.js";
 
 import { createLayerActionIcon } from "./action-icon.js";
+import { getLayerNamesWithSuffix } from "./layer-stack.js";
 
 /**
  * Accessible DOM presentation for the retained map-layer stack.
@@ -47,6 +48,9 @@ import { createLayerActionIcon } from "./action-icon.js";
  * @property {{canCopy:boolean,canPaste:boolean,pasting:boolean,sourceLabel:string|null,pasteReason:string|null}} [styleClipboard] Owner-reported compatibility and pending paste state.
  * @property {string|null} error Visible layer failure, when present.
  * @property {string|null} [sourceName] Current source name for resetting custom names; null for owner-specific editors.
+ * @property {string|null} [customName] Editable text chosen for this layer.
+ * @property {string} [nameSuffix] Read-only selection details supplied by the layer owner.
+ * @property {number} retentionOrder Creation order used to distinguish copies in a rename preview.
  * @property {boolean} [canEditFieldDisplay] This view supplies fields for the units and names editor.
  * @property {boolean} [canFilter] Owner supports filtering.
  * @property {boolean} [canCalculateFields] Owner supports view-owned numeric fields.
@@ -682,6 +686,7 @@ export class MapLayerStackView {
         const name = this.#button(layer.label, `Layer information for ${layer.label}`, layer.key, "name",
             () => this.handlers?.onInfo(layer), focusTargets);
         name.className = "raster-layer-name";
+        if (layer.nameSuffix) name.classList.add("has-selection");
         name.title = `${layer.label} · Layer information`;
         const title = this.documentContext.createElement("div");
         title.className = "map-layer-title";
@@ -817,7 +822,10 @@ export class MapLayerStackView {
         }
         row.append(details.panel);
         title.append(kind);
-        if (this.renameEditor?.key === layer.key) row.append(this.renameEditor.form);
+        if (this.renameEditor?.key === layer.key) {
+            this.renameEditor.updatePreview();
+            row.append(this.renameEditor.form);
+        }
         if (layer.filterStatus) {
             const filterStatus = this.#button(
                 layer.filterStatus, `Edit filter for ${accessibleName}: ${layer.filterStatus}`,
@@ -1042,7 +1050,7 @@ export class MapLayerStackView {
         label.textContent = "Layer name";
         const input = this.documentContext.createElement("input");
         input.type = "text";
-        input.value = layer.label;
+        input.value = layer.nameSuffix === undefined ? layer.label : layer.customName ?? layer.sourceName;
         input.setAttribute("aria-label", "Layer name");
         label.append(input);
         const original = this.documentContext.createElement("small");
@@ -1065,13 +1073,25 @@ export class MapLayerStackView {
         for (const button of [save, reset, cancel]) button.className = "secondary-button";
         actions.append(save, reset, cancel);
         form.append(label, original, error, actions);
+        const preview = this.documentContext.createElement("output");
+        /** Show the name the layer will have after saving, including any copy number. @return {void} */
+        const updatePreview = () => {
+            if (layer.nameSuffix === undefined) return;
+            const name = input.value.trim();
+            preview.textContent = name ? getLayerNamesWithSuffix(this.layers, {key: layer.key, name}).get(layer.key) : "";
+        };
+        if (layer.nameSuffix !== undefined) {
+            preview.setAttribute("aria-label", "Layer name preview");
+            form.append(preview);
+            input.addEventListener("input", updatePreview);
+        }
         form.addEventListener("submit", event => { event.preventDefault(); this.#saveLayerName(input.value); });
         form.addEventListener("keydown", event => {
             if (event.key === "Escape") {
                 event.preventDefault(); event.stopPropagation(); this.#closeRenameEditor();
             }
         });
-        this.renameEditor = { key: layer.key, form, input, error };
+        this.renameEditor = { key: layer.key, form, input, error, updatePreview };
         this.render(this.layers, this.activeKey);
         input.focus();
         input.select?.();

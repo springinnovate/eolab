@@ -11,8 +11,8 @@ import { rasterSourceKey, rasterSourceReference } from "../raster-source.js";
 import { publishRasterSource } from "./api.js";
 import { ObservationAxis } from "./observation-axis.js";
 import { loadTemporalTimes } from "./temporal-api.js";
-import { observationDate, observationLabel, observationPeriod } from "../observation-period.js";
-import { formatObservationTime } from "./observation-time.js";
+import { observationDate, observationPeriod } from "../observation-period.js";
+import { getTemporalNameParts } from "./temporal-layer-name.js";
 import { TemporalControlsView } from "./temporal-controls-view.js";
 import {
     loadRasterStatistics,
@@ -2302,7 +2302,7 @@ export function initializeRasterViewer(
                     controls: record.state.temporal.controls.element,
                     observationPeriod: record.state.item.observationPeriod,
                     timeline: selection.time && (!styleEditingEnabled || !bivariateMode.active || bivariateMode.contains(record.entry.key)) ? {
-                        name: record.entry.customName ?? record.state.temporal.item.properties.title ?? record.state.temporal.item.id,
+                        name: record.entry.customName ?? record.entry.sourceName,
                         collectionId: record.state.temporal.item.collection, itemId: record.state.temporal.item.id,
                         variableLabel: record.state.temporal.item.properties["cube:variables"][selection.variable]?.description ?? selection.variable,
                         period: record.state.temporal.item.properties["eolab:time_labels"],
@@ -4757,22 +4757,19 @@ export function initializeRasterViewer(
      * @param {{variable:string,time?:string}} selection Variable and optional exact observation time.
      * @param {boolean} available Whether this observation remains admitted.
      * @param {Object<string,string>} [starts] Inclusive starts for explicit ranges.
-     * @return {Object} Numerical source and presentation metadata; no rendering identity.
+     * @param {string} [range] Statistic and covered dates when a calculated range replaces this observation.
+     * @return {Object} Numerical source and presentation metadata, including the editable name and selection details.
      */
-    function temporalRaster(item, selection, available, starts) {
+    function temporalRaster(item, selection, available, starts, range) {
         const variable = item.properties["cube:variables"][selection.variable];
         const period = item.properties["eolab:time_labels"];
-        let label = `${item.properties.title ?? item.id} · ${variable?.description ?? selection.variable}`;
-        if (selection.time) {
-            const timeLabel = observationLabel(selection.time, period, starts?.[selection.time]) ??
-                `${formatObservationTime(selection.time)} UTC`;
-            label += ` · ${timeLabel}`;
-        }
+        const nameParts = getTemporalNameParts(item, selection, starts?.[selection.time], range);
         return {
             source: {collectionId: item.collection, itemId: item.id, ...(selection.time ? selection : {})},
             intervalStart: starts?.[selection.time],
             observationPeriod: available ? observationPeriod(selection.time, selection.time, period, starts) : null,
-            label,
+            nameParts,
+            label: nameParts.sourceName + nameParts.nameSuffix,
             bbox: item.bbox,
             assets: {data: {"raster:bands": [{unit: variable?.unit}]}},
             capabilities: {pixels: available, statistics: available, calculations: available, modelInput: false},
@@ -4840,14 +4837,12 @@ export function initializeRasterViewer(
         temporal.unit = unit;
         temporal.selection = {...selection};
         if (available) temporal.pendingMonthChoice = undefined;
-        const observation = temporalRaster(temporal.item, selection, available, temporal.intervalStarts);
+        const observation = temporalRaster(temporal.item, selection, available, temporal.intervalStarts, range?.label);
         const leavingRange = temporal.range && !range;
         if (range && !temporal.range) temporal.observationPublication = record.publication;
         temporal.range = range ? {id: range.raster.source.jobId, label: range.label} : null;
         if (!range) temporal.observationPublication = null;
-        session.item = range ? {...range.raster, assets: observation.assets,
-            label: [temporal.item.properties.title ?? temporal.item.id,
-                temporal.item.properties["cube:variables"][selection.variable]?.description ?? selection.variable, range.label].join(" · ")} : observation;
+        session.item = range ? {...range.raster, assets: observation.assets, label: observation.label} : observation;
         session.analysis = {...createRasterAnalysisState(oldAnalysis.selectedPolygonSampling),
             selectedRasterBounds: oldAnalysis.selectedRasterBounds,
             selectedRasterCenter: oldAnalysis.selectedRasterCenter,
@@ -4855,9 +4850,8 @@ export function initializeRasterViewer(
         session.publishedRaster = publication ?? {bbox: session.item.bbox};
         record.publication = publication;
         record.error = null;
-        mapLayers.replaceLayer(record.entry.key, {keepPreviousFrame: keepPreviousFrame && !leavingRange});
+        mapLayers.replaceLayer(record.entry.key, {keepPreviousFrame: keepPreviousFrame && !leavingRange, nameParts: observation.nameParts});
         visibleHistogramSignature = null;
-        mapLayers.updateLocalPresentation(record.entry.key, {sourceName: session.item.label});
         if (bivariateMode.contains(session.key)) {
             pairedStatisticsController.clear();
             bivariateStatistics = null;
@@ -5128,7 +5122,7 @@ export function initializeRasterViewer(
         });
         const raster = temporalRaster(item, initial, false);
         record = mapLayers.addLocal({key: presentation.key ?? `local:temporal:${globalThis.crypto.randomUUID()}`, canAddView: true,
-            label: raster.label, sourceName: raster.label, isCustom: false, raster, temporal, ...presentation}, rasterMapLayerAdapter);
+            label: raster.label, ...raster.nameParts, isCustom: false, raster, temporal, ...presentation}, rasterMapLayerAdapter);
         await loadTemporalChoices(record);
         if (presentation.isCurrent?.() === false) {
             if (mapLayers.getRecord(record.entry.key) === record) mapLayers.removeKey(record.entry.key);
