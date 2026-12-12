@@ -1,6 +1,20 @@
 /** Own heat-map edits and the lifecycle of their temporary calculator results. */
 import {rasterSourceKey} from "../raster-source.js";
-import {calculateHeatCounts, classifyHeatCounts, heatCutoff, heatMapStyle, releaseHeatRun} from "./heat-map-calculation.js";
+import {calculateHeatCounts, changedCutoff, classifyHeatCounts, heatCutoff, heatMapStyle, releaseHeatRun} from "./heat-map-calculation.js";
+import {heatGrid, heatSelection, MAX_HEAT_BATCHES, planHeatTiles} from "./heat-map-tiles.js";
+
+/** @typedef {import("./heat-map-tiles.js").HeatGrid} HeatGrid */
+/** @typedef {{job:Object,layerName:string,minimum:number}} Shading */
+/** @typedef {{grid:HeatGrid,viewport:import("./heat-map-tiles.js").HeatViewport,rules:Object[],
+ * job?:Object,source?:Object,layerName?:string,shading?:Shading}} CountBatch */
+/** @typedef {{signature:string,ruleKey:string,batches:CountBatch[],total:number,minimum?:string,replaceCache:boolean}} HeatFrame */
+
+/** Return the first expiry of the exact and display rasters for one rectangle.
+ * @param {CountBatch} batch Session-owned results. @return {number} Milliseconds since epoch, or infinity for no expiry. */
+function batchExpiry(batch) {
+    return Math.min(batch.job?.expiresAt ? Date.parse(batch.job.expiresAt) : Infinity,
+        batch.shading?.job.expiresAt ? Date.parse(batch.shading.job.expiresAt) : Infinity);
+}
 
 /** Coordinate the heat-map form with injected source statistics, calculator and map presentation. */
 export class HeatMapController {
@@ -17,8 +31,18 @@ export class HeatMapController {
         Object.assign(this, {api, view, viewport, loadStatistics, publish, prepare, display, onModeChange});
         this.rows = []; this.overall = 90; this.minimum = "1"; this.active = false; this.page = 0;
         this.openKey = null; this.panel = false; this.message = ""; this.error = false;
-        this.statsRequests = new Map(); this.activeReadCount = 0; this.calculation = null; this.paint = null;
-        this.result = null; this.shown = null; this.shadingJob = null; this.expiryTimer = null;
+        this.statsRequests = new Map(); this.activeReadCount = 0; this.paint = null;
+        /** @type {{request:AbortController,reuse:CountBatch[]}|null} Pending work and any earlier results it needs. */
+        this.calculation = null;
+        /** @type {HeatFrame|null} Counts being prepared or already displayed. */
+        this.result = null;
+        /** @type {HeatFrame|null} The last successfully displayed counts. */
+        this.shown = null;
+        this.expiryTimer = null;
+        /** @type {CountBatch[]} Published together or retained for a return visit, most recent last. */
+        this.cache = [];
+        this.cacheKey = null;
+        this.navigating = false;
         this.recipe = null; this.timer = null; this.signature = null;
         this.updateStartedAt = null; this.lastUpdateMs = null;
         this.available = false;
@@ -53,19 +77,27 @@ export class HeatMapController {
     /** Stop heat work, restore the retained map, and keep the user's cutoff choices. @return {void} */
     exit() {
         if (this.active) { this.active = false; this.onModeChange(false); }
-        this.updateStartedAt = null; this.lastUpdateMs = null;
-        clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort();
+        this.#cancelPending();
+        this.lastUpdateMs = null;
         for (const request of this.statsRequests.values()) request.abort();
-        this.signature = null; this.message = ""; this.error = false;
+        this.message = ""; this.error = false;
         this.display(null); this.dropResults(); this.render();
     }
 
     /** Release completed jobs after their map tiles have been detached. @return {void} */
     dropResults() {
         clearTimeout(this.expiryTimer);
-        this.release(this.shadingJob); this.shadingJob = null;
-        for (const output of new Set([this.result, this.shown])) this.release(output?.job);
+        for (const batch of this.cache) this.#releaseBatch(batch);
+        this.cache = [];
+        this.cacheKey = null;
         this.result = null; this.shown = null;
+    }
+
+    /** Retire a rectangle's exact counts and optional large-stack display raster.
+     * @param {CountBatch} batch Detached batch. @return {void} */
+    #releaseBatch(batch) {
+        this.release(batch.shading?.job);
+        this.release(batch.job);
     }
 
     /** Retire an owned run independently of the next edit. Processing expiry also covers closed browsers.
@@ -85,13 +117,13 @@ export class HeatMapController {
         else if (action === "open") this.openKey = this.openKey === key ? null : key;
         else if (action === "retry") {
             for (const item of this.rows) item.failure = null;
-            if (this.result !== this.shown) this.release(this.result?.job);
-            this.result = null;
-            this.signature = null;
         } else if (action === "overall") this.overall = Number(value);
         else if (action === "minimum") {
             this.minimum = String(value);
-            if (this.result?.signature === this.signature) void this.draw(this.result);
+            if (this.result?.signature === this.signature) {
+                this.navigating = false;
+                void this.draw(this.result);
+            }
             this.render(); return;
         } else if (action === "marker" && row) {
             row.custom = true; row.hasCustomCutoff = true; row.unit = "value"; row.value = Number(value);
@@ -102,7 +134,7 @@ export class HeatMapController {
             if (action === "unit" && value === "value" && row.unit === "percentile") row.value = heatCutoff(row, this.overall);
             row[action] = value;
         }
-        this.loadMissing(); this.schedule();
+        this.loadMissing(); this.schedule(action === "retry");
     }
 
     /** Fetch missing whole-layer histograms once per retained source view, with bounded concurrency.
@@ -125,37 +157,84 @@ export class HeatMapController {
         }
     }
 
-    /** Debounce changed source thresholds or viewport, ignoring ordinary layer presentation changes.
+    /** Cancel uncommitted work without releasing any count raster still in use.
      * @return {void} */
-    schedule() {
+    #cancelPending() {
+        clearTimeout(this.timer);
+        this.calculation?.request.abort();
+        this.calculation = null;
+        this.paint?.abort();
+        for (const batch of this.result?.batches ?? []) {
+            if (!this.cache.includes(batch)) this.#releaseBatch(batch);
+        }
+        this.result = null;
+        this.signature = null;
+        this.navigating = false;
+        this.updateStartedAt = null;
+    }
+
+    /** Reuse matching count blocks and debounce only work that needs the calculator.
+     * @param {boolean} [retry] Request fresh blocks after a failed calculation or publication.
+     * @return {void} */
+    schedule(retry = false) {
         if (!this.active) return;
         const included = this.rows.filter(row => row.included);
         const rules = included.map(row => ({source: row.source, cutoff: heatCutoff(row, this.overall), atMost: row.custom && row.atMost}));
         const viewport = this.viewport();
         const waiting = rules.findIndex(rule => rule.cutoff === null);
         if (!included.length || !viewport || waiting >= 0) {
-            clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort(); this.signature = null;
+            const started = this.updateStartedAt;
+            this.#cancelPending();
             if (!included.length || !viewport) { this.display([]); this.dropResults(); }
             const row = included[waiting];
             if (viewport && row && !row.failure && !row.stats) {
+                this.updateStartedAt = started;
                 this.#showUpdateStage("Reading layer histograms…");
                 return;
             }
-            this.updateStartedAt = null;
             this.error = Boolean(row?.failure);
             this.message = !included.length ? "Include a raster to see matching areas." : !viewport ? "Move the map to a geographic area."
                 : row.failure ? row.label + " · " + row.failure : "No valid values in " + row.label + ".";
             if (this.shown) this.message += " · Showing the previous result";
             this.render(); return;
         }
-        const signature = JSON.stringify([rules, viewport]);
-        if (this.signature === signature) { this.render(); return; }
-        if (this.signature !== null) this.updateStartedAt = null;
-        this.signature = signature; clearTimeout(this.timer); this.calculation?.abort(); this.paint?.abort();
-        if (this.result?.signature === signature) { void this.draw(this.result); return; }
-        const request = new AbortController(); this.calculation = request;
-        this.timer = setTimeout(() => void this.calculate(rules, viewport, signature, request.signal), 200);
-        this.#showUpdateStage("Calculating the heat map…");
+        const grid = heatGrid(viewport);
+        const ruleKey = JSON.stringify(rules.map(({source, cutoff, atMost}) => [rasterSourceKey(source), cutoff, atMost]));
+        const signature = JSON.stringify([ruleKey, grid]);
+        if (!retry && this.signature === signature) { this.render(); return; }
+        const started = this.signature === null ? this.updateStartedAt : null;
+        this.#cancelPending();
+        this.updateStartedAt = started;
+        this.signature = signature;
+        const sameRules = !retry && this.cacheKey === ruleKey;
+        this.navigating = sameRules && this.shown !== null;
+
+        // A single cutoff edit can still subtract and replace that source's vote in each aligned batch.
+        const singleEdit = !sameRules && !retry && this.cache.length > 0 && changedCutoff(rules, this.cache[0].rules) !== -1;
+        const candidates = this.cache.filter(batch => batchExpiry(batch) > Date.now() &&
+            (sameRules || (singleEdit && batch.source)));
+        const {reuse, missing, compact} = planHeatTiles(grid, candidates);
+        const frame = {signature, ruleKey, replaceCache: !sameRules || compact, total: rules.length, batches: sameRules ? reuse : []};
+        const jobs = missing.map(area => ({grid: area, previous: null}));
+        if (!sameRules) {
+            for (const previous of reuse) jobs.push({grid: previous.grid, previous});
+        }
+        if (!jobs.length) {
+            // Leaflet already owns the right WMS grid. Let it fetch any newly exposed display tiles.
+            if (this.shown?.minimum === this.minimum && reuse.every(batch => this.shown.batches.includes(batch))) {
+                this.shown.signature = signature;
+                this.result = this.shown;
+                this.#finishUpdate();
+                return;
+            }
+            this.result = frame;
+            void this.draw(frame);
+            return;
+        }
+        const request = new AbortController();
+        this.calculation = {request, reuse};
+        this.timer = setTimeout(() => void this.calculate(rules, jobs, frame, request.signal), 200);
+        this.#showUpdateStage(this.navigating ? "Loading new areas…" : "Calculating the heat map…");
     }
 
     /** Show the current operation and keep its elapsed clock running until the viewport is ready.
@@ -169,95 +248,161 @@ export class HeatMapController {
         this.render();
     }
 
-    /** Run one edit through Processing, publish its raster, and discard any superseded submission.
-     * @param {Object[]} rules Numeric comparisons. @param {Object} viewport Captured extent and grid.
-     * @param {string} signature Calculation identity. @param {AbortSignal} signal Lifetime of the edit. @return {Promise<void>} */
-    async calculate(rules, viewport, signature, signal) {
-        let counts;
+    /** Calculate only the requested rectangles and hand their ownership to the next frame together.
+     * @param {Object[]} rules Numeric comparisons.
+     * @param {{grid:HeatGrid,previous:CountBatch|null}[]} jobs Missing blocks or aligned cutoff updates.
+     * @param {HeatFrame} frame Cached neighbors to keep alongside the new counts.
+     * @param {AbortSignal} signal Lifetime of this selection. @return {Promise<void>} */
+    async calculate(rules, jobs, frame, signal) {
+        const fresh = [];
         try {
             if (!this.recipe) {
                 const recipes = await this.api.discoverModels();
                 this.recipe = recipes.find(r => r.id === "raster-calculator");
                 if (!this.recipe) throw new Error("Raster calculator is unavailable on this map.");
             }
-            signal.throwIfAborted();
-            counts = await calculateHeatCounts(this.api, this.recipe, rules, viewport, this.result, signal, job => this.release(job));
-            signal.throwIfAborted();
-            let publication;
-            if (rules.length < 256) {
-                this.#showUpdateStage("Preparing the map layer…");
-                publication = await this.publish({source: counts.source}, signal);
+            for (const [index, {grid, previous}] of jobs.entries()) {
+                signal.throwIfAborted();
+                if (jobs.length > 1) this.#showUpdateStage(`Calculating area ${index + 1} of ${jobs.length}…`);
+                const viewport = heatSelection(grid);
+                let counts;
+                try {
+                    counts = await calculateHeatCounts(this.api, this.recipe, rules, viewport, previous, signal, job => this.release(job));
+                } catch (error) {
+                    // A strip outside the shared footprint is transparent even if its neighbors have data.
+                    if (error.cause?.code !== "no_shared_raster_coverage") throw error;
+                }
+                const batch = {grid, viewport, rules, ...counts};
+                fresh.push(batch);
+                signal.throwIfAborted();
+                if (counts && rules.length < 256) {
+                    this.#showUpdateStage("Preparing the map layer…");
+                    batch.layerName = (await this.publish({source: counts.source}, signal)).layerName;
+                    signal.throwIfAborted();
+                }
+            }
+            this.calculation = null;
+            frame.batches.push(...fresh);
+            this.result = frame;
+        } catch (error) {
+            for (const batch of fresh) this.#releaseBatch(batch);
+            if (!signal.aborted) this.showFailure(error);
+            return;
+        }
+        await this.draw(frame);
+    }
+
+    /** Prepare a single composite of all visible rectangles before switching the tiles and scale.
+     * @param {HeatFrame} frame New or reused counts for this viewport. @return {Promise<void>} */
+    async draw(frame) {
+        this.paint?.abort();
+        const request = new AbortController();
+        this.paint = request;
+        const {signal} = request;
+        const minimum = this.minimum;
+        const min = minimum === "all" ? frame.total : Math.min(frame.total, Number(minimum));
+        const {style, legend, thresholds} = heatMapStyle(frame.total, min);
+        const replacements = new Map();
+        try {
+            const layers = [];
+            for (const batch of frame.batches) {
+                if (!batch.source) continue;
+                let layerName = batch.layerName;
+                if (thresholds) {
+                    if (batch.shading?.minimum === min) {
+                        layerName = batch.shading.layerName;
+                    } else {
+                        this.#showUpdateStage("Calculating color ranges…");
+                        const shaded = await classifyHeatCounts(this.api, this.recipe, batch, thresholds, signal, job => this.release(job));
+                        replacements.set(batch, shaded);
+                        signal.throwIfAborted();
+                        this.#showUpdateStage("Preparing the map layer…");
+                        layerName = (await this.publish({source: shaded.source}, signal)).layerName;
+                        signal.throwIfAborted();
+                        Object.assign(shaded, {layerName, minimum: min});
+                    }
+                }
+                layers.push({layerName, styleName: "dynamic-raster", styleDefinition: style, opacity: 1});
+            }
+            if (layers.length) {
+                this.#showUpdateStage("Drawing the heat map…");
+                await this.prepare(layers, signal);
                 signal.throwIfAborted();
             }
-            if (this.result !== this.shown) this.release(this.result?.job);
-            this.result = {...counts, signature, rules, viewport, total: rules.length, layerName: publication?.layerName};
-            counts = null;
-            await this.draw(this.result);
+            if (frame.batches.some(batch => batchExpiry(batch) <= Date.now())) {
+                throw new Error("The heat map expired. Retry to update it.");
+            }
+            this.display(layers, legend);
+            for (const [batch, shaded] of replacements) {
+                this.release(batch.shading?.job);
+                batch.shading = shaded;
+            }
+            replacements.clear();
+            if (this.shown !== frame && this.updateStartedAt !== null) this.lastUpdateMs = performance.now() - this.updateStartedAt;
+            frame.minimum = minimum;
+            this.#retainFrame(frame);
+            this.#finishUpdate();
         } catch (error) {
             if (!signal.aborted) this.showFailure(error);
-        } finally { this.release(counts?.job); }
+        } finally {
+            for (const shaded of replacements.values()) this.release(shaded.job);
+        }
     }
 
-    /** Stage categorical tiles and atomically reveal the latest result after the viewport is ready.
-     * @param {Object} output Published count raster and number of included sources. @return {Promise<void>} */
-    async draw(output) {
-        this.paint?.abort();
-        const request = new AbortController(); this.paint = request;
-        const min = this.minimum === "all" ? output.total : Math.min(output.total, Number(this.minimum));
-        const {style, legend, thresholds} = heatMapStyle(output.total, min);
-        let shaded;
-        try {
-            let layerName = output.layerName;
-            if (thresholds) {
-                this.#showUpdateStage("Calculating color ranges…");
-                shaded = await classifyHeatCounts(this.api, this.recipe, output, thresholds, request.signal, job => this.release(job));
-                request.signal.throwIfAborted();
-                this.#showUpdateStage("Preparing the map layer…");
-                layerName = (await this.publish({source: shaded.source}, request.signal)).layerName;
-                request.signal.throwIfAborted();
-            }
-            const layers = [{layerName, styleName: "dynamic-raster", styleDefinition: style, opacity: 1}];
-            this.#showUpdateStage("Drawing the heat map…");
-            await this.prepare(layers, request.signal);
-            request.signal.throwIfAborted();
-            this.display(layers, legend);
-            const old = this.shown; this.shown = output;
-            if (old !== output) this.release(old?.job);
-            this.release(this.shadingJob); this.shadingJob = shaded?.job ?? null; shaded = null;
-            this.watchExpiry(output.job);
-            if (old !== output) this.lastUpdateMs = performance.now() - this.updateStartedAt;
-            this.updateStartedAt = null;
-            this.message = "Heat map up to date"; this.render();
-        } catch (error) {
-            if (!request.signal.aborted) this.showFailure(error);
-        } finally { this.release(shaded?.job); }
+    /** Retain recent rectangles for this rule set and retire older jobs only after display switches.
+     * @param {HeatFrame} frame Newly displayed batch selection. @return {void} */
+    #retainFrame(frame) {
+        const previous = this.cache;
+        const older = frame.replaceCache ? [] : previous.filter(batch => !frame.batches.includes(batch));
+        this.cache = [...older, ...frame.batches].slice(-MAX_HEAT_BATCHES);
+        this.cacheKey = frame.ruleKey;
+        frame.replaceCache = false;
+        this.shown = frame;
+        for (const batch of previous) if (!this.cache.includes(batch)) this.#releaseBatch(batch);
+        this.watchExpiry();
     }
 
-    /** Mark an unsuccessful edit and identify any earlier map that is still on screen.
+    /** Restore the normal map and report empty coverage separately from a failed calculation.
+     * @return {void} */
+    #finishUpdate() {
+        this.navigating = false;
+        this.updateStartedAt = null;
+        this.error = false;
+        this.message = this.shown.batches.some(batch => batch.source) ? "Heat map up to date" : "No overlapping data here. Pan to another area.";
+        this.render();
+    }
+
+    /** Report an error and discard only the unpublished part of the requested frame.
      * @param {Error} error Calculation, publication, or tile-loading error. @return {void} */
     showFailure(error) {
-        this.updateStartedAt = null;
+        this.#cancelPending();
+        this.error = true;
         this.message = error.message + (this.shown ? " · Showing the previous result" : "");
-        this.error = true; this.render();
+        this.render();
     }
 
-    /** Withdraw a temporary output when its advertised lifetime ends. Retry builds a fresh result.
-     * @param {Object} job Owned count raster. @return {void} */
-    watchExpiry(job) {
+    /** Evict expired offscreen runs quietly and withdraw any displayed plan that depends on one.
+     * @return {void} */
+    watchExpiry() {
         clearTimeout(this.expiryTimer);
-        const expiry = Date.parse(job.expiresAt);
-        if (!Number.isFinite(expiry)) return;
+        const earliest = Math.min(...this.cache.map(batchExpiry));
+        if (!Number.isFinite(earliest)) return;
         this.expiryTimer = setTimeout(() => {
-            if (this.shown?.job !== job) return;
-            if (Date.now() < expiry) { this.watchExpiry(job); return; }
-            this.display([]); this.release(this.shadingJob); this.shadingJob = null;
-            const expired = this.shown; this.shown = null;
-            if (this.result === expired) this.result = null;
-            if (this.signature === expired.signature) {
-                this.paint?.abort(); this.signature = null;
+            const expired = this.cache.filter(batch => batchExpiry(batch) <= Date.now());
+            const visible = this.shown?.batches.some(batch => expired.includes(batch));
+            const pending = this.result?.batches.some(batch => expired.includes(batch)) ||
+                this.calculation?.reuse.some(batch => expired.includes(batch));
+            if (visible) {
+                this.display([]);
+                this.shown = null;
+            }
+            if (pending || (visible && this.updateStartedAt === null)) {
                 this.showFailure(new Error("The heat map expired. Retry to update it."));
-            } else this.render();
-        }, Math.max(0, Math.min(2_147_483_647, expiry - Date.now())));
+            }
+            this.cache = this.cache.filter(batch => !expired.includes(batch));
+            for (const batch of expired) this.#releaseBatch(batch);
+            this.watchExpiry();
+        }, Math.max(0, Math.min(2_147_483_647, earliest - Date.now())));
     }
 
     /** Present the latest update status and histogram rules. @return {void} */

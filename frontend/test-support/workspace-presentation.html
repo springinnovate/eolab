@@ -896,13 +896,14 @@
       const drawing = Promise.withResolvers(), painted = Promise.withResolvers();
       const lateSubmission = Promise.withResolvers(), lateResult = Promise.withResolvers();
       let submissions = 0, failUpdate = false, finishAfterExit = false;
+      let west = 0;
       const open = () => by("open-heat-map").click();
       const view = new HeatMapView({doc: document, open,
         edit: (action, value, key) => heat.edit(action, value, key),
         leave: () => { heat.exit(); inspection.showToolActions("#open-heat-map"); },
         loadWindow: async () => RASTER_STATISTICS.histogram});
       const heat = new HeatMapController({view, onModeChange: active => layout.setDataPanelLocked(active),
-        viewport: () => ({bounds: {west: 0, south: 0, east: 1, north: 1}, pixelSize: 50}),
+        viewport: () => ({bounds: {west, south: 0, east: west + 1, north: 1}, pixelSize: 50}),
         loadStatistics: () => histograms.promise,
         display: (layers, scale) => legend.setDisplayLegend(layers !== null, scale),
         prepare: () => { drawing.resolve(); return painted.promise; },
@@ -985,6 +986,20 @@
         painted.resolve();
         await settleLayout();
         check(progress.hidden && getComputedStyle(by("map"), "::after").content === "none", "The finished map must return to full color");
+        const beforePan = submissions;
+        west = 0.02;
+        heat.schedule();
+        await settleLayout();
+        check(progress.hidden && submissions === beforePan && top.innerText.includes("Heat map up to date"),
+          "A covered pan keeps the same map without a new calculation");
+        west = 0.2;
+        heat.schedule();
+        check(progress.hidden && getComputedStyle(by("map"), "::after").content === "none" &&
+          top.innerText === bottom.innerText && top.innerText.includes("Loading new areas"),
+          "Both bars announce new coverage without shading the existing heat map");
+        await settleLayout();
+        check(submissions === beforePan + 1 && top.innerText.includes("Heat map up to date"),
+          "One new strip should finish in a single run");
         const shownScale = [...legend.root.querySelectorAll(".map-layer-legend-contents")].find(element => element.checkVisibility());
         check(!by("heat-map-page").hidden && top.innerText === bottom.innerText && top.innerText.includes("Heat map up to date") &&
           top.innerText.includes("Last update took"), "Both bars must show the completed cutoff edit");
