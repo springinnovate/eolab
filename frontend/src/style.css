@@ -4262,14 +4262,17 @@ article.raster-histogram-summary {
 .point-map-marker { pointer-events: none; }
 #point-pin { width: 16px; height: 16px; border: 3px solid var(--surface-2); border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 1px var(--text-1); }
 .point-pin-summary {
-  position: absolute; bottom: 26px; left: 50%; transform: translateX(-35%); width: max-content; max-width: 240px;
+  --point-anchor: clamp(12px, 35% + var(--point-offset, 0px), 100% - 12px);
+  position: absolute; bottom: 26px; left: 50%; transform: translateX(calc(-1 * var(--point-anchor))); width: max-content; max-width: 240px;
   padding: 8px 11px; border: 1px solid var(--border-1); border-radius: var(--radius);
   background: var(--surface-2); box-shadow: var(--elevation-panel); color: var(--text-1); font: 600 13px/1.25 var(--font-sans);
 }
 .point-pin-summary::after {
-  content: ""; position: absolute; bottom: -5px; left: 35%; width: 9px; height: 9px;
+  content: ""; position: absolute; bottom: -5px; left: var(--point-anchor); width: 9px; height: 9px;
   background: var(--surface-2); border: solid var(--border-1); border-width: 0 1px 1px 0; transform: translateX(-50%) rotate(45deg);
 }
+.point-pin-below .point-pin-summary { top: 26px; bottom: auto; }
+.point-pin-below .point-pin-summary::after { top: -5px; bottom: auto; transform: translateX(-50%) rotate(225deg); }
 .point-pin-summary > span { min-width: 0; white-space: nowrap; }
 .point-pin-summary > span[hidden] { display: none; }
 .point-pin-summary svg { width: 16px; height: 16px; }
