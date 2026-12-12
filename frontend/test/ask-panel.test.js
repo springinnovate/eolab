@@ -2,21 +2,32 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {setImmediate as nextEvent} from "node:timers/promises";
 import {initializeAskPanel} from "../src/ask-panel.js";
+import {initializeCatalogKeyForm} from "../src/catalog-key-form.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 
-/** Exercise the real panel against deterministic same-origin replies. @return {Promise<void>} */
-async function exerciseConversation() {
+/** Exercise the real key form and panel against deterministic same-origin replies.
+ * @param {import("node:test").TestContext} context Restore the session transport after the test.
+ * @return {Promise<void>}
+ */
+async function exerciseConversation(context) {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
     const submitted = [], opened = [], mapActions = [];
     let action = "add";
     let hasKey = false, exhausted = false;
+    context.mock.method(globalThis, "fetch", async (url, options) => {
+        if (url.endsWith("/permissions")) return Response.json({groups:[],ask_enabled:hasKey});
+        assert.equal(url, "/api/catalog/access-session");
+        assert.deepEqual(JSON.parse(options.body), {block:"Ask key"});
+        hasKey = true;
+        return Response.json({group:null});
+    });
     const ref = {kind:"dataset",collection:"water",id:"rain-17",title:"Rainfall"};
     const tool = {kind:"browser",id:"point",title:"Inspect a point"};
     const workspace = {layers:["Rainfall"],area:null,catalog:true,histogram:true,inspect_point:true,run_models:true,model_ids:null};
     const panel = initializeAskPanel(doc, {
         workspace: () => workspace,
-        unlock: async () => { hasKey = true; await panel.refreshAccess(); },
+        unlock: initializeCatalogKeyForm(doc, () => panel.refreshAccess()),
         datasetAction: () => action,
         openReference: async (selected, button, requested) => {
             if (requested === "open") opened.push(selected);
@@ -37,7 +48,15 @@ async function exerciseConversation() {
     assert.ok(get("ask-form").hidden);
     get("ask-unlock").click();
     await nextEvent();
+    assert.ok(get("catalog-key-dialog").open);
+    get("catalog-key-value").value = "Ask key";
+    get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
     assert.equal(get("ask-form").hidden, false);
+    assert.equal(get("catalog-key-dialog").open, false);
+    assert.equal(get("catalog-key-value").value, "");
+    assert.equal(doc.activeElement, get("ask-question"));
+    assert.equal(submitted.length, 0);
     get("ask-question").value = "Find rainfall.";
     get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
     await nextEvent();
@@ -87,3 +106,79 @@ async function exerciseConversation() {
 }
 
 test("unlock, follow a source and preserve conversation and failed question", exerciseConversation);
+
+test("Ask explains a folder-only grant and accepts another key without losing folder access", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const groups = [];
+    let ask = false;
+    context.mock.method(globalThis, "fetch", async (url, options) => {
+        if (url.endsWith("/status")) return Response.json({enabled:true,authorized:ask});
+        if (url.endsWith("/permissions")) return Response.json({groups,ask_enabled:ask});
+        const {block} = JSON.parse(options.body);
+        if (block === "Folder key") groups.push("basins");
+        if (block === "Ask key") ask = true;
+        return Response.json({group:ask ? null : "basins"});
+    });
+    const panel = initializeAskPanel(doc, {
+        unlock:initializeCatalogKeyForm(doc, () => panel.refreshAccess()),
+        datasetAction:() => null,
+        workspace:() => ({}), openReference:async () => {},
+    });
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-unlock").click();
+    await nextEvent();
+    get("catalog-key-value").value = "Folder key";
+    get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    assert.equal(get("catalog-key-dialog").open, true);
+    assert.equal(get("ask-form").hidden, true);
+    assert.equal(get("catalog-key-value").value, "");
+    assert.match(get("catalog-key-groups").textContent, /basins/);
+    assert.match(get("catalog-key-status").textContent, /does not include Ask EOLabs/);
+    assert.equal(doc.activeElement, get("catalog-key-value"));
+    get("catalog-key-value").value = "Ask key";
+    get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    assert.equal(get("catalog-key-dialog").open, false);
+    assert.equal(doc.activeElement, get("ask-question"));
+    get("catalog-key-open").click();
+    await nextEvent();
+    assert.match(get("catalog-key-groups").textContent, /basins, Ask EOLabs/);
+    panel.destroy();
+});
+
+test("a late Ask check cannot dismiss a reopened Catalog dialog or move focus", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const check = Promise.withResolvers();
+    let ask = false;
+    context.mock.method(globalThis, "fetch", async (url, options) => {
+        if (url.endsWith("/permissions")) return Response.json({groups:[],ask_enabled:ask});
+        ask = options.method === "POST";
+        return Response.json({group:null});
+    });
+    const open = initializeCatalogKeyForm(doc, () => check.promise);
+    await open(() => get("ask-question").focus());
+    get("catalog-key-value").value = "Ask key";
+    get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    assert.doesNotMatch(get("catalog-key-status").textContent, /remembered/);
+    get("catalog-key-close").click();
+    get("catalog-key-open").click();
+    get("catalog-key-value").value = "Next key";
+    check.resolve({enabled:true,authorized:true});
+    await nextEvent();
+    assert.equal(get("catalog-key-dialog").open, true);
+    assert.equal(doc.activeElement, get("catalog-key-value"));
+    assert.equal(get("catalog-key-value").value, "Next key");
+    get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    assert.match(get("catalog-key-status").textContent, /Access remembered/);
+    assert.equal(get("catalog-key-dialog").open, true);
+    get("catalog-key-forget").click();
+    await nextEvent();
+    assert.equal(get("catalog-key-forget").hidden, true);
+    assert.equal(get("catalog-key-status").textContent, "Catalog access ended.");
+});
