@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { MapInspectionController } from "../src/map-inspection-controller.js";
 import { HistogramAreaPicker } from "../src/histogram-area-picker.js";
+import { isCanonicalWgs84Position } from "../src/raster/geometry.js";
 import { RasterSamplingAreaControlsView } from "../src/raster/sampling-area-controls-view.js";
 import { FakeRasterControlDocument } from "../test-support/raster/fake-controls-document.js";
 
@@ -1274,6 +1275,44 @@ test("choosing the area histogram task reopens the sampled square or starts plac
     assert.equal(h.controller.activeTool, "histogram-placement");
     h.controller.inspectAreaHistogram(true);
     assert.equal(h.controller.activeTool, "histogram");
+    h.controller.destroy();
+});
+
+test("a box click opens the loading histogram over another task and Back returns in one step", () => {
+    const h = fixture();
+    const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+    const [handler] = main.match(/function exploreMap\(event\) \{[\s\S]*?\n    \}/);
+    const dependencies = {
+        mapInspection: h.controller, mapLayerEditing: false, drawingEditing: false, planning: null,
+        mapPointerActions: {histogramBox: true}, visitorAvailability: {rasterValues: false},
+        isCanonicalWgs84Position, rasterSeries: {usesMapSamplingBox: true},
+        latestHistogramPresentation: {state: "loading"},
+        rasterVisualization: {exploreAt: () => {
+            h.controller.showHistogram(null, {activate: false});
+            return true;
+        }},
+    };
+    const exploreMap = new Function(...Object.keys(dependencies),
+        `let rasterClickSelected = false, selectingMapClick = false;
+        ${handler}
+        return exploreMap;`)(...Object.values(dependencies));
+    const back = h.doc.querySelector("#map-task-back");
+    h.controller.showFilter("Counties");
+    for (const hidden of [false, true]) {
+        if (hidden) h.minimizeButton.click();
+        exploreMap({latlng: {lat: 22, lng: 78}});
+        assert.equal(h.histogram.getAttribute("aria-hidden"), "false");
+        assert.equal(h.histogram.getAttribute("data-inspection-loading"), "true");
+        exploreMap({latlng: {lat: 23, lng: 79}});
+        assert.equal(back.hidden, false);
+        back.click();
+        assert.equal(h.controller.activeTool, "filter");
+        h.controller.setClickResult("histogram", {state: "ready"});
+        assert.equal(h.filter.getAttribute("aria-hidden"), "false");
+    }
+    h.controller.showRasterSeries();
+    exploreMap({latlng: {lat: 24, lng: 80}});
+    assert.equal(h.controller.activeTool, "raster-series", "placing the statistics box must keep its calculation active");
     h.controller.destroy();
 });
 
