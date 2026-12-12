@@ -678,11 +678,11 @@ test("full names stay on the card while More actions preserves disclosure and ut
   assert.equal(panel.hidden, true);
   assert.equal(doc.activeElement, actionControl(row, "details"));
   view.render([layers[1], layers[0], layers[2]], layers[0].key,
-    { key: layers[0].key, action: "rename" });
+    { key: layers[0].key, action: "menu-rename" });
   row = list.children[1];
   assert.equal(elementsByClass(row, "map-layer-details")[0].hidden, false,
     "requesting a secondary action reveals it before moving focus");
-  assert.equal(doc.activeElement, actionControl(row, "rename"));
+  assert.equal(doc.activeElement, actionControl(row, "menu-rename"));
   view.render([layers[1], layers[2]], layers[1].key);
   doc.querySelector("#map-layers-show-all").focus();
   view.render(layers, layers[0].key);
@@ -881,13 +881,16 @@ test("renaming a time cube edits the base and previews the changing observation"
   const list = doc.querySelector("#raster-layer-list");
   actionControl(list.children[0], "rename").dispatchEvent(new Event("click"));
   const form = elementsByClass(list, "map-layer-name-editor")[0];
-  const input = form.children[0].children[0];
+  assert.ok(form.closest(".map-layer-title"));
+  const input = form.querySelector("input");
   assert.equal(input.value, "Baseline");
   input.value = "Study 2010";
   input.dispatchEvent(new Event("input"));
   assert.match(subtreeText(form), /Study 2010 \(snapshot at 1999\)/);
   view.render([{...layer, nameSuffix: " (snapshot at 2020)", label: "Baseline (snapshot at 2020)"}], layer.key);
   assert.match(subtreeText(form), /Study 2010 \(snapshot at 2020\)/);
+  assert.equal(doc.activeElement, input);
+  assert.equal(input.value, "Study 2010");
   form.dispatchEvent(new Event("submit", {cancelable: true}));
   assert.deepEqual(saved, [[layer.key, "Study 2010"]]);
 });
@@ -898,14 +901,24 @@ test("inline Rename preserves draft text across refreshes, validates, saves and 
   view.bind({ onRename(key, name) {
     if (name === " ") throw new Error("Layer name must contain 1 to 160 characters.");
     renamed.push([key, name]);
+    layer.customName = name;
     layer.label = name ?? layer.sourceName;
-    view.render([layer], layer.key);
+    view.render([layer], layer.key, {key, action: "rename"});
   } });
   view.render([layer], layer.key);
   const list = documentContext.querySelector("#raster-layer-list");
-  actionControl(list.children[0], "rename").dispatchEvent(new Event("click"));
+  const title = list.children[0].querySelector(".map-layer-title");
+  const pencil = actionControl(list.children[0], "rename");
+  assert.equal(title.children[1].dataset.layerAction, "rename", "the pencil must sit immediately after the layer name");
+  assert.ok(pencil.querySelector("svg"));
+  pencil.dispatchEvent(new Event("click"));
   let form = elementsByClass(list, "map-layer-name-editor")[0];
-  const input = form.children[0].children[0];
+  assert.ok(form.closest(".map-layer-title"));
+  assert.equal(list.querySelector(".raster-layer-name"), null);
+  assert.equal(list.querySelector(".map-layer-details").hidden, true);
+  const input = form.querySelector("input");
+  assert.equal(input.value, layer.label);
+  assert.equal(input.getAttribute("aria-label"), "Layer name");
   assert.equal(documentContext.activeElement, input);
   input.value = "Draft title";
   view.render([layer], layer.key);
@@ -914,24 +927,43 @@ test("inline Rename preserves draft text across refreshes, validates, saves and 
   assert.equal(documentContext.activeElement, input);
   input.value = " ";
   form.dispatchEvent(new Event("submit", { cancelable: true }));
-  assert.equal(form.children[2].hidden, false);
+  assert.equal(form.querySelector("p").hidden, false);
+  assert.match(form.querySelector("p").textContent, /1 to 160/);
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+  assert.equal(documentContext.activeElement, input);
   input.value = "<b>Forests</b>";
+  input.dispatchEvent(new Event("input"));
+  assert.equal(form.querySelector("p").hidden, true);
+  assert.equal(form.querySelector("button").type, "submit");
+  assert.equal(form.querySelector("button").getAttribute("aria-label"), "Save layer name");
   form.dispatchEvent(new Event("submit", { cancelable: true }));
   assert.deepEqual(renamed, [[layer.key, "<b>Forests</b>"]]);
   assert.equal(elementsByClass(list, "map-layer-name-editor").length, 0);
   assert.equal(subtreeText(elementsByClass(list, "raster-layer-name")[0]), "<b>Forests</b>");
-  actionControl(list.children[0], "rename").dispatchEvent(new Event("click"));
-  form = elementsByClass(list, "map-layer-name-editor")[0];
-  form.children[3].children[1].dispatchEvent(new Event("click"));
+  assert.equal(documentContext.activeElement, actionControl(list.children[0], "rename"));
+  assert.equal(list.querySelector(".map-layer-details").hidden, true);
+  actionControl(list.children[0], "details").dispatchEvent(new Event("click"));
+  actionControl(list.children[0], "reset-name").dispatchEvent(new Event("click"));
   assert.deepEqual(renamed.at(-1), [layer.key, null]);
-  actionControl(list.children[0], "rename").dispatchEvent(new Event("click"));
+  assert.equal(list.querySelector(".raster-layer-name").textContent, "source.tif");
+  assert.equal(list.querySelector('[data-layer-action="reset-name"]'), null);
+  assert.equal(list.querySelector(".map-layer-details").hidden, true);
+  actionControl(list.children[0], "details").dispatchEvent(new Event("click"));
+  const menuRename = actionControl(list.children[0], "menu-rename");
+  menuRename.focus();
+  menuRename.dispatchEvent(new Event("click"));
   form = elementsByClass(list, "map-layer-name-editor")[0];
+  assert.equal(list.querySelector(".map-layer-details").hidden, true);
+  form.querySelector("input").value = "Discard me";
   form.dispatchEvent(interactionEvent("keydown", { key: "Escape" }));
   assert.equal(elementsByClass(list, "map-layer-name-editor").length, 0);
   assert.equal(renamed.length, 2);
+  assert.equal(documentContext.activeElement, actionControl(list.children[0], "rename"));
+  assert.equal(list.querySelector(".raster-layer-name").textContent, "source.tif");
   view.render([{ ...layer, item: null, sourceName: null, datasetKind: "annotation" }], layer.key);
   assert.equal(elementsByClass(list, "map-layer-name-editor").length, 0);
   assert.equal(elementsByClass(list, "secondary-button").some(button => button.dataset.layerAction === "rename"), false);
+  assert.equal(list.querySelector('[data-layer-action="menu-rename"]'), null);
 });
 
 test("named local outputs expose Rename and full keyboard-inspectable names", () => {
@@ -1054,7 +1086,7 @@ test("compact rows expose Zoom directly, inspect by name and reserve More for la
     more.dispatchEvent(new Event("click"));
     assert.equal(more.getAttribute("aria-expanded"), "true");
     assert.equal(menu.hidden, false);
-    for (const action of ["rename", "copy-style", "info", "menu-remove"]) {
+    for (const action of ["menu-rename", "copy-style", "info", "menu-remove"]) {
       const button = actionControl(row, action);
       assert.ok(menu.contains(button));
       assert.ok(subtreeText(button).trim(), action + " needs a visible label");
@@ -1076,6 +1108,7 @@ test("compact rows expose Zoom directly, inspect by name and reserve More for la
   actionControl(rasterRow, "details").dispatchEvent(new Event("click"));
   for (const action of ["calculate", "legend", "download"]) assert.ok(actionControl(rasterRow, action).closest(".map-layer-details"));
   assert.equal(actionControl(rasterRow, "info").textContent, "Raster information");
+  assert.equal(actionControl(rasterRow, "style").textContent, "Style", "layers without a swatch keep a visible Style action");
   assert.equal(actionControl(vectorRow, "info").textContent, "Vector information");
   assert.throws(() => actionControl(vectorRow, "download"), /expected one download/);
   actionControl(vectorRow, "details").dispatchEvent(new Event("click"));
@@ -1240,6 +1273,8 @@ test("the Style preview uses its existing editor action and remains available wh
   const style = actionControl(row, "style");
   const preview = elementsByClass(row, "map-layer-color-key")[0];
   assert.ok(style.contains(preview));
+  assert.equal(style.children.length, 1, "the swatch opens Style without a second pencil");
+  assert.ok(preview.title.startsWith(`Style ${LAYERS[0].label}`));
   assert.equal(style.getAttribute("aria-controls"), "layer-style-editor");
   assert.equal(style.getAttribute("aria-expanded"), "false");
   assert.equal(row.children.includes(style), true);
@@ -2459,9 +2494,9 @@ test("opacity-only rendering retains controls, rename text, disclosures and scro
     let layers = Array.from({ length: size }, (_, index) => ({ ...LAYERS[0], key: `layer-${index}`, label: `Layer ${index}` }));
     view.render(layers, layers[0].key);
     const key = layers[0].key;
+    actionControl(view.list.children.at(-1), "rename").dispatchEvent(new Event("click"));
     actionControl(view.list.children[0], "details").dispatchEvent(new Event("click"));
     actionControl(view.list.children[0], "legend").dispatchEvent(new Event("click"));
-    actionControl(view.list.children.at(-1), "rename").dispatchEvent(new Event("click"));
     const rename = view.renameEditor.input;
     rename.value = "Unfinished layer name";
     rename.focus();
