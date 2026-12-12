@@ -116,9 +116,12 @@ select:hover:not(:disabled) {
   background: var(--surface-1);
 }
 
+/* A time range can remain pending while the heat map replaces the ordinary layers. */
+body:has(#heat-mode-bar:not([hidden])) #timeline-range-notice { display: none; }
+
 /* Cover the Leaflet map pane (400) while keeping the map controls in color. */
 #map:has(~ #heat-map-progress:not([hidden]))::after,
-#map:has(~ #timeline-range-notice:not([hidden]))::after {
+:where(body:has(#heat-mode-bar[hidden])) #map:has(~ #timeline-range-notice:not([hidden]))::after {
   content: "";
   position: absolute;
   inset: 0;
