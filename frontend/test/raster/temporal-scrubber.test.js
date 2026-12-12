@@ -9,7 +9,7 @@ const jan = ["2000-01-02T01:00:00.000Z", "2000-01-02T02:00:00.000Z", "2000-01-05
 const may = ["2000-05-03T06:00:00.000Z", "2000-05-03T12:00:00.000Z", "2000-05-14T08:00:00.000Z"];
 
 /** Mount the real controls with available Catalog timestamps and observable map callbacks.
- * @param {Object} [actions] Injected publication, selection and visibility adapters.
+ * @param {Object} [actions] Injected publication, selection and range callbacks.
  * @param {string[]} [times] Ordered observations across all months.
  * @param {string} [period] Covered-time convention for the fixture.
  * @return {Object} Widget, controls, layer, calls and a tile-completion reporter.
@@ -240,7 +240,9 @@ test("a held drag previews the nearest actual time across months and commits onl
     const reference = {...layer, key: "reference"};
     widget.setLayers([reference, {...changed, visible: false}]);
     assert.equal(controls.layer.value, "reference");
+    controls.close.click();
     widget.setLayers([reference, changed]);
+    assert.equal(root.hidden, false, "Showing the preferred cube reopens its timeline");
     assert.equal(controls.layer.value, "rain");
     assert.equal(controls.time.getAttribute("aria-valuetext"), "3 May 2000 · 12:00 UTC");
     assert.deepEqual(calls, [["rain", may[1]]]);
@@ -295,10 +297,9 @@ for (const [step, dates] of [
 
 test("five prepared frames play in order and closing the timeline cancels the queue until reopened", async t => {
     t.mock.timers.enable({apis: ["setTimeout"]});
-    const prepared = [], shown = [], saved = [];
+    const prepared = [], shown = [];
     const times = [...jan, ...may, "2001-01-01T00:00:00.000Z"];
     const {widget, controls, layer, root, drawn, openButton} = fixture({
-        storage: {read: () => null, write: value => saved.push(value)},
         prepare: async (_key, time, signal) => {
             await new Promise(finish => prepared.push({time, signal, finish}));
             return () => { shown.push(time); widget.setLayers([{...layer, timeline: {...layer.timeline, time}}]); };
@@ -323,12 +324,37 @@ test("five prepared frames play in order and closing the timeline cancels the qu
     widget.setLayers([{key: "ordinary", visible: true, opacity: 1}, {...layer, visible: false}]);
     assert.equal(openButton.hidden, true); assert.equal(root.hidden, true);
     widget.setLayers([{...layer, opacity: 0}]); assert.equal(openButton.hidden, true);
-    widget.setLayers([layer]); assert.equal(root.hidden, true);
-    assert.equal(openButton.hidden, false);
+    widget.setLayers([layer]); assert.equal(root.hidden, false);
+    assert.equal(openButton.hidden, true);
+    controls.close.click();
     openButton.click(); assert.equal(root.hidden, false); assert.equal(openButton.hidden, true);
     assert.equal(root.ownerDocument.activeElement, controls.close);
     assert.equal(controls.play.getAttribute("aria-label"), "Play");
-    assert.deepEqual(saved, ["hidden", "shown"]);
+});
+
+test("only newly visible time cubes reopen a hidden timeline while other cubes stay visible", t => {
+    const {widget, controls, layer, root, drawn, openButton} = fixture();
+    t.after(() => widget.destroy());
+    const wind = {...layer, key: "wind", timeline: {...layer.timeline, variable: "wind", variableLabel: "Wind"}};
+    const addCube = root.ownerDocument.createElement("button");
+    controls.close.click();
+    drawn(jan[0]);
+    widget.setLayers([{key: "ordinary", visible: true, opacity: 1}, {...layer, opacity: 0.5}]);
+    assert.equal(root.hidden, true);
+    addCube.focus();
+    widget.setLayers([wind, layer]);
+    assert.equal(root.hidden, false, "Adding a second cube reopens the timeline");
+    assert.equal(root.ownerDocument.activeElement, addCube, "Opening automatically keeps focus on the user's action");
+    assert.equal(controls.layer.value, layer.key);
+    assert.equal(openButton.hidden, true);
+    controls.close.click();
+    widget.setLayers([layer, wind]);
+    assert.equal(root.hidden, true, "Reordering cubes leaves the timeline hidden");
+    widget.setLayers([layer, {...wind, visible: false}]);
+    assert.equal(root.hidden, true);
+    widget.setLayers([layer, wind]);
+    assert.equal(root.hidden, false, "Showing a hidden cube reopens the timeline");
+    assert.equal(openButton.getAttribute("aria-expanded"), "true");
 });
 
 test("Pause and row changes cancel pending frames, and failed preparation can be retried", async t => {
