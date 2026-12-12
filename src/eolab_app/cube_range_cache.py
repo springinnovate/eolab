@@ -12,6 +12,9 @@ import numpy as np
 from numpy.typing import NDArray
 from rasterio.windows import Window
 
+from eolab_app.raster.source_contract import iter_source_block_indexes
+from eolab_app.raster.tile_cache import RasterTileCache
+
 TILE = 256
 UNAVAILABLE = "Range summaries are unavailable. Ask an administrator to build the cache for this variable."
 
@@ -44,19 +47,23 @@ def read_cache_info(db: sqlite3.Connection, variable: str) -> RangeCacheInfo | N
     return RangeCacheInfo(*row) if row else None
 
 
-def tile_windows(width: int, height: int) -> Iterator[Window]:
+def tile_windows(
+    width: int, height: int, crop: Window | None = None
+) -> Iterator[Window]:
     """Yield native cache tiles in row order, clipping the right and bottom edges.
 
     Args:
         width: Native grid columns.
         height: Native grid rows.
+        crop: Optional unrotated area. Return whole intersecting tiles for reuse.
 
     Yields:
         Integral windows in the unshifted observation grid.
     """
-    for y in range(0, height, TILE):
-        for x in range(0, width, TILE):
-            yield Window(x, y, min(TILE, width - x), min(TILE, height - y))
+    area = crop if crop is not None else Window(0, 0, width, height)
+    for row, column in iter_source_block_indexes(area, (TILE, TILE)):
+        x, y = column * TILE, row * TILE
+        yield Window(x, y, min(TILE, width - x), min(TILE, height - y))
 
 
 def add_exact_term(
@@ -104,7 +111,13 @@ def _decode(blob: bytes, dtype: str, shape: tuple[int, ...]) -> NDArray:
 
 
 def cached_windows(
-    catalog: Path, variable: str, times: tuple[int, ...], metric: str
+    catalog: Path,
+    variable: str,
+    times: tuple[int, ...],
+    metric: str,
+    *,
+    crop: Window | None = None,
+    cache: RasterTileCache | None = None,
 ) -> Iterator[tuple[Window, NDArray[np.float64], NDArray[np.uint64]]]:
     """Read an inclusive range from the published prefixes and aligned extrema blocks.
 
@@ -113,9 +126,11 @@ def cached_windows(
         variable: Selected catalog variable.
         times: Available UTC labels included in the submitted range, in order.
         metric: Supported sum, mean, min or max statistic.
+        crop: Rectangle in the producer's original column order.
+        cache: Reusable numerical tiles for this authorized range and statistic.
 
     Yields:
-        Native output windows with the statistic and per-pixel valid counts.
+        Full native tiles intersecting the crop with statistic and valid counts.
 
     Raises:
         ValueError: The cache is absent, incomplete or no longer covers this selection.
@@ -147,8 +162,16 @@ def cached_windows(
                 span = min(at & -at, span)
             at += span
             blocks.append((at, span))
-        for window in tile_windows(info.width, info.height):
+        for window in tile_windows(info.width, info.height, crop):
             shape = (int(window.height), int(window.width))
+            if cache is not None:
+                size = shape[0] * shape[1] * 8
+                hit = cache.read(window, size * 2)
+                if hit is not None:
+                    values = np.frombuffer(hit, "<f8", count=size // 8).reshape(shape)
+                    counts = np.frombuffer(hit, "<u8", offset=size).reshape(shape)
+                    yield window, values, counts
+                    continue
             key = (variable, int(window.row_off), int(window.col_off))
             columns = "counts,sums" if metric in {"sum", "mean"} else "counts"
             parts: list[NDArray[np.float64]] = []
@@ -190,4 +213,10 @@ def cached_windows(
                         raise ValueError(UNAVAILABLE)
                     combine(values, _decode(row[0], "<f8", shape), out=values)
             values[counts == 0] = np.nan
+            if cache is not None:
+                cache.write(
+                    window,
+                    values.astype("<f8", copy=False).tobytes()
+                    + counts.astype("<u8", copy=False).tobytes(),
+                )
             yield window, values, counts

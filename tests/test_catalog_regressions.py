@@ -2041,3 +2041,33 @@ def test_catalog_writer_uses_standard_bulk_upserts() -> None:
             },
         ),
     ]
+
+
+def test_refresh_stamps_temporal_publications() -> None:
+    """Give replacement pixels at the same observation labels a new cache identity."""
+    updates: list[str] = []
+
+    def receive(request: httpx2.Request) -> httpx2.Response:
+        """Record the timestamp actually sent to the catalog.
+
+        Args:
+            request: Bulk item upsert.
+
+        Returns:
+            Successful catalog response.
+        """
+        item = json.loads(request.content)["items"]["rain"]
+        updates.append(item["properties"]["updated"])
+        return httpx2.Response(200, json="written")
+
+    async def refresh() -> None:
+        """Publish identical metadata before and after replacing the underlying files."""
+        writer = StacApiWriter("http://stac-api:8080", httpx2.MockTransport(receive))
+        item = {"id": "rain", "collection": "eolab-temporal-datasets", "properties": {}}
+        async with writer.session() as session:
+            await session.upsert_items([item])
+            await session.upsert_items([item])
+
+    asyncio.run(refresh())
+    first, second = map(datetime.fromisoformat, updates)
+    assert first < second

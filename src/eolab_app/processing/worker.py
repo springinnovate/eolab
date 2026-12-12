@@ -105,6 +105,7 @@ class ProcessingWorker:
         uploads: VectorUploadStore | None = None,
         upload_storage: UploadStorage | None = None,
         operation_settings: Mapping[str, object] | None = None,
+        tile_cache_path: Path | None = None,
         cleanup_operation_files: Callable[[], None] | None = None,
     ) -> None:
         """Configure source access, job storage, result files and calculation limits.
@@ -122,6 +123,7 @@ class ProcessingWorker:
                 during the ordinary serialized worker cleanup cycle.
             operation_settings: Server-only dependencies keyed by operation ID;
                 passed unchanged to the owning operation, never persisted.
+            tile_cache_path: Private numerical tile store shared by the worker lanes.
         """
         self.areas = areas
         self.uploads = uploads
@@ -135,7 +137,10 @@ class ProcessingWorker:
         self.native = native
         self._unanswered_claim: str | None = None
         self._stopped_attempt: tuple[str, str] | None = None
-        self.aggregate_limits = RasterAggregateLimits.with_lifecycle(limits)
+        self.aggregate_limits = replace(
+            RasterAggregateLimits.with_lifecycle(limits),
+            tile_cache_path=tile_cache_path,
+        )
         # Fail startup for invalid packaged definitions rather than hiding them
         # from discovery or accepting work the worker cannot dispatch.
         ModelRegistry.load_installed()
@@ -364,7 +369,7 @@ class ProcessingWorker:
                     422,
                 ) from error
             result[name] = (
-                AuthorizedRaster(source.path, None)
+                AuthorizedRaster(source.path, None, source.catalog_updated)
                 if isinstance(source, TemporalObservation)
                 else source
             )

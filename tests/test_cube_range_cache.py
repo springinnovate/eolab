@@ -3,11 +3,13 @@
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 import rasterio
 
+from eolab_app import cube_range_cache
 from eolab_app.cube_range_cache import cached_windows, read_cache_info
 from eolab_app.prepare_cube_cache import prepare_range_cache
 from eolab_app.processing.aggregate_models import AggregateArea, RasterAggregateLimits
@@ -140,3 +142,122 @@ def test_cached_range_outputs_and_refresh(
         get_temporal_time_choices(item, query, era5_archive.parent).timeline.rangeCache
         is None
     )
+
+
+def test_range_tiles_across_the_native_seam(era5_archive: Path, tmp_path: Path) -> None:
+    """Read only missing summary tiles, including a rotated crop and a narrow zoom.
+
+    Args:
+        era5_archive: Writable cube index and original observation rasters.
+        tmp_path: Shared tile store and independent output attempts.
+    """
+    variable = PRECIPITATION
+    descriptor = era5_archive / "dataset.yaml"
+    publish_month(era5_archive, 1, {})
+    publish_month(
+        era5_archive,
+        2,
+        {variable: (0, 1)},
+        shape=(4, 720),
+        transform=rasterio.transform.from_origin(0, 1, 0.5, 0.5),
+    )
+    for hour in (0, 1):
+        with rasterio.open(
+            observation_path(era5_archive, variable, 2, hour), "r+"
+        ) as dataset:
+            values = np.tile(np.arange(720, dtype="float32") + 10 * hour, (4, 1))
+            if hour:
+                values[:, 719] = np.nan
+            dataset.write(values, 1)
+    prepare_range_cache(descriptor, variable)
+    selection = ObservationLabelInterval(
+        collectionId="eolab-temporal-datasets",
+        itemId="rain",
+        variable=variable,
+        startTime="2000-02-01T00:00:00Z",
+        endTime="2000-02-01T01:00:01Z",
+    )
+    item = {
+        "assets": {"eolab:temporal-source": {"href": descriptor.as_uri()}},
+        "properties": {
+            "cube:variables": {variable: {"eolab:time_support": "mean_rate"}},
+            "updated": "2026-12-01T00:00:00Z",
+        },
+    }
+    limits = RasterAggregateLimits(tile_cache_path=tmp_path / "tiles.sqlite")
+
+    def display(
+        name: str,
+        west: float,
+        east: float,
+        points: list[float],
+        metric: str = "mean",
+    ) -> tuple[list[float], list[float]]:
+        """Read the statistic and counts at known longitudes in a newly published crop.
+
+        Args:
+            name: Independent output directory.
+            west: Requested left longitude.
+            east: Requested right longitude.
+            points: Longitudes inside the visible area.
+            metric: Statistic to calculate.
+
+        Returns:
+            Pixel values and observation counts in requested order.
+        """
+        observations = get_temporal_observations(item, selection, era5_archive.parent)
+        interval = ResolvedTemporalInterval(observations, "mm", "mean_rate")
+        area = AggregateArea(kind="bounds", bounds=(west, 0.1, east, 0.3))
+        spec = TemporalMapSpec(
+            source=selection,
+            reduction=TemporalReduction(reducer=metric, cacheOnly=True),
+            area=area,
+            grid=plan_temporal_grid(observations[0], area, limits),
+            unit=interval.unit,
+            timeSupport=interval.time_support,
+            conversionFactor=1,
+            observationCount=len(observations),
+            firstObservation=observations[0].time,
+            lastObservation=observations[-1].time,
+        )
+        directory = tmp_path / name
+        directory.mkdir()
+        create_temporal_map(interval, spec, directory, limits)
+        with (
+            rasterio.open(directory / "result.tif") as raster,
+            rasterio.open(directory / "count.tif") as counts,
+        ):
+            assert raster.width < 32 and raster.transform == counts.transform
+            xy = [(x, 0.2) for x in points]
+            return [pixel[0] for pixel in raster.sample(xy)], [
+                pixel[0] for pixel in counts.sample(xy)
+            ]
+
+    with patch.object(
+        cube_range_cache, "_decode", wraps=cube_range_cache._decode
+    ) as decode:
+        assert display("seam", -1, 1, [-0.75, -0.25, 0.25, 0.75]) == (
+            [723, 719, 5, 6],
+            [2, 1, 2, 2],
+        )
+        assert decode.call_count == 4  # Sums and counts for two of three source tiles.
+        assert display("zoom", 0.01, 0.02, [0.015]) == ([5], [2])
+        assert decode.call_count == 4
+        assert display("east", 127, 129, [127.75, 128.25]) == ([260, 261], [2, 2])
+        assert decode.call_count == 6  # Only the newly exposed middle tile.
+        assert display("maximum", 5, 6, [5.25], "max") == ([20], [2])
+        assert display("return", 5, 6, [5.25]) == ([15], [2])
+        assert decode.call_count == 8
+        both = selection
+        selection = selection.model_copy(
+            update={"end_time": selection.end_time.replace(hour=0)}
+        )
+        assert display("one-hour", 5, 6, [5.25]) == ([10], [1])
+        assert decode.call_count == 10
+        selection = both
+        item["properties"]["updated"] = "2026-12-02T00:00:00Z"
+        assert display("refresh", 5, 6, [5.25]) == ([15], [2])
+        assert decode.call_count == 12
+        prepare_range_cache(descriptor, variable, clear=True)
+        with pytest.raises(RasterConflictError, match="administrator"):
+            display("withdrawn", 5, 6, [5.25])

@@ -14,6 +14,7 @@ export class TemporalScrubber {
      * @param {(key:string,time:string,signal:AbortSignal)=>Promise<(()=>void)|null>} actions.prepare Prepare a publication and its viewport tiles.
      * @param {HTMLButtonElement} actions.openButton Map-corner button that reopens a collapsed timeline.
      * @param {()=>boolean} [actions.canCalculateRange] Whether this map offers the period-map tool.
+     * @param {()=>import("../map-tiles.js").MapViewport|null} [actions.viewport] Visible area for timeline calculations.
      * @param {(request:Object,report:Function,signal:AbortSignal)=>Promise<Object>} [actions.calculateRange] Run a cached range and report progress.
      * @param {(key:string,result:Object,label:string,signal:AbortSignal)=>Promise<void>} [actions.showRange] Display the result in the chosen cube row.
      * @param {(key:string)=>void} [actions.restoreObservation] Restore the observation in that cube row.
@@ -134,6 +135,11 @@ export class TemporalScrubber {
         if (!cubes.some(layer => layer.key === this.preferredLayerKey)) this.preferredLayerKey = null;
         this.#chooseLayer();
     }
+
+    /** Update applied ranges for the new area even when the timeline is collapsed.
+     * @return {void}
+     */
+    viewportChanged() { this.range.viewportChanged(); }
 
     /** Report what has actually drawn in the viewport, independently of publication.
      * @param {{phase:string}} status Current drawing status.

@@ -146,7 +146,13 @@ def get_temporal_observations(
                 raise RasterConflictError(UNAVAILABLE)
             catalog = Path(connection.execute("PRAGMA database_list").fetchone()[2])
         observations = read_archive_observations(
-            root, connection, selection.variable, condition, parameters, catalog
+            root,
+            connection,
+            selection.variable,
+            condition,
+            parameters,
+            catalog,
+            item["properties"].get("updated"),
         )
     if isinstance(selection, TemporalRasterSelection) and not observations:
         raise RasterConflictError(
@@ -162,6 +168,7 @@ def read_archive_observations(
     condition: str = "1",
     parameters: tuple[float, ...] = (),
     catalog: Path | None = None,
+    catalog_updated: str | None = None,
 ) -> tuple[TemporalObservation, ...]:
     """Locate ordered, confined GeoTIFF observations in an opened producer archive.
 
@@ -172,6 +179,7 @@ def read_archive_observations(
         condition: Internal SQL selection on observation time.
         parameters: Bound times for that selection.
         catalog: Authorized cache index to carry into a label-based range read.
+        catalog_updated: Publication time of the admitted temporal Item, when present.
 
     Returns:
         Native metadata in chronological order.
@@ -209,6 +217,7 @@ def read_archive_observations(
                 nodata=None if nodata is None else float(nodata),
                 cyclic_x=cyclic_x,
                 range_catalog=catalog,
+                catalog_updated=catalog_updated,
             )
         )
     return tuple(observations)

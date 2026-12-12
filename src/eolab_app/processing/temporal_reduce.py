@@ -21,6 +21,7 @@ from eolab_app.bounded_vector import PolygonRasterizer
 from eolab_app.cube_range_cache import TILE, UNAVAILABLE, cached_windows
 from eolab_app.execution.bounded_process import ProcessResultWriter
 from eolab_app.processing.aggregate_models import RasterAggregateLimits
+from eolab_app.processing.aggregate_windows import find_raster_block_bounds
 from eolab_app.processing.artifact_manifest import ProducedFile
 from eolab_app.processing.artifacts import write_progress
 from eolab_app.processing.model_result_contracts import RasterResultGrid
@@ -39,6 +40,7 @@ from eolab_app.processing.temporal_models import (
 )
 from eolab_app.raster.source_contract import read_native_raster_window
 from eolab_app.raster.source_models import TemporalIntervalSelection
+from eolab_app.raster.tile_cache import open_tile_cache
 from eolab_app.raster.temporal import (
     ResolvedTemporalInterval,
     TemporalObservation,
@@ -367,6 +369,83 @@ def _reduce_streaming_batch(
     return tuple(reduced)
 
 
+def _range_tiles(
+    interval: ResolvedTemporalInterval,
+    spec: TemporalMapSpec,
+    parts: tuple[Window, ...],
+    limits: RasterAggregateLimits,
+    record_read: Callable[[], None],
+) -> Iterator[tuple[Window, NDArray[np.float64], NDArray[np.uint64]]]:
+    """Assemble a map rectangle from reusable tiles in original cube coordinates.
+
+    Args:
+        interval: Authorized observations with the prepared summary index.
+        spec: Requested statistic and crop in the selected longitude view.
+        parts: Native source rectangles in display order, split at the seam.
+        limits: Shared tile storage and retention settings.
+        record_read: Advance progress once per intersecting producer tile.
+
+    Yields:
+        Clipped statistic and valid-count arrays in the planned longitude view.
+
+    Raises:
+        ProcessingError: The published summaries are unavailable or incomplete.
+    """
+    first = interval.observations[0]
+    if first.range_catalog is None:
+        raise ProcessingError("range_cache_unavailable", UNAVAILABLE, 409)
+    times = tuple(int(obs.time.timestamp()) for obs in interval.observations)
+    identity = [
+        "cube-range-v1",
+        spec.source.model_dump(mode="json"),
+        first.catalog_updated,
+        times,
+        spec.reduction.reducer,
+    ]
+    left = spec.grid.window[0]
+    with open_tile_cache(
+        limits.tile_cache_path,
+        identity,
+        limits.calculation_cache_capacity,
+        limits.calculation_cache_ttl_seconds,
+    ) as cache:
+        for part in parts:
+            try:
+                for tile, values, counts in cached_windows(
+                    first.range_catalog,
+                    spec.source.variable,
+                    times,
+                    spec.reduction.reducer,
+                    crop=part,
+                    cache=cache,
+                ):
+                    section = tile.intersection(part)
+                    local = Window(
+                        section.col_off - tile.col_off,
+                        section.row_off - tile.row_off,
+                        section.width,
+                        section.height,
+                    ).toslices()
+                    target = Window(
+                        left + section.col_off - part.col_off,
+                        section.row_off,
+                        section.width,
+                        section.height,
+                    )
+                    record_read()
+                    yield target, values[local], counts[local]
+            except (FloatingPointError, OverflowError) as error:
+                raise ProcessingError(
+                    "numerical_error",
+                    "The temporal statistic exceeds float64 arithmetic.",
+                ) from error
+            except (ValueError, sqlite3.Error, zlib.error) as error:
+                raise ProcessingError(
+                    "range_cache_unavailable", UNAVAILABLE, 409
+                ) from error
+            left += int(part.width)
+
+
 def _reduce_windows(
     interval: ResolvedTemporalInterval,
     spec: TemporalMapSpec,
@@ -393,24 +472,6 @@ def _reduce_windows(
         rasterio.errors.RasterioError: If a native TIFF cannot be opened or read.
     """
     try:
-        if spec.reduction.cacheOnly:
-            catalog = interval.observations[0].range_catalog
-            if catalog is None:
-                raise ProcessingError("range_cache_unavailable", UNAVAILABLE, 409)
-            try:
-                for result in cached_windows(
-                    catalog,
-                    spec.source.variable,
-                    tuple(int(obs.time.timestamp()) for obs in interval.observations),
-                    spec.reduction.reducer,
-                ):
-                    record_read()
-                    yield result
-            except (ValueError, sqlite3.Error, zlib.error) as error:
-                raise ProcessingError(
-                    "range_cache_unavailable", UNAVAILABLE, 409
-                ) from error
-            return
         if spec.reduction.reducer in {"median", "percentile"}:
             percentile = (
                 50.0
@@ -513,15 +574,10 @@ def create_temporal_map(
     stage = directory / "statistic-stage.tif"
     count_stage = directory / "count-stage.tif"
     valid_pixels = count_pixels = 0
-    total_reads = (
-        ((grid.width + TILE - 1) // TILE) * ((grid.height + TILE - 1) // TILE)
-        if spec.reduction.cacheOnly
-        else len(interval.observations) * grid.tileCount
-    )
+    total_reads = len(interval.observations) * grid.tileCount
     progress_unit = "map tiles" if spec.reduction.cacheOnly else "raster reads"
     completed_reads = ordered_pixels = 0
     last_read_progress = last_ordering_progress = 0.0
-    write_progress(directory, "reducing", 0, total_reads, unit=progress_unit)
 
     def record_read() -> None:
         """Count a completed observation-window read and throttle its updates.
@@ -575,12 +631,26 @@ def create_temporal_map(
     ):
         source = stack.enter_context(TemporalRasterDataset(interval.observations[0]))
         source.prepare_column_view(grid.columnRotation)
+        if spec.reduction.cacheOnly:
+            parts = source.source_windows(crop)
+            total_reads = 0
+            for part in parts:
+                left, top, right, bottom = find_raster_block_bounds(part, (TILE, TILE))
+                total_reads += (right - left) * (bottom - top)
+            windows = _range_tiles(interval, spec, parts, limits, record_read)
+        else:
+            windows = _reduce_windows(
+                interval, spec, directory, record_read, record_ordering
+            )
+        write_progress(directory, "reducing", 0, total_reads, unit=progress_unit)
         tools = prepare_raster_area_tools(source, spec.area, limits)
         polygons = tools.selected_polygons
         if isinstance(polygons, PolygonRasterizer):
             stack.callback(polygons.close)
         mask = stack.enter_context(
-            temporary_polygon_mask(source, crop, polygons, directory, limits)
+            temporary_polygon_mask(
+                source, crop, polygons, directory, limits, all_touched=spec.all_touched
+            )
         )
         if isinstance(polygons, PolygonRasterizer):
             polygons.close()
@@ -607,9 +677,7 @@ def create_temporal_map(
             count_raster.set_band_unit(1, "observations")
             statistic.update_tags(1, units=spec.unit, reducer=spec.reduction.reducer)
             count_raster.update_tags(1, units="observations")
-            for window, values, counts in _reduce_windows(
-                interval, spec, directory, record_read, record_ordering
-            ):
+            for window, values, counts in windows:
                 output_window = Window(
                     window.col_off - crop.col_off,
                     window.row_off - crop.row_off,
@@ -679,7 +747,7 @@ def create_temporal_map(
             if spec.reduction.reducer == "precipitation_total"
             else "equal observations"
         ),
-        "allTouched": False,
+        "allTouched": spec.all_touched,
         "standardDeviation": "population",
         "percentileMethod": "linear",
         "createdAt": datetime.now(timezone.utc).isoformat(),

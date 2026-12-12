@@ -1343,6 +1343,7 @@ async def run_processing_worker() -> None:
                     uploads=uploads,
                     upload_storage=uploads.storage,
                     cleanup_operation_files=cleanup_habitat_inputs,
+                    tile_cache_path=settings.processing_data_path / "map-tiles.sqlite",
                     operation_settings={
                         HABITAT_INPUT_MAP_OPERATION: habitat_input_runtime,
                         HABITAT_CONDITION_OPERATION: habitat_input_runtime,
