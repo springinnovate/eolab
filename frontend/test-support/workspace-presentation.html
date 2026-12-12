@@ -1049,6 +1049,14 @@
         const visibleScaleLabels = () => [...legend.root.querySelectorAll(".map-layer-legend-values > span")]
           .filter(element => element.checkVisibility()).map(element => element.textContent).join(",");
         check(visibleScaleLabels() === "1,20", "With twenty included rasters the scale must end at twenty matches");
+        const panel = by("heat-map-page");
+        const layers = [...by("heat-layers").querySelectorAll('input[type="checkbox"]')];
+        check(layers.length === 20 && layers.every((input, index) => input.getAttribute("aria-label") === "Include Raster " + index),
+          "All twenty heat map layers must appear in map order in a single list");
+        check(![...panel.querySelectorAll("button")].some(button => ["Previous", "Next"].includes(button.textContent.trim())),
+          "The heat map must not require page navigation");
+        checkScrollRegion(panel, "Heat map");
+        check(isReachable(layers.at(-1)), "Scrolling the heat map must expose the last layer's checkbox");
         by("heat-minimum").value = "all";
         by("heat-minimum").dispatchEvent(new Event("change", {bubbles: true}));
         await settleLayout();
