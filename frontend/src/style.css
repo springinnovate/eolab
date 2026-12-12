@@ -4008,14 +4008,40 @@ article.raster-histogram-summary {
   border-color: color-mix(in srgb, var(--brand) 45%, var(--border-2));
 }
 
+.paired-histogram-frame {
+  position: relative;
+  container-type: inline-size;
+  border: 1px solid var(--border-2);
+  border-radius: 5px;
+  background: var(--surface-2);
+}
+.paired-histogram-frame:has(svg.raster-bivariate-histogram[hidden]),
+.paired-zoom-actions:empty { display: none; }
+.paired-histogram-frame:has(#raster-bivariate-sliders:not([hidden], :empty)) {
+  --zoom-margin: 34px;
+  padding: var(--zoom-margin) var(--zoom-margin) 0 0;
+}
+.paired-zoom-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: 4px 10px;
+}
+.raster-bivariate-statistics > .raster-histogram-heading { flex-wrap: wrap; }
+#raster-bivariate-zoom { margin-inline-start: auto; }
+.paired-zoom-actions .secondary-button { margin: 0; padding: 3px 7px; font-size: 0.8rem; }
+.paired-zoom-actions [role="status"]:not(:empty) {
+  flex-basis: 100%;
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+}
+.paired-zoom-actions [role="status"]:empty { display: none; }
 .raster-bivariate-histogram {
   display: block;
   width: 100%;
   height: auto;
   overflow: visible;
-  border: 1px solid var(--border-2);
-  border-radius: 5px;
-  background: var(--surface-2);
 }
 
 .raster-bivariate-plot {
@@ -4106,7 +4132,7 @@ article.raster-histogram-summary {
 
 .raster-bivariate-axis-label {
   fill: var(--text-2);
-  font: 17px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: clamp(17px, 38px - 4.8cqw, 27px)/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .raster-bivariate-axis-title {
@@ -5719,22 +5745,85 @@ article.raster-histogram-summary {
 }
 .histogram-navigator {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
   width: 100%;
-  row-gap: 2px;
   align-items: center;
   min-width: 0;
 }
+.histogram-zoom-toggle { grid-area: 2 / 3; }
+.histogram-navigator > .histogram-overview-ticks { display: contents; }
+.histogram-navigator > .histogram-overview-ticks > * { grid-row: 2; }
+.histogram-navigator > .histogram-overview-ticks span:first-child { padding-inline-start: 9px; }
+.histogram-navigator > .histogram-overview-ticks span:last-child { grid-column: 4; padding-inline-end: 9px; }
+.histogram-navigator[data-axis] {
+  position: absolute;
+  width: var(--plot-size);
+  z-index: 1;
+}
+.histogram-navigator[data-axis=x] { left: var(--plot-start); top: 5px; }
+.histogram-navigator[data-axis=y] {
+  left: calc(100cqw + 3px);
+  top: calc(var(--plot-bottom) + var(--zoom-margin));
+  transform-origin: 0 0;
+  transform: rotate(-90deg);
+}
+.histogram-navigator[data-axis=y] .histogram-overview svg { transform: scaleY(-1); }
+.histogram-navigator[data-axis=y] :is(.histogram-grip-minimum, .histogram-grip-maximum) { cursor: ns-resize; }
+.histogram-navigator[data-axis] .histogram-overview { margin-inline: 0; }
+.histogram-navigator[data-axis]:is(:hover, :has(:focus-visible, :active))::before {
+  content: attr(data-low);
+}
+.histogram-navigator[data-axis]:is(:hover, :has(:focus-visible, :active))::after {
+  content: attr(data-high);
+}
+.histogram-navigator[data-axis]::before, .histogram-navigator[data-axis]::after {
+  position: absolute;
+  max-width: 42px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+  font: 0.78rem/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.histogram-navigator[data-axis=x]::before { right: calc(100% + 15px); }
+.histogram-navigator[data-axis=x]::after { left: calc(100% + 15px); }
+.histogram-navigator[data-axis=y]::before { left: -22px; transform: translateX(-50%) rotate(90deg); }
+.histogram-navigator[data-axis=y]::after { left: calc(100% + 22px); transform: translateX(-50%) rotate(90deg); }
 .histogram-overview {
+  /* Keep room for panning even when the handles are very close together. */
+  --grip-inset: min(7px, (100% - var(--window-left) - var(--window-right)) / 4);
+  grid-column: 1 / -1;
   position: relative;
-  height: 30px;
-  margin-inline: 10px;
-  border: 1px solid var(--border-1);
-  border-radius: var(--radius);
-  background: var(--surface-3);
+  height: 26px;
+  margin-inline: 16px;
   touch-action: none;
 }
-.histogram-overview svg { display: block; width: 100%; height: 100%; fill: var(--text-3); }
+.histogram-overview svg {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: var(--text-3);
+  opacity: 0;
+  pointer-events: none;
+}
+.histogram-overview::before, .histogram-grip-pan::after {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto;
+  transform: translateY(-50%);
+  height: 4px;
+  border-radius: var(--radius);
+  background: var(--border-1);
+  pointer-events: none;
+}
+.histogram-overview:is(:hover, :has(:focus-visible, :active))::before {
+  height: 100%;
+  background: var(--surface-3);
+}
+.histogram-overview:is(:hover, :has(:focus-visible, :active)) svg { opacity: 0.5; }
 .histogram-grip {
   position: absolute;
   inset-block: 0;
@@ -5746,59 +5835,57 @@ article.raster-histogram-summary {
   touch-action: none;
 }
 .histogram-grip-pan {
-  container: histogram-window / inline-size;
-  z-index: 2;
+  z-index: 1;
   left: var(--window-left);
   right: var(--window-right);
-  border: 1px solid var(--brand);
-  background: color-mix(in srgb, var(--brand) 17%, transparent);
   cursor: grab;
+}
+.histogram-grip-pan::after { background: var(--brand); }
+.histogram-overview:is(:hover, :has(:focus-visible, :active)) .histogram-grip-pan::after {
+  height: 100%;
+  background: color-mix(in srgb, var(--brand) 17%, transparent);
+  box-shadow: inset 0 0 0 1px var(--brand);
 }
 .histogram-grip-pan:active { cursor: grabbing; }
 .histogram-grip-minimum, .histogram-grip-maximum {
-  z-index: 1;
-  width: 12px;
+  z-index: 2;
+  width: 22px;
   cursor: ew-resize;
 }
-.histogram-grip-minimum { left: var(--window-left); transform: translateX(-80%); }
-.histogram-grip-maximum { right: var(--window-right); transform: translateX(80%); }
+.histogram-grip-minimum { left: calc(var(--window-left) + var(--grip-inset)); transform: translateX(-100%); }
+.histogram-grip-maximum { right: calc(var(--window-right) + var(--grip-inset)); transform: translateX(100%); }
 .histogram-grip-minimum::after, .histogram-grip-maximum::after {
   content: "";
   position: absolute;
-  inset-block: 2px;
-  width: 5px;
-  border: 1px solid var(--surface-2);
-  border-radius: 2px;
-  background: var(--brand);
+  box-sizing: border-box;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--brand);
+  border-radius: 50%;
+  background: var(--surface-2);
 }
 .histogram-grip-minimum::after { right: 0; }
 .histogram-grip-maximum::after { left: 0; }
-.histogram-pan-tab {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: 15px;
-  height: 9px;
-  border: 1px solid var(--brand);
-  border-radius: 2px;
-  background: repeating-linear-gradient(90deg, var(--surface-2) 0 3px, var(--brand) 3px 4px);
+.histogram-overview:is(:hover, :has(:focus-visible, :active)) :is(.histogram-grip-minimum, .histogram-grip-maximum)::after {
+  height: 90%;
+  border-radius: 4px;
 }
-.histogram-overview[data-full="true"] .histogram-pan-tab { display: none; }
-@container histogram-window (max-width: 32px) {
-  .histogram-pan-tab { top: auto; bottom: -3px; transform: translateX(-50%); }
+@media (prefers-reduced-motion: no-preference) {
+  .histogram-overview::before, .histogram-grip::after { transition: height 120ms, border-radius 120ms, background-color 120ms; }
+  .histogram-overview svg { transition: opacity 120ms; }
 }
 .histogram-overview-ticks {
-  grid-column: 1;
-  grid-row: 2;
-  display: grid;
-  grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
-  align-items: center;
-  padding-inline: 9px;
-  gap: 3px;
-  font-size: 10px;
+  font-size: 0.78rem;
 }
 .histogram-overview-ticks span:last-child { text-align: end; }
+.histogram-range-popover .histogram-overview-ticks {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 0 6px;
+  font-size: 0.8rem;
+}
 .histogram-overview-ticks span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .histogram-range-fields {
   display: grid;
@@ -5831,10 +5918,15 @@ article.raster-histogram-summary {
 .histogram-range-status:empty { display: none; }
 .histogram-range-fields input[aria-invalid="true"] { border-color: var(--status-danger); }
 @media (pointer: coarse) {
+  .paired-histogram-frame:has(#raster-bivariate-sliders:not([hidden], :empty)) { --zoom-margin: 44px; }
+  .histogram-navigator[data-axis=x] { top: 9px; }
+  .histogram-navigator[data-axis=y] { left: calc(100cqw + 9px); }
   .histogram-overview { margin-inline: 20px; }
-  .histogram-overview-ticks { padding-block-start: 4px; }
-  .histogram-grip::before { content: ""; position: absolute; inset: -11px 0; }
+  .histogram-navigator:not([data-axis]) { row-gap: 9px; }
+  .histogram-grip::before { content: ""; position: absolute; inset: -9px 0; }
   .histogram-grip-minimum, .histogram-grip-maximum { width: 24px; }
+  .histogram-grip-minimum::before { left: -10px; }
+  .histogram-grip-maximum::before { right: -10px; }
 }
 article.raster-histogram-summary:has(> .histogram-statistics-menu) { grid-template-columns: minmax(0,1fr) auto; }
 article.raster-histogram-summary > * { grid-column: 1 / -1; }

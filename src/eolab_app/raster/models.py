@@ -284,6 +284,34 @@ class CatalogRasterStatisticsRequest(CatalogRasterRequest, RasterStatisticsArea)
     """Identify a catalog raster and its explicit sampling area."""
 
 
+class PairedHistogramWindow(BaseModel):
+    """Inclusive display limits for the values of both rasters in a paired sample.
+
+    Attributes:
+        x: Lower and upper limits for the horizontal reference raster.
+        y: Lower and upper limits for the aligned vertical raster.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: tuple[FiniteFloat, FiniteFloat]
+    y: tuple[FiniteFloat, FiniteFloat]
+
+    @model_validator(mode="after")
+    def require_increasing_limits(self) -> "PairedHistogramWindow":
+        """Require a positive span on both continuous axes.
+
+        Returns:
+            The requested value window.
+
+        Raises:
+            ValueError: If either interval is empty or reversed.
+        """
+        if self.x[0] >= self.x[1] or self.y[0] >= self.y[1]:
+            raise ValueError("Each minimum must be below its maximum.")
+        return self
+
+
 class CatalogRasterPairRequest(BaseModel):
     """Identify ordered X and Y catalog rasters and their sampling area.
 
@@ -301,12 +329,16 @@ class CatalogRasterPairRequest(BaseModel):
             instead of rectangular bounds.
         sampling_box: Optional kilometer-based geodesic box, exclusive of other areas.
         polygon_area: Optional temporary browser-owned polygon reference.
+        histogram_window: Optional X and Y limits for an additional count on the same sample.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     x_raster: CatalogRasterRequest = Field(alias="xRaster")
     y_raster: CatalogRasterRequest = Field(alias="yRaster")
+    histogram_window: PairedHistogramWindow | None = Field(
+        default=None, alias="histogramWindow"
+    )
     selected_bounds: Wgs84Bounds | None = Field(
         default=None,
         alias="selectedBounds",
@@ -502,6 +534,8 @@ class RasterPairedStatistics(BaseModel):
         y_minimum: Minimum valid paired Y value.
         y_maximum: Maximum valid paired Y value.
         histogram: Fixed 32-by-32 paired histogram with marginals.
+        window_histogram: Counts inside both requested value ranges, including
+            their upper limits. Percentages still use the full paired sample.
     """
 
     scope: Literal[
@@ -535,6 +569,9 @@ class RasterPairedStatistics(BaseModel):
     y_minimum: FiniteFloat = Field(alias="yMinimum")
     y_maximum: FiniteFloat = Field(alias="yMaximum")
     histogram: RasterPairedHistogram
+    window_histogram: RasterPairedHistogram | None = Field(
+        default=None, alias="windowHistogram", exclude_if=_exclude_none_from_response
+    )
 
     @model_validator(mode="after")
     def require_paired_provenance(self) -> "RasterPairedStatistics":

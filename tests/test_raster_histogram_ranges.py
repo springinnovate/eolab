@@ -6,6 +6,7 @@ import numpy
 import pytest
 from rasterio.transform import from_origin
 
+from eolab_app.raster.models import PairedHistogramWindow
 from eolab_app.raster.paired_statistics import read_raster_paired_statistics
 from eolab_app.raster.statistics import read_raster_statistics
 from eolab_app.sampling_area import WholeRasterSamplingArea
@@ -32,6 +33,37 @@ SAMPLE_VALUES = [
     pytest.param((-FLOAT64_MAXIMUM, 0.0, FLOAT64_MAXIMUM), id="full-finite-span"),
     pytest.param((1.0, 2.0, 3.0), id="ordinary"),
 ]
+
+
+def test_paired_window_recounts_inside_one_bin_and_keeps_the_pairing(
+    tmp_path: Path,
+) -> None:
+    """Distinguish closely spaced pairs and reject ranges that cannot form a grid.
+
+    Args:
+        tmp_path: Directory for two aligned raster fixtures.
+    """
+    x_source = write_source(tmp_path / "x.tif", numpy.array([[0.0, 1, 2, 3, 1000]]))
+    y_source = write_source(tmp_path / "y.tif", numpy.array([[0.0, 3, 1, 2, 1000]]))
+    sample = read_raster_paired_statistics(x_source, y_source, None)
+    assert sample.histogram.counts[0][0] == 4
+    result = sample.with_histogram_window(PairedHistogramWindow(x=(1, 2), y=(1, 3)))
+    histogram = result.window_histogram
+    assert histogram.counts[31][0] == histogram.counts[0][31] == 1
+    assert sum(histogram.x_marginal_counts) == sum(histogram.y_marginal_counts) == 2
+    empty = sample.with_histogram_window(PairedHistogramWindow(x=(1, 2), y=(1.5, 2.5)))
+    assert sum(empty.window_histogram.x_marginal_counts) == 0
+    assert result.model_dump(by_alias=True).keys() == sample.model_dump(
+        by_alias=True
+    ).keys() | {"windowHistogram"}
+    with pytest.raises(ValueError, match="minimum"):
+        PairedHistogramWindow(x=(1, 1), y=(1, 3))
+    with pytest.raises(ValueError, match="full histogram"):
+        sample.with_histogram_window(PairedHistogramWindow(x=(-1, 2), y=(1, 3)))
+    with pytest.raises(ValueError, match="wider"):
+        sample.with_histogram_window(
+            PairedHistogramWindow(x=(1, numpy.nextafter(1.0, 2.0)), y=(1, 3))
+        )
 
 
 @pytest.mark.parametrize("values", SAMPLE_VALUES)

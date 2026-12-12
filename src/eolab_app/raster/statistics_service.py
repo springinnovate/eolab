@@ -46,6 +46,7 @@ from eolab_app.raster.models import (
     RasterStatisticsCacheKey,
 )
 from eolab_app.raster.paired_statistics import (
+    PairedRasterSample,
     RASTER_PAIRED_STATISTICS_ALGORITHM,
     raster_paired_statistics_policy_parameters,
     read_raster_paired_statistics,
@@ -487,7 +488,7 @@ class RasterStatisticsService:
         """Compare original data while holding both source access scopes.
 
         Args:
-            request: Ordered raster references and optional sampling area.
+            request: Ordered raster references, sampling area and optional value window.
             owner: Server-derived session hash for a private raster or polygon area.
             upload_owner: Browser hash for uploaded rasters and polygon selections.
 
@@ -509,9 +510,17 @@ class RasterStatisticsService:
             sampling_area = await stack.enter_async_context(
                 self._open_sampling_area(request, owner, upload_owner)
             )
-            return await self._get_authorized_paired_statistics(
+            result = await self._get_authorized_paired_statistics(
                 request, x, y, sampling_area
             )
+            if request.histogram_window is None:
+                return result
+            try:
+                return cast(PairedRasterSample, result).with_histogram_window(
+                    request.histogram_window
+                )
+            except ValueError as error:
+                raise RasterConflictError(str(error)) from error
 
     async def _get_authorized_paired_statistics(
         self,

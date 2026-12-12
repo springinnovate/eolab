@@ -395,6 +395,14 @@ test("zoom inputs debounce, repaint counted bins, and reject stale windows", asy
     assert.equal(requests.length, 0);
     t.mock.timers.tick(1);
     assert.deepEqual(requests[0].range, [2, 5]);
+    const toggle = nav.root.children.find(child => child.textContent === "Hide zoom");
+    toggle.dispatchEvent(new Event("click"));
+    assert.equal(nav.track.hidden, true);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    toggle.dispatchEvent(new Event("click"));
+    assert.equal(nav.track.hidden, false);
+    assert.deepEqual(nav.range, [2, 5]);
+    assert.equal(requests[0].signal.aborted, false);
     assert.equal(requests[0].sample, RASTER_STATISTICS);
     max.value = "6";
     max.dispatchEvent(new Event("input"));

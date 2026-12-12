@@ -40,6 +40,32 @@ function pairedResponse() {
   };
 }
 
+test("paired zoom checks both inclusive ranges and the counts in the returned window", async () => {
+  const limits = {x: [3.5, 4], y: [9, 9.5]};
+  const data = pairedResponse();
+  data.windowHistogram = {
+    ...data.histogram,
+    xEdges: Array.from({length: 33}, (_, i) => 3.5 + i / 64),
+    yEdges: Array.from({length: 33}, (_, i) => 9 + i / 64),
+    counts: Array.from({length: 32}, () => Array(32).fill(0)),
+    xMarginalCounts: Array(32).fill(0),
+    yMarginalCounts: Array(32).fill(0),
+  };
+  const load = () => loadRasterPairedStatistics(
+    X_ITEM, Y_ITEM, {kind: "wholeOverlap"}, new AbortController().signal,
+    async (_url, options) => {
+      assert.deepEqual(JSON.parse(options.body).histogramWindow, limits);
+      return Response.json(data);
+    }, limits,
+  );
+  assert.equal((await load()).pairedSampleCount, 1);
+  data.windowHistogram.counts[0][0] = 1;
+  await assert.rejects(load(), /histogram totals/);
+  data.windowHistogram.counts[0][0] = 0;
+  data.windowHistogram.yEdges[32] = 9.6;
+  await assert.rejects(load(), /window/);
+});
+
 test("paired statistics request sends only two catalog identities and area", async () => {
   let request = null;
   const signal = new AbortController().signal;

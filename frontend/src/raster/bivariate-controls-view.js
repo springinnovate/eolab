@@ -1,5 +1,6 @@
 /** Focused presentation for bivariate map controls and paired histograms. */
 import { createHistogramAxis } from "./histogram-axis-scale.js";
+import { PairedHistogramControls } from "./paired-histogram-controls.js";
 import { requireRasterControl } from "./required-control.js";
 import {
     BIVARIATE_RASTER_PALETTES,
@@ -303,6 +304,17 @@ export class BivariateRasterControlsView {
             "#raster-bivariate-histogram"
         );
         this.axes = null;
+        this.zoom = null;
+        this.zoomHosts = {
+            sliders: requireRasterControl(documentContext, "#raster-bivariate-sliders"),
+            toolbar: requireRasterControl(documentContext, "#raster-bivariate-zoom"),
+            limits: requireRasterControl(documentContext, "#raster-bivariate-limits"),
+        };
+        const {style} = this.zoomHosts.sliders;
+        style.setProperty("--plot-start", (100 * HISTOGRAM_PLOT_X / HISTOGRAM_VIEWBOX_WIDTH) + "cqw");
+        style.setProperty("--plot-size", (100 * HISTOGRAM_PLOT_SIZE / HISTOGRAM_VIEWBOX_WIDTH) + "cqw");
+        style.setProperty("--plot-bottom", (100 * (HISTOGRAM_PLOT_Y + HISTOGRAM_MARKER_TOP_MARGIN +
+            HISTOGRAM_PLOT_SIZE) / HISTOGRAM_VIEWBOX_WIDTH) + "cqw");
         this.histogramSummary = requireRasterControl(
             documentContext,
             "#raster-bivariate-histogram-summary"
@@ -383,6 +395,7 @@ export class BivariateRasterControlsView {
 
     /** Remove every direct listener installed by {@link bind}. @return {void} */
     unbind() {
+        this.#clearZoom();
         this.mode.removeEventListener("change", this.boundModeChange);
         this.palette.removeEventListener("change", this.boundPaletteChange);
         this.sheetPalette.removeEventListener("change", this.boundPaletteChange);
@@ -511,6 +524,7 @@ export class BivariateRasterControlsView {
      * @return {void}
      */
     setStatisticsLoading(message) {
+        this.#clearZoom();
         this.statisticsIsCurrent = false;
         this.rangePreviews = { x: null, y: null };
         this.#renderThresholdMarkers();
@@ -527,6 +541,7 @@ export class BivariateRasterControlsView {
      * @return {void}
      */
     renderStatisticsError(error, canRetry) {
+        this.#clearZoom();
         this.statisticsIsCurrent = false;
         this.rangePreviews = { x: null, y: null };
         this.#renderThresholdMarkers();
@@ -543,18 +558,49 @@ export class BivariateRasterControlsView {
      * @return {void}
      */
     renderStatistics(statistics, presentation) {
-        this.statistics = statistics;
         this.statisticsIsCurrent = true;
         this.labels = presentation;
+        if (this.zoom?.sample !== statistics) {
+            this.#clearZoom();
+            this.zoom = new PairedHistogramControls(
+                this.documentContext, this.zoomHosts, statistics, presentation,
+                (limits, signal) => this.handlers.onLoadPairedHistogramWindow(statistics, limits, signal),
+                histogram => this.#displayHistogram(statistics, histogram)
+            );
+            this.#displayHistogram(statistics, statistics.histogram);
+        } else {
+            this.#drawStatistics();
+        }
+    }
+
+    /** Discard the old sample's sliders and any scheduled or in-flight recount.
+     * @return {void}
+     */
+    #clearZoom() {
+        this.zoom?.dispose();
+        this.zoom = null;
+    }
+
+    /** Fit the axes to the visible bins and keep percentages relative to the full sample.
+     * @param {Object} sample Full authorized paired sample.
+     * @param {Object} histogram Complete matrix and marginals within the displayed ranges.
+     * @return {void}
+     */
+    #displayHistogram(sample, histogram) {
+        this.statistics = {...sample, histogram};
+        this.inView = histogram.xMarginalCounts.reduce((sum, count) => sum + count, 0);
         this.axes = {};
         for (const axis of ["x", "y"]) {
             const distribution = {
-                edges: statistics.histogram[axis + "Edges"],
-                counts: statistics.histogram[axis + "MarginalCounts"],
-                total: statistics.pairedSampleCount,
+                edges: histogram[axis + "Edges"],
+                counts: histogram[axis + "MarginalCounts"],
+                total: sample.pairedSampleCount,
             };
             this.axes[axis] = createHistogramAxis(distribution);
-            this.axes[axis + "Frequency"] = createHistogramAxis({...distribution, frequency: true});
+            this.axes[axis + "Frequency"] = createHistogramAxis({
+                ...distribution, frequency: true,
+                counts: this.inView ? distribution.counts : sample.histogram[axis + "MarginalCounts"],
+            });
         }
         this.#drawStatistics();
     }
@@ -589,7 +635,7 @@ export class BivariateRasterControlsView {
             )}. ${statistics.pairedSampleCount.toLocaleString()} paired ` +
             `pixels. ${provenance}; the vertical raster uses nearest-neighbor ` +
             "alignment. " +
-            `Densest bin: ${highestDescription}. ` +
+            (this.inView ? `Densest bin: ${highestDescription}. ` : "No paired pixels in these ranges. ") +
             `Displayed X: ${formatRange(xAxis.minimum, xAxis.maximum, presentation.xUnit)} (${xAxis.scale}); ` +
             `Y: ${formatRange(yAxis.minimum, yAxis.maximum, presentation.yUnit)} (${yAxis.scale}).`;
         const xAxisTitleLines = wrapAxisTitle(formatRasterLabelWithUnit(presentation.xLabel, presentation.xUnit) + (xAxis.scale === "log" ? " · log" : ""));
@@ -1031,12 +1077,13 @@ export class BivariateRasterControlsView {
         this.histogram.removeAttribute("aria-busy");
         this.histogram.removeAttribute("hidden");
         this.histogramSummary.textContent =
-            `Densest · ${this.#compactCellDescription(
+            this.inView ? `Densest · ${this.#compactCellDescription(
                 highest.xBin,
                 highest.yBin,
                 highest.count
-            )}`;
+            )}` : "No paired pixels in these ranges. Expand a range or reset both axes.";
         this.statisticsStatus.textContent =
+            (histogram === this.zoom.sample.histogram ? "" : this.inView.toLocaleString() + " of ") +
             `${statistics.pairedSampleCount.toLocaleString()} paired pixels · ` +
             `${statistics.approximate ? "approximate" : "exact"}`;
         this.retryButton.hidden = true;
@@ -1138,6 +1185,7 @@ export class BivariateRasterControlsView {
 
     /** Clear paired result content while preserving explicit mode controls. @return {void} */
     clearStatistics() {
+        this.#clearZoom();
         this.statistics = null;
         this.statisticsIsCurrent = false;
         this.rangePreviews = { x: null, y: null };
@@ -1281,9 +1329,13 @@ export class BivariateRasterControlsView {
         this.handlers?.onBivariatePaletteChange(event.currentTarget.value);
     }
 
-    /** Forward the deterministic X/Y role swap. @return {void} */
-    #handleSwap() {
-        this.handlers?.onBivariateSwapAxes();
+    /** Restore the visible ranges only if the swapped reference grid is still current.
+     * @return {Promise<void>} Resolves after the fresh pair is available or superseded.
+     */
+    async #handleSwap() {
+        const previous = this.zoom;
+        const sample = await this.handlers?.onBivariateSwapAxes();
+        if (previous && sample && this.zoom?.sample === sample) this.zoom.restoreSwappedRanges(previous);
     }
 
     /** Forward paired-statistics retry. @return {void} */

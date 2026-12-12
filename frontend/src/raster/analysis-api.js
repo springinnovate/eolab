@@ -242,6 +242,8 @@ async function requestRasterStatistics(item, requestDocument, signal, fetchImple
  * @param {AbortSignal} signal Cancellation signal for stale pair intent.
  * @param {typeof globalThis.fetch} [fetchImplementation=globalThis.fetch]
  * Browser fetch implementation.
+ * @param {import("./paired-statistics.js").PairedHistogramWindow|null} [histogramWindow=null]
+ * Inclusive value limits for recounting this pair without changing its full distribution.
  * @return {Promise<Object>} Validated 2D histogram and marginals.
  * @throws {Error} If request or response violates the paired contract.
  */
@@ -250,13 +252,15 @@ export async function loadRasterPairedStatistics(
     yItem,
     samplingArea,
     signal,
-    fetchImplementation = globalThis.fetch
+    fetchImplementation = globalThis.fetch,
+    histogramWindow = null
 ) {
     const normalizedArea = normalizeRasterPairedSamplingArea(samplingArea);
     const requestDocument = {
         xRaster: rasterSourceReference(xItem),
         yRaster: rasterSourceReference(yItem),
     };
+    if (histogramWindow) requestDocument.histogramWindow = histogramWindow;
     if (normalizedArea.kind === "selectedArea") {
         requestDocument.selectedBounds = normalizedArea.selectedBounds;
     }
@@ -286,7 +290,8 @@ export async function loadRasterPairedStatistics(
     }
     return validateRasterPairedStatisticsForSelection(
         await response.json(),
-        normalizedArea
+        normalizedArea,
+        histogramWindow
     );
 }
 

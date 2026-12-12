@@ -1696,10 +1696,15 @@
                 <h3 id="raster-bivariate-statistics-heading">Paired raster histogram</h3>
                 <button class="secondary-button" id="retry-raster-paired-statistics"
                   type="button" hidden>Retry</button>
+                <div class="paired-zoom-actions" id="raster-bivariate-zoom"></div>
               </div>
-              <svg class="raster-bivariate-histogram" id="raster-bivariate-histogram"
-                viewBox="0 0 660 620" preserveAspectRatio="xMinYMin meet"
-                role="group" tabindex="-1" hidden></svg>
+              <div class="paired-histogram-frame">
+                <div id="raster-bivariate-sliders"></div>
+                <svg class="raster-bivariate-histogram" id="raster-bivariate-histogram"
+                  viewBox="0 0 660 620" preserveAspectRatio="xMinYMin meet"
+                  role="group" tabindex="-1" hidden></svg>
+              </div>
+              <div class="paired-zoom-actions" id="raster-bivariate-limits"></div>
               <section class="raster-bivariate-style-ranges" id="raster-bivariate-style-ranges" aria-label="Percentiles and colors">
                 <div id="raster-bivariate-panel" hidden>
                   <div class="raster-bivariate-palette-controls">
