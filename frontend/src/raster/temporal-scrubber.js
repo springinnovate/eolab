@@ -2,7 +2,7 @@
 import {dateParts, drawTimeTicks, setOptions, TimelineDatePicker} from "./timeline-date-picker.js";
 import {TimelineRange} from "./timeline-range.js";
 
-/** @typedef {{key:string,visible:boolean,opacity:number,timeline?:import("./raster-viewer.js").TemporalMapTimeline|null}} TimelineLayer */
+/** @typedef {{key:string,label:string,visible:boolean,opacity:number,timeline?:import("./raster-viewer.js").TemporalMapTimeline|null}} TimelineLayer */
 const PLAYBACK_LOOKAHEAD = 5;
 
 /** Own the map timeline, including the user's preview and the lifetime of buffered frames. */
@@ -207,9 +207,9 @@ export class TemporalScrubber {
         }
         if (!this.expanded) { this.#render(); return; }
         const c = this.controls;
-        setOptions(c.layer, this.layers.map((layer, i) => [layer.key, (this.layers.length > 1 ? (i + 1) + ". " : "") +
-            layer.timeline.name + " · " + layer.timeline.variableLabel]));
+        setOptions(c.layer, this.layers.map(layer => [layer.key, layer.label]));
         c.layer.value = this.layer.key;
+        c.layer.title = this.layer.label;
         if (next.axis && (changedAxis || this.tickWidth !== c.rail.clientWidth)) this.#ticks();
         this.#render();
     }

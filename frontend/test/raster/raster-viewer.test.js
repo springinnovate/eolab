@@ -6367,6 +6367,53 @@ test("editing a raster range keeps it through new polygon histograms until match
     assert.deepEqual(row.adapter.snapshot(row).legend.labels, [0.1, 0.2, 0.3]);
 });
 
+test("annual cube names omit only matching coverage and keep user text separate from the selected year", async t => {
+    const times = ["1900", "1999", "2100"].map(year => year + "-01-01T00:00:00.000Z");
+    const item = temporalItem();
+    const properties = item.properties;
+    properties.title = "Forest cover 1900-2100";
+    properties["eolab:time_labels"] = "year";
+    properties["cube:dimensions"].time.extent = [times[0], times[2]];
+    delete properties["cube:variables"].rain;
+    const h = temporalFixture({loadTimes: async (_item, _variable, month) => ({
+        months: times.map(time => time.slice(0, 7)), month, times: times.filter(time => time.startsWith(month)),
+    })});
+    t.after(() => h.destroy());
+    const row = await h.viewer.showTemporal(item, {variable: "temperature", time: times[1]});
+    const [snapshot] = h.mapLayers.snapshots();
+    assert.equal(snapshot.label, "Forest cover (snapshot at 1999)");
+    assert.equal(snapshot.informationItem.properties.title, "Forest cover 1900-2100");
+    assert.equal(snapshot.sourceName, "Forest cover");
+    h.mapLayers.renameLayer(row.entry.key, "Study 1900-2100");
+    await h.temporalViews[0].handlers.onMonthChange("2100-01");
+    assert.equal(row.entry.label, "Study 1900-2100 (snapshot at 2100)");
+    assert.equal(h.viewer.exportTemporal(row).customName, "Study 1900-2100");
+    h.mapLayers.renameLayer(row.entry.key, null);
+    assert.equal(row.entry.label, "Forest cover (snapshot at 2100)");
+    const baseline = {...item, properties: {...properties, title: "WorldClim 2.1 SSP245 (1981–2010)"}};
+    const other = await h.viewer.showTemporal(baseline, {variable: "temperature", time: times[1]});
+    assert.equal(other.entry.label, "WorldClim 2.1 SSP245 (1981–2010) (snapshot at 1999)");
+    const long = {...item, properties: {...properties, title: "Forest ".repeat(72).trim()}};
+    const longRow = await h.viewer.showTemporal(long, {variable: "temperature", time: times[1]});
+    assert.ok(longRow.entry.label.length <= 512, "Generated names must still fit a calculation input");
+    assert.match(longRow.entry.label, /… \(snapshot at 1999\)$/);
+});
+
+test("monthly snapshots and means use their covered month, including the year before a January end", async t => {
+    const time = "2022-01-01T00:00:00.000Z";
+    const h = temporalFixture({loadTimes: async (_item, _variable, month) => ({months: [month], month, times: [time]})});
+    t.after(() => h.destroy());
+    const item = temporalItem();
+    item.properties["eolab:time_labels"] = "month";
+    const snapshot = await h.viewer.showTemporal(item, {variable: "temperature", time});
+    assert.equal(snapshot.entry.label, "Weather · Temperature (snapshot at January 2022)");
+    const mean = temporalItem();
+    mean.properties["eolab:time_labels"] = "calendar_month";
+    mean.properties["cube:variables"].temperature["eolab:time_support"] = "mean_rate";
+    const row = await h.viewer.showTemporal(mean, {variable: "temperature", time});
+    assert.equal(row.entry.label, "Weather · Temperature (mean value, December 2021)");
+});
+
 test("temporal time changes retain the row and style while late publication cannot replace the new frame", async () => {
     const requests = [];
     const fixture = temporalFixture({publishRaster: (raster, _fetch, signal) => {
@@ -6378,7 +6425,7 @@ test("temporal time changes retain the row and style while late publication cann
         const record = fixture.mapLayers.retainedRecords[0];
         assert.equal(fixture.wmsLayers.length, 0, "pending row creates no WMS requests");
         assert.equal(record.state.item.source.time, "2020-01-01T00:00:00Z");
-        assert.match(record.entry.label, /^Weather · Temperature · .*00:00 UTC$/);
+        assert.match(record.entry.label, /^Weather · Temperature \(snapshot at .*00:00 UTC\)$/);
         assert.equal(record.state.item.capabilities.statistics, true, "analysis does not wait for WMS");
         const appearance = structuredClone(record.adapter.exportSavedState(record));
         appearance.continuous.definition.minimum = -20;
@@ -6401,8 +6448,10 @@ test("temporal time changes retain the row and style while late publication cann
         assert.equal(record.state.rasterStyle.maximum, 20);
         assert.equal(fixture.viewer.exportTemporal(record).temporalSource.time, "2020-01-01T02:00:00Z");
         const source = {kind: "runArtifact", jobId: "a".repeat(32), artifactId: "b".repeat(32)};
+        fixture.mapLayers.renameLayer(record.entry.key, "Station 42");
         fixture.viewer.showTemporalRange(record.entry.key,
-            {source, bbox: record.state.item.bbox, capabilities: {pixels: true, statistics: true}}, "Mean · January", new AbortController().signal);
+            {source, bbox: record.state.item.bbox, capabilities: {pixels: true, statistics: true}}, "mean value, January 2020", new AbortController().signal);
+        assert.equal(record.entry.label, "Station 42 · Temperature (mean value, January 2020)");
         assert.deepEqual(fixture.mapLayers.snapshots()[0].source, source, "Range analysis is available before map publication");
         requests[2].resolve({layerName: "eolab:mean", bbox: record.state.item.bbox});
         await flushPromises();
@@ -6410,11 +6459,13 @@ test("temporal time changes retain the row and style while late publication cann
         assert.equal(fixture.mapLayers.retainedRecords.length, 1);
         assert.equal(snapshot.key, record.entry.key);
         assert.deepEqual(snapshot.source, source, "Pixel and statistics requests use the aggregate");
-        assert.deepEqual(snapshot.timeline.range, {id: source.jobId, label: "Mean · January"});
+        assert.deepEqual(snapshot.timeline.range, {id: source.jobId, label: "mean value, January 2020"});
+        assert.equal(snapshot.label, record.entry.label);
         assert.equal(snapshot.sourceOrigin, "catalog");
         assert.equal(snapshot.opacity, .45);
         assert.equal(record.state.rasterStyle.minimum, -20);
         fixture.viewer.restoreTemporalObservation(record.entry.key);
+        assert.match(record.entry.label, /^Station 42 · Temperature \(snapshot at .*02:00 UTC\)$/);
         assert.equal(record.publication.layerName, "eolab:new");
         assert.equal(record.state.item.source.time, "2020-01-01T02:00:00Z");
     } finally {fixture.destroy();}
@@ -6427,19 +6478,30 @@ test("independent temporal views preserve explicit saved selections and reset ra
     try {
         const first = await fixture.viewer.showTemporal(temporalItem());
         await flushPromises();
+        fixture.mapLayers.renameLayer(first.entry.key, "Baseline 2015");
         const secondKey = await fixture.mapLayers.addAnotherView(first.entry.key);
         const second = fixture.mapLayers.getRecord(secondKey);
         assert.notEqual(first.entry.key, second.entry.key);
+        assert.match(first.entry.label, /^Baseline 2015 · Temperature \(snapshot at .*00:00 UTC\)$/);
+        assert.equal(second.entry.label, first.entry.label + " #2");
+        fixture.mapLayers.reorder(first.entry.key, 0);
+        assert.equal(second.entry.label, first.entry.label + " #2", "Copy numbers survive reordering");
         assert.equal(first.entry.isCustom, false, "the temporal owner admits the ordinary Catalog layer");
         assert.equal(second.entry.isCustom, true, "duplication creates a custom layer of the same temporal source");
         assert.equal(fixture.mapLayers.retainedRecords.length, 2);
         await fixture.temporalViews[1].handlers.onTimeChange("2020-01-01T02:00:00Z");
+        assert.match(second.entry.label, /^Baseline 2015 · Temperature \(snapshot at .*02:00 UTC\)$/);
+        assert.match(first.entry.label, /00:00 UTC\)$/);
         assert.equal(first.state.item.source.time, "2020-01-01T00:00:00Z");
         assert.equal(second.state.item.source.time, "2020-01-01T02:00:00Z");
         const saved = fixture.viewer.exportTemporal(second);
+        assert.equal(saved.customName, "Baseline 2015");
         const restoredKey = await fixture.viewer.restoreTemporal({...saved, isCustom: true}, temporalItem(), () => true);
         assert.notEqual(restoredKey, second.entry.key);
         assert.equal(fixture.mapLayers.getRecord(restoredKey).state.item.source.time, saved.temporalSource.time);
+        assert.equal(fixture.mapLayers.getRecord(restoredKey).entry.label, second.entry.label + " #2");
+        fixture.mapLayers.renameLayer(secondKey, null);
+        assert.match(fixture.mapLayers.getRecord(restoredKey).entry.label, /^Baseline 2015 · Temperature \(snapshot at .*02:00 UTC\)$/);
         assert.equal(fixture.mapLayers.getRecord(restoredKey).entry.isCustom, true);
         assert.deepEqual(fixture.layerStackView.layers.map(layer => layer.typeLabel),
             ["Temporal raster", "Temporal raster", "Temporal raster"]);
@@ -6793,9 +6855,10 @@ test("temporal Catalog removal names the topmost matching view after renaming an
         });
         assert.equal(fixture.viewer.temporalRemovalTarget({...item, collection: "other"}), null);
         fixture.mapLayers.renameLayer(first.entry.key, "Morning temperature");
+        assert.match(first.entry.label, /^Morning temperature · Temperature \(snapshot at .*00:00 UTC\)$/);
         fixture.mapLayers.reorder(first.entry.key, 0);
         assert.deepEqual(fixture.viewer.temporalRemovalTarget(item), {
-            key: first.entry.key, label: "Morning temperature", count: 2,
+            key: first.entry.key, label: first.entry.label, count: 2,
         });
         fixture.viewer.removeTemporal(item);
         assert.equal(fixture.mapLayers.getRecord(first.entry.key), null);
@@ -6820,6 +6883,7 @@ test("switching explicit intervals commits pending style with its original frame
     t.after(() => h.destroy());
     const row = await h.viewer.showTemporal(item);
     assert.equal(h.mapLayers.snapshots()[0].timeline.time, ends["2024-02"]);
+    assert.match(row.entry.label, /01:14:02.*00:00 UTC, end excluded\)$/);
     assert.equal(h.mapLayers.snapshots()[0].observationPeriod.startTime, "2024-02-07T01:14:02");
     h.viewer.openStyle(row.entry.key);
     h.controlsView.style = {...h.controlsView.style, midpointOpacity: 0.25};
@@ -6836,6 +6900,7 @@ test("switching explicit intervals commits pending style with its original frame
 test("restoring a leap-day raster uses its covered month, label and analysis bounds", async t => {
     const item = temporalItem(), time = "2024-03-01T00:00:00.000Z", months = [];
     item.properties["eolab:time_labels"] = "calendar_day";
+    item.properties["cube:variables"].rain["eolab:time_support"] = "accumulation";
     let times = [time];
     const h = temporalFixture({getTemporalItem: async () => item,
         loadTimes: async (_item, _variable, month) => {
@@ -6846,7 +6911,7 @@ test("restoring a leap-day raster uses its covered month, label and analysis bou
     t.after(() => h.destroy());
     const row = await h.viewer.showTemporal(item, {variable: "rain", time});
     assert.deepEqual(months, ["2024-02"]);
-    assert.equal(row.entry.label, "Weather · Rain · 2024-02-29");
+    assert.equal(row.entry.label, "Weather · Rain (total, 29 Feb 2024)");
     assert.deepEqual(h.mapLayers.snapshots()[0].observationPeriod, {periodMode: "days",
         startTime: "2024-02-29T00:00", endTime: "2024-03-01T00:00"});
     times = [];
@@ -6883,7 +6948,7 @@ test("same-minute map choices identify the selected observation in layer titles 
             picker.value = time;
             picker.dispatchEvent(new Event("change"));
             await flushPromises();
-            const title = `Weather · Temperature · ${option.textContent} UTC`;
+            const title = `Weather · Temperature (snapshot at ${option.textContent} UTC)`;
             assert.equal(record.entry.label, title);
             fixture.viewer.exploreAt({lng: 1, lat: 1});
             fixture.leafletMap.emit("mousemove", {latlng: {lng: 1, lat: 1}, originalEvent: {clientX: 100, clientY: 100}});

@@ -111,6 +111,8 @@ Use **Data tools → Group polygons and calculate field statistics** to group po
 
 Search the **Catalog** for `type:temporal` and add a layer to the map. The timeline opens at the oldest available observation for the selected variable. In **Map layers**, choose a variable and an available observation. Duplicate the layer to compare two dates or variables.
 
+Use **Rename layer** to change the name before the date. The observation or calculated range stays visible in layer lists and tool inputs, for example **Forest cover (snapshot at 1999)** or **Forest cover (mean value, 2010–2022)**. Identical copies have a number until their names differ.
+
 Drag the timeline to preview dates across the full series. Release to display an observation, or click the **On map** date to choose one directly. Use the arrows or **Play** to visit every observation or the first available observation of each day, month, or year. Choose **Layer** to switch between visible time layers. Close the timeline with **×**. While a time layer is visible, choose **Timeline** beside **Coordinates** to reopen it.
 
 For a cube variable with a prepared range cache, choose **Time range** in the timeline. Set both ends and choose **Sum**, **Mean**, **Minimum**, or **Maximum**. The timeline counts the available observations, including both endpoints, and estimates the runtime. The map turns gray while the selected range differs from what is displayed. A notice shows both. Choose **Calculate for map** to display the statistic in the same cube layer. Color returns when the range is drawn. Each pixel uses its valid observations, with equal weight for the mean. A pixel with no valid observations stays empty.

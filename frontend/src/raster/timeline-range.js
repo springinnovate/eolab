@@ -1,6 +1,7 @@
 /** Edit a range of real cube observations without changing the displayed raster until calculation finishes. */
 import {observationDate} from "../observation-period.js";
 import {dateParts} from "./timeline-date-picker.js";
+import {formatRangeDescription} from "./temporal-layer-name.js";
 
 const names = {sum: "Sum", mean: "Mean", min: "Minimum", max: "Maximum"};
 
@@ -311,7 +312,7 @@ export class TimelineRange {
         }
         const run = new AbortController();
         draft.run = run; draft.signature = signature; draft.message = ""; draft.progress = null;
-        draft.runLabel = `${names[draft.metric]} · ${draft.start.replace("T"," ")} – ${draft.end.replace("T"," ")}`;
+        draft.runLabel = formatRangeDescription(draft, axis, first, last);
         const transferFocus = this.root.ownerDocument.activeElement === this.c.calculate;
         this.update();
         if (transferFocus) this.c.stopRun.focus();
