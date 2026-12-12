@@ -1273,10 +1273,10 @@ OPERATIONS = MappingProxyType(
                 policy_type=raster.ClipNumericalPolicy,
                 bind=raster.bind_clip,
                 source=raster.get_clip_source,
-                polygon_inputs=lambda request: _area_polygon_inputs(request.polygonArea),
+                polygon_inputs=lambda request: {},
                 vector_selections=raster.get_clip_vector_selections,
                 queue=lambda request, polygons: raster.build_clip_submission(
-                    request, polygons.get("area")
+                    request, None
                 ),
                 prepare=raster.prepare_clip,
                 execution=raster.select_clip_execution,

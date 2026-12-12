@@ -4,11 +4,12 @@ import {filterAnnotationPolygons} from "./summary-area.js";
 import {EMPTY_VECTOR_FILTER} from "../vector/filter.js";
 
 /** Describe the matching original features in one committed drawing snapshot.
- * @param {Object} layer Drawing from the annotation owner, including shared contributions and the applied filter.
+ * @param {Object} layer Committed drawing, including shared contributions and the applied filter.
+ * @param {Object} allSelection Unfiltered vector input from the source list. Membership below already includes the applied filter.
  * @param {(layer:Object,filter:Object,signal:AbortSignal)=>Promise<string[]>} intersect Read original drawing IDs intersecting a lasso.
  * @return {Object} Source identity, point and lasso rows, and exact geometry for the selected original IDs.
  */
-export function drawingSelectionTarget(layer, intersect) {
+export function drawingSelectionTarget(layer, allSelection, intersect) {
     const polygons = filterAnnotationPolygons(layer.polygons, layer.filter);
     const collection = exportAnnotationGeoJSON({name: layer.label, polygons});
     const features = new Map(collection.features.map(feature => {
@@ -19,11 +20,10 @@ export function drawingSelectionTarget(layer, intersect) {
         }
         return [feature.id, {...feature, bbox}];
     }));
-    const selection = {kind: "localVector", key: layer.key, filter: EMPTY_VECTOR_FILTER};
     const featureIds = [...features.keys()];
+    const selection = {...allSelection, featureIds};
     return {key: layer.key, label: layer.label, selection,
         identity: JSON.stringify([layer.filter, collection.features]),
-        committedSelection: {...selection, featureIds},
         /** Return the original features in membership order.
          * @param {string[]} ids IDs obtained from this committed view.
          * @return {Object[]} Geographic GeoJSON features with their original bounds.

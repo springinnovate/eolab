@@ -1,6 +1,6 @@
 /** Submit raster clips, recover pending requests and present download progress. */
 import { labeledRasterSource, rasterSourceKey } from "../raster-source.js";
-import { normalizeRasterSamplingArea, polygonSamplingArea, WHOLE_RASTER_SAMPLING_AREA } from "../selected-area.js";
+import { normalizeClipSubmissionArea, WHOLE_RASTER_SAMPLING_AREA } from "../selected-area.js";
 import { ProcessingRequestError } from "./api.js";
 
 import { ProcessingJobs } from "./jobs.js";
@@ -11,14 +11,15 @@ function copyClipRasterSource(source) {
     return labeledRasterSource(source, source.label);
 }
 
-/** Validate a clip's rectangle, sampling box or original vector selection.
+/** Keep editable vector inputs unbound until the user prepares a download.
  * @param {Object|null|undefined} area Sampling selection.
- * @return {Readonly<Object>|null} Validated area, or null when no clipping area is selected.
+ * @return {Readonly<Object>|null} Draft area, or null when no clipping area is selected.
  * @throws {TypeError|Error} If a selected rectangle or polygon reference is invalid.
  */
 function normalizeClipArea(area) {
     if (area === null || area === undefined || ["wholeRaster", "wholeOverlap"].includes(area.kind)) return null;
-    return normalizeRasterSamplingArea(area);
+    if (area.kind === "catalogSelection") return area;
+    return normalizeClipSubmissionArea(area);
 }
 
 /** Offer only map selections the clip service can read alongside the captured viewport and full raster.
@@ -43,17 +44,17 @@ export class RasterClipsController {
      * @param {import("./pending-submission.js").PendingSubmissionStorage} dependencies.storage Pending-submission storage.
      * @param {()=>{sources:Object[],area:Object|null}} dependencies.getContext Catalog sources and the presented area.
      * @param {((area:Object|null)=>Object[])|null} [dependencies.getQuerySources=null] Composed default candidates; explicit raster choices remain available.
+     * @param {(inputs:Object,onCaptured:(id:string)=>void,isCurrent:()=>boolean)=>(Promise<void>|undefined)} dependencies.bindVectorInputs Bind original vector sources before submission.
      * @param {()=>void} dependencies.onOpen Opens the dock's raster clip tool.
      * @param {()=>void} dependencies.onClose Closes that tool.
      * @param {Object} [dependencies.clock=globalThis] Timer provider.
      * @param {()=>string} [dependencies.requestId] Generates a unique idempotency key.
      */
-    constructor({ api, jobs, view, layerView = null, storage, getContext, getQuerySources = null, onOpen, onClose,
+    constructor({ api, jobs, view, layerView = null, storage, getContext, getQuerySources = null, bindVectorInputs, onOpen, onClose,
         clock = globalThis, requestId = () => globalThis.crypto.randomUUID() }) {
-        Object.assign(this, { api, view, layerView, storage, getContext, getQuerySources, onOpen, clock, requestId });
+        Object.assign(this, { api, view, layerView, storage, getContext, getQuerySources, bindVectorInputs, onOpen, clock, requestId });
         this.layerDrafts = new Map();
         this.polygonChoices = [];
-        this.deferredRelease = new Set();
         this.layerKey = null;
         this.pendingDraft = null;
         this.state = { sources: [], source: null, area: null, jobs: [], currentJobId: null, review: false,
@@ -180,7 +181,6 @@ export class RasterClipsController {
         if (this.layerKey === null) return;
         const draft = this.layerDrafts.get(this.layerKey);
         this.layerRead?.abort();
-        this.releaseDrawing(draft?.areas.polygons);
         if (draft) draft.areas.polygons = null;
         this.layerKey = null;
         this.layerView.close(returnFocus);
@@ -212,6 +212,16 @@ export class RasterClipsController {
     setPolygonChoices(choices) {
         const previous = this.polygonChoices;
         this.polygonChoices = choices;
+        for (const [key, draft] of this.layerDrafts) {
+            if (draft.choice !== "polygons" || draft.jobId) continue;
+            const retained = draft.polygonKey ? choices.some(choice => choice.key === draft.polygonKey)
+                : choices.length && choices[0].scope === previous[0]?.scope;
+            if (retained) continue;
+            if (key === this.layerKey) this.layerRead?.abort();
+            draft.areas.polygons = null;
+            draft.choice = null;
+            draft.message = "The selected polygons changed. Choose a download area.";
+        }
         const draft = this.layerDrafts.get(this.layerKey);
         if (!draft) return;
         const before = previous.find(choice => choice.key === draft.polygonKey);
@@ -242,32 +252,20 @@ export class RasterClipsController {
     async readLayerPolygons(draft) {
         this.layerRead?.abort();
         const read = this.layerRead = new AbortController();
-        this.releaseDrawing(draft.areas.polygons);
         draft.areas.polygons = null;
         const choice = this.polygonChoices.find(item => item.key === draft.polygonKey);
         draft.message = choice ? "Reading selected polygons…" : "Choose a polygon layer.";
         this.render();
         if (!choice) return;
         try {
-            const result = await choice.read(read.signal);
-            if (read.signal.aborted) { this.releaseDrawing(result); return; }
-            draft.areas.polygons = polygonSamplingArea(result);
+            const selection = await choice.read(read.signal);
+            if (read.signal.aborted) return;
+            draft.areas.polygons = {kind: "catalogSelection", catalogSelection: selection};
             draft.message = "";
         } catch (error) {
             if (!read.signal.aborted) draft.message = error.message;
         }
         if (!read.signal.aborted) this.render();
-    }
-
-    /** Release a discarded drawing after any uncertain submission using it settles.
-     * @param {Object|null|undefined} area Area or prepared snapshot leaving its picker.
-     * @return {void}
-     */
-    releaseDrawing(area) {
-        const id = area?.polygonArea?.id;
-        if (!id) return;
-        if (this.state.pending?.area.polygonArea?.id === id) this.deferredRelease.add(id);
-        else void this.api.discardPolygonArea(id).catch(() => {});
     }
 
     /** Select one offered catalog source. @param {number} index Source option index. @return {void} */
@@ -322,25 +320,33 @@ export class RasterClipsController {
         if (this.state.submitting || this.destroyed) return;
         if (layerDraft && this.state.pending && layerDraft !== this.pendingDraft) return;
         const owner = this.pendingDraft ?? layerDraft;
-        if (!this.state.pending) {
-            const source = layerDraft ? layerDraft.source : this.state.source;
-            const area = layerDraft ? layerDraft.areas[layerDraft.choice] : this.state.area;
-            if (!source || !area) return;
-            const pending = {source, area, requestId: this.requestId(), label: source.label.slice(0, 512)};
-            try { this.storage.write(pending); } catch (error) {
-                this.state.message = `Cannot save download recovery information: ${error.message}`;
-                if (owner) owner.message = this.state.message;
-                this.render();
-                return;
-            }
-            this.state.pending = pending;
-            this.pendingDraft = owner;
-        }
+        const source = layerDraft ? layerDraft.source : this.state.source;
+        const area = layerDraft ? layerDraft.areas[layerDraft.choice] : this.state.area;
+        if (!this.state.pending && (!source || !area)) return;
+        const attachmentIds = this.state.pending?.attachmentIds ?? [];
         this.state.submitting = true;
         if (owner) owner.message = "";
         this.state.message = "";
         this.render();
         try {
+            if (!this.state.pending) {
+                const pending = {source, area, requestId: this.requestId(), label: source.label.slice(0, 512)};
+                if (area.kind === "catalogSelection") {
+                    const inputs = {selection: structuredClone(area.catalogSelection)};
+                    const capture = this.bindVectorInputs(inputs, id => attachmentIds.push(id), () => !this.destroyed);
+                    if (capture) await capture;
+                    if (this.destroyed) return;
+                    pending.area = {kind: area.kind, catalogSelection: inputs.selection};
+                    if (attachmentIds.length) pending.attachmentIds = attachmentIds;
+                }
+                try { this.storage.write(pending); } catch (error) {
+                    this.state.message = `Cannot save download recovery information: ${error.message}`;
+                    return;
+                }
+                this.state.pending = pending;
+                this.pendingDraft = owner;
+                this.render();
+            }
             const job = await this.api.submitClip(this.state.pending);
             if (this.pendingDraft) this.pendingDraft.jobId = job.jobId;
             this.state.currentJobId = job.jobId;
@@ -365,8 +371,7 @@ export class RasterClipsController {
             if (owner) owner.message = this.state.message;
             this.state.submitting = false;
             if (!this.state.pending) {
-                for (const id of this.deferredRelease) void this.api.discardPolygonArea(id).catch(() => {});
-                this.deferredRelease.clear();
+                for (const id of attachmentIds) void this.api.discardVectorInput(id).catch(() => {});
             }
             this.render();
             this.scheduleRefresh();

@@ -1947,7 +1947,8 @@ class ProcessingService:
         await asyncio.to_thread(self.jobs.discard_input, owner, identifier)
 
     async def submit_raster_clip(
-        self, owner: str, request: ClipJobRequest, upload_owner: str | None = None
+        self, owner: str, request: ClipJobRequest, upload_owner: str | None = None,
+        *, receive_inputs: ReceiveModelInputs | None = None,
     ) -> dict[str, Any]:
         """Join identical active clipping work or queue a clip with its complete inputs.
 
@@ -1957,6 +1958,7 @@ class ProcessingService:
                 and retry key. Direct callers must construct ClipJobRequest through
                 its normal validation, just as the HTTP boundary does.
             upload_owner: Browser identity authorizing an uploaded raster or clipping area.
+            receive_inputs: Read documents attached for the clip's declared vector inputs.
 
         Returns:
             The caller's handle for shared/new work, or the same handle on retry.
@@ -1966,9 +1968,11 @@ class ProcessingService:
         """
         request_hash = request.retry_hash()
         operation = get_model_operation("raster.clip.v1")
+        prepared = operation.queue(request, {})
         try:
-            polygons = await self.read_polygon_area(owner, request.polygonArea) if request.polygonArea else None
-            prepared = operation.queue(request, {"area": polygons} if polygons else {})
+            if receive_inputs is not None:
+                references = model_vector_input_references(request.model_dump(mode="json", by_alias=True))
+                prepared = replace(prepared, input_documents=await receive_inputs(references))
             prepared = replace(
                 prepared,
                 catalog_inputs=await self._catalog_inputs_for_request(

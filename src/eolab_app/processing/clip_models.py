@@ -16,7 +16,6 @@ from pydantic import (
     SerializerFunctionWrapHandler,
 )
 
-from eolab_app.polygon_areas import PolygonAreaReference, PolygonSummaryInput
 from eolab_app.processing.models import (
     Artifact,
     JobListResponse,
@@ -70,7 +69,7 @@ class ClipInputs(BaseModel):
     Temporal observations and private run files use their exact nested ``source``
     references.
     Choose the entire native grid explicitly, a geodesic sampling box, a
-    geographic rectangle, a polygon layer, a session-owned drawing, or a polygon group.
+    geographic rectangle, a polygon layer, or the combined area of a polygon group.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -84,7 +83,6 @@ class ClipInputs(BaseModel):
         default=None, alias="itemId", exclude_if=lambda value: value is None
     )
 
-    polygonArea: PolygonAreaReference | None = Field(default=None, exclude_if=lambda value: value is None)
     selectedBounds: Wgs84Bounds | None = None
     samplingBox: Wgs84SamplingBox | None = None
     catalogSelection: ModelVectorSelection | None = None
@@ -133,7 +131,6 @@ class ClipInputs(BaseModel):
                     request.selectedBounds,
                     request.samplingBox,
                     request.catalogSelection,
-                    request.polygonArea,
                     request.polygonGroup,
                     request.wholeRaster,
                 )
@@ -176,42 +173,24 @@ class ClipJobRequest(ClipInputs):
 
 
 class UnpreparedClip(BaseModel):
-    """Keep the requested clip and its admitted drawing geometry for worker execution and retries."""
+    """Saved clip inputs awaiting metadata inspection by the job worker."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     operation: Literal["raster.clip.v1"] = OPERATION_VERSION
     request: ClipInputs
-    polygons: PolygonSummaryInput | None = Field(default=None, exclude_if=lambda value: value is None)
-
-    @model_validator(mode="after")
-    def check_drawing_membership(self) -> Self:
-        """Require retained drawing coordinates to match the submitted reference on queue recovery.
-
-        Returns:
-            The validated queued clip.
-
-        Raises:
-            ValueError: If persisted drawing geometry is missing, unexpected or mismatched.
-        """
-        reference = self.request.polygonArea
-        if reference is None and self.polygons is None:
-            return self
-        if reference is None or self.polygons is None or self.polygons.geometry_hash() != reference.sha256:
-            raise ValueError("Saved drawing polygons do not match the requested clip area")
-        return self
 
 
 class ClipArea(BaseModel):
     """Retain the grid or selected area for a native clip.
 
     Geodesic boxes keep their center and kilometer side length; their bounds are
-    only the geographic envelope. Drawings retain their exact WGS84 polygons. Group members retain their original source
+    only the geographic envelope. Group members retain their original source
     selections. Resolved source paths are available only during worker execution.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     kind: Literal[
-        "bounds", "samplingBox", "catalogSelection", "polygonGroup", "polygons", "wholeRaster"
+        "bounds", "samplingBox", "catalogSelection", "polygonGroup", "wholeRaster"
     ]
     bounds: tuple[float, float, float, float] | None
     samplingBox: Wgs84SamplingBox | None = None
@@ -220,7 +199,6 @@ class ClipArea(BaseModel):
     polygonGroup: ClipPolygonGroup | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    polygons: PolygonSummaryInput | None = Field(default=None, exclude_if=lambda value: value is None)
     resolvedGroup: tuple[ResolvedCatalogSelection, ...] = Field(
         default=(), exclude=True
     )
@@ -235,8 +213,6 @@ class ClipArea(BaseModel):
         Raises:
             ValueError: For inconsistent vector or box inputs.
         """
-        if (self.kind == "polygons") != (self.polygons is not None):
-            raise ValueError("Only a drawing clip may carry retained drawing polygons")
         if self.kind == "polygonGroup":
             if (
                 self.polygonGroup is None
@@ -377,7 +353,7 @@ class ClipAreaSummary(BaseModel):
     """Browser-safe area description without copying geometry into every poll."""
 
     kind: Literal[
-        "bounds", "samplingBox", "catalogSelection", "polygonGroup", "polygons", "wholeRaster"
+        "bounds", "samplingBox", "catalogSelection", "polygonGroup", "wholeRaster"
     ]
     bounds: tuple[float, float, float, float] | None
     samplingBox: Wgs84SamplingBox | None = Field(
