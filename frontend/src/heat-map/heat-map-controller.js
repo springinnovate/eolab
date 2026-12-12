@@ -29,7 +29,7 @@ export class HeatMapController {
      * or null to restore the ordinary map. The mode callback reports entry and exit even when the cutoff panel is hidden. */
     constructor({api, view, viewport, loadStatistics, publish, prepare, display, onModeChange = () => {}}) {
         Object.assign(this, {api, view, viewport, loadStatistics, publish, prepare, display, onModeChange});
-        this.rows = []; this.overall = 90; this.minimum = "1"; this.active = false; this.page = 0;
+        this.rows = []; this.overall = 90; this.minimum = "1"; this.active = false;
         this.openKey = null; this.panel = false; this.message = ""; this.error = false;
         this.statsRequests = new Map(); this.activeReadCount = 0; this.paint = null;
         /** @type {{request:AbortController,reuse:CountBatch[]}|null} Pending work and any earlier results it needs. */
@@ -64,7 +64,6 @@ export class HeatMapController {
                 value: null, atMost: false, stats: null, failure: null};
         });
         for (const [row, request] of this.statsRequests) if (!this.rows.includes(row)) request.abort();
-        this.page = Math.min(this.page, Math.max(0, Math.ceil(this.rows.length / 6) - 1));
         if (this.active) { this.loadMissing(); this.schedule(); }
     }
 
@@ -113,8 +112,7 @@ export class HeatMapController {
      * @param {string|null} [key] Retained map view key. @return {void} */
     edit(action, value, key = null) {
         const row = this.rows.find(item => item.key === key);
-        if (action === "page") this.page += Number(value);
-        else if (action === "open") this.openKey = this.openKey === key ? null : key;
+        if (action === "open") this.openKey = this.openKey === key ? null : key;
         else if (action === "retry") {
             for (const item of this.rows) item.failure = null;
         } else if (action === "overall") this.overall = Number(value);
