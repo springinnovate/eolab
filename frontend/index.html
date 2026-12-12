@@ -7,6 +7,12 @@
     <title>EOLab</title>
   </head>
   <body>
+    <svg class="visually-hidden" aria-hidden="true">
+      <symbol id="hide-panel-icon" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="18" height="18" rx="2"/>
+        <path d="M9 3v18m7-6-3-3 3-3"/>
+      </symbol>
+    </svg>
     <section id="map-startup" aria-label="Map startup">
       <p id="map-startup-message" role="status">Loading map settings…</p>
       <button id="retry-map-startup" class="secondary-button" type="button" hidden>Try again</button>
@@ -84,7 +90,10 @@
                 <span aria-hidden="true" class="timeline-caret">▾</span>
               </button>
             </div>
-            <button type="button" data-timeline="close" class="timeline-close" aria-label="Close map timeline" title="Close map timeline">×</button>
+            <button type="button" data-timeline="close" class="timeline-close">
+              <svg class="map-panel-icon" aria-hidden="true"><use href="#hide-panel-icon"/></svg>
+              <span>Hide timeline</span>
+            </button>
           </div>
           <div data-timeline="picker" class="timeline-picker" id="timeline-date-picker" role="group" aria-label="Jump to date" hidden>
             <p class="timeline-count"><span data-timeline="counter"></span></p>
@@ -188,7 +197,7 @@
               aria-controls="control-panel"
               aria-expanded="true"
             >
-              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18m7-6-3-3 3-3"/></svg>
+              <svg class="map-panel-icon" aria-hidden="true"><use href="#hide-panel-icon"/></svg>
               <span>Hide panel</span>
             </button>
           </div>
@@ -793,7 +802,10 @@
             </button>
             <span id="map-task-back-to" class="immediate-action-tooltip" role="tooltip"></span>
           </span>
-          <button id="toggle-map-inspection-dock" type="button" class="task-hide" aria-controls="map-inspection" aria-expanded="true">Hide panel</button>
+          <button id="toggle-map-inspection-dock" type="button" class="task-hide" aria-controls="map-inspection" aria-expanded="true">
+            <svg class="map-panel-icon" aria-hidden="true"><use href="#hide-panel-icon"/></svg>
+            <span>Hide panel</span>
+          </button>
         </header>
         <div class="map-inspection-feedback">
           <p id="map-inspection-context" class="map-inspection-context" hidden></p>
@@ -954,10 +966,6 @@
             <p class="map-inspection-context">Areas below the minimum or missing a value in any included raster are unshaded.</p>
             <section class="task-section" aria-labelledby="heat-layers-title">
               <h3 id="heat-layers-title">Raster layers</h3>
-              <div class="heat-layer-pager"><span id="heat-page-range"></span>
-                <button id="heat-previous-page" class="histogram-text-action" type="button">Previous</button>
-                <button id="heat-next-page" class="histogram-text-action" type="button">Next</button>
-              </div>
               <div id="heat-layers" class="raster-histogram-list"></div>
               <p id="heat-empty" class="map-inspection-context" hidden>Exit heat map mode to add a numeric raster from Catalog, your uploads, or a completed run.</p>
               <p id="heat-error" class="map-inspection-context" hidden></p>

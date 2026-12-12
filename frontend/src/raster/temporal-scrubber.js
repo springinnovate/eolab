@@ -2,7 +2,7 @@
 import {dateParts, drawTimeTicks, setOptions, TimelineDatePicker} from "./timeline-date-picker.js";
 import {TimelineRange} from "./timeline-range.js";
 
-/** @typedef {{key:string,visible:boolean,opacity:number,timeline?:import("./raster-viewer.js").TemporalMapTimeline|null}} TimelineLayer */
+/** @typedef {{key:string,label:string,visible:boolean,opacity:number,timeline?:import("./raster-viewer.js").TemporalMapTimeline|null}} TimelineLayer */
 const PLAYBACK_LOOKAHEAD = 5;
 
 /** Own the map timeline, including the user's preview and the lifetime of buffered frames. */
@@ -13,7 +13,6 @@ export class TemporalScrubber {
      * @param {(key:string,time:string)=>Promise<void>} actions.selectTime Show an admitted observation.
      * @param {(key:string,time:string,signal:AbortSignal)=>Promise<(()=>void)|null>} actions.prepare Prepare a publication and its viewport tiles.
      * @param {HTMLButtonElement} actions.openButton Map-corner button that reopens a collapsed timeline.
-     * @param {{read:()=>string|null,write:(value:string)=>boolean}} [actions.storage] Browser visibility preference.
      * @param {()=>boolean} [actions.canCalculateRange] Whether this map offers the period-map tool.
      * @param {(request:Object,report:Function,signal:AbortSignal)=>Promise<Object>} [actions.calculateRange] Run a cached range and report progress.
      * @param {(key:string,result:Object,label:string,signal:AbortSignal)=>Promise<void>} [actions.showRange] Display the result in the chosen cube row.
@@ -27,6 +26,7 @@ export class TemporalScrubber {
         const c = this.controls;
         this.layers = [];
         this.layer = null;
+        this.preferredLayerKey = null;
         this.displayed = new Map();
         this.phase = "idle";
         this.frames = new Map();
@@ -36,12 +36,15 @@ export class TemporalScrubber {
         this.clock = null;
         this.action = null;
         this.preview = null;
-        this.expanded = actions.storage?.read() !== "hidden";
+        this.expanded = true;
         this.events = new AbortController();
         const options = {signal: this.events.signal};
         this.picker = new TimelineDatePicker(c, time => this.#select(time), options.signal);
         this.range = new TimelineRange(root, c, actions, options.signal, () => { this.pause(); this.picker.close(); });
-        c.layer.addEventListener("change", () => this.#chooseLayer(c.layer.value), options);
+        c.layer.addEventListener("change", () => {
+            this.preferredLayerKey = c.layer.value;
+            this.#chooseLayer();
+        }, options);
         c.stride.addEventListener("change", () => { this.pause(); this.#render(); }, options);
         c.speed.addEventListener("change", () => { clearTimeout(this.clock); this.clock = null; this.#render(); }, options);
         c.back.addEventListener("click", () => this.#select(this.#neighbor(-1)), options);
@@ -115,14 +118,21 @@ export class TemporalScrubber {
         this.resize.observe(root);
     }
 
-    /** Follow visible temporal views while retaining the chosen view across reorders.
+    /** Keep the preferred cube across visibility changes and reopen for newly visible cubes without moving focus.
      * @param {TimelineLayer[]} layers Current Map contents snapshots in drawing order.
      * @return {void}
      */
     setLayers(layers) {
-        this.layers = layers.filter(layer => layer.timeline && layer.opacity > 0 && layer.visible);
-        this.range.setLayers(this.layers);
-        this.#chooseLayer(this.layer?.key);
+        const cubes = layers.filter(layer => layer.timeline && layer.opacity > 0);
+        const visible = cubes.filter(layer => layer.visible);
+        if (!this.expanded) {
+            const previousKeys = new Set(this.layers.map(layer => layer.key));
+            this.expanded = visible.some(layer => !previousKeys.has(layer.key));
+        }
+        this.layers = visible;
+        this.range.setLayers(cubes);
+        if (!cubes.some(layer => layer.key === this.preferredLayerKey)) this.preferredLayerKey = null;
+        this.#chooseLayer();
     }
 
     /** Report what has actually drawn in the viewport, independently of publication.
@@ -162,28 +172,28 @@ export class TemporalScrubber {
         this.actions.openButton.hidden = true;
     }
 
-    /** Remember the user's choice and move keyboard focus to the control that is now visible.
+    /** Toggle the timeline on request and move focus to the newly visible button.
      * @param {boolean} expanded Whether to show the player or its map-corner button.
      * @return {void}
      */
     #setExpanded(expanded) {
         this.expanded = expanded;
-        this.actions.storage?.write(expanded ? "shown" : "hidden");
         if (!expanded) {
             this.pause();
             this.picker.close();
         }
-        this.#chooseLayer(this.layer?.key);
+        this.#chooseLayer();
         (expanded ? this.controls.close : this.actions.openButton).focus({preventScroll: true});
     }
 
-    /** Apply a view change or row selection without interrupting playback's own updates.
-     * @param {string} [key] Preferred temporal view.
+    /** Show a visible fallback while the preferred cube is hidden, without changing the user's choice.
      * @return {void}
      */
-    #chooseLayer(key) {
+    #chooseLayer() {
         const old = this.layer, before = old?.timeline;
-        this.layer = this.layers.find(layer => layer.key === key) ?? this.layers[0];
+        this.layer = this.layers.find(layer => layer.key === this.preferredLayerKey) ??
+            this.layers.find(layer => layer.key === old?.key) ?? this.layers[0];
+        this.preferredLayerKey ??= this.layer?.key;
         const next = this.layer?.timeline;
         const changedAxis = next?.axis !== before?.axis || this.layer?.key !== old?.key;
         if (changedAxis) this.tickWidth = undefined;
@@ -200,9 +210,9 @@ export class TemporalScrubber {
         }
         if (!this.expanded) { this.#render(); return; }
         const c = this.controls;
-        setOptions(c.layer, this.layers.map((layer, i) => [layer.key, (this.layers.length > 1 ? (i + 1) + ". " : "") +
-            layer.timeline.name + " · " + layer.timeline.variableLabel]));
+        setOptions(c.layer, this.layers.map(layer => [layer.key, layer.label]));
         c.layer.value = this.layer.key;
+        c.layer.title = this.layer.label;
         if (next.axis && (changedAxis || this.tickWidth !== c.rail.clientWidth)) this.#ticks();
         this.#render();
     }

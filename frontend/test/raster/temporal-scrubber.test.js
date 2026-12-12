@@ -9,7 +9,7 @@ const jan = ["2000-01-02T01:00:00.000Z", "2000-01-02T02:00:00.000Z", "2000-01-05
 const may = ["2000-05-03T06:00:00.000Z", "2000-05-03T12:00:00.000Z", "2000-05-14T08:00:00.000Z"];
 
 /** Mount the real controls with available Catalog timestamps and observable map callbacks.
- * @param {Object} [actions] Injected publication, selection and visibility adapters.
+ * @param {Object} [actions] Injected publication, selection and range callbacks.
  * @param {string[]} [times] Ordered observations across all months.
  * @param {string} [period] Covered-time convention for the fixture.
  * @return {Object} Widget, controls, layer, calls and a tile-completion reporter.
@@ -38,7 +38,7 @@ function fixture(actions = {}, times = [...jan, ...may], period) {
     });
     const axis = new ObservationAxis({times: times.map(time => [Date.parse(time) / 1000, 0, 1])}, period);
     const months = [...new Set(times.map(time => time.slice(0, 7)))];
-    const layer = {key: "rain", visible: true, opacity: 1, timeline: {
+    const layer = {key: "rain", label: "Rain (total, 2020)", visible: true, opacity: 1, timeline: {
         axis, period, name: "Weather", variable: "rain", variableLabel: "Rain", month: months[0], months,
         times: axis.monthChoices(months[0]).times, time: times[0], loading: false, error: null, layerName: "first",
     }};
@@ -80,6 +80,7 @@ test("range edits count available observations, keep the map, and display the su
     widget.setLayers([layer]);
     controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
     assert.match(controls.rangePlan.textContent, /3 observations included.*seconds/);
+    assert.equal(controls.layer.options[0].textContent, layer.label);
     controls.start.value = "2021"; controls.start.dispatchEvent(new Event("input"));
     controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(controls.rangeState.textContent, "Draft selection");
@@ -95,17 +96,17 @@ test("range edits count available observations, keep the map, and display the su
     assert.match(controls.rangeDetail.textContent, /2 seconds left/);
     complete({job: {jobId: "1"}, file: {name: "raster"}});
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(swaps, [["rain", "1", "Mean · 2021 – 2023"]]);
+    assert.deepEqual(swaps, [["rain", "1", "mean value, 2021–2023"]], "Keep the submitted window even when its first year has no data");
     assert.equal(controls.rangeState.textContent, "Drawing range…");
     assert.equal(notice.hidden, false, "Publication is not a displayed frame");
-    drawn(times[0], {range: {id: "1", label: "Mean · 2021 – 2023"}});
+    drawn(times[0], {range: {id: "1", label: "mean value, 2021–2023"}});
     assert.equal(notice.hidden, true);
     controls.close.click();
     assert.equal(lifetime.aborted, false, "Collapsing the timeline keeps a visible range");
     openButton.click();
     controls.metric.value = "max"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(controls.rangeState.textContent, "Draft selection");
-    assert.match(controls.rangeDetail.textContent, /Map still shows Mean/);
+    assert.match(controls.rangeDetail.textContent, /Map still shows mean value, 2021–2023/);
     controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(controls.rangeState.textContent, "On map");
     controls.view.value = "single"; controls.view.dispatchEvent(new Event("change"));
@@ -125,9 +126,14 @@ test("range edits count available observations, keep the map, and display the su
     complete({job: {jobId: "hidden"}, file: {name: "raster"}});
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(swaps.length, 2);
+    widget.setLayers([layer]);
+    assert.equal(controls.view.value, "range");
+    assert.deepEqual([controls.start.value, controls.end.value, controls.metric.value], ["2021", "2023", "max"]);
+    assert.equal(controls.rangeState.textContent, "Draft selection");
+    assert.equal(requests.length, 3, "Showing the layer does not resubmit a cancelled calculation");
 });
 
-test("two cube rows keep independent previews and release each file after its last visible frame", async t => {
+test("two cube rows keep independent range previews across visibility toggles and release obsolete files", async t => {
     const lifetimes = [], restored = [];
     const {widget, controls, layer, drawn} = fixture({
         canCalculateRange: () => true,
@@ -155,6 +161,20 @@ test("two cube rows keep independent previews and release each file after its la
     await calculate();
     assert.deepEqual(lifetimes.map(signal => signal.aborted), [false, false, false]);
     drawn(jan[0], {range: {id: "3", label: "Mean"}});
+    assert.deepEqual(lifetimes.map(signal => signal.aborted), [true, false, false]);
+    widget.setLayers([{...layer, visible: false}, other]);
+    assert.equal(controls.layer.value, "second");
+    assert.equal(controls.metric.value, "sum");
+    assert.deepEqual(restored, [], "Hiding a layer keeps its calculated range");
+    widget.setMapStatus({phase: "complete"}, new Map());
+    widget.setLayers([layer, other]);
+    assert.equal(controls.layer.value, "rain");
+    assert.equal(controls.view.value, "range");
+    assert.equal(controls.metric.value, "mean");
+    assert.equal(controls.rangeState.textContent, "Drawing range…");
+    drawn(jan[0], {range: {id: "3", label: "Mean"}});
+    assert.equal(controls.rangeState.textContent, "On map");
+    widget.setLayers([layer, {...other, visible: false}]);
     assert.deepEqual(lifetimes.map(signal => signal.aborted), [true, false, false]);
     widget.setLayers([layer]);
     assert.deepEqual(restored, ["second"]);
@@ -217,6 +237,15 @@ test("a held drag previews the nearest actual time across months and commits onl
     assert.equal(controls.onDate.textContent, "Loading…");
     drawn(may[1]); assert.equal(controls.onDate.textContent, "3 May 2000");
     widget.setLayers([{...changed, visible: false}]); assert.equal(root.hidden, true);
+    const reference = {...layer, key: "reference"};
+    widget.setLayers([reference, {...changed, visible: false}]);
+    assert.equal(controls.layer.value, "reference");
+    controls.close.click();
+    widget.setLayers([reference, changed]);
+    assert.equal(root.hidden, false, "Showing the preferred cube reopens its timeline");
+    assert.equal(controls.layer.value, "rain");
+    assert.equal(controls.time.getAttribute("aria-valuetext"), "3 May 2000 · 12:00 UTC");
+    assert.deepEqual(calls, [["rain", may[1]]]);
 });
 
 test("arrows and Home/End recover an unavailable saved date using actual populated periods", t => {
@@ -268,10 +297,9 @@ for (const [step, dates] of [
 
 test("five prepared frames play in order and closing the timeline cancels the queue until reopened", async t => {
     t.mock.timers.enable({apis: ["setTimeout"]});
-    const prepared = [], shown = [], saved = [];
+    const prepared = [], shown = [];
     const times = [...jan, ...may, "2001-01-01T00:00:00.000Z"];
     const {widget, controls, layer, root, drawn, openButton} = fixture({
-        storage: {read: () => null, write: value => saved.push(value)},
         prepare: async (_key, time, signal) => {
             await new Promise(finish => prepared.push({time, signal, finish}));
             return () => { shown.push(time); widget.setLayers([{...layer, timeline: {...layer.timeline, time}}]); };
@@ -296,12 +324,37 @@ test("five prepared frames play in order and closing the timeline cancels the qu
     widget.setLayers([{key: "ordinary", visible: true, opacity: 1}, {...layer, visible: false}]);
     assert.equal(openButton.hidden, true); assert.equal(root.hidden, true);
     widget.setLayers([{...layer, opacity: 0}]); assert.equal(openButton.hidden, true);
-    widget.setLayers([layer]); assert.equal(root.hidden, true);
-    assert.equal(openButton.hidden, false);
+    widget.setLayers([layer]); assert.equal(root.hidden, false);
+    assert.equal(openButton.hidden, true);
+    controls.close.click();
     openButton.click(); assert.equal(root.hidden, false); assert.equal(openButton.hidden, true);
     assert.equal(root.ownerDocument.activeElement, controls.close);
     assert.equal(controls.play.getAttribute("aria-label"), "Play");
-    assert.deepEqual(saved, ["hidden", "shown"]);
+});
+
+test("only newly visible time cubes reopen a hidden timeline while other cubes stay visible", t => {
+    const {widget, controls, layer, root, drawn, openButton} = fixture();
+    t.after(() => widget.destroy());
+    const wind = {...layer, key: "wind", timeline: {...layer.timeline, variable: "wind", variableLabel: "Wind"}};
+    const addCube = root.ownerDocument.createElement("button");
+    controls.close.click();
+    drawn(jan[0]);
+    widget.setLayers([{key: "ordinary", visible: true, opacity: 1}, {...layer, opacity: 0.5}]);
+    assert.equal(root.hidden, true);
+    addCube.focus();
+    widget.setLayers([wind, layer]);
+    assert.equal(root.hidden, false, "Adding a second cube reopens the timeline");
+    assert.equal(root.ownerDocument.activeElement, addCube, "Opening automatically keeps focus on the user's action");
+    assert.equal(controls.layer.value, layer.key);
+    assert.equal(openButton.hidden, true);
+    controls.close.click();
+    widget.setLayers([layer, wind]);
+    assert.equal(root.hidden, true, "Reordering cubes leaves the timeline hidden");
+    widget.setLayers([layer, {...wind, visible: false}]);
+    assert.equal(root.hidden, true);
+    widget.setLayers([layer, wind]);
+    assert.equal(root.hidden, false, "Showing a hidden cube reopens the timeline");
+    assert.equal(openButton.getAttribute("aria-expanded"), "true");
 });
 
 test("Pause and row changes cancel pending frames, and failed preparation can be retried", async t => {

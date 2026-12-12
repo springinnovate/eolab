@@ -16,12 +16,35 @@ import { getCatalogItemKey } from "../catalog-item-identity.js";
  * @property {boolean} isCustom Whether this is a user-created layer rather than an ordinary Catalog layer.
  * @property {string|null} [customName] Optional map-specific name; source metadata is unchanged.
  * @property {string} [sourceName] Owner-supplied local name that enables the standard name editor.
+ * @property {string} [nameSuffix] Owner-supplied selection details appended even after a rename.
  * @property {{id:string,label:string,actionLabel?:string}} [group] Current owner-supplied local layer group.
  * @property {number} retentionOrder Monotonic add-intent order.
  * @property {boolean} visible Whether the layer is attached to the map.
  * @property {boolean} legendIncluded Whether this layer appears in the on-map legend.
  * @property {number} opacity Ordinary-overlay opacity from zero through one.
  */
+
+/**
+ * Compose names for layers with selection details, numbering identical copies in creation order.
+ * Only the editable name is saved. Reordering leaves the numbers in place, and changing a
+ * selection or removing a copy releases its number.
+ * @param {Array<Pick<MapLayerStackEntry, "key"|"retentionOrder"|"sourceName"|"customName"|"nameSuffix">>} layers Retained layers.
+ * @param {{key:string,name:string}} [draft] Preview a rename without changing any layer.
+ * @return {Map<string,string>} Display names by layer key for owners that supply a suffix.
+ */
+export function getLayerNamesWithSuffix(layers, draft) {
+    const labels = new Map(), counts = new Map();
+    const views = layers.filter(layer => layer.nameSuffix !== undefined);
+    views.sort((a, b) => a.retentionOrder - b.retentionOrder);
+    for (const layer of views) {
+        const name = layer.key === draft?.key ? draft.name : layer.customName ?? layer.sourceName;
+        const label = name + layer.nameSuffix;
+        const count = (counts.get(label) ?? 0) + 1;
+        counts.set(label, count);
+        labels.set(layer.key, count === 1 ? label : label + " #" + count);
+    }
+    return labels;
+}
 
 /** Own retained map-layer order and cross-entry invariants. */
 export class MapLayerStack {

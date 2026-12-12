@@ -38,8 +38,7 @@ body:has(#heat-mode-bar:not([hidden])) #app { position: relative; flex: 1; min-h
   .heat-map-progress-card::before { animation: none; }
 }
 #heat-map-page .heat-cutoff { grid-template-columns: minmax(0, 1fr) 5.5em; align-items: end; }
-#heat-map-page :is(.heat-layer-pager, .heat-minimum) { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; }
-#heat-page-range { margin-inline-end: auto; font-size: var(--font-size-support); }
+#heat-map-page .heat-minimum { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; }
 #heat-map-page .heat-layer { grid-template-columns: minmax(0, 1fr); }
 #heat-map-page .heat-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
 #heat-map-page .raster-histogram-summary-select { grid-column: 2; }

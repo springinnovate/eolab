@@ -77,7 +77,7 @@ test("committed drawing polygons can be sampled before a pick and a lasso uses o
     const filter = {enabled: true, match: "all", rules: []};
     const selection = {kind: "localVector", key: "survey", filter};
     features.setTargets([{key: "survey", label: "Survey", geometryKind: "polygon", numericFields: [], filter,
-        selection, featureCounts: {total: 3, matched: 2}, committedSelection: {...selection, featureIds: ["west", "east"]}}]);
+        selection: {...selection, featureIds: ["west", "east"]}, featureCounts: {total: 3, matched: 2}}]);
     features.setSample({method: "click", state: "empty", observations: []});
     const polygons = document.getElementById("histogram-area-polygons");
     assert.equal(polygons.disabled, false, "committing a nonempty drawing makes it available");

@@ -101,9 +101,13 @@
         await settleLayout();
         checkCorners();
         const close = root.querySelector("[data-timeline=close]");
+        check(close.textContent.trim() === "Hide timeline" && isReachable(close) && close.scrollWidth <= close.clientWidth,
+          "Hide timeline must fit with its icon and remain reachable beside the open date picker");
+        // The shared chevron points left, so its direction on screen is (-a, -b) in the SVG transform.
+        check(close.querySelector("svg use")?.getScreenCTM().b < 0, "The timeline collapse icon must point down");
         const closeTop = close.getBoundingClientRect().top;
         close.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}));
-        check(close.getBoundingClientRect().top === closeTop, "The timeline’s × moved away from the pointer before release");
+        check(close.getBoundingClientRect().top === closeTop, "Hide timeline moved away from the pointer before release");
         close.click();
         const opener = openButton.getBoundingClientRect();
         const coordinateBox = coordinates.getBoundingClientRect();
@@ -684,6 +688,8 @@
       const rightButton = collapseRight.getBoundingClientRect(), header = collapseRight.closest("header").getBoundingClientRect();
       check(collapseRight.textContent.trim() === "Hide panel" && rightButton.width >= 32 && rightButton.height >= 24 &&
         rightButton.left >= header.left && rightButton.right <= header.right + 1, "The Hide panel button is clipped or unnamed");
+      check(collapseLeft.querySelector("svg use")?.getScreenCTM().a > 0 && collapseRight.querySelector("svg use")?.getScreenCTM().a < 0,
+        "The two Hide panel icons must point toward opposite map edges");
       collapseLeft.click();
       inspection.showFilter("Land cover");
       await settleLayout();
@@ -743,10 +749,11 @@
       check(eye.right <= zoom.left && zoom.right <= title.left && zoom.left - eye.right <= 2 && title.right <= style.left && title.bottom > eye.top && title.top < eye.bottom &&
         isReachable(swatch), "The filename overlaps its visibility or style control");
       const key = swatch.querySelector(".map-layer-color-key").getBoundingClientRect();
-      const pencil = swatch.querySelector(":scope > svg").getBoundingClientRect();
-      check(key.width > 0 && pencil.width > 0 && key.right <= pencil.left &&
-        Math.abs((key.top + key.bottom - pencil.top - pencil.bottom) / 2) <= 1,
-        "The layer color and its edit pencil must sit side by side");
+      const rename = row.querySelector('[data-layer-action="rename"]');
+      const pencil = rename.getBoundingClientRect();
+      check(key.width > 0 && isReachable(name) && isReachable(rename) && title.right <= pencil.left &&
+        Math.abs((title.top + title.bottom - pencil.top - pencil.bottom) / 2) <= 1,
+        "The layer name and its rename pencil must be separate, reachable buttons side by side");
       const [toolbar, nextRow, kind] = [document.querySelector("#map-layers-toolbar"), row.nextElementSibling,
         row.querySelector(".map-layer-kind")].map(element => element.getBoundingClientRect());
       const rowBounds = row.getBoundingClientRect();
@@ -953,6 +960,19 @@
         hit.dispatchEvent(new WheelEvent("wheel", {...point, deltaY: -160, bubbles: true, cancelable: true}));
         await zoomed;
         check(map.getZoom() > initialZoom && !progress.hidden, "Zooming through the progress indicator must work during a calculation");
+        const beforeScroll = map.getZoom();
+        for (let batch = 0; batch < 2; batch++) {
+          for (let i = 0; i < 5; i++) {
+            hit.dispatchEvent(new WheelEvent("wheel", {...point, deltaY: -4, bubbles: true, cancelable: true}));
+          }
+          await settleLayout();
+        }
+        check(Math.abs(map.getZoom() - beforeScroll - 0.4) < 1e-6,
+          `40 pixels across two trackpad batches changed zoom from ${beforeScroll} to ${map.getZoom()}`);
+        const fractionalZoom = map.getZoom();
+        hit.dispatchEvent(new WheelEvent("wheel", {...point, deltaX: 40, bubbles: true, cancelable: true}));
+        await settleLayout();
+        check(map.getZoom() === fractionalZoom, "A horizontal swipe changed the fractional zoom");
         check(top.innerText === bottom.innerText && top.innerText.includes("4 rasters included") &&
           top.innerText.includes("Calculating") && top.innerText.includes("s elapsed"), "Both bars must show the same pending update");
         check(bars.filter(bar => bar.querySelector('[role="status"]')).length === 1, "A heat map update should be announced once");
@@ -1050,6 +1070,14 @@
         const visibleScaleLabels = () => [...legend.root.querySelectorAll(".map-layer-legend-values > span")]
           .filter(element => element.checkVisibility()).map(element => element.textContent).join(",");
         check(visibleScaleLabels() === "1,20", "With twenty included rasters the scale must end at twenty matches");
+        const panel = by("heat-map-page");
+        const layers = [...by("heat-layers").querySelectorAll('input[type="checkbox"]')];
+        check(layers.length === 20 && layers.every((input, index) => input.getAttribute("aria-label") === "Include Raster " + index),
+          "All twenty heat map layers must appear in map order in a single list");
+        check(![...panel.querySelectorAll("button")].some(button => ["Previous", "Next"].includes(button.textContent.trim())),
+          "The heat map must not require page navigation");
+        checkScrollRegion(panel, "Heat map");
+        check(isReachable(layers.at(-1)), "Scrolling the heat map must expose the last layer's checkbox");
         by("heat-minimum").value = "all";
         by("heat-minimum").dispatchEvent(new Event("change", {bubbles: true}));
         await settleLayout();

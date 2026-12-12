@@ -1,6 +1,7 @@
 import { buildLegendSymbol, buildLegendGradient, buildLegendContents } from "./legend-view.js";
 
 import { createLayerActionIcon } from "./action-icon.js";
+import { getLayerNamesWithSuffix } from "./layer-stack.js";
 
 /**
  * Accessible DOM presentation for the retained map-layer stack.
@@ -47,6 +48,9 @@ import { createLayerActionIcon } from "./action-icon.js";
  * @property {{canCopy:boolean,canPaste:boolean,pasting:boolean,sourceLabel:string|null,pasteReason:string|null}} [styleClipboard] Owner-reported compatibility and pending paste state.
  * @property {string|null} error Visible layer failure, when present.
  * @property {string|null} [sourceName] Current source name for resetting custom names; null for owner-specific editors.
+ * @property {string|null} [customName] Editable text chosen for this layer.
+ * @property {string} [nameSuffix] Read-only selection details supplied by the layer owner.
+ * @property {number} retentionOrder Creation order used to distinguish copies in a rename preview.
  * @property {boolean} [canEditFieldDisplay] This view supplies fields for the units and names editor.
  * @property {boolean} [canFilter] Owner supports filtering.
  * @property {boolean} [canCalculateFields] Owner supports view-owned numeric fields.
@@ -107,7 +111,7 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(key: string, targetIndex: number) => void} onReorder Move one
  * layer to a zero-based top-first position.
  * @property {(order:"name-ascending"|"name-descending"|"visible-first"|"layer-type")=>void} onSort Sort the drawing stack once.
- * @property {(key:string,name:string|null)=>void} onRename Set a catalog layer's custom name; null restores its source name.
+ * @property {(key:string,name:string|null)=>void} onRename Set a layer's display name or pass null to restore its source name.
  * @property {(key: string) => void} onRemove Remove one retained layer.
  * @property {(removal:LayerRemoval, options?:{focusRestoredLayer?:boolean})=>void} onUndoRemove Restore a removed view, optionally keeping focus with the calling control.
  * @property {(removal:LayerRemoval)=>void} onDismissRemoval Close this card and forget its Undo.
@@ -204,6 +208,7 @@ export class MapLayerStackView {
         this.legends = new Map();
         /** @type {Map<string,LayerActions>} Commands and disclosure state for each retained layer. */
         this.details = new Map();
+        /** @type {{key:string,form:HTMLFormElement,input:HTMLInputElement,error:HTMLParagraphElement,updatePreview:()=>void}|null} Draft and selection preview retained across row refreshes. */
         this.renameEditor = null;
         this.layers = [];
         this.activeKey = null;
@@ -634,8 +639,8 @@ export class MapLayerStackView {
 
     /**
      * Construct a compact Catalog or Custom layer row in the existing drawing order.
-     * Keep frequent actions beside a source-details disclosure, preserving owner
-     * controls and every action's stable focus identity.
+     * Keep the rename control or its active text field beside the layer's other
+     * actions, preserving owner controls and each action's focus identity.
      *
      * @param {MapLayerStackSnapshot} layer Layer presentation snapshot.
      * @param {number} index Top-first row index.
@@ -694,6 +699,17 @@ export class MapLayerStackView {
         kind.className = "map-layer-kind";
         kind.textContent = layer.sourceOrigin === "upload" ? `Uploaded ${typeLabel.toLowerCase()}` : typeLabel;
         kind.title = `${layer.sourceOrigin === "upload" ? "Your uploads" : layer.isCustom ? "Custom" : "Catalog"} · ${typeLabel}`;
+        const canRename = layer.item !== null || Boolean(layer.sourceName);
+        if (this.renameEditor?.key === layer.key) {
+            this.renameEditor.updatePreview();
+            title.replaceChildren(this.renameEditor.form);
+            this.#rememberFocusTarget(focusTargets, this.renameEditor.input);
+        } else if (canRename) {
+            const pencil = this.#button("", `Rename ${accessibleName}`, layer.key, "rename",
+                () => this.#openRenameEditor(layer), focusTargets);
+            pencil.title = "Rename layer";
+            title.append(pencil);
+        }
         if (layer.roleBadge !== null && layer.roleBadge !== undefined) {
             const roleBadge = this.documentContext.createElement("span");
             roleBadge.className = "map-layer-role-badge";
@@ -721,9 +737,17 @@ export class MapLayerStackView {
             layerActions.append(this.#button(sourceLabel, `${sourceLabel} for ${layer.label}`,
                 layer.key, "source-info", () => this.handlers?.onSourceInfo(layer.key), focusTargets));
         }
-        if (layer.item !== null || layer.sourceName) {
-            layerActions.append(this.#button("Rename layer", `Rename ${accessibleName}`, layer.key, "rename",
-                () => this.#openRenameEditor(layer), focusTargets));
+        if (canRename) {
+            layerActions.append(this.#button("Rename layer", `Rename ${accessibleName}`, layer.key, "menu-rename",
+                () => this.#openRenameEditor(layer), focusTargets, "rename"));
+            if (layer.customName) {
+                layerActions.append(this.#button("Use source name", `Use source name: ${layer.sourceName}`,
+                    layer.key, "reset-name", () => {
+                        if (this.renameEditor?.key === layer.key) this.renameEditor = null;
+                        this.#toggleDetails(layer.key, false);
+                        this.handlers?.onRename(layer.key, null);
+                    }, focusTargets));
+            }
         }
         const legend = this.#buildLegend(layer, focusTargets, stylePreview);
         const filter = layer.canFilter ? this.#button(
@@ -820,7 +844,6 @@ export class MapLayerStackView {
         }
         row.append(details.panel);
         title.append(kind);
-        if (this.renameEditor?.key === layer.key) row.append(this.renameEditor.form);
         if (layer.filterStatus) {
             const filterStatus = this.#button(
                 layer.filterStatus, `Edit filter for ${accessibleName}: ${layer.filterStatus}`,
@@ -839,7 +862,8 @@ export class MapLayerStackView {
     }
 
     /**
-     * Build the appearance editor and style clipboard buttons for an editable layer card.
+     * Use the swatch to open the appearance editor, or show “Style” when no swatch is available.
+     * Add the layer's copy and paste controls according to clipboard compatibility.
      * @param {MapLayerStackSnapshot} layer Layer and clipboard compatibility.
      * @param {string} accessibleName Layer name and type used by action labels.
      * @param {HTMLElement|null} stylePreview Decorative legend key for the Style button.
@@ -849,10 +873,13 @@ export class MapLayerStackView {
      * @return {void}
      */
     #appendStyleActions(layer, accessibleName, stylePreview, focusTargets, row, details) {
-        const style = this.#button("", `Style ${accessibleName}`, layer.key, "style",
-            () => this.handlers?.onStyle(layer.key), focusTargets);
+        const style = this.#button(stylePreview ? "" : "Style", `Style ${accessibleName}`, layer.key, "style",
+            () => this.handlers?.onStyle(layer.key), focusTargets, null);
         style.classList.add("map-layer-style-action");
-        if (stylePreview) style.prepend(stylePreview);
+        if (stylePreview) {
+            stylePreview.title = `Style ${layer.label} · ${stylePreview.title}`;
+            style.append(stylePreview);
+        }
         style.setAttribute("aria-controls", "layer-style-editor");
         style.setAttribute("aria-expanded", String(layer.key === this.styleTarget));
         const clipboard = layer.styleClipboard ?? {
@@ -902,6 +929,7 @@ export class MapLayerStackView {
         const name = this.#button(layer.label, `${layer.label} · More actions`, layer.key, "name",
             () => toggleActions("name"), focusTargets);
         name.className = "raster-layer-name";
+        if (layer.nameSuffix) name.classList.add("has-selection");
         const more = this.#button("•••", label, layer.key, "details", () => toggleActions("more"), focusTargets);
         for (const button of [name, more]) button.setAttribute("aria-controls", panel.id);
         const state = {
@@ -1047,56 +1075,67 @@ export class MapLayerStackView {
     }
 
     /**
-     * Open a small inline name editor without changing visibility or the selected analysis.
-     * Draft text and focus survive unrelated layer updates until Save, Cancel or removal.
-     * @param {Object} layer Catalog layer snapshot with its current and original names.
+     * Replace the name with a selected text field. Enter or the check mark saves and Escape cancels.
+     * Keep the draft and focus across layer updates. Preview selection details and
+     * copy numbers separately so only the editable name is saved.
+     * @param {MapLayerStackSnapshot} layer Layer whose display name the user wants to change.
      * @return {void}
      */
     #openRenameEditor(layer) {
         const form = this.documentContext.createElement("form");
         form.className = "map-layer-name-editor";
-        const label = this.documentContext.createElement("label");
-        label.textContent = "Layer name";
         const input = this.documentContext.createElement("input");
         input.type = "text";
-        input.value = layer.label;
+        input.value = layer.nameSuffix === undefined ? layer.label : layer.customName ?? layer.sourceName;
+        input.dataset.layerKey = layer.key;
+        input.dataset.layerAction = "rename";
+        input.enterKeyHint = "done";
+        input.autocomplete = "off";
         input.setAttribute("aria-label", "Layer name");
-        label.append(input);
-        const original = this.documentContext.createElement("small");
-        original.textContent = `Source: ${layer.sourceName ?? layer.label}`;
         const error = this.documentContext.createElement("p");
+        error.id = "map-layer-name-error";
         error.setAttribute("role", "alert");
         error.hidden = true;
-        const actions = this.documentContext.createElement("div");
+        input.setAttribute("aria-describedby", error.id);
+        input.addEventListener("input", () => {
+            error.hidden = true;
+            error.textContent = "";
+            input.removeAttribute("aria-invalid");
+        });
         const save = this.documentContext.createElement("button");
         save.type = "submit";
-        save.textContent = "Save";
-        const reset = this.documentContext.createElement("button");
-        reset.type = "button";
-        reset.textContent = "Use source name";
-        reset.addEventListener("click", () => this.#saveLayerName(null));
-        const cancel = this.documentContext.createElement("button");
-        cancel.type = "button";
-        cancel.textContent = "Cancel";
-        cancel.addEventListener("click", () => this.#closeRenameEditor());
-        for (const button of [save, reset, cancel]) button.className = "secondary-button";
-        actions.append(save, reset, cancel);
-        form.append(label, original, error, actions);
+        save.className = "secondary-button";
+        save.title = "Save layer name";
+        save.setAttribute("aria-label", save.title);
+        save.textContent = "✓";
+        form.append(input, save, error);
+        const preview = this.documentContext.createElement("output");
+        /** Show the name the layer will have after saving, including any copy number. @return {void} */
+        const updatePreview = () => {
+            if (layer.nameSuffix === undefined) return;
+            const name = input.value.trim();
+            preview.textContent = name ? getLayerNamesWithSuffix(this.layers, {key: layer.key, name}).get(layer.key) : "";
+        };
+        if (layer.nameSuffix !== undefined) {
+            preview.setAttribute("aria-label", "Layer name preview");
+            form.append(preview);
+            input.addEventListener("input", updatePreview);
+        }
         form.addEventListener("submit", event => { event.preventDefault(); this.#saveLayerName(input.value); });
         form.addEventListener("keydown", event => {
-            if (event.key === "Escape") {
+            if (event.key === "Escape" && !event.isComposing) {
                 event.preventDefault(); event.stopPropagation(); this.#closeRenameEditor();
             }
         });
-        this.renameEditor = { key: layer.key, form, input, error };
-        this.render(this.layers, this.activeKey);
-        input.focus();
+        this.#toggleDetails(layer.key, false);
+        this.renameEditor = { key: layer.key, form, input, error, updatePreview };
+        this.render(this.layers, this.activeKey, {key: layer.key, action: "rename"});
         input.select?.();
     }
 
     /**
      * Submit a name to the layer owner and retain the editor if validation fails.
-     * @param {string|null} name Entered text, or null to restore the source name.
+     * @param {string} name User-entered display name.
      * @return {void}
      */
     #saveLayerName(name) {
@@ -1108,11 +1147,12 @@ export class MapLayerStackView {
         } catch (error) {
             editor.error.textContent = error.message;
             editor.error.hidden = false;
+            editor.input.setAttribute("aria-invalid", "true");
             editor.input.focus();
         }
     }
 
-    /** Close the name editor and return focus to its Rename action. @return {void} */
+    /** Restore the layer name and return keyboard focus to its pencil. @return {void} */
     #closeRenameEditor() {
         const key = this.renameEditor?.key;
         this.renameEditor = null;
@@ -1575,7 +1615,7 @@ export class MapLayerStackView {
     }
 
     /**
-     * Create one named stack action button.
+     * Create a layer action button with a stable focus identity and an optional icon.
      *
      * @param {string} text Visible short label.
      * @param {string} accessibleName Full accessible name.
@@ -1583,14 +1623,15 @@ export class MapLayerStackView {
      * @param {string} action Stable focus action.
      * @param {() => void} callback Intent callback.
      * @param {Map<string,Element>} [focusTargets] Register controls that need focus restored after a row rebuild.
+     * @param {string|null} [iconAction=action] Action whose icon to display, or null for a label or swatch only.
      * @return {HTMLButtonElement} Configured button.
      */
-    #button(text, accessibleName, key, action, callback, focusTargets) {
+    #button(text, accessibleName, key, action, callback, focusTargets, iconAction = action) {
         const button = this.documentContext.createElement("button");
         button.type = "button";
         button.className = "secondary-button";
         button.textContent = text;
-        const icon = createLayerActionIcon(this.documentContext, action);
+        const icon = iconAction === null ? null : createLayerActionIcon(this.documentContext, iconAction);
         if (icon) {
             button.classList.add("map-layer-icon-button");
             button.prepend(icon);
