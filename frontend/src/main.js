@@ -3180,8 +3180,9 @@ async function initializeCatalog(
         catalogResultsScrollElement.scrollTop = scrollTop;
         if (key) catalogState.resultViews.get(key)?.showKeyResult(moveFocus && document.activeElement === document.body);
     }
-    const openKeyDialog = initializeCatalogKeyForm(document, async () => {
-        await Promise.all([refreshCatalogAccess(), askPanel.refreshAccess()]);
+    const openKeyDialog = initializeCatalogKeyForm(document, () => {
+        void refreshCatalogAccess();
+        return askPanel.refreshAccess();
     });
     /** Return whether Catalog is available in this workspace or published map. @returns {boolean} */
     const askCatalogAvailable = () => !isSharedViewer || visitorAvailability.catalog;
