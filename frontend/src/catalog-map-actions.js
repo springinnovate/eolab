@@ -245,15 +245,19 @@ export class CatalogMapActions {
      * never publish. Canceled publication produces no success or reveal callback.
      * Preparation/publication failures become retryable per-Item feedback.
      * @param {Object|null} item Item requested by a row or inspector control.
+     * @param {Object} [options] Which action the caller offered.
+     * @param {boolean} [options.allowRemoval=true] Set false for an explicit Add
+     * command so a view retained during Item lookup stays on the map.
      * @return {Promise<void>} Completion after feedback and pending cleanup.
      */
-    async toggle(item) {
+    async toggle(item, {allowRemoval = true} = {}) {
         const visualization = getCatalogVisualization(item);
         if (visualization === null || this.#pending.get(item) !== null) return;
         const datasetNoun = visualization.metadata?.temporal ? "First dataset view"
             : visualization.kind === "raster" ? "Raster" : "Vector layer";
         const removalTarget = this.commands.removalTarget(item);
         if (removalTarget !== null) {
+            if (!allowRemoval) return;
             this.commands.remove(item);
             this.commands.onRemoved(item, visualization.kind);
             this.#setFeedback(item, `“${removalTarget.label}” was removed from the map.`);

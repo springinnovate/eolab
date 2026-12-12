@@ -850,6 +850,8 @@ async function initializeCatalog(
         ? { version: VISITOR_CONTROLS_VERSION, choices: {} } : undefined);
     /** Whether user actions may edit layer or chart appearance in the current map. @return {boolean} */
     const canEditStyle = () => visitorAvailability.styleEditing;
+    /** @type {ReturnType<typeof initializeAskPanel>|null} The conversation is bound after map startup. */
+    let askPanel = null;
     const catalogMapActions = new CatalogMapActions({
         canEditStyle,
         removalTarget: item => catalogVisualization.removalTarget(item),
@@ -903,7 +905,7 @@ async function initializeCatalog(
     }
 
     /**
-     * Refresh result rows and the inspector from each Item's own map state.
+     * Refresh Catalog rows, the inspector and Ask recommendations from current map membership.
      *
      * @return {void}
      */
@@ -912,6 +914,7 @@ async function initializeCatalog(
             view.update(catalogMapActions.state(view.item), visitorAvailability.mapContents);
         }
         updateCatalogMapAction(catalogState.selectedItem);
+        askPanel?.refreshDatasets();
     }
 
     let uploadsDialog = null;
@@ -2179,6 +2182,7 @@ async function initializeCatalog(
         applyMapHeading,
         applyVisitorControls: settings => {
             visitorAvailability = resolveVisitorControls(settings);
+            askPanel?.refreshDatasets();
             document.querySelector("#open-ask-eolabs").hidden = !visitorAvailability.workspacePanels;
             if (!visitorAvailability.workspacePanels && mapInspection.activeTool === "ask-eolabs") mapInspection.showToolActions();
             updateHeatAvailability();
@@ -2900,6 +2904,15 @@ async function initializeCatalog(
         });
     }
 
+    /** Open Map layers at a retained Catalog view without changing its visibility.
+     * @param {string} key Current map layer key.
+     * @returns {void}
+     */
+    function revealCatalogLayer(key) {
+        onRenderingWorkspaceRequested();
+        mapLayerStackView.revealLayer(key);
+    }
+
     /**
      * Append one Item Search page with the current map actions for its new rows.
      *
@@ -2942,10 +2955,7 @@ async function initializeCatalog(
                 },
                 onStyle: item => catalogMapActions.style(item),
                 onZoom: item => catalogMapActions.zoom(item),
-                onReveal: key => {
-                    onRenderingWorkspaceRequested();
-                    mapLayerStackView.revealLayer(key);
-                },
+                onReveal: revealCatalogLayer,
                 onPreview: (previewItem) => footprintController.preview(previewItem),
                 onClearPreview: () => footprintController.clearPreview(),
             });
@@ -3190,7 +3200,7 @@ async function initializeCatalog(
     });
     /** Return whether Catalog is available in this workspace or published map. @returns {boolean} */
     const askCatalogAvailable = () => !isSharedViewer || visitorAvailability.catalog;
-    const askPanel = initializeAskPanel(document, {
+    askPanel = initializeAskPanel(document, {
         unlock: openKeyDialog,
         workspace: () => {
             const bounds = leafletMap.getBounds();
@@ -3203,10 +3213,35 @@ async function initializeCatalog(
                 run_models: visitorAvailability.runModels, model_ids: visitorAvailability.allowedModelIds,
             };
         },
-        openReference: async (ref, button) => {
+        datasetAction: ref => {
+            if (!askCatalogAvailable()) return null;
+            const {supported, retained, pendingAction} = catalogMapActions.state(ref);
+            if (!supported) return null;
+            if (pendingAction) return "adding";
+            if (!retained) return "add";
+            return visitorAvailability.mapContents ? "reveal" : "on-map";
+        },
+        openReference: async (ref, button, action) => {
             if (ref.kind === "dataset" && askCatalogAvailable()) {
+                if (action === "reveal") {
+                    const target = catalogMapActions.state(ref).removalTarget;
+                    if (target && visitorAvailability.mapContents) revealCatalogLayer(target.key);
+                    return;
+                }
                 const item = await catalogItemClient.get({collection: ref.collection, id: ref.id});
                 if (!askCatalogAvailable()) throw new Error("Catalog is unavailable on this map.");
+                if (action === "add") {
+                    const access = item.properties?.["eolab:license-access"];
+                    if (access && !access.allowed?.view) {
+                        throw new Error(access.view === "key_required"
+                            ? "This layer needs an access key. Open Catalog to enter it."
+                            : "This dataset is unavailable for viewing. Check its details in Catalog.");
+                    }
+                    await catalogMapActions.toggle(item, {allowRemoval: false});
+                    const {feedback} = catalogMapActions.state(item);
+                    if (feedback?.isError) throw new Error(feedback.message);
+                    return;
+                }
                 dataSources.open("catalog");
                 selectCatalogItem(item, null, button);
                 return;
