@@ -2624,7 +2624,8 @@ async function initializeCatalog(
     document.querySelector("#show-lasso-selection").addEventListener("click", () => mapInspection.showFeatureInspector());
     leafletMap.on("unload", () => featureAnalysis.destroy());
     /**
-     * Dispatch a completed Leaflet map click to the active inspection actions.
+     * Dispatch a map click and show the histogram as soon as the viewer accepts a box.
+     * Keep Raster statistics visible when placing its box because leaving cancels the calculation.
      *
      * @param {{latlng:{lng:number,lat:number},containerPoint?:{x:number,y:number}}}
      * event Leaflet map-click shape.
@@ -2657,8 +2658,11 @@ async function initializeCatalog(
                         updateRasterSeriesArea(area, area?.kind === "catalogSelection" ? "Selected polygons" : ["selectedArea", "samplingBox"].includes(area?.kind) ? "Sampling box" : "Sample area");
                     },
                 });
-                if (rasterClickSelected && histogramBox && !mapInspection.minimized &&
-                    ["home", "histogram-placement"].includes(mapInspection.activeTool)) mapInspection.showHistogram();
+                if (rasterClickSelected && histogramBox) {
+                    const placingStatisticsBox = !mapInspection.minimized &&
+                        mapInspection.activeTool === "raster-series" && rasterSeries.usesMapSamplingBox;
+                    if (!placingStatisticsBox) mapInspection.showHistogram();
+                }
                 if (!rasterClickSelected) {
                     if (histogramBox) mapInspection.closeHistogram(false);
                     if (histogramBox) {
