@@ -1006,7 +1006,6 @@ async function initializeCatalog(
         notice: document.querySelector("#timeline-range-notice"),
         selectTime: (key, time) => rasterVisualization.selectTemporalTime(key, time),
         openButton: document.querySelector("#open-map-timeline"),
-        storage: new SavedMapViewLocalStorage(undefined, "eolab.timeline-visibility.v1"),
         prepare: async (key, destination, signal) => {
             const frame = await rasterVisualization.prepareTemporalFrame(key, destination, signal);
             if (!frame) return null;

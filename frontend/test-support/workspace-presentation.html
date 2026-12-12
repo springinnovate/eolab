@@ -101,9 +101,13 @@
         await settleLayout();
         checkCorners();
         const close = root.querySelector("[data-timeline=close]");
+        check(close.textContent.trim() === "Hide timeline" && isReachable(close) && close.scrollWidth <= close.clientWidth,
+          "Hide timeline must fit with its icon and remain reachable beside the open date picker");
+        // The shared chevron points left, so its direction on screen is (-a, -b) in the SVG transform.
+        check(close.querySelector("svg use")?.getScreenCTM().b < 0, "The timeline collapse icon must point down");
         const closeTop = close.getBoundingClientRect().top;
         close.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}));
-        check(close.getBoundingClientRect().top === closeTop, "The timeline’s × moved away from the pointer before release");
+        check(close.getBoundingClientRect().top === closeTop, "Hide timeline moved away from the pointer before release");
         close.click();
         const opener = openButton.getBoundingClientRect();
         const coordinateBox = coordinates.getBoundingClientRect();
@@ -684,6 +688,8 @@
       const rightButton = collapseRight.getBoundingClientRect(), header = collapseRight.closest("header").getBoundingClientRect();
       check(collapseRight.textContent.trim() === "Hide panel" && rightButton.width >= 32 && rightButton.height >= 24 &&
         rightButton.left >= header.left && rightButton.right <= header.right + 1, "The Hide panel button is clipped or unnamed");
+      check(collapseLeft.querySelector("svg use")?.getScreenCTM().a > 0 && collapseRight.querySelector("svg use")?.getScreenCTM().a < 0,
+        "The two Hide panel icons must point toward opposite map edges");
       collapseLeft.click();
       inspection.showFilter("Land cover");
       await settleLayout();

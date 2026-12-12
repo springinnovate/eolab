@@ -587,7 +587,11 @@ test("supporting analysis controls preserve native buttons, clear names and disc
     assert.equal(countMarkupId("models-tabs"), 0);
     assert.match(requireElementRange("models-page").source, /role="region" aria-label="Start a data tool"/);
     assert.match(requireElementRange("map-tool-chooser").source, /aria-controls="workspace-tool-actions"/);
-    assert.match(requireElementRange("toggle-map-inspection-dock").source, /aria-expanded="true">Hide panel<\/button>/);
+    const hidePanel = requireElementRange("toggle-map-inspection-dock").source;
+    assert.match(hidePanel, /aria-controls="map-inspection" aria-expanded="true"/);
+    assert.match(hidePanel, /<svg [^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*<span>Hide panel<\/span>/s);
+    const timeline = requireElementRange("temporal-scrubber").source;
+    assert.match(timeline, /data-timeline="close"[^>]*>\s*<svg [^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*<span>Hide timeline<\/span>/s);
     assert.match(requireElementRange("open-map-tools").source, /aria-expanded="false"/);
     for (const id of ["workspace-tool-actions", "retained-map-tasks", "map-inspection-tabs", "map-inspection-panels"]) {
         assert.equal(countMarkupId(id), 1, `supporting control target ${id} exists once`);
