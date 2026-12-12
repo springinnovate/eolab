@@ -18,7 +18,8 @@ import { FakeRasterControlDocument } from "../../test-support/raster/fake-contro
 import { RasterSeriesView } from "../../src/raster/series-view.js";
 import { RasterSeriesPlotsView } from "../../src/raster/series-plots-view.js";
 import { RasterSamplingAreaControlsView } from "../../src/raster/sampling-area-controls-view.js";
-import { annotationSummaryPolygons, annotationSummaryTarget } from "../../src/annotations/summary-area.js";
+import { modelVectorSources } from "../../src/model-vector-sources.js";
+import { annotationSummaryPolygons, annotationSummaryTarget, describeDrawingVectorLayer } from "../../src/annotations/summary-area.js";
 
 /** @param {number} west Longitude. @return {Object} Valid sampling box. */
 const box = west => ({kind:"selectedArea",selectedBounds:{west,south:0,east:west+1,north:1}});
@@ -1137,7 +1138,7 @@ function samplingComposition(h, drawings = []) {
         main.match(/        vectorSampling\?\.refresh\(\);\s*summarySampling\?\.refresh\(\);/)[0])
         (composed?.vectorSampling, composed?.summarySampling);
     const adapter = {
-        describeSource: () => ({geometryKind: "polygon", source: {collectionId: CATALOG_SELECTION.collectionId,
+        describeSource: () => ({geometryKind: "polygon", selection: CATALOG_SELECTION, source: {collectionId: CATALOG_SELECTION.collectionId,
             itemId: CATALOG_SELECTION.itemId}, fields}),
         exportFilterState: record => structuredClone(record.filter),
         describeFilter: record => ({filter: structuredClone(record.filter), status: "Authoritative layer count"}),
@@ -1148,7 +1149,7 @@ function samplingComposition(h, drawings = []) {
         },
     };
     for (const record of records) record.adapter = adapter;
-    const layers = {retainedRecords: records, getRecord: key => records.find(record => record.entry.key === key) ?? null};
+    const layers = {retainedRecords: records, getRecord: key => records.find(record => record.entry.key === key) ?? drawings.find(layer => layer.key === key) ?? null};
     const inspection = {showFilter() {foreground = "filter"; h.controller.updateSamplingForPanelVisibility(false);},
         hideFilter() {foreground = "raster-series"; h.controller.updateSamplingForPanelVisibility(true);}, updateFilterName() {}};
     const viewportEvents = new Map(), fits = [];
@@ -1188,16 +1189,18 @@ function samplingComposition(h, drawings = []) {
     composed = new Function("document", "VectorFilterControls", "VectorSamplingController", "VectorSamplingView",
         "createVectorSamplingArea", "VectorSelectionOverlay", "leafletMap", "L", "mapInspection", "mapLayerController",
         "vectorMapLayerAdapter", "annotations", "processingApi", "rasterSeries", "updateRasterSeriesArea",
-        "rasterVisualization", "models", "EMPTY_VECTOR_FILTER", "annotationSummaryPolygons", "polygonSamplingArea", "rasterClips", "resultLocator", `
+        "rasterVisualization", "models", "EMPTY_VECTOR_FILTER", "annotationSummaryPolygons", "polygonSamplingArea", "rasterClips", "resultLocator", "modelVectorSources", `
         let vectorFilterControls, vectorSampling, summarySampling, modelArea, modelAreaDescription;
         let clipAreaMode = "box", latestClipBox = null, selectedPolygonChoices = [];
         ${editor} ${workflows}
         return {vectorFilterControls, vectorSampling, summarySampling, ${mapHandoff}};`)(document, VectorFilterControls,
         VectorSamplingController, VectorSamplingView, createArea, class {load() {} clear() {}}, viewport, leaflet, inspection,
-        layers, adapter, {filterTarget: () => null, summaryTargets: () => drawings.map(layer => annotationSummaryTarget(layer.key, layer))},
+        layers, adapter, {filterTarget: () => null, summaryTargets: () => drawings.map(layer => annotationSummaryTarget(layer.key, layer)),
+            describeVectorLayers: () => drawings.map(layer => describeDrawingVectorLayer({...layer, label: layer.name}))},
         {
             async uploadPolygonArea(polygons) {
                 uploaded.push(polygons);
+                if (polygons.length > 500) throw new Error("Too many polygons for an interactive area.");
                 return {polygonArea: {id: String(uploaded.length).padStart(32, "0"), sha256: "a".repeat(64)}, matched: polygons.length};
             },
             async discardPolygonArea(id) { released.push(id); },
@@ -1207,7 +1210,7 @@ function samplingComposition(h, drawings = []) {
             if (area?.selection) updateArea({kind: "catalogSelection", catalogSelection: area.selection}, area.label);
         }},
         {refreshMapArea() {}}, EMPTY_VECTOR_FILTER, annotationSummaryPolygons, polygonSamplingArea,
-        {setSelection: area => clipAreas.push(area), releaseDrawing: area => { if (area.polygonArea) released.push(area.polygonArea.id); }}, {setPolygon() {}});
+        {setSelection: area => clipAreas.push(area)}, {setPolygon() {}}, modelVectorSources);
     h.controller.onAreaChoice = (choice, explicit) => {
         if (!explicit) return;
         if (choice === "vector") void composed.summarySampling.use();
@@ -1234,6 +1237,20 @@ function samplingComposition(h, drawings = []) {
     };
 }
 
+test("a download accepts all 501 committed polygons in a shared layer through the model vector input", async () => {
+    const layer = {key: "local:annotation:survey", name: "Survey plots", filter: EMPTY_VECTOR_FILTER,
+        polygons: Array.from({length: 501}, (_, i) => ({id: String(i), name: String(i), note: "",
+            vertices: [[0, 0], [2, 0], [1, 2]]}))};
+    const h = fixture(), c = samplingComposition(h, [layer]);
+    try {
+        const selected = await c.vectorSampling.choose(layer.key);
+        assert.equal(selected?.matched, 501, c.vectorSampling.views[0].elements.status.textContent);
+        assert.deepEqual(c.clipAreas.at(-1), {kind: "catalogSelection",
+            catalogSelection: {kind: "localVector", key: layer.key, filter: EMPTY_VECTOR_FILTER}});
+        assert.deepEqual(c.uploaded, []);
+    } finally { c.close(); h.close(); }
+});
+
 test("the clip picker replaces a prior box with the filtered drawing and preserves independent statistics", async () => {
     const layer = {key: "local:annotation:maui", name: "Maui drawings",
         polygons: [{name: "Maui", note: "", vertices: [[0, 0], [2, 0], [1, 2]]},
@@ -1255,21 +1272,21 @@ test("the clip picker replaces a prior box with the filtered drawing and preserv
         assert.equal(c.clipAreas.at(-1), null, "the old box cannot be submitted during drawing preparation");
         c.onSamplingAreaChange(null, {waitingForPolygons: true, invalidatedArea: null});
         const selected = await read;
-        const selectedArea = {kind: "polygonArea", polygonArea: selected.polygonArea};
-        c.onSamplingAreaChange(selectedArea, {waitingForPolygons: false, invalidatedArea: null});
+        const selectedArea = {kind: "catalogSelection", catalogSelection: {
+            kind: "localVector", key: layer.key, filter: layer.filter,
+        }};
+        assert.deepEqual(selected.selection, selectedArea.catalogSelection);
         assert.deepEqual(c.clipAreas.at(-1), selectedArea);
         assert.deepEqual(h.controller.getSelectedArea(), capturedArea);
-        assert.deepEqual(c.uploaded, [[{type: "Polygon", coordinates: [[[0, 0], [2, 0], [1, 2], [0, 0]]]}]]);
+        assert.deepEqual(c.uploaded, []);
         assert.deepEqual(c.histogramAreas, []);
         assert.match(c.vectorSampling.views[0].elements.status.textContent, /Sampling 1 of 2 features/);
 
         layer.polygons[0].vertices[1] = [3, 0];
         c.refresh(); await flush();
-        assert.equal(c.uploaded.length, 2);
-        assert.deepEqual(c.released, [selected.polygonArea.id]);
-        c.onSamplingAreaChange(null, {waitingForPolygons: true, invalidatedArea: selectedArea});
-        assert.equal(c.clipAreas.at(-1).kind, "polygonArea");
-        assert.notDeepEqual(c.clipAreas.at(-1), selectedArea);
+        assert.deepEqual(c.uploaded, []);
+        assert.deepEqual(c.released, []);
+        assert.deepEqual(c.clipAreas.at(-1), selectedArea, "the filter stays live until submission");
         layer.filter.rules[0].value = "Missing";
         c.refresh(); await flush();
         assert.equal(c.clipAreas.at(-1), null);

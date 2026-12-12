@@ -1,4 +1,8 @@
 import { CATALOG_SELECTION } from "../../test-support/raster/fixtures.js";
+import { bindModelVectorInputs } from "../../src/model-vector-sources.js";
+import { EMPTY_VECTOR_FILTER } from "../../src/vector/filter.js";
+import { FeatureSelectionAnalysis } from "../../src/vector/selection-analysis.js";
+import { resolveVisitorControls } from "../../src/visitor-controls.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
@@ -54,7 +58,7 @@ class ClipControlDocument extends FakeRasterControlDocument {
 function fixture(overrides = {}, data = new Map(), realView = false, getQuerySources = null, layerView = null) {
     const storage = new PendingSubmissionStorage({ getItem: key => data.get(key), setItem: (key,value) => data.set(key,value), removeItem: key => data.delete(key) });
     const requests = [];
-    const api = { listJobs: async () => [],
+    const api = { listJobs: async () => [], discardVectorInput: async () => {},
         /** @param {string[]} ids Requested IDs. @return {Promise<Object>} Owned statuses. */
         async readJobStatuses(ids) {
             const records = await this.listJobs();
@@ -70,7 +74,10 @@ function fixture(overrides = {}, data = new Map(), realView = false, getQuerySou
         : { bind(handlers) { this.handlers = handlers; }, render(state) { this.state = state; }, unbind() {} };
     const timers = [];
     let controller;
-    const options = { api, view, layerView, storage, getQuerySources, getContext: () => context, onOpen() {}, onClose: () => controller.setActive(false),
+    const options = { api, view, layerView, storage, getQuerySources,
+        bindVectorInputs: (inputs, acquired, current) => bindModelVectorInputs(inputs, {readLayer: api.readLayer},
+            api.captureVectorInput, acquired, current),
+        getContext: () => context, onOpen() {}, onClose: () => controller.setActive(false),
         clock: { setTimeout(callback, delay) { timers.push([callback,delay]); return timers.length; }, clearTimeout() {} }, requestId: () => "request-1234567890" };
     controller = new RasterClipsController(options);
     return { controller, api, view, storage, requests, timers, options, data, doc, contexts, get context() { return context; }, setContext(value) { context = value; } };
@@ -119,7 +126,7 @@ test("map item toggles keep views of one raster distinct and return to their own
     assert.equal(h.controller.active, false);
     sheet.handlers.onNew();
     const polygons = {kind:"catalogSelection", catalogSelection:CATALOG_SELECTION};
-    h.controller.setPolygonChoices([{key: "basins", label: "Basins", count: 1, identity: "first", read: async () => ({selection: CATALOG_SELECTION})}]);
+    h.controller.setPolygonChoices([{key: "basins", label: "Basins", count: 1, identity: "first", read: async () => CATALOG_SELECTION}]);
     sheet.handlers.onChoice("polygons");
     await flush();
     assert.deepEqual(sheet.draft.areas.polygons, polygons);
@@ -128,17 +135,79 @@ test("map item toggles keep views of one raster distinct and return to their own
     assert.equal(sheet.key, null);
 });
 
-test("choosing a drawing replaces the old box in the clip request and recovery record", async t => {
-    const h = fixture();
+test("a lost download reply retries all 501 original features after a drawing edit and reload", async t => {
+    const documents = [], discarded = [];
+    const features = Array.from({length: 501}, (_, i) => ({id: String(i), geometry: {type: "Polygon",
+        coordinates: [[[i / 100, 0], [i / 100, 1], [i / 100 + .005, 1], [i / 100, 0]]]}}));
+    const h = fixture({
+        readLayer: () => ({type: "FeatureCollection", features: [...features, {id: "unselected"}]}),
+        captureVectorInput: async document => { documents.push(document); return {id, sha256: "a".repeat(64)}; },
+        discardVectorInput: async key => discarded.push(key),
+        submitClip: async request => { h.requests.push(request); throw Error("Connection lost"); },
+    });
     t.after(() => h.controller.destroy());
     h.controller.open(source, box);
-    const drawing = {kind: "polygonArea", polygonArea: {id, sha256: "a".repeat(64)}};
-    h.controller.open(source, drawing);
-    assert.deepEqual(h.view.state.area, drawing);
-    h.storage.write({source, area: drawing, label: source.label, requestId: "original-drawing-request"});
-    assert.deepEqual(h.storage.read().area, drawing);
+    const selection = {kind: "localVector", key: "sites", filter: EMPTY_VECTOR_FILTER, featureIds: features.map(row => row.id)};
+    h.controller.setSelection({kind: "catalogSelection", catalogSelection: selection});
     await h.controller.submit();
-    assert.deepEqual(h.requests.map(request => request.area), [drawing]);
+    assert.deepEqual(documents[0].features, features);
+    const original = h.storage.read();
+    assert.deepEqual(original.area.catalogSelection, {kind: "capturedVector", layerName: "features",
+        reference: {id, sha256: "a".repeat(64)}, filter: EMPTY_VECTOR_FILTER});
+    assert.deepEqual(original.attachmentIds, [id]);
+    assert.deepEqual(discarded, []);
+    features.length = 0;
+    const recovered = new RasterClipsController({...h.options, api: {...h.api,
+        submitClip: async request => { h.requests.push(request); return job; }}});
+    t.after(() => recovered.destroy());
+    await recovered.submit();
+    assert.deepEqual(h.requests, [original, original]);
+    assert.equal(documents.length, 1);
+    assert.equal(documents[0].features.length, 501);
+    assert.deepEqual(discarded, [id]);
+    assert.equal(h.storage.read(), null);
+});
+
+test("clearing a lasso cannot widen a reopened download to every polygon in the drawing", async t => {
+    const sheet = {bind(handlers) { this.handlers = handlers; }, open() {}, close() {}, destroy() {},
+        render(draft) { this.draft = draft; }};
+    const prepared = [];
+    const h = fixture({
+        readLayer: () => ({features: [{id: "west"}, {id: "east"}]}),
+        captureVectorInput: async document => {
+            prepared.push(document.features.map(feature => feature.id));
+            return {id, sha256: "a".repeat(64)};
+        },
+    }, new Map(), false, null, sheet);
+    const document = new FakeRasterControlDocument();
+    document.getElementById = id => document.querySelector("#" + id);
+    const features = new FeatureSelectionAnalysis({documentContext: document, getAvailability: resolveVisitorControls,
+        selectFiltered() {}, selectPointLayer() {}, openAnalysis() {}, openPolygonHistogram() {},
+        onPolygonChoices: choices => h.controller.setPolygonChoices(choices)});
+    t.after(() => { features.destroy(); h.controller.destroy(); });
+    const filter = {enabled: true, match: "all", rules: []};
+    const selection = {kind: "localVector", key: "survey", filter};
+    features.setTargets([{key: "survey", label: "Survey", geometryKind: "polygon", numericFields: [], filter,
+        selection: {...selection, featureIds: ["west", "east"]}, featureCounts: {total: 2, matched: 2}}]);
+    features.setSample({method: "lasso", state: "ready", sourceId: "survey", selection: {...selection, featureIds: ["east"]},
+        observations: [{sourceId: "survey", layerLabel: "Survey", featureId: "east", properties: {}}]});
+    const areas = {viewport: box, selection: null};
+    h.controller.toggleLayer("raster", source, areas);
+    sheet.handlers.onChoice("polygons");
+    await flush();
+    assert.deepEqual(sheet.draft.areas.polygons.catalogSelection.featureIds, ["east"]);
+    h.controller.closeLayer(false);
+    features.setSample({method: null, state: "empty", observations: []});
+    h.controller.toggleLayer("raster", source, areas);
+    await flush();
+    await sheet.handlers.onPrepare();
+    assert.equal(h.requests.length, 0, "the cleared selection cannot submit the whole layer");
+    assert.deepEqual(prepared, []);
+    sheet.handlers.onChoice("polygons");
+    await flush();
+    await sheet.handlers.onPrepare();
+    assert.deepEqual(prepared, [["west", "east"]]);
+    assert.equal(h.requests.length, 1);
 });
 
 test("a layer download follows the latest lasso in the same layer and clears the old footprint while reading", async t => {
@@ -148,7 +217,7 @@ test("a layer download follows the latest lasso in the same layer and clears the
     t.after(() => h.controller.destroy());
     const selected = id => ({...CATALOG_SELECTION, filter: {...CATALOG_SELECTION.filter, featureIds: [id]}});
     const choice = (id, read) => ({key: "basins", label: "Basins", count: 1, identity: id, read});
-    h.controller.setPolygonChoices([choice("17", async () => ({selection: selected("17")}))]);
+    h.controller.setPolygonChoices([choice("17", async () => selected("17"))]);
     h.controller.toggleLayer("raster", source, {viewport: box, selection: box});
     sheet.handlers.onChoice("polygons");
     await flush();
@@ -158,7 +227,7 @@ test("a layer download follows the latest lasso in the same layer and clears the
     assert.equal(sheet.draft.areas.polygons, null);
     await sheet.handlers.onPrepare();
     assert.equal(h.requests.length, 0);
-    finish({selection: selected("42")});
+    finish(selected("42"));
     await flush();
     await sheet.handlers.onPrepare();
     assert.deepEqual(h.requests[0].area.catalogSelection.filter.featureIds, ["42"]);
@@ -331,11 +400,26 @@ test("clip submission and recovery preserve source identities and exact areas wi
     assert.deepEqual(JSON.parse(uploadRequest.body), {source: {collectionId: source.collectionId, itemId: source.itemId},
         catalogSelection: uploaded, requestId: submission.requestId});
     assert.equal(uploadRequest.headers["X-EOLab-Processing"], "1");
-    const drawing = {...submission, area: {kind: "polygonArea", polygonArea: {id, sha256: "e".repeat(64)}}};
+    const document = {type: "FeatureCollection", name: "Survey", features: [{id: "east"}]};
+    const reference = await api.captureVectorInput(document);
+    const captured = {kind: "capturedVector", reference, layerName: "features", filter: EMPTY_VECTOR_FILTER};
+    const drawing = {...submission, area: {kind: "catalogSelection", catalogSelection: captured}, attachmentIds: [reference.id]};
     h.storage.write(drawing);
     await api.submitClip(h.storage.read());
-    assert.deepEqual(JSON.parse(requests.at(-1)[1].body), {source: {collectionId: source.collectionId, itemId: source.itemId},
-        polygonArea: drawing.area.polygonArea, requestId: submission.requestId});
+    const [url, options] = requests.at(-1);
+    assert.equal(url, "/api/processing/raster-clips/with-inputs");
+    assert.deepEqual((await options.body.text()).trim().split("\n").map(JSON.parse), [
+        {source: {collectionId: source.collectionId, itemId: source.itemId}, requestId: submission.requestId,
+            catalogSelection: captured}, [reference.id], document]);
+    await api.discardVectorInput(reference.id);
+    await api.submitClip(h.storage.read());
+    assert.equal(requests.at(-1)[0], "/api/processing/raster-clips");
+    assert.deepEqual(JSON.parse(requests.at(-1)[1].body).catalogSelection, captured);
+    for (const invalid of [{...captured, path: "private"}, {...captured, layerName: "other"},
+        {...captured, reference: {...reference, sha256: "invalid"}}]) {
+        h.storage.write({...drawing, area: {kind: "catalogSelection", catalogSelection: invalid}});
+        assert.equal(h.storage.read(), null);
+    }
     const whole = {...submission, area: {kind: "wholeRaster"}};
     h.storage.write(whole);
     assert.deepEqual(h.storage.read(), whole);

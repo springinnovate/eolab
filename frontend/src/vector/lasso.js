@@ -6,8 +6,8 @@
  * @param {{type:"Polygon",coordinates:number[][][]}|null} polygon Closed WGS84 lasso, or null for every feature matching the filter.
  * @param {AbortSignal} signal Cancels superseded drawing or source work.
  * @param {typeof fetch} [fetchImplementation=globalThis.fetch] HTTP transport.
- * @return {Promise<{matched:number,featureIds:string[],features:Array<{id:string,bbox?:number[],properties:Record<string,string|number|bigint|boolean|null>}>,geometry:Object|null}>}
- * Exact native IDs, ordered scalar rows with lossless integers, and optional GeoJSON highlights.
+ * @return {Promise<{selection:Object,matched:number,featureIds:string[],features:Array<{id:string,bbox?:number[],properties:Record<string,string|number|bigint|boolean|null>}>,geometry:Object|null}>}
+ * Reusable vector selection, exact native IDs, ordered scalar rows with lossless integers, and optional GeoJSON highlights.
  * A collection with simplified=true shows reduced shapes or points for the same features.
  * @throws {Error} If the source, polygon, ownership or bounded comparison is invalid.
  * @throws {DOMException} If the request is aborted.
@@ -53,17 +53,19 @@ export async function readSelectedFeatures(selection, polygon, signal, fetchImpl
             row.properties[name] = BigInt(value.integer);
         }
     }
-    return result;
+    const membership = fromFilter ? selection : {...selection, filter: {...selection.filter, lasso: polygon}};
+    return {...result, selection: membership};
 }
 
-/** Resolve one layer's published feature numbers to its authorized original records.
+/** Restrict a vector input to picked features, resolving published map IDs to original records when needed.
  * @param {Object} selection Captured original source, layer and map filter.
- * @param {Array<string|number|null>} featureIds Opaque feature names from this layer's GetFeatureInfo response.
+ * @param {Array<string|number|null>} featureIds Original editor IDs or published feature names.
  * @param {AbortSignal} signal Cancels if the inspector changes layer or selection.
- * @return {Promise<string[]>} Native record IDs in pick order, including wide integers as decimal text.
+ * @return {Promise<Object>} Source descriptor restricted to the original picked features.
  * @throws {Error} When a picked record cannot be unambiguously identified in the original file.
  */
-export async function readPickedFeatureIds(selection, featureIds, signal) {
+export async function readPickedSelection(selection, featureIds, signal) {
+    if (selection.kind === "localVector") return {...selection, featureIds};
     const ids = featureIds.map(id => typeof id === "string" ? /(?:^|\.)(0|-?[1-9]\d*)$/.exec(id)?.[1] :
         Number.isSafeInteger(id) ? String(id) : undefined);
     if (ids.some(id => id === undefined)) throw new Error("This map feature has no original record ID. Use Lasso features to select it.");
@@ -76,5 +78,5 @@ export async function readPickedFeatureIds(selection, featureIds, signal) {
     if (!response.ok || !Array.isArray(result.features) || result.features.length !== ids.length) {
         throw new Error(typeof result.detail === "string" ? result.detail : "The picked features could not be identified. Use Lasso features to select them.");
     }
-    return result.features.map(row => row.id);
+    return {...selection, filter: {...selection.filter, featureIds: result.features.map(row => row.id)}};
 }

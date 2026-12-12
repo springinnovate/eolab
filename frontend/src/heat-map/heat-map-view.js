@@ -52,9 +52,6 @@ export class HeatMapView {
         this.timingInterval = null; this.timingStart = null; this.previousDuration = null;
         bindPair(by("heat-overall"), by("heat-overall-number"), n => edit("overall", n),
             () => { by("heat-overall-number").value = this.state.overall; });
-        for (const [id, step] of [["heat-next-page", 1], ["heat-previous-page", -1]]) {
-            by(id).addEventListener("click", () => edit("page", step));
-        }
         by("heat-minimum").addEventListener("change", event => edit("minimum", event.target.value));
         by("heat-retry").addEventListener("click", () => edit("retry", true));
     }
@@ -173,7 +170,7 @@ export class HeatMapView {
         this.timingInterval = start === null ? null : setInterval(update, 1000);
     }
 
-    /** Update the on-map progress and both mode bars independently of the cutoff panel.
+    /** Update progress and both mode bars, and show every layer in map order when the cutoff panel is open.
      * @param {import("./heat-map-controller.js").HeatMapController} state Current cutoffs, map mode and displayed result. @return {void} */
     render(state) {
         this.state = state;
@@ -197,9 +194,12 @@ export class HeatMapView {
         by("heat-error").hidden = !state.error;
         if (state.error) by("heat-error").textContent = state.message;
         by("heat-retry").hidden = !state.error;
-        const start = state.page * 6, listed = state.panel && state.active ? state.rows.slice(start, start + 6) : [];
-        if (this.chart && !listed.some(row => row === this.chart.row && row.key === state.openKey)) { this.chart.dispose(); this.chart = null; }
-        if (!state.panel || !state.active) return;
+        const panelRows = state.panel && state.active ? new Set(state.rows) : null;
+        if (this.chart && (!panelRows?.has(this.chart.row) || this.chart.row.key !== state.openKey)) {
+            this.chart.dispose();
+            this.chart = null;
+        }
+        if (!panelRows) return;
         by("heat-overall").value = state.overall;
         if (by("heat-overall-number") !== this.doc.activeElement) by("heat-overall-number").value = state.overall;
         const select = by("heat-minimum");
@@ -214,12 +214,10 @@ export class HeatMapView {
         }
         select.disabled = !included;
         select.value = !included ? "none" : Number(state.minimum) >= included ? "all" : state.minimum;
-        by("heat-page-range").textContent = listed.length ? "Rasters " + (start + 1) + "–" + (start + listed.length) + " of " + state.rows.length : "";
-        by("heat-next-page").disabled = start + 6 >= state.rows.length; by("heat-previous-page").disabled = start === 0;
         by("heat-empty").hidden = state.rows.length > 0;
         const list = by("heat-layers");
-        for (const [row, card] of this.cards) if (!listed.includes(row)) { card.remove(); this.cards.delete(row); }
-        listed.forEach((row, index) => {
+        for (const [row, card] of this.cards) if (!panelRows.has(row)) { card.remove(); this.cards.delete(row); }
+        state.rows.forEach((row, index) => {
             let card = this.cards.get(row);
             if (!card) { card = this.makeRow(row); this.cards.set(row, card); }
             if (list.children[index] !== card) list.insertBefore(card, list.children[index] ?? null);

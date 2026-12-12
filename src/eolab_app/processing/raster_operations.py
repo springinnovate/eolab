@@ -338,9 +338,7 @@ async def prepare_clip(
             if authorized.source_signature is not None
             else None
         )
-    if queued.polygons is not None:
-        area = ClipArea(kind="polygons", bounds=queued.polygons.bounds(), polygons=queued.polygons)
-    elif request.wholeRaster:
+    if request.wholeRaster:
         area = ClipArea(kind="wholeRaster", bounds=None)
     elif request.samplingBox is not None:
         area = ClipArea(
@@ -620,22 +618,20 @@ def build_summary_submission(
     )
 
 
-def build_clip_submission(request: ClipJobRequest, polygons: AggregateArea | None) -> PreparedJobPlan:
+def build_clip_submission(request: ClipJobRequest, polygons: None) -> PreparedJobPlan:
     """Build a clip submission containing inputs the worker will prepare.
 
     Args:
         request: Validated clip request.
-        polygons: Exact owned drawing geometry captured at admission, when selected.
+        polygons: Always None under the clip input contract.
 
     Returns:
         Queued clip plan with its ordinary sharing identity and no native reads.
         Model admission removes the sharing identity before storage.
     """
     inputs = request
-    queued = UnpreparedClip(request=inputs, polygons={"polygons": polygons.geometries} if polygons else None)
-    if polygons is not None:
-        area = {"kind": "polygons", "bounds": polygons.bounds}
-    elif inputs.samplingBox:
+    queued = UnpreparedClip(request=inputs)
+    if inputs.samplingBox:
         area = {
             "kind": "samplingBox",
             "bounds": sampling_box_bounds(inputs.samplingBox),

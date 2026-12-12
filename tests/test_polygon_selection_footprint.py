@@ -2,6 +2,8 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from hashlib import sha256
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -16,11 +18,15 @@ from catalog_selection_support import FixtureCatalog
 from raster_fixture_support import write_source
 from raster_source_support import LocalReadSlots
 from tests.test_raster_source_access import FileAuthority, PRIVATE
-from eolab_app.catalog_selection import ArtifactVectorSelection, CatalogSelection, UploadedSelection, VectorFilter
+from eolab_app.bounded_vector import resolve_vector_file_selection
+from eolab_app.catalog_selection import (
+    ArtifactVectorSelection, CapturedVectorSelection, CatalogSelection, ResolvedCatalogSelection, UploadedSelection, VectorFilter,
+)
 from eolab_app.feature_intersection import match_features
 from eolab_app.polygon_areas import PolygonAreaReference, PolygonSummaryInput
 from eolab_app.processing.clip_models import ClipArea
 from eolab_app.processing.raster_clip import create_clip
+from eolab_app.processing.vector_inputs import write_captured_vector_input
 from raster_clip_support import LIMITS, make_spec
 from eolab_app.raster.categorical_statistics import read_raster_categorical_statistics
 from eolab_app.raster.statistics import read_raster_statistics
@@ -45,11 +51,12 @@ def test_lasso_uses_whole_original_polygons_for_the_raster(tmp_path: Path, origi
     predicate = VectorFilter(lasso=mapping(box(.5, .7, 5.5, .9)))
     expected = [13, 14, 17, 18, 19, 20, 23, 24]
 
-    def check_pixels(area: CatalogSelectionSamplingArea | PolygonInputSamplingArea) -> None:
+    def check_pixels(area: CatalogSelectionSamplingArea | PolygonInputSamplingArea, resolved: ResolvedCatalogSelection) -> None:
         """Check the numerical histogram and the individual category of every included cell.
 
         Args:
             area: Selected original file features or selected drawing polygons.
+            resolved: The same original membership read for a Processing download.
         """
         stats = read_raster_statistics(raster, area)
         assert stats.valid_sample_count == sum(stats.histogram.counts) == len(expected)
@@ -58,11 +65,8 @@ def test_lasso_uses_whole_original_polygons_for_the_raster(tmp_path: Path, origi
         measured = read_raster_categorical_statistics(raster, area, category_values=categories)
         assert [value for value, hectares in zip(categories, measured.categorical_distribution.areas_hectares, strict=True)
                 if hectares > 0] == expected
-        if isinstance(area, PolygonInputSamplingArea):
-            clip_area = ClipArea(kind="polygons", bounds=area.polygons.bounds(), polygons=area.polygons)
-        else:
-            clip_area = ClipArea(kind="catalogSelection", bounds=(.1, .1, 5.9, 1.9),
-                                 catalogSelection=area.resolved.selection, resolved=area.resolved)
+        clip_area = ClipArea(kind="catalogSelection", bounds=(.1, .1, 5.9, 1.9),
+                             catalogSelection=resolved.selection, resolved=resolved)
         create_clip(raster, make_spec(raster, clip_area), tmp_path, LIMITS)
         with rasterio.open(tmp_path / "result.tif") as downloaded:
             pixels = downloaded.read(1, masked=True)
@@ -78,7 +82,16 @@ def test_lasso_uses_whole_original_polygons_for_the_raster(tmp_path: Path, origi
         ids = sorted(match_features(original.polygons, {}, predicate).ids)
         assert ids == [0, 2]
         selected = PolygonSummaryInput(polygons=[original.polygons[index] for index in ids])
-        check_pixels(PolygonInputSamplingArea(PolygonAreaReference(id="a" * 32, sha256=selected.geometry_hash()), selected))
+        document = {"type": "FeatureCollection", "name": "Survey", "features": [
+            {"type": "Feature", "id": str(index), "geometry": polygons[index], "properties": {"name": str(index), "note": ""}}
+            for index in ids
+        ]}
+        path = tmp_path / "captured.gpkg"
+        write_captured_vector_input(path, document)
+        reference = {"id": "a" * 32, "sha256": sha256(json.dumps(document).encode()).hexdigest()}
+        selection = CapturedVectorSelection(kind="capturedVector", reference=reference, layerName="features", filter={})
+        check_pixels(PolygonInputSamplingArea(PolygonAreaReference(id="a" * 32, sha256=selected.geometry_hash()), selected),
+                     resolve_vector_file_selection(path, selection))
         return
 
     path = tmp_path / "original.gpkg"
@@ -113,6 +126,6 @@ def test_lasso_uses_whole_original_polygons_for_the_raster(tmp_path: Path, origi
         with patch.object(reader, "compare_layers", AsyncMock(side_effect=match_features)):
             async with reader.open_selection(selection, owner) as resolved:
                 assert sorted(resolved.matches.ids) == [1, 3]
-                check_pixels(CatalogSelectionSamplingArea(resolved))
+                check_pixels(CatalogSelectionSamplingArea(resolved), resolved)
 
     asyncio.run(read_original())

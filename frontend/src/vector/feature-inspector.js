@@ -754,9 +754,8 @@ export class VectorFeatureInspectorController {
         const generation = this.#cancelInspection();
         const abort = new AbortController();
         this.abortController = abort;
-        const selection = polygon ? {...target.selection, filter: {...target.selection.filter, lasso: polygon}} : target.selection;
         this.#selectionContext = {kind: polygon ? "lasso" : "filter", key: target.key, label: target.label,
-            signature: target.identity ?? JSON.stringify(target.selection), selection: structuredClone(selection)};
+            signature: target.identity ?? JSON.stringify(target.selection), selection: structuredClone(target.selection)};
         this.#inspectionPosition = null;
         this.#selectionDisplay = null;
         this.clearResults();
@@ -774,8 +773,8 @@ export class VectorFeatureInspectorController {
         try {
             selected = target.readFeatures ? await target.readFeatures(polygon, abort.signal) :
                 await readSelectedFeatures(target.selection, polygon, abort.signal, this.fetchImplementation);
-            if (selected.selection && !abort.signal.aborted) this.#selectionContext.selection = selected.selection;
             abort.signal.throwIfAborted();
+            this.#selectionContext.selection = selected.selection;
             currentTarget = this.getSelectionTargets().find(value => value.key === target.key);
             if (!currentTarget || (currentTarget.identity ?? JSON.stringify(currentTarget.selection)) !== this.#selectionContext.signature) {
                 this.syncVisibleLayers();

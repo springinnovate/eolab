@@ -34,7 +34,7 @@ test("a drawing lasso retains the entire original ring and its editor ID for are
   const west = {id: "west", name: "Included", note: "", vertices: [[1, 1], [4, 1], [1, 4]]};
   const east = {id: "east", name: "Outside", note: "", vertices: [[6, 1], [8, 1], [6, 3]]};
   const drawn = drawingSelectionTarget({key: "sites", label: "Sites", polygons: [west, east], filter: EMPTY_VECTOR_FILTER},
-    async (layer, predicate, signal) => {
+    {kind: "localVector", key: "sites", filter: EMPTY_VECTOR_FILTER}, async (layer, predicate, signal) => {
       assert.deepEqual(layer.polygons, [west, east]);
       assert.deepEqual(predicate.lasso, lassoPolygon);
       assert.equal(signal.aborted, false);
