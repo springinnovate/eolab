@@ -1056,7 +1056,6 @@ async function initializeCatalog(
             rasterVisualization.showTemporalRange(key, raster, label, signal);
         },
         restoreObservation: key => rasterVisualization.restoreTemporalObservation(key),
-        notice: document.querySelector("#timeline-range-notice"),
         selectTime: (key, time) => rasterVisualization.selectTemporalTime(key, time),
         openButton: document.querySelector("#open-map-timeline"),
         prepare: async (key, destination, signal) => {
@@ -1191,7 +1190,9 @@ async function initializeCatalog(
         viewport: calculationViewport,
         publish: (source, signal) => publishRasterSource(source, globalThis.fetch, signal),
         prepare: async (layers, signal) => {
-            if (!await compositeLeafletRenderer.prepare(layers, signal)) throw new Error("Heat map tiles could not be drawn. Retry the heat map.");
+            if (!await compositeLeafletRenderer.prepare(layers, signal, {revealOnFirstTile: true})) {
+                throw new Error("Heat map tiles could not be drawn. Retry the heat map.");
+            }
         },
         display: (layers, legend) => {
             leafletLayers.setDisplayOverride(layers);

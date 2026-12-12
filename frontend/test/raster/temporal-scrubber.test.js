@@ -30,12 +30,10 @@ function fixture(actions = {}, times = [...jan, ...may], period) {
     controls.speed.value = "1"; controls.stride.value = "all"; controls.picker.hidden = true;
     root.querySelectorAll = () => Object.values(controls);
     const calls = [], openButton = doc.createElement("button");
-    const heading = doc.createElement("strong"), caption = doc.createElement("span");
-    const notice = {hidden: true, querySelector: selector => selector === "strong" ? heading : caption};
     const widget = new TemporalScrubber(root, {
         viewport: () => ({bounds: {west: -20, south: -10, east: 20, north: 10}, pixelSize: 1000}),
         selectTime: async (...args) => { calls.push(args); },
-        openButton, notice, prepare: async () => null, ...actions,
+        openButton, prepare: async () => null, ...actions,
     });
     const axis = new ObservationAxis({times: times.map(time => [Date.parse(time) / 1000, 0, 1])}, period);
     const months = [...new Set(times.map(time => time.slice(0, 7)))];
@@ -45,7 +43,7 @@ function fixture(actions = {}, times = [...jan, ...may], period) {
     }};
     widget.setLayers([layer]);
     const drawn = (time, extra = {}) => widget.setMapStatus({phase: "complete"}, new Map([["rain", {variable: "rain", time, ...extra}]]));
-    return {root, controls, widget, layer, calls, drawn, openButton, notice, caption};
+    return {root, controls, widget, layer, calls, drawn, openButton};
 }
 
 test("daily playback groups midnight ends by the covered day", t => {
@@ -57,11 +55,12 @@ test("daily playback groups midnight ends by the covered day", t => {
     assert.deepEqual(calls.at(-1), ["rain", times[2]]);
 });
 
-test("range edits count available observations, keep the map, and display the submitted result through gaps", async t => {
+test("range edits count available observations and automatically display the latest selection through gaps", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
     const times = ["2021-01-01T00:00:00.000Z", "2023-01-01T00:00:00.000Z", "2024-01-01T00:00:00.000Z"];
     const requests = [], swaps = [];
     let complete, lifetime;
-    const {controls, widget, layer, calls, drawn, notice, caption, openButton} = fixture({
+    const {controls, widget, layer, calls, drawn, openButton} = fixture({
         canCalculateRange: () => true,
         calculateRange: (request, report, signal) => {
             lifetime = signal;
@@ -80,17 +79,18 @@ test("range edits count available observations, keep the map, and display the su
     Object.assign(layer.timeline, {collectionId: "cubes", itemId: "fire"});
     widget.setLayers([layer]);
     controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
-    assert.match(controls.rangePlan.textContent, /3 observations included.*seconds/);
+    assert.match(controls.rangePlan.textContent, /3 observations included/);
     assert.equal(controls.layer.options[0].textContent, layer.label);
     controls.start.value = "2021"; controls.start.dispatchEvent(new Event("input"));
     controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
-    assert.equal(controls.rangeState.textContent, "Draft selection");
+    assert.equal(controls.rangeState.textContent, "Calculating…");
     assert.match(controls.rangeDetail.textContent, /Map still shows 2020/);
-    assert.equal(notice.hidden, false);
-    assert.match(caption.textContent, /On map · 2020[\s\S]*Selected · Mean · 2021 – 2023/);
+    assert.equal(controls.calculate, undefined);
+    assert.equal(controls.retryRange.hidden, true);
     assert.match(controls.rangePlan.textContent, /2 observations included/);
     assert.deepEqual([requests, calls, swaps], [[], [], []]);
-    controls.calculate.click();
+    t.mock.timers.tick(210);
+    assert.equal(requests.length, 1, "Rapid date and statistic edits share one calculation");
     assert.deepEqual(requests[0].source, {collectionId: "cubes", itemId: "fire", variable: "rain", startTime: times[1], endTime: "2024-01-01T00:00:01.000Z"});
     assert.equal(requests[0].metric, "mean");
     assert.equal(controls.progress.value, 1);
@@ -99,42 +99,51 @@ test("range edits count available observations, keep the map, and display the su
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(swaps, [["rain", "1", "mean value, 2021–2023"]], "Keep the submitted window even when its first year has no data");
     assert.equal(controls.rangeState.textContent, "Drawing range…");
-    assert.equal(notice.hidden, false, "Publication is not a displayed frame");
+    assert.match(controls.rangeDetail.textContent, /Map still shows 2020/, "Publication is not a displayed frame");
+    widget.setMapStatus({phase: "loading"}, new Map([["rain", {variable: "rain", range: {id: "1", label: "Mean"}}]]));
+    assert.equal(controls.rangeState.textContent, "Drawing range…");
+    assert.doesNotMatch(controls.rangeDetail.textContent, /still shows/);
     drawn(times[0], {range: {id: "1", label: "mean value, 2021–2023"}});
-    assert.equal(notice.hidden, true);
+    assert.equal(controls.rangeState.textContent, "On map");
     controls.close.click();
     assert.equal(lifetime.aborted, false, "Collapsing the timeline keeps a visible range");
     openButton.click();
     controls.metric.value = "max"; controls.metric.dispatchEvent(new Event("change"));
-    assert.equal(controls.rangeState.textContent, "Draft selection");
+    assert.equal(controls.rangeState.textContent, "Calculating…");
     assert.match(controls.rangeDetail.textContent, /Map still shows mean value, 2021–2023/);
     controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
+    t.mock.timers.tick(210);
+    assert.equal(requests.length, 1, "Returning to the displayed selection reuses its result");
     assert.equal(controls.rangeState.textContent, "On map");
     controls.view.value = "single"; controls.view.dispatchEvent(new Event("change"));
     assert.deepEqual(swaps.slice(1), [["rain", "observation"]]);
     assert.equal(lifetime.aborted, true, "Leaving range mode releases its calculation");
     controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
-    controls.calculate.click();
+    t.mock.timers.tick(210);
+    assert.equal(lifetime.aborted, false);
     controls.metric.value = "max"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(lifetime.aborted, true, "Editing a submitted selection cancels obsolete work");
     complete({job: {jobId: "obsolete"}, file: {name: "raster"}});
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(swaps.length, 2, "A late completion cannot replace the observation");
-    controls.calculate.click();
+    t.mock.timers.tick(210);
     widget.setLayers([{...layer, visible: false}]);
     assert.equal(lifetime.aborted, true);
-    assert.equal(notice.hidden, true);
+    t.mock.timers.tick(210);
+    assert.equal(requests.length, 3);
     complete({job: {jobId: "hidden"}, file: {name: "raster"}});
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(swaps.length, 2);
     widget.setLayers([layer]);
     assert.equal(controls.view.value, "range");
     assert.deepEqual([controls.start.value, controls.end.value, controls.metric.value], ["2021", "2023", "max"]);
-    assert.equal(controls.rangeState.textContent, "Draft selection");
-    assert.equal(requests.length, 3, "Showing the layer does not resubmit a cancelled calculation");
+    assert.equal(controls.rangeState.textContent, "Calculating…");
+    t.mock.timers.tick(210);
+    assert.equal(requests.length, 4, "Showing the layer resumes the latest valid selection");
+    assert.equal(requests.at(-1).metric, "max");
 });
 
-test("range navigation follows the applied dates, stops stale areas and keeps one live raster", async t => {
+test("range navigation follows the latest edits, stops stale areas and keeps one live raster", async t => {
     t.mock.timers.enable({apis: ["setTimeout"]});
     const requests = [], shown = [];
     const pixelSize = 2 * Math.PI * 6378137 / 65536;
@@ -162,8 +171,7 @@ test("range navigation follows the applied dates, stops stale areas and keeps on
         await new Promise(resolve => setImmediate(resolve));
     };
     move(0.2);
-    assert.equal(requests.length, 0, "editing never submits a draft");
-    controls.calculate.click();
+    assert.equal(requests.length, 1, "Entering range mode automatically loads the visible blocks");
     assert.equal(requests[0].bounds.west, 0);
     assert.ok(Math.abs(requests[0].bounds.east - 360 * 512 / 65536) < 1e-12);
     assert.ok(requests[0].estimate.upperSeconds > 0);
@@ -182,7 +190,7 @@ test("range navigation follows the applied dates, stops stale areas and keeps on
     controls.metric.value = "max"; controls.metric.dispatchEvent(new Event("change"));
     controls.close.click();
     move(2);
-    assert.equal(requests[1].metric, "sum");
+    assert.equal(requests[1].metric, "max");
     assert.equal(requests[1].bounds.east, requests[0].bounds.east * 2);
     assert.equal(requests[0].signal.aborted, false);
     size *= 2;
@@ -192,24 +200,89 @@ test("range navigation follows the applied dates, stops stale areas and keeps on
     await finish(1);
     assert.equal(shown.length, 1, "late area cannot take over");
     await finish(2);
-    assert.equal(shown[1][2], shown[0][2]);
+    assert.match(shown[1][2], /^maximum value,/);
     assert.equal(requests[0].signal.aborted, false, "keep the actual displayed file until handoff");
-    drawn(jan[0], {range: {id: "2", label: "Sum"}});
+    drawn(jan[0], {range: {id: "2", label: "Maximum"}});
     assert.equal(requests[0].signal.aborted, true);
-    assert.equal(controls.rangeState.textContent, "Draft selection");
+    assert.equal(controls.rangeState.textContent, "On map");
     widget.setLayers([{...layer, visible: false}]);
     move(12);
     assert.equal(requests.length, 3, "an unchecked layer does no work");
     widget.setLayers([layer]);
     t.mock.timers.tick(210);
     assert.equal(requests.length, 4, "newly visible area loads after showing the layer");
-    assert.equal(requests[3].metric, "sum");
+    assert.equal(requests[3].metric, "max");
     widget.setLayers([]);
     assert.equal(requests.at(-1).signal.aborted, true);
     assert.equal(requests[2].signal.aborted, true);
 });
 
+test("invalid dates cancel work and failures wait for an edit or a deliberate retry", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const requests = [], shown = [];
+    const delayedDisplay = Promise.withResolvers();
+    const {widget, controls, layer, drawn} = fixture({
+        canCalculateRange: () => true,
+        calculateRange: (request, report, signal) => new Promise((resolve, reject) => {
+            requests.push({...request, signal, report, resolve, reject});
+        }),
+        showRange: async (key, output, label, signal) => {
+            if (shown.length === 2) await delayedDisplay.promise;
+            if (!signal.aborted) shown.push(output.job.jobId);
+        },
+        restoreObservation: () => {},
+    });
+    t.after(() => widget.destroy());
+    layer.timeline.axis.rangeCache = {width: 100, height: 100};
+    widget.setLayers([layer]);
+    controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
+    t.mock.timers.tick(210);
+    const end = controls.end.value;
+    controls.end.value = ""; controls.end.dispatchEvent(new Event("input"));
+    assert.equal(requests[0].signal.aborted, true);
+    widget.viewportChanged();
+    drawn(jan[0]);
+    t.mock.timers.tick(210);
+    assert.match(controls.rangeState.textContent, /Enter both ends/);
+    assert.equal(requests.length, 1, "Viewport updates cannot restart an invalid selection");
+    controls.end.value = end; controls.end.dispatchEvent(new Event("input"));
+    t.mock.timers.tick(210);
+    requests[1].reject(new Error("Connection lost"));
+    await new Promise(resolve => setImmediate(resolve));
+    widget.setLayers([layer]);
+    drawn(jan[0]);
+    widget.viewportChanged();
+    t.mock.timers.tick(210);
+    assert.equal(requests.length, 2, "Status and same-area updates must not trigger a retry loop");
+    assert.match(controls.rangeDetail.textContent, /Connection lost/);
+    assert.equal(controls.retryRange.hidden, false);
+    controls.retryRange.click();
+    t.mock.timers.tick(210);
+    assert.equal(requests[2].id, requests[1].id, "An ambiguous submission keeps its idempotency key");
+    requests[2].resolve({job: {jobId: "current"}});
+    await new Promise(resolve => setImmediate(resolve));
+    requests[0].report({message: "Stale progress"});
+    requests[0].resolve({job: {jobId: "old"}});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(shown, ["current"]);
+    assert.doesNotMatch(controls.rangeDetail.textContent, /Stale|Connection lost/);
+    layer.timeline.error = "Could not publish";
+    widget.setLayers([layer]);
+    assert.equal(controls.retryRange.hidden, false);
+    controls.retryRange.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(shown, ["current", "current"], "Retry publication without another calculation");
+    assert.equal(requests.length, 3);
+    controls.retryRange.click();
+    controls.metric.value = "min"; controls.metric.dispatchEvent(new Event("change"));
+    delayedDisplay.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(shown.length, 2, "A late publication retry must respect the new selection");
+    assert.equal(requests[2].signal.aborted, false, "Keep the selected file until the next result takes over");
+});
+
 test("two cube rows keep independent range previews across visibility toggles and release obsolete files", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
     const lifetimes = [], restored = [];
     const {widget, controls, layer, drawn} = fixture({
         canCalculateRange: () => true,
@@ -225,7 +298,7 @@ test("two cube rows keep independent range previews across visibility toggles an
     const other = {...layer, key: "second", timeline: {...layer.timeline, variable: "wind"}};
     widget.setLayers([layer, other]);
     const choose = (control, value) => { control.value = value; control.dispatchEvent(new Event("change")); };
-    const calculate = async () => { controls.calculate.click(); await new Promise(resolve => setImmediate(resolve)); };
+    const calculate = async () => { t.mock.timers.tick(210); await new Promise(resolve => setImmediate(resolve)); };
     choose(controls.view, "range");
     await calculate();
     drawn(jan[0], {range: {id: "1", label: "Sum"}});

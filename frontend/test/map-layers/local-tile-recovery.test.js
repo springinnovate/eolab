@@ -108,6 +108,26 @@ test("an annotation map keeps already drawn tiles when a pan and a date change o
     f.set.clear();
 });
 
+test("a range alongside an annotation reveals its first tile and keeps recovering the other tiles", async t => {
+    const f = fixture(), old = f.layers.get("a");
+    t.after(() => f.set.clear());
+    old.emit("tileload", {tile: f.tile("a")}); await flush();
+    const container = new FakeRasterControlElement();
+    const incoming = {...old, ...evented(), getContainer: () => container};
+    f.layers.set("a", incoming);
+    f.set.replace("a", incoming, {keepPreviousFrame: true});
+    const observation = {variable: "rain", range: {id: "r", label: "Mean"}};
+    f.set.render(f.rendering.map(row => row.key === "a" ? {...row, descriptor: {layerName: "range"}, observation} : row));
+    const left = f.tile("a"), right = f.tile("a", 1);
+    incoming.emit("tileload", {tile: left}); await flush();
+    assert.equal(f.displayed().get("a").observation, observation);
+    assert.equal(f.map.attached.has(old), false);
+    assert.equal(container.hidden, false);
+    assert.equal(f.status().phase, "loading");
+    incoming.emit("tileload", {tile: right}); await flush();
+    assert.equal(f.status().phase, "complete");
+});
+
 test("a view outside catalog layer bounds has no missing tiles or endless loading", async () => {
     const f = fixture();
     const observation = {variable: "wind", time: "2026-07-01T12:00:00Z"};
