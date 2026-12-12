@@ -5,7 +5,7 @@ import { getVectorFilterExtent } from "./api.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
 import { readSelectedFeatures } from "./lasso.js";
 import { DEFAULT_FIELD_FORMATS } from "../feature-field-formats.js";
-import { setMapOverlayVisible } from "../map.js";
+import { setMapOverlayVisible, SINGLE_WORLD_BOUNDS } from "../map.js";
 import { VectorFeatureFieldDisplay } from "./feature-field-display.js";
 
 import {
@@ -1680,7 +1680,7 @@ export class VectorFeatureInspectorController {
         const layer = this.leaflet.tileLayer.wms(this.wmsUrl, {
             layers: name, styles: `vector-focus-${kind}`, featureid: this.results[this.resultIndex].feature.id,
             format: "image/png", transparent: true, version: "1.1.1", maxZoom: 22, noWrap: true,
-            pane: "inspection", opacity: 0,
+            bounds: SINGLE_WORLD_BOUNDS, pane: "inspection", opacity: 0,
         });
         this.#focusTiles = {name, layer, state: "loading"};
         /** Keep a shape at the new scale while Leaflet replaces tiles after a pan or zoom. @return {void} */

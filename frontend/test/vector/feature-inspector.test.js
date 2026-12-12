@@ -561,6 +561,8 @@ test("Inspect one feature follows the lassoed road by native ID without moving t
   });
   await t.test("World zoom displays the inspected feature only once", () => {
     assert.equal(requested.options.noWrap, true);
+    assert.deepEqual(requested.options.bounds, [[-90, -180], [90, 180]],
+      "GeoServer repeats the same feature in tiles requested beyond the outer meridians");
   });
   assert.equal(h.leafletMap.hasLayer(first), true, "Keep the local road while loading");
   const next = h.documentContext.querySelector("#next-vector-feature");
