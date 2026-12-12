@@ -50,6 +50,7 @@ from eolab_app.upload_storage import (
 from eolab_app.routes.vector_artifacts import create_artifact_vector_router
 from eolab_app.routes.vector_calculations import create_vector_calculation_router
 from eolab_app.vector.field_calculation import FieldCalculationJobs
+from eolab_app.vector.wms_authorization import resolve_focus_id
 from eolab_app.routes.shared_layer_admin import create_shared_layer_admin_router
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
 from eolab_app.catalog_keys import CatalogKeyStore
@@ -1197,6 +1198,7 @@ def create_app(
             get_map_request_tracker,
             render_queue,
             authorize_layers=authorize_map_layers,
+            resolve_focus_id=partial(resolve_focus_id, slots=request_slots),
             use_layers=use_map_layers,
             hidden_layer=lambda name: (
                 temporary_raster_source(name) is not None

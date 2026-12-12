@@ -15,6 +15,11 @@ from eolab_app.calculated_fields import (
 )
 
 from eolab_app.rendering.errors import PublishedLayerRequestError
+from eolab_app.catalog_selection import SelectionUnavailableError, canonical_feature_id
+from eolab_app.rendering.ports import PublishedLayerAuthorization
+from eolab_app.vector.display_feature_ids import shapefile_display_ranges
+from eolab_app.vector.errors import VectorUpstreamError
+from eolab_jobs.scheduling import RequestSlots
 from eolab_app.vector.filters import VectorFilter, filter_ecql, filter_vector_sld
 from eolab_app.vector.models import (
     ResolvedVectorSource,
@@ -26,6 +31,36 @@ from eolab_app.vector.styles import (
     vector_label_rendering_buffer,
     vector_style_name,
 )
+
+
+async def resolve_focus_id(
+    authorization: PublishedLayerAuthorization, native_id: str, *, slots: RequestSlots,
+) -> str:
+    """Return the GeoServer record number for a lasso row on an authorized vector layer.
+
+    Args:
+        authorization: Current publication including its original source.
+        native_id: One canonical decimal record ID from the lasso result.
+        slots: Capacity for a Shapefile index lookup.
+
+    Returns:
+        One exact decimal display ID for the server-owned feature filter.
+
+    Raises:
+        PublishedLayerRequestError: The record cannot be mapped unambiguously.
+    """
+    if not isinstance(authorization, PublishedVectorAuthorization):
+        raise PublishedLayerRequestError("Feature highlights require a vector layer")
+    source = authorization.source
+    try:
+        record = int(canonical_feature_id(native_id))
+        if source.source_format == "geopackage":
+            return native_id
+        if source.source_format == "shapefile" and source.source_path is not None and record >= 0:
+            return await shapefile_display_ranges(source.source_path, frozenset({record}), slots)
+    except (ValueError, SelectionUnavailableError, VectorUpstreamError, OSError) as error:
+        raise PublishedLayerRequestError("Could not identify the selected map feature") from error
+    raise PublishedLayerRequestError("This source has no supported map feature ID")
 
 
 @dataclass(frozen=True)
@@ -145,6 +180,19 @@ class PublishedVectorAuthorization:
         )
         style_parameter = "style" if operation == "getlegendgraphic" else "styles"
         style_name = normalized.get(style_parameter, "").removeprefix("eolab:")
+        if style_name.startswith("vector-focus-"):
+            if style_name.replace("vector-focus-", "vector-") != self.default_style_name:
+                raise PublishedLayerRequestError("The highlight must match the vector geometry")
+            # The proxy has resolved this one ID against the authorized original source.
+            predicate = f"eolabFeatureInRanges('{normalized['featureid']}') = true"
+            if self.filter is not None:
+                view = filter_ecql(self.filter, self.calculated_fields, self.spatial_ranges)
+                predicate = f"({view}) AND ({predicate})"
+            return [
+                (key, upstream_layer if upstream_layer and key.lower() == "layers" else value)
+                for key, value in query
+                if key.lower() not in {"tiled", "tilesorigin", "featureid"}
+            ] + [("cql_filter", predicate), ("buffer", "14")]
         definition = normalized.get("vector_style")
         if definition is not None:
             try:

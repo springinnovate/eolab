@@ -22,9 +22,13 @@ export class MapInteractionTools {
      * @param {(actions:Readonly<MapPointerActions>)=>void} options.onActionsChange Active pointer actions after mode and editing state are applied.
      * @param {(target:LassoTarget,polygon:Object,signal:AbortSignal)=>Promise<void>} options.selectFeatures Acquisition request passed to the selection owner through composition.
      * @param {(mode:MapMode,fromShortcut:boolean)=>void|false} [options.onModeRequested] Navigate before replacing the pointer. Return false when the task chose its own pointer.
+     * @param {(id:string)=>void} [options.onInspectFeature] Inspect the selected map feature with this native ID.
      * @param {()=>void} options.onClearSelection Explicit intent to clear selected features and plots.
      */
-    constructor({documentContext, map, leaflet, getTargets, availability, editing = false, onActionsChange, selectFeatures, onClearSelection, onModeRequested = () => {}}) {
+    constructor({documentContext, map, leaflet, getTargets, availability, editing = false, onActionsChange, selectFeatures, onClearSelection, onInspectFeature, onModeRequested = () => {}}) {
+        this.onInspectFeature = onInspectFeature;
+        this.picking = false;
+        this.display = null;
         Object.assign(this, {document:documentContext, map, leaflet, getTargets, availability, onActionsChange, selectFeatures, onClearSelection, onModeRequested});
         this.directoryButtons = [...documentContext.querySelectorAll('[data-task-mode]')];
         this.lassoPage = documentContext.querySelector('#lasso-task-page');
@@ -232,7 +236,7 @@ export class MapInteractionTools {
     #syncOutlineVisibility() {
         if (this.outline) {
             const visible = this.targets.some(target => target.key === this.outlineViewKey && target.visible);
-            setMapOverlayVisible(this.map, this.outline, visible);
+            setMapOverlayVisible(this.map, this.outline, visible && !this.picking);
             if (this.highlight) setMapOverlayVisible(this.map, this.highlight, visible);
         }
         if (this.pendingOutline) {
@@ -249,7 +253,7 @@ export class MapInteractionTools {
      */
     beginStroke(event) {
         if (this.mode !== 'lasso' || this.editing || event.button !== 0 || event.isPrimary === false ||
-            event.target.closest('.leaflet-control')) return;
+            event.target.closest('.leaflet-control') || (this.picking && event.target.closest('.leaflet-interactive'))) return;
         const target = this.targets.find(value => value.key === this.layerSelect.value);
         if (!target) return;
         event.preventDefault(); event.stopImmediatePropagation();
@@ -382,6 +386,7 @@ export class MapInteractionTools {
      * @return {void}
      */
     setSelectionDisplay(display, {cancelGesture = false} = {}) {
+        this.display = display;
         if (cancelGesture) this.#cancelLassoWork();
         this.highlight?.remove(); this.highlight = null;
         this.outline?.remove(); this.outline = null;
@@ -394,8 +399,18 @@ export class MapInteractionTools {
         }
         this.outline = this.leaflet.geoJSON(display.polygon, {style:{color:this.color,weight:2,dashArray:'6 4',fillOpacity:.06},interactive:false});
         if (display.geometry) this.highlight = this.leaflet.geoJSON(display.geometry, {
-            style:{color:this.color,weight:3,fillOpacity:.22}, interactive:false,
-            pointToLayer:(_feature,latlng)=>this.leaflet.circleMarker(latlng,{color:this.color,radius:6,fillOpacity:.7,interactive:false}),
+            style:{color:this.color,weight:3,fillOpacity:.15}, interactive:this.picking,
+            pointToLayer:(_feature,latlng)=>this.leaflet.circleMarker(latlng,{
+                color:"#fff", weight:1.5, fillColor:this.color, radius:6, fillOpacity:1, interactive:this.picking,
+            }),
+            onEachFeature: (feature, layer) => {
+                if (!this.picking || !(typeof feature.id === "string" || Number.isSafeInteger(feature.id))) return;
+                layer.on("click", event => {
+                    if (this.editing) return;
+                    this.leaflet.DomEvent.stopPropagation(event);
+                    this.onInspectFeature(String(feature.id));
+                });
+            },
         });
         this.#syncOutlineVisibility();
         this.selectionMessage = `${display.count.toLocaleString()} ${display.count===1?'feature':'features'} selected in ${display.label}.` +
@@ -403,6 +418,17 @@ export class MapInteractionTools {
             (display.count > 0 && display.geometry === null ? ' Map highlights are unavailable.' : '') +
             (display.geometry?.simplified ? ' Map highlights show simplified shapes or points.' : '');
         if (this.mode === 'lasso' && !this.stroke) this.status.textContent = this.selectionMessage;
+    }
+
+    /** Let the user inspect another selected shape only while viewing feature details.
+     * @param {boolean} active Whether the feature detail panel is active.
+     * @return {void}
+     */
+    setSelectionPicking(active) {
+        const picking = active && !!this.onInspectFeature;
+        if (this.picking === picking) return;
+        this.picking = picking;
+        if (this.display) this.setSelectionDisplay(this.display);
     }
 
     /** Clear the transient selection and cancel obsolete work without changing filters.

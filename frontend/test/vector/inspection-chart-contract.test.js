@@ -37,6 +37,7 @@ function composition(fetchImplementation = null) {
   const comparison = documentContext.querySelector("#vector-time-series");
   comparison.hidden = true;
   const vectorMapLayerAdapter = {
+    renderingAvailable: record => !!record.publication,
     exportFilterState: () => EMPTY_VECTOR_FILTER,
     describeSource: record => ({
       selection: {
@@ -64,7 +65,10 @@ function composition(fetchImplementation = null) {
        */
       zoomToLayer(key) { status.zoomedLayer = key; return true; },
     },
-    mapInteractionTools: {setSelectionDisplay: display => {status.display = display;}},
+    mapInteractionTools: {
+      setSelectionDisplay: display => {status.display = display;},
+      setSelectionPicking: active => {status.picking = active;},
+    },
     VectorTimeSeriesController: function (options) {
       return new VectorTimeSeriesController({...options, documentContext});
     },
@@ -293,7 +297,11 @@ test("Lasso attributes feed real scatterplots and remain available after closing
   assert.equal(inspector.getSelectionTargets()[0].visible, false);
   records[0].entry.visible = true;
   assert.equal(inspector.getSelectionTargets()[0].visible, true);
+  assert.equal(inspector.getSelectionTargets()[0].publication, null);
+  records[0].publication = {layerName: "eolab:habitat"};
+  assert.equal(inspector.getSelectionTargets()[0].publication.layerName, "eolab:habitat");
   records[0].entry.visible = false;
+  assert.equal(inspector.getSelectionTargets()[0].publication, null);
   assert.equal(compareControl(doc,"plots").children.length, 0, "A Lasso does not draw a closed comparison");
   assert.equal(doc.querySelector("#vector-time-series-table-body").children.length, 0);
   assert.equal(doc.querySelector("#vector-feature-profile-feature-list").children.length, 0);

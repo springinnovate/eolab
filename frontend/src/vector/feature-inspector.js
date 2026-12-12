@@ -21,7 +21,7 @@ const HIGHLIGHT_STYLE = Object.freeze({
     fillOpacity: 0.35,
 });
 const LASSO_FOCUS_STYLE = Object.freeze({
-    color: "#ffda35", weight: 5, opacity: 1, fillOpacity: 0.24,
+    color: "#ffda35", weight: 5.4, opacity: 1, fillOpacity: 0.14,
     className: "inspected-lasso-feature", interactive: false,
 });
 const TIME_SERIES_AVAILABLE_HELP =
@@ -37,7 +37,7 @@ const MAX_SELECTION_HISTORY_ENTRIES = 20;
  */
 
 /**
- * @typedef {{key:string,label:string,visible:boolean,selection:Object,identity?:string,readFeatures?:(polygon:Object|null,signal:AbortSignal)=>Promise<Object>}} VectorSelectionTarget
+ * @typedef {{key:string,label:string,visible:boolean,selection:Object,geometryKind?:"point"|"line"|"polygon",publication?:{layerName:string}|null,identity?:string,readFeatures?:(polygon:Object|null,signal:AbortSignal)=>Promise<Object>}} VectorSelectionTarget
  * Retained view identity, map visibility and path-free original source with its applied predicate.
  * @typedef {{key:string,polygon:Object,geometry:Object|null,count:number,label:string}} FeatureSelectionDisplay
  * Optional Lasso outlines for one retained view, independent of attributes and plotting eligibility.
@@ -277,6 +277,12 @@ export class VectorFeatureInspectorController {
     #zoomRequest = null;
     /** @type {boolean} Whether the details page can request missing bounds. */
     #detailsActive = false;
+    /** @type {{name:string,layer:import("leaflet").TileLayer.WMS,state:"loading"|"ready"|"failed"}|null} */
+    #focusTiles = null;
+    /** @type {import("leaflet").Tooltip|null} */
+    #mapLabel = null;
+    /** @type {"point"|"line"|"polygon"} Shape actually supplied for the local highlight. */
+    #markerKind = "line";
     /** @type {FeatureSelection[]} */
     #selectionHistory = [];
     /** @type {number} Next history ID. Removed entries are never reused by a later selection. */
@@ -439,6 +445,11 @@ export class VectorFeatureInspectorController {
         );
         this.zoomLayerButton = documentContext.querySelector("#zoom-inspected-vector-layer");
         this.highlightStatus = documentContext.querySelector("#vector-feature-highlight");
+        this.details = documentContext.querySelector("#vector-feature-details-page");
+        this.mapControls = documentContext.querySelector("#inspection-map-controls");
+        this.zoomSelectionButton = documentContext.querySelector("#zoom-inspected-selection");
+        this.zoomInButton = documentContext.querySelector("#inspection-zoom-in");
+        this.zoomOutButton = documentContext.querySelector("#inspection-zoom-out");
         this.status = documentContext.querySelector("#vector-feature-status");
         this.result = documentContext.querySelector("#vector-feature-result");
         this.layerName = documentContext.querySelector("#vector-feature-layer");
@@ -492,6 +503,12 @@ export class VectorFeatureInspectorController {
         };
         /** Fit just the inspected feature, requesting its original bounds if necessary. @return {void} */
         this.onZoomFeature = () => { void this.#zoomToFeature(); };
+        /** Fit every selected feature. @return {void} */
+        this.onZoomSelection = () => { void this.#zoomToSelection(); };
+        /** Increase map detail by one level. @return {void} */
+        this.onZoomIn = () => { this.map.zoomIn(); };
+        /** Reduce map detail by one level. @return {void} */
+        this.onZoomOut = () => { this.map.zoomOut(); };
         /** Cancel any outstanding feature zoom before fitting the entire retained layer. @return {void} */
         this.onZoomLayer = () => {
             const selected = this.results[this.resultIndex];
@@ -506,12 +523,20 @@ export class VectorFeatureInspectorController {
         this.onNext = () => this.navigateResult("next");
         this.onPreviousSelection = () => this.navigateSelection("previous");
         this.onNextSelection = () => this.navigateSelection("next");
-        /** Dismiss Features where Escape was pressed, keeping keyboard panning on the map.
+        /** Navigate within Details or dismiss Features, keeping keyboard panning on the map.
          * @param {KeyboardEvent} event Original key event, including its originating control.
          * @return {void}
          */
         this.onKeydown = (event) => {
-            if (event.key !== "Escape" || event.defaultPrevented || this.panel.hidden) return;
+            if (event.defaultPrevented) return;
+            if (this.#detailsActive && ["ArrowLeft", "ArrowRight"].includes(event.key) &&
+                !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+                this.details.contains(event.target) && !event.target.closest("input, select, textarea, [contenteditable]")) {
+                event.preventDefault();
+                this.navigateResult(event.key === "ArrowLeft" ? "previous" : "next");
+                return;
+            }
+            if (event.key !== "Escape" || this.panel.hidden) return;
             const fromMap = event.target === this.mapContainer;
             if (fromMap && this.panel.getAttribute("aria-hidden") === "true") return;
             if (!fromMap && event.target !== this.closeButton && !this.panel.contains(event.target)) return;
@@ -529,6 +554,9 @@ export class VectorFeatureInspectorController {
         this.timeSeriesButton.addEventListener("click", this.onOpenTimeSeries);
         this.styleButton.addEventListener("click", this.onOpenStyle);
         this.zoomFeatureButton.addEventListener("click", this.onZoomFeature);
+        this.zoomSelectionButton.addEventListener("click", this.onZoomSelection);
+        this.zoomInButton.addEventListener("click", this.onZoomIn);
+        this.zoomOutButton.addEventListener("click", this.onZoomOut);
         this.zoomLayerButton.addEventListener("click", this.onZoomLayer);
         this.previous.addEventListener("click", this.onPrevious);
         this.next.addEventListener("click", this.onNext);
@@ -1365,6 +1393,16 @@ export class VectorFeatureInspectorController {
         if (wasFocused && button.disabled) (direction === "previous" ? this.next : this.previous).focus();
     }
 
+    /** Inspect a selected map shape by native ID without moving the map or changing the selection.
+     * @param {string} id Exact identifier of the clicked shape.
+     * @return {void}
+     */
+    inspectLassoFeature(id) {
+        if (!this.#detailsActive || !this.#selectionDisplay) return;
+        const index = this.results.findIndex(result => result.feature.id === id);
+        if (index >= 0 && index !== this.resultIndex) this.showResult(index);
+    }
+
     /** Restore the inspected row after a point preview or dismissal and stop pending zooms on exit.
      * @param {boolean} active Whether Inspect one feature is the visible task.
      * @return {void}
@@ -1373,11 +1411,13 @@ export class VectorFeatureInspectorController {
         this.#detailsActive = active;
         if (!active) {
             this.#cancelFeatureZoom();
+            this.#syncLassoHighlight(this.getSelectionTargets());
             return;
         }
         const selected = this.results[this.resultIndex];
         if (!selected) return;
         if (this.#showingPointPreview || !this.highlightLayer) this.#highlightCurrentFeature();
+        else this.#syncLassoHighlight(this.getSelectionTargets());
         if (selected.inspectionPosition === null) this.zoomFeatureButton.disabled = false;
     }
 
@@ -1398,8 +1438,43 @@ export class VectorFeatureInspectorController {
         this.#zoomRequest.abort();
         this.#zoomRequest = null;
         this.map.off("movestart", this.onMapMove);
+        this.zoomSelectionButton.disabled = false;
         this.zoomFeatureButton.disabled = false;
         this.#showZoomStatus(null);
+    }
+
+    /** Fit all the lasso matches using their captured predicate, independent of display simplification.
+     * @return {Promise<void>} Completes after the fit, cancellation or an explanation of missing bounds.
+     */
+    async #zoomToSelection() {
+        if (!this.#selectionDisplay || !this.results.length) return;
+        this.#cancelFeatureZoom();
+        const selection = this.#selectionContext.selection;
+        const request = new AbortController();
+        this.#zoomRequest = request;
+        this.map.on("movestart", this.onMapMove);
+        this.zoomSelectionButton.disabled = true;
+        this.#showZoomStatus("Locating selected features…");
+        try {
+            let bounds;
+            if (selection.kind === "localVector") {
+                const boxes = this.results.map(result => result.feature.bbox);
+                bounds = boxes.reduce(([w, s, e, n], [west, south, east, north]) =>
+                    [Math.min(w, west), Math.min(s, south), Math.max(e, east), Math.max(n, north)]);
+            } else {
+                const extent = await getVectorFilterExtent(selection, selection.filter, request.signal, this.fetchImplementation);
+                bounds = extent.bbox;
+            }
+            if (request.signal.aborted) return;
+            this.#cancelFeatureZoom();
+            if (!bounds || !this.onFeatureZoomRequested(focusForFeatureBounds(bounds))) {
+                this.#showZoomStatus("Selection bounds are unavailable. The map has not moved.");
+            }
+        } catch {
+            if (request.signal.aborted) return;
+            this.#cancelFeatureZoom();
+            this.#showZoomStatus("Could not locate the selected features. Try zooming again.");
+        }
     }
 
     /** Fit the inspected feature's original bounds, never a simplified lasso marker or a click location.
@@ -1408,6 +1483,7 @@ export class VectorFeatureInspectorController {
     async #zoomToFeature() {
         const selected = this.results[this.resultIndex];
         if (!selected || this.zoomFeatureButton.disabled) return;
+        this.#cancelFeatureZoom();
         let focus = vectorFeatureFocus(selected);
         if (focus === null) {
             const request = new AbortController();
@@ -1478,6 +1554,7 @@ export class VectorFeatureInspectorController {
             canNext: this.resultIndex < this.results.length - 1,
         });
         this.layerName.textContent = target.label;
+        this.result.setAttribute("data-geometry", target.geometryKind ?? "");
         this.styleButton.setAttribute("aria-label", `Style ${target.label}`);
         if (change === "labels") {
             this.onCurrentObservationChange(observation, navigation, change);
@@ -1542,33 +1619,115 @@ export class VectorFeatureInspectorController {
         const lasso = this.#selectionDisplay !== null && !preview;
         if (feature.geometry !== null) {
             const style = lasso ? LASSO_FOCUS_STYLE : HIGHLIGHT_STYLE;
+            const type = feature.geometry.type;
+            this.#markerKind = type.endsWith("Point") ? "point" : type.endsWith("Polygon") ? "polygon" : "line";
             this.highlightLayer = this.leaflet.geoJSON(feature, {
                 ...style,
-                pointToLayer: (_point, position) => this.leaflet.circleMarker(position,
-                    lasso ? {...style, radius: 8, fillOpacity: 0.9} : style),
+                pointToLayer: (_point, position) => {
+                    if (!lasso) return this.leaflet.circleMarker(position, style);
+                    const marker = {interactive: false, className: "inspected-lasso-point", fillOpacity: 1, color: "#172434"};
+                    return this.leaflet.featureGroup([
+                        this.leaflet.circleMarker(position, {...marker, color: "#fff", radius: 11, weight: 3}),
+                        this.leaflet.circleMarker(position, {...marker, radius: 10, weight: 2, fillColor: style.color}),
+                        this.leaflet.circleMarker(position, {...marker, radius: 3, stroke: false}),
+                    ]);
+                },
             });
         }
         if (lasso) this.#syncLassoHighlight(this.getSelectionTargets());
         else this.highlightLayer?.addTo(this.map);
     }
 
-    /** Keep the inspected shape above the selection while its layer is visible and describe any display limits.
+    /** Keep the selected shape visible while the published map renders, or if that request fails.
      * @param {VectorSelectionTarget[]} targets Current selectable views, including hidden ones.
      * @return {void}
      */
     #syncLassoHighlight(targets) {
-        if (this.#showingPointPreview || !this.#selectionDisplay) return;
-        const visible = targets.some(target => target.key === this.#selectionDisplay.key && target.visible);
-        if (this.highlightLayer) {
-            setMapOverlayVisible(this.map, this.highlightLayer, visible);
-            if (visible) this.highlightLayer.bringToFront();
+        const display = this.#selectionDisplay;
+        if (this.#showingPointPreview || !display || !this.results.length) return;
+        this.mapControls.hidden = !this.#detailsActive;
+        const view = targets.find(target => target.key === display.key);
+        const visible = !!view?.visible;
+        const publication = visible && this.#detailsActive ? view.publication : null;
+        if (this.#focusTiles?.name !== publication?.layerName) {
+            this.#clearFocusTiles();
+            if (publication) this.#requestFocusTiles(publication.layerName, view.geometryKind);
         }
+        const rendered = this.#focusTiles?.state === "ready";
+        if (this.highlightLayer) {
+            setMapOverlayVisible(this.map, this.highlightLayer, visible && !rendered);
+            if (visible && !rendered) this.highlightLayer.bringToFront();
+        }
+        const highlighted = visible && (rendered || !!this.highlightLayer);
+        this.#showMapLabel(highlighted && this.#detailsActive);
         this.highlightStatus.hidden = false;
-        this.highlightStatus.setAttribute("data-highlighted", String(visible && !!this.highlightLayer));
-        if (!this.highlightLayer) this.highlightStatus.textContent = "No map highlight is available for this feature.";
-        else if (!visible) this.highlightStatus.textContent = "Show this layer in Map layers to see the highlight.";
-        else this.highlightStatus.textContent = this.#selectionDisplay.geometry.simplified
-            ? "Highlighted with a simplified shape or point" : "Highlighted on the map";
+        this.highlightStatus.setAttribute("data-highlighted", String(highlighted));
+        this.highlightStatus.setAttribute("data-marker", rendered ? view.geometryKind : this.#markerKind);
+        this.result.setAttribute("data-geometry", view?.geometryKind ?? this.#markerKind);
+        if (!visible) this.highlightStatus.textContent = "Show this layer in Map layers to see the highlight.";
+        else if (!highlighted) this.highlightStatus.textContent = this.#focusTiles?.state === "loading"
+            ? "Locating feature…" : "No map highlight is available for this feature.";
+        else this.highlightStatus.textContent = !rendered && display.geometry?.simplified
+            ? "Highlighted with a simplified shape or point" : "Highlighted on map";
+    }
+
+    /** Draw the native feature ID through the current publication and ignore superseded tile events.
+     * @param {string} name Published WMS layer, including the retained view's filter.
+     * @param {"point"|"line"|"polygon"} kind Original type, even if the selection displayed a marker.
+     * @return {void}
+     */
+    #requestFocusTiles(name, kind) {
+        const layer = this.leaflet.tileLayer.wms(this.wmsUrl, {
+            layers: name, styles: `vector-focus-${kind}`, featureid: this.results[this.resultIndex].feature.id,
+            format: "image/png", transparent: true, version: "1.1.1", maxZoom: 22, pane: "inspection", opacity: 0,
+        });
+        this.#focusTiles = {name, layer, state: "loading"};
+        /** Only replace the local shape after a complete set of tiles loaded successfully. @return {void} */
+        const showTiles = () => {
+            if (this.#focusTiles?.layer !== layer || this.#focusTiles.state !== "loading") return;
+            this.#focusTiles.state = "ready";
+            layer.setOpacity(1);
+            this.#syncLassoHighlight(this.getSelectionTargets());
+        };
+        /** Retain the local highlight for this feature if any map tile fails. @return {void} */
+        const restoreShape = () => {
+            if (this.#focusTiles?.layer !== layer || this.#focusTiles.state === "failed") return;
+            this.#focusTiles.state = "failed";
+            layer.setOpacity(0);
+            this.#syncLassoHighlight(this.getSelectionTargets());
+            queueMicrotask(() => setMapOverlayVisible(this.map, layer, false));
+        };
+        layer.on("tileerror", restoreShape).on("load", showTiles).addTo(this.map);
+    }
+
+    /** Detach the previous publication before navigating, hiding the layer or leaving details. @return {void} */
+    #clearFocusTiles() {
+        const previous = this.#focusTiles;
+        this.#focusTiles = null;
+        if (previous) setMapOverlayVisible(this.map, previous.layer, false);
+    }
+
+    /** Label the inspected shape at its permitted display position using plain text.
+     * @param {boolean} visible Whether the active details page has a visible highlight.
+     * @return {void}
+     */
+    #showMapLabel(visible) {
+        if (!visible) {
+            this.#mapLabel?.remove();
+            this.#mapLabel = null;
+            return;
+        }
+        if (this.#mapLabel || !this.highlightLayer) return;
+        const bounds = this.highlightLayer.getBounds();
+        if (!bounds.isValid()) return;
+        const anchor = bounds.getCenter();
+        if (this.#markerKind !== "point") anchor.lat = bounds.getNorth();
+        const text = this.document.createElement("span");
+        text.textContent = this.heading.textContent;
+        this.#mapLabel = this.leaflet.tooltip({
+            permanent: true, direction: "top", offset: [0, this.#markerKind === "point" ? -16 : -10],
+            className: "inspected-map-label", opacity: 1,
+        }).setLatLng(anchor).setContent(text).addTo(this.map);
     }
 
     /**
@@ -1596,6 +1755,7 @@ export class VectorFeatureInspectorController {
         }
         this.editFields.hidden = !this.styleEditingEnabled || !display?.fields.length;
         this.attributes.replaceChildren();
+        this.attributes.setAttribute("data-has-id", String(feature.id != null));
         const entries = vectorFeatureAttributes(
             feature, target.primaryGeometry, display?.formats, this.#selectionContext.kind
         );
@@ -1611,6 +1771,9 @@ export class VectorFeatureInspectorController {
                 term.textContent = entry.name;
                 const description = this.document.createElement("dd");
                 description.textContent = entry.value;
+                if (this.#selectionDisplay && /^name$/i.test(entry.name) && entry.value === this.heading.textContent) {
+                    term.hidden = description.hidden = true;
+                }
                 this.attributes.append(term, description);
             }
         }
@@ -1653,6 +1816,9 @@ export class VectorFeatureInspectorController {
      */
     clearHighlight() {
         this.highlightStatus.hidden = true;
+        this.mapControls.hidden = true;
+        this.#showMapLabel(false);
+        this.#clearFocusTiles();
         this.#showingPointPreview = false;
         if (this.highlightLayer !== null) {
             this.map.removeLayer(this.highlightLayer);
@@ -1680,6 +1846,9 @@ export class VectorFeatureInspectorController {
         this.styleButton.removeEventListener("click", this.onOpenStyle);
         this.filterButton?.removeEventListener("click", this.onOpenFilter);
         this.zoomFeatureButton.removeEventListener("click", this.onZoomFeature);
+        this.zoomSelectionButton.removeEventListener("click", this.onZoomSelection);
+        this.zoomInButton.removeEventListener("click", this.onZoomIn);
+        this.zoomOutButton.removeEventListener("click", this.onZoomOut);
         this.zoomLayerButton.removeEventListener("click", this.onZoomLayer);
         this.previous.removeEventListener("click", this.onPrevious);
         this.next.removeEventListener("click", this.onNext);

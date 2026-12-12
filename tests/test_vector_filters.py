@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 import sqlite3
 from threading import Event
@@ -44,6 +45,7 @@ from eolab_app.vector.ports import VectorFieldReader
 from eolab_app.vector.publication import VectorPublicationService
 from eolab_app.vector.sources import MountedVectorResolver, PublishedVectorRegistry
 from eolab_app.vector.styles import build_vector_sld, default_vector_style
+from eolab_app.vector.wms_authorization import resolve_focus_id
 from eolab_jobs.scheduling import RequestSlots
 from raster_source_support import LocalReadSlots
 from tests.test_vector_assessment import RecordingVectorAssessor, compatible_reader
@@ -303,7 +305,10 @@ def test_filter_wms_boundary_translates_render_inspection_and_highlight(tmp_path
 
     app = FastAPI()
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(upstream))
-    app.include_router(create_wms_proxy_router(client, "http://geoserver/geoserver", (registry,), GetMapRequestTracker(2), GeoServerRenderQueue(2)))
+    app.include_router(create_wms_proxy_router(
+        client, "http://geoserver/geoserver", (registry,), GetMapRequestTracker(2), GeoServerRenderQueue(2),
+        resolve_focus_id=partial(resolve_focus_id, slots=LocalReadSlots(1)),
+    ))
     params = {"service": "WMS", "version": "1.1.1", "request": "GetMap", "layers": applied.layerName,
         "styles": publication.style_name, "srs": "EPSG:4326", "bbox": "-1,-1,2,2", "width": "256", "height": "256", "format": "image/png", "tiled": "true"}
     with TestClient(app) as browser:
@@ -318,6 +323,13 @@ def test_filter_wms_boundary_translates_render_inspection_and_highlight(tmp_path
         assert browser.get("/geoserver/eolab/wms", params={**params, "styles": "vector-highlight-polygon", "featureid": "categories.1"}).status_code == 200
         assert "AND IN ('categories.1')" in captured[-1]["cql_filter"]
         assert "featureid" not in captured[-1]
+        active = {**params, "styles": "vector-focus-polygon", "featureid": "9007199254740993"}
+        assert browser.get("/geoserver/eolab/wms", params=active).status_code == 200
+        assert '"score" >= 1' in captured[-1]["cql_filter"]
+        assert "eolabFeatureInRanges('9007199254740993')" in captured[-1]["cql_filter"]
+        assert "featureid" not in captured[-1]
+        for invalid in ("categories.1", "01", "9223372036854775808"):
+            assert browser.get("/geoserver/eolab/wms", params={**active, "featureid": invalid}).status_code == 400
         assert browser.get("/geoserver/eolab/wms", params={**params, "cql_filter": "INCLUDE"}).status_code == 400
     asyncio.run(client.aclose())
 
