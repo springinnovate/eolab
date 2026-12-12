@@ -125,9 +125,14 @@ test("range edits count available observations, keep the map, and display the su
     complete({job: {jobId: "hidden"}, file: {name: "raster"}});
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(swaps.length, 2);
+    widget.setLayers([layer]);
+    assert.equal(controls.view.value, "range");
+    assert.deepEqual([controls.start.value, controls.end.value, controls.metric.value], ["2021", "2023", "max"]);
+    assert.equal(controls.rangeState.textContent, "Draft selection");
+    assert.equal(requests.length, 3, "Showing the layer does not resubmit a cancelled calculation");
 });
 
-test("two cube rows keep independent previews and release each file after its last visible frame", async t => {
+test("two cube rows keep independent range previews across visibility toggles and release obsolete files", async t => {
     const lifetimes = [], restored = [];
     const {widget, controls, layer, drawn} = fixture({
         canCalculateRange: () => true,
@@ -155,6 +160,20 @@ test("two cube rows keep independent previews and release each file after its la
     await calculate();
     assert.deepEqual(lifetimes.map(signal => signal.aborted), [false, false, false]);
     drawn(jan[0], {range: {id: "3", label: "Mean"}});
+    assert.deepEqual(lifetimes.map(signal => signal.aborted), [true, false, false]);
+    widget.setLayers([{...layer, visible: false}, other]);
+    assert.equal(controls.layer.value, "second");
+    assert.equal(controls.metric.value, "sum");
+    assert.deepEqual(restored, [], "Hiding a layer keeps its calculated range");
+    widget.setMapStatus({phase: "complete"}, new Map());
+    widget.setLayers([layer, other]);
+    assert.equal(controls.layer.value, "rain");
+    assert.equal(controls.view.value, "range");
+    assert.equal(controls.metric.value, "mean");
+    assert.equal(controls.rangeState.textContent, "Drawing range…");
+    drawn(jan[0], {range: {id: "3", label: "Mean"}});
+    assert.equal(controls.rangeState.textContent, "On map");
+    widget.setLayers([layer, {...other, visible: false}]);
     assert.deepEqual(lifetimes.map(signal => signal.aborted), [true, false, false]);
     widget.setLayers([layer]);
     assert.deepEqual(restored, ["second"]);
@@ -217,6 +236,13 @@ test("a held drag previews the nearest actual time across months and commits onl
     assert.equal(controls.onDate.textContent, "Loading…");
     drawn(may[1]); assert.equal(controls.onDate.textContent, "3 May 2000");
     widget.setLayers([{...changed, visible: false}]); assert.equal(root.hidden, true);
+    const reference = {...layer, key: "reference"};
+    widget.setLayers([reference, {...changed, visible: false}]);
+    assert.equal(controls.layer.value, "reference");
+    widget.setLayers([reference, changed]);
+    assert.equal(controls.layer.value, "rain");
+    assert.equal(controls.time.getAttribute("aria-valuetext"), "3 May 2000 · 12:00 UTC");
+    assert.deepEqual(calls, [["rain", may[1]]]);
 });
 
 test("arrows and Home/End recover an unavailable saved date using actual populated periods", t => {
