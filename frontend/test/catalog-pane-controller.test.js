@@ -414,6 +414,7 @@ test("appending a catalog page initializes the new actions without rewriting pre
   const first = {collection: "rasters", id: "canopy"};
   const next = {collection: "rasters", id: "rain"};
   const rendered = [];
+  const revealed = [];
   const firstView = {item: first, update: state => rendered.push(state)};
   const resultViews = new Map([[first.id, firstView]]);
   const announcement = {textContent: ""};
@@ -423,7 +424,9 @@ test("appending a catalog page initializes the new actions without rewriting pre
     visitorAvailability: {mapContents: true},
     catalogMapActions: {applyAssessment() {}, state: item => actions.get(item)},
     MOUNTED_DATASET_TYPES: new Map(), buildCatalogResultPresentation: () => ({}),
-    createCatalogResultView: ({item}) => ({item, element: {}, update: state => rendered.push(state)}),
+    createCatalogResultView: ({item, onReveal}) => ({item, onReveal, element: {}, update: state => rendered.push(state)}),
+    onRenderingWorkspaceRequested: () => revealed.push("open"),
+    mapLayerStackView: {revealLayer: key => revealed.push(key)},
     selectCatalogItem() {}, getCatalogItemKey: item => item.id,
     catalogResultsElement: {childElementCount: 1, append() {}},
     streamAnnouncementElement: announcement, updateCatalogMapAction() {},
@@ -431,7 +434,7 @@ test("appending a catalog page initializes the new actions without rewriting pre
   const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
   const append = new Function(...Object.keys(dependencies),
     source.slice(source.indexOf("    function refreshCatalogMapAction("), source.indexOf("\n    let annotations =")) +
-    source.slice(source.indexOf("    function appendCatalogPage("), source.indexOf("    /** Prepare one page ahead")) +
+    source.slice(source.indexOf("    function revealCatalogLayer("), source.indexOf("    /** Prepare one page ahead")) +
     "\nreturn appendCatalogPage;",
   )(...Object.values(dependencies));
 
@@ -440,6 +443,8 @@ test("appending a catalog page initializes the new actions without rewriting pre
   assert.equal(resultViews.get(first.id), firstView);
   assert.equal(resultViews.get(next.id).item, next);
   assert.match(announcement.textContent, /1 additional/);
+  resultViews.get(next.id).onReveal("rain:second-view");
+  assert.deepEqual(revealed, ["open", "rain:second-view"]);
 });
 
 for (const catalogAvailable of [true, false]) {
