@@ -938,6 +938,8 @@
         heat.setAvailable(true);
         heat.setLayers(["Rain", "Flood", "Fire", "Footprint"].map(label => ({
           key: label, label, source: {collectionId: "layers", itemId: label, assetKey: "data"}})));
+        const rangeNotice = by("timeline-range-notice");
+        rangeNotice.hidden = false;
         open();
         const progress = by("heat-map-progress");
         check(progress && !progress.hidden && progress.innerText.includes("Reading layer histograms"),
@@ -1007,6 +1009,7 @@
         painted.resolve();
         await settleLayout();
         check(progress.hidden && getComputedStyle(by("map"), "::after").content === "none", "The finished map must return to full color");
+        check(!rangeNotice.checkVisibility(), "The ordinary time range notice must stay off the heat map");
         const beforePan = submissions;
         west = 0.02;
         heat.schedule();
@@ -1053,6 +1056,9 @@
           !legend.root.innerText.includes("Matching layers"), "Exiting must restore the ordinary layer legend and its choices");
         check(bars.every(bar => bar.hidden) && notice.hidden && !workbench.inert && isReachable(by("toggle-catalog-workspace")),
           "Exiting from the bottom bar must restore the data controls");
+        check(rangeNotice.checkVisibility() && getComputedStyle(by("map"), "::after").backdropFilter === "grayscale(1)",
+          "An outstanding time range warning must shade the ordinary map again on exit");
+        rangeNotice.hidden = true;
         by("toggle-catalog-workspace").click();
         check(document.activeElement === by("catalog-search"), "Add data must open catalog search after leaving heat map mode");
         by("toggle-map-layers").click();
