@@ -27,6 +27,8 @@ SEARCH_FIELDS = (
     "eolab_end_datetime_text",
 )
 CATALOG_PAGE_SIZE = 8
+_CITATION = re.compile(r"\[\[([A-Za-z0-9_-]+)\]\]")
+_CITATION_PREFIX = re.compile(r"\[(?:\[[A-Za-z0-9_-]*\]?)?\Z")
 
 
 class LookupArguments(BaseModel):
@@ -117,6 +119,7 @@ class AskDiscovery:
         self.references: dict[str, AskReference] = {}
         self.tool_details: dict[str, dict[str, Any]] = {}
         self.pages: dict[str, dict[str, Any]] = {}
+        self._citation_prefix = ""
 
     def functions(self) -> tuple[AskFunction, ...]:
         """List read operations available to the model for this map."""
@@ -324,6 +327,23 @@ class AskDiscovery:
             args.reference, {"error": "Choose an available reference from list_tools."}
         )
 
+    def preview_text(self, delta: str | None) -> str:
+        """Withhold citation codes until the final answer has verified references.
+
+        Args:
+            delta: Provisional text or None when a lookup replaces the preview.
+
+        Returns:
+            New display text. A partial citation stays pending across chunks.
+        """
+        if delta is None:
+            self._citation_prefix = ""
+            return ""
+        text = self._citation_prefix + delta
+        suffix = _CITATION_PREFIX.search(text)
+        self._citation_prefix = suffix[0] if suffix else ""
+        return _CITATION.sub("", text[: suffix.start()] if suffix else text)
+
     def cited_answer(self, answer: AskAnswer) -> AskAnswer:
         """Convert citations into text and navigable references verified during this turn."""
         cited: dict[str, AskReference] = {}
@@ -336,5 +356,5 @@ class AskDiscovery:
             cited[key] = self.references[key]
             return f"[{list(cited).index(key)+1}]"
 
-        text = re.sub(r"\[\[([A-Za-z0-9_-]+)\]\]", replace, answer.answer)
+        text = _CITATION.sub(replace, answer.answer)
         return AskAnswer(answer=text, references=list(cited.values()))

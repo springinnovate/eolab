@@ -1,11 +1,44 @@
 /** Present key-protected dataset and tool recommendations within the current map. */
+import {renderAskMarkdown} from "./ask-markdown.js";
+import {initializeAskNavigation} from "./ask-navigation.js";
 
 /** @typedef {{kind:"dataset"|"model"|"browser",id:string,title:string,collection?:string,version?:string}} AskReference */
 /** @typedef {"add"|"adding"|"reveal"|"on-map"|null} DatasetAction Map command or status, or null for Catalog only. */
 /** @typedef {{role:"user"|"assistant",text:string}} AskMessage */
 /** @typedef {{layers:string[],area:string|null,catalog:boolean,histogram:boolean,inspect_point:boolean,run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace */
 
-/** Bind a private, in-memory conversation to the existing right-hand task panel.
+/**
+ * Decode a single question's newline-delimited updates, including records split across reads.
+ * Only the server's final answer can supply references or be saved in history.
+ * @param {Response} response Successful Ask response.
+ * @param {(text:string)=>void} preview Show the current provisional answer, or clear it before a lookup.
+ * @returns {Promise<{answer:string,references:AskReference[]}>} Completed, cited answer.
+ * @throws {Error} The stream failed, was cancelled or ended without a complete answer.
+ */
+async function readAnswer(response, preview) {
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "", text = "";
+    try {
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) throw new Error("The answer was interrupted. Please try again.");
+            const lines = (buffer + value).split("\n");
+            buffer = lines.pop();
+            for (const line of lines) {
+                const update = JSON.parse(line);
+                if (update.type === "done") return update;
+                if (update.type === "error") throw Object.assign(new Error(update.detail), {status:update.status});
+                if (update.type === "reset") text = "";
+                else if (update.type === "delta") text += update.text;
+            }
+            if (lines.length) preview(text);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+}
+
+/** Bind a private, in-memory conversation to the floating Ask window.
  * @param {Document} doc Map document containing the Ask page.
  * @param {Object} options Actions provided by browser composition.
  * @param {()=>AskWorkspace} options.workspace Describe the map's current public context and available tools.
@@ -25,6 +58,11 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     const retry = doc.querySelector("#ask-retry");
     const status = doc.querySelector("#ask-status");
     const transcript = doc.querySelector("#ask-transcript");
+    const greeting = doc.querySelector("#ask-greeting");
+    const answerNav = doc.querySelector("#ask-answer-nav");
+    const navigation = initializeAskNavigation(doc);
+    const listeners = new AbortController();
+    const options = {signal:listeners.signal};
     /** @type {AskMessage[]} */
     const history = [];
     /** @type {Array<()=>void>} Refresh the map command beside each dataset in the conversation. */
@@ -37,14 +75,18 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
 
     /** Reflect the active request and the server's most recent access decision. @returns {void} */
     function updateControls() {
+        const empty = !transcript.children.length;
+        greeting.hidden = !authorized || !empty;
+        transcript.hidden = answerNav.hidden = empty;
         form.hidden = !authorized;
-        send.disabled = Boolean(pending);
+        send.hidden = send.disabled = Boolean(pending);
         question.readOnly = Boolean(pending);
         cancel.hidden = !pending;
+        transcript.setAttribute("aria-busy", String(Boolean(pending)));
         form.setAttribute("aria-busy", String(Boolean(pending)));
     }
 
-    /** Check this browser's current grant when the task opens or key entry finishes. @returns {Promise<void>} */
+    /** Check this browser's current grant when the window opens or key entry finishes. @returns {Promise<void>} */
     async function refreshAccess() {
         if (!active) return;
         accessRead?.abort();
@@ -67,7 +109,13 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             retry.hidden = false;
             status.textContent = "Could not check Ask access. Check your connection and try again.";
         } finally {
-            if (accessRead === read) updateControls();
+            if (accessRead === read && !read.signal.aborted) {
+                updateControls();
+                if (doc.activeElement === doc.querySelector("#ask-move")) {
+                    const target = authorized ? question : enterKey.hidden ? retry : enterKey;
+                    if (!target.hidden) target.focus({preventScroll:true});
+                }
+            }
         }
     }
 
@@ -133,18 +181,26 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         return row;
     }
 
-    /** Add one visible message and buttons for the server's verified references.
-     * @param {AskMessage} message The question or finished answer.
-     * @param {AskReference[]} [references] Sources matching the numbered references in the answer.
-     * @returns {void}
+    /** Append a question or an empty answer that will fill as text arrives.
+     * @param {string} speaker Visible speaker name.
+     * @param {HTMLElement} content Plain question or Markdown container.
+     * @returns {HTMLElement} Section to track while the request is in progress.
      */
-    function appendMessage(message, references = []) {
+    function appendMessage(speaker, content) {
         const section = doc.createElement("section");
         const heading = doc.createElement("h3");
-        heading.textContent = message.role === "user" ? "You" : "Ask EOLabs";
-        const paragraph = doc.createElement("p");
-        paragraph.textContent = message.text;
-        section.append(heading, paragraph);
+        heading.textContent = speaker;
+        section.append(heading, content);
+        transcript.append(section);
+        return section;
+    }
+
+    /** Add map and tool actions only for citations confirmed by the server.
+     * @param {HTMLElement} section Completed assistant answer.
+     * @param {AskReference[]} references Sources in citation order.
+     * @returns {void}
+     */
+    function appendReferences(section, references) {
         references.forEach((ref, index) => {
             const button = doc.createElement("button");
             button.type = "button";
@@ -162,8 +218,6 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
                 section.append(button);
             }
         });
-        transcript.append(section);
-        history.push(message);
     }
 
     /** Submit one question and keep the input available for retry on failure.
@@ -176,40 +230,74 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         if (!authorized || pending || !text) return;
         const turn = new AbortController();
         pending = turn;
+        const prompt = doc.createElement("p");
+        prompt.textContent = text;
+        const content = doc.createElement("div");
+        content.className = "ask-markdown";
+        const user = appendMessage("You", prompt);
+        const answer = appendMessage("Ask EOLabs", content);
         updateControls();
         status.textContent = "Looking up data and tools…";
+        navigation.begin(answer);
+        question.focus({preventScroll:true});
         try {
             const response = await request("/api/ask/messages", {
                 method:"POST", cache:"no-store", signal:turn.signal,
                 headers:{"Content-Type":"application/json","X-EOLab-Ask":"1"},
                 body:JSON.stringify({question:text,history:history.slice(-12),workspace:workspace()}),
             });
-            const reply = await response.json();
-            if (turn.signal.aborted) return;
             if (!response.ok) {
-                if (response.status === 403) { authorized = false; enterKey.hidden = false; }
-                if (response.status === 503) retry.hidden = false;
-                throw new Error(typeof reply.detail === "string" ? reply.detail : "Could not answer this question.");
+                const {detail} = await response.json();
+                const message = typeof detail === "string" ? detail : "Could not answer this question.";
+                throw Object.assign(new Error(message), {status:response.status});
             }
-            appendMessage({role:"user",text});
-            appendMessage({role:"assistant",text:reply.answer}, reply.references);
+            const reply = await readAnswer(response, preview => {
+                if (turn.signal.aborted) return;
+                const progress = preview ? "Writing answer…" : "Looking up data and tools…";
+                if (status.textContent !== progress) status.textContent = progress;
+                renderAskMarkdown(content, preview);
+                navigation.update();
+            });
+            turn.signal.throwIfAborted();
+            renderAskMarkdown(content, reply.answer);
+            appendReferences(answer, reply.references);
+            history.push({role:"user",text}, {role:"assistant",text:reply.answer});
             question.value = "";
-            status.textContent = "Answer received.";
+            status.textContent = "";
+            navigation.finish();
         } catch (error) {
+            user.remove();
+            answer.remove();
+            navigation.discard();
+            if (error.status === 403) { authorized = false; enterKey.hidden = false; }
+            if (error.status === 503) retry.hidden = false;
             status.textContent = turn.signal.aborted ? "Question cancelled." : error.message || "Could not reach Ask EOLabs.";
         } finally {
+            const stopped = doc.activeElement === cancel;
             pending = null;
             updateControls();
-            if (active && authorized) question.focus();
+            if (stopped && active && authorized) question.focus({preventScroll:true});
         }
     }
 
-    form.addEventListener("submit", submit);
-    cancel.addEventListener("click", () => pending?.abort());
-    enterKey.addEventListener("click", unlock);
-    retry.addEventListener("click", refreshAccess);
+    for (const starter of greeting.querySelectorAll("button")) {
+        starter.addEventListener("click", () => {
+            question.value = starter.textContent;
+            form.requestSubmit();
+        }, options);
+    }
+    question.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            form.requestSubmit();
+        }
+    }, options);
+    form.addEventListener("submit", submit, options);
+    cancel.addEventListener("click", () => pending?.abort(), options);
+    enterKey.addEventListener("click", unlock, options);
+    retry.addEventListener("click", refreshAccess, options);
     return {
-        /** Refresh layer actions and check access when Ask becomes the visible task.
+        /** Refresh layer actions, reading position and access when the window opens.
          * @param {boolean} next Whether this panel is visible.
          * @returns {void}
          */
@@ -217,6 +305,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             if (active === next) return;
             active = next;
             if (active) {
+                navigation.refresh();
                 refreshDatasets();
                 void refreshAccess();
             } else accessRead?.abort();
@@ -224,6 +313,12 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         refreshAccess,
         refreshDatasets,
         /** Stop in-flight requests when the map is disposed. @returns {void} */
-        destroy() { active = false; accessRead?.abort(); pending?.abort(); },
+        destroy() {
+            active = false;
+            listeners.abort();
+            accessRead?.abort();
+            pending?.abort();
+            navigation.destroy();
+        },
     };
 }

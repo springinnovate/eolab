@@ -1,0 +1,25 @@
+/* Keep the answer's formatting local to the transcript and the controls beside it unchanged. */
+#ask-transcript .ask-markdown { display: flow-root; min-width: 0; overflow-wrap: anywhere; }
+#ask-transcript .ask-markdown p { margin: 0; white-space: normal; }
+#ask-transcript .ask-markdown p + p { margin-top: 10px; }
+.ask-markdown h4 {
+    margin: 15px 0 6px; color: var(--text-1); font-size: 16px; font-weight: 650; letter-spacing: -.01em;
+}
+.ask-markdown :is(ol, ul) { padding-inline-start: 22px; margin: 10px 0; }
+.ask-markdown li { padding-inline-start: 3px; margin: 6px 0; }
+.ask-markdown li::marker { font-weight: 600; color: var(--brand-hover); }
+.ask-markdown .ask-table { overflow-x: auto; margin: 9px 0 12px; }
+.ask-markdown table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.ask-markdown :is(th, td) { text-align: start; vertical-align: top; padding: 6px 8px; border: 1px solid var(--border-2); }
+.ask-markdown th { font-weight: 600; background: var(--surface-3); }
+.ask-markdown blockquote {
+    margin: 10px 0; padding-inline-start: 10px; border-inline-start: 3px solid var(--border-1); color: var(--text-2);
+}
+.ask-markdown code { background: var(--surface-3); font-size: .94em; }
+.ask-markdown pre { margin: 10px 0; padding: 8px; background: var(--surface-3); white-space: pre-wrap; }
+.ask-markdown > :first-child { margin-top: 0; }
+.ask-markdown > :last-child { margin-bottom: 0; }
+
+@container (max-width: 329px) {
+    .ask-markdown h4 { font-size: 15px; }
+}

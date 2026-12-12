@@ -575,6 +575,25 @@ test("empty and failed streams remain understandable without opening unavailable
     h.controller.destroy();
 });
 
+test("launching a floating command returns to the task behind the directory", () => {
+    const {doc, controller} = fixture();
+    const ask = doc.querySelector("#open-ask-eolabs");
+    ask.click();
+    assert.equal(controller.activeTool, "home", "Ask is independent of the task pages");
+    controller.showHistogram(1);
+    controller.showToolActions();
+    controller.returnFromDirectory();
+    assert.equal(controller.activeTool, "histogram");
+    assert.equal(doc.querySelector("#map-histogram-panel").hidden, false);
+    controller.showPointInspection();
+    controller.showToolActions();
+    controller.returnFromDirectory();
+    assert.equal(controller.activeTool, "point");
+    doc.querySelector("#map-task-back").click();
+    assert.equal(controller.activeTool, "histogram");
+    controller.destroy();
+});
+
 test("Back consumes the last ten distinct visits and ignores directory detours, background results and hiding", () => {
     const h = fixture(), back = h.doc.querySelector("#map-task-back");
     const pages = ["point", "lasso", "vector-statistics"];

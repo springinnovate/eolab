@@ -416,7 +416,9 @@ Select **Use Ask EOLabs** when issuing a key for the adviser. Choose **No folder
 
 To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day. Each attempted request counts, including follow-ups after a tool lookup.
 
-Open **Choose a tool → Ask EOLabs** to find datasets or tools for a question. The adviser receives the question, recent conversation, visible layer names and a description of the selection or map extent. Choose **Add to map** to display a recommended dataset or **View in Catalog** to inspect its details. **On map →** takes you to the existing layer in Map layers. Use **Open tool** for a recommended tool. Returning to Ask keeps the conversation until the page is reloaded.
+Open **Choose a tool → Ask EOLabs** to find datasets or tools while using the map. Drag the title to move the window or the lower right corner to resize it. You can also focus either control and use the arrow keys. Answers appear as they arrive. Use **Start of answer** and **End of answer** to move within a reply, or the arrows beside the answer number to switch replies. Closing the window keeps the conversation until the page is reloaded.
+
+The adviser receives the question, recent conversation, visible layer names and a description of the selection or map extent. Choose **Add to map** to display a recommended dataset or **View in Catalog** to inspect its details. **On map →** takes you to the existing layer in Map layers. Use **Open tool** for a recommended tool.
 
 EOLab remembers access in the same browser profile across restarts. Each visit renews it for a year. An issued key's expiration, replacement, or revocation ends its access immediately. To forget all catalog keys on this browser, choose **Catalog actions → Enter access key → End catalog access**. Sharing a map keeps your personal catalog key private.
 
