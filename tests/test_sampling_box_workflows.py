@@ -244,6 +244,22 @@ def test_statistics_service_retains_box_identity_through_authorization_cache_and
             assert pair.scope == "samplingBox" and pair.sampling_box == BOX
             assert pair.selected_bounds is None
             assert pair.y_minimum - pair.x_minimum == pytest.approx(5000)
+            zoom_request = CatalogRasterPairRequest(
+                xRaster=sources[0],
+                yRaster=sources[1],
+                samplingBox=BOX,
+                histogramWindow={
+                    "x": [pair.x_minimum, pair.x_maximum],
+                    "y": [pair.y_maximum - 0.5, pair.y_maximum],
+                },
+            )
+            zoomed = await service.get_paired(zoom_request)
+            assert zoomed.window_histogram.counts[-1][-1] == 1
+            assert sum(zoomed.window_histogram.x_marginal_counts) == 1
+            assert zoomed.histogram == pair.histogram
+            assert zoomed.paired_sample_count == pair.paired_sample_count
+            assert pair.window_histogram is None
+            assert "windowHistogram" not in pair.model_dump(by_alias=True)
             assert await service.get_paired(pair_request) is pair
             assert paired_reads == [BOX]
             await service.get_paired(
@@ -280,6 +296,8 @@ def test_statistics_service_retains_box_identity_through_authorization_cache_and
                 await service.get(request)
             with pytest.raises(RasterNotFoundError):
                 await service.get_paired(pair_request)
+            with pytest.raises(RasterNotFoundError):
+                await service.get_paired(zoom_request)
             assert len(ordinary_reads) == 4 and len(paired_reads) == 4
 
     asyncio.run(scenario())

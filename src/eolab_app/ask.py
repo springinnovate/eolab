@@ -1,7 +1,7 @@
 """Answer EOLab questions through authorized, budgeted OpenAI Responses calls."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 import json
 import logging
@@ -158,6 +158,28 @@ class AskAllowance:
                 )
 
 
+async def _provider_events(response: httpx2.Response) -> AsyncIterator[dict[str, Any]]:
+    """Read JSON events from an OpenAI Responses stream as they arrive.
+
+    Args:
+        response: Open HTTP response carrying server-sent events.
+
+    Yields:
+        The JSON data from each event, ignoring comments and framing fields.
+
+    Raises:
+        ValueError: A data event contains malformed JSON.
+        httpx2.HTTPError: The upstream stream could not be read.
+    """
+    data: list[str] = []
+    async for line in response.aiter_lines():
+        if line.startswith("data:"):
+            data.append(line[5:])
+        elif not line and data:
+            yield json.loads("\n".join(data))
+            data.clear()
+
+
 class AskAdviser:
     """Send visible conversation and read-only tool results to the configured provider."""
 
@@ -172,21 +194,26 @@ class AskAdviser:
         self.client = client
         self.reserve_call = reserve_call
 
-    async def answer(
+    async def stream_answer(
         self,
         question: AskQuestion,
         session: str | None,
         functions: tuple[AskFunction, ...] = (),
-    ) -> AskAnswer:
-        """Return a reply after any requested read-only lookups.
+    ) -> AsyncGenerator[str | None | AskAnswer, None]:
+        """Stream provisional answer text and finish with the completed reply.
 
         Args:
             question: New question and recent visible conversation.
             session: Cookie used exclusively by the EOLab authorization check.
             functions: Read operations that this turn may request.
 
+        Yields:
+            Text as it arrives, None to discard text from a round that requested
+            a lookup, then one complete answer for citation verification.
+
         Raises:
             AskError: Configuration, permission, allowance, or provider failure.
+            CatalogKeyError: The live permission check failed.
         """
         if not self.settings.enabled:
             raise AskError(503, "Ask EOLabs is not configured on this site.")
@@ -204,7 +231,9 @@ class AskAdviser:
         for round_index in range(MAX_PROVIDER_ROUNDS):
             await asyncio.to_thread(self.reserve_call, session)
             try:
-                response = await self.client.post(
+                has_text = False
+                async with self.client.stream(
+                    "POST",
                     "https://api.openai.com/v1/responses",
                     headers={"Authorization": f"Bearer {self.settings.api_key}"},
                     json={
@@ -219,16 +248,38 @@ class AskAdviser:
                         "max_output_tokens": 2500,
                         "include": ["reasoning.encrypted_content"],
                         "store": False,
+                        "stream": True,
                     },
-                )
-                response.raise_for_status()
-                data = response.json()
-                if data["status"] != "completed":
-                    raise AskError(
-                        502,
-                        "Ask EOLabs could not finish the reply. Try a shorter question.",
-                    )
-                output = data["output"]
+                ) as response:
+                    response.raise_for_status()
+                    async for event in _provider_events(response):
+                        kind = event["type"]
+                        if kind in {
+                            "response.output_text.delta",
+                            "response.refusal.delta",
+                        }:
+                            text = event["delta"]
+                            if not isinstance(text, str):
+                                raise ValueError("invalid text delta")
+                            has_text = True
+                            yield text
+                        elif kind == "response.completed":
+                            completed = event["response"]
+                            if completed["status"] != "completed":
+                                raise ValueError(
+                                    "unexpected provider completion status"
+                                )
+                            output = completed["output"]
+                            break
+                        elif kind == "response.incomplete":
+                            raise AskError(
+                                502,
+                                "Ask EOLabs could not finish the reply. Try a shorter question.",
+                            )
+                        elif kind in {"response.failed", "error"}:
+                            raise ValueError("provider failed")
+                    else:
+                        raise ValueError("provider stream ended before completion")
                 calls = [item for item in output if item["type"] == "function_call"]
                 if not calls:
                     reply = "\n".join(
@@ -244,11 +295,14 @@ class AskAdviser:
                     )
                     if not reply.strip():
                         raise ValueError("empty provider reply")
-                    return AskAnswer(answer=reply)
+                    yield AskAnswer(answer=reply)
+                    return
                 if len(calls) != 1 or round_index == MAX_PROVIDER_ROUNDS - 1:
                     raise AskError(
                         502, "Ask EOLabs could not complete the requested lookups."
                     )
+                if has_text:
+                    yield None
                 call = calls[0]
                 inputs.extend(output)
                 tool = available.get(call["name"])

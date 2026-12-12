@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from eolab_app.main import create_app
+from eolab_app.processing.aggregate_models import RasterAggregateLimits
 from eolab_app.processing.clip_models import RasterClipLimits
 from eolab_app.settings import load_processing_limits
 from eolab_app.routes.processing import COOKIE
@@ -32,12 +33,15 @@ def isolated_processing_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_defaults_and_all_environment_overrides(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Apply worker-count and retention overrides consistently.
+    """Check cache defaults and overrides for worker count and retention.
 
     Args:
         monkeypatch: Supplies explicit deployment settings.
     """
-    assert load_processing_limits() == RasterClipLimits()
+    defaults = load_processing_limits()
+    assert defaults == RasterClipLimits()
+    assert defaults.calculation_cache_capacity == 1_000
+    assert RasterAggregateLimits.with_lifecycle(defaults).tile_cache_capacity == 10_000
     monkeypatch.setenv("PROCESSING_WORKER_COUNT", "7")
     assert load_processing_limits().worker_count == 7
     monkeypatch.setenv("EOLAB_WORKER_COUNT", "2")

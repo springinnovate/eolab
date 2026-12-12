@@ -31,8 +31,9 @@ export class HistogramRangeNavigator {
      * @param {string} valueUnit Display unit for both limits of the window.
      * @param {(range:number[]|null)=>boolean} onChange Apply limits or restore the full range.
      * @param {()=>void} onInvalid Cancel a pending recount while a numeric edit is incomplete.
+     * @param {"x"|"y"|null} [axis=null] Paired axis, or null for the standalone chart.
      */
-    constructor(doc, histogram, valueUnit, onChange, onInvalid) {
+    constructor(doc, histogram, valueUnit, onChange, onInvalid, axis = null) {
         this.valueUnit = valueUnit;
         this.integer = Boolean(histogram.integerBinWidth);
         [this.low, this.high] = histogramValueRange(histogram);
@@ -43,7 +44,10 @@ export class HistogramRangeNavigator {
         this.root = doc.createElement("div");
         this.root.className = "histogram-navigator";
         this.root.setAttribute("role", "group");
-        this.root.setAttribute("aria-label", "Histogram value range");
+        const prefix = axis ? axis.toUpperCase() + " " : "";
+        this.root.setAttribute("aria-label", axis ? prefix + "axis value range" : "Histogram value range");
+        if (axis) this.root.dataset.axis = axis;
+        const vertical = axis === "y";
         this.track = doc.createElement("div");
         this.track.className = "histogram-overview";
         const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -65,24 +69,21 @@ export class HistogramRangeNavigator {
             grip.type = "button";
             grip.className = `histogram-grip histogram-grip-${part}`;
             grip.setAttribute("role", "slider");
-            grip.setAttribute("aria-label", label);
-            if (part === "pan") {
-                const tab = doc.createElement("span");
-                tab.className = "histogram-pan-tab";
-                grip.append(tab);
-            }
+            grip.setAttribute("aria-label", prefix + label);
+            grip.setAttribute("aria-orientation", vertical ? "vertical" : "horizontal");
             grip.addEventListener("keydown", event => this.#key(event, part));
             grip.addEventListener("pointerdown", event => {
                 if (event.button !== 0 || this.drag || grip.disabled) return;
-                this.drag = {part, pointer: event.pointerId, x: event.clientX, range: [...this.range]};
+                this.drag = {pointer: event.pointerId, start: vertical ? -event.clientY : event.clientX, range: [...this.range]};
                 grip.setPointerCapture(event.pointerId);
                 event.preventDefault();
                 grip.focus({preventScroll: true});
             });
             grip.addEventListener("pointermove", event => {
                 if (this.drag?.pointer !== event.pointerId) return;
-                const width = this.track.getBoundingClientRect().width;
-                this.#move(part, this.drag.range, (event.clientX - this.drag.x) / width * this.span);
+                const bounds = this.track.getBoundingClientRect();
+                const delta = (vertical ? -event.clientY : event.clientX) - this.drag.start;
+                this.#move(part, this.drag.range, delta / (vertical ? bounds.height : bounds.width) * this.span);
             });
             grip.addEventListener("lostpointercapture", () => { this.drag = null; });
             this.grips.set(part, grip);
@@ -93,12 +94,17 @@ export class HistogramRangeNavigator {
         const limits = [this.low, this.high];
         const labels = limits.map(value => this.integer ? formatLimit(value) : formatHistogramMagnitude(value, 6));
         const distinct = new Set(labels).size === limits.length;
-        const {trigger, panel} = createHistogramPopover(doc, "Set range…", "Display range");
+        if (axis) {
+            this.root.dataset.low = formatHistogramMagnitude(this.low, 4);
+            this.root.dataset.high = formatHistogramMagnitude(this.high, 4);
+        }
+        const rangeLabel = axis ? prefix + "axis range" : "Display range";
+        const {trigger, panel} = createHistogramPopover(doc, "Set " + prefix + "range…", rangeLabel);
         this.rangeTrigger = trigger;
         this.rangePanel = panel;
         panel.classList.add("histogram-range-popover");
         for (const [index, value] of limits.entries()) {
-            if (index === 1) ticks.append(trigger);
+            if (index === 1 && !axis) ticks.append(trigger);
             const tick = doc.createElement("span");
             tick.textContent = formatRasterValue(distinct ? labels[index] : value, valueUnit);
             tick.title = formatRasterValue(formatLimit(value), valueUnit);
@@ -114,7 +120,7 @@ export class HistogramRangeNavigator {
             const input = doc.createElement("input");
             input.type = "text";
             input.inputMode = "decimal";
-            input.setAttribute("aria-label", formatRasterLabelWithUnit(index === 0 ? "Minimum raster value" : "Maximum raster value", valueUnit));
+            input.setAttribute("aria-label", formatRasterLabelWithUnit(prefix + (index === 0 ? "Minimum raster value" : "Maximum raster value"), valueUnit));
             input.addEventListener("input", () => this.#edit());
             input.addEventListener("blur", () => {
                 if (input.getAttribute("aria-invalid") !== "true") input.value = formatLimit(this.range[index]);
@@ -133,10 +139,10 @@ export class HistogramRangeNavigator {
         this.reset.type = "button";
         this.reset.className = "secondary-button";
         this.reset.textContent = "Reset to full range";
-        this.reset.setAttribute("aria-label", "Reset to full range");
+        this.reset.setAttribute("aria-label", "Reset " + prefix + "to full range");
         this.reset.addEventListener("click", () => this.onChange(null));
         const heading = doc.createElement("strong");
-        heading.textContent = "Display range";
+        heading.textContent = rangeLabel;
         const actions = doc.createElement("div");
         actions.className = "histogram-range-actions";
         const done = doc.createElement("button");
@@ -157,16 +163,31 @@ export class HistogramRangeNavigator {
             if (event.key === "Enter" && this.inputs.includes(event.target)) { event.preventDefault(); finish(); }
         });
         actions.append(this.reset, done);
-        this.rangePanel.append(heading, fields, actions);
+        this.rangePanel.append(heading);
+        if (axis) this.rangePanel.append(ticks);
+        this.rangePanel.append(fields, actions);
         this.status = doc.createElement("p");
         this.status.className = "histogram-range-status";
         this.status.setAttribute("role", "status");
-        this.root.append(this.track, ticks, this.rangePanel, this.status);
+        this.root.append(this.track);
+        if (!axis) {
+            const toggle = doc.createElement("button");
+            toggle.type = "button";
+            toggle.className = "histogram-text-action histogram-zoom-toggle";
+            toggle.textContent = "Hide zoom";
+            toggle.setAttribute("aria-expanded", "true");
+            toggle.addEventListener("click", () => {
+                this.track.hidden = !this.track.hidden;
+                toggle.setAttribute("aria-expanded", String(!this.track.hidden));
+                toggle.textContent = this.track.hidden ? "Show zoom" : "Hide zoom";
+            });
+            this.root.append(ticks, this.rangePanel, this.status, toggle);
+        }
         this.inputs[0].autofocus = true;
         this.rangePanel.addEventListener("beforetoggle", event => {
             if (event.newState === "open") this.rangePanel.insertBefore(this.status, actions);
             else {
-                this.root.append(this.status);
+                if (!axis) this.root.append(this.status);
                 if (this.inputs.some(input => input.getAttribute("aria-invalid") === "true")) {
                     this.status.textContent = "";
                     this.show(this.range);
@@ -240,14 +261,14 @@ export class HistogramRangeNavigator {
         this.onChange([min, max]);
     }
 
-    /** Synchronize grips, values and accessible limits with the accepted x axis.
+    /** Synchronize grips, values and accessible limits with the accepted value range.
      * @param {number[]} range Current numeric minimum and maximum.
      * @return {void}
      */
     show(range) {
         this.range = range;
         const [min, max] = range;
-        this.track.dataset.full = String(min === this.low && max === this.high);
+        this.fullRange = min === this.low && max === this.high;
         this.track.style.setProperty("--window-left", `${100 * clamp((min - this.low) / this.span, 0, 1)}%`);
         this.track.style.setProperty("--window-right", `${100 * clamp((this.high - max) / this.span, 0, 1)}%`);
         for (const [part, grip] of this.grips) {

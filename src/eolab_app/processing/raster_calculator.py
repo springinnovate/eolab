@@ -841,7 +841,7 @@ def calculate_raster(
             open_tile_cache(
                 limits.tile_cache_path,
                 sources.tile_identity,
-                limits.calculation_cache_capacity,
+                limits.tile_cache_capacity,
                 limits.calculation_cache_ttl_seconds,
             )
         )

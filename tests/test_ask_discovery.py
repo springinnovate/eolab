@@ -84,7 +84,11 @@ def test_grounded_catalog_and_installed_recipe() -> None:
                 }
             ]
         round_number += 1
-        return httpx2.Response(200, json={"status": "completed", "output": output})
+        event = {
+            "type": "response.completed",
+            "response": {"status": "completed", "output": output},
+        }
+        return httpx2.Response(200, content=f"data: {json.dumps(event)}\n\n")
 
     async def exercise() -> None:
         """Use the runtime call loop and resolve only admissible references for this map."""
@@ -100,8 +104,9 @@ def test_grounded_catalog_and_installed_recipe() -> None:
             adviser = AskAdviser(
                 AskSettings("test", "test", 10), client, lambda _: None
             )
-            answer = discovery.cited_answer(
-                await adviser.answer(
+            (reply,) = [
+                update
+                async for update in adviser.stream_answer(
                     AskQuestion(
                         question="Which data describes rainfall here?",
                         workspace=workspace,
@@ -109,7 +114,8 @@ def test_grounded_catalog_and_installed_recipe() -> None:
                     None,
                     discovery.functions(),
                 )
-            )
+            ]
+            answer = discovery.cited_answer(reply)
             assert [ref.id for ref in answer.references] == [
                 "rain-17",
                 "raster-summary",

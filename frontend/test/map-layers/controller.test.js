@@ -468,7 +468,7 @@ test("controller forwards authoritative Items to composition callbacks", async (
     const controller = new MapLayerController({
         leafletMap: createMap(),
         view,
-        onItemZoom: (item) => received.push(["zoom", item]),
+        onItemZoom: item => { received.push(["zoom", item]); return true; },
         onLayerInfo: layer => received.push(["info", layer.item]),
     });
     const item = catalogItem("navigation");
@@ -476,9 +476,12 @@ test("controller forwards authoritative Items to composition callbacks", async (
     await controller.show(item, createAdapter("test"));
 
     view.handlers.onZoom(key);
+    assert.equal(controller.zoomToLayer(key), true);
+    assert.equal(controller.zoomToLayer("missing"), false);
     view.handlers.onInfo(controller.snapshots()[0]);
 
     assert.deepEqual(received, [
+        ["zoom", item],
         ["zoom", item],
         ["info", item],
     ]);

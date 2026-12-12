@@ -46,6 +46,7 @@ from eolab_app.raster.models import (
     RasterStatisticsCacheKey,
 )
 from eolab_app.raster.paired_statistics import (
+    PairedRasterSample,
     RASTER_PAIRED_STATISTICS_ALGORITHM,
     raster_paired_statistics_policy_parameters,
     read_raster_paired_statistics,
@@ -330,7 +331,7 @@ class RasterStatisticsService:
             upload_owner: Browser hash for uploaded rasters and polygon selections.
 
         Returns:
-            The full distribution and any requested value-window counts, or a
+            The optionally filtered distribution and any requested window counts, or a
             box preview with its sampling method.
 
         Raises:
@@ -348,11 +349,16 @@ class RasterStatisticsService:
                 self._open_sampling_area(request, owner, upload_owner)
             )
             result = await self._get_authorized_statistics(request, source, sampling_area)
-            if request.histogram_range is None:
+            if request.histogram_range is None and request.histogram_filter is None:
                 return result
-            # Only the continuous reader admits value windows. Keep the cache at full range.
+            # Apply both operations to the authorized sample without changing the cache.
+            distribution = cast(ContinuousRasterStatistics, result)
             try:
-                return cast(ContinuousRasterStatistics, result).with_histogram_window(request.histogram_range)
+                if request.histogram_filter is not None:
+                    distribution = distribution.with_histogram_filter(request.histogram_filter)
+                if request.histogram_range is not None:
+                    return distribution.with_histogram_window(request.histogram_range)
+                return distribution
             except ValueError as error:
                 raise RasterConflictError(str(error)) from error
 
@@ -482,7 +488,7 @@ class RasterStatisticsService:
         """Compare original data while holding both source access scopes.
 
         Args:
-            request: Ordered raster references and optional sampling area.
+            request: Ordered raster references, sampling area and optional value window.
             owner: Server-derived session hash for a private raster or polygon area.
             upload_owner: Browser hash for uploaded rasters and polygon selections.
 
@@ -504,9 +510,17 @@ class RasterStatisticsService:
             sampling_area = await stack.enter_async_context(
                 self._open_sampling_area(request, owner, upload_owner)
             )
-            return await self._get_authorized_paired_statistics(
+            result = await self._get_authorized_paired_statistics(
                 request, x, y, sampling_area
             )
+            if request.histogram_window is None:
+                return result
+            try:
+                return cast(PairedRasterSample, result).with_histogram_window(
+                    request.histogram_window
+                )
+            except ValueError as error:
+                raise RasterConflictError(str(error)) from error
 
     async def _get_authorized_paired_statistics(
         self,

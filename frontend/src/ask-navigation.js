@@ -1,0 +1,173 @@
+/** Keep Ask's scrolling transcript on the answer the reader chose, including during a live reply. */
+
+/**
+ * Connect the answer controls to the transcript in the floating Ask window.
+ * Only the transcript scrolls. Submitting a question starts following the new answer.
+ * Scrolling up or choosing a different position suspends following until the reader returns to its end.
+ * @param {Document} doc Map document with the Ask transcript and navigation controls.
+ * @returns {{begin:(answer:HTMLElement)=>void, update:()=>void, finish:()=>void, discard:()=>void,
+ *   refresh:()=>void, destroy:()=>void}} Hooks for the panel's reply and window lifecycle.
+ */
+export function initializeAskNavigation(doc) {
+    const transcript = doc.querySelector("#ask-transcript");
+    const index = doc.querySelector("#ask-index");
+    const previous = doc.querySelector("#ask-prev");
+    const next = doc.querySelector("#ask-next");
+    const start = doc.querySelector("#ask-start");
+    const end = doc.querySelector("#ask-end");
+    const endLabel = doc.querySelector("#ask-end span");
+    const edgeNav = doc.querySelector("#ask-edge-nav");
+    const controls = [start, end, previous, next];
+    const listeners = new AbortController();
+    const options = {signal: listeners.signal};
+    /** @type {HTMLElement[]} Assistant sections in conversation order, including any provisional reply. */
+    const answers = [];
+    let current = 0;
+    let streaming = false;
+    /** @type {"start"|"end"|"reading"} */
+    let position = "end";
+    let readingTop = 0;
+    let lastScrollTop = 0;
+
+    /**
+     * Keep the selected answer's edge or reading offset in view after text, size or visibility changes.
+     * Measure the end with its button hidden because hiding it makes the transcript taller.
+     * @returns {void}
+     */
+    function refresh() {
+        if (!answers.length) {
+            index.textContent = "";
+            edgeNav.hidden = true;
+            return;
+        }
+        const focused = controls.find(button => button === doc.activeElement);
+        const last = current === answers.length - 1;
+        const live = streaming && last;
+        const title = "Answer " + (current + 1) + " of " + answers.length;
+        if (index.textContent !== title) index.textContent = title;
+        previous.disabled = current === 0;
+        next.disabled = last;
+        const label = live ? "Follow live answer" : "End of answer";
+        if (endLabel.textContent !== label) {
+            endLabel.textContent = label;
+            end.title = live ? label : "End of this answer";
+            end.setAttribute("aria-label", end.title);
+        }
+        if (position === "end") edgeNav.hidden = true;
+        const height = transcript.clientHeight;
+        if (!height) return;
+        const viewTop = transcript.getBoundingClientRect().top;
+        const answer = answers[current].getBoundingClientRect();
+        const offset = position === "end" ? answer.bottom - viewTop - height
+            : answer.top - viewTop - (position === "reading" ? readingTop : 0);
+        const before = transcript.scrollTop;
+        if (Math.abs(offset) > 0.5) transcript.scrollTop += offset;
+        lastScrollTop = transcript.scrollTop;
+        // Native scrolling clamps short answers to the available space.
+        const visibleTop = viewTop + lastScrollTop - before;
+        const atBottom = answer.bottom <= visibleTop + height + 1;
+        start.disabled = Math.abs(answer.top - visibleTop) <= 1 || (answer.top > visibleTop && atBottom);
+        end.disabled = atBottom && (!live || position === "end");
+        edgeNav.hidden = end.disabled;
+        if (focused?.disabled) {
+            const target = controls.find(button => !button.disabled);
+            (target ?? transcript).focus({preventScroll: true});
+        }
+    }
+
+    /**
+     * Select the answer nearest the middle of the reading area on a manual scroll.
+     * An explicit jump keeps its target even when several short answers fit in the same view.
+     * @returns {void}
+     */
+    function readPosition() {
+        const viewTop = transcript.getBoundingClientRect().top;
+        const middle = viewTop + transcript.clientHeight / 2;
+        const atBottom = transcript.scrollTop + transcript.clientHeight >= transcript.scrollHeight - 1;
+        if (atBottom) current = answers.length - 1;
+        else if (transcript.scrollTop <= 1) current = 0;
+        else {
+            let nearest = Infinity;
+            for (const [i, answer] of answers.entries()) {
+                const {top, bottom} = answer.getBoundingClientRect();
+                const distance = Math.max(top - middle, middle - bottom, 0);
+                if (distance < nearest) {
+                    nearest = distance;
+                    current = i;
+                }
+                if (bottom >= middle) break;
+            }
+        }
+        position = atBottom ? "end" : "reading";
+        readingTop = answers[current].getBoundingClientRect().top - viewTop;
+    }
+
+    /**
+     * Honor a manual scroll even when the next chunk arrives before the browser delivers its scroll event.
+     * @returns {void}
+     */
+    function update() {
+        // Expanding the window to fit every answer also resets scrollTop. Keep the chosen answer.
+        if (answers.length && transcript.scrollTop !== lastScrollTop && transcript.clientHeight &&
+            transcript.scrollHeight > transcript.clientHeight) readPosition();
+        refresh();
+    }
+
+    /**
+     * Align the selected answer without scrolling the map or its tool panel.
+     * @param {number} destination Zero-based assistant answer index.
+     * @param {"start"|"end"} edge Which edge to align with the transcript.
+     * @returns {void}
+     */
+    function jump(destination, edge) {
+        current = destination;
+        position = edge;
+        refresh();
+    }
+
+    previous.addEventListener("click", () => jump(current - 1, "start"), options);
+    next.addEventListener("click", () => jump(current + 1, "start"), options);
+    start.addEventListener("click", () => jump(current, "start"), options);
+    end.addEventListener("click", () => jump(current, "end"), options);
+    transcript.addEventListener("scroll", update, options);
+    const Observer = doc.defaultView?.ResizeObserver;
+    const observer = Observer && new Observer(refresh);
+    observer?.observe(transcript);
+
+    return {
+        /** Follow a newly appended assistant section as the reply arrives.
+         * @param {HTMLElement} answer Section containing the reply and its eventual actions.
+         * @returns {void}
+         */
+        begin(answer) {
+            answers.push(answer);
+            current = answers.length - 1;
+            streaming = true;
+            position = "end";
+            refresh();
+        },
+        update,
+        /** Include the final recommendation buttons in the completed answer. @returns {void} */
+        finish() {
+            streaming = false;
+            update();
+        },
+        /** Forget the discarded reply while retaining an earlier answer being read. @returns {void} */
+        discard() {
+            answers.pop();
+            streaming = false;
+            if (current >= answers.length) {
+                current = Math.max(0, answers.length - 1);
+                position = "end";
+            }
+            refresh();
+        },
+        refresh,
+        /** Stop observing the window and release conversation elements on map disposal. @returns {void} */
+        destroy() {
+            listeners.abort();
+            observer?.disconnect();
+            answers.length = 0;
+        },
+    };
+}

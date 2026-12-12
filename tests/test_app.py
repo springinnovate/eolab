@@ -761,6 +761,11 @@ def test_raster_statistics_sample_a_projected_catalog_raster(
         zoomed = client.post("/api/raster-analysis/statistics", json={
             **request_identity, "histogramRange": [20, 30],
         })
+        filtered = client.post("/api/raster-analysis/statistics", json={
+            **request_identity,
+            "histogramFilter": {"direction": "below", "value": 20},
+            "histogramRange": [10, 20],
+        })
         selected_response = client.post(
             "/api/raster-analysis/statistics",
             json={
@@ -850,6 +855,13 @@ def test_raster_statistics_sample_a_projected_catalog_raster(
     assert window["edges"] == [value - 0.5 for value in range(20, 32)]
     assert window["counts"] == [1, *([0] * 9), 1]
     assert zoomed_document == response_document
+    assert filtered.status_code == 200, filtered.text
+    included = filtered.json()
+    assert included["sampledPixelCount"] == 4
+    assert included["validSampleCount"] == 3
+    assert included["percentiles"] == {"p05": 21, "p50": 30, "p95": 39}
+    assert included["histogram"]["integerBinWidth"] == 1
+    assert included["windowHistogram"]["counts"] == [*([0] * 10), 1]
 
     assert selected_response.status_code == 200
     selected_document = selected_response.json()

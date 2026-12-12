@@ -171,6 +171,22 @@ class PercentAbove(BaseModel):
 BoxStatistic = Literal["mean", "stdev"] | PercentAbove
 
 
+class HistogramCutoff(BaseModel):
+    """Exclude sampled values strictly above or below a cutoff in band units.
+
+    Attributes:
+        direction: Side of the cutoff to ignore.
+        value: Finite threshold. Pixels equal to this value are always kept.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    direction: Literal["below", "above"]
+    value: float = Field(strict=True, allow_inf_nan=False)
+
+
+HistogramFilter = Literal["nonzero"] | HistogramCutoff
+
+
 class RasterStatisticsArea(BaseModel):
     """Choose a sampling area and request a distribution, value window, or box preview.
 
@@ -189,6 +205,8 @@ class RasterStatisticsArea(BaseModel):
             colors and opacity remain outside the analysis contract.
         histogram_range: Inclusive value limits to recount the same numeric
             sample. Equal limits select a single value on an integer band.
+        histogram_filter: Exclude exactly zero or values on one side of a
+            cutoff before calculating continuous statistics and window counts.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -213,6 +231,7 @@ class RasterStatisticsArea(BaseModel):
     histogram_range: tuple[FiniteFloat, FiniteFloat] | None = Field(
         default=None, alias="histogramRange"
     )
+    histogram_filter: HistogramFilter | None = Field(default=None, alias="histogramFilter")
 
     @model_validator(mode="after")
     def require_strict_sampling_area_union(
@@ -247,9 +266,11 @@ class RasterStatisticsArea(BaseModel):
                 raise ValueError("A preview requires samplingBox and previewStatistics without categoryValues")
         elif self.preview_statistics is not None:
             raise ValueError("previewStatistics requires a preview request")
+        if (self.histogram_filter is not None or self.histogram_range is not None) and (
+            self.measure != "distribution" or self.category_values is not None
+        ):
+            raise ValueError("Histogram filters and zoom require a continuous distribution")
         if self.histogram_range is not None:
-            if self.measure != "distribution" or self.category_values is not None:
-                raise ValueError("histogramRange requires a continuous distribution")
             if self.histogram_range[0] > self.histogram_range[1]:
                 raise ValueError("Histogram minimum cannot exceed maximum")
         if self.category_values is not None and len(set(self.category_values)) != len(
@@ -261,6 +282,34 @@ class RasterStatisticsArea(BaseModel):
 
 class CatalogRasterStatisticsRequest(CatalogRasterRequest, RasterStatisticsArea):
     """Identify a catalog raster and its explicit sampling area."""
+
+
+class PairedHistogramWindow(BaseModel):
+    """Inclusive display limits for the values of both rasters in a paired sample.
+
+    Attributes:
+        x: Lower and upper limits for the horizontal reference raster.
+        y: Lower and upper limits for the aligned vertical raster.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: tuple[FiniteFloat, FiniteFloat]
+    y: tuple[FiniteFloat, FiniteFloat]
+
+    @model_validator(mode="after")
+    def require_increasing_limits(self) -> "PairedHistogramWindow":
+        """Require a positive span on both continuous axes.
+
+        Returns:
+            The requested value window.
+
+        Raises:
+            ValueError: If either interval is empty or reversed.
+        """
+        if self.x[0] >= self.x[1] or self.y[0] >= self.y[1]:
+            raise ValueError("Each minimum must be below its maximum.")
+        return self
 
 
 class CatalogRasterPairRequest(BaseModel):
@@ -280,12 +329,16 @@ class CatalogRasterPairRequest(BaseModel):
             instead of rectangular bounds.
         sampling_box: Optional kilometer-based geodesic box, exclusive of other areas.
         polygon_area: Optional temporary browser-owned polygon reference.
+        histogram_window: Optional X and Y limits for an additional count on the same sample.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     x_raster: CatalogRasterRequest = Field(alias="xRaster")
     y_raster: CatalogRasterRequest = Field(alias="yRaster")
+    histogram_window: PairedHistogramWindow | None = Field(
+        default=None, alias="histogramWindow"
+    )
     selected_bounds: Wgs84Bounds | None = Field(
         default=None,
         alias="selectedBounds",
@@ -481,6 +534,8 @@ class RasterPairedStatistics(BaseModel):
         y_minimum: Minimum valid paired Y value.
         y_maximum: Maximum valid paired Y value.
         histogram: Fixed 32-by-32 paired histogram with marginals.
+        window_histogram: Counts inside both requested value ranges, including
+            their upper limits. Percentages still use the full paired sample.
     """
 
     scope: Literal[
@@ -514,6 +569,9 @@ class RasterPairedStatistics(BaseModel):
     y_minimum: FiniteFloat = Field(alias="yMinimum")
     y_maximum: FiniteFloat = Field(alias="yMaximum")
     histogram: RasterPairedHistogram
+    window_histogram: RasterPairedHistogram | None = Field(
+        default=None, alias="windowHistogram", exclude_if=_exclude_none_from_response
+    )
 
     @model_validator(mode="after")
     def require_paired_provenance(self) -> "RasterPairedStatistics":
@@ -667,7 +725,8 @@ class RasterStatistics(BaseModel):
         sample_width: Width of the exact or sampled numeric grid.
         sample_height: Height of the exact or sampled numeric grid.
         sampled_pixel_count: Number of cells in the numeric grid.
-        valid_sample_count: Finite, non-nodata cells retained by the area mask.
+        valid_sample_count: Finite, non-nodata cells retained by the area mask
+            and optional histogram filter, before zooming.
         sampling_method: Exact bounded window or approximate center-sample grid.
         estimated: Whether distribution values come from the sample grid.
         sample_minimum: Minimum valid sampled value.

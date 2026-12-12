@@ -573,6 +573,69 @@ function createManualClock() {
     };
 }
 
+test("filters change one distribution and its zoom and only match colors to the latest result", async () => {
+    const clock = createManualClock(), requests = [];
+    const h = visibleLayerFixture(async (item, area, signal, _fetch, _codes, range, filter) => {
+        const sample = createLayerStatistics(item, area);
+        if (!filter) return sample;
+        const request = {...createDeferred(), area, signal, range, filter};
+        requests.push(request);
+        if (range) return {windowHistogram: {edges: range, counts: [1]}};
+        return request.promise;
+    }, {clock});
+    try {
+        await h.viewer.show(createRasterItem("sparse")); await flushPromises();
+        const first = h.mapLayers.retainedRecords[0];
+        await h.viewer.show(createRasterItem("different-sample"));
+        await flushPromises();
+        const other = h.mapLayers.retainedRecords.find(record => record !== first);
+        const key = first.entry.key, actions = h.controlsView.handlers;
+        const original = {...first.state.rasterStyle}, base = first.state.analysis.rasterStatistics;
+        const settings = {lower: 5, middle: 50, upper: 95, rescale: true};
+        actions.onHistogramPercentiles(key, settings);
+        actions.onHistogramFilter(key, {mode: "nonzero", cutoff: ""});
+        clock.flush(); await flushPromises();
+        const obsolete = requests.at(-1);
+        assert.equal(obsolete.filter, "nonzero");
+        assert.deepEqual(first.state.rasterStyle, original);
+        actions.onHistogramFilter(key, {mode: "below", cutoff: "0.25"});
+        assert.equal(obsolete.signal.aborted, true);
+        clock.flush(); await flushPromises();
+        const current = requests.at(-1);
+        assert.deepEqual(current.filter, {direction: "below", value: 0.25});
+        const filtered = {...base, validSampleCount: 3, sampleMinimum: 1, sampleMaximum: 21,
+            percentiles: {p05: 2, p50: 11, p95: 20}, histogram: {edges: [0.5, 10.5, 20.5, 21.5],
+                counts: [1, 1, 1], integerBinWidth: 10}};
+        current.resolve(filtered); await flushPromises();
+        obsolete.resolve(base); await flushPromises();
+        clock.flush();
+        const summary = h.controlsView.layerHistograms.find(layer => layer.key === key);
+        assert.equal(summary.statistics, filtered);
+        assert.equal(summary.filter.total, base.validSampleCount);
+        assert.equal(summary.filter.included, 3);
+        assert.equal(other.state.analysis.rasterStatistics.validSampleCount, base.validSampleCount);
+        assert.deepEqual(first.state.rasterStyle, deriveRasterStyleFromStatistics(original, filtered, settings));
+        await actions.onLoadHistogramRange(filtered, [1, 10], new AbortController().signal);
+        assert.deepEqual(requests.at(-1).filter, current.filter);
+        assert.deepEqual(requests.at(-1).area, current.area);
+        const matched = {...first.state.rasterStyle};
+        for (const cutoff of ["", "1e", String(base.sampleMaximum + 1)]) {
+            actions.onHistogramFilter(key, {mode: "below", cutoff});
+            clock.flush(); await flushPromises();
+            const unavailable = h.controlsView.layerHistograms.find(layer => layer.key === key);
+            assert.equal(unavailable.statistics, null);
+            assert.equal(unavailable.canRescale, false);
+            assert.deepEqual(first.state.rasterStyle, matched);
+        }
+        assert.equal(requests.length, 3);
+        actions.onHistogramPercentiles(key, {...settings, rescale: false});
+        actions.onHistogramFilter(key, {mode: "all", cutoff: ""});
+        clock.flush();
+        assert.equal(h.controlsView.layerHistograms.find(layer => layer.key === key).statistics, base);
+        assert.deepEqual(first.state.rasterStyle, matched);
+    } finally { h.destroy(); }
+});
+
 test("histogram rescaling is opt-in, coalesced during input, and isolated to one view", async () => {
     const clock = createManualClock();
     const item = createRasterItem("percentile-views");
@@ -3649,6 +3712,57 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     h.destroy();
 });
 
+test("paired zoom uses the original sources and area and follows each raster through an axis swap", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const view = new BivariateRasterControlsView(new FakeRasterControlDocument());
+    const controlsView = createFakeControlsView();
+    controlsView.renderPairedStatistics = view.renderStatistics.bind(view);
+    controlsView.clearPairedStatistics = view.clearStatistics.bind(view);
+    const first = createRasterItem("Y"), second = createRasterItem("X");
+    const reads = [];
+    const h = visibleLayerFixture(undefined, {controlsView,
+        loadPairedStatistics: async (x, y, area, signal, _fetch, limits) => {
+            reads.push({x, y, area, signal, limits});
+            const result = pairedStatistics();
+            if (x.id === first.id) {
+                [result.histogram.xEdges, result.histogram.yEdges] = [result.histogram.yEdges, result.histogram.xEdges];
+                Object.assign(result, {xMinimum: 100, xMaximum: 132, yMinimum: 0, yMaximum: 32});
+            }
+            if (limits) {
+                const edges = ([lo, hi]) => Array.from({length: 33}, (_, i) => lo + i * (hi - lo) / 32);
+                result.windowHistogram = {...result.histogram, xEdges: edges(limits.x), yEdges: edges(limits.y)};
+            }
+            return result;
+        },
+    });
+    view.bind(controlsView.handlers);
+    await h.viewer.show(first);
+    await h.viewer.show(second);
+    controlsView.handlers.onBivariateModeChange("bivariate");
+    await flushPromises();
+    const original = view.zoom.sample;
+    view.zoom.x.inputs[0].value = "3";
+    view.zoom.x.inputs[0].dispatchEvent(new Event("input"));
+    t.mock.timers.tick(200);
+    await flushPromises();
+    assert.deepEqual(reads[1].limits, {x: [3, 32], y: [100, 132]});
+    assert.equal(reads[1].x, reads[0].x);
+    assert.equal(reads[1].y, reads[0].y);
+    assert.equal(reads[1].area, reads[0].area);
+    assert.equal(view.axes.x.minimum, 3);
+    assert.equal(view.zoom.sample, original);
+    assert.equal(original.histogram.xEdges[0], 0);
+    view.swapButton.dispatchEvent(new Event("click"));
+    await flushPromises();
+    t.mock.timers.tick(200);
+    await flushPromises();
+    assert.equal(reads.at(-1).x, reads[0].y);
+    assert.deepEqual(reads.at(-1).limits, {x: [100, 132], y: [3, 32]});
+    assert.equal(view.axes.y.minimum, 3);
+    view.unbind();
+    h.destroy();
+});
+
 test("2D live matching follows the source's marginal and retained settings after an axis swap", async () => {
     const clock = createManualClock();
     const first = createRasterItem("Y"), second = createRasterItem("X");
@@ -5547,7 +5661,7 @@ test("histogram clicks use visible coverage without requesting unused pixel valu
 test("hover, click and copy show the same original pixel value with its band unit", async t => {
     const document = new FakeRasterControlDocument(), clock = createManualClock(), copied = [];
     const cursor = new RasterCursorValuesView(document, {writeText: async text => copied.push(text)});
-    const point = new PointInspectionView(document, () => false);
+    const point = new PointInspectionView(document, {});
     const layers = [
         {name: "Flood SSP1-2.6", unit: "%", value: 10, expected: "10 %"},
         {name: "Flood SSP3-7.0", unit: "%", value: 30, expected: "30 %"},

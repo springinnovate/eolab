@@ -406,7 +406,7 @@ def _range_tiles(
     with open_tile_cache(
         limits.tile_cache_path,
         identity,
-        limits.calculation_cache_capacity,
+        limits.tile_cache_capacity,
         limits.calculation_cache_ttl_seconds,
     ) as cache:
         for part in parts:

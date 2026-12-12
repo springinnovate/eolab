@@ -528,6 +528,10 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
         assert.match(actions.source, new RegExp(`id="${id}"`));
         assert.equal(countMarkupId(id), 1);
     }
+    const ask = requireElementRange("ask-eolabs-page");
+    assert.ok(ask.start > dock.end, "Ask stays open outside the active tool");
+    assert.match(ask.source, /popover="manual" role="dialog"/);
+    assert.match(requireElementRange("open-ask-eolabs").source, /aria-controls="ask-eolabs-page"/);
     const chooser = requireElementRange("map-tool-chooser");
     assert.match(chooser.source, /aria-controls="workspace-tool-actions"/);
     const back = requireElementRange("map-task-back");

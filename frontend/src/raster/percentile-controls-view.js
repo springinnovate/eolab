@@ -3,8 +3,11 @@ import { estimateRasterHistogramPercentile } from "./statistics.js";
 import { getRasterStyleColor } from "./style.js";
 import { formatHistogramMagnitude } from "./histogram-axes.js";
 import { clampHistogramPercentileInput } from "./percentile-slider-input.js";
+import { formatRasterLabelWithUnit, formatRasterUnit } from "./value-format.js";
 
 /** @typedef {{lower:number,middle:number,upper:number,rescale:boolean}} HistogramPercentileSettings */
+/** @typedef {{mode:"all"|"nonzero"|"below"|"above",cutoff:string}} HistogramFilterChoice */
+/** @typedef {HistogramFilterChoice & {total:number,included:number|null}} HistogramFilterPresentation */
 
 /** Percentile names and the committed colors used by their chart markers. */
 const PERCENTILE_STOPS = Object.freeze([
@@ -20,14 +23,61 @@ export class RasterPercentileControlsView {
      * @param {Document} documentContext Document owning the histogram.
      * @param {(settings:HistogramPercentileSettings)=>void} onInput Report each slider or checkbox edit.
      * @param {string} [valueUnit=""] Display unit of percentile estimates for this band.
+     * @param {(choice:HistogramFilterChoice)=>void} [onFilter] Report changes to the values included in the sample.
      */
-    constructor(documentContext, onInput, valueUnit = "") {
+    constructor(documentContext, onInput, valueUnit = "", onFilter) {
         this.valueUnit = valueUnit;
         this.root = documentContext.createElement("fieldset");
         this.root.className = "raster-percentile-controls raster-histogram-percentiles";
         const legend = documentContext.createElement("legend");
         legend.textContent = "Percentiles";
-        this.root.append(legend);
+        this.count = documentContext.createElement("span");
+        this.count.className = "histogram-included-count";
+        this.count.setAttribute("role", "status");
+        this.root.append(legend, this.count);
+        this.filterRow = documentContext.createElement("div");
+        this.filterRow.className = "histogram-value-filter";
+        this.filterRow.setAttribute("role", "group");
+        this.filterRow.setAttribute("aria-label", "Values to include in the histogram and percentiles");
+        this.filterButtons = [];
+        this.onFilter = onFilter;
+        this.handleFilter = this.#handleFilter.bind(this);
+        for (const [mode, caption] of [["all", "All values"], ["nonzero", "Ignore zeros"]]) {
+            const button = documentContext.createElement("button");
+            button.type = "button";
+            button.className = "secondary-button";
+            button.textContent = caption;
+            button.value = mode;
+            button.addEventListener("click", this.handleFilter);
+            this.filterButtons.push(button);
+            this.filterRow.append(button);
+        }
+        const threshold = documentContext.createElement("span");
+        threshold.className = "histogram-cutoff";
+        this.direction = documentContext.createElement("select");
+        this.direction.setAttribute("aria-label", "Which values to ignore");
+        for (const [value, caption] of [["", "Use a cutoff"], ["below", "Ignore below"], ["above", "Ignore above"]]) {
+            const option = documentContext.createElement("option");
+            option.value = value;
+            option.textContent = caption;
+            option.disabled = !value;
+            this.direction.append(option);
+        }
+        this.direction.addEventListener("change", this.handleFilter);
+        this.cutoff = documentContext.createElement("input");
+        this.cutoff.type = "number";
+        this.cutoff.step = "any";
+        this.cutoff.placeholder = "Cutoff";
+        this.cutoff.setAttribute("aria-label", formatRasterLabelWithUnit("Histogram cutoff", valueUnit));
+        this.cutoff.addEventListener("input", this.handleFilter);
+        threshold.append(this.direction, this.cutoff);
+        if (formatRasterUnit(valueUnit)) {
+            const unit = documentContext.createElement("span");
+            unit.textContent = formatRasterUnit(valueUnit);
+            threshold.append(unit);
+        }
+        this.filterRow.append(threshold);
+        this.root.append(this.filterRow);
         this.inputs = {};
         this.values = {};
         this.onInput = onInput;
@@ -41,7 +91,6 @@ export class RasterPercentileControlsView {
         rescaleText.textContent = "Match map colors to percentiles";
         rescaleLabel.append(this.rescaleInput, rescaleText);
         this.rescaleLabel = rescaleLabel;
-        this.root.append(rescaleLabel);
         for (const [name, labelText] of PERCENTILE_STOPS) {
             const label = documentContext.createElement("label");
             const nameElement = documentContext.createElement("span");
@@ -62,7 +111,9 @@ export class RasterPercentileControlsView {
         this.status = documentContext.createElement("p");
         this.status.className = "raster-percentile-status";
         this.status.setAttribute("role", "status");
-        this.root.append(this.status);
+        this.help = documentContext.createElement("p");
+        this.help.textContent = "Map colors update with the filter and sliders.";
+        this.root.append(rescaleLabel, this.help, this.status);
     }
 
     /** Show color matching independently of the sliders used to read percentile estimates.
@@ -81,20 +132,52 @@ export class RasterPercentileControlsView {
      * @param {HistogramPercentileSettings} settings This view's percentile positions and rescale choice.
      * @param {boolean} canRescale Whether the current result can set map colors.
      * @param {string} message Reason rescaling is unavailable, or empty text.
+     * @param {HistogramFilterPresentation|null} [filter=null] Layer's filter and original valid sample size.
      * @return {void}
      */
-    render(statistics, style, settings, canRescale, message) {
+    render(statistics, style, settings, canRescale, message, filter = null) {
         this.statistics = statistics;
         this.style = style;
         this.settings = { ...settings };
         this.canRescale = canRescale;
         this.message = message;
+        if (statistics && this.status.parentElement !== this.root) {
+            this.status.style.minHeight = "";
+            this.root.append(this.status);
+        }
+        const mode = filter?.mode ?? "all";
+        const total = filter ? filter.total : statistics?.validSampleCount;
+        const included = filter ? filter.included : total;
+        this.filterRow.hidden = !total;
+        this.count.textContent = !total ? "" : included == null ? `— of ${total.toLocaleString()} pixels`
+            : `${included.toLocaleString()} of ${total.toLocaleString()} pixels (${(included / total).toLocaleString(
+                undefined, {style: "percent", maximumSignificantDigits: 4})})`;
+        for (const button of this.filterButtons) button.setAttribute("aria-pressed", String(mode === button.value));
+        const cutoffActive = mode === "below" || mode === "above";
+        this.direction.value = cutoffActive ? mode : "";
+        const cutoff = filter?.cutoff ?? "";
+        if (this.cutoff.value !== cutoff) this.cutoff.value = cutoff;
+        this.cutoff.setAttribute("aria-invalid", String(cutoffActive && !cutoff));
         for (const [name] of PERCENTILE_STOPS) {
             const value = String(settings[name]);
             if (this.inputs[name].value !== value) this.inputs[name].value = value;
         }
         this.rescaleInput.checked = settings.rescale && !this.rescaleLabel.hidden;
         this.#renderValues();
+    }
+
+    /**
+     * Show the filter message in the plot's space so editing does not move the cutoff.
+     * @param {HTMLElement} toolbar First row about to be removed with the old distribution.
+     * @param {HTMLElement} navigator Last row of the plot being replaced.
+     * @return {void}
+     */
+    replacePlotWithStatus(toolbar, navigator) {
+        const height = navigator.getBoundingClientRect().bottom - toolbar.getBoundingClientRect().top;
+        if (height > 0) {
+            this.status.style.minHeight = `${height}px`;
+            this.root.parentElement.insertBefore(this.status, this.root);
+        }
     }
 
     /**
@@ -115,8 +198,23 @@ export class RasterPercentileControlsView {
 
     /** Remove owned listeners when the histogram is replaced. @return {void} */
     dispose() {
+        for (const button of this.filterButtons) button.removeEventListener("click", this.handleFilter);
+        this.direction.removeEventListener("change", this.handleFilter);
+        this.cutoff.removeEventListener("input", this.handleFilter);
         for (const input of Object.values(this.inputs)) input.removeEventListener("input", this.handleInput);
         this.rescaleInput.removeEventListener("change", this.handleInput);
+    }
+
+    /**
+     * Start a cutoff when typing a value and keep the draft when switching sides.
+     * @param {Event} event Native preset, direction or cutoff edit.
+     * @return {void}
+     */
+    #handleFilter(event) {
+        const target = event.currentTarget;
+        const mode = target === this.cutoff ? this.direction.value || "below" : target.value;
+        const cutoff = mode === "all" || mode === "nonzero" ? "" : this.cutoff.value;
+        this.onFilter?.({mode, cutoff});
     }
 
     /**
@@ -156,7 +254,9 @@ export class RasterPercentileControlsView {
         this.rescaleInput.disabled = this.rescaleLabel.hidden || (!this.settings.rescale && (!this.canRescale || !this.ordered));
         this.status.textContent = !this.ordered
             ? "Choose lower, middle, and upper percentiles in increasing order."
+            : this.statistics === null ? this.message
             : this.rescaleLabel.hidden ? "" : this.message;
         this.status.hidden = this.status.textContent === "";
+        this.help.hidden = this.rescaleLabel.hidden || !this.settings.rescale || !this.status.hidden;
     }
 }

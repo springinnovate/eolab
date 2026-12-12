@@ -387,6 +387,12 @@ test("range recounts preserve selected area identity and validate counts and exa
     return Response.json(response);
   }, null, range);
   assert.deepEqual(result.windowHistogram, bins);
+  const histogramFilter = {direction: "below", value: 0.25};
+  await loadRasterStatistics(MOUNTED_GEOTIFF_ITEM, area, undefined, async (_url, options) => {
+    assert.deepEqual(JSON.parse(options.body), {collectionId: MOUNTED_GEOTIFF_ITEM.collection,
+      itemId: MOUNTED_GEOTIFF_ITEM.id, selectedBounds: SELECTED_BOUNDS, histogramRange: range, histogramFilter});
+    return Response.json(response);
+  }, null, range, histogramFilter);
   const wholeNumbers = {...SELECTED_RASTER_STATISTICS, histogram:{
     integerBinWidth:1, edges:Array.from({length:42}, (_, i) => i - 10.5),
     counts:[125, ...Array(39).fill(0), SELECTED_RASTER_STATISTICS.validSampleCount - 125],
