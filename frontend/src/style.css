@@ -4229,9 +4229,11 @@ article.raster-histogram-summary {
 }
 #point-raster-group:has(.point-single-raster) #point-raster-status { order: 1; grid-column: 1 / -1; }
 #point-raster-results.point-single-raster, #point-raster-results.point-single-raster li { border: 0; padding: 0; }
-#point-raster-results.point-single-raster li { justify-content: end; align-items: center; text-align: end; }
-#point-raster-results .point-source-label { font-size: 13px; }
-.point-single-raster .point-result-value { flex: none; max-width: 65%; font-size: 22px; line-height: 1.2; letter-spacing: -.035em; }
+#point-raster-results li { flex-wrap: wrap; justify-content: end; row-gap: 2px; }
+#point-raster-results.point-single-raster li { align-items: center; text-align: end; }
+#point-raster-results .point-source-label { flex: 1 1 6rem; font-size: 13px; }
+.point-result-value { flex: none; max-width: 100%; text-align: end; }
+.point-single-raster .point-result-value { font-size: 22px; line-height: 1.2; letter-spacing: -.035em; }
 #point-raster-results li:last-child { border: 0; padding-bottom: 0; }
 #point-feature-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .point-feature-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
