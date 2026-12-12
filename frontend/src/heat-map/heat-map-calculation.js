@@ -65,21 +65,23 @@ async function runFormula(api, submission, signal, release) {
     try {
         job = await waitForHeatRun(api, job, signal);
         const file = job.artifacts?.files.find(file => file.role === "result" && file.mediaType === "image/tiff");
-        if (job.status !== "ready" || !file) throw new Error(job.error?.detail ?? job.error?.message ?? "Raster calculator could not produce a heat map.");
+        if (job.status !== "ready" || !file) {
+            throw new Error(job.error?.detail ?? job.error?.message ?? "Raster calculator could not produce a heat map.",
+                {cause: job.error});
+        }
         return {job, source: {kind: "runArtifact", jobId: job.jobId, artifactId: file.artifactId}};
     } catch (error) { release(job); throw error; }
 }
 
-/** Choose a two-raster update when exactly one threshold changes on an otherwise identical map grid.
- * @param {Object[]} rules Requested comparisons. @param {Object} viewport Requested grid.
- * @param {Object|null} previous Owned count raster with the input rules and grid that produced it.
+/** Find a single changed vote that can be replaced in each aligned count raster.
+ * @param {Object[]} rules Requested comparisons.
+ * @param {Object[]} previousRules Comparisons used for the cached count rasters.
  * @return {number} Changed row index or -1 when the counts must be rebuilt. */
-function changedCutoff(rules, viewport, previous) {
-    if (!previous || rules.length < 3 || previous.rules.length !== rules.length ||
-        JSON.stringify(viewport) !== JSON.stringify(previous.viewport) || Date.parse(previous.job.expiresAt) <= Date.now()) return -1;
+export function changedCutoff(rules, previousRules) {
+    if (rules.length < 3 || previousRules.length !== rules.length) return -1;
     let changed = -1;
     for (const [index, rule] of rules.entries()) {
-        const old = previous.rules[index];
+        const old = previousRules[index];
         if (rasterSourceKey(rule.source) !== rasterSourceKey(old.source)) return -1;
         if (old.atMost === rule.atMost && old.cutoff === rule.cutoff) continue;
         if (changed !== -1) return -1;
@@ -96,7 +98,9 @@ function changedCutoff(rules, viewport, previous) {
  * @return {Promise<{job:Object,source:Object}>} Final owned count raster. @throws {Error} If calculation fails or is superseded. */
 export async function calculateHeatCounts(api, model, rules, viewport, previous, signal, release) {
     const run = submission => runFormula(api, submission, signal, release);
-    const index = changedCutoff(rules, viewport, previous);
+    const reusable = previous && JSON.stringify(viewport) === JSON.stringify(previous.viewport) &&
+        (!previous.job.expiresAt || Date.parse(previous.job.expiresAt) > Date.now());
+    const index = reusable ? changedCutoff(rules, previous.rules) : -1;
     if (index !== -1) {
         const expression = "r0-" + comparison("r1", previous.rules[index]) + "+" + comparison("r1", rules[index]);
         return run(calculatorRequest(model, [previous.source, rules[index].source], expression, viewport, crypto.randomUUID()));

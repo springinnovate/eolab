@@ -179,7 +179,7 @@ export class HeatMapView {
         this.state = state;
         const by = this.get, included = state.rows.filter(row => row.included).length;
         const updating = state.active && state.updateStartedAt !== null;
-        by("heat-map-progress").hidden = !updating;
+        by("heat-map-progress").hidden = !updating || state.navigating;
         if (updating) by("heat-map-progress-stage").textContent = state.message;
         const message = updating && state.shown ? state.message + " · Showing the previous result" : state.message;
         by("open-heat-map").hidden = !state.available;

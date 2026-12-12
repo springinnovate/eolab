@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {calculateHeatCounts, classifyHeatCounts, heatCutoff, heatMapSubmission, heatMapStyle} from "../../src/heat-map/heat-map-calculation.js";
 import {HeatMapController} from "../../src/heat-map/heat-map-controller.js";
+import {MAX_HEAT_BATCHES} from "../../src/heat-map/heat-map-tiles.js";
 
 const source = i => ({collectionId:"flood", itemId:"band-" + i});
 const stats = {validSampleCount:5, sampleMinimum:0, sampleMaximum:100, percentiles:{p05:5,p50:50,p95:95},
@@ -117,6 +118,232 @@ test("a 300-layer count retires partial runs and GeoServer receives one category
     await classifyHeatCounts(api,model,{...count,viewport},thresholds,signal,()=>{});
     assert.deepEqual(requests.at(-1).layers.map(layer=>layer.source),[count.source]);
     assert.match(requests.at(-1).expression,/r0>=300/);
+});
+
+/** Drive controller interactions against owned, expiring calculator outputs.
+ * @param {import("node:test").TestContext} t Test clock and cleanup.
+ * @param {number} [count] Number of raster inputs.
+ * @return {{controller:HeatMapController, requests:Object[], frames:string[][], retired:string[],
+ * home:Object, east:Object, move:(view:Object)=>Promise<void>, settle:()=>Promise<void>,
+ * options:{fail:string|null,expiresIn:number,paintFailure:boolean,paint?:Promise<void>,submission?:Promise<void>}}}
+ * Public interactions and observable work.
+ */
+function navigationFixture(t, count = 24) {
+    t.mock.timers.enable({apis: ["Date", "setTimeout"], now: 1_800_000_000_000});
+    const requests = [], frames = [], retired = [];
+    const pixelSize = 2 * Math.PI * 6378137 / 65536;
+    const home = {pixelSize, bounds: {west: 0.1, east: 4.5, south: 0.1, north: 4.5}};
+    const east = {pixelSize, bounds: {...home.bounds, west: 1.6, east: 6}};
+    let view = home;
+    const options = {fail: null, expiresIn: 60000, paintFailure: false};
+    const api = {
+        discoverModels: async () => [model],
+        submitModelRun: async request => {
+            requests.push(request.inputs);
+            const id = String(requests.length).padStart(32, "0");
+            await options.submission;
+            if (options.fail) return {jobId: id, status: "failed", error: {code: options.fail, detail: "Run failed"}};
+            return {status: "ready", jobId: id, expiresAt: new Date(Date.now() + options.expiresIn).toISOString(),
+                artifacts: {files: [{artifactId: id, role: "result", mediaType: "image/tiff"}]}};
+        },
+        deleteModelRun: async id => retired.push(id),
+    };
+    const controller = new HeatMapController({
+        api, view: {render() {}}, viewport: () => view, loadStatistics: async () => stats,
+        publish: async ({source}) => ({layerName: source.jobId}),
+        prepare: async () => {
+            if (options.paintFailure) throw Error("Cannot load tiles");
+            await options.paint;
+        },
+        display: layers => frames.push(layers?.map(layer => layer.layerName)),
+    });
+    controller.setAvailable(true);
+    controller.setLayers(Array.from({length: count}, (_, i) => ({key: String(i), source: source(i)})));
+    controller.enter();
+    t.after(() => controller.exit());
+    /** Let histogram reads finish and advance past the calculator debounce. @return {Promise<void>} */
+    async function settle() {
+        await new Promise(setImmediate);
+        t.mock.timers.tick(200);
+        await new Promise(setImmediate);
+    }
+    /** Navigate and wait for the new selection. @param {Object} next New viewport. @return {Promise<void>} */
+    async function move(next) {
+        view = next;
+        controller.schedule();
+        await settle();
+    }
+    return {controller, requests, frames, retired, home, east, move, settle, options};
+}
+
+test("24-raster pans calculate only uncovered blocks and revisiting a resolution reuses counts", async t => {
+    const {controller, requests, frames, retired, home, east, move, settle} = navigationFixture(t);
+    await settle();
+    const original = frames.at(-1);
+    assert.equal(requests.length, 1);
+    await move({...home, bounds: {...home.bounds, west: 0.4, east: 4.8}});
+    assert.equal(requests.length, 1, "pan within the same blocks must not recalculate");
+    assert.equal(frames.at(-1), original, "retain the live WMS grid");
+    const loading = move(east);
+    assert.equal(controller.navigating, true);
+    await loading;
+    assert.equal(requests.length, 2, "group the two missing blocks in one column");
+    const first = requests[0].area.selectedBounds, strip = requests[1].area.selectedBounds;
+    assert.equal(strip.west, first.east);
+    assert.equal(strip.north, first.north);
+    assert.equal(strip.south, first.south);
+    assert.ok(Math.abs((strip.east - strip.west) - (first.east - first.west) / 2) < 1e-12);
+    assert.equal(frames.at(-1).length, 2);
+    assert.ok(frames.at(-1).includes(original[0]));
+    await move({...home, pixelSize: home.pixelSize / 2});
+    assert.equal(requests.length, 3);
+    await move(home);
+    assert.equal(requests.length, 3, "the earlier zoom is still covered");
+    assert.ok(frames.at(-1).includes(original[0]));
+    assert.equal(retired.length, 0);
+    controller.exit();
+    assert.equal(new Set(retired).size, 3);
+    assert.equal(retired.length, 3);
+});
+
+test("each visible batch uses its own counts on a one-layer edit and drops obsolete zooms", async t => {
+    const {controller, requests, frames, retired, home, east, move, settle} = navigationFixture(t);
+    await settle();
+    const zoomed = {...home, pixelSize: home.pixelSize / 2};
+    await move(zoomed);
+    await move(east);
+    const old = frames.at(-1);
+    assert.equal(old.length, 2);
+    controller.edit("marker", 55, "7");
+    assert.equal(controller.navigating, false);
+    await settle();
+    assert.equal(requests.length, 5);
+    for (const [i, {calculation}] of requests.slice(-2).entries()) {
+        assert.deepEqual(calculation.layers.map(layer => layer.source),
+            [{kind: "runArtifact", jobId: old[i], artifactId: old[i]}, source(7)]);
+        assert.equal(calculation.expression, "r0-(r1>=90)+(r1>=55)");
+    }
+    assert.equal(retired.length, 3);
+    controller.edit("minimum", "all");
+    await settle();
+    assert.equal(requests.length, 5, "the minimum changes only the style");
+    await move(zoomed);
+    assert.equal(requests.length, 6, "never restore a zoom from different cutoffs");
+    controller.edit("included", false, "3");
+    await settle();
+    assert.equal(requests.at(-1).calculation.layers.length, 23);
+});
+
+test("an empty strip is transparent while a failed tile load retains the previous map", async t => {
+    const {controller, options, frames, requests, retired, home, east, move, settle} = navigationFixture(t);
+    await settle();
+    const original = frames.at(-1);
+    options.fail = "no_shared_raster_coverage";
+    await move(east);
+    assert.equal(controller.error, false);
+    assert.deepEqual(frames.at(-1), original);
+    await move(home);
+    await move(east);
+    assert.equal(requests.length, 2, "coverage gaps also survive a return visit");
+    options.fail = null;
+    options.paintFailure = true;
+    await move({...home, pixelSize: home.pixelSize / 2});
+    assert.match(controller.message, /Cannot load tiles.*previous result/);
+    assert.deepEqual(frames.at(-1), original);
+    assert.deepEqual(retired, [2, 3].map(n => String(n).padStart(32, "0")));
+    options.paintFailure = false;
+    await move(home);
+    assert.equal(controller.error, false);
+    assert.equal(requests.length, 3);
+});
+
+test("offscreen expiry leaves the live map intact and visible expiry withdraws the plan", async t => {
+    const {controller, options, frames, requests, retired, home, move, settle} = navigationFixture(t);
+    options.expiresIn = 500;
+    await settle();
+    const old = frames.at(-1);
+    options.expiresIn = 1000;
+    await move({...home, pixelSize: home.pixelSize / 2});
+    const zoomed = frames.at(-1);
+    t.mock.timers.tick(310);
+    assert.deepEqual(retired, old);
+    assert.equal(frames.at(-1), zoomed);
+    assert.equal(controller.error, false);
+    await move(home);
+    assert.equal(requests.length, 3);
+    t.mock.timers.tick(1001);
+    assert.equal(controller.error, true);
+    assert.match(controller.message, /expired/);
+    assert.deepEqual(frames.at(-1), []);
+    assert.equal(new Set(retired).size, 3);
+});
+
+test("a strip finishing after its neighbors expired cannot republish or release them twice", async t => {
+    const {controller, frames, retired, options, east, move, settle} = navigationFixture(t);
+    options.expiresIn = 500;
+    await settle();
+    const delayed = Promise.withResolvers();
+    options.submission = delayed.promise;
+    await move(east);
+    t.mock.timers.tick(310);
+    delayed.resolve();
+    await settle();
+    assert.deepEqual(frames.at(-1), []);
+    assert.equal(controller.error, true);
+    assert.match(controller.message, /expired/);
+    assert.equal(retired.length, 2);
+    assert.equal(new Set(retired).size, 2);
+});
+
+test("returning while a new strip is drawing discards that strip and keeps the visible counts", async t => {
+    const {controller, frames, retired, options, home, east, move, settle} = navigationFixture(t);
+    await settle();
+    const original = frames.at(-1);
+    const delayed = Promise.withResolvers();
+    options.paint = delayed.promise;
+    await move(east);
+    await move(home);
+    delayed.resolve();
+    await settle();
+    assert.equal(frames.at(-1), original);
+    assert.deepEqual(retired, [String(2).padStart(32, "0")]);
+    assert.equal(controller.message, "Heat map up to date");
+});
+
+test("a long pan evicts old jobs while retaining a recently revisited area", async t => {
+    const {controller, requests, frames, retired, home, move, settle} = navigationFixture(t);
+    await settle();
+    const original = frames.at(-1);
+    for (let i = 1; i < MAX_HEAT_BATCHES; ++i) {
+        await move({...home, bounds: {...home.bounds, west: i * 10, east: i * 10 + 4}});
+    }
+    await move(home);
+    await move({...home, bounds: {...home.bounds, west: -20, east: -16}});
+    assert.equal(retired.length, 1);
+    assert.ok(!retired.includes(original[0]));
+    await move(home);
+    assert.deepEqual(frames.at(-1), original);
+    assert.equal(requests.length, MAX_HEAT_BATCHES + 1);
+    controller.exit();
+    assert.equal(new Set(retired).size, requests.length);
+});
+
+test("a 300-layer return visit reuses both the numeric counts and the display categories", async t => {
+    const {controller, frames, requests, retired, home, move, settle} = navigationFixture(t, 300);
+    await settle();
+    const original = frames.at(-1);
+    assert.equal(requests.length, 9);
+    await move({...home, pixelSize: home.pixelSize / 2});
+    await move(home);
+    assert.equal(requests.length, 18);
+    assert.deepEqual(frames.at(-1), original);
+    controller.edit("minimum", "all");
+    await settle();
+    assert.equal(requests.length, 19);
+    assert.equal(requests.at(-1).calculation.expression, "(r0>=300)");
+    assert.ok(retired.includes(original[0]));
+    controller.exit();
+    assert.equal(new Set(retired).size, requests.length);
 });
 
 test("a result kept for 60 days stays visible when its lifetime exceeds the browser's timer range", async () => {
