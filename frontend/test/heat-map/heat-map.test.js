@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {calculateHeatCounts, classifyHeatCounts, heatCutoff, heatMapSubmission, heatMapStyle} from "../../src/heat-map/heat-map-calculation.js";
 import {HeatMapController} from "../../src/heat-map/heat-map-controller.js";
-import {MAX_HEAT_BATCHES} from "../../src/heat-map/heat-map-tiles.js";
+import {MAX_TILE_BATCHES} from "../../src/map-tiles.js";
 
 const source = i => ({collectionId:"flood", itemId:"band-" + i});
 const stats = {validSampleCount:5, sampleMinimum:0, sampleMaximum:100, percentiles:{p05:5,p50:50,p95:95},
@@ -314,7 +314,7 @@ test("a long pan evicts old jobs while retaining a recently revisited area", asy
     const {controller, requests, frames, retired, home, move, settle} = navigationFixture(t);
     await settle();
     const original = frames.at(-1);
-    for (let i = 1; i < MAX_HEAT_BATCHES; ++i) {
+    for (let i = 1; i < MAX_TILE_BATCHES; ++i) {
         await move({...home, bounds: {...home.bounds, west: i * 10, east: i * 10 + 4}});
     }
     await move(home);
@@ -323,7 +323,7 @@ test("a long pan evicts old jobs while retaining a recently revisited area", asy
     assert.ok(!retired.includes(original[0]));
     await move(home);
     assert.deepEqual(frames.at(-1), original);
-    assert.equal(requests.length, MAX_HEAT_BATCHES + 1);
+    assert.equal(requests.length, MAX_TILE_BATCHES + 1);
     controller.exit();
     assert.equal(new Set(retired).size, requests.length);
 });

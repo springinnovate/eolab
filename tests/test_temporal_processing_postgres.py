@@ -142,7 +142,13 @@ def temporal_boundary(
         model_authorizer=authorizer,
         catalog_lookup=partial(read_access_item, catalog_client, "http://catalog"),
     )
-    worker = ProcessingWorker(authorizer, store, artifacts, store.limits)
+    worker = ProcessingWorker(
+        authorizer,
+        store,
+        artifacts,
+        store.limits,
+        tile_cache_path=era5_archive.parent / "map-tiles.sqlite",
+    )
     app = FastAPI()
     app.include_router(create_processing_router(service))
     try:
@@ -253,13 +259,19 @@ def test_snapshot_clip_download_preserves_native_cells_at_longitude_seam(
     assert str(observation) not in provenance.text
 
 
+@pytest.mark.parametrize(
+    "area",
+    [{"kind": "wholeRaster"}, {"kind": "selectedArea", "selectedBounds": BOUNDS}],
+)
 def test_cached_period_map_from_timeline_publishes_inclusive_observations(
     temporal_boundary: TemporalBoundary,
+    area: dict[str, object],
 ) -> None:
     """Calculate a cached range through model discovery, admission, the worker and download.
 
     Args:
         temporal_boundary: Actual browser-session API, PostgreSQL, catalog and worker.
+        area: Full native grid or a timeline map rectangle around the test pixels.
     """
     client, worker, _, archive, _ = temporal_boundary
     assert prepare_range_cache(archive / "dataset.yaml", PRECIPITATION) > 0
@@ -267,7 +279,7 @@ def test_cached_period_map_from_timeline_publishes_inclusive_observations(
     request["inputs"]["source"].update(
         startTime="2000-02-01T00:00:00Z", endTime="2000-02-01T00:00:01Z"
     )
-    request["inputs"]["area"] = {"kind": "wholeRaster"}
+    request["inputs"]["area"] = area
     request["inputs"]["reduction"] = {"reducer": "mean", "cacheOnly": True}
     request["viewOnly"] = True
     job = submit_period(client, request)
@@ -289,6 +301,8 @@ def test_cached_period_map_from_timeline_publishes_inclusive_observations(
             MemoryFile(client.get(file["url"]).content) as memory,
             memory.open() as raster,
         ):
+            if area["kind"] == "selectedArea":
+                assert raster.width < 256 and raster.height < 256
             assert [
                 pixel[0] for pixel in raster.sample([(-0.25, 0), (0, 0)])
             ] == expected
@@ -303,6 +317,33 @@ def test_cached_period_map_from_timeline_publishes_inclusive_observations(
     assert client.get(file["url"]).status_code != 200
     client.portal.call(worker.cleanup)
     assert not any(results.iterdir())
+
+    if area["kind"] == "selectedArea":
+        # Deleting a private view releases its files, not reusable numerical tiles.
+        path = archive.parent / "map-tiles.sqlite"
+        with closing(sqlite3.connect(path)) as db:
+            before = db.execute(
+                "SELECT key, expires, used FROM tiles ORDER BY key"
+            ).fetchall()
+        assert before
+        client.cookies.clear()
+        request["requestId"] = uuid4().hex
+        repeat = submit_period(client, request)
+        assert client.portal.call(worker.run_once)
+        assert client.get(f"/api/processing/jobs/{job['jobId']}").status_code == 404
+        current = client.get(f"/api/processing/jobs/{repeat['jobId']}").json()
+        assert current["status"] == "ready", current
+        with (
+            MemoryFile(client.get(current["result"]["url"]).content) as memory,
+            memory.open() as raster,
+        ):
+            assert [cell[0] for cell in raster.sample([(-0.25, 0), (0, 0)])] == [3, 1]
+        with closing(sqlite3.connect(path)) as db:
+            after = db.execute(
+                "SELECT key, expires, used FROM tiles ORDER BY key"
+            ).fetchall()
+        for old, reused in zip(before, after, strict=True):
+            assert old[:2] == reused[:2] and old[2] < reused[2]
 
 
 def test_period_map_outputs_are_owned_reusable_rasters(

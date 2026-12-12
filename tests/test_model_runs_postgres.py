@@ -2,13 +2,14 @@
 
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from threading import Barrier
 from datetime import datetime, timedelta, timezone
 import asyncio
 import csv
 import hashlib
 import json
+import sqlite3
 
 import httpx2
 import numpy
@@ -1305,6 +1306,45 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
     RunDocument.model_validate(exported)
     assert exported["invocation"]["inputs"] == body["inputs"]
     assert set(exported["execution"]["additionalSources"]) == {"r0", "r1", "r2"}
+
+    # Match the full blocks submitted by the map and repeat in a new browser session.
+    path = root / "tiles.sqlite"
+    worker.aggregate_limits = replace(worker.aggregate_limits, tile_cache_path=path)
+    west_east, south_north = project_coordinates(
+        3857, 4326, [-80000, 80000], [-80000, 80000]
+    )
+    body["inputs"]["area"]["selectedBounds"] = {
+        "west": west_east[0],
+        "east": west_east[1],
+        "south": south_north[0],
+        "north": south_north[1],
+    }
+    previous = None
+    for _ in range(2):
+        body["requestId"] = uuid4().hex
+        run = submit(client, body)
+        assert client.portal.call(worker.run_once)
+        completed = client.get(f"/api/processing/jobs/{run['jobId']}").json()
+        assert completed["status"] == "ready", completed
+        url = completed["result"]["url"]
+        with (
+            rasterio.MemoryFile(client.get(url).content) as memory,
+            memory.open() as raster,
+        ):
+            numpy.testing.assert_array_equal(
+                [cell[0] for cell in raster.sample(zip(x, y))], [3, 2, 2, 3, numpy.nan]
+            )
+        with closing(sqlite3.connect(path)) as db:
+            [(identity, expiry, used)] = db.execute(
+                "SELECT key, expires, used FROM tiles"
+            )
+        if previous is not None:
+            # Hits update recency without publishing another tile or extending expiry.
+            assert (identity, expiry) == previous[:2]
+            assert used > previous[2]
+        previous = (identity, expiry, used)
+        client.cookies.clear()
+        assert client.get(url).status_code == 404
 
     observation["time"] = "2000-02-01T09:00:00Z"
     body["requestId"] = uuid4().hex

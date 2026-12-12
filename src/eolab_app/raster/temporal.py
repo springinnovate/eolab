@@ -39,6 +39,7 @@ class TemporalObservation:
         cyclic_x: Whether point coordinates repeat across the grid's full width.
             False leaves points outside regional grids out of bounds.
         range_catalog: Confined producer index containing published range values, when requested.
+        catalog_updated: Catalog publication time for invalidating derived tiles on refresh.
     """
 
     path: Path
@@ -51,6 +52,7 @@ class TemporalObservation:
     nodata: float | int | None
     cyclic_x: bool = False
     range_catalog: Path | None = None
+    catalog_updated: str | None = None
 
 
 @dataclass(frozen=True)
@@ -249,7 +251,7 @@ class TemporalRasterDataset:
 
         reads = decoded = 0
         for index in block_indexes:
-            for window in self._source_windows(self.block_window(1, *index)):
+            for window in self.source_windows(self.block_window(1, *index)):
                 count, size = source_work_for_blocks(
                     self.native_dataset,
                     source_block_indexes_for_window(
@@ -311,7 +313,7 @@ class TemporalRasterDataset:
         """
         return []
 
-    def _source_windows(self, window: Window) -> tuple[Window, ...]:
+    def source_windows(self, window: Window) -> tuple[Window, ...]:
         """Map one logical window to one or two native TIFF windows.
 
         Args:
@@ -345,7 +347,7 @@ class TemporalRasterDataset:
         """
         parts = [
             self.native_dataset.read_masks(band, window=part)
-            for part in self._source_windows(window)
+            for part in self.source_windows(window)
         ]
         return parts[0] if len(parts) == 1 else numpy.concatenate(parts, axis=1)
 
@@ -367,7 +369,7 @@ class TemporalRasterDataset:
         """
         parts = [
             self.native_dataset.read(band, window=part)
-            for part in self._source_windows(window)
+            for part in self.source_windows(window)
         ]
         values = parts[0] if len(parts) == 1 else numpy.concatenate(parts, axis=1)
         if not masked:

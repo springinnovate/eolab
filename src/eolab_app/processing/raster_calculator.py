@@ -66,15 +66,24 @@ from eolab_app.projected_boundary import BoundaryConvergenceError
 from eolab_app.raster import source_contract
 from eolab_app.raster.bounded_window import project_polygons_to_output_grid
 from eolab_app.raster.geotiff_crs import GeoTiffReader
-from eolab_app.raster.models import Wgs84Bounds
-from eolab_app.raster.source_models import RasterAnalysisSourceReference
+from eolab_app.raster.models import CatalogRasterRequest, Wgs84Bounds
+from eolab_app.raster.source_models import (
+    RasterAnalysisSourceReference,
+    TemporalRasterSelection,
+)
+from eolab_app.raster.tile_cache import RasterTileCache, open_tile_cache
 
 @dataclass(frozen=True)
 class RasterCalculatorSources:
-    """Hold worker-only paths for raster bindings and a resolved polygon selection."""
+    """Hold authorized originals, optional polygons and the reusable formula identity.
+
+    tile_identity is absent for private files, area statistics and grids whose
+    samples can depend on the surrounding selection. It never enters provenance.
+    """
 
     rasters: Mapping[str, Path]
     vector: ResolvedCatalogSelection | None
+    tile_identity: list[object] | None = None
 
 
 @dataclass(frozen=True)
@@ -182,6 +191,41 @@ def queue_raster_calculator(
     )
 
 
+def _tile_identity(
+    context: OperationContext, request: RasterCalculatorRequest
+) -> list[object] | None:
+    """Identify a pointwise, nearest-neighbor calculation on a fixed map grid.
+
+    Args:
+        context: Worker-authorized inputs with their admitted catalog metadata.
+        request: Selected rectangle, raster bindings, formula and grid.
+
+    Returns:
+        Path-free cache identity independent of viewport size, or None if a
+        source is private or the operation depends on the surrounding area.
+    """
+    calculation = request.calculation
+    grid = calculation.grid
+    if (
+        request.selectedBounds is None
+        or not isinstance(grid, CustomRasterGrid)
+        or grid.crs != "EPSG:3857"
+        or any(layer.resampling != "nearest" for layer in calculation.layers)
+        or any(node.op in AREA_FUNCTIONS for node in walk(calculation.formula))
+    ):
+        return None
+    publications = {}
+    for alias, reference in calculator_raster_sources(request).items():
+        raster = context.rasters[alias]
+        if isinstance(reference, CatalogRasterRequest) and raster.source_signature:
+            publications[alias] = raster.source_signature.to_catalog()
+        elif isinstance(reference, TemporalRasterSelection):
+            publications[alias] = raster.catalog_updated
+        else:
+            return None
+    return ["calculator-v1", calculation.model_dump(mode="json"), publications]
+
+
 async def resolve_calculator_sources(
     context: OperationContext, request: RasterCalculatorRequest
 ) -> RasterCalculatorSources:
@@ -206,7 +250,9 @@ async def resolve_calculator_sources(
         except SelectionUnavailableError as error:
             raise ProcessingError("selection_unavailable", error.detail, 409) from error
     return RasterCalculatorSources(
-        {alias: raster.source_path for alias, raster in context.rasters.items()}, vector
+        {alias: raster.source_path for alias, raster in context.rasters.items()},
+        vector,
+        _tile_identity(context, request),
     )
 
 
@@ -529,30 +575,51 @@ def _calculator_tile_reader(
 
 def iter_calculator_tiles(
     destination: rasterio.io.DatasetWriter,
-    rasters: Mapping[str, TileReader],
     polygon_mask: rasterio.io.DatasetReader | None,
-) -> Iterator[tuple[Window, dict[str, NDArray[np.float64]]]]:
-    """Read the selected rasters on each output tile inside the analysis area.
+) -> Iterator[tuple[Window, NDArray[np.bool_] | None]]:
+    """Visit the same output blocks and inclusion masks on each formula pass.
 
     Args:
-        destination: Staging raster whose blocks partition the output grid.
-        rasters: Aligned readers needed for this pass, keyed by formula variable.
-        polygon_mask: Inclusion mask on the same grid, or None for the entire grid.
+        destination: Staging raster that partitions the output grid.
+        polygon_mask: Inclusion mask for the selected area, when needed.
+
     Yields:
-        Output window and masked samples, or an empty mapping for an excluded tile.
+        Output window and selected cells, or None for an unrestricted block.
+
+    Raises:
+        RasterioError: A mask tile cannot be read.
     """
     for _, window in destination.block_windows(1):
         inside = (
             None if polygon_mask is None else polygon_mask.read(1, window=window) != 0
         )
-        samples = {}
-        if inside is None or inside.any():
-            for alias, read_tile in rasters.items():
-                values = read_tile(window)
-                if inside is not None:
-                    values[~inside] = np.nan
-                samples[alias] = values
-        yield window, samples
+        yield window, inside
+
+
+def read_calculator_tile(
+    window: Window,
+    rasters: Mapping[str, TileReader],
+    inside: NDArray[np.bool_] | None,
+) -> dict[str, NDArray[np.float64]]:
+    """Read the selected raster samples inside one output tile.
+
+    Args:
+        window: One block of the staging raster.
+        rasters: Aligned readers needed for this pass, keyed by formula variable.
+        inside: Inclusion mask on this block, or None for the entire block.
+    Returns:
+        Masked samples by alias, or an empty mapping for an excluded tile.
+    Raises:
+        RasterioError: The requested pixels cannot be read.
+    """
+    samples = {}
+    if inside is None or inside.any():
+        for alias, read_tile in rasters.items():
+            values = read_tile(window)
+            if inside is not None:
+                values[~inside] = np.nan
+            samples[alias] = values
+    return samples
 
 
 def write_calculator_tiles(
@@ -560,6 +627,7 @@ def write_calculator_tiles(
     polygon_mask: rasterio.io.DatasetReader | None,
     spec: RasterCalculatorSpec,
     directory: Path,
+    tiles: RasterTileCache | None,
 ) -> tuple[Path, int]:
     """Write the formula on aligned blocks, sharing one scan for any area statistics.
 
@@ -568,6 +636,7 @@ def write_calculator_tiles(
         polygon_mask: Byte mask on the output grid, or None for the entire grid.
         spec: Prepared formula and grid.
         directory: Private attempt directory.
+        tiles: Optional store for complete blocks of an area-independent expression.
     Returns:
         Private Float64 staging TIFF and the number of valid output cells.
     Raises:
@@ -618,9 +687,10 @@ def write_calculator_tiles(
     ) as destination:
         if statistics:
             summary_rasters = {alias: rasters[alias] for alias in statistics}
-            for index, (_, samples) in enumerate(
-                iter_calculator_tiles(destination, summary_rasters, polygon_mask), 1
+            for index, (window, inside) in enumerate(
+                iter_calculator_tiles(destination, polygon_mask), 1
             ):
+                samples = read_calculator_tile(window, summary_rasters, inside)
                 for alias, values in samples.items():
                     statistics[alias].add_block(values, np.isfinite(values))
                 if time.monotonic() - last_progress > 0.5:
@@ -632,21 +702,48 @@ def write_calculator_tiles(
             alias: {function: summary.value(function) for function in summary.functions}
             for alias, summary in statistics.items()
         }
-        for index, (window, samples) in enumerate(
-            iter_calculator_tiles(destination, rasters, polygon_mask),
-            total - tile_count + 1,
+        for index, (window, inside) in enumerate(
+            iter_calculator_tiles(destination, polygon_mask), total - tile_count + 1
         ):
             shape = (int(window.height), int(window.width))
-            if not samples:
-                result = np.full(shape, np.nan)
+            # A partial selection must never supply masked pixels to a wider view.
+            address = None
+            hit = None
+            if tiles is not None and (inside is None or inside.all()):
+                axes = destination.transform
+                address = Window(
+                    round(axes.c / axes.a) + window.col_off,
+                    round(axes.f / axes.e) + window.row_off,
+                    window.width,
+                    window.height,
+                )
+                # The coverage byte preserves the distinction between an empty
+                # area and invalid arithmetic, even when all output cells are NaN.
+                hit = tiles.read(address, 1 + shape[0] * shape[1] * 8)
+            if hit is not None:
+                result = np.frombuffer(hit, "<f8", offset=1).reshape(shape)
+                has_shared_cells |= bool(hit[0])
             else:
-                if not has_shared_cells:
-                    shared = np.ones(shape, dtype=bool)
-                    for values in samples.values():
-                        shared &= np.isfinite(values)
-                    has_shared_cells = bool(shared.any())
-                result = evaluate_pixel_expression(formula, samples, area_statistics)
-                valid_pixels += int(np.count_nonzero(np.isfinite(result)))
+                samples = read_calculator_tile(window, rasters, inside)
+                if not samples:
+                    result = np.full(shape, np.nan)
+                else:
+                    result = evaluate_pixel_expression(
+                        formula, samples, area_statistics
+                    )
+                    if not has_shared_cells or address is not None:
+                        shared = np.ones(shape, dtype=bool)
+                        for values in samples.values():
+                            shared &= np.isfinite(values)
+                        overlap = bool(shared.any())
+                        has_shared_cells |= overlap
+                        if tiles is not None and address is not None:
+                            tiles.write(
+                                address,
+                                bytes([overlap])
+                                + result.astype("<f8", copy=False).tobytes(),
+                            )
+            valid_pixels += int(np.count_nonzero(np.isfinite(result)))
             destination.write(result, 1, window=window)
             if time.monotonic() - last_progress > 0.5:
                 write_progress(
@@ -740,8 +837,16 @@ def calculate_raster(
         write_progress(
             directory, "preparing_rasters", len(inputs), len(inputs), unit="rasters"
         )
+        tiles = readers.enter_context(
+            open_tile_cache(
+                limits.tile_cache_path,
+                sources.tile_identity,
+                limits.calculation_cache_capacity,
+                limits.calculation_cache_ttl_seconds,
+            )
+        )
         stage, valid_pixels = write_calculator_tiles(
-            rasters, polygon_mask, spec, directory
+            rasters, polygon_mask, spec, directory, tiles
         )
     write_progress(directory, "creating_cog", 0, 1, unit="files")
     file = write_float64_cog(

@@ -272,6 +272,74 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
     assert not list(tmp_path.rglob("polygon-mask.tif"))
 
 
+def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
+    """Recalculate only an exposed block and retain empty coverage across attempts.
+
+    Args:
+        tmp_path: Catalog fixture, shared numerical cache and separate output attempts.
+    """
+    values = np.ones((512, 1536), dtype="float32")
+    values[:, 512:1024] = 2
+    values[:, 1024:] = np.nan
+    source = write_source(
+        tmp_path / "source.tif",
+        values,
+        np.nan,
+        from_origin(0, 128000, 250, 250),
+        "EPSG:3857",
+    )
+    limits = RasterAggregateLimits(tile_cache_path=tmp_path / "tiles.sqlite")
+    sources = RasterCalculatorSources({"a": source}, None, ["authorized", "a>=2", 250])
+    calculation = RasterFormulaInput(
+        layers=(RasterFormulaLayer(alias="a", source=SOURCE, resampling="nearest"),),
+        expression="a>=2",
+        grid=CustomRasterGrid(kind="custom", crs="EPSG:3857", pixelSize=(250, 250)),
+    )
+
+    def display(left: int, right: int) -> np.ndarray:
+        """Calculate map blocks and sample each block's first cell.
+
+        Args:
+            left: First visible block.
+            right: Exclusive block at the right edge.
+
+        Returns:
+            One output value per block.
+
+        Raises:
+            ProcessingError: The selected blocks have no valid pixels.
+        """
+        west, south, east, north = transform_bounds(
+            3857, 4326, 128000 * left, 0, 128000 * right, 128000
+        )
+        request = RasterCalculatorRequest(
+            calculation=calculation,
+            selectedBounds=Wgs84Bounds(west=west, south=south, east=east, north=north),
+        )
+        plan = plan_calculator_grid(
+            sources, QueuedRasterCalculator(request=request, polygonArea=None)
+        )
+        directory = tmp_path / f"{left}-{right}"
+        directory.mkdir()
+        result = calculate_raster(sources, plan, directory, limits)
+        with rasterio.open(directory / result.filename) as raster:
+            return raster.read(1)[0, ::512]
+
+    with patch(
+        "eolab_app.processing.raster_calculator.evaluate_pixel_expression",
+        wraps=evaluate_pixel_expression,
+    ) as evaluate:
+        np.testing.assert_array_equal(display(0, 2), [0, 1])
+        assert evaluate.call_count == 2
+        np.testing.assert_array_equal(display(1, 3), [1, np.nan])
+        assert evaluate.call_count == 3
+        np.testing.assert_array_equal(display(0, 3), [0, 1, np.nan])
+        with pytest.raises(ProcessingError) as empty:
+            display(2, 3)
+        assert empty.value.code == "no_shared_raster_coverage"
+        assert evaluate.call_count == 3
+
+
 @pytest.mark.parametrize(
     ("sign", "formula", "typical", "corner"),
     [

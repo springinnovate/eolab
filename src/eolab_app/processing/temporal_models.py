@@ -47,8 +47,8 @@ class TemporalReduction(BaseModel):
     a percentile value. Sum retains the source units without integration.
     Precipitation total multiplies each mean rate by the seconds its interval
     overlaps the request. Partial intervals assume a constant rate.
-    cacheOnly requires the cube's prepared summaries and selects whole-grid observations
-    by UTC label in the submitted half-open interval.
+    cacheOnly selects observations by UTC label in the submitted half-open
+    interval and reads prepared summaries for the whole grid or a map rectangle.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -122,14 +122,18 @@ class TemporalMapRequest(BaseModel):
             The validated request.
 
         Raises:
-            ValueError: If the request lacks exactly one area or a precipitation
-                total uses a partial-hour boundary.
+            ValueError: If the request lacks exactly one area, a prepared range
+                selects a nonrectangular area or a precipitation total uses a partial hour.
         """
         request = handler(value)
         if request is value:
             return request
-        if request.reduction.cacheOnly and not request.wholeRaster:
-            raise ValueError("Cached timeline ranges use the whole raster.")
+        if request.reduction.cacheOnly and not (
+            request.wholeRaster or request.selectedBounds is not None
+        ):
+            raise ValueError(
+                "Choose a visible map area or the whole raster for a cached range."
+            )
         if (
             sum(
                 area is not None
@@ -187,6 +191,15 @@ class TemporalMapSpec(BaseModel):
     firstObservation: datetime
     lastObservation: datetime
     observationLabels: OptionalObservationLabels = None
+
+    @property
+    def all_touched(self) -> bool:
+        """Choose how to include cells on the edge of the requested area.
+
+        Returns:
+            True only for a prepared map rectangle so a subpixel view keeps its cell.
+        """
+        return self.reduction.cacheOnly and self.area.kind == "bounds"
 
 
 @dataclass(frozen=True)
