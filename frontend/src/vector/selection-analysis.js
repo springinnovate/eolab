@@ -183,10 +183,10 @@ export class FeatureSelectionAnalysis {
         const canChooseLayer = !sample?.method || sample.method === "click" && sample.state === "empty";
         if (canChooseLayer && sample?.state !== "loading" && (access.featurePicking || access.lasso)) {
             for (const target of this.targets) {
-                const {selection} = target;
-                if (target.geometryKind === "polygon" && selection.featureIds?.length) {
+                const {selection, featureCounts} = target;
+                if (target.geometryKind === "polygon" && featureCounts?.matched) {
                     choices.push({key: "layer:" + target.key, scope: "layer", label: target.label,
-                        count: selection.featureIds.length, identity: target.identity, read: async () => selection});
+                        count: featureCounts.matched, identity: target.identity, read: async () => selection});
                 }
             }
         }
