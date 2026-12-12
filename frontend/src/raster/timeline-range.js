@@ -1,6 +1,7 @@
 /** Edit a range of real cube observations without changing the displayed raster until calculation finishes. */
 import {observationDate} from "../observation-period.js";
 import {dateParts} from "./timeline-date-picker.js";
+import {formatRangeDescription} from "./temporal-layer-name.js";
 
 const names = {sum: "Sum", mean: "Mean", min: "Minimum", max: "Maximum"};
 
@@ -106,8 +107,9 @@ export class TimelineRange {
         }, {once: true});
     }
 
-    /** Forget previews whose layer, variable or admitted timeline is no longer visible.
-     * @param {Object[]} layers Currently visible temporal map rows.
+    /** Keep hidden layers' selections and completed results, cancelling any unfinished calculations.
+     * @param {{key:string,visible:boolean,timeline:{axis:Object|null,navigationRevision:number}}[]} layers
+     *     Temporal rows with positive opacity, including unchecked rows.
      * @return {void}
      */
     setLayers(layers) {
@@ -115,10 +117,24 @@ export class TimelineRange {
             const layer = layers.find(item => item.key === draft.sourceKey);
             const current = layer?.timeline;
             const navigated = current && current.navigationRevision !== draft.revision;
-            if (current?.axis?.rangeCache && current.axis === draft.axis && !navigated && this.actions.canCalculateRange?.()) continue;
+            if (current?.axis?.rangeCache && current.axis === draft.axis && !navigated && this.actions.canCalculateRange?.()) {
+                if (!layer.visible) this.#cancelCalculation(draft);
+                continue;
+            }
             this.drafts.delete(key);
             this.release(draft, !navigated);
         }
+    }
+
+    /** Stop pending work so a late completion cannot replace the layer's last finished range.
+     * @param {{run?:AbortController|null,request?:Object|null}} draft Range selection whose pending work is obsolete.
+     * @return {void}
+     */
+    #cancelCalculation(draft) {
+        if (!draft.run) return;
+        draft.run.abort();
+        draft.run = null;
+        draft.request = null;
     }
 
     /** Release pending and displayed files after their cube view leaves range mode.
@@ -239,11 +255,7 @@ export class TimelineRange {
         c.lastLimit.textContent = fieldValue(axis, final).replace("T", " ");
         c.metric.value = draft.metric;
         const signature = JSON.stringify([draft.start, draft.end, draft.metric]);
-        if (draft.run && draft.signature !== signature) {
-            draft.run.abort();
-            draft.run = null;
-            draft.request = null;
-        }
+        if (draft.signature !== signature) this.#cancelCalculation(draft);
         const running = Boolean(draft.run);
         const ready = draft.result?.signature === signature;
         const shown = ready && this.drawnRange?.id === draft.result.id;
@@ -300,7 +312,7 @@ export class TimelineRange {
         }
         const run = new AbortController();
         draft.run = run; draft.signature = signature; draft.message = ""; draft.progress = null;
-        draft.runLabel = `${names[draft.metric]} · ${draft.start.replace("T"," ")} – ${draft.end.replace("T"," ")}`;
+        draft.runLabel = formatRangeDescription(draft, axis, first, last);
         const transferFocus = this.root.ownerDocument.activeElement === this.c.calculate;
         this.update();
         if (transferFocus) this.c.stopRun.focus();

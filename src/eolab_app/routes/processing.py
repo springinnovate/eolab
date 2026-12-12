@@ -91,6 +91,21 @@ MUTATION_SCHEMA = {
 }
 
 
+DEFAULT_REQUEST_BYTES = 16 * 1024
+ATTACHED_INPUT_SCHEMA = {
+    **MUTATION_SCHEMA,
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/x-ndjson": {
+                "schema": {"type": "string"},
+                "description": "One job request, an array of attached input IDs, then one original GeoJSON collection or captured polygon boundary per ID, each on its own line.",
+            }
+        },
+    },
+}
+
+
 class RequestSizeLimitedRoute(APIRoute):
     """Reject oversized processing requests before FastAPI parses their JSON."""
 
@@ -116,14 +131,17 @@ class RequestSizeLimitedRoute(APIRoute):
             """
             if (
                 request.method not in {"POST", "PATCH"}
-                or request.url.path == "/api/processing/model-runs/with-inputs"
+                or request.url.path in {
+                    "/api/processing/model-runs/with-inputs",
+                    "/api/processing/raster-clips/with-inputs",
+                }
             ):
                 return await handler(request)
             limit = {
                 "/api/processing/model-runs": MAX_MODEL_INVOCATION_BYTES,
                 "/api/processing/polygon-areas": MAX_POLYGON_AREA_BYTES,
                 "/api/processing/raster-calculations/batch": MAX_CALCULATION_BATCH_BYTES,
-            }.get(request.url.path, 16 * 1024)
+            }.get(request.url.path, DEFAULT_REQUEST_BYTES)
             body = bytearray()
             async for chunk in request.stream():
                 if len(body) + len(chunk) > limit:
@@ -514,34 +532,20 @@ def create_processing_router(
         response.headers["Location"] = f"/api/processing/jobs/{job['jobId']}"
         return job
 
-    @router.post(
-        "/model-runs/with-inputs",
-        status_code=202,
-        response_model=ModelJobResponse,
-        openapi_extra={
-            **MUTATION_SCHEMA,
-            "requestBody": {
-                "required": True,
-                "content": {
-                    "application/x-ndjson": {
-                        "schema": {"type": "string"},
-                        "description": "One model invocation, an array of attached input IDs, then one original GeoJSON collection or captured polygon boundary per ID, each on its own line.",
-                    }
-                },
-            },
-        },
-    )
-    async def submit_model_with_inputs(
-        request: Request, response: Response
+    async def submit_with_inputs(
+        request: Request,
+        response: Response,
+        request_type: type[ModelRunRequest] | type[ClipJobRequest],
     ) -> dict[str, Any]:
-        """Queue a model and retain its attached drawings in the job's admission transaction.
+        """Keep attached source documents private until admission finishes, even on disconnect.
 
         Args:
             request: Newline-delimited JSON with private session and upload credentials.
             response: Receives renewed cookies and the accepted job location.
+            request_type: Validation contract of the submitting endpoint.
 
         Returns:
-            The accepted run or its original result on an idempotent retry.
+            Accepted job status or the original result on an idempotent retry.
 
         Raises:
             HTTPException: Source identity, ownership, request size or admission failed.
@@ -552,21 +556,64 @@ def create_processing_router(
         upload_owner = get_browser_owner_hash(
             request, response, mutation_header="X-EOLab-Processing"
         )
+        limit = MAX_MODEL_INVOCATION_BYTES if request_type is ModelRunRequest else DEFAULT_REQUEST_BYTES
         with TemporaryDirectory() as directory:
-            stream = ModelInputStream(request.stream(), FilePath(directory))
-            body = await stream.read_invocation()
-            submitting = asyncio.create_task(
-                service.submit_model_run(
-                    owner, body, upload_owner, receive_inputs=stream.receive_inputs
-                )
-            )
+            stream = ModelInputStream(request.stream(), FilePath(directory), limit)
             try:
-                job = await _await_service_result(asyncio.shield(submitting))
+                body = await stream.read_request(request_type)
+                if isinstance(body, ModelRunRequest):
+                    submission = service.submit_model_run(owner, body, upload_owner, receive_inputs=stream.receive_inputs)
+                else:
+                    submission = service.submit_raster_clip(owner, body, upload_owner, receive_inputs=stream.receive_inputs)
+                submitting = asyncio.create_task(submission)
+                try:
+                    job = await _await_service_result(asyncio.shield(submitting))
+                finally:
+                    await finish_source_task(submitting)
             finally:
-                await finish_source_task(submitting)
                 await stream.lines.aclose()
         response.headers["Location"] = f"/api/processing/jobs/{job['jobId']}"
         return job
+
+    @router.post(
+        "/model-runs/with-inputs", status_code=202, response_model=ModelJobResponse,
+        openapi_extra=ATTACHED_INPUT_SCHEMA,
+    )
+    async def submit_model_with_inputs(
+        request: Request, response: Response
+    ) -> dict[str, Any]:
+        """Queue a model and retain its attached drawings in the job's admission transaction.
+
+        Args:
+            request: Model invocation and its private input documents.
+            response: Receives renewed cookies and the accepted job location.
+
+        Returns:
+            The accepted run or its original result on an idempotent retry.
+
+        Raises:
+            HTTPException: Source identity, ownership, request size or admission failed.
+        """
+        return await submit_with_inputs(request, response, ModelRunRequest)
+
+    @router.post(
+        "/raster-clips/with-inputs", status_code=202, response_model=ClipJobResponse,
+        openapi_extra=ATTACHED_INPUT_SCHEMA,
+    )
+    async def submit_clip_with_inputs(request: Request, response: Response) -> dict[str, Any]:
+        """Queue a raster download with the original vector inputs used for clipping.
+
+        Args:
+            request: Clip request followed by its private input documents.
+            response: Receives renewed cookies and the accepted job location.
+
+        Returns:
+            The accepted download or the original job on retry.
+
+        Raises:
+            HTTPException: The request, attached inputs or permissions are invalid.
+        """
+        return await submit_with_inputs(request, response, ClipJobRequest)
 
     @router.get("/model-runs", response_model=ModelRunList)
     async def list_model_runs(

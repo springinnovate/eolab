@@ -134,9 +134,21 @@ export function normalizeRasterSamplingArea(
     throw new TypeError("Raster statistics sampling area is invalid.");
 }
 
+/** Validate an area for submission or recovery after the model vector inputs have been bound.
+ * @param {Object} area Rectangle, sampling box, whole raster or original vector selection.
+ * @return {Readonly<Object>} Immutable area with only path-free source identifiers.
+ * @throws {TypeError|RangeError} If the area is missing, malformed or unavailable to a clip.
+ */
+export function normalizeClipSubmissionArea(area) {
+    if (!area || area.kind === "polygonArea") throw new TypeError("Choose a download area first.");
+    if (area.kind !== "catalogSelection") return normalizeRasterSamplingArea(area);
+    if (Object.keys(area).sort().join() !== "catalogSelection,kind") throw new TypeError("Invalid clip area.");
+    return Object.freeze({kind: area.kind, catalogSelection: validateVectorSelection(area.catalogSelection, true)});
+}
+
 /** Return the exact raster footprint prepared by a polygon selection reader.
  * @param {{selection?:Object,polygonArea?:Object}} snapshot Original vector predicate or session-owned drawing reference.
- * @return {Readonly<Object>} Immutable sampling area accepted by histogram, raster statistics and download callers.
+ * @return {Readonly<Object>} Immutable sampling area for histograms and raster statistics.
  * @throws {TypeError} If the source identity or drawing reference is invalid.
  */
 export function polygonSamplingArea(snapshot) {
@@ -208,18 +220,22 @@ export function waitingForPolygonLayer(filter) {
 }
 
 /** Validate and copy the source identity and filter for selected vector features.
- * @param {Object} value Public catalog, upload or owned run-result identity and typed predicate.
+ * @param {Object} value Original vector identity and typed predicate.
+ * @param {boolean} [allowCaptured=false] Allow a private vector attachment at the Processing boundary.
  * @return {Readonly<Object>} Deeply immutable source identity, layer and filter.
  * @throws {TypeError} For paths, geometry, malformed identity or filter fields.
  */
-export function validateVectorSelection(value) {
+export function validateVectorSelection(value, allowCaptured = false) {
+    const captured = allowCaptured === true && value?.kind === "capturedVector";
     const uploaded = value?.uploadId !== undefined;
     const artifact = value?.kind === "runArtifact";
-    const keys = artifact ? ["artifactId", "filter", "jobId", "kind", "layerName"] : uploaded ? ["filter", "layerName", "uploadId"] : ["assetKey", "collectionId", "filter", "itemId", "layerName"];
+    const keys = captured ? ["filter", "kind", "layerName", "reference"] :
+        artifact ? ["artifactId", "filter", "jobId", "kind", "layerName"] : uploaded ? ["filter", "layerName", "uploadId"] : ["assetKey", "collectionId", "filter", "itemId", "layerName"];
     if (value && Object.hasOwn(value, "calculatedFields")) keys.push("calculatedFields");
     if (!value || typeof value !== "object" || Object.keys(value).sort().join() !== keys.sort().join() ||
         typeof value.layerName !== "string" || !value.layerName) throw new TypeError("Invalid vector selection identity");
-    if (artifact ? typeof value.jobId !== "string" || !/^[0-9a-f]{32}$/.test(value.jobId) ||
+    if (captured ? value.layerName !== "features" :
+        artifact ? typeof value.jobId !== "string" || !/^[0-9a-f]{32}$/.test(value.jobId) ||
         typeof value.artifactId !== "string" || !/^[0-9a-f]{32}$/.test(value.artifactId) || value.layerName.length > 256 :
         uploaded ? typeof value.uploadId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.uploadId) :
         value.collectionId !== "eolab-mounted-vectors" ||
@@ -227,7 +243,8 @@ export function validateVectorSelection(value) {
         typeof value.assetKey !== "string" || !value.assetKey || value.assetKey.length > 256 || value.layerName.length > 256)
         throw new TypeError("Invalid vector selection identity");
     const filter = validateSelectionFilter(value.filter);
-    const identity = artifact ? {kind: "runArtifact", jobId: value.jobId, artifactId: value.artifactId, layerName: value.layerName}
+    const identity = captured ? {kind: "capturedVector", reference: validatePolygonAreaReference(value.reference), layerName: value.layerName}
+        : artifact ? {kind: "runArtifact", jobId: value.jobId, artifactId: value.artifactId, layerName: value.layerName}
         : uploaded ? {uploadId: value.uploadId, layerName: value.layerName}
             : {collectionId: value.collectionId, itemId: value.itemId, assetKey: value.assetKey, layerName: value.layerName};
     return Object.freeze({...identity, filter,

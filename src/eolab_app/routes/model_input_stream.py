@@ -1,25 +1,25 @@
-"""Receive a compact model invocation and its input documents in one request."""
+"""Receive a compact Processing request and its input documents in one request."""
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from hashlib import sha256
 from pathlib import Path
+from typing import TypeVar
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from eolab_app.drawings.models import DrawingFeatureCollection, DrawingName
 from eolab_app.polygon_areas import SummaryPolygon
-from eolab_app.processing.model_run_contracts import (
-    MAX_MODEL_INVOCATION_BYTES,
-    ModelRunRequest,
-)
 from eolab_app.processing.models import (
     MAX_STAGED_INPUT_BYTES,
     JobInputDocument,
     JobInputReference,
     OpaqueId,
 )
+
+RequestBody = TypeVar("RequestBody", bound=BaseModel)
+
 
 class CapturedPolygonBoundary(BaseModel):
     """A model intersection's selected polygons and optional original layer name.
@@ -34,21 +34,22 @@ class CapturedPolygonBoundary(BaseModel):
     name: DrawingName | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
-async def input_lines(chunks: AsyncIterator[bytes]) -> AsyncGenerator[bytes, None]:
-    """Read the invocation, ordered input IDs and one JSON line per attached source.
+async def input_lines(chunks: AsyncIterator[bytes], request_limit: int) -> AsyncGenerator[bytes, None]:
+    """Read the request, ordered input IDs and one JSON line per attached source.
 
     Args:
         chunks: Request body chunks in transport order.
+        request_limit: Byte limit for this operation's JSON request.
 
     Yields:
-        An invocation within 256 KiB, its input IDs within 16 KiB and size-checked drawings.
+        A bounded request, its input IDs within 16 KiB and size-checked drawings.
 
     Raises:
         HTTPException: If a line exceeds its limit before JSON parsing.
     """
     line = bytearray()
     number = 0
-    header_limits = (MAX_MODEL_INVOCATION_BYTES, 16 * 1024)
+    header_limits = (request_limit, 16 * 1024)
     async for chunk in chunks:
         start = 0
         while start < len(chunk):
@@ -113,30 +114,38 @@ def prepare_drawing(
 
 
 class ModelInputStream:
-    """Read source files only for private vector inputs declared by this model run."""
+    """Read source files only for private vector inputs declared by this job."""
 
     def __init__(
         self,
         chunks: AsyncIterator[bytes],
         directory: Path,
+        request_limit: int,
     ) -> None:
         """Bind the request stream to its private temporary directory.
 
         Args:
             chunks: Incoming newline-delimited JSON.
             directory: Directory owned and removed by the HTTP request.
+            request_limit: Byte limit for the operation before its attachments.
         """
-        self.lines = input_lines(chunks)
+        self.lines = input_lines(chunks, request_limit)
         self.directory = directory
 
-    async def read_invocation(self) -> ModelRunRequest:
-        """Return the compact invocation before reading its input attachments.
+    async def read_request(self, request_type: type[RequestBody]) -> RequestBody:
+        """Validate the job request before reading its input attachments.
+
+        Args:
+            request_type: The same request model used without attachments.
+
+        Returns:
+            The validated job request from the first line.
 
         Raises:
-            HTTPException: The first line does not contain a valid model invocation.
+            HTTPException: The first line is invalid for this operation.
         """
         try:
-            return ModelRunRequest.model_validate_json(await anext(self.lines, b""))
+            return request_type.model_validate_json(await anext(self.lines, b""))
         except ValidationError as error:
             raise HTTPException(
                 422,
@@ -148,7 +157,7 @@ class ModelInputStream:
     async def receive_inputs(
         self, references: dict[str, JobInputReference]
     ) -> tuple[JobInputDocument, ...]:
-        """Read each declared attachment exactly once after the model is validated.
+        """Read each declared attachment exactly once after the job is validated.
 
         Args:
             references: Private sources required by the validated calculation.
@@ -170,7 +179,7 @@ class ModelInputStream:
         if not ids or len(set(ids)) != len(ids) or not references.keys() >= set(ids):
             raise HTTPException(
                 422,
-                "Each attached drawing must identify a distinct input of this model.",
+                "Each attached drawing must identify a distinct input of this job.",
             )
         documents = []
         for index, key in enumerate(ids):

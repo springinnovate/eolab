@@ -32,6 +32,23 @@ export function modelVectorSources(files, drawings) {
     return sources;
 }
 
+/** Read the original committed features for a local selection, in source order.
+ * @param {Object} selection Vector input, optionally restricted to original editor IDs.
+ * @param {(key:string)=>Object|null} readLayer Export a detached GeoJSON collection for the chosen layer.
+ * @return {Object|null} Selected original features, or null for a server-readable vector.
+ * @throws {Error} If the selected layer or one of its requested features has disappeared.
+ */
+export function readLocalVectorInput(selection, readLayer) {
+    if (selection.kind !== "localVector") return null;
+    const collection = readLayer(selection.key);
+    if (!collection) throw new Error("The chosen vector layer was removed. Choose another layer.");
+    if (!selection.featureIds) return collection;
+    const ids = new Set(selection.featureIds);
+    const features = collection.features.filter(feature => ids.has(feature.id));
+    if (ids.size !== features.length) throw new Error("The selected drawing features changed. Select them again.");
+    return {...collection, features};
+}
+
 /** Replace local vector choices throughout an invocation with private source references.
  * Copies every selected layer and drawing filter before the first capture. Repeated uses share the same
  * original features, while retaining each input's independently chosen predicate.
@@ -71,12 +88,7 @@ export function bindModelVectorInputs(inputs, sources, capture, onCaptured, isCu
     const liveBoundaries = Array.from(boundaries.values()).filter(({area, document}) => area.drawingLayerId || document);
     if (!layers.size && !liveBoundaries.length) return;
     const captures = Array.from(layers.values(), uses => {
-        const {key, featureIds} = uses[0].selection;
-        const collection = sources.readLayer(key);
-        if (!collection) throw new Error("The chosen vector layer was removed. Choose another layer.");
-        const ids = featureIds && new Set(featureIds);
-        const document = ids ? {...collection, features: collection.features.filter(feature => ids.has(feature.id))} : collection;
-        if (ids && ids.size !== document.features.length) throw new Error("The selected drawing features changed. Select them again.");
+        const document = readLocalVectorInput(uses[0].selection, sources.readLayer);
         return {document, bind: reference => {
             for (const use of uses) use.selection = {kind: "capturedVector", reference, layerName: "features", filter: use.selection.filter};
         }};

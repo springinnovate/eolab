@@ -146,7 +146,7 @@ import { describeVectorLabels } from "./vector/style.js";
 import { VectorTimeSeriesController } from "./vector/time-series.js";
 import { VectorSamplingController, createVectorSamplingArea } from "./vector/sampling.js";
 import { VectorSamplingView } from "./vector/sampling-view.js";
-import { modelVectorSources, bindModelVectorInputs } from "./model-vector-sources.js";
+import { modelVectorSources, bindModelVectorInputs, readLocalVectorInput } from "./model-vector-sources.js";
 import { eligibleVectorSources } from "./models/vector-input.js";
 import { ModelsController } from "./models/controller.js";
 import { describeRasterSource, outputRasterSource } from "./raster-source-api.js";
@@ -850,6 +850,8 @@ async function initializeCatalog(
         ? { version: VISITOR_CONTROLS_VERSION, choices: {} } : undefined);
     /** Whether user actions may edit layer or chart appearance in the current map. @return {boolean} */
     const canEditStyle = () => visitorAvailability.styleEditing;
+    /** @type {ReturnType<typeof initializeAskPanel>|null} The conversation is bound after map startup. */
+    let askPanel = null;
     const catalogMapActions = new CatalogMapActions({
         canEditStyle,
         removalTarget: item => catalogVisualization.removalTarget(item),
@@ -903,7 +905,7 @@ async function initializeCatalog(
     }
 
     /**
-     * Refresh result rows and the inspector from each Item's own map state.
+     * Refresh Catalog rows, the inspector and Ask recommendations from current map membership.
      *
      * @return {void}
      */
@@ -912,6 +914,7 @@ async function initializeCatalog(
             view.update(catalogMapActions.state(view.item), visitorAvailability.mapContents);
         }
         updateCatalogMapAction(catalogState.selectedItem);
+        askPanel?.refreshDatasets();
     }
 
     let uploadsDialog = null;
@@ -954,12 +957,13 @@ async function initializeCatalog(
     let askSelectionLabel = null;
     let vectorFeatureInspector = null;
     let featureAnalysis = null;
-    let drawingTargets = new Map();
-    const pointInspection = new PointInspectionView(document, (sourceId, position) => {
-        if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position)) return false;
+    let vectorTargets = new Map();
+    const pointInspection = new PointInspectionView(document, (sourceId, position, index) => {
+        if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position, index)) return false;
         mapInspection.showFeatureInspector();
         return true;
-    });
+    }, (sourceId, position, index) => visitorAvailability.featurePicking &&
+        vectorFeatureInspector.previewPointLine(sourceId, position, index));
     pointInspection.setAvailability(visitorAvailability);
     let mapFeatureHover = null;
     let mapInteractionTools = null;
@@ -1006,7 +1010,6 @@ async function initializeCatalog(
         notice: document.querySelector("#timeline-range-notice"),
         selectTime: (key, time) => rasterVisualization.selectTemporalTime(key, time),
         openButton: document.querySelector("#open-map-timeline"),
-        storage: new SavedMapViewLocalStorage(undefined, "eolab.timeline-visibility.v1"),
         prepare: async (key, destination, signal) => {
             const frame = await rasterVisualization.prepareTemporalFrame(key, destination, signal);
             if (!frame) return null;
@@ -1240,7 +1243,11 @@ async function initializeCatalog(
             updateSamplingControls();
         },
         clearPolygons: () => rasterVisualization.setVectorSelection(null),
-        releaseArea: area => { if (area.polygonArea) releasePolygonSamplingArea(area); },
+        prepareArea: async selection => {
+            const local = readLocalVectorInput(selection, key => annotations.exportVectorLayer(key));
+            return local ? processingApi.uploadPolygonArea(local.features.map(feature => feature.geometry)) : {selection};
+        },
+        releaseArea: area => releasePolygonSamplingArea(area),
         samplePolygons: (area, label) => {
             rasterVisualization.setVectorSelection({...area, label}, {fromSelectedFeatures: true});
             mapInspection.showHistogram();
@@ -1308,7 +1315,7 @@ async function initializeCatalog(
             document, map: leafletMap.getContainer(), list: mapLayerStackView.list, scrollContainer: mapLayerStackView.scrollContainer,
             getButton: key => mapLayerStackView.getDownloadButton(key),
         }),
-        storage: new PendingSubmissionStorage(browserSessionStorage()),
+        storage: new PendingSubmissionStorage(browserSessionStorage()), bindVectorInputs,
         getContext: processingContext,
         getQuerySources: enabledRasterSources,
         onOpen: () => {
@@ -1353,7 +1360,7 @@ async function initializeCatalog(
             updateSamplingControls();
             if (method === "vector") {
                 clipAreaMode = "vector";
-                const selected = selectedPolygonChoices.filter(choice => !choice.committed);
+                const selected = selectedPolygonChoices;
                 if (selected.length === 1) void vectorSampling.choose("features:" + selected[0].key);
                 else if (selected.length > 1) void vectorSampling.choose("");
                 else void vectorSampling.use();
@@ -1830,6 +1837,30 @@ async function initializeCatalog(
      */
     const getModelVectorSources = () => modelVectorSources(getVectorTargets(), annotations?.describeVectorLayers() ?? [])
         .map(source => source.geometryKind === "polygon" ? {...source, viewId: polygonViewId(source.key)} : source);
+    /** Capture the same private vector sources for a download or a model submission.
+     * @param {Object} inputs Detached input choices to bind before saving a retry.
+     * @param {(id:string)=>void} acquired Record each local document for cleanup.
+     * @param {()=>boolean} isCurrent Whether this submission is still active.
+     * @return {Promise<void>|undefined} Pending captures or undefined for existing references.
+     * @throws {Error} If the selected source has changed or cannot be retained.
+     */
+    function bindVectorInputs(inputs, acquired, isCurrent) {
+        return bindModelVectorInputs(inputs,
+            {readLayer: key => annotations.exportVectorLayer(key), readBoundary: ref => annotations.exportDrawingBoundary(ref),
+                readStagedBoundary: ref => spatialViews.readStagedBoundary(ref)},
+            collection => processingApi.captureVectorInput(collection), acquired, isCurrent);
+    }
+    /** Read the vector input's current membership and counts without requiring a display layer.
+     * @param {import("./models/vector-input.js").VectorInputSource} source Original vector and applied predicate.
+     * @param {AbortSignal} signal Cancels an obsolete source read.
+     * @return {Promise<Object>} Selection descriptor and matching and total counts.
+     * @throws {Error} If the layer is unavailable or no polygons match.
+     */
+    async function prepareVector(source, signal) {
+        if (!source.featureCounts) return createVectorSamplingArea(source, source.filter ?? EMPTY_VECTOR_FILTER, signal);
+        if (!source.featureCounts.matched) throw new Error("No polygons match this filter. Add a polygon or change the conditions.");
+        return {selection: source.selection, ...source.featureCounts};
+    }
     /** List the layers a model can use as members of a polygon boundary group.
      * @return {import("./map-layers/polygon-groups.js").PolygonGroupLayer[]} Eligible keys and display names.
      */
@@ -1933,17 +1964,7 @@ async function initializeCatalog(
                 viewportBounds: {west: viewport.getWest(), south: viewport.getSouth(), east: viewport.getEast(), north: viewport.getNorth()},
             };
         },
-        bindVectorInputs: (inputs, acquired, isCurrent) => bindModelVectorInputs(inputs,
-            {readLayer: key => annotations.exportVectorLayer(key), readBoundary: ref => annotations.exportDrawingBoundary(ref),
-                readStagedBoundary: ref => spatialViews.readStagedBoundary(ref)},
-            collection => processingApi.captureVectorInput(collection), acquired, isCurrent),
-        /** Read selected features without requiring a display layer.
-         * @param {import("./vector/sampling.js").VectorSamplingSource & {filter:Object}} source Original vector identity and captured filter.
-         * @param {AbortSignal} signal Cancellation of an obsolete setup selection.
-         * @return {Promise<Object>} Selection descriptor and matched/total feature counts.
-         */
-        prepareVector: (source, signal) => createVectorSamplingArea(
-            source, source.filter ?? EMPTY_VECTOR_FILTER, signal),
+        bindVectorInputs, prepareVector,
         /** Open the existing rule editor inside setup using the chosen map layer's fields.
          * @param {Object} request Inline host, source, predicate and model-owned callbacks.
          * @return {void}
@@ -2038,16 +2059,17 @@ async function initializeCatalog(
     };
     vectorSampling = new VectorSamplingController({
         view: new VectorSamplingView(document),
-        getTargets: () => [...selectedPolygonChoices.filter(choice => !choice.committed).map(choice => ({
+        getTargets: () => [...selectedPolygonChoices.map(choice => ({
             key: "features:" + choice.key, label: choice.label + " · " + choice.count.toLocaleString() + " selected",
             sourceKey: choice.key, selected: choice, filter: EMPTY_VECTOR_FILTER, selectionIdentity: () => choice.identity,
-        })), ...getSamplingPolygonTargets()],
-        createArea: async (item, filter, signal, target) => {
-            if (!target.selected) return createPolygonSamplingArea(item, filter, signal, target);
-            const area = await target.selected.read(signal);
-            return {...area, matched: target.selected.count, total: target.selected.count};
+        })), ...getModelVectorSources().filter(source => source.geometryKind === "polygon").map(source => ({
+            ...source, selectionIdentity: () => [source.selection, source.featureCounts],
+        }))],
+        createArea: async (_item, _filter, signal, target) => {
+            if (!target.selected) return prepareVector(target, signal);
+            const selection = await target.selected.read(signal);
+            return {selection, matched: target.selected.count, total: target.selected.count};
         },
-        releaseArea: area => rasterClips.releaseDrawing(area),
         onEditFilter: key => vectorFilterControls.open(vectorSampling.getSelectedTarget()?.sourceKey ?? key),
         onSelectionState: state => {
             if (state.phase === "reading" || state.explicit && state.phase !== "active") {
@@ -2056,14 +2078,14 @@ async function initializeCatalog(
             }
         },
         /** Set the exact polygon area reviewed for this download.
-         * @param {Object} area Authoritative vector descriptor or private polygon reference and selection metadata.
+         * @param {Object} area Original vector descriptor and exact selection counts.
          * @return {void}
          */
         onActivate: area => {
-            if (area.selection) void showSamplingOutline(area);
+            if (area.bbox) void showSamplingOutline(area);
             const label = `${area.label} · ${area.matched} of ${area.total} features`;
             clipAreaMode = "vector";
-            rasterClips.setSelection(polygonSamplingArea(area), label);
+            rasterClips.setSelection({kind: "catalogSelection", catalogSelection: area.selection}, label);
         },
         onInvalidate: () => {
             if (clipAreaMode === "vector") rasterClips.setSelection(null);
@@ -2161,6 +2183,7 @@ async function initializeCatalog(
         applyMapHeading,
         applyVisitorControls: settings => {
             visitorAvailability = resolveVisitorControls(settings);
+            askPanel?.refreshDatasets();
             document.querySelector("#open-ask-eolabs").hidden = !visitorAvailability.workspacePanels;
             if (!visitorAvailability.workspacePanels && mapInspection.activeTool === "ask-eolabs") mapInspection.showToolActions();
             updateHeatAvailability();
@@ -2459,9 +2482,10 @@ async function initializeCatalog(
      * @return {import("./vector/feature-info.js").VectorFeatureInspectionTarget[]} Visible targets.
      */
     function visibleVectorInspectionTargets() {
-        const drawings = [...drawingTargets.values()].flatMap(target => {
+        const drawings = [...vectorTargets.values()].flatMap(target => {
+            if (!target.features) return [];
             const entry = mapLayerController.getRecord(target.key)?.entry;
-            if (!entry?.visible || !entry.opacity || !target.committedSelection.featureIds.length) return [];
+            if (!entry?.visible || !entry.opacity || !target.selection.featureIds.length) return [];
             return [{sourceId: target.key, label: target.label, opacity: entry.opacity, bbox: [-180, -90, 180, 90],
                 identity: target.identity, geometryKind: "polygon", propertyNames: ["name", "note"], primaryGeometry: null,
                 readPoint: position => target.features(annotations.polygonsAt(position)
@@ -2495,14 +2519,9 @@ async function initializeCatalog(
      */
     function retainedVectorInspectionTargets() {
         return mapLayerController.retainedRecords.flatMap(record => {
-            const drawing = drawingTargets.get(record.entry.key);
-            if (drawing) return [{...drawing, visible: record.entry.visible, filterSummary: vectorFilterSummary(drawing.filter)}];
-            if (record.adapter !== vectorMapLayerAdapter) return [];
-            const source = record.adapter.describeSource(record);
-            if (!source.selection) return [];
-            const filter = record.adapter.exportFilterState(record);
-            return [{key: record.entry.key, label: record.entry.label, visible: record.entry.visible, filterSummary: vectorFilterSummary(filter),
-                selection: {...source.selection, filter}}];
+            const target = vectorTargets.get(record.entry.key);
+            return target ? [{...target, label: record.entry.label, visible: record.entry.visible,
+                filterSummary: vectorFilterSummary(target.filter)}] : [];
         });
     }
     /**
@@ -2532,29 +2551,16 @@ async function initializeCatalog(
      * @return {void}
      */
     function refreshSelectionSources() {
-        drawingTargets = new Map((annotations?.summaryTargets() ?? []).map(layer => {
-            const target = drawingSelectionTarget(layer, (view, filter, signal) =>
-                spatialViews.matchingDrawingIds(view, filter, () => !signal.aborted, signal));
-            return [layer.key, {...target, filter: layer.filter}];
-        }));
+        const layers = new Map((annotations?.summaryTargets() ?? []).map(layer => [layer.key, layer]));
+        vectorTargets = new Map();
         featureAnalysis.setTargets(getModelVectorSources().map(source => {
-            const drawing = drawingTargets.get(source.key);
-            return drawing ? {...source, identity: drawing.identity, committedSelection: drawing.committedSelection} : source;
+            const {key, label, filter, selection} = source;
+            const layer = layers.get(key);
+            const target = layer ? drawingSelectionTarget(layer, source.allSelection, (view, predicate, signal) =>
+                spatialViews.matchingDrawingIds(view, predicate, () => !signal.aborted, signal)) : {key, label, selection};
+            vectorTargets.set(key, {...target, filter});
+            return {...source, identity: target.identity, selection: target.selection};
         }));
-    }
-    /** Give area consumers original file predicates or session-owned copies of the chosen drawing features.
-     * @param {import("./vector/selection-analysis.js").SelectedPolygonLayer} choice Original feature membership.
-     * @return {Object} Layer choice that prepares its exact area independently for each consumer.
-     */
-    function polygonAreaChoice(choice) {
-        const drawing = drawingTargets.get(choice.key);
-        return {...choice, read: async signal => {
-            const selection = await choice.read(signal);
-            signal.throwIfAborted();
-            if (!drawing) return {selection};
-            const selected = drawing.features(selection.featureIds);
-            return processingApi.uploadPolygonArea(selected.map(feature => feature.geometry));
-        }};
     }
     vectorFeatureInspector = new VectorFeatureInspectorController({
         leaflet: L,
@@ -2611,9 +2617,9 @@ async function initializeCatalog(
             if (mapInspection.activeTool === "vector-statistics" && !mapInspection.minimized) mapInspection.showFeatureInspector();
         },
         onPolygonChoices: choices => {
-            selectedPolygonChoices = choices.map(polygonAreaChoice);
-            histogramAreaPicker.setChoices(selectedPolygonChoices);
-            rasterClips.setPolygonChoices(selectedPolygonChoices);
+            selectedPolygonChoices = choices.filter(choice => choice.scope === "selection");
+            histogramAreaPicker.setChoices(choices);
+            rasterClips.setPolygonChoices(choices);
             vectorSampling?.refresh();
         },
         openPolygonHistogram: key => histogramAreaPicker.openPolygons(key),
@@ -2624,7 +2630,8 @@ async function initializeCatalog(
     document.querySelector("#show-lasso-selection").addEventListener("click", () => mapInspection.showFeatureInspector());
     leafletMap.on("unload", () => featureAnalysis.destroy());
     /**
-     * Dispatch a completed Leaflet map click to the active inspection actions.
+     * Dispatch a map click and show the histogram as soon as the viewer accepts a box.
+     * Keep Raster statistics visible when placing its box because leaving cancels the calculation.
      *
      * @param {{latlng:{lng:number,lat:number},containerPoint?:{x:number,y:number}}}
      * event Leaflet map-click shape.
@@ -2657,8 +2664,11 @@ async function initializeCatalog(
                         updateRasterSeriesArea(area, area?.kind === "catalogSelection" ? "Selected polygons" : ["selectedArea", "samplingBox"].includes(area?.kind) ? "Sampling box" : "Sample area");
                     },
                 });
-                if (rasterClickSelected && histogramBox && !mapInspection.minimized &&
-                    ["home", "histogram-placement"].includes(mapInspection.activeTool)) mapInspection.showHistogram();
+                if (rasterClickSelected && histogramBox) {
+                    const placingStatisticsBox = !mapInspection.minimized &&
+                        mapInspection.activeTool === "raster-series" && rasterSeries.usesMapSamplingBox;
+                    if (!placingStatisticsBox) mapInspection.showHistogram();
+                }
                 if (!rasterClickSelected) {
                     if (histogramBox) mapInspection.closeHistogram(false);
                     if (histogramBox) {
@@ -2895,6 +2905,15 @@ async function initializeCatalog(
         });
     }
 
+    /** Open Map layers at a retained Catalog view without changing its visibility.
+     * @param {string} key Current map layer key.
+     * @returns {void}
+     */
+    function revealCatalogLayer(key) {
+        onRenderingWorkspaceRequested();
+        mapLayerStackView.revealLayer(key);
+    }
+
     /**
      * Append one Item Search page with the current map actions for its new rows.
      *
@@ -2937,10 +2956,7 @@ async function initializeCatalog(
                 },
                 onStyle: item => catalogMapActions.style(item),
                 onZoom: item => catalogMapActions.zoom(item),
-                onReveal: key => {
-                    onRenderingWorkspaceRequested();
-                    mapLayerStackView.revealLayer(key);
-                },
+                onReveal: revealCatalogLayer,
                 onPreview: (previewItem) => footprintController.preview(previewItem),
                 onClearPreview: () => footprintController.clearPreview(),
             });
@@ -3186,7 +3202,7 @@ async function initializeCatalog(
     });
     /** Return whether Catalog is available in this workspace or published map. @returns {boolean} */
     const askCatalogAvailable = () => !isSharedViewer || visitorAvailability.catalog;
-    const askPanel = initializeAskPanel(document, {
+    askPanel = initializeAskPanel(document, {
         unlock: openKeyDialog,
         workspace: () => {
             const bounds = leafletMap.getBounds();
@@ -3199,10 +3215,35 @@ async function initializeCatalog(
                 run_models: visitorAvailability.runModels, model_ids: visitorAvailability.allowedModelIds,
             };
         },
-        openReference: async (ref, button) => {
+        datasetAction: ref => {
+            if (!askCatalogAvailable()) return null;
+            const {supported, retained, pendingAction} = catalogMapActions.state(ref);
+            if (!supported) return null;
+            if (pendingAction) return "adding";
+            if (!retained) return "add";
+            return visitorAvailability.mapContents ? "reveal" : "on-map";
+        },
+        openReference: async (ref, button, action) => {
             if (ref.kind === "dataset" && askCatalogAvailable()) {
+                if (action === "reveal") {
+                    const target = catalogMapActions.state(ref).removalTarget;
+                    if (target && visitorAvailability.mapContents) revealCatalogLayer(target.key);
+                    return;
+                }
                 const item = await catalogItemClient.get({collection: ref.collection, id: ref.id});
                 if (!askCatalogAvailable()) throw new Error("Catalog is unavailable on this map.");
+                if (action === "add") {
+                    const access = item.properties?.["eolab:license-access"];
+                    if (access && !access.allowed?.view) {
+                        throw new Error(access.view === "key_required"
+                            ? "This layer needs an access key. Open Catalog to enter it."
+                            : "This dataset is unavailable for viewing. Check its details in Catalog.");
+                    }
+                    await catalogMapActions.toggle(item, {allowRemoval: false});
+                    const {feedback} = catalogMapActions.state(item);
+                    if (feedback?.isError) throw new Error(feedback.message);
+                    return;
+                }
                 dataSources.open("catalog");
                 selectCatalogItem(item, null, button);
                 return;
