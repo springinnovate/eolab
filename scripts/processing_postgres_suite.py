@@ -66,6 +66,7 @@ EXTRA_TESTS = (
     "test_job_lifecycle.py",
     "test_jobs_client.py",
     "test_job_service.py::test_success_lifecycle_through_real_boundary",
+    "test_job_service.py::test_vector_job_rechecks_catalog_access_on_retry_and_result",
     "test_selection_jobs.py::test_lasso_respects_jobs_timeout_ceiling",
     "test_selection_jobs.py::test_users_queue_selections_ahead_of_waiting_outlines",
     "test_downstream_model.py",
