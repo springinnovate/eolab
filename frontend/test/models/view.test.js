@@ -278,11 +278,27 @@ test("watershed and forest searches lead with the relevant calculations before i
     assert.deepEqual(h.actions.at(-1), ["Choose", flow]);
     choices[1].click();
     assert.deepEqual(h.actions.at(-1), ["Choose", example]);
+    for (const query of ["watersheds", "flow direction"]) {
+        h.state.query = query;
+        h.view.render(h.state);
+        assert.deepEqual(library.querySelectorAll("strong").map(node => node.textContent), ["Trace water flow"]);
+    }
     h.state.query = "  FoReSt ";
     h.view.render(h.state);
     assert.equal(library.querySelectorAll("button").length, 1);
     library.querySelector("button").click();
     assert.deepEqual(h.actions.at(-1), ["Choose", forest]);
+    h.view.elements.query.value = h.state.query = "no matches";
+    h.view.render(h.state);
+    const reset = h.view.elements["show-all-tools"];
+    assert.equal(reset.hidden, false);
+    reset.click();
+    assert.deepEqual(h.actions.at(-1), ["Query", ""]);
+    assert.equal(h.view.elements.query.value, "");
+    assert.equal(h.doc.activeElement, h.view.elements.query);
+    h.state.library = [];
+    h.view.render(h.state);
+    assert.equal(reset.hidden, true);
 });
 
 test("a combined area and separate polygons have distinct examples and respect the offered library", () => {

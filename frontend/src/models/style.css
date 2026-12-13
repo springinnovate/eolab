@@ -64,6 +64,8 @@
 .models-search svg { position: absolute; left: calc(var(--library-inset) + 11px); width: 16px; height: 16px; stroke: var(--text-2); stroke-width: 1.8; fill: none; pointer-events: none; }
 #models-panel #models-query { padding-left: 34px; min-height: 36px; font-size: 14px; }
 #models-library-status:empty { display: none; }
+#models-library-status:has(+ #models-show-all-tools:not([hidden])) { margin-top: 30px; text-align: center; font-size: 14px; }
+#models-show-all-tools { display: block; margin: auto; min-height: 44px; }
 #models-panel:has(#models-library:not([hidden])) { scroll-padding-top: 60px; }
 .models-topic > summary {
   display: flex; align-items: center; gap: 7px; min-height: 33px; padding: 6px 17px;

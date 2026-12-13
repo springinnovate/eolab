@@ -109,7 +109,7 @@ export class ModelsView {
         this.getSetupIntegration = getSetupIntegration;
         this.deletionNotices = new Map(); this.waitStarted = null; this.waitTimer = null;
         this.elements = Object.fromEntries(["page", "heading", "back", "setup-heading", "close", "library", "setup", "run", "runs", "error", "feedback-home", "feedback", "recovery", "recovery-message", "submission-elapsed", "recover", "query",
-            "library-items", "library-count", "library-status", "runs-list", "runs-status", "more", "refresh-runs", "clear-runs", "clear-dialog",
+            "panel", "library-items", "library-count", "library-status", "show-all-tools", "runs-list", "runs-status", "more", "refresh-runs", "clear-runs", "clear-dialog",
             "clear-progress", "clear-error", "keep-runs", "confirm-clear", "yaml", "deletions"]
             .map(name => [name, documentContext.querySelector(`#models-${name}`)]));
         this.resumeLabel = documentContext.querySelector("#resume-model-label");
@@ -136,6 +136,7 @@ export class ModelsView {
     button(label, action, className = "secondary-button") { const button = this.element("button", label, className); button.type = "button"; button.addEventListener("click", action); return button; }
 
     /** Connect navigation and persistent controls to controller actions.
+     * Return focus to search when the user clears an unsuccessful query.
      * @param {Object<string,Function>} handlers Semantic user actions.
      * @return {void}
      */
@@ -147,6 +148,11 @@ export class ModelsView {
             this.focusPage(page);
         }]),
             [this.elements.close, "click", handlers.onClose], [this.elements.query, "input", () => handlers.onQuery(this.elements.query.value)],
+            [this.elements["show-all-tools"], "click", () => {
+                this.elements.query.value = "";
+                handlers.onQuery("");
+                this.elements.query.focus();
+            }],
             [this.elements["refresh-runs"], "click", handlers.onRefreshRuns],
             [this.elements["clear-runs"], "click", handlers.onClearRuns], [this.elements["confirm-clear"], "click", handlers.onConfirmClearRuns],
             [this.elements["keep-runs"], "click", handlers.onKeepRuns],
@@ -815,10 +821,11 @@ export class ModelsView {
     renderLibraryItems(library, query) {
         const search = query.trim().toLowerCase();
         if (library === this.pickerLibrary && search === this.pickerSearch) return;
+        if (search !== this.pickerSearch) this.elements.panel.scrollTop = 0;
         this.pickerLibrary = library;
         this.pickerSearch = search;
         const groups = groupToolChoices(library, search);
-        const signature = JSON.stringify([Boolean(search), ...groups]);
+        const signature = JSON.stringify([search, ...groups]);
         if (signature === this.librarySignature) return;
         this.librarySignature = signature;
         this.collapsedTopics ??= new Set();
@@ -883,7 +890,9 @@ export class ModelsView {
         this.renderDeletions(state.deletions ?? []);
         this.renderLibraryItems(state.library, state.query);
         this.elements["library-count"].hidden = state.page !== "library" || state.loading || Boolean(state.libraryError);
-        let libraryStatus = this.elements["library-items"].children.length || state.libraryError ? "" : "No matching tools.";
+        const noMatches = !this.elements["library-items"].children.length && !state.libraryError;
+        this.elements["show-all-tools"].hidden = !noMatches || !state.library.length || Boolean(state.loading);
+        let libraryStatus = noMatches ? "No matching tools." : "";
         if (state.noModelsSelected) libraryStatus = "This map offers no models for new runs. To see earlier work, open Choose a tool and select View runs.";
         if (state.missingModels) libraryStatus = "A model selected for this map is unavailable on this site. Ask the map publisher to review the choices.";
         this.elements["library-status"].textContent = state.loading ? "Loading data tools…" : libraryStatus;

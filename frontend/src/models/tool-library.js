@@ -14,7 +14,8 @@ const topics = new Map([
     ["Water & forests", [
         {
             id: "polygon-flow-area", version: "1.0.0", name: "Trace water flow",
-            result: "Upstream land and downstream paths", keywords: "watershed catchment drainage river upstream downstream",
+            result: "Upstream land and downstream paths",
+            keywords: "watershed watersheds catchment hydrology drainage basins water flow river paths elevation flow direction stream",
             related: "downstream-beneficiaries",
             caption: "The blue streams converge on the selected area in gold. Follow the flow into the area, out of it, or both.",
             inputs: "Choose polygons and an elevation raster with square cells. Trace upstream, downstream or both.",
@@ -22,7 +23,8 @@ const topics = new Map([
         },
         {
             id: "storm-runoff", version: "2.0.0", name: "Runoff with more forest",
-            result: "Runoff depth across your area (mm)", keywords: "trees reforestation rain land cover",
+            result: "Runoff depth across your area (mm)",
+            keywords: "rain trees planting reforestation restoration woodland rainfall scenario forest cover hydrology compare forest runoff land cover",
             related: "outlet-storm-runoff",
             caption: "Compare the same storm under 2022 land cover and with eligible land converted to forest.",
             inputs: "A study area and total rainfall for one storm in millimetres. Optionally, choose where to add forest within the area.",
@@ -31,7 +33,8 @@ const topics = new Map([
         },
         {
             id: "outlet-storm-runoff", version: "1.0.0", name: "Runoff upstream of an outlet",
-            result: "Compare runoff volumes (m³)", keywords: "watershed river intake reforestation",
+            result: "Compare runoff volumes (m³)",
+            keywords: "watershed watersheds catchment river basin reforestation hydrology storm rainfall forest gauge intake outlet",
             related: "storm-runoff",
             caption: "The shaded catchment drains to the marked outlet. Compare how much runoff the storm generates with and without added forest.",
             inputs: "A study area, one gauge or intake point, storm rainfall and a search distance. You can limit where to add forest.",
@@ -40,7 +43,8 @@ const topics = new Map([
         },
         {
             id: "downstream-beneficiaries", version: "5.0.0", name: "Downstream statistics",
-            result: "Estimate the downstream population", keywords: "watershed population villages beneficiaries buffer",
+            result: "Estimate the downstream population",
+            keywords: "watershed watersheds river community people villages beneficiaries population catchment downstream totals buffer",
             related: "polygon-flow-area",
             caption: "The highlighted strip follows the river from the gold square. Summarize raster values in that strip, such as the number of people living there.",
             inputs: "A starting area, a raster such as population, a buffer distance and a statistic to calculate.",
@@ -50,7 +54,8 @@ const topics = new Map([
     ["Raster & polygon calculations", [
         {
             id: "raster-summary", version: "1.1.0", name: "One statistic for the whole area",
-            result: "Combine all selected polygons", keywords: "aggregate sum average mean total",
+            result: "Combine all selected polygons",
+            keywords: "raster summary aggregate total statistics polygons pixels one value combine area population sum average mean",
             related: "polygon-raster-statistics",
             caption: "In this example, three adjacent polygons contain 12, 18 and 12 people. Summing the population across all three gives 42.",
             inputs: "A raster, an area and a statistic such as mean, minimum, maximum or sum.",
@@ -58,7 +63,8 @@ const topics = new Map([
         },
         {
             id: "polygon-raster-statistics", version: "1.0.0", name: "Statistics for each polygon",
-            result: "CSV with one row per polygon", keywords: "zonal pixels table feature",
+            result: "CSV with one row per polygon",
+            keywords: "table csv fields pixels zones zonal statistics summarize by feature separate area statistics each population",
             related: "raster-summary",
             caption: "Each row keeps the polygon’s ID and population total. In this example, the two polygons with 12 people each get their own row.",
             inputs: "A raster and a polygon layer. Use the layer filter to choose which polygons to include.",
@@ -66,21 +72,24 @@ const topics = new Map([
         },
         {
             id: "vector-summary", version: "2.0.0", name: "Group polygons by field",
-            result: "Merge boundaries and summarize fields", keywords: "dissolve merge geopackage",
+            result: "Merge boundaries and summarize fields",
+            keywords: "vector statistics dissolve merge region group features groups geopackage",
             caption: "Polygons of the same color share a field value. Merge them into one feature per group and calculate statistics from their attributes.",
             inputs: "A polygon layer, a field to group by and the numeric fields you want to summarize.",
             output: "A GeoPackage with one merged feature per group and statistics from the chosen fields.",
         },
         {
             id: "raster-calculator", version: "1.0.0", name: "Raster calculator",
-            result: "Combine layers with a formula", keywords: "raster math algebra expression difference",
+            result: "Combine layers with a formula",
+            keywords: "raster math algebra expression difference add subtract multiply divide calculate raster layers",
             caption: "Calculate a result at each pixel. For example, subtract last year’s biomass from this year’s to map the change.",
             inputs: "Raster layers from the map, an area and a formula such as b - a.",
             output: "A new GeoTIFF with the result of your formula at each pixel in the area.",
         },
         {
             id: "raster-clip", version: "1.1.0", name: "Clip a raster",
-            result: "Save only the selected area as a GeoTIFF", keywords: "crop extract subset",
+            result: "Save only the selected area as a GeoTIFF",
+            keywords: "crop cut mask download smaller extract geotiff crop image pixels subset",
             caption: "The dashed box selects a piece of the raster. The smaller raster keeps the same pixel values and resolution.",
             inputs: "A raster and an area such as the visible map, a sampling box or selected polygons.",
             output: "A GeoTIFF that retains the original pixel grid and values inside your area.",
@@ -89,14 +98,16 @@ const topics = new Map([
     ["Ecosystems", [
         {
             id: "habitat-condition", version: "1.0.0", name: "Ecosystem condition",
-            result: "Similarity to reference sites, from 0 to 1", keywords: "habitat ecology vegetation",
+            result: "Similarity to reference sites, from 0 to 1",
+            keywords: "ecosystems habitats condition vegetation restoration similarity ecology reference sites",
             caption: "The points mark reference sites. Compare observed conditions with what the model predicts from these sites.",
             inputs: "An analysis area, environmental data, observed responses and reference sites.",
             output: "A score from 0 to 1 maps how closely observations match expectations. Higher scores indicate greater similarity to reference conditions.",
         },
         {
             id: "monthly-aet", version: "1.0.0", name: "Monthly evapotranspiration",
-            result: "Water returned to the air by plants and soil", keywords: "evaporation canopy soil greenness NDVI",
+            result: "Water returned to the air by plants and soil",
+            keywords: "water cycle vegetation climate weather canopy evaporation transpiration aet ndvi greenness leaf soil",
             caption: "Estimate how much water reaches the air from plants, wet leaves and soil over a calendar month.",
             inputs: "Study polygons and a prepared monthly vegetation and weather layer. You can also adjust vegetation greenness.",
             output: "Maps show total water returned to the atmosphere for the month and the contributions from plants, soil and wet leaves.",
@@ -105,7 +116,8 @@ const topics = new Map([
     ["Time series", [
         {
             id: "temporal-period-map", version: "1.0.0", name: "Map a statistic for a period",
-            result: "One value per pixel, plus a count map", keywords: "time series date range weather temperature rainfall",
+            result: "One value per pixel, plus a count map",
+            keywords: "weather climate daily rainfall precipitation heat map time series temperature climate maximum time period date range",
             related: "temporal-area-series",
             caption: "For example, combine daily observations into a map of the highest temperature at each pixel. A second map counts valid observations.",
             inputs: "A time series, a date range, an area and the statistic you want to map.",
@@ -113,7 +125,8 @@ const topics = new Map([
         },
         {
             id: "temporal-area-series", version: "1.0.0", name: "Area statistics over time",
-            result: "CSV with one row per observation", keywords: "time series trend observations table",
+            result: "CSV with one row per observation",
+            keywords: "csv time series trend change table weather monthly chart temperature time trend observations",
             related: "temporal-period-map",
             caption: "Track the same area at successive dates. For example, calculate its mean temperature each day and download the values as a table.",
             inputs: "A time series, a date range, your area and a statistic such as mean temperature.",
