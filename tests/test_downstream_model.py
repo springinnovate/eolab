@@ -1413,7 +1413,9 @@ def test_missing_configured_raster_names_the_runtime_input(
     sources, request, limits = downstream_fixture(tmp_path)
     absent = tmp_path / "absent.tif"
     sources = replace(sources, rasters={**sources.rasters, missing: absent})
-    label = "configured DEM" if missing == "dem" else "values raster"
+    label = (
+        "configured elevation raster" if missing == "dem" else "selected values raster"
+    )
     with pytest.raises(ProcessingError, match=label) as failure:
         plan_downstream(sources, request)
     assert failure.value.code == "source_unavailable"
@@ -1542,5 +1544,8 @@ def test_native_source_failure_identifies_configured_input(
             sources.rasters["starting_mask"],
         )
     assert failure.value.code == expected_code
-    assert "configured" in failure.value.detail
+    expected_input = (
+        "watershed layer" if input_name == "watersheds" else "elevation raster"
+    )
+    assert f"configured {expected_input}" in failure.value.detail
     assert "private path" not in failure.value.detail

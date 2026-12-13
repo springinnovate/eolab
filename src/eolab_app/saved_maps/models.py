@@ -304,6 +304,7 @@ class MapVisitorChoices(MapDocumentPart):
     rasterValues: bool = False
     featurePicking: bool = False
     histogramBox: bool = False
+    heatMap: bool = False
     lasso: bool = False
     workspacePanels: bool = False
     catalog: bool = False

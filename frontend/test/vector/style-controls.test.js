@@ -345,7 +345,7 @@ test("vector style controls apply one complete validated state", async () => {
     fixture.controls.fillOpacity.value = "55";
     fixture.controls.strokeWidth.value = "4";
     fixture.controls.strokeWidth.dispatchEvent(new Event("input"));
-    assert.equal(fixture.controls.status.textContent, "Changes pending...");
+    assert.equal(fixture.controls.status.textContent, "Updating map…");
     assert.equal(fixture.applied.length, 0);
     await settleStyle(fixture);
 
@@ -514,8 +514,7 @@ test("label settings retain controls, values and toggle focus through off/on cyc
     });
     assert.equal(
         fixture.controls.labelNote.textContent,
-        "Labels use value at zoom 7 and closer. Labels may overlap to keep names visible. " +
-            "Centered and point labels wrap across lines and stay anchored as you zoom.",
+        "Labels may overlap to keep names visible.",
     );
     assert.equal(fixture.controls.labelNote.hidden, false);
     const savedLabel = fixture.applied[0].label;
@@ -563,7 +562,7 @@ test("saved labels reveal settings while unavailable label fields retain useful 
     assert.equal(fixture.controls.labelEnabled.disabled, true);
     assert.equal(fixture.controls.labelFieldsRoot.hidden, true);
     assert.equal(fixture.controls.labelNote.hidden, false);
-    assert.equal(fixture.controls.labelNote.textContent, "This Item has no cataloged attribute fields.");
+    assert.equal(fixture.controls.labelNote.textContent, "This layer has no fields available for labels.");
 
     fixture.controls.show({...target, key: "missing-saved-field", fields: [{name: "name", type: "str"}]});
     assert.equal(fixture.controls.labelEnabled.checked, false);
@@ -671,7 +670,7 @@ for (const mode of ["categories", "graduated"]) {
         assert.equal(fixture.applied.length, 1);
         assert.deepEqual(fixture.applied[0][styleKey].rules, []);
         assert.equal(fixture.applied[0][styleKey].missingColor, "#d1d5db");
-        assert.match(fixture.controls[statusProperty].textContent, /Every feature has no value/);
+        assert.match(fixture.controls[statusProperty].textContent, /This field is empty/);
         const enabled = fixture.documentContext.querySelector("#vector-no-value-separate");
         const color = fixture.documentContext.querySelector("#vector-no-value-color");
         assert.equal(enabled.checked, true);
@@ -855,7 +854,7 @@ test("graduated controls classify, palette, and optionally style missing values"
     firstBoundary.dispatchEvent(new Event("input"));
     secondBoundary.value = "2.25";
     secondBoundary.dispatchEvent(new Event("input"));
-    assert.match(fixture.controls.graduatedStatus.textContent, /Exact custom ranges/);
+    assert.match(fixture.controls.graduatedStatus.textContent, /Using custom ranges/);
     assert.equal(fixture.controls.graduatedList.children[0].children[2].textContent, "—");
     assert.equal(
         fixture.controls.graduatedList.children[2].children[1].children[0].textContent,
@@ -906,7 +905,7 @@ test("graduated controls reject incomplete or non-increasing custom breaks", asy
     assert.equal(fixture.clock.pendingCount(), 0);
     assert.equal(
         fixture.controls.graduatedStatus.textContent,
-        "Enter a finite number for every class break.",
+        "Enter a number for each upper bound.",
     );
     assert.equal(firstBoundary.getAttribute("aria-invalid"), "true");
 
@@ -915,7 +914,7 @@ test("graduated controls reject incomplete or non-increasing custom breaks", asy
     assert.equal(fixture.clock.pendingCount(), 0);
     assert.equal(
         fixture.controls.graduatedStatus.textContent,
-        "Class breaks must increase from top to bottom.",
+        "Upper bounds must increase from top to bottom.",
     );
 
     firstBoundary.value = "0.5";
@@ -957,7 +956,7 @@ test("graduated controls retain exact applied breaks when reopened", async () =>
         fixture.controls.graduatedList.children[1].children[1].children[1].value,
         "2.75",
     );
-    assert.match(fixture.controls.graduatedStatus.textContent, /Exact custom ranges/);
+    assert.match(fixture.controls.graduatedStatus.textContent, /Using custom ranges/);
     fixture.controls.destroy();
 });
 
@@ -980,7 +979,7 @@ test("closing during an apply cannot disable or overwrite a reopened form", asyn
     fixture.controls.strokeWidth.dispatchEvent(new Event("input"));
     fixture.clock.flush();
     assert.equal(fixture.controls.strokeWidth.disabled, false);
-    assert.equal(fixture.controls.status.textContent, "Updating map...");
+    assert.equal(fixture.controls.status.textContent, "Updating map…");
     fixture.controls.hide();
     fixture.controls.show(fixture.target("line", style));
     assert.equal(fixture.controls.strokeWidth.disabled, false);
@@ -1070,7 +1069,7 @@ test("edits remain enabled and the newest style follows an in-flight update", as
     fixture.controls.strokeWidth.dispatchEvent(new Event("input"));
     assert.equal(fixture.controls.strokeWidth.disabled, false);
     fixture.clock.flush();
-    assert.equal(fixture.controls.status.textContent, "Latest changes queued...");
+    assert.equal(fixture.controls.status.textContent, "Updating map…");
 
     finishFirst(requested[0]);
     await new Promise(resolve => setTimeout(resolve, 0));

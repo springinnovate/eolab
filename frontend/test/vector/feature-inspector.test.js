@@ -165,6 +165,7 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
       const layer = {
         feature,
         options,
+        bindTooltip(label) { this.label = label.textContent; },
         /** Keep the focused overlay last in the fake map's draw order. @return {void} */
         bringToFront() { attachedLayers.delete(this); attachedLayers.add(this); },
         addTo(map) { this.map = map; attachedLayers.add(this); highlights.push(this); return this; },
@@ -497,7 +498,7 @@ test("Lasso reads exact attributes from a hidden source with click picking disab
   assert.equal(h.wmsHighlights.length, 0);
   assert.equal(h.documentContext.querySelector("#open-vector-time-series").disabled, false);
   assert.equal(h.documentContext.querySelector("#zoom-inspected-vector-feature").disabled, true);
-  assert.deepEqual(h.displays.at(-1), {key: h.selectionTargets[0].key, polygon: lassoPolygon, geometry: null, count: 3, label: "Parcels"});
+  assert.deepEqual(h.displays.at(-1), {key: h.selectionTargets[0].key, polygon: lassoPolygon, geometry: null, count: 3, label: "Parcels", report: "3 matched"});
   h.controller.close();
   h.controller.showResult(2);
   assert.equal(h.currentObservationChanges.at(-1).featureId, ids[2]);
@@ -530,9 +531,17 @@ test("Inspect one feature follows the lassoed road by native ID without moving t
   const target = h.selectionTargets[0];
   target.label = "Global Roads";
   await h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
+  assert.equal(h.highlights.length, 0, "Drawing alone does not focus a road");
+  h.controller.setDetailsActive(true);
   const first = h.highlights.at(-1);
   assert.deepEqual(first?.feature, roads[1], "The first inspected road is highlighted above the selection");
   assert.equal(first.options.interactive, false);
+  assert.equal(first.label, "Coast Road");
+  assert.equal(h.documentContext.querySelector("#open-vector-feature-profile").hidden, true,
+    "Lasso inspection only offers navigation and zoom alongside attributes");
+  h.controller.inspectLassoFeature(12);
+  assert.equal(h.currentObservationChanges.at(-1).properties.name, "Market Road");
+  h.controller.inspectLassoFeature(7);
   const next = h.documentContext.querySelector("#next-vector-feature");
   const previous = h.documentContext.querySelector("#previous-vector-feature");
   next.focus();
@@ -551,6 +560,8 @@ test("Inspect one feature follows the lassoed road by native ID without moving t
   assert.deepEqual(h.highlights.at(-1).feature, roads[1]);
   assert.deepEqual(h.featureZoomRequests, []);
   assert.deepEqual(h.displays.at(-1).geometry.features, roads);
+  h.controller.setDetailsActive(false);
+  assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), false, "Back removes the single-road emphasis");
   h.controller.clearSelection();
   assert.equal(h.leafletMap.hasLayer(h.highlights.at(-1)), false);
 });
@@ -630,6 +641,7 @@ test("renaming Lasso layers refreshes active and restored status without another
       await h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
     }
     const completedReads = reads;
+    h.controller.setDetailsActive(true);
     original.label = h.targets[0].label = "Renamed parcels";
     h.controller.syncVisibleLayers();
     assert.match(h.selectionHistory.entries[1].label, /Lasso · Renamed parcels/);
@@ -1040,11 +1052,11 @@ test("the inspector heading follows returned IDs and clears with the results", a
   const next = h.documentContext.querySelector("#next-vector-feature");
 
   await h.controller.inspect(inspectionEvent(12, 24));
-  assert.equal(heading.textContent, `Feature inspector (FID ${qualifiedId})`);
+  assert.equal(heading.textContent, `Feature ${qualifiedId}`);
   assert.equal(heading.title, heading.textContent);
 
   next.dispatchEvent(new Event("click"));
-  assert.equal(heading.textContent, "Feature inspector (FID 0)");
+  assert.equal(heading.textContent, "Feature 0");
   assert.equal(heading.title, heading.textContent);
 
   next.dispatchEvent(new Event("click"));
@@ -1052,7 +1064,7 @@ test("the inspector heading follows returned IDs and clears with the results", a
   assert.equal(heading.title, heading.textContent);
 
   previous.dispatchEvent(new Event("click"));
-  assert.equal(heading.textContent, "Feature inspector (FID 0)");
+  assert.equal(heading.textContent, "Feature 0");
   assert.equal(heading.title, heading.textContent);
 
   const plottedFeature = h.currentObservationChanges.at(-1);
@@ -1060,7 +1072,7 @@ test("the inspector heading follows returned IDs and clears with the results", a
     .dispatchEvent(new Event("click"));
   assert.equal(h.documentContext.querySelector("#vector-feature-inspector").hidden, true);
   assert.equal(h.currentObservationChanges.at(-1), plottedFeature, "closing Features keeps the plotted observation");
-  assert.equal(heading.textContent, "Feature inspector (FID 0)", "Closing details retains the selection used by plots");
+  assert.equal(heading.textContent, "Feature 0", "Closing details retains the selection used by plots");
   assert.equal(h.controller.results.length, 3);
   h.controller.showResult(0);
   assert.equal(h.currentObservationChanges.at(-1).featureId, qualifiedId);
@@ -1152,7 +1164,7 @@ test("inspector queries composed visible targets and navigates overlapping featu
   assert.deepEqual(requestedLayers, ["eolab:parcels"]);
   assert.deepEqual(requestedProperties, ["name,rank"]);
   assert.equal(h.documentContext.querySelector("#vector-feature-status").textContent,
-    "2 features found in under 0.1 s.");
+    "2 features found.");
   assert.equal(h.documentContext.querySelector("#vector-feature-layer").textContent,
     "Parcels");
   assert.equal(h.documentContext.querySelector("#vector-feature-position").textContent,
@@ -1170,7 +1182,7 @@ test("inspector queries composed visible targets and navigates overlapping featu
   );
   assert.equal(
     h.documentContext.querySelector("#vector-time-series-action-help").textContent,
-    "Compare numeric fields across the selected features.",
+    "Compare numeric fields.",
   );
   h.documentContext.querySelector("#open-vector-time-series")
     .dispatchEvent(new Event("click"));
@@ -1273,8 +1285,7 @@ test("inspector presents out-of-order layer results progressively in map order",
   );
   assert.equal(
     h.documentContext.querySelector("#vector-feature-status").textContent,
-    "1 feature found; 1 of 2 vector layers inspected in 0.4 s; " +
-      "waiting for 1 more…",
+    "1 feature found · 1 of 2 layers inspected…",
   );
   assert.deepEqual(
     h.sampleChanges.map((sample) => sample.state),
@@ -1302,7 +1313,7 @@ test("inspector presents out-of-order layer results progressively in map order",
   );
   assert.equal(
     h.documentContext.querySelector("#vector-feature-status").textContent,
-    "2 features found in 1.2 s.",
+    "2 features found.",
   );
   assert.deepEqual(
     h.sampleChanges.at(-1).observations.map((observation) =>
@@ -1338,6 +1349,7 @@ test("current numeric feature actions publish separate plotting intents", async 
   const selectedButton = h.documentContext.querySelector(
     "#open-vector-time-series",
   );
+  assert.equal(profileButton.hidden, false);
   assert.equal(profileButton.disabled, false);
   assert.equal(selectedButton.disabled, false);
   profileButton.dispatchEvent(new Event("click"));
@@ -1384,7 +1396,7 @@ test("an empty click closes the transient inspection progress", async () => {
   );
   assert.equal(
     h.documentContext.querySelector("#vector-feature-status").textContent,
-    "Click the map to inspect visible vector features.",
+    "No vector feature was found at that location.",
   );
   assert.deepEqual(
     h.sampleChanges.map((sample) => [sample.state, sample.message]),
@@ -1453,7 +1465,7 @@ test("an actionable inspection failure still opens the inspector", async () => {
   );
   assert.equal(
     h.documentContext.querySelector("#vector-feature-status").textContent,
-    "GeoServer is warming up. Inspection finished in under 0.1 s.",
+    "GeoServer is warming up.",
   );
   assert.equal(h.sampleChanges.at(-1).state, "empty");
 });
@@ -1744,7 +1756,7 @@ test("a newer click owns presentation and closing does not disable later inspect
   });
   await Promise.all([first, second]);
   assert.equal(h.documentContext.querySelector("#vector-feature-status").textContent,
-    "1 feature found in under 0.1 s.");
+    "1 feature found.");
 
   h.documentContext.querySelector("#close-vector-inspector")
     .dispatchEvent(new Event("click"));
@@ -1902,13 +1914,13 @@ test("unavailable feature location keeps attributes and explains the rejected zo
   zoom.dispatchEvent(new Event("click"));
   assert.equal(zoom.disabled, true);
   assert.equal(h.documentContext.querySelector("#vector-feature-status").textContent,
-    "Feature location is unavailable. The map has not moved.");
+    "Feature location is unavailable.");
   assert.equal(h.currentObservationChanges.at(-1).properties.name, "Selected parcel");
   h.targets[0] = {...h.targets[0], label: "Renamed parcels"};
   h.controller.syncVisibleLayers();
   assert.equal(zoom.disabled, true);
   assert.equal(h.documentContext.querySelector("#vector-feature-status").textContent,
-    "Feature location is unavailable. The map has not moved.");
+    "Feature location is unavailable.");
   h.controller.destroy();
 });
 
@@ -1928,9 +1940,44 @@ test("paging away from a feature without bounds clears obsolete zoom failure tex
   zoom.dispatchEvent(new Event("click"));
   assert.match(status.textContent, /unavailable/);
   h.controller.navigateResult("next");
-  assert.equal(status.textContent, "2 features found in under 0.1 s.");
+  assert.equal(status.textContent, "2 features found.");
   assert.equal(zoom.disabled, false);
   zoom.dispatchEvent(new Event("click"));
-  assert.equal(status.textContent, "2 features found in under 0.1 s.");
+  assert.equal(status.textContent, "2 features found.");
   h.controller.destroy();
+});
+
+test("repeated lassos change exact membership, retain the filter and undo a clear", async t => {
+  const big = "9007199254740993";
+  const batches = [["2", big], ["2", "5"], ["2", "9"], ["5"], []];
+  const h = createFixture(async () => {
+    const ids = batches.shift();
+    return Response.json({featureIds: ids, matched: ids.length, fullyInside: Math.min(1, ids.length),
+      features: ids.map(id => ({id, properties: {name: "Road " + id}})),
+      geometry: {type: "FeatureCollection", features: ids.map(id => ({type: "Feature", id,
+        properties: {}, geometry: {type: "LineString", coordinates: [[0, 0], [1, 1]]}}))}});
+  });
+  t.after(() => h.controller.destroy());
+  const target = h.selectionTargets[0];
+  target.selection.filter = {enabled: true, rules: [{field: "kind", value: "road"}]};
+  const signal = new AbortController().signal;
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "replace");
+  assert.match(h.displays.at(-1).report, /1 fully inside · 1 crossing/);
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "add");
+  assert.deepEqual(h.sampleChanges.at(-1).selection.filter, {...target.selection.filter, featureIds: ["2", big, "5"]});
+  assert.match(h.displays.at(-1).report, /1 added/);
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "remove");
+  assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, [big, "5"]);
+  assert.deepEqual(h.displays.at(-1).geometry.features.map(f => f.id), [big, "5"]);
+  assert.equal(target.selection.filter.featureIds, undefined);
+  h.controller.resetLasso(target);
+  assert.equal(h.displays.at(-1).count, 0);
+  h.controller.navigateSelection("previous");
+  assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, [big, "5"]);
+  h.controller.navigateSelection("next");
+  assert.equal(h.displays.at(-1).count, 0);
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "replace");
+  assert.equal(h.displays.at(-1).report, "1 fully inside");
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "replace");
+  assert.equal(h.displays.at(-1).report, "0 matched");
 });

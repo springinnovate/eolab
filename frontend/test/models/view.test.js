@@ -25,28 +25,28 @@ test("run detail distinguishes queue wait, elapsed calculation and time to all r
     const saved = job({createdAt: start, completionEstimate: {lowerSeconds: 18, upperSeconds: 34}});
     Object.assign(h.state, {page: "run", selectedRun: saved.jobId, runs: [saved]});
     h.view.render(h.state);
-    assert.match(h.view.run.estimate.textContent, /In queue \d+ sec\. Once started, about 18–34 seconds until results are ready/);
+    assert.match(h.view.run.estimate.textContent, /In queue \d+ sec\. About 18–34 seconds after the run starts/);
     saved.status = "running";
     saved.progress = {phase: "preparing_rasters", completed: 8, total: 8, stages: [{startedAt: start}]};
     h.view.render(h.state);
-    assert.match(h.view.run.estimate.textContent, /Elapsed \d+ sec\. About 18–34 seconds until results are ready/);
+    assert.match(h.view.run.estimate.textContent, /Elapsed \d+ sec\. About 18–34 seconds left/);
     h.view.run = null;
     h.view.render(h.state);
     assert.match(h.view.run.estimate.textContent, /18–34 seconds/);
     for (const status of ["queued", "running"]) {
         saved.status = status;
-        const prefix = status === "queued" ? "Once started, results" : "Results";
+        const suffix = status === "queued" ? " after the run starts." : " left.";
         for (const [upperSeconds, maximum] of [[59, "59 seconds"], [60, "1 minute"], [61, "2 minutes"],
             [3599, "60 minutes"], [3600, "1 hour"], [3601, "2 hours"]]) {
             saved.completionEstimate = {lowerSeconds: 0, upperSeconds};
             h.view.run = null;
             h.view.render(h.state);
-            assert.ok(h.view.run.estimate.textContent.endsWith(`${prefix} are expected within ${maximum}.`),
+            assert.ok(h.view.run.estimate.textContent.endsWith(`Within ${maximum}${suffix}`),
                 h.view.run.estimate.textContent);
         }
     }
     saved.completionEstimate = {lowerSeconds: null, upperSeconds: null}; h.view.render(h.state);
-    assert.match(h.view.run.estimate.textContent, /Estimating time until results are ready…/);
+    assert.match(h.view.run.estimate.textContent, /Elapsed \d+ sec\./);
     for (const status of ["cancelling", "failed", "cancelled", "ready"]) {
         saved.status = status; h.view.render(h.state); assert.equal(h.view.run.estimate.hidden, true);
     }
@@ -86,8 +86,8 @@ test("setup and saved runs share a collapsed recipe disclosure with their existi
         const setup = h.view.setup.details;
         assert.equal(setup.root.children[0].textContent, "Tool definition (YAML)");
         assert.equal(Boolean(setup.root.open), false);
-        assert.equal(setup.preview.textContent, "View tool definition (YAML)");
-        assert.equal(setup.model.textContent, "Download tool definition (YAML)");
+        assert.equal(setup.preview.textContent, "View definition");
+        assert.equal(setup.model.textContent, "Download definition");
         assert.equal(setup.model.href, `/api/processing/models/${recipe.id}/versions/${recipe.version}/yaml`);
         assert.equal(setup.run.hidden, true);
         assert.equal(h.view.setup.fields.querySelectorAll("p").some(node => node.textContent.includes("uses the choices shown here")), false);
@@ -105,7 +105,7 @@ test("setup and saved runs share a collapsed recipe disclosure with their existi
         assert.equal(run.model.hidden, false); assert.equal(run.run.hidden, false);
         assert.equal(run.model.href, `/api/processing/jobs/${saved.jobId}/model-yaml`);
         assert.equal(run.run.href, `/api/processing/jobs/${saved.jobId}/run-yaml`);
-        assert.equal(run.run.textContent, "Download run record (YAML)");
+        assert.equal(run.run.textContent, "Download run record");
         run.preview.dispatchEvent(new Event("click")); assert.equal(h.actions.at(-1)[0], "Yaml");
         run.root.open = true; saved.progress.completed = 2; h.view.render(h.state);
         assert.equal(h.view.run.details, run); assert.equal(run.root.open, true);
@@ -177,8 +177,8 @@ test("raster choices separate map layers from completed runs and explain unavail
     assert.equal(h.view.setup.inputs.raster.reason.hidden, false);
     assert.match(h.view.setup.inputs.raster.reason.textContent, /no longer available/);
     h.state.draft.inputs.raster.raster = null; h.view.render(h.state);
-    assert.match(h.view.setup.inputs.raster.reason.textContent, /Choose a raster from Map layers/);
-    assert.match(h.view.setup.inputs.raster.reason.textContent, /View runs.*Show on map/);
+    assert.equal(h.view.setup.inputs.raster.reason.textContent, "");
+    assert.equal(h.view.setup.inputs.raster.reason.hidden, true);
 });
 
 test("run history keeps its order and focused button when other runs appear or disappear", () => {
@@ -202,7 +202,7 @@ test("run history keeps its order and focused button when other runs appear or d
     assert.deepEqual(h.actions.at(-1), ["Run", second.jobId]);
     h.state.runs = []; h.view.render(h.state);
     assert.equal(h.view.elements["runs-list"].children.length, 0);
-    assert.match(h.view.elements["runs-status"].textContent, /No data tool runs/);
+    assert.match(h.view.elements["runs-status"].textContent, /No runs in this browser/);
 });
 
 test("tool rows and run cards retain native buttons and focus without rewriting hidden cards during search", t => {
@@ -216,11 +216,11 @@ test("tool rows and run cards retain native buttons and focus without rewriting 
 
     h.state.page = "library"; h.view.render(h.state);
     assert.doesNotMatch(SUMMARY_MARKUP, /<button\b[^>]*>\s*Refresh library\s*<\/button>/i);
-    const libraryButton = h.view.elements["library-items"].children[0];
+    const libraryButton = h.view.elements["library-items"].querySelector("button");
     descriptionReads = 0;
     libraryButton.focus(); h.view.render(h.state);
     assert.equal(descriptionReads, 0, "an unrelated render must not rescan the installed recipes");
-    assert.equal(h.view.elements["library-items"].children[0], libraryButton);
+    assert.equal(h.view.elements["library-items"].querySelector("button"), libraryButton);
     assert.equal(h.doc.activeElement, libraryButton);
     const cardAttributes = t.mock.method(runCard.button, "setAttribute");
     // The fixture uses plain properties for text and title. Catch even writes of the same value.
@@ -237,30 +237,106 @@ test("tool rows and run cards retain native buttons and focus without rewriting 
     assert.deepEqual(h.actions, [["Run", run.jobId], ["Choose", model]]);
 });
 
-test("raster creation leads matching tools without changing discovery order or selecting a tool", () => {
+test("the period map leads Time series without changing discovery order or selecting a tool", () => {
     const h = fixture();
     const period = {...model, id: "temporal-period-map", title: "Create a raster from a time series"};
     const library = [model, clipModel, period, seriesModel];
     Object.assign(h.state, {page: "library", library});
     h.view.render(h.state);
     /** @return {string[]} Tool titles in their displayed order. */
-    const titles = () => h.view.elements["library-items"].children.map(button => button.children[0].children[0].textContent);
-    assert.deepEqual(titles(), [period.title, model.title, clipModel.title, seriesModel.title]);
+    const titles = () => h.view.elements["library-items"].querySelectorAll("strong").map(label => label.textContent);
+    const periodName = "Map a statistic for a period";
+    assert.deepEqual(titles(), [periodName, model.title, clipModel.title, seriesModel.title]);
     assert.deepEqual(h.state.library, library);
     assert.deepEqual(library.map(item => item.id), [model.id, clipModel.id, period.id, seriesModel.id]);
     assert.equal(h.actions.length, 0);
     h.state.query = "SCALAR"; h.view.render(h.state);
-    assert.deepEqual(titles(), [period.title, model.title, seriesModel.title]);
+    assert.deepEqual(titles(), [periodName, model.title, seriesModel.title]);
     h.state.query = clipModel.title; h.view.render(h.state);
     assert.deepEqual(titles(), [clipModel.title]);
     h.state.query = "no matching tool"; h.view.render(h.state);
     assert.deepEqual(titles(), []);
     assert.equal(h.view.elements["library-status"].textContent, "No matching tools.");
     h.state.query = ""; h.view.render(h.state);
-    const choose = h.view.elements["library-items"].children[0];
-    assert.equal(choose.getAttribute("aria-label"), `Set up ${period.title}`);
+    const choose = h.view.elements["library-items"].querySelector("button");
+    assert.equal(choose.getAttribute("aria-label"), `Set up ${periodName}`);
     choose.dispatchEvent(new Event("click"));
     assert.deepEqual(h.actions, [["Choose", period]]);
+});
+
+test("watershed and forest searches lead with the relevant calculations before incidental examples", () => {
+    const h = fixture();
+    const flow = {...model, id: "polygon-flow-area", title: "Upstream and downstream area"};
+    const forest = {...model, id: "storm-runoff", version: "2.0.0", title: "Compare storm runoff with a forest scenario"};
+    const example = {...model, version: "1.1.0", description: "Average elevation within a watershed."};
+    Object.assign(h.state, {page: "library", library: [example, forest, flow], query: "watershed"});
+    h.view.render(h.state);
+    const library = h.view.elements["library-items"];
+    const choices = library.querySelectorAll("button");
+    assert.equal(choices.length, 2);
+    choices[0].click();
+    assert.deepEqual(h.actions.at(-1), ["Choose", flow]);
+    choices[1].click();
+    assert.deepEqual(h.actions.at(-1), ["Choose", example]);
+    for (const query of ["watersheds", "flow direction"]) {
+        h.state.query = query;
+        h.view.render(h.state);
+        assert.deepEqual(library.querySelectorAll("strong").map(node => node.textContent), ["Trace water flow"]);
+    }
+    h.state.query = "  FoReSt ";
+    h.view.render(h.state);
+    assert.equal(library.querySelectorAll("button").length, 1);
+    library.querySelector("button").click();
+    assert.deepEqual(h.actions.at(-1), ["Choose", forest]);
+    h.view.elements.query.value = h.state.query = "no matches";
+    h.view.render(h.state);
+    const reset = h.view.elements["show-all-tools"];
+    assert.equal(reset.hidden, false);
+    reset.click();
+    assert.deepEqual(h.actions.at(-1), ["Query", ""]);
+    assert.equal(h.view.elements.query.value, "");
+    assert.equal(h.doc.activeElement, h.view.elements.query);
+    h.state.library = [];
+    h.view.render(h.state);
+    assert.equal(reset.hidden, true);
+});
+
+test("a combined area and separate polygons have distinct examples and respect the offered library", () => {
+    const h = fixture();
+    const combined = {...model, version: "1.1.0"};
+    const separate = {...model, id: "polygon-raster-statistics", title: "Statistics for each polygon"};
+    Object.assign(h.state, {page: "library", library: [separate, combined],
+        draft: createModelDraft(combined, {rasters: [raster], area}, "combined")});
+    h.view.render(h.state);
+    const items = h.view.elements["library-items"], topic = items.querySelector("details");
+    assert.equal(h.view.elements["library-count"].textContent, "2 tools");
+    assert.deepEqual(items.querySelectorAll("summary").map(node => node.textContent), ["Raster & polygon calculations"]);
+    const choices = items.querySelectorAll("button");
+    assert.deepEqual(choices.map(node => node.querySelector("strong").textContent),
+        ["One statistic for the whole area", "Statistics for each polygon"]);
+    assert.deepEqual(choices.map(node => node.querySelector("use").getAttribute("href").split("#")[1]),
+        [combined.id, separate.id]);
+    assert.equal(choices[1].querySelector("small").textContent, "CSV with one row per polygon");
+    topic.open = false; topic.dispatchEvent(new Event("toggle"));
+    h.state.query = "polygon"; h.view.render(h.state);
+    assert.equal(items.querySelector("details").open, true);
+    h.state.query = ""; h.view.render(h.state);
+    assert.equal(items.querySelector("details").open, false);
+
+    h.state.page = "setup"; h.view.render(h.state);
+    const {fields, label} = h.view.setup;
+    const [description, comparison] = fields.querySelectorAll("details");
+    assert.equal(description.querySelector("p").textContent, combined.description);
+    assert.match(fields.querySelector("figcaption").textContent, /12, 18 and 12.*42/);
+    assert.equal(comparison.hidden, false);
+    label.focus();
+    comparison.open = true;
+    h.state.library = [combined]; h.view.render(h.state);
+    assert.equal(comparison.hidden, true);
+    assert.equal(h.doc.activeElement, label);
+    assert.equal(h.view.setup.fields, fields);
+    assert.equal(h.view.elements["library-count"].hidden, true);
+    assert.equal(h.actions.length, 0);
 });
 
 test("tool rows describe their task and the description remains searchable and visible in setup", () => {
@@ -277,7 +353,7 @@ test("tool rows describe their task and the description remains searchable and v
     Object.assign(h.state, {page: "library", library: [recipe], query: "EQUAL WEIGHT",
         draft: createModelDraft(recipe, {rasters: [raster], area}, "compact-card")});
     h.view.render(h.state);
-    const choices = h.view.elements["library-items"].children;
+    const choices = h.view.elements["library-items"].querySelectorAll("button");
     assert.equal(choices.length, 1);
     assert.deepEqual(choices[0].children[0].children.map(node => node.textContent), [recipe.title, recipe.description]);
     choices[0].dispatchEvent(new Event("click"));
@@ -320,7 +396,7 @@ test("run renewal and deletion have explicit scope, confirmation and busy feedba
     confirm.focus(); confirm.dispatchEvent(new Event("click")); assert.equal(h.actions.at(-1)[0], "ConfirmDelete");
     h.state.actionBusy = true; h.view.render(h.state);
     assert.equal(h.view.run.confirm.disabled, true); assert.equal(h.view.run.renew.disabled, true);
-    assert.equal(h.view.run.keep.disabled, true); assert.equal(h.view.run.confirm.textContent, "Please wait…");
+    assert.equal(h.view.run.keep.disabled, true); assert.equal(h.view.run.confirm.textContent, "Deleting…");
     assert.equal(h.view.run.confirmation.getAttribute("aria-busy"), "true");
     assert.equal(h.view.run.confirm, confirm); assert.equal(h.view.run.keep, keep);
     Object.assign(h.state, {actionBusy: false, error: "Deletion could not be confirmed: Offline"}); h.view.render(h.state);
@@ -370,7 +446,7 @@ test("all model controls exist in production markup and progress retains field f
     h.state.runs = [job({status: "running", progress: {phase: "calculating", completed: 5, total: 10, unit: "blocks"}})];
     h.view.render(h.state);
     assert.equal(h.doc.activeElement, field); assert.equal(field.value, "mean(a)"); assert.equal(h.view.setup.parameters.summary, field);
-    assert.match(h.view.setup.inputs.area.areaDescription.textContent, /Box/);
+    assert.match(h.view.setup.inputs.area.areaDescription.textContent, /Sampling box/);
     assert.match(h.view.setup.inputs.area.areaDescription.textContent, /W 0\.0000°/);
 });
 
@@ -612,11 +688,11 @@ test("run and history progress render descriptions as text and keep unknown tota
 test("area choices use histogram terminology and follow the map without Update controls", () => {
     const h = fixture();
     const labels = () => h.view.setup.inputs.area.source.children.map(option => option.textContent);
-    assert.deepEqual(labels(), ["Choose an area…", "Whole raster", "Visible map area", "Sampling box"]);
+    assert.deepEqual(labels(), ["Choose an area…", "Entire raster", "Visible map area", "Sampling box"]);
     assert.equal(h.view.setup.bounds, undefined); assert.equal(h.view.setup.updateArea, undefined);
-    assert.match(h.view.setup.inputs.area.mapHelp.textContent, /sampling box shown in Histograms/);
+    assert.match(h.view.setup.inputs.area.mapHelp.textContent, /Raster histogram to move the box/);
     h.state.draft.inputs.area.areaOrigin = "run"; h.state.draft.inputs.area.areaMode = "captured"; h.view.render(h.state);
-    assert.equal(labels().at(-1), "Area from original run"); assert.match(h.view.setup.inputs.area.mapHelp.textContent, /exact area from the original run/);
+    assert.equal(labels().at(-1), "Area from original run"); assert.match(h.view.setup.inputs.area.mapHelp.textContent, /Uses the original area/);
     h.state.draft = createModelDraft(model, {rasters: [raster]}, "no-selected-area"); h.view.render(h.state);
     assert.ok(labels().includes("Sampling box"));
     assert.equal(h.view.setup.inputs.area.source.value, "whole");
@@ -626,7 +702,7 @@ test("area choices use histogram terminology and follow the map without Update c
     assert.equal(h.view.setup.inputs.area.areaDescription.textContent, "Area check failed.");
     h.state.draft.inputs.area.selectionError = "";
     h.state.draft.inputs.area.areaMode = "viewport"; h.state.draft.inputs.area.area = area; h.view.render(h.state);
-    assert.equal(h.view.setup.run.disabled, false); assert.match(h.view.setup.inputs.area.mapHelp.textContent, /Pan or zoom/);
+    assert.equal(h.view.setup.run.disabled, false); assert.match(h.view.setup.inputs.area.mapHelp.textContent, /visible when you choose Run tool/);
     assert.equal(h.view.setup.inputs.area.areaDescription.hidden, false);
     h.state.draft.inputs.area.area = null; h.view.render(h.state); assert.equal(h.view.setup.run.disabled, true);
 });
@@ -651,14 +727,14 @@ test("setup explains how to add a missing raster", () => {
     assert.equal(h.view.setup.inputs.raster.reason.hidden, true);
     assert.equal(h.view.setup.inputs.raster.reason.textContent, "");
     assert.equal(h.view.setup.fields.querySelectorAll("p").find(node => node.id === "models-run-name-help").textContent,
-        "All results share this name and the date and time of the run.");
+        "Results use this name and the run date and time.");
     h.state.draft = createModelDraft(model, {}, "empty-map"); h.view.render(h.state);
     assert.match(h.view.setup.inputs.raster.reason.textContent, /Add a raster to Map layers/);
-    assert.match(h.view.setup.inputs.raster.reason.textContent, /View runs.*Show on map/);
+    assert.match(h.view.setup.inputs.raster.reason.textContent, /add a result from View runs/);
     assert.equal(h.view.setup.inputs.raster.reason.hidden, false);
     assert.equal(h.view.setup.run.disabled, true);
     h.state.draft.sources = [raster]; h.view.render(h.state);
-    assert.match(h.view.setup.inputs.raster.reason.textContent, /Choose a raster from Map layers/);
+    assert.equal(h.view.setup.inputs.raster.reason.hidden, true);
 });
 
 
@@ -669,9 +745,9 @@ test("vector checks leave Edit filter available and show selection errors next t
     draft.inputs.area.area = null; draft.inputs.area.selecting = true; h.view.render(h.state);
     assert.equal(h.view.setup.inputs.area.editFilter.textContent, "Edit filter");
     assert.equal(h.view.setup.inputs.area.editFilter.disabled, false);
-    assert.match(h.view.setup.inputs.area.selectedCount.textContent, /Checking selected features/);
+    assert.match(h.view.setup.inputs.area.selectedCount.textContent, /Counting features/);
     assert.equal(h.view.setup.inputs.area.vectorStatus.getAttribute("role"), "status");
-    assert.match(h.view.setup.inputs.area.vectorStatus.textContent, /You can edit the filter while this check runs/);
+    assert.equal(h.view.setup.inputs.area.vectorStatus.textContent, "");
     assert.equal(h.view.setup.run.disabled, true);
     draft.inputs.area.selecting = false; draft.inputs.area.selectionError = "Could not read this layer."; h.view.render(h.state);
     assert.equal(h.view.setup.inputs.area.vectorStatus.textContent, "Could not read this layer.");
@@ -747,7 +823,7 @@ test("time-series runs show saved coverage, their statistic and the ordinary CSV
     const card = h.view.run.result.children[0];
     assert.equal(card.className, "models-result");
     const text = card.children.map(node => node.textContent);
-    for (const value of ["Area time series", "series.csv", "Statistic: Mean", "Units: K", "Observations in this run: 3",
+    for (const value of ["Area time series", "series.csv", "Statistic: Mean", "Units: K", "Observations: 3",
         "First observation: 2000-01-01 00:00:00 UTC", "Last observation: 2000-01-03 12:00:00 UTC"])
         assert.ok(text.includes(value), value);
     assert.ok(text.includes("The CSV contains each calculation's value and valid pixel count for every available observation."));
@@ -791,7 +867,7 @@ test("temporal recipes show UTC period fields and reuse area choices without an 
     assert.equal(h.view.setup.run.textContent, "Run tool");
     assert.equal(h.view.setup.run.disabled, false);
     assert.deepEqual(h.view.setup.inputs.region.source.children.map(option => option.textContent),
-        ["Choose an area…", "Whole raster", "Visible map area", "Sampling box"]);
+        ["Choose an area…", "Entire raster", "Visible map area", "Sampling box"]);
     assert.match(h.view.setup.inputs.region.mapHelp.textContent, /Run tool/);
     assert.equal(controls.period.startDate.type, "text"); assert.equal(controls.period.endDate.type, "text");
     assert.equal(controls.period.startDate.placeholder, "YYYY-MM-DD");
@@ -831,7 +907,7 @@ test("time entry modes expose only their own required fields and describe the ca
     assert.equal(controls.period.selectedMonth.children.length, 12);
     assert.equal(controls.period.firstDay.type, "text"); assert.equal(controls.period.lastDay.type, "text");
     assert.equal(controls.period.firstDay.value, "2020-01-01"); assert.equal(controls.period.lastDay.value, "2020-01-31");
-    assert.equal(controls.period.lastDay.parentNode.parentNode.children[0].textContent, "Last day (included) (YYYY-MM-DD)");
+    assert.equal(controls.period.lastDay.parentNode.parentNode.children[0].textContent, "Last day (included)");
     assert.equal(h.actions.length, 0);
 });
 
@@ -875,7 +951,7 @@ test("temporal validation and statistic settings remain local to the relevant co
     assert.match(controls.status.textContent, /end must be later/); assert.equal(h.view.setup.run.disabled, true);
     h.draft.temporal.endTime = "2020-02-01T00:00";
     h.draft.temporal.choices = {months: ["2020-01"], month: "2020-01", times: []}; h.view.render(h.state);
-    assert.match(controls.coverage.textContent, /No observations are available in this month/);
+    assert.match(controls.coverage.textContent, /No observations this month/);
     assert.equal(controls.useMonth.disabled, true); assert.equal(h.view.setup.run.disabled, false);
     h.draft.temporal.datesError = "Available dates could not be loaded. Try again."; h.view.render(h.state);
     assert.match(controls.coverage.textContent, /Available dates could not be loaded/);
@@ -903,8 +979,8 @@ test("area-series setup describes spatial statistics and complete overlapping in
     assert.equal(controls.statistic.parentNode.textContent, "Statistic");
     assert.ok(controls.variable.children.slice(1).every(option => !option.disabled));
     assert.deepEqual(controls.statistic.children.map(option => option.value), ["mean", "sum", "min", "max", "stdev", "count"]);
-    assert.match(controls.periodHelp.textContent, /start.*includ|at or after.*start/i);
-    assert.match(controls.periodHelp.textContent, /end.*exclud|before.*end/i);
+    assert.match(controls.periodHelp.textContent, /includes the start|at or after.*start/i);
+    assert.match(controls.periodHelp.textContent, /excludes the end|before.*end/i);
     assert.match(controls.reductionHelp.textContent, /equal weight/i);
     assert.match(controls.reductionHelp.textContent, /CSV/);
     assert.doesNotMatch(controls.reductionHelp.textContent, /second map/);
@@ -932,7 +1008,7 @@ test("precipitation controls explain duration totals and round changed dates vis
     assert.equal(controls.variable.children[2].disabled, false);
     assert.equal(controls.statistic.children.at(-1).textContent, "Total precipitation (mm)");
     assert.equal(controls.period.startTime.step, "3600"); assert.equal(controls.period.endTime.step, "3600");
-    assert.match(controls.periodHelp.textContent, /30 minutes rounds forward/);
+    assert.match(controls.periodHelp.textContent, /30 minutes rounded up/);
     assert.match(controls.availabilityHelp.textContent, /observation labels, not the boundaries/);
     assert.match(controls.reductionHelp.textContent, /seconds it covers within your dates/);
     assert.match(controls.reductionHelp.textContent, /partial interval.*rate stayed constant/);
@@ -951,7 +1027,7 @@ test("precipitation controls explain duration totals and round changed dates vis
     assert.deepEqual(h.actions.at(-1), ["TemporalEdit", {startTime: "2019-12-31T23:00"}]);
     h.draft.reduction.reducer = "mean"; h.view.render(h.state);
     assert.equal(controls.period.startTime.step, "any"); assert.equal(controls.period.endTime.step, "any");
-    assert.match(controls.periodHelp.textContent, /complete observation.*overlaps.*Dates are not rounded/);
+    assert.match(controls.periodHelp.textContent, /overlapping observation in full.*Dates stay exact/);
     assert.match(controls.reductionHelp.textContent, /equal weight.*Result units: kg m\*\*-2 s\*\*-1/);
     assert.doesNotMatch(controls.reductionHelp.textContent, /converted to mm/);
     assert.equal(h.actions.some(([action]) => action === "Submit"), false);

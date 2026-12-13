@@ -23,7 +23,7 @@ export class VectorFilterValuePicker {
         this.timer = null; this.request = null; this.active = -1; this.values = []; this.options = []; this.previousOffsets = [];
         const id = `vector-filter-values-${++nextPickerId}`;
         this.root = this.document.createElement("div"); this.root.className = "vector-filter-value-picker";
-        this.toggle = this.#button("Choose available value", () => {
+        this.toggle = this.#button("Choose a value", () => {
             if (!this.panel.hidden) { this.close(); return; }
             this.panel.hidden = false; this.toggle.setAttribute("aria-expanded", "true");
             this.search.setAttribute("aria-expanded", "true"); this.search.focus();
@@ -33,7 +33,7 @@ export class VectorFilterValuePicker {
         this.toggle.setAttribute("aria-expanded", "false"); this.toggle.setAttribute("aria-controls", id);
         this.panel = this.document.createElement("div"); this.panel.id = id; this.panel.hidden = true;
         this.search = this.document.createElement("input"); this.search.type = "text"; this.search.maxLength = 256;
-        this.search.placeholder = "Search available values";
+        this.search.placeholder = "Search values";
         this.search.setAttribute("aria-label", `Condition ${condition}: search available ${field} values`);
         this.search.setAttribute("role", "combobox"); this.search.setAttribute("aria-autocomplete", "list");
         this.search.setAttribute("aria-controls", `${id}-list`); this.search.setAttribute("aria-expanded", "false");
@@ -44,13 +44,13 @@ export class VectorFilterValuePicker {
         this.search.setAttribute("aria-describedby", this.status.id);
         this.previous = this.#button("Previous values", () => { void this.#load(this.previousOffsets.pop()); });
         this.next = this.#button("More values", () => { this.previousOffsets.push(this.offset); void this.#load(this.nextOffset); });
-        this.retry = this.#button("Retry values", () => { void this.#load(this.offset); });
+        this.retry = this.#button("Retry", () => { void this.#load(this.offset); });
         this.retry.hidden = true;
         this.panel.append(this.search, this.list, this.status, this.previous, this.next, this.retry);
         this.root.append(this.toggle, this.panel);
         this.search.addEventListener("input", () => {
             this.#cancel(); this.#clearOptions(); this.previousOffsets = [];
-            this.status.textContent = "Searching available values…";
+            this.status.textContent = "Searching values…";
             this.previous.disabled = this.next.disabled = true; this.retry.hidden = true;
             this.timer = this.setTimer(() => { this.timer = null; void this.#load(0); }, 200);
         });
@@ -108,7 +108,7 @@ export class VectorFilterValuePicker {
         this.#cancel(); this.#clearOptions(); this.offset = offset;
         const request = new AbortController(); this.request = request;
         this.previous.disabled = this.next.disabled = true; this.retry.hidden = true;
-        this.list.setAttribute("aria-busy", "true"); this.status.textContent = "Loading available values…";
+        this.list.setAttribute("aria-busy", "true"); this.status.textContent = "Loading values…";
         try {
             const page = await this.loadValues({ field: this.field, search: this.search.value, offset }, request.signal);
             if (request !== this.request || !this.isCurrent()) return;
@@ -125,10 +125,10 @@ export class VectorFilterValuePicker {
             this.list.replaceChildren(...this.options); this.list.scrollTop = 0;
             const unavailable = this.options.some(option => option.getAttribute("aria-disabled") === "true");
             this.status.textContent = page.values.length
-                ? `Values ${offset + 1}–${offset + page.values.length}. Choose one to set the condition.${unavailable ? " Dimmed values exceed the filter's text length or character limits." : ""}`
+                ? `Values ${offset + 1}–${offset + page.values.length}.${unavailable ? " Dimmed values exceed the filter's text length or character limits." : ""}`
                 : "No available values match. You can still enter a value directly.";
             if (page.truncated) {
-                this.status.textContent += " Only 255 values are available in this list. More values exist; enter a value directly to use one that is not listed.";
+                this.status.textContent += " Showing the first 255 values. Enter another value directly.";
             }
             this.previous.disabled = this.previousOffsets.length === 0; this.next.disabled = page.nextOffset === null;
         } catch (error) {

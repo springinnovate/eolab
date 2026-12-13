@@ -83,7 +83,7 @@ export class AnnotationDownloadDialog {
      */
     choose(defaultFilename, layerName) {
         this.result = null;
-        this.description.textContent = `Download all saved polygons from “${layerName}”.`;
+        this.description.textContent = `Download all saved polygons from “${layerName}”, including hidden ones. Unfinished edits are excluded.`;
         this.input.value = defaultFilename;
         this.input.removeAttribute("aria-invalid");
         this.error.textContent = "";

@@ -32,7 +32,7 @@ test("the point page retains clicked coordinates, exact raster states and only i
     page.setRasterSample({position: rasterPosition, samples});
     assert.equal(get("point-raster-results").classList.contains("point-single-raster"), false);
     assert.deepEqual(rowValues("point-raster-results"), [
-        ["Rain", "0 mm"], ["Land cover", "Wetland (2)"], ["Height", "NoData"], ["Neighboring tile", "Outside raster"], ["Unavailable raster", "Expired"],
+        ["Rain", "0 mm"], ["Land cover", "Wetland (2)"], ["Height", "No data"], ["Neighboring tile", "Outside raster"], ["Unavailable raster", "Expired"],
     ]);
     const county = {sourceId: "county", layerLabel: "Counties", geometryKind: "polygon", properties: {NAME: "Wetland"}};
     const park = {sourceId: "parks", layerLabel: "Parks", geometryKind: "polygon", properties: {name: "Reserve"}};

@@ -125,7 +125,7 @@ export class ModelOutputLayers {
                 const bbox = metadata.bbox;
                 if (vector && !bbox) throw new Error("This result contains no features to display. Download it to inspect the file.");
                 if (vector && (bbox[0] > bbox[2] || bbox[1] > bbox[3]))
-                    throw new Error("This result crosses unsupported map bounds.");
+                    throw new Error("Part of this result falls outside the map’s supported area.");
                 const presentation = this.outputPresentation(job.jobId, file);
                 const layerSource = vector ? {...metadata, name: presentation.label,
                     defaultNumericField: job.result?.name === file.name ? job.result.defaultNumericField : undefined} :

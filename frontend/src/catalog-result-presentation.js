@@ -156,7 +156,7 @@ export function buildCatalogResultPresentation(item, datasetType) {
         context,
         datasetType: normalizedDatasetType,
         fullTitle,
-        accessibleLabel: `More details for ${accessibleParts.join(", ")}`
+        accessibleLabel: `Details for ${accessibleParts.join(", ")}`
     };
 }
 

@@ -63,15 +63,17 @@ class _SourceLasso:
     domain: _Envelope | None
     to_wgs84: "ogr.GeomTransformer | None"
 
-    def intersects(self, geometry: BaseGeometry, wgs84_area: BaseGeometry) -> bool:
-        """Test a stored feature against the lasso, accounting for another longitude wrap.
+    def comparison_pair(
+        self, geometry: BaseGeometry, wgs84_area: BaseGeometry
+    ) -> tuple[BaseGeometry, BaseGeometry]:
+        """Choose one coordinate system for both intersection and full coverage.
 
         Args:
             geometry: Original normalized points, lines or polygons in source coordinates.
             wgs84_area: Original drawing for a feature outside the single-world domain.
 
         Returns:
-            Whether the feature touches or overlaps the lasso.
+            Lasso and feature in native coordinates, or WGS84 for a longitude wrap.
 
         Raises:
             fiona.errors.TransformError: A wrapped feature cannot be projected.
@@ -81,10 +83,8 @@ class _SourceLasso:
             west, south, east, north = geometry.bounds
             left, bottom, right, top = self.domain
             if west <= left or south <= bottom or east >= right or north >= top:
-                return wgs84_area.intersects(
-                    _transform_geometry(geometry, self.to_wgs84)
-                )
-        return self.polygon.intersects(geometry)
+                return wgs84_area, _transform_geometry(geometry, self.to_wgs84)
+        return self.polygon, geometry
 
 
 def _project_lasso(area: BaseGeometry, crs: fiona.crs.CRS) -> _SourceLasso | None:
@@ -303,6 +303,7 @@ def match_features(
     target: IntersectionLayer, boundaries: dict[str, IntersectionLayer], predicate: VectorFilter,
     drawing_properties: tuple[dict[str, str], ...] = (), *, limits: VectorReadLimits | None = VectorReadLimits(),
     required_area: BaseGeometry | None = None,
+    on_area_match: Callable[[bool], None] | None = None,
 ) -> FeatureMatches:
     """Evaluate polygon and field conditions against original target features.
 
@@ -318,6 +319,8 @@ def match_features(
         limits: Interactive read budgets or None for a retained calculation.
         required_area: Optional validated WGS84 area every selected feature must
             intersect, independently of Match all or Match any field conditions.
+        on_area_match: When requested, report whether the area covers each whole
+            match, including its boundary, before discarding the original geometry.
 
     Returns:
         Selected native IDs (zero-based positions for drawings) and a feature
@@ -382,15 +385,15 @@ def match_features(
                 if required_area is not None:
                     if geometry is None:
                         continue
-                    if source_lasso is not None:
-                        if not source_lasso.intersects(geometry, required_area):
-                            continue
-                        if indexes:
-                            geometry = _transform_geometry(
-                                geometry, source_lasso.to_wgs84
-                            )
-                    elif not required_area.intersects(geometry):
+                    area, candidate = (
+                        source_lasso.comparison_pair(geometry, required_area)
+                        if source_lasso is not None
+                        else (required_area, geometry)
+                    )
+                    if not area.intersects(candidate):
                         continue
+                    if source_lasso is not None and indexes:
+                        geometry = _transform_geometry(geometry, source_lasso.to_wgs84)
                 spatial = {
                     key: geometry is not None
                     and index.query(geometry, predicate="intersects").size > 0
@@ -401,6 +404,8 @@ def match_features(
                     drawing_properties[fid] if drawing_properties else properties,
                     spatial,
                 ):
+                    if required_area is not None and on_area_match is not None and fid not in ids:
+                        on_area_match(area.covers(candidate))
                     ids.add(fid)
         return FeatureMatches(ids=ids, total=total)
     except (fiona.errors.TransformError, GEOSException) as error:

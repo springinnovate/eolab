@@ -737,9 +737,9 @@ OPERATIONS = MappingProxyType(
                     ("preparing_habitat_references", "Preparing reference sites"),
                     (
                         "finalizing_habitat_outputs",
-                        "Closing model rasters and packaging diagnostics",
+                        "Saving rasters and diagnostics",
                     ),
-                    ("publishing_outputs", "Verifying and publishing output files"),
+                    ("publishing_outputs", "Checking and saving results"),
                     (
                         "Predicting raster windows",
                         "Calculating similarity to the reference sites",

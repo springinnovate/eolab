@@ -104,7 +104,7 @@ export class VectorCategoryCsvImport {
                 return row;
             }));
             this.controls.table.hidden = false;
-            this.controls.status.textContent = "Preview ready. Replace categories to apply; Other and No value colors are preserved.";
+            this.controls.status.textContent = "Other and No value colors are preserved.";
             this.controls.apply.disabled = false;
         } catch (error) {
             if (generation !== this.generation) return;

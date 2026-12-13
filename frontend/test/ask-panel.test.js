@@ -1,9 +1,22 @@
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {setImmediate as nextEvent} from "node:timers/promises";
 import {initializeAskPanel} from "../src/ask-panel.js";
 import {initializeCatalogKeyForm} from "../src/catalog-key-form.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
+
+test("Ask opens with guidance and separate controls for sending and resizing", async () => {
+    const markup = await readFile(new URL("../index.html", import.meta.url), "utf8");
+    const greeting = markup.match(/<div id="ask-greeting"[^>]*>([\s\S]*?)<\/div>/)?.[1];
+    assert.ok(greeting?.trim());
+    assert.doesNotMatch(greeting, /<button\b/);
+    const send = markup.match(/<button id="ask-send"[\s\S]*?<\/button>/)?.[0];
+    assert.match(send, /type="submit"/);
+    assert.match(send, /aria-label="Send question"/);
+    assert.match(send, /<svg aria-hidden="true"/);
+    assert.match(markup, /<button id="ask-resize" type="button"[^>]*aria-label="Resize [^"]*arrow keys"/);
+});
 
 /** Exercise the real key form and panel against deterministic same-origin replies.
  * @param {import("node:test").TestContext} context Restore the session transport after the test.
@@ -193,7 +206,7 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     assert.equal(get("ask-form").hidden, true);
     assert.equal(get("catalog-key-value").value, "");
     assert.match(get("catalog-key-groups").textContent, /basins/);
-    assert.match(get("catalog-key-status").textContent, /does not include Ask EOLabs/);
+    assert.match(get("catalog-key-status").textContent, /does not include Ask EOLab/);
     assert.equal(doc.activeElement, get("catalog-key-value"));
     get("catalog-key-value").value = "Ask key";
     get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
@@ -202,7 +215,7 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     assert.equal(doc.activeElement, get("ask-question"));
     get("catalog-key-open").click();
     await nextEvent();
-    assert.match(get("catalog-key-groups").textContent, /basins, Ask EOLabs/);
+    assert.match(get("catalog-key-groups").textContent, /basins, Ask EOLab/);
     panel.destroy();
 });
 
@@ -232,10 +245,10 @@ test("a late Ask check cannot dismiss a reopened Catalog dialog or move focus", 
     assert.equal(get("catalog-key-value").value, "Next key");
     get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
     await nextEvent();
-    assert.match(get("catalog-key-status").textContent, /Access remembered/);
+    assert.match(get("catalog-key-status").textContent, /Access saved/);
     assert.equal(get("catalog-key-dialog").open, true);
     get("catalog-key-forget").click();
     await nextEvent();
     assert.equal(get("catalog-key-forget").hidden, true);
-    assert.equal(get("catalog-key-status").textContent, "Catalog access ended.");
+    assert.equal(get("catalog-key-status").textContent, "Access keys forgotten in this browser.");
 });

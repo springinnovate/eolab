@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 42">
+  <!-- Schematic examples, all in the same 90 × 42 coordinate system. -->
+  <defs>
+    <path id="next" d="M42 21h11m-3-3 3 3-3 3" stroke="#516970" stroke-width="1.4"/>
+    <g id="terrain">
+      <rect x=".5" y=".5" width="89" height="41" rx="3" fill="#edf2e8"/>
+      <path stroke="#c6d5c5" stroke-width=".82" d="M1 12Q12 17 17 25T29 41M1 18Q9 21 13 29T21 41M1 26Q9 30 11 41
+        M48 1Q60 8 66 7T89 16M62 1Q78 2 89 9M38 41Q41 34 49 35T65 41M73 41Q70 34 81 29T89 23M81 41Q80 35 89 31"/>
+    </g>
+    <path id="tributaries" stroke-width="1.45" d="M17 4Q19 9 23 14M29 6Q25 11 31 16M12 31L21 27Q22 23 29 22L35 19
+      M9 20L17 23 21 27M20 32L21 27M41 7L38 13 38 20M52 8Q50 13 45 14L43 20M57 13L53 17 49 20
+      M34 27L43 25 48 20M55 18V24"/>
+    <path id="river" stroke-width="2.45" d="M5 8C14 8 15 15 23 14S32 19 38 20 49 19 55 24 61 28 66 27"/>
+    <path id="outflow" d="M66 27C74 25 74 33 81 33L89 35"/>
+    <g id="polygon-flow-area">
+      <use href="#terrain"/>
+      <use href="#tributaries" stroke="#509cc6"/>
+      <path d="M32 16 42 13 48 18 45 26 37 27 31 22Z" fill="#f4ad47" stroke="#96501c" stroke-width="1.2"/>
+      <use href="#river" stroke="#1474aa"/>
+      <use href="#outflow" stroke="#1474aa" stroke-width="2.5"/>
+      <path d="m23 11 3 3-3 3m41 7 3 3-3 3" stroke="#1474aa" stroke-width="1.7"/>
+    </g>
+    <g id="outlet-storm-runoff">
+      <use href="#terrain"/>
+      <path d="M3 8 10 3 18 6 25 2 37 6 49 3 58 8 64 16 61 21 66 27 57 31 49 29 40 31 31 29 23 36 13 35 5 29 9 22 3 16Z"
+        stroke="#509cc6" fill="#c7e5ed"/>
+      <path fill="#489568" d="M8 10 12 6 18 8 23 7 27 12 23 17 16 16 12 15ZM30 24 39 20 46 22 40 28 33 27ZM41 9 49 5 57 10 54 16 45 15Z"/>
+      <use href="#tributaries" stroke="#509cc6"/>
+      <use href="#river" stroke="#1474aa"/>
+      <use href="#outflow" stroke="#81979e" stroke-width="1.5"/>
+      <circle cx="66" cy="27" r="5" fill="#173d4b" stroke="#fff" stroke-width="1.7"/>
+      <circle cx="66" cy="27" r="2.65" fill="#f4ad47"/>
+    </g>
+    <g id="downstream-beneficiaries">
+      <use href="#terrain"/>
+      <path stroke="#81979e" opacity=".56" stroke-width="4" stroke-dasharray="4 3" stroke-linecap="butt"
+        d="M34 6h4M43 11h4M46 25h14M51 29h14M56 35h14M61 25h14M68 22h5M72 17h4M73 34h14M79 25h4M80 38h4M84 29h4"/>
+      <path d="M39 20C49 19 49 19 55 24S61 28 66 27C74 25 74 33 81 33L84 34" stroke="#b3d9d5" stroke-width="11"/>
+      <path d="M46 20h4M51 24h4M56 28h4M61 25h4M66 29h4M73 29h4M73 34h4M78 33h4" stroke="#24694a" stroke-width="4" stroke-linecap="butt"/>
+      <use href="#tributaries" stroke="#81979e"/>
+      <use href="#river" stroke="#81979e"/>
+      <path d="M39 20C49 19 49 19 55 24S61 28 66 27" stroke="#1474aa" stroke-width="2.4"/>
+      <use href="#outflow" stroke="#1474aa" stroke-width="2.4"/>
+      <rect x="34" y="15" width="10" height="10" rx="1" fill="#f4ad47" stroke="#96501c"/>
+    </g>
+    <g id="rain">
+      <rect y="1" width="37" height="39" rx="2" fill="#eaf4fa"/>
+      <path d="M5 4 3 9M12 4 10 9M19 4 17 9M26 4 24 9M33 4 31 9M4 12 2 17M32 12 30 17" stroke="#509cc6" stroke-width="1.35"/>
+    </g>
+    <g id="trees" stroke="#24694a" stroke-width="1.65">
+      <path d="M6 20v-6m-3 0C0 14 0 10 2 9 2 4 9 4 9 8 13 10 11 14 9 14ZM12 5l2-3 6 8h-3l5 7h-9m2 0v4"/>
+    </g>
+    <g id="storm-runoff">
+      <use href="#rain"/>
+      <path d="M11 12 9 17M18 12 16 17M25 12 23 17" stroke="#509cc6" stroke-width="1.35"/>
+      <path d="M0 24 37 31V40H0Z" fill="#efce8e"/>
+      <path d="M0 24 37 31M2 38 9 26M10 38 17 28M18 38 25 29M26 38 33 31" stroke="#b0843c" stroke-width="1.2"/>
+      <use href="#next" x="-3"/>
+      <use href="#rain" x="53"/>
+      <path d="M53 24 90 31V40H53Z" fill="#9dcd99"/>
+      <path d="M53 24 90 31M58 31l3 5m7-5 3 5m6-5 3 5" stroke="#24694a" stroke-width="1.25"/>
+      <use href="#trees" x="60" y="8"/>
+    </g>
+    <g id="monthly-aet">
+      <rect x=".5" y=".5" width="89" height="41" rx="3" fill="#eaf4fa"/>
+      <path d="M1 30H89V41H1Z" fill="#efce8e"/>
+      <path d="M1 29H54V34H1Z" fill="#9dcd99"/>
+      <use href="#trees" x="7" y="9"/>
+      <path d="M1 29H54M42 29V23Q34 24 35 18Q41 17 42 23Q41 16 49 16Q50 22 42 23" stroke="#24694a" stroke-width="1.25"/>
+      <path d="M18 9V2m-2.5 2.5L18 2l2.5 2.5M42 14V5m-2.5 2.5L42 5l2.5 2.5M63 27V13m-3 3 3-3 3 3M77 27V10m-3 3 3-3 3 3"
+        stroke="#1474aa" stroke-width="1.55"/>
+    </g>
+
+    <!-- The same three adjacent polygons feed the combined and per-polygon summaries. -->
+    <g id="polygons" stroke="#55727c" stroke-width=".95">
+      <path d="M1 7 18 3 15 17 5 21 1 15Z" fill="#b3d9d5"/>
+      <path d="M18 3 32 5 36 13 30 21 21 20 15 17Z" fill="#f0d597"/>
+      <path d="M5 21 15 17 21 20 30 21 36 28 28 37 14 39 6 31Z" fill="#b7cfe8"/>
+    </g>
+    <g id="totals" fill="#173d4b" font-size="7" text-anchor="middle">
+      <text x="9" y="14.5">12</text><text x="25" y="14.5">18</text><text x="20" y="31.5">12</text>
+    </g>
+    <g id="raster-summary">
+      <use href="#polygons"/><use href="#next"/>
+      <rect x="59" y="8" width="30" height="26" rx="3" fill="#f6f8f8" stroke="#81979e" stroke-width=".9"/>
+      <text x="74" y="26" font-size="16" fill="#173d4b" text-anchor="middle">42</text>
+    </g>
+    <g id="polygon-raster-statistics">
+      <use href="#polygons"/><use href="#next"/>
+      <rect x="60" y="1" width="29" height="13" rx="1.3" fill="#b3d9d5"/>
+      <rect x="60" y="14.5" width="29" height="13" rx="1.3" fill="#f0d597"/>
+      <rect x="60" y="28" width="29" height="13" rx="1.3" fill="#b7cfe8"/>
+      <g font-size="11" text-anchor="middle" fill="#173d4b">
+        <text x="74.5" y="11">12</text><text x="74.5" y="24.5">18</text><text x="74.5" y="38">12</text>
+      </g>
+    </g>
+    <g id="regions" stroke="#55727c" stroke-width=".95">
+      <path d="M1 7 18 3 32 5 36 13 30 21 21 20 15 17 5 21 1 15Z" fill="#b3d9d5"/>
+      <path d="M5 21 15 17 21 20 30 21 36 28 28 37 14 39 6 31Z" fill="#f0d597"/>
+    </g>
+    <g id="vector-summary">
+      <use href="#regions"/>
+      <path d="M18 3 15 17M21 20 18 38" stroke="#55727c"/>
+      <use href="#next" x="-2"/><use href="#regions" x="53"/>
+    </g>
+    <g id="temporal-area-series">
+      <use href="#regions"/><use href="#next" x="-1"/>
+      <path d="M59 9V34H85M65 24l6-6 6 5 8-10" stroke="#00619b" stroke-width="2.5"/>
+    </g>
+
+    <!-- Reuse the same pixel grid in the clipping, calculator and period examples. -->
+    <g id="pixels" stroke="#fff" stroke-width=".4">
+      <rect width="35" height="35" fill="#f0d597"/>
+      <path d="M0 0H7V14H0Z" fill="#efce8e"/>
+      <path d="M0 21H7V14H14V7H21V0H28V7H21V14H14V21H7V28H0ZM7 35V28H14V35ZM28 28H35V21H28ZM21 35H28V28H21Z" fill="#b3d9d5"/>
+      <path d="M28 0H35V21H28V28H21V35H14V28H7V21H14V14H21V7H28Z" fill="#9dcd99"/>
+      <path d="M28 7H35V14H28ZM21 14H28V21H21ZM14 21H21V28H14Z" fill="#489568"/>
+      <path d="M7 0V35M14 0V35M21 0V35M28 0V35M0 7H35M0 14H35M0 21H35M0 28H35"/>
+      <rect width="35" height="35" stroke="#81979e" stroke-width=".7"/>
+    </g>
+    <g id="stack">
+      <use href="#pixels" transform="translate(28 2) scale(-.76 .76)"/>
+      <use href="#pixels" transform="translate(6 34) scale(.76 -.76)"/>
+      <use href="#pixels" transform="translate(11 12) scale(.76)"/>
+    </g>
+    <g id="raster-calculator">
+      <use href="#stack"/><use href="#next"/>
+      <g stroke="#00619b" stroke-width="2.1">
+        <rect x="63" y="8" width="22" height="26" rx="3"/>
+        <path d="M68 14H80M68 20h.1m5.9 0h.1m5.9 0h.1M68 25h.1m5.9 0h.1m5.9 0v5M68 30h.1m5.9 0h.1"/>
+      </g>
+    </g>
+    <g id="raster-clip">
+      <use href="#pixels" x="1" y="3.5"/>
+      <rect x="8" y="10.5" width="21" height="21" stroke="#173d4b" stroke-width="1.6" stroke-dasharray="3 2"/>
+      <use href="#next"/>
+      <svg x="62" y="10.5" width="21" height="21" viewBox="7 7 21 21" overflow="hidden"><use href="#pixels"/></svg>
+      <path d="M62 7V30Q62 32 64 32H87M58 11H81Q83 11 83 13V36" stroke="#173d4b" stroke-width="2.2"/>
+    </g>
+    <g id="habitat-condition">
+      <use href="#pixels" x="1" y="3.5"/>
+      <g fill="#173d4b" stroke="#fff">
+        <circle cx="11" cy="13" r="2.8"/><circle cx="24" cy="19" r="2.8"/><circle cx="17" cy="29" r="2.8"/>
+      </g>
+      <use href="#next"/>
+      <use href="#pixels" transform="translate(59 6.5) scale(.83)"/>
+      <path d="M65 12.5h5.5V18H65ZM71 24h5.5v5.5H71Z" fill="#24694a"/>
+    </g>
+    <g id="temporal-period-map">
+      <use href="#temperatures" transform="translate(28 2) scale(-.88 .88)"/>
+      <use href="#temperatures" transform="translate(6 34) scale(.88 -.88)"/>
+      <use href="#temperatures" transform="translate(11 12) scale(.88)"/>
+      <use href="#next"/>
+      <rect x="59" y="6" width="30" height="30" fill="#f0d597"/>
+      <path d="M65 6h12v12H65ZM59 24H77V36H59ZM83 12h6v18h-6Z" fill="#f4ad47"/>
+      <use href="#grid" x="59" y="6"/>
+    </g>
+    <g id="grid" stroke="#fff" stroke-width=".45">
+      <path d="M6 0V30M12 0V30M18 0V30M24 0V30M0 6H30M0 12H30M0 18H30M0 24H30"/>
+      <rect width="30" height="30" stroke="#81979e" stroke-width=".7"/>
+    </g>
+    <g id="temperatures">
+      <rect width="30" height="30" fill="#509cc6"/>
+      <path d="M0 0H6V12H0Z" fill="#1474aa"/>
+      <path d="M0 18H6V12H12V6H18V0H30V24H24V30H6V24H0Z" fill="#b3d9d5"/>
+      <path d="M6 18H12V12H18V6H24V0H30V18H24V24H18V30H12V24H6Z" fill="#f0d597"/>
+      <path d="M12 18h6v6h-6ZM18 12h6v6h-6ZM24 6h6v6h-6Z" fill="#f4ad47"/>
+      <use href="#grid"/>
+    </g>
+  </defs>
+</svg>

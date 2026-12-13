@@ -14,7 +14,7 @@ test("status reports incomplete tiles accessibly and sends a targeted retry acti
     assert.equal(message.getAttribute("aria-atomic"), "true");
     view.update({ phase: "preparing", total: 0, loaded: 0, failed: 0 });
     assert.equal(root.hidden, false);
-    assert.match(message.textContent, /Preparing/);
+    assert.match(message.textContent, /Loading map layers/);
     view.update({ phase: "loading", total: 6, loaded: 2, failed: 0 });
     assert.equal(root.hidden, false);
     assert.match(message.textContent, /Loading.*2 of 6 visible tiles/);
@@ -37,7 +37,7 @@ test("status reports incomplete tiles accessibly and sends a targeted retry acti
     view.update({ phase: "error", total: 0, loaded: 0, failed: 0, message: "Try later." });
     assert.equal(root.hidden, false);
     assert.match(message.textContent, /Try later/);
-    assert.equal(button.textContent, "Retry map contents");
+    assert.equal(button.textContent, "Retry loading layers");
     view.update({ phase: "idle", total: 0, loaded: 0, failed: 0 });
     assert.equal(root.hidden, true);
     assert.deepEqual(calls.stoppedClicks, [root]);

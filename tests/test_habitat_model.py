@@ -597,7 +597,9 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
                     "parameters": parameters,
                 }
             )
-            with pytest.raises(ProcessingError, match="Refresh model setup") as failure:
+            with pytest.raises(
+                ProcessingError, match="Reopen it to use the latest settings"
+            ) as failure:
                 build_model_calculation_request(stale_request, registry)
             assert failure.value.code == "model_changed"
         # Exercise the exact queued shapes written before family selection.
