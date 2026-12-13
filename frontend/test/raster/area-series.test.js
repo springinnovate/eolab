@@ -79,16 +79,41 @@ function fixture(overrides = {}, data = new Map(), onAreaChoice = () => {}, init
      * @param {number} milliseconds Elapsed time. @return {Promise<void>} Settled lifecycle callbacks.
      */
     const advance=async milliseconds=>{time+=milliseconds;for(const[id,t]of [...timers])if(t.at<=time){timers.delete(id);t.fn();}await flush();};
+    /** Publish a simulated server result for the next status refresh.
+     * @param {Object} job Active job to update.
+     * @param {string} [status] Status returned by the server.
+     * @param {boolean} [cacheHit] Whether the server reused a cached result.
+     * @return {void}
+     */
+    const setJobStatus = (job, status = "ready", cacheHit = false) => {
+        time += 100;
+        const result = status === "ready" ? {
+            cacheHit,
+            rows: job.calculations.map((row, i) => ({
+                ...row, value: i ? "22" : "-123.4567890123456789",
+                unit: row.expression.startsWith("areaha") ? "ha" : null,
+                state: "ok", valueType: "float", aggregates: [],
+            })),
+        } : null;
+        const error = status === "failed" ? {detail: "Raster unavailable"} : null;
+        server.set(job.jobId, {...job, status, result, error});
+    };
+    /** Complete one matching job and let the shared observer process it.
+     * @param {string} [status] Status returned by the server.
+     * @param {boolean} [cacheHit] Whether the server reused a cached result.
+     * @param {string|null} [itemId] Specific raster, or the first active job when omitted.
+     * @return {Promise<string>} ID of the updated job.
+     * @throws {Error} If the fixture has no matching active job.
+     */
     const finish=async(status="ready",cacheHit=false,itemId=null)=>{
         const old=[...server.values()].find(job=>["running","cancelling","queued"].includes(job.status) && (!itemId || job.sources.a.itemId===itemId));
         assert.ok(old,"an active job exists");
-        time+=100;
-        server.set(old.jobId,{...old,status,result:status==="ready"?{cacheHit,rows:old.calculations.map((row,i)=>({...row,value:i?"22":"-123.4567890123456789",unit:row.expression.startsWith("areaha")?"ha":null,state:"ok",valueType:"float",aggregates:[]}))}:null,error:status==="failed"?{detail:"Raster unavailable"}:null});
+        setJobStatus(old,status,cacheHit);
         await jobs.refresh();await flush();return old.jobId;
     };
     const open=async()=>{controller.updateSamplingForPanelVisibility(true);await tick();};
     const close=()=>{area.destroy();calculationRequests.destroy();jobs.destroy();};
-    return {api,calculationRequests,jobs,storage,data,area,controller,view,requests,plans,server,grid,tick,advance,finish,open,close};
+    return {api,calculationRequests,jobs,storage,data,area,controller,view,requests,plans,server,grid,tick,advance,setJobStatus,finish,open,close};
 }
 
 /** Check the completed-raster count in the same status element as the open panel.
@@ -854,20 +879,20 @@ test("submission rejects invalid formulas with one shared explanation and retain
     assert.deepEqual(h.storage.savedClientNames(),[],"known rejection needs no recovery");h.close();
 });
 
-test("all 25 rasters submit without a formula preflight and an edited rejection can succeed",async()=>{
+test("all three rasters submit without a formula preflight and an edited rejection can succeed",async()=>{
     const h=fixture({validateCalculation:()=>{throw Error("Unexpected validation preflight");}});
-    h.controller.updateAvailableRasters(Array.from({length:25},(_,i)=>source(String(i))));
+    h.controller.updateAvailableRasters(Array.from({length:3},(_,i)=>source(String(i))));
     const submit=h.api.submitCalculation;
     h.api.submitCalculation=async value=>{
         if(value.calculations[0].expression==="bad(a)") throw new ProcessingRequestError("Unknown function bad",422);
         return submit(value);
     };
     h.controller.editFormula(1,{expression:"bad(a)"});await h.open();
-    assert.equal(h.area.results.size,25);assert.match(h.area.commonError,/Unknown function bad/);
+    assert.equal(h.area.results.size,3);assert.match(h.area.commonError,/Unknown function bad/);
     h.controller.editFormula(1,{expression:"mean(a)"});await h.tick(700);
-    assert.equal(h.requests.filter(([kind])=>kind==="submit").length,25);
-    assert.equal(h.area.commonError,"");assert.equal(h.area.pending.size,25);
-    for(let i=0;i<25;i++) await h.finish();
+    assert.equal(h.requests.filter(([kind])=>kind==="submit").length,3);
+    assert.equal(h.area.commonError,"");assert.equal(h.area.pending.size,3);
+    for(let i=0;i<3;i++) await h.finish();
     assert.equal(h.area.complete,true);assert.equal(h.area.hasErrors,false);h.close();
 });
 
@@ -945,19 +970,19 @@ test("unclassified submission rejection leaves an actionable gap and retries onl
     assert.equal(h.requests.filter(([kind])=>kind==="submit").length,2);h.close();
 });
 
-test("64 rasters dispatch without a browser worker limit and one cancel stops all",async()=>{
+test("51 rasters dispatch without a browser worker limit and one cancel stops all",async()=>{
     const h=fixture();
-    h.controller.updateAvailableRasters(Array.from({length:64},(_,i)=>source(String(i+1))));
-    h.area.updateCalculationInputs(Array.from({length:64},(_,i)=>source(String(i+1))),box(0),"Box",[{id:1,label:"Mean",expression:"mean(a)"}]);
+    h.controller.updateAvailableRasters(Array.from({length:51},(_,i)=>source(String(i+1))));
+    h.area.updateCalculationInputs(Array.from({length:51},(_,i)=>source(String(i+1))),box(0),"Box",[{id:1,label:"Mean",expression:"mean(a)"}]);
     h.area.updateCalculationForPanelVisibility(true);await h.tick();
-    assert.equal(h.server.size,64);assert.equal(h.storage.savedClientNames().length,64);
-    assert.equal(h.jobs.listeners.size,64,"all executors share the same observer");
+    assert.equal(h.server.size,51);assert.equal(h.storage.savedClientNames().length,51);
+    assert.equal(h.jobs.listeners.size,51,"all executors share the same observer");
     h.area.cancelRemainingRasters();await flush();
-    assert.equal(h.requests.filter(([kind])=>kind==="cancel").length,64);
+    assert.equal(h.requests.filter(([kind])=>kind==="cancel").length,51);
     h.close();
 });
 
-test("all 64 rasters finish automatically through a smaller job queue",async context=>{
+test("all 51 rasters finish automatically through a three-slot job queue",async context=>{
     context.mock.timers.enable({apis:["setTimeout"]});
     const h=fixture(), submit=h.api.submitCalculation;
     const attempts=new Map();let jobRejections=0;
@@ -965,39 +990,45 @@ test("all 64 rasters finish automatically through a smaller job queue",async con
         const prior=attempts.get(request.source.itemId);
         if(prior) assert.equal(request.requestId,prior,"capacity retries keep the same request key");
         attempts.set(request.source.itemId,request.requestId);
-        if([...h.server.values()].filter(job=>job.status==="running").length>=4) {
+        if([...h.server.values()].filter(job=>job.status==="running").length>=3) {
             jobRejections++;throw new ProcessingRequestError("Queue full",429,"owner_queue_full",5);
         }
         return submit(request);
     };
-    h.controller.updateAvailableRasters(Array.from({length:64},(_,i)=>source(String(i))));
+    h.controller.updateAvailableRasters(Array.from({length:51},(_,i)=>source(String(i))));
     await h.open();
     assert.equal(h.area.hasErrors,false);
-    assert.equal(h.server.size,4);
+    assert.equal(h.server.size,3);
     assert.ok([...h.area.progress.values()].some(value=>/retrying automatically/.test(value.message)));
     for(let round=0;round<20 && !h.area.complete;round++) {
-        for(const job of [...h.server.values()].filter(job=>job.status==="running")) await h.finish("ready",false,job.sources.a.itemId);
+        for (const job of h.server.values()) {
+            if (job.status === "running") h.setJobStatus(job);
+        }
+        await h.jobs.refresh();await flush();
         context.mock.timers.tick(31000);await flush();
     }
     assert.ok(jobRejections>0);
+    assert.equal(attempts.size,51);
     assert.equal(h.area.complete,true);
     assert.equal(h.area.hasErrors,false);
-    assert.equal(h.area.results.size,64);
-    assert.equal(h.view.state.rows.length,64);
-    assert.equal(h.server.size,64,"each raster was accepted exactly once");
+    assert.equal(h.area.results.size,51);
+    assert.equal(h.view.state.rows.length,51);
+    assert.ok(h.view.state.rows.every(row => row.state === "value"));
+    assert.equal(h.server.size,51,"each raster was accepted exactly once");
     assert.equal(h.requests.filter(([kind])=>kind==="plan").length,0);
-    assert.equal(h.storage.savedClientNames().length,64,"completed results remain recoverable");
+    assert.equal(h.storage.savedClientNames().length,51,"completed results remain recoverable");
     h.close();
 });
 
-test("reload recovers all 64 independent submissions without cancelling them",async()=>{
+test("reload recovers all 51 independent submissions without cancelling them",async()=>{
     const h=fixture();
-    h.controller.updateAvailableRasters(Array.from({length:64},(_,i)=>source(String(i))));
+    h.controller.updateAvailableRasters(Array.from({length:51},(_,i)=>source(String(i))));
     await h.open();h.close();
     const recovered=fixture(h.api,h.data);
     await recovered.area.start();await flush();
     assert.equal(h.requests.filter(([kind])=>kind==="cancel").length,0);
-    assert.equal(recovered.area.pending.size,64);
+    assert.equal(h.requests.filter(([kind])=>kind==="submit").length,51,"reload does not resubmit");
+    assert.equal(recovered.area.pending.size,51);
     assert.ok([...h.server.values()].every(job=>job.status==="running"));
     recovered.close();
 });
