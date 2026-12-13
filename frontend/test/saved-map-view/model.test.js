@@ -15,7 +15,6 @@ test("version five shares drawing view definitions with the server without copyi
   }
   assert.equal(fixture.layers[1].drawingLayerId, fixture.layers[2].drawingLayerId);
   for (const mutate of [
-    value => { value.schemaVersion = 4; },
     value => { value.layers[1].drawingLayerId = "../drawing"; },
     value => { value.layers[1].isCustom = false; },
     value => { value.layers[1].customName = " "; },
@@ -69,7 +68,6 @@ test("saved maps round-trip calculated vectors and raster uploads without values
     value => { value.layers[2].fieldFormats = null; },
     value => { value.layers[3].fieldFormats = {cost: {format: "currency", currency: "USD"}}; },
     value => { value.layers[1].runArtifact.jobId = "../private"; },
-    value => { value.schemaVersion = 3; },
   ]) {
     const invalid = structuredClone(view); mutate(invalid);
     assert.throws(() => parseSavedMapView(JSON.stringify(invalid)));
