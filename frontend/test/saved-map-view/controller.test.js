@@ -491,6 +491,35 @@ for (const keepAvailableLayer of [true, false]) test(`published map saves curren
   assert.match(view.editStatus, /Saved/);
 });
 
+test("a title-only edit keeps a newly published pin visible until the editor hides it", async () => {
+  const initial = emptySavedMap(0, 0, 2), view = createView(), records = [], writes = [];
+  const sessionId = "a".repeat(32), sharedId = "b".repeat(32);
+  const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
+    continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
+  const layers = {retainedRecords: records, commitStaged() {},
+    setVisible(key, visible) { records.find(record => record.entry.key === key).entry.visible = visible; }};
+  const controller = createController({view, editPublishedMap: true, namedMapSlug: "rain",
+    viewerVersion: "1", viewerOrigin: initial.viewer.origin, pinForRecord: record => record.pin,
+    viewport: {restore() {}, snapshot: () => initial.viewport}, mapLayers: layers, catalogVisualization: {clear() {}},
+    publicationApi: {review: async () => ({datasets: []}),
+      getForEditing: async () => ({title: "Rain", revision: 1, view: initial}),
+      async update(slug, request) {
+        writes.push(request.view.layers);
+        const saved = structuredClone(request);
+        saved.view.layers[0].pinId = sharedId;
+        return {...saved, slug, revision: request.revision + 1};
+      }}});
+  await controller.openNamedMap();
+  records.push({entry: {key: "rain", item: null, visible: false, opacity: 0.6, isCustom: false},
+    adapter: {exportSavedState: () => style}, pin: {metadata: {name: "Rain", detail: "July"}, shared: false, pinId: sessionId}});
+  await controller.savePublishedMapChanges({title: "Rain", selectedLayers: [sessionId]});
+  await controller.savePublishedMapChanges({title: "July rainfall"});
+  layers.setVisible("rain", false);
+  await controller.savePublishedMapChanges({title: "July rainfall"});
+  assert.deepEqual(writes.map(([layer]) => [layer.pinId, layer.visible]),
+    [[sessionId, true], [sharedId, true], [sharedId, false]]);
+});
+
 test("only checked pins reach review and publication, independently of the map eyes", async () => {
   const author = createNamedMapFixture(), view = createView();
   const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
