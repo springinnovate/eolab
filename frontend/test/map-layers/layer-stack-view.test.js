@@ -465,7 +465,6 @@ test("vector calculators stay visible beside duplication and Catalog actions do 
   assert.equal(calculator.textContent, "Field calculator");
   assert.equal(calculator.getAttribute("aria-disabled"), "false");
   assert.equal(elementsByClass(row, "map-layer-details")[0].contains(calculator), true);
-  assert.equal(elementsByClass(row, "map-layer-details")[0].contains(calculator), true);
   actionControl(row, "details").dispatchEvent(new Event("click"));
   assert.equal(actionControl(row, "add-view").textContent, "Duplicate layer");
   assert.ok(calculator.getAttribute("aria-label").includes(layer.label));

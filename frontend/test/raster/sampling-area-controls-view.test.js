@@ -58,7 +58,6 @@ test("box sizing and clip area controls retain the chosen area and width", () =>
     assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 80 km wide");
     assert.equal(view.useMapWindowButton.checked, true);
     assert.equal(view.sampleWindowNumber.value, "80");
-    assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 80 km wide");
     assert.equal(view.sampleWindowRange.getAttribute("aria-valuetext"), "80 kilometers");
     // A radio change hides sizing before a proposed polygon selection is accepted.
     view.useMapWindowButton.checked = false;

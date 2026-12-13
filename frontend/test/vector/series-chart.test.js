@@ -88,11 +88,12 @@ test("equal numeric observations share a safe centered coordinate", () => {
   assert.deepEqual(positions, [364, 364]);
 });
 
-test("large numeric series retain complete domains for scatter and bar charts", () => {
-  const points = Array.from({length: 200000}, (_, index) => ({
-    xValue: index, xLabel: String(index), yValue: index % 17 - 8,
-  }));
+test("numeric scatter and large bar charts retain the full Y domain when X is clipped", () => {
   for (const chartType of ["scatter", "bar"]) {
+    // Only bars also compute the spacing across all distinct X values.
+    const points = Array.from({length: chartType === "bar" ? 200000 : 17}, (_, index) => ({
+      xValue: index, xLabel: String(index), yValue: index % 17 - 8,
+    }));
     const documentContext = new FakeRasterControlDocument();
     const chart = documentContext.querySelector("#vector-time-series-chart");
     const rendered = renderOrdinalSeriesChart({
@@ -103,6 +104,7 @@ test("large numeric series retain complete domains for scatter and bar charts", 
     assert.deepEqual(rendered.xDomain, [0, 0.5]);
     assert.deepEqual(rendered.yDomain, [-8, 8], "all observations contribute to the automatic Y domain");
     assert.equal(rendered.pointElements.length, 1, "custom bounds display only the first observation");
+    assert.equal(rendered.pointElements[0].point.xValue, 0);
     if (chartType === "bar") {
       const barWidth = Number(rendered.pointElements[0].circle.getAttribute("width"));
       assert.ok(Number.isFinite(barWidth) && barWidth > 0);

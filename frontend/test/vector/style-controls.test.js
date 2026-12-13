@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { VectorStyleControls } from "../../src/vector/style-controls.js";
 import { MapLayerStyleEditor } from "../../src/map-layers/style-editor.js";
@@ -59,7 +60,7 @@ function debounceClock() {
  */
 async function settleStyle(fixture) {
     fixture.clock.flush();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
 }
 
 /** Mount the color-mode radios declared in the page, including their shared selection and change event.
@@ -191,7 +192,7 @@ async function previewVectorCsv(fixture, text) {
     const file = fixture.controls.categoryCsv.controls.file;
     file.files = [{ name: "categories.csv", size: bytes.length, async arrayBuffer() { return bytes.buffer; } }];
     file.dispatchEvent(new Event("change"));
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
 }
 
 /** @return {Object} A geometry-complete single-color polygon fixture. */
@@ -204,7 +205,7 @@ test("vector CSV preview replaces a complete ordered editable table through exis
     const fixture = styleFixture();
     fixture.controls.show(fixture.target("polygon", csvPolygonStyle()));
     fixture.chooseMode("categories");
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
     await settleStyle(fixture); fixture.applied.length = 0;
     await previewVectorCsv(fixture, 'value,label,color,opacity\nZ,"<b>Last first</b>",#0000FF,.25\nA,First last,#FF0000,0');
     const csv = fixture.controls.categoryCsv.controls;
@@ -238,8 +239,8 @@ test("restored imported categories do not require discovery and survive mode cha
     fixture.controls.show(target);
     fixture.controls.fillOpacity.value = "60"; fixture.controls.fillOpacity.dispatchEvent(new Event("input")); await settleStyle(fixture);
     assert.deepEqual(fixture.applied[0].categorical, style.categorical);
-    fixture.chooseMode("single"); await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture);
-    fixture.chooseMode("categories"); await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture);
+    fixture.chooseMode("single"); await nextTurn(); await settleStyle(fixture);
+    fixture.chooseMode("categories"); await nextTurn(); await settleStyle(fixture);
     assert.deepEqual(fixture.applied.at(-1).categorical, style.categorical);
     fixture.controls.destroy();
 });
@@ -251,7 +252,7 @@ test("an imported table supersedes a late category discovery without changing it
     fixture.controls.show(target); fixture.chooseMode("categories");
     await previewVectorCsv(fixture, "value,label,color\nZ,Not in the bounded count,#ff0000");
     fixture.controls.categoryCsv.controls.apply.dispatchEvent(new Event("click")); await settleStyle(fixture);
-    complete(summary); await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture);
+    complete(summary); await nextTurn(); await settleStyle(fixture);
     assert.deepEqual(fixture.applied.at(-1).categorical.rules.map(rule => rule.value.value), ["Z"]);
     fixture.controls.destroy();
 });
@@ -259,17 +260,17 @@ test("an imported table supersedes a late category discovery without changing it
 test("invalid, cancelled and oversize vector files leave the style unchanged", async () => {
     const fixture = styleFixture(); fixture.controls.show(fixture.target("polygon", csvPolygonStyle()));
     fixture.chooseMode("categories");
-    await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture); fixture.applied.length = 0;
+    await nextTurn(); await settleStyle(fixture); fixture.applied.length = 0;
     const csv = fixture.controls.categoryCsv.controls;
     await previewVectorCsv(fixture, "value,label,color\nA,First,#000000\nA,Again,#ffffff");
     assert.equal(csv.apply.disabled, true); assert.match(csv.status.textContent, /CSV row 3/);
     await previewVectorCsv(fixture, "value,label,color\nA,First,#000000");
     csv.cancel.dispatchEvent(new Event("click")); assert.equal(csv.preview.hidden, true);
     csv.file.files = [{ name: "too-big.csv", size: 131073, arrayBuffer() { assert.fail("Oversize files must not be read"); } }];
-    csv.file.dispatchEvent(new Event("change")); await new Promise(resolve => setTimeout(resolve, 0));
+    csv.file.dispatchEvent(new Event("change")); await nextTurn();
     assert.match(csv.status.textContent, /128 KiB/); assert.equal(csv.apply.disabled, true); assert.equal(fixture.applied.length, 0);
     csv.file.files = [{ name: "invalid-utf8.csv", size: 2, async arrayBuffer() { return new Uint8Array([0xc3, 0x28]).buffer; } }];
-    csv.file.dispatchEvent(new Event("change")); await new Promise(resolve => setTimeout(resolve, 0));
+    csv.file.dispatchEvent(new Event("change")); await nextTurn();
     assert.match(csv.status.textContent, /valid UTF-8/); assert.equal(csv.apply.disabled, true);
     fixture.controls.destroy();
 });
@@ -278,7 +279,7 @@ test("field, target, mode, cancellation and closing invalidate outstanding vecto
     for (const transition of ["field", "target", "mode", "cancel", "close"]) {
         const fixture = styleFixture(); fixture.controls.show(fixture.target("polygon", csvPolygonStyle()));
         fixture.chooseMode("categories");
-        await new Promise(resolve => setTimeout(resolve, 0)); await settleStyle(fixture); fixture.applied.length = 0;
+        await nextTurn(); await settleStyle(fixture); fixture.applied.length = 0;
         const csv = fixture.controls.categoryCsv.controls; let complete;
         csv.file.files = [{ name: "slow.csv", size: 45, arrayBuffer: () => new Promise(resolve => { complete = resolve; }) }];
         csv.file.dispatchEvent(new Event("change"));
@@ -288,7 +289,7 @@ test("field, target, mode, cancellation and closing invalidate outstanding vecto
         else if (transition === "target") { const target = fixture.target("polygon", csvPolygonStyle()); target.key = "different-source"; fixture.controls.show(target); }
         else { fixture.controls.categoryField.value = "value"; fixture.controls.categoryField.dispatchEvent(new Event("change")); }
         complete(new TextEncoder().encode("value,label,color\nA,Wrong field,#000000").buffer);
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
         assert.equal(csv.preview.hidden, true); assert.equal(csv.apply.disabled, true);
         assert.equal(fixture.controls.categoryTable, null);
         fixture.controls.destroy();
@@ -585,7 +586,7 @@ test("vector category controls preserve colors as the bounded limit changes", as
         strokeWidth: 2,
     }));
     fixture.chooseMode("categories");
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
 
     fixture.controls.categoryLimit.value = "2";
     fixture.controls.categoryLimit.dispatchEvent(new Event("input"));
@@ -632,7 +633,7 @@ test("same-layer refresh preserves an in-flight category discovery", async () =>
 
     fixture.controls.show(baseTarget);
     finishSummary(summary);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
 
     assert.equal(fixture.controls.categoryList.children.length, 4);
     assert.equal(fixture.documentContext.querySelector("#vector-no-value-count").textContent, "1 feature");
@@ -663,7 +664,7 @@ for (const mode of ["categories", "graduated"]) {
         );
         fixture.controls.show(target);
         fixture.chooseMode(mode);
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
         await settleStyle(fixture);
 
         const styleKey = category ? "categorical" : "graduated";
@@ -681,7 +682,7 @@ for (const mode of ["categories", "graduated"]) {
 
         fixture.controls.hide();
         fixture.controls.show({ ...target, style: fixture.applied.at(-1) });
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
         assert.equal(enabled.checked, true);
         assert.equal(color.value, "#a05732");
 
@@ -726,7 +727,7 @@ for (const mode of ["categories", "graduated"]) {
         swatch.dispatchEvent(new Event("input"));
         assert.equal(fixture.clock.pendingCount(), 0);
         finishDiscovery(new Response(JSON.stringify(wireResult)));
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
         await settleStyle(fixture);
 
         assert.match(fixture.documentContext.querySelector("#vector-no-value-count").textContent, /^0 in scanned features$/);
@@ -756,7 +757,7 @@ for (const mode of ["categories", "graduated"]) {
         };
         fixture.controls.show(target);
         fixture.chooseMode(mode);
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
         assert.equal(Object.isFrozen(result), true);
         assert.equal(Object.isFrozen(category ? result.values : result.classes), true);
         assert.equal(fixture.controls[summaryProperty], result);
@@ -766,7 +767,7 @@ for (const mode of ["categories", "graduated"]) {
 
         wireResult.field = "unexpected";
         fixture.controls[fieldProperty].dispatchEvent(new Event("change"));
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
         await settleStyle(fixture);
         assert.equal(fixture.controls[summaryProperty], null);
         assert.match(fixture.controls[statusProperty].textContent, /invalid response/);
@@ -798,7 +799,7 @@ for (const mode of ["categories", "graduated"]) {
                 else if (change === "method") fixture.controls.graduatedMethod.value = "quantile";
                 else fixture.controls.graduatedClassCount.value = "4";
                 finish();
-                await new Promise(resolve => setTimeout(resolve, 0));
+                await nextTurn();
                 assert.equal(fixture.controls[summaryProperty], null);
                 fixture.controls.destroy();
             });
@@ -820,11 +821,11 @@ for (const mode of ["categories", "graduated"]) {
         fixture.controls[fieldProperty].dispatchEvent(new Event("change"));
         assert.equal(pending.length, 2);
         pending[1](new Response(JSON.stringify({ ...response, nullCount: 0 })));
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
         const newest = fixture.controls[summaryProperty];
         assert.equal(newest.nullCount, 0);
         pending[0](new Response(JSON.stringify(response)));
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
         assert.equal(fixture.controls[summaryProperty], newest);
         assert.equal(fixture.controls[category ? "categoryLoading" : "graduatedLoading"], false);
         fixture.controls.destroy();
@@ -843,7 +844,7 @@ test("graduated controls classify, palette, and optionally style missing values"
     }));
         fixture.controls.graduatedClassCount.value = "3";
     fixture.chooseMode("graduated");
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
 
     assert.equal(fixture.controls.graduatedField.value, "value");
     assert.equal(fixture.controls.graduatedList.children.length, 3);
@@ -897,7 +898,7 @@ test("graduated controls reject incomplete or non-increasing custom breaks", asy
     }));
         fixture.controls.graduatedClassCount.value = "3";
     fixture.chooseMode("graduated");
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
 
     const firstBoundary = fixture.controls.graduatedList.children[0].children[1].children[1];
     firstBoundary.value = "";
@@ -946,7 +947,7 @@ test("graduated controls retain exact applied breaks when reopened", async () =>
             missingColor: null,
         },
     }));
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
 
     assert.equal(
         fixture.controls.graduatedList.children[0].children[1].children[1].value,
@@ -985,7 +986,7 @@ test("closing during an apply cannot disable or overwrite a reopened form", asyn
     assert.equal(fixture.controls.strokeWidth.disabled, false);
     fixture.controls.status.textContent = "New target";
     finishApply(style);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
 
     assert.equal(fixture.controls.status.textContent, "New target");
     assert.equal(fixture.controls.strokeWidth.disabled, false);
@@ -1072,7 +1073,7 @@ test("edits remain enabled and the newest style follows an in-flight update", as
     assert.equal(fixture.controls.status.textContent, "Updating map…");
 
     finishFirst(requested[0]);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
     assert.deepEqual(requested.map(({ strokeWidth }) => strokeWidth), [3, 5]);
     assert.equal(fixture.controls.status.textContent, "");
     fixture.controls.destroy();

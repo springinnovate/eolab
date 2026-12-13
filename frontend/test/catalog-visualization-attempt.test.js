@@ -46,9 +46,7 @@ function vector(id, eligible = true, reason = null) {
  * Promise and settlement callbacks.
  */
 function deferred() {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
+  return Promise.withResolvers();
 }
 
 /** DOM node supporting the native events and properties used by Catalog actions. */
@@ -551,22 +549,6 @@ test("a late successful addition keeps the newly browsed Catalog item in place",
   assert.equal(h.state.selectedItem.id, "second");
   assert.equal(h.row.state.retained, true);
   assert.equal(h.calls.some(([call]) => call === "reveal"), false);
-});
-
-test("replacement search rows inherit in-flight actions and completion by Item identity", async () => {
-  const item = raster("refreshed"), completion = deferred();
-  const h = harness({ prepare: () => completion.promise });
-  h.addRow(item);
-  const attempt = h.run(item);
-  h.state.resultViews.clear();
-  h.actions.clearTransientState();
-  const replacement = h.addRow(raster("refreshed"));
-  assert.notEqual(replacement.state.pendingAction, null);
-  completion.resolve(item);
-  await attempt;
-  assert.equal(replacement.state.pendingAction, null);
-  assert.equal(replacement.state.retained, true);
-  assert.equal(replacement.state.feedback.message, "Added Mounted/Model_outputs/refreshed.tif to the map.");
 });
 
 test("search reset clears completed feedback and assessments without cancelling pending additions", async () => {

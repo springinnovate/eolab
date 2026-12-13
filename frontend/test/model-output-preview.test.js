@@ -378,8 +378,25 @@ test("preview transport uses same-origin no-store requests and cancels oversized
     });
     assert.equal(data.kind, "vector"); assert.equal(request.options.cache, "no-store");
     assert.equal(request.options.credentials, "same-origin"); assert.match(request.url, /\/artifacts\/[a-f0-9]{32}\/preview$/);
+    const chunk = new Uint8Array(64 * 1024);
+    const chunks = [...Array(128).fill(chunk), chunk.subarray(0, 1024), chunk.subarray(0, 1)];
+    let delivered = 0, cancelled = false;
+    const stream = new ReadableStream({
+        /** Deliver the 8 MiB preview and 1 KiB allowance before the extra byte.
+         * @param {ReadableStreamDefaultController<Uint8Array>} controller Response body.
+         * @return {void}
+         */
+        pull(controller) {
+            if (delivered === chunks.length) controller.close();
+            else controller.enqueue(chunks[delivered++]);
+        },
+        /** Record cancellation before the end of the stream. @return {void} */
+        cancel() { cancelled = true; },
+    }, {highWaterMark: 0});
     await assert.rejects(readArtifactPreview(h.run.jobId, h.file, undefined,
-        async () => new Response(" ".repeat(8 * 1024 * 1024 + 1025))), /too large/);
+        async () => new Response(stream)), /too large/);
+    assert.equal(delivered, chunks.length);
+    assert.equal(cancelled, true);
 });
 
 
