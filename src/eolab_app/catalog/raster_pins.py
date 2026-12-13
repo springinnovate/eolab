@@ -10,7 +10,6 @@ import time
 from typing import Any
 from uuid import uuid4
 
-import httpx2
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from eolab_app.catalog.asset_access import primary_asset_keys
@@ -41,7 +40,8 @@ class RasterPinCatalog:
 
         Args:
             root: Managed directory outside the scanner and Processing result trees.
-            lookup: Authoritative item reader for inherited access checks.
+            lookup: Authoritative item reader for inherited access checks. Returns
+                None for retired items and raises SourceFileError for an outage.
             ttl: Session retention in seconds. Published copies do not expire.
         """
         self.root = root.resolve()
@@ -103,11 +103,8 @@ class RasterPinCatalog:
         """
         record = await asyncio.to_thread(self.read, identifier, owner)
         for collection, item_id in record.datasets:
-            try:
-                item = await self.lookup(collection, item_id)
-            except (httpx2.HTTPError, ValueError) as error:
-                raise SourceFileError("Catalog access is unavailable.", 503) from error
-            if not item:
+            item = await self.lookup(collection, item_id)
+            if item is None:
                 raise SourceFileError("A pinned layer's source is unavailable.", 404)
             for asset in (None, *primary_asset_keys(item)):
                 await require_catalog_use(item, asset_key=asset)
