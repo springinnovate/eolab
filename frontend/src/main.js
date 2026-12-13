@@ -1032,7 +1032,7 @@ async function initializeCatalog(
         doc: document, authoring: !isSharedViewer,
         record: key => mapLayerController.getRecord(key),
         display: (source, lifecycle, presentation) => rasterVisualization.showSource(source, lifecycle, presentation),
-        notify: message => mapLayerStackView.announceStatus(message),
+        notify: (message, failed) => failed ? mapLayerStackView.setStatus(message) : mapLayerStackView.announceStatus(message),
         changed: () => savedMapViewController?.refreshEditorPins(),
     });
     const showPin = isSharedViewer ? undefined : pins.offer.bind(pins);

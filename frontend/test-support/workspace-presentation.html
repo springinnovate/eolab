@@ -19,6 +19,7 @@
     import { RASTER_STATISTICS } from "./raster/fixtures.js";
     import { ObservationAxis } from "../src/raster/observation-axis.js";
     import { TemporalScrubber } from "../src/raster/temporal-scrubber.js";
+    import { RasterPins } from "../src/raster/pins.js";
     import { OnMapLegend } from "../src/map-layers/on-map-legend.js";
     import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
     import { CatalogSearchSuggestions } from "../src/catalog-search-suggestions.js";
@@ -52,7 +53,7 @@
       if (!condition) throw new Error(message);
     }
 
-    /** Check the observation player, then enable range summaries and change the statistic during a calculation.
+    /** Check playback, changing the statistic while loading and pinning a summary before it finishes.
      * @returns {Promise<void>} Completion after the map has laid out each state.
      * @throws {Error} If controls move, become unreachable or fail to update the requested range.
      */
@@ -86,8 +87,13 @@
       const dates = ["2000-01-02T01:00:00Z", "2000-01-02T02:00:00Z"];
       const requests = [];
       let rangesAvailable = false;
+      const pins = new RasterPins({
+        doc: document, authoring: true, notify() {}, changed() {}, display: async () => null,
+        record: () => ({entry: {opacity: 1}, adapter: {exportSavedState: () => ({})}}),
+      });
       const timeline = new TemporalScrubber(root, {
         openButton, selectTime: async () => {}, prepare: async () => null,
+        showPin: pins.offer.bind(pins),
         canCalculateRange: () => rangesAvailable,
         viewport: () => ({bounds: {west: -1, east: 1, south: -1, north: 1}, pixelSize: 1000}),
         calculateRange: (request, report, signal) => {
@@ -107,8 +113,11 @@
         checkCorners();
         const loading = root.getBoundingClientRect();
         const playTop = play.getBoundingClientRect().top;
+        const pinDate = root.querySelector("#pin-observation");
+        check(pinDate.disabled, "A date must not be pinned before its observation draws");
         timeline.setMapStatus({phase: "complete"}, new Map([["rain", {variable: "rain", time: dates[0]}]]));
         const drawn = root.getBoundingClientRect();
+        check(!pinDate.disabled && isReachable(pinDate), "Pin date must be available for the displayed observation");
         check(drawn.height === loading.height && drawn.top === loading.top && play.getBoundingClientRect().top === playTop,
           "The timeline or its Play button moved when the raster finished loading");
         root.querySelector("[data-timeline=jump]").click();
@@ -138,6 +147,8 @@
         check(isReachable(view), "The range chooser must be reachable");
         view.value = "range";
         view.dispatchEvent(new Event("change"));
+        const pin = root.querySelector("#pin-summary");
+        check(!pin.hidden && !pin.disabled && isReachable(pin), "Pin summary must be available before calculation starts");
         await settleLayout();
         const feedback = root.querySelector("[data-timeline=feedback]");
         check(requests.length === 1 && feedback.innerText.includes("Reading cached tiles") &&
@@ -155,7 +166,22 @@
         check(requests[1].signal.aborted, "Removing the cube must cancel its unfinished range");
         check(root.hidden && openButton.hidden, "An ordinary raster exposed timeline controls");
         checkCorners();
-      } finally { timeline.destroy(); map.remove(); }
+        timeline.setLayers([rain]);
+        view.value = "range";
+        view.dispatchEvent(new Event("change"));
+        pin.click();
+        check(pin.disabled && pin.innerText.trim() === "Preparing layer…" && isReachable(pin) &&
+          root.scrollWidth <= root.clientWidth && document.querySelector("#preparing-pins").textContent.includes("Rainfall"),
+          "A pending summary should fit in the timeline and identify the layer in Map layers");
+        view.value = "single";
+        view.dispatchEvent(new Event("change"));
+        check(!requests[2].signal.aborted, "Leaving the range must preserve the pending pin");
+      } finally {
+        timeline.destroy();
+        document.querySelector("#heat-pin-footer").hidden = true;
+        map.remove();
+      }
+      check(requests[2].signal.aborted, "Closing the page must release a pending pin calculation");
     }
 
     /** Wait for layout and the existing sidebar transition to settle.

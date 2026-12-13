@@ -15,7 +15,7 @@ export class TemporalScrubber {
      * @param {HTMLButtonElement} actions.openButton Map-corner button that reopens a collapsed timeline.
      * @param {()=>boolean} [actions.canCalculateRange] Whether this map offers the period-map tool.
      * @param {()=>import("../map-tiles.js").MapViewport|null} [actions.viewport] Visible area for timeline calculations.
-     * @param {(kind:string,selection:Object|null)=>void} [actions.showPin] Offer a pin for a fully drawn frame.
+     * @param {(kind:string,selection:Object|null)=>void} [actions.showPin] Offer a drawn date or the requested range as a pin.
      * @param {(request:Object,report:Function,signal:AbortSignal)=>Promise<Object>} [actions.calculateRange] Run a cached range and report progress.
      * @param {(key:string,result:Object,label:string,signal:AbortSignal)=>Promise<void>} [actions.showRange] Display the result in the chosen cube row.
      * @param {(key:string)=>void} [actions.restoreObservation] Restore the observation in that cube row.
