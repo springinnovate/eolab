@@ -298,9 +298,13 @@ def test_parent_memory_does_not_recycle_small_child() -> None:
 
     async def scenario() -> None:
         """Keep parent pages resident while two calls use the same small worker."""
-        parent_memory = bytearray(256 * 1024**2)
+        recycle_bytes = 128 * 1024**2
+        parent_memory = bytearray(160 * 1024**2)
         parent_memory[::4096] = b"x" * (len(parent_memory) // 4096)
-        lane = ReusableProcess((echo,), recycle_bytes=128 * 1024**2)
+        status = Path("/proc/self/status").read_text(encoding="ascii")
+        rss = next(line for line in status.splitlines() if line.startswith("VmRSS:"))
+        assert int(rss.split()[1]) * 1024 > recycle_bytes
+        lane = ReusableProcess((echo,), recycle_bytes=recycle_bytes)
         try:
             first = await lane.run(echo, ("first",), 10)
             second = await lane.run(echo, ("second",), 10)
