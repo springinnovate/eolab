@@ -4523,7 +4523,6 @@ article.raster-histogram-summary {
 #models-panel,
 #planning-panel,
 #settings-panel,
-#raster-clips-panel,
 #vector-filter-panel,
 #vector-feature-inspector,
 #vector-time-series,
@@ -4555,7 +4554,6 @@ article.raster-histogram-summary {
 #models-panel[hidden],
 #planning-panel[hidden],
 #settings-panel[hidden],
-#raster-clips-panel[hidden],
 #layer-style-editor[hidden],
 #vector-filter-panel[hidden],
 #vector-feature-inspector[hidden],
@@ -4570,7 +4568,6 @@ article.raster-histogram-summary {
 #models-panel:not([data-map-inspection-active="true"]),
 #planning-panel:not([data-map-inspection-active="true"]),
 #settings-panel:not([data-map-inspection-active="true"]),
-#raster-clips-panel:not([data-map-inspection-active="true"]),
 #vector-filter-panel:not([data-map-inspection-active="true"]),
 #vector-feature-inspector:not([data-map-inspection-active="true"]),
 #vector-time-series:not([data-map-inspection-active="true"]),
@@ -4851,47 +4848,6 @@ article.raster-histogram-summary {
   align-items: center;
   column-gap: 8px;
 }
-#vector-sampling[hidden] { display: none; }
-.raster-sampling-area-options {
-  display: grid;
-  min-width: 0;
-}
-.raster-sampling-area-option {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 4px 0;
-  cursor: pointer;
-  font-size: 0.75rem;
-}
-.raster-sampling-area-option:has(input:disabled) {
-  cursor: not-allowed;
-  opacity: var(--disabled-opacity);
-}
-.raster-sampling-area-option input {
-  margin: 0;
-  accent-color: var(--brand);
-}
-#vector-sampling { margin: 0 0 4px 22px; }
-#vector-sampling {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  overflow: visible;
-  font-size: 0.72rem;
-}
-#vector-sampling > label { display: grid; gap: 4px; }
-#vector-sampling select { min-width: 0; width: 100%; }
-#vector-sampling .downloads-actions { gap: 5px; margin: 0; }
-#vector-sampling .secondary-button { min-height: 28px; padding: 4px 6px; font-size: inherit; }
-#vector-sampling [data-vector-sampling="predicate"] { overflow-wrap: anywhere; }
-#vector-sampling [data-vector-sampling="status"] { margin: 0; font-size: inherit; }
-#vector-sampling [data-vector-sampling="status"]:empty,
-#vector-sampling [data-vector-sampling="predicate"]:empty {
-  display: none;
-}
 [data-vector-sampling="status"].is-working {
   padding: 8px 12px;
   border-left: 4px solid var(--brand);
@@ -4926,8 +4882,6 @@ article.raster-histogram-summary {
 #map-histogram-panel .raster-histogram-overview { padding: 0; border: 0; background: transparent; }
 @media (pointer: coarse) {
   #raster-sample-window-range, #raster-sample-window-number { min-height: 36px; }
-  .raster-sampling-area-option,
-  #vector-sampling .secondary-button { min-height: 44px; }
 }
 
 :is(#map-histogram-panel, #heat-map-page) .raster-histogram-summary { padding: 0; border: 0; background: transparent; gap: 2px; }
@@ -5545,10 +5499,6 @@ article.raster-histogram-summary {
 .map-filter-layer, .map-filter-summary, .map-filter-zoom-status { display: block; }
 .map-filter-summary { margin-top: 2px; color: var(--text-2); }
 .map-filter-actions { display: flex; flex-wrap: wrap; gap: 4px; }
-#raster-clips-panel {
-    padding: 1rem;
-    overflow-wrap: anywhere;
-}
 .map-analysis-advanced-section {
     margin: 0.75rem 0;
     border: 1px solid var(--border-1);
@@ -5560,28 +5510,11 @@ article.raster-histogram-summary {
     font-weight: 650;
 }
 .map-analysis-advanced-section > summary + * { margin-top: 0.7rem; }
-#raster-clips-form { display: grid; gap: 0.55rem; }
-#raster-clips-form select { width: 100%; min-width: 0; }
-#raster-clips-panel p { font-size: 0.85rem; line-height: 1.45; }
-#raster-clips-form h3, #raster-clips-form p { margin: 0; }
-#raster-clips-form .raster-clip-availability { color: var(--text-2); font-size: 0.78rem; }
-#raster-clips-form > button { justify-self: start; }
-#raster-clips-panel .primary-button { display: inline-flex; align-items: center; justify-content: center; padding: 7px 10px; border: 1px solid var(--brand); border-radius: var(--radius); background: var(--brand); color: var(--surface-2); font: inherit; text-decoration: none; cursor: pointer; }
-#raster-clips-panel .primary-button:hover:not(:disabled) { background: var(--brand-hover); }
-#raster-clips-panel .primary-button:active:not(:disabled) { background: var(--brand-press); }
-#raster-clips-inputs > summary, #raster-clips-recent > summary { cursor: pointer; color: var(--brand); padding: 5px 0; }
-#raster-clips-inputs select, #raster-clips-inputs > button { margin-top: 6px; }
 #raster-clips-recent { margin-top: 12px; }
-#raster-clips-jobs { display: grid; gap: 6px; margin-top: 6px; }
-.raster-clip-recent-entry { display: flex; align-items: start; gap: 6px; }
-.raster-clip-recent-entry > .secondary-button { flex: none; }
-.raster-clip-recent { display: grid; gap: 3px; width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--border-1); border-radius: var(--radius); background: var(--surface-2); color: var(--text-1); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
-.raster-clip-recent span { font-size: 0.78rem; color: var(--text-2); }
-.raster-clip-recent:disabled { opacity: 0.6; cursor: default; }
-#raster-clips-panel [hidden] { display: none; }
-@media (pointer: coarse) {
-    #raster-clips-panel button, #raster-clips-panel a, #raster-clips-panel summary, #raster-clips-panel select { min-height: 44px; }
-}
+#raster-download-sheet summary { cursor: pointer; color: var(--brand); padding: 5px 0; }
+#raster-download-sheet .download-job { font-size: .85rem; overflow-wrap: anywhere; }
+#raster-download-sheet .download-job p { margin: .5rem 0; }
+#raster-download-sheet .download-job a { display: inline-flex; align-items: center; }
 .downloads-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.6rem 0; }
 .download-plan, .download-job {
     border: 1px solid var(--border-1);
@@ -5597,7 +5530,6 @@ article.raster-histogram-summary {
 .download-plan pre { white-space: pre-wrap; max-height: 12rem; overflow: auto; font-size: 0.75rem; }
 .download-job .secondary-button { display: inline-block; margin: 0.25rem 0.35rem 0 0; text-decoration: none; }
 .download-job progress { width: 100%; }
-#raster-clips-message:empty, #raster-clips-job-message:empty { display: none; }
 
 #raster-download-sheet {
   position: fixed;
@@ -5636,12 +5568,12 @@ article.raster-histogram-summary {
 #raster-download-status:empty, #raster-download-sheet [hidden] { display: none; }
 .raster-download-footer { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; padding: 7px 12px; border-top: 1px solid var(--border-2); }
 .raster-download-footer:not(:has(:not([hidden]))) { display: none; }
-.raster-download-footer .primary-button { padding: 6px 10px; color: var(--surface-2); background: var(--brand); border: 1px solid var(--brand); border-radius: var(--radius); font: inherit; text-decoration: none; cursor: pointer; }
+#raster-download-sheet .primary-button { padding: 6px 10px; color: var(--surface-2); background: var(--brand); border: 1px solid var(--brand); border-radius: var(--radius); font: inherit; text-decoration: none; cursor: pointer; }
 .raster-download-footer button:disabled { opacity: .65; cursor: default; }
 .raster-layer-row:has([data-layer-action="download"][aria-expanded="true"]) { box-shadow: inset 3px 0 var(--brand); }
 [data-layer-action="download"][aria-expanded="true"] { border-color: var(--brand); }
 @media (pointer: coarse) {
-  #raster-download-sheet :is(button,a,label) { min-height: 44px; }
+  #raster-download-sheet :is(button,a,label,summary) { min-height: 44px; }
 }
 /* Summary controls, saved results and passive activity on the sampling rectangle. */
 .calculation-functions { padding-left: 1.25rem; font-size: 0.85rem; line-height: 1.5; }

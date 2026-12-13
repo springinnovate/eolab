@@ -141,7 +141,7 @@ For a measure such as the mean, each available observation has equal weight. Che
 
 ### Clip and download a raster
 
-In **Map layers**, select **Download** on the raster you want. Choose **Visible map area** for the view you had when you opened the panel, **Entire raster** for its full extent, or a sampling box or selected polygons. Select **Prepare GeoTIFF**, then **Download GeoTIFF** when it is ready.
+In **Map layers**, open the raster’s **…** menu and choose **Download**. Choose **Visible map area** for the view you had when you opened the panel, **Entire raster** for its full extent, or a sampling box or selected polygons. Select **Prepare GeoTIFF**, then **Download GeoTIFF** when it is ready. Files up to 1 GB retain the original resolution. For a larger file, choose **Change area** and select a smaller area. Reopen **Download** to find **Recent downloads**.
 
 In **Data tools**, choose **Clip a raster**, select a raster, and set the area to the visible map, a sampling box, or selected polygons. Choose **Run tool**. When it finishes, download **Clipped raster** from **View runs**. The GeoTIFF keeps the source pixel size and values.
 

@@ -26,7 +26,6 @@ function fixture(configureDocument = () => {}) {
     const vectorTimeSeries = doc.querySelector("#vector-time-series");
     const vectorFeatureProfile = doc.querySelector("#vector-feature-profile");
     doc.querySelector("#map-inspection-context").hidden = true;
-    doc.querySelector("#raster-clips-panel").hidden = true;
     doc.querySelector("#models-panel").hidden = true;
     doc.querySelector("#planning-panel").hidden = true;
     doc.querySelector("#settings-panel").hidden = true;
@@ -194,7 +193,6 @@ test("explicit destination cues restart without stealing focus or reacting to pa
         () => h.controller.showFilter("Resistance"),
         () => h.controller.showHistogram(2), // Active paired-raster styles.
         () => h.controller.showAnnotations(),
-        () => h.controller.showRasterClips(),
     ]) {
         open();
         assert.equal(root.classList.contains("is-tool-highlighted"), false,
@@ -314,15 +312,12 @@ test("task headers retain their own source and scope while clicks and peer conte
     h.controller.setToolContext("histogram", { source: "6 raster layers", scope: "New map sample" });
     assert.equal(h.root.getAttribute("aria-label"), "Raster statistics");
     assert.equal(context.textContent, "GEA Italy · Whole raster");
-    h.controller.setToolContext("raster-clips", { source: "GEA Chile", scope: "Captured box" });
-    h.controller.showRasterClips();
-    assert.equal(context.hidden, true, "the download form already displays the raster and area");
     h.controller.beginMapClick({ lat: 40, lng: 20 });
-    assert.equal(h.root.getAttribute("aria-label"), "Download raster");
-    assert.equal(context.textContent, "GEA Chile · Captured box");
+    assert.equal(h.root.getAttribute("aria-label"), "Raster statistics");
+    assert.equal(context.textContent, "GEA Italy · Whole raster");
     h.minimizeButton.dispatchEvent(new Event("click"));
-    assert.equal(h.root.getAttribute("aria-label"), "Download raster");
-    assert.equal(context.textContent, "GEA Chile · Captured box");
+    assert.equal(h.root.getAttribute("aria-label"), "Raster statistics");
+    assert.equal(context.textContent, "GEA Italy · Whole raster");
     h.controller.showHistogram();
     assert.equal(h.root.getAttribute("aria-label"), "Raster histogram");
     assert.equal(context.textContent, "6 raster layers · New map sample");
@@ -669,21 +664,21 @@ test("Back restores the previous pointer, skips unavailable modes and never reop
     h.controller.destroy();
 });
 
-test("Back reopens the retained raster clip and explicit Close returns to its histogram", () => {
+test("Back reopens the retained statistics panel and explicit Close returns to its histogram", () => {
     const h = fixture();
     h.controller.showHistogram();
-    h.controller.showRasterClips();
-    const downloads = h.doc.querySelector("#raster-clips-panel");
-    assert.equal(downloads.getAttribute("data-map-inspection-active"), "true");
+    h.controller.showRasterSeries();
+    const statistics = h.doc.querySelector("#raster-series");
+    assert.equal(statistics.getAttribute("data-map-inspection-active"), "true");
     assert.equal(h.histogram.hidden, false);
     assert.equal(h.histogram.contains(h.close), false, "the close action lives in Open views");
     h.histogramTab.dispatchEvent(new Event("click"));
-    assert.equal(downloads.getAttribute("aria-hidden"), "true");
+    assert.equal(statistics.getAttribute("aria-hidden"), "true");
     assert.equal(h.histogram.getAttribute("data-map-inspection-active"), "true");
     h.doc.querySelector("#map-task-back").click();
-    assert.equal(downloads.getAttribute("data-map-inspection-active"), "true");
-    h.controller.hideRasterClips();
-    assert.equal(downloads.hidden, true);
+    assert.equal(statistics.getAttribute("data-map-inspection-active"), "true");
+    h.controller.hideRasterSeries();
+    assert.equal(statistics.hidden, true);
     assert.equal(h.histogram.getAttribute("data-map-inspection-active"), "true");
     h.controller.destroy();
 });
@@ -701,10 +696,10 @@ test("active-tool subscriptions report expanded presentation, support detachment
     assert.equal(h.root.getAttribute("aria-label"), "Raster statistics");
     h.histogramTab.dispatchEvent(new Event("click"));
     assert.deepEqual(changes, ["home", "raster-series", null, "raster-series", "histogram"]);
-    unsubscribe(); h.controller.showRasterClips();
+    unsubscribe(); h.controller.showRasterSeries();
     assert.equal(changes.at(-1), "histogram");
     const final = []; h.controller.subscribeActiveTool(tool => final.push(tool));
-    h.controller.destroy(); assert.deepEqual(final, ["raster-clips", null]);
+    h.controller.destroy(); assert.deepEqual(final, ["raster-series", null]);
 });
 
 test("layout reports follow dock transitions, not repeated result updates", () => {
@@ -1165,7 +1160,6 @@ for (const [name, show, hide, args] of [
     ["field across features", "showVectorTimeSeries", "hideVectorTimeSeries", []],
     ["fields from feature", "showVectorFeatureProfile", "hideVectorFeatureProfile", []],
     ["summaries", "showRasterSeries", "hideRasterSeries", []],
-    ["raster-clips", "showRasterClips", "hideRasterClips", []],
     ["filter", "showFilter", "hideFilter", ["Countries"]],
 ]) {
     test(`closing ${name} hides the shared surface beneath retained map results`, () => {
@@ -1369,12 +1363,10 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     assert.equal(view.mapBoxControls.hidden, true, "statistics keeps its own captured polygon area");
     presentContext("raster-series", {source: "Temperature", scope: "Sampling box", usesSamplingBox: true});
     assert.equal(view.mapBoxControls.hidden, false);
-    h.controller.showRasterClips();
-    assert.equal(editor.parentElement, h.doc.querySelector("#raster-clips-box-controls"));
     for (const open of [() => h.controller.showModels(), () => h.controller.showFilter("Countries"), () => h.controller.showAnnotations()]) {
         open();
         assert.equal(view.sampleWindowNumber.value, "200");
-        assert.equal(view.useMapWindowButton.checked, true);
+        assert.equal(view.isSamplingBoxSelected(), true);
     }
     h.doc.querySelector("#toggle-map-inspection-dock").dispatchEvent(new Event("click"));
     h.controller.showHistogram(1);

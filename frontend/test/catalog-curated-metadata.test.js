@@ -200,6 +200,12 @@ test("local file links use exact Catalog identity and directory geodatabases hav
     assert.equal(catalogAssetReference(item, "data", {
         ...asset, type: "application/vnd.esri.file-geodatabase",
     }), null);
+    for (const kind of ["catalog", "guarded"]) {
+        assert.equal(catalogAssetReference(item, "data", {
+            type: "image/tiff; application=geotiff; profile=cloud-optimized",
+            "eolab:access": { kind }, "eolab:license-access": { allowed: { downloads: true } },
+        }), null, "the primary GeoTIFF is offered in Map layers");
+    }
     assert.equal(catalogAssetReference(item, "private", { href: "file:///private/notes" }), null);
 });
 

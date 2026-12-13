@@ -148,6 +148,7 @@ HABITAT_PREPARATION_OPERATIONS = (
 )
 """Individual and bulk jobs visible through Habitat administration."""
 
+RASTER_DOWNLOAD_MAX_BYTES = 1_000_000_000
 RASTER_JOB_OPERATIONS = ("raster.clip.v1", "raster.aggregate.v1")
 """Operations shown in the browser's recent raster job list."""
 
@@ -2454,7 +2455,8 @@ class ProcessingService:
             also carries small replacement bytes using this caller's formula labels.
 
         Raises:
-            ProcessingError: If the job is unavailable, unsupported or expired, or transfer capacity is full.
+            ProcessingError: If the job is unavailable, unsupported or expired,
+                the finished GeoTIFF exceeds 1 GB, or transfer capacity is full.
         """
         selector = "$provenance" if provenance else "$result"
         row, lease = await asyncio.to_thread(
@@ -2487,6 +2489,12 @@ class ProcessingService:
                     artifact["filename"],
                 )
                 media_type = artifact["media_type"]
+                if operation == "raster.clip.v1" and size > RASTER_DOWNLOAD_MAX_BYTES:
+                    raise ProcessingError(
+                        "download_too_large",
+                        "This GeoTIFF exceeds 1 GB. Choose a smaller area.",
+                        413,
+                    )
             content = None
             if row.get("presentation") and operation != MODEL_OPERATION:
                 rows = present_calculation_rows(artifact["rows"], row["presentation"])

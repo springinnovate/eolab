@@ -254,7 +254,7 @@ function canRetryRasterStatistics(error) {
  * Receives the histogram activity, participating rasters and sampling area for dock navigation.
  * @property {(snapshot:Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null)=>void} [onPointInspection]
  * Receive the original numbers and their prepared readouts for an explicitly inspected point.
- * @property {(method:"box"|"whole"|"vector"|"selectedFeatures")=>void} [onSamplingMethodChange]
+ * @property {(method:"box"|"whole"|"selectedFeatures")=>void} [onSamplingMethodChange]
  * Notify composition when the user chooses an area method, so obsolete vector reads can be cancelled.
  * @property {(area:Readonly<Object>|null,change:{waitingForPolygons:boolean,invalidatedArea:Readonly<Object>|null})=>void} [onSamplingAreaChange]
  * Report the presented area and an in-flight polygon choice or removed area to composition.
@@ -2052,9 +2052,6 @@ export function initializeRasterViewer(
         }
         const samplingMode = getRasterSamplingAreaMode();
         const [presentedBounds, presentedWindowSizeKm] = getPresentedSampleWindow();
-        controlsView.setClearSampleWindowLabel(
-            bivariateMode.active ? "Whole overlap" : "Entire raster"
-        );
         const presentedMode = !canUseRasterMapInteractions()
             ? "none"
             : bivariateMode.active
@@ -3982,21 +3979,6 @@ export function initializeRasterViewer(
         }
     }
 
-    /** Select a box at the current map focus from the sampling-area control.
-     * @return {void}
-     */
-    function useMapCenterForRasterStatistics() {
-        if (!histogramBoxAvailable) return;
-        if (!canUseRasterMapInteractions()) {
-            renderRasterSamplingAreaControls();
-            return;
-        }
-        if (vectorSelection && (rasterAnalysis.selectedPolygonSampling?.id === vectorSelection.id || bivariatePolygonSampling?.id === vectorSelection.id)) {
-            rasterAnalysis.selectedPolygonSampling = null; bivariatePolygonSampling = null;
-        }
-        exploreAt(getMapCenter());
-    }
-
     /**
      * Apply a side length from the slider, numeric field or map wheel shortcut.
      *
@@ -5385,7 +5367,7 @@ export function initializeRasterViewer(
      * Adopt or invalidate a composition-supplied polygon selection.
      *
      * @param {Object|null} selection Catalog descriptor or private polygon reference with a label, or null to invalidate.
-     * @param {{fromSelectedFeatures?:boolean}} [options] A foreground feature action replaces any clip-layer read or filter being followed.
+     * @param {{fromSelectedFeatures?:boolean}} [options] Save the previous box when switching to selected features.
      * @return {void}
      */
     function setVectorSelection(selection, {fromSelectedFeatures = false} = {}) {
@@ -5430,30 +5412,6 @@ export function initializeRasterViewer(
         }
         renderLayerHistogramSummaries();
         renderRasterSamplingAreaControls(previous.area);
-    }
-
-    /**
-     * Wait for selected vector features without displaying the previous area.
-     * Keep completed histogram caches for a later box or whole-raster choice.
-     * @return {void}
-     */
-    function selectVectorSampling() {
-        polygonForNextRaster = null;
-        pendingVectorSelection = true;
-        cancelRasterSampleWindowResize();
-        rasterSampleWindowController.clear();
-        rasterStatisticsController.clear();
-        resetPendingRasterStatisticsState();
-        for (const record of mapLayers.retainedRecords) {
-            if (record.adapter === rasterMapLayerAdapter) cancelLayerHistogramRequest(record.state);
-        }
-        pairedStatisticsController.clear();
-        bivariateStatistics = null;
-        controlsView.clearPairedStatistics?.();
-        clearRasterStatisticsPresentation();
-        renderLayerHistogramSummaries();
-        renderRasterSamplingAreaControls();
-        onSamplingMethodChange("vector");
     }
 
     /** @param {Object} item Catalog Item. @return {boolean} Whether it is retained. */
@@ -5547,9 +5505,6 @@ export function initializeRasterViewer(
         onSampleWindowRangeInput: setRasterSampleWindowSize,
         onSampleWindowNumberInput: setRasterSampleWindowSize,
         onSampleWindowNumberChange: handleSampleWindowNumberChange,
-        onClearSampleWindow: handleClearSampleWindow,
-        onUseMapWindow: useMapCenterForRasterStatistics,
-        onUseVectorArea: selectVectorSampling,
         onBivariateModeChange: handleBivariateModeChange,
         onBivariatePaletteChange: handleBivariatePaletteChange,
         onBivariateSwapAxes: handleBivariateSwapAxes,

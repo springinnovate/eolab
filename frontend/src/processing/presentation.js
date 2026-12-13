@@ -34,7 +34,7 @@ export function describeClipArea(area) {
         ? [area.selectedBounds.west, area.selectedBounds.south, area.selectedBounds.east, area.selectedBounds.north]
         : area.bounds;
     const label = area.kind === "polygons" ? "Drawn polygons" : area.kind === "catalogSelection" ? "Selected polygons" :
-        area.kind === "polygonGroup" ? "Combined polygon area" : "Sampling box";
+        area.kind === "polygonGroup" ? "Combined polygon area" : "Map area";
     return `${label} · W ${values[0].toFixed(4)}°, S ${values[1].toFixed(4)}°, E ${values[2].toFixed(4)}°, N ${values[3].toFixed(4)}°`;
 }
 

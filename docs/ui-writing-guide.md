@@ -64,16 +64,12 @@ when the format helps identify it.
 
 **Downloading a raster**
 
-- In **Map layers**, open a raster's **More actions** menu and choose
-  **Download**. The download window offers **Visible map area** (the area
-  in view when the window opened), **Entire raster**, **Sampling box** and
-  **Selected polygons**.
-- In **Choose a tool**, **Download raster** offers **Sampling box**,
-  **Entire raster** and **Polygon layer**.
-
-Both paths use **Prepare GeoTIFF** to start the work and **Download GeoTIFF**
-when the file is ready. **Entire raster** covers the full extent at the
-original resolution.
+In **Map layers**, open the raster’s **More actions** menu and choose
+**Download**. Choose **Visible map area** (the view when the window opened),
+**Entire raster**, **Sampling box** or **Selected polygons**. Select
+**Prepare GeoTIFF**, then **Download GeoTIFF** when the file is ready.
+**Recent downloads** lists earlier requests. If the file exceeds 1 GB,
+choose **Change area** and select a smaller area.
 
 **Editing field labels**
 

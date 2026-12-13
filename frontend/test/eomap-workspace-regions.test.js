@@ -188,7 +188,6 @@ test("Catalog owns discovery, inspection, and its explicit layer action only", (
         "catalog-layer-status",
         "map-layer-rendering-announcement",
         "raster-layer-stack",
-        "raster-sampling-area-controls",
         "raster-histogram",
     ]) {
         assert.doesNotMatch(
@@ -223,7 +222,6 @@ test("the left style sheet works alongside the independently retained inspection
     for (const [tab, panelId] of [
         ["time-series", "vector-time-series"],
         ["feature-profile", "vector-feature-profile"],
-        ["raster-clips", "raster-clips-panel"],
         ["annotations", "annotations-panel"],
         ["settings", "settings-panel"],
     ]) {
@@ -264,7 +262,7 @@ test("the left style sheet works alongside the independently retained inspection
         STYLESHEET,
         /\.open-view-button\s*\{[^}]*text-overflow:\s*ellipsis/s
     );
-    assert.match(STYLESHEET, /#map-histogram-panel,\s*#raster-series,\s*#annotations-panel,\s*#models-panel,\s*#planning-panel,\s*#settings-panel,\s*#raster-clips-panel,\s*#vector-filter-panel,\s*#vector-feature-inspector,\s*#vector-time-series,\s*#vector-feature-profile\s*\{[^}]*height:\s*100%[^}]*overflow-y:\s*auto/s);
+    assert.match(STYLESHEET, /#map-histogram-panel,\s*#raster-series,\s*#annotations-panel,\s*#models-panel,\s*#planning-panel,\s*#settings-panel,\s*#vector-filter-panel,\s*#vector-feature-inspector,\s*#vector-time-series,\s*#vector-feature-profile\s*\{[^}]*height:\s*100%[^}]*overflow-y:\s*auto/s);
     assert.doesNotMatch(STYLESHEET, /\.map-inspection-panels:has\(/);
 });
 
@@ -302,7 +300,7 @@ test("Catalog and Ask reveal the exact map layer through composition", () => {
     );
     assert.match(
         COMPOSITION_SOURCE,
-        /onHistogramRequested: \(\) => mapInspection\.showHistogram\([\s\S]*?activate: !selectingMapClick && !\["raster-series", "raster-clips", "models"\]\.includes\(mapInspection\.activeTool\)/
+        /onHistogramRequested: \(\) => mapInspection\.showHistogram\([\s\S]*?activate: !selectingMapClick && !\["raster-series", "models"\]\.includes\(mapInspection\.activeTool\)/
     );
     assert.match(
         COMPOSITION_SOURCE,
@@ -355,6 +353,14 @@ test("retained layer information uses the layer workspace and leaves Catalog sea
     assert.doesNotMatch(information, /selectCatalogItem|onCatalogWorkspaceRequested|rasterVisualization/);
 });
 
+test("start raster downloads only at the map layer and keep recovery inside its window", () => {
+    assert.doesNotMatch(MARKUP, /id="(?:open-raster-clips|map-inspection-tab-raster-clips|raster-clips-panel|raster-clips-form)"/);
+    const sheet = requireElementRange("raster-download-sheet").source;
+    assert.match(sheet, /Download raster/);
+    assert.match(sheet, /Recent downloads/);
+    assert.match(sheet, /Prepare GeoTIFF/);
+});
+
 test("histogram placement owns the single box editor and the map remains unobstructed", () => {
     const panel = requireElementRange("control-panel");
     const exploration = requireElementRange("map-histogram-panel");
@@ -362,19 +368,12 @@ test("histogram placement owns the single box editor and the map remains unobstr
     assert.ok(requireElementRange("raster-bivariate-controls").start < requireElementRange("map-histogram-overview").start,
         "Compare in 2D belongs above the charts");
     assert.equal(countMarkupId("histogram-task-scope"), 0, "Layer names belong on their charts");
-    const clip = requireElementRange("raster-clips-sampling-controls");
     assert.match(requireElementRange("map-inspection-context").source, /\shidden\b/);
-    assert.match(requireElementRange("raster-clips-inputs").source, /<summary>Change raster or area<\/summary>/);
-    assert.match(requireElementRange("raster-clips-new").source, />New download<\/button>/);
     assert.match(requireElementRange("raster-download-new").source, />Change area<\/button>/);
-    const sampling = requireElementRange("raster-sampling-area-controls");
     const toolbar = requireElementRange("map-tools-toolbar");
     const box = requireElementRange("raster-map-box-controls");
-    const inspection = requireElementRange("map-inspection");
     const placement = requireElementRange("histogram-placement-page");
     assert.ok(box.start > placement.start && box.end < placement.end, "the width slider starts on the placement page");
-    assert.ok(sampling.start > clip.start && sampling.end < clip.end);
-    assert.ok(clip.start > inspection.start && clip.end < inspection.end);
     assert.doesNotMatch(toolbar.source, /raster-sampling|raster-sample-window/);
     assert.equal(countMarkupId("raster-sample-window-range"), 1);
     assert.equal(countMarkupId("raster-sample-window-number"), 1);
@@ -392,21 +391,10 @@ test("histogram placement owns the single box editor and the map remains unobstr
         assert.match(exploration.source, new RegExp(`id="${id}"`));
         assert.doesNotMatch(panel.source, new RegExp(`id="${id}"`));
     }
-    assert.match(sampling.source, /role="radiogroup" aria-label="Clip area"/);
-    for (const choice of [
-        "clear-raster-sample-window",
-        "use-map-window-for-raster",
-        "use-vector-for-raster",
-    ]) {
-        assert.match(
-            sampling.source,
-            new RegExp(`id="${choice}"[^>]*type="radio"[^>]*name="raster-sampling-area"`, "s")
-        );
+    const areas = requireElementRange("raster-download-areas");
+    for (const choice of ["viewport", "whole", "box", "polygons"]) {
+        assert.match(areas.source, new RegExp(`type="radio" name="raster-download-area" value="${choice}"`));
     }
-    const vector = requireElementRange("vector-sampling");
-    assert.ok(requireMarkupPosition("use-vector-for-raster") < vector.start);
-    assert.ok(vector.end < sampling.end);
-    assert.match(vector.source, /aria-label="Polygon sample area" hidden/);
     assert.match(requireElementRange("raster-bivariate-controls").source, /Compare in 2D/);
     assert.match(exploration.source, /Show a raster layer/);
     assert.match(requireElementRange("raster-histogram-list").source,
@@ -439,7 +427,6 @@ test("the task directory groups opened analysis views and pairs each view with i
         ["map-inspection-tab-models", "models-close"],
         ["map-inspection-tab-planning", "close-planning"],
         ["map-inspection-tab-annotations", "close-annotations"],
-        ["map-inspection-tab-raster-clips", "raster-clips-close"],
         ["map-inspection-tab-time-series", "close-vector-time-series"],
         ["map-inspection-tab-feature-profile", "close-vector-feature-profile"],
         ["map-inspection-tab-filter", "close-map-vector-filter"],
@@ -527,7 +514,7 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
     assert.ok(actions.start > dock.start && actions.end < dock.end);
     assert.doesNotMatch(actions.source, /popover="auto"/);
     assert.doesNotMatch(actions.source, /role="menu(?:item)?"/);
-    for (const id of ["open-ask-eolab", "open-raster-series", "open-raster-clips", "toggle-map-legend", "open-settings"]) {
+    for (const id of ["open-ask-eolab", "open-raster-series", "toggle-map-legend", "open-settings"]) {
         assert.match(actions.source, new RegExp(`id="${id}"`));
         assert.equal(countMarkupId(id), 1);
     }
@@ -611,7 +598,6 @@ test("supporting analysis controls preserve native buttons, clear names and disc
         ["models-close", "Close Data tools"],
         ["close-annotations", "Close polygon editor"],
         ["close-raster-series", "Close raster statistics"],
-        ["raster-clips-close", "Close raster download"],
         ["close-vector-inspector", "Close feature inspector"],
         ["close-vector-time-series", "Close feature comparison"],
         ["close-vector-feature-profile", "Close feature plot"],
@@ -647,8 +633,6 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
         "layer-style-heading",
         "raster-sampling-editor",
         "raster-sampling-area-summary",
-        "raster-sampling-area-controls",
-        "use-map-window-for-raster",
         "raster-map-box-controls",
         "raster-sample-window-range",
         "raster-histogram-list",

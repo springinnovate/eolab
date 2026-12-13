@@ -883,12 +883,6 @@
                 <button id="close-annotations" class="open-view-close" type="button" aria-label="Close polygon editor">×</button>
               </span>
               <span class="open-view-row">
-                <button id="map-inspection-tab-raster-clips" class="open-view-button"
-                  type="button"  aria-controls="raster-clips-panel"
-                  hidden>Download raster</button>
-                <button id="raster-clips-close" class="open-view-close" type="button" aria-label="Close raster download">×</button>
-              </span>
-              <span class="open-view-row">
                 <button id="map-inspection-tab-time-series" class="open-view-button"
                   type="button"  aria-controls="vector-time-series"
                   hidden>Compare features</button>
@@ -916,7 +910,6 @@
         <div class="workspace-tool-actions-group">
           <button id="task-pan-map" class="workspace-tool-action" type="button" aria-keyshortcuts="Escape" data-task-mode="pan" aria-controls="map">Pan map</button>
           <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning</button>
-          <button id="open-raster-clips" class="workspace-tool-action" type="button" aria-controls="raster-clips-panel">Download raster</button>
           <button id="toggle-place-search" class="workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>Find a place</button>
           <button id="toggle-map-legend" class="workspace-tool-action" type="button" aria-pressed="true">Hide legend</button>
           <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Panel fading</button>
@@ -1157,64 +1150,6 @@
             <div id="annotation-panel-content"></div>
             <details class="annotation-help"><summary>Help</summary>
               <p>Local drawings stay on this device until you share a layer link or save the drawing through Planning. Anyone with the link can read all its saved polygons, including those hidden by a filter. Choose Invite contributors to let others add their own polygons. On a shared drawing, Copy join code copies the invitation. Choose Download on the layer card to keep a GeoJSON copy.</p>
-            </details>
-          </section>
-          <section id="raster-clips-panel" role="region" aria-labelledby="map-inspection-tab-raster-clips" hidden>
-            <header class="map-histogram-toolbar">
-              <h2>Download raster</h2>
-            </header>
-            <form id="raster-clips-form">
-              <h3 id="raster-clips-source-name"></h3>
-              <p id="raster-clips-area-description"></p>
-              <details id="raster-clips-inputs">
-                <summary>Change raster or area</summary>
-                <label for="raster-clips-source">Raster</label>
-                <select id="raster-clips-source"></select>
-                <button id="raster-clips-edit-area" class="secondary-button" type="button" aria-expanded="false" aria-controls="raster-clips-sampling-controls">Change sampling area</button>
-              </details>
-              <p class="raster-clip-availability">Files are temporary. The expiry date appears when the file is ready.</p>
-              <button id="raster-clips-create" class="primary-button" type="submit" disabled>Prepare GeoTIFF</button>
-            </form>
-            <div id="raster-clips-sampling-controls" hidden>
-              <div id="raster-clips-box-controls"></div>
-              <span id="raster-sampling-area-summary" class="visually-hidden"></span>
-              <div class="raster-sampling-area-options" id="raster-sampling-area-controls"
-                role="radiogroup" aria-label="Clip area" aria-describedby="raster-sampling-area-summary">
-                <label class="raster-sampling-area-option" for="use-map-window-for-raster">
-                  <input id="use-map-window-for-raster" type="radio"
-                    name="raster-sampling-area" value="selectedArea" disabled />
-                  <span>Sampling box</span>
-                </label>
-                <label class="raster-sampling-area-option" for="clear-raster-sample-window">
-                  <input id="clear-raster-sample-window" type="radio"
-                    name="raster-sampling-area" value="wholeRaster" disabled />
-                  <span id="raster-sampling-area-whole-label">Entire raster</span>
-                </label>
-                <label class="raster-sampling-area-option" for="use-vector-for-raster">
-                  <input id="use-vector-for-raster" type="radio" name="raster-sampling-area" value="vector" />
-                  <span>Polygon layer</span>
-                </label>
-                <section class="vector-selection-card" id="vector-sampling" aria-label="Polygon sample area" hidden>
-                  <label>Polygon layer <select data-vector-sampling="layer" aria-label="Sample polygon layer"></select></label>
-                  <small data-vector-sampling="predicate"></small>
-                  <div class="downloads-actions">
-                    <button type="button" class="secondary-button" data-vector-sampling="filter">Edit filter</button>
-                    <button type="button" class="secondary-button" data-vector-sampling="retry" hidden>Retry</button>
-                    <button type="button" class="secondary-button" data-vector-sampling="remove" hidden>Clear selection</button>
-                  </div>
-                  <p data-vector-sampling="status" role="status"></p>
-                </section>
-              </div>
-            </div>
-            <p id="raster-clips-message" role="status" aria-live="polite"></p>
-            <p id="raster-clips-pending" role="status" hidden></p>
-            <button id="raster-clips-retry-submission" class="secondary-button" type="button" hidden>Retry download</button>
-            <p id="raster-clips-job-message" role="status" aria-live="polite"></p>
-            <section id="raster-clips-current" aria-label="Current download" tabindex="-1" hidden></section>
-            <button id="raster-clips-new" class="secondary-button" type="button" hidden>New download</button>
-            <details id="raster-clips-recent" hidden>
-              <summary id="raster-clips-recent-label">Recent downloads</summary>
-              <div id="raster-clips-jobs"></div>
             </details>
           </section>
           <section id="point-inspection-page" class="task-page" aria-labelledby="point-inspection-heading" data-map-shortcuts hidden>
@@ -1665,7 +1600,8 @@
                 <p id="histogram-area-scope" class="task-description" role="status"></p>
               </div>
               <p id="histogram-placement-hint" class="task-description">Add a raster layer, then click the map to sample it.</p>
-              <div id="raster-sampling-editor">
+              <div id="raster-sampling-editor" role="group" aria-label="Sampling box" aria-describedby="raster-sampling-area-summary">
+                <span id="raster-sampling-area-summary" class="visually-hidden"></span>
                 <div id="raster-map-box-controls" title="Alt + scroll over the map to resize the box.">
                   <label class="sampling-width-title" for="raster-sample-window-range">Box width</label>
                   <div class="raster-sample-window-size">
@@ -2491,12 +2427,15 @@
         </fieldset>
         <p id="raster-download-file"></p>
         <p id="raster-download-status" role="status" aria-live="polite"></p>
+        <section id="raster-clips-current" aria-label="Current download" tabindex="-1" hidden></section>
+        <details id="raster-clips-recent" hidden>
+          <summary id="raster-clips-recent-label">Recent downloads</summary>
+          <div id="raster-clips-jobs"></div>
+        </details>
       </div>
       <footer class="raster-download-footer">
-        <button id="raster-download-cancel" class="secondary-button" type="button" hidden>Cancel download</button>
         <button id="raster-download-new" class="secondary-button" type="button" hidden>Change area</button>
         <button id="raster-download-prepare" class="primary-button" type="button">Prepare GeoTIFF</button>
-        <a id="raster-download-file-link" class="primary-button" download hidden>Download GeoTIFF</a>
       </footer>
     </section>
     <dialog id="catalog-key-dialog" aria-labelledby="catalog-key-title">

@@ -1,8 +1,8 @@
 /**
  * Present the shared raster sampling area and contextual box-size controls.
  *
- * This adapter owns sample-window sizing and whole-window/catalog-selection
- * controls. Map exploration is coordinated separately by the composition root.
+ * This adapter owns sample-window sizing. Map exploration is coordinated
+ * separately by the composition root.
  * It presents state supplied by the raster coordinator and makes no map, statistics, or request decisions.
  */
 import { requireRasterControl } from "./required-control.js";
@@ -17,16 +17,12 @@ const SAMPLE_WINDOW_SLIDER_STEPS = 1000;
  * sample-window size from the numeric control.
  * @property {(value: string) => void} onSampleWindowNumberChange Commits the
  * numeric sample-window size.
- * @property {() => void} onClearSampleWindow Restores whole-raster statistics.
- * @property {() => void} onUseMapWindow Selects a map-centered sample box.
- * @property {() => void} onUseVectorArea Stops box preview while choosing polygons.
  */
 
-/** Present one box-width editor and the sample-area choices for the active task. */
+/** Present the box-width editor and the active task’s sampling area. */
 export class RasterSamplingAreaControlsView {
-    #root;
+    #boxSelected = false;
     #samplingBoxAvailable = true;
-    #activeRasterAvailable = true;
     #placingBox = false;
     /** @type {boolean} Whether current spatial guidance is shown visually. */
     #sampleWindowGuidanceVisible = false;
@@ -40,19 +36,11 @@ export class RasterSamplingAreaControlsView {
      * @throws {Error} If any required sampling-area element is missing.
      */
     constructor(documentContext = globalThis.document) {
-        this.#root = requireRasterControl(
-            documentContext,
-            "#raster-sampling-area-controls"
-        );
         this.firstSampleHint = requireRasterControl(documentContext, "#raster-first-sample-hint");
         this.areaLabel = "No raster selected";
         this.samplingAreaSummary = requireRasterControl(
             documentContext,
             "#raster-sampling-area-summary"
-        );
-        this.wholeRasterChoiceLabel = requireRasterControl(
-            documentContext,
-            "#raster-sampling-area-whole-label"
         );
         this.sampleWindowRange = requireRasterControl(
             documentContext,
@@ -62,18 +50,10 @@ export class RasterSamplingAreaControlsView {
             documentContext,
             "#raster-sample-window-number"
         );
-        this.clearSampleWindowButton = requireRasterControl(
-            documentContext,
-            "#clear-raster-sample-window"
-        );
         this.sampleWindowRange.min = "0";
         this.sampleWindowRange.max = String(SAMPLE_WINDOW_SLIDER_STEPS);
         this.sampleWindowRange.step = "any";
         this.maximumWindowSizeKm = null;
-        this.useMapWindowButton = requireRasterControl(
-            documentContext,
-            "#use-map-window-for-raster"
-        );
         this.mapBoxControls = requireRasterControl(
             documentContext,
             "#raster-map-box-controls"
@@ -82,8 +62,6 @@ export class RasterSamplingAreaControlsView {
             documentContext,
             "#raster-sample-window-status"
         );
-        this.vectorChoice = requireRasterControl(documentContext, "#use-vector-for-raster");
-        this.vectorControls = requireRasterControl(documentContext, "#vector-sampling");
         this.handlers = null;
         this.boundSampleWindowRangeInput =
             this.#handleSampleWindowRangeInput.bind(this);
@@ -93,10 +71,6 @@ export class RasterSamplingAreaControlsView {
             this.#handleSampleWindowNumberInput.bind(this);
         this.boundSampleWindowNumberChange =
             this.#handleSampleWindowNumberChange.bind(this);
-        this.boundClearSampleWindow = this.#handleClearSampleWindow.bind(this);
-        this.boundUseMapWindow = this.#handleUseMapWindow.bind(this);
-        this.boundUseVectorArea = this.#handleUseVectorArea.bind(this);
-        this.boundVisibilityChange = this.#renderSelectedControls.bind(this);
     }
 
     /**
@@ -107,7 +81,6 @@ export class RasterSamplingAreaControlsView {
      */
     bind(handlers) {
         this.handlers = handlers;
-        this.#root.addEventListener("change", this.boundVisibilityChange);
         this.sampleWindowRange.addEventListener(
             "input",
             this.boundSampleWindowRangeInput
@@ -115,20 +88,10 @@ export class RasterSamplingAreaControlsView {
         this.sampleWindowRange.addEventListener("keydown", this.boundSampleWindowRangeKeydown);
         this.sampleWindowNumber.addEventListener("input", this.boundSampleWindowNumberInput);
         this.sampleWindowNumber.addEventListener("change", this.boundSampleWindowNumberChange);
-        this.clearSampleWindowButton.addEventListener(
-            "change",
-            this.boundClearSampleWindow
-        );
-        this.useMapWindowButton.addEventListener(
-            "change",
-            this.boundUseMapWindow
-        );
-        this.vectorChoice.addEventListener("change", this.boundUseVectorArea);
     }
 
     /** Remove every direct listener installed by {@link bind}. @return {void} */
     unbind() {
-        this.#root.removeEventListener("change", this.boundVisibilityChange);
         this.sampleWindowRange.removeEventListener(
             "input",
             this.boundSampleWindowRangeInput
@@ -136,15 +99,6 @@ export class RasterSamplingAreaControlsView {
         this.sampleWindowRange.removeEventListener("keydown", this.boundSampleWindowRangeKeydown);
         this.sampleWindowNumber.removeEventListener("input", this.boundSampleWindowNumberInput);
         this.sampleWindowNumber.removeEventListener("change", this.boundSampleWindowNumberChange);
-        this.clearSampleWindowButton.removeEventListener(
-            "change",
-            this.boundClearSampleWindow
-        );
-        this.useMapWindowButton.removeEventListener(
-            "change",
-            this.boundUseMapWindow
-        );
-        this.vectorChoice.removeEventListener("change", this.boundUseVectorArea);
         this.handlers = null;
     }
 
@@ -180,23 +134,12 @@ export class RasterSamplingAreaControlsView {
         this.#renderWindowStatus();
     }
 
-    /** Keep vector-area editing available when there is no active raster.
-     * @param {boolean} available Whether a raster owns the box and whole-raster actions.
-     * @return {void}
-     */
-    setActiveRasterAvailable(available) {
-        this.#activeRasterAvailable = available;
-        this.useMapWindowButton.disabled = !available || !this.#samplingBoxAvailable;
-        this.clearSampleWindowButton.disabled = !available;
-    }
-
     /** Disable new box placement and hide its size controls while preserving the current area.
      * @param {boolean} available Whether box placement and resizing are available to the visitor.
      * @return {void}
      */
     setSamplingBoxAvailable(available) {
         this.#samplingBoxAvailable = available;
-        this.useMapWindowButton.disabled = !available || !this.#activeRasterAvailable;
         this.#renderSelectedControls();
     }
 
@@ -209,18 +152,17 @@ export class RasterSamplingAreaControlsView {
     }
 
     /** Return whether map input and size controls should act on a sampling box.
-     * @return {boolean} The foreground workflow's box choice, or the map sampler's radio choice.
+     * @return {boolean} The foreground workflow’s box choice or the map sampler’s selection.
      */
     isSamplingBoxSelected() {
-        return this.areaContext?.usesSamplingBox ?? this.useMapWindowButton.checked;
+        return this.areaContext?.usesSamplingBox ?? this.#boxSelected;
     }
 
-    /** Show width during placement or for an existing box, and expose the selected polygon inputs.
+    /** Show the width control during placement and for an existing box.
      * @return {void}
      */
     #renderSelectedControls() {
         this.mapBoxControls.hidden = !this.#samplingBoxAvailable || !(this.#placingBox || this.isSamplingBoxSelected());
-        this.vectorControls.hidden = !this.vectorChoice.checked;
         this.#renderAreaSummary();
     }
 
@@ -261,23 +203,7 @@ export class RasterSamplingAreaControlsView {
     }
 
     /**
-     * Label the action that clears a selected histogram window.
-     *
-     * @param {string} label Whole-raster restore or sampled-histogram clear
-     * wording owned by the active rendering mode.
-     * @return {void}
-     * @throws {TypeError} If the label is empty or non-text.
-     */
-    setClearSampleWindowLabel(label) {
-        if (typeof label !== "string" || label.trim() === "") {
-            throw new TypeError("Histogram clear label must not be blank");
-        }
-        this.wholeRasterChoiceLabel.textContent = label;
-    }
-
-    /**
      * Present the current whole-raster, box, or catalog selection.
-     * No histogram raster ("none") leaves an explicitly chosen vector editor open.
      *
      * @param {string} mode Selection discriminator.
      * @param {string} [label=""] Readable selected-area description.
@@ -288,16 +214,12 @@ export class RasterSamplingAreaControlsView {
         if (!["none", "wholeRaster", "selectedArea", "catalogSelection", "polygonArea", "vector"].includes(mode)) {
             throw new RangeError(`Unknown raster sampling-area mode: ${mode}`);
         }
-        this.vectorChoice.checked = ["vector", "catalogSelection", "polygonArea"].includes(mode) ||
-            (mode === "none" && this.vectorChoice.checked);
-        this.clearSampleWindowButton.checked = mode === "wholeRaster";
-        this.useMapWindowButton.checked = mode === "selectedArea";
-        this.areaLabel = mode === "none" && this.vectorChoice.checked ? "Polygon layer" :
-            label || (mode === "none" ? "No raster selected" : "Entire raster");
+        this.#boxSelected = mode === "selectedArea";
+        this.areaLabel = label || (mode === "none" ? "No raster selected" : "Entire raster");
         this.#renderSelectedControls();
     }
 
-    /** Describe the selected area for the clip editor’s radio group.
+    /** Describe the current area for the shared sampling editor.
      * @return {void}
      */
     #renderAreaSummary() {
@@ -356,26 +278,4 @@ export class RasterSamplingAreaControlsView {
     #handleSampleWindowNumberChange(event) {
         this.handlers.onSampleWindowNumberChange(event.currentTarget.value);
     }
-
-    /** Forward whole-raster restoration. @return {void} */
-    #handleClearSampleWindow() {
-        if (this.clearSampleWindowButton.checked) {
-            this.handlers.onClearSampleWindow();
-        }
-    }
-
-    /** Forward map-centered box selection. @return {void} */
-    #handleUseMapWindow() {
-        if (this.useMapWindowButton.checked && !this.useMapWindowButton.disabled) {
-            this.handlers.onUseMapWindow();
-        }
-    }
-
-    /** Forward the choice to edit a vector sampling area. @return {void} */
-    #handleUseVectorArea() {
-        if (this.vectorChoice.checked) {
-            this.handlers.onUseVectorArea();
-        }
-    }
-
 }

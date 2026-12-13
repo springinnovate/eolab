@@ -38,9 +38,6 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * sample-window size from the numeric control.
  * @property {(value: string) => void} onSampleWindowNumberChange Commits the
  * numeric sample-window size.
- * @property {() => void} onClearSampleWindow Restores whole-raster statistics.
- * @property {() => void} onUseMapWindow Selects a map-centered sample box.
- * @property {() => void} onUseVectorArea Stops box preview while choosing polygons.
  * @property {(mode: string) => void} onBivariateModeChange Changes explicit
  * overlay/bivariate mode.
  * @property {(paletteName: string) => void} onBivariatePaletteChange Changes
@@ -392,18 +389,6 @@ export class RasterControlsView {
     setSampleWindowStatus(message, showMessage = false) {
         this.#samplingAreaView.setSampleWindowStatus(message, showMessage);
     }
-
-    /**
-     * Label the action that clears a selected histogram window.
-     *
-     * @param {string} label Whole-raster restore or sampled-histogram clear.
-     * @return {void}
-     * @throws {TypeError} If the label is empty or non-text.
-     */
-    setClearSampleWindowLabel(label) {
-        this.#samplingAreaView.setClearSampleWindowLabel(label);
-    }
-
     /**
      * Mark the active histogram-area choice without changing availability.
      *
@@ -470,7 +455,6 @@ export class RasterControlsView {
      * @return {void}
      */
     setControlsVisible(isVisible) {
-        this.#samplingAreaView.setActiveRasterAvailable(isVisible);
         this.#histogramView.setActiveRasterAvailable(isVisible);
     }
 
