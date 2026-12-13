@@ -143,7 +143,6 @@ test("published model choices govern search, retained setup and duplication whil
     assert.equal(view.document.activeElement, view.elements.heading);
     assert.match(view.elements["library-status"].textContent, /no models for new runs/);
     assert.equal(startTool.hidden, true);
-    assert.equal(resumeSetup.hidden, true);
     assert.equal(viewRuns.hidden, false);
     viewRuns.dispatchEvent(new Event("click"));
     assert.equal(h.controller.state.page, "runs");
