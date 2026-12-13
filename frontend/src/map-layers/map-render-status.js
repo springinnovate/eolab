@@ -49,13 +49,13 @@ export function addMapRenderStatus(leaflet, map, retry) {
             }
             const count = total ? ` · ${loaded} of ${total} visible tiles loaded` : "";
             const missing = failed ? ` · ${failed} missing` : "";
-            const text = phase === "preparing" ? "Preparing map contents…"
-                : phase === "error" ? `Map layers unavailable. ${status.message || "Try again."}`
+            const text = phase === "preparing" ? "Loading map layers…"
+                : phase === "error" ? status.message || "Couldn’t load map layers."
                 : phase === "incomplete" ? `Map layers incomplete${count}${missing}`
-                : `${phase === "retrying" ? "Retrying" : "Loading"} map contents…${count}${missing}`;
+                : `${phase === "retrying" ? "Retrying" : "Loading"} map layers…${count}${missing}`;
             if (message.textContent !== text) message.textContent = text;
             button.hidden = !(failed > 0 || phase === "error");
-            button.textContent = phase === "error" ? "Retry map contents" : "Retry missing tiles";
+            button.textContent = phase === "error" ? "Retry loading layers" : "Retry missing tiles";
         },
         /** Detach the control and its listeners. @return {void} */
         remove() { control.remove(); },

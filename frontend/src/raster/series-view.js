@@ -275,6 +275,13 @@ export class RasterSeriesView {
         if (this.valueCaption.textContent !== valueCaption) this.valueCaption.textContent = valueCaption;
         this.renderAreaControls(state);
         this.renderTemporalControls(state.temporal);
+        const direction = this.document.querySelector("#raster-series-direction");
+        const alphabetical = this.document.querySelector("#raster-series-order").value === "name";
+        const labels = state.temporal ? ["Oldest first", "Newest first"] :
+            alphabetical ? ["A–Z", "Z–A"] : ["Top first", "Bottom first"];
+        for (const [index, option] of Array.from(direction.options ?? []).entries()) {
+            if (option.textContent !== labels[index]) option.textContent = labels[index];
+        }
         if (this.status.textContent !== state.message) this.status.textContent = state.message;
         const busy = String(state.busy);
         if (this.root.getAttribute("aria-busy") !== busy) this.root.setAttribute("aria-busy", busy);
@@ -328,7 +335,7 @@ export class RasterSeriesView {
         if (this.chartSettings.hidden !== hideSettings) this.chartSettings.hidden = hideSettings;
         const retainedPlot = showingPrevious && !this.valuesSelected;
         if (this.chartNote.hidden !== !retainedPlot) this.chartNote.hidden = !retainedPlot;
-        const chartNote = retainedPlot ? "Previous results — calculating replacements." : "";
+        const chartNote = retainedPlot ? "Previous results · Updating…" : "";
         if (this.chartNote.textContent !== chartNote) this.chartNote.textContent = chartNote;
         const pendingPlot = !hidePlots && this.plotsView.renderPlots(state);
         if (this.plotProgress.classList.contains("is-summary") !== Boolean(pendingPlot)) {
@@ -375,13 +382,13 @@ export class RasterSeriesView {
             }
         }
         this.locator?.render(showReading ? state : null, statistic.expression);
-        setCaption(this.resultButton, state.statistics[0].rows.length > 1 ? "Plot" : "Result");
+        setCaption(this.resultButton, state.statistics[0].rows.length > 1 ? "Plot" : "Summary");
         for (const [button, pressed] of [[this.resultButton, !this.valuesSelected], [this.valuesButton, this.valuesSelected]]) {
             if (button.getAttribute("aria-pressed") !== String(pressed)) button.setAttribute("aria-pressed", String(pressed));
         }
         const empty = noObservations ? "No observations in this period."
             : !single && !hasPlotValues && !state.busy && state.rows.length && !this.valuesSelected
-                ? "No values to plot. Open Values for each result." : "";
+                ? "No values to plot. See Table for details." : "";
         setCaption(find("empty"), empty);
         if (find("empty").hidden !== !empty) find("empty").hidden = !empty;
     }
@@ -392,11 +399,11 @@ export class RasterSeriesView {
      */
     renderValuesTable(rows) {
         if (!this.valuesSelected) return;
-        const showStatus = rows.some(row => row.state !== "value" || row.errorMessage || row.cached);
+        const showStatus = rows.some(row => row.state !== "value" || row.errorMessage);
         if (this.values.classList.contains("has-status") !== showStatus) this.values.classList.toggle("has-status", showStatus);
         const tableValues = rows.map(row => [row.label, row.statisticLabel,
             row.state === "value" ? formatRasterValue(row.rawValue ?? formatSeriesNumber(row.value), row.unit) : "-",
-            row.errorMessage || (row.state === "value" ? (row.cached ? "Cached" : "Value") : STATES[row.state])]);
+            row.errorMessage || (row.state === "value" ? "" : STATES[row.state])]);
         const tableSignature = JSON.stringify(tableValues);
         if (this.tableSignature !== tableSignature) {
             this.tableSignature = tableSignature;
@@ -450,7 +457,7 @@ export class RasterSeriesView {
         if (!calculating) return false;
         const total = state.workProgress?.total;
         const completed = state.workProgress?.completed ?? 0;
-        const detail = state.message + (state.temporal && total > 0 ? ` · ${(total - completed).toLocaleString()} remaining` : "");
+        const detail = state.message;
         if (this.plotProgressDetail.textContent !== detail) this.plotProgressDetail.textContent = detail;
         if (total > 0) {
             for (const [name, value] of [["max", total], ["value", completed]]) {
@@ -491,7 +498,7 @@ export class RasterSeriesView {
         const heading = this.document.querySelector("#raster-series-value-source"), caption = temporal ? "Time (UTC)" : "Raster";
         if (heading.textContent !== caption) heading.textContent = caption;
         if (!temporal) return;
-        this.document.querySelector("#raster-series-temporal-title").textContent = temporal.item?.properties["cube:variables"][temporal.variable]?.description ?? "Choose a variable";
+        this.document.querySelector("#raster-series-temporal-title").textContent = temporal.item?.properties["cube:variables"][temporal.variable]?.description ?? "";
         const variable = this.document.querySelector("#raster-series-temporal-variable");
         variable.parentElement.hidden = !!temporal.variableBound;
         this.setOptions(variable, [{value: "", label: "Choose a variable…"}, ...Object.entries(temporal.item?.properties["cube:variables"] ?? {})
@@ -633,7 +640,7 @@ export class RasterSeriesView {
         for (const [field, label, limit] of [["label", "Statistic name", 80], ["expression", "Formula", 4096]]) {
             const fieldLabel = this.document.createElement("label"); fieldLabel.textContent = label;
             const input = this.document.createElement("input");
-            input.dataset.field = field; input.setAttribute("aria-label", label); input.placeholder = label; input.maxLength = limit;
+            input.dataset.field = field; input.setAttribute("aria-label", label); input.maxLength = limit;
             input.addEventListener("input", () => this.actions.onEditFormula(formula.id, { [field]: input.value }));
             fieldLabel.append(input); editor.append(fieldLabel);
         }

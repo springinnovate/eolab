@@ -37,8 +37,8 @@ test("CSV import checks the exact fields and numeric display options before acce
         name: {displayName: "Site name"},
     });
     for (const [input, message] of [
-        ["field,display_name,format,decimals,unit,unit\narea_ha,,number,0,ha,", /template columns/],
-        ["field,format,decimals,unit,currency\narea_ha,number,0,ha,", /template columns/],
+        ["field,display_name,format,decimals,unit,unit\narea_ha,,number,0,ha,", /keep these columns/],
+        ["field,format,decimals,unit,currency\narea_ha,number,0,ha,", /keep these columns/],
         [`${HEADER}\nArea_ha,,number,1,ha,`, /Area_ha.*not a field/],
         [`${HEADER}\narea_ha,,,,,\narea_ha,,number,1,ha,`, /row 3.*appears more than once/],
         [`${HEADER}\nannual_cost,,currency,2,,$`, /three-letter currency code/],

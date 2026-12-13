@@ -151,7 +151,7 @@ for (const extension of ["gpkg", "geojson", "JSON"]) test(`upload form sends ${e
     assert.equal(dialog.progress.hidden, true);
     usage.resolve(storageSummary([admitted]));
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(dialog.trigger.textContent, "Upload a file · 1 of 5");
+    assert.equal(dialog.trigger.textContent, "Upload a file");
 });
 
 test("a map offers only its enabled file types for new uploads and stored files", async () => {
@@ -233,8 +233,8 @@ test("a rendering failure retries the admitted upload without sending its bytes 
     assert.equal(dialog.name.disabled, true);
     assert.equal(dialog.cancel.disabled, false);
     assert.equal(dialog.cancel.textContent, "Close");
-    assert.equal(dialog.submit.textContent, "Retry add to map");
-    assert.match(dialog.status.textContent, /Your file was uploaded, but could not be added to the map.*Rendering is unavailable/);
+    assert.equal(dialog.submit.textContent, "Retry adding to map");
+    assert.match(dialog.status.textContent, /File uploaded. Couldn’t add it to the map.*Rendering is unavailable/);
     await dialog.uploadAndAdd();
     assert.equal(uploads, 1);
     assert.equal(mapped[0], mapped[1]);
@@ -495,7 +495,7 @@ test("deleting a file requires confirmation and preserves the map until server s
     assert.equal(dialog.empty.hidden, false);
     assert.equal(dialog.confirmation.hidden, true);
     assert.ok(document.activeElement === dialog.trigger || document.activeElement === dialog.search, "deleting the last listed file leaves focus in the visible source");
-    assert.equal(dialog.libraryStatus.textContent, "Wetlands was deleted from the server.");
+    assert.equal(dialog.libraryStatus.textContent, "Wetlands was removed from Your uploads.");
 });
 
 test("deleting the last search match keeps hidden files off the keyboard path even if the usage refresh fails", async () => {
@@ -542,14 +542,14 @@ test("shared usage names the configured service and blocks new files at 100 slot
     const {dialog} = createDialog({appTitle: "Resilience"});
     dialog.list = async () => storageSummary(uploads, {max_files: 100});
     await dialog.open();
-    assert.equal(dialog.trigger.textContent, "Upload a file · 99 of 100");
+    assert.equal(dialog.trigger.textContent, "Upload a file");
     assert.equal(dialog.rows.length, 99);
     assert.equal(dialog.file.disabled, false);
     assert.equal(dialog.quotaHelp.hidden, true);
 
     dialog.list = async () => storageSummary(uploads, {max_files: 100, used_files: 100, retained_files: 1});
     await dialog.loadUploads();
-    assert.equal(dialog.trigger.textContent, "Upload a file · 100 of 100");
+    assert.equal(dialog.trigger.textContent, "Upload a file");
     assert.match(dialog.usage.textContent, /100 of 100 files used/);
     assert.match(dialog.retention.textContent, /1 deleted or expired file is still used by calculations/);
     assert.equal(dialog.file.disabled, true);
@@ -558,8 +558,8 @@ test("shared usage names the configured service and blocks new files at 100 slot
     assert.match(dialog.quotaHelp.textContent, /reached the upload limit/);
     assert.equal(dialog.rows[0].remove.disabled, false);
     assert.equal(dialog.cancel.disabled, false);
-    const notice = dialog.dialog.children.find(child => child.textContent.startsWith("Other users"));
-    assert.equal(notice.textContent, "Other users cannot access your uploads. Resilience stores and processes them on its servers. Files are deleted after 7 days, or when you delete them. Files in use are kept until the calculation stops.");
+    const notice = dialog.dialog.children.find(child => child.textContent.startsWith("Only this browser"));
+    assert.equal(notice.textContent, "Only this browser can access your uploads. Resilience processes and stores files on its servers for up to 7 days, or until you delete them. Files in use are kept until the calculation finishes.");
     assert.match(dialog.fileHelp.textContent, /100 MiB per file/);
 });
 
@@ -568,7 +568,7 @@ test("a lower configured allowance keeps existing uploads available to delete", 
     const {dialog} = createDialog();
     dialog.list = async () => storageSummary(uploads, {max_files: 1, max_bytes: 200 * 1024 * 1024});
     await dialog.open();
-    assert.equal(dialog.trigger.textContent, "Upload a file · 2 of 1");
+    assert.equal(dialog.trigger.textContent, "Upload a file");
     assert.match(dialog.usage.textContent, /of 200 MiB/);
     assert.equal(dialog.file.disabled, true);
     assert.equal(dialog.submit.disabled, true);
@@ -584,7 +584,7 @@ test("removing a map layer preserves its file slot and focuses its new Add actio
     await dialog.open();
     dialog.rows[0].add.dispatchEvent(new Event("click"));
     assert.equal(dialog.rows[0].add.textContent, "Add to map");
-    assert.equal(dialog.trigger.textContent, "Upload a file · 1 of 5");
+    assert.equal(dialog.trigger.textContent, "Upload a file");
     assert.equal(document.activeElement, dialog.rows[0].add);
     assert.equal(dialog.libraryStatus.textContent, "");
 });
@@ -599,11 +599,11 @@ test("a deleted active input keeps its slot until the server reports native work
     dialog.rows[0].remove.dispatchEvent(new Event("click"));
     await dialog.deleteSelectedUpload();
     assert.equal(dialog.rows.length, 0);
-    assert.equal(dialog.trigger.textContent, "Upload a file · 1 of 5");
+    assert.equal(dialog.trigger.textContent, "Upload a file");
     assert.equal(dialog.retention.hidden, false);
     stopped = true;
     await dialog.loadUploads();
-    assert.equal(dialog.trigger.textContent, "Upload a file · 0 of 5");
+    assert.equal(dialog.trigger.textContent, "Upload a file");
     assert.equal(dialog.retention.hidden, true);
 });
 
@@ -634,7 +634,7 @@ test("an older toolbar request cannot overwrite a newly opened upload manager", 
     await dialog.open();
     finishOld(storageSummary([], {used_files: 5, retained_files: 5}));
     assert.equal(await old, false);
-    assert.equal(dialog.trigger.textContent, "Upload a file · 1 of 5");
+    assert.equal(dialog.trigger.textContent, "Upload a file");
     assert.equal(dialog.file.disabled, false);
 });
 

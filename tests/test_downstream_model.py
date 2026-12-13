@@ -1413,7 +1413,7 @@ def test_missing_configured_raster_names_the_runtime_input(
     sources, request, limits = downstream_fixture(tmp_path)
     absent = tmp_path / "absent.tif"
     sources = replace(sources, rasters={**sources.rasters, missing: absent})
-    label = "configured DEM" if missing == "dem" else "values raster"
+    label = "elevation raster" if missing == "dem" else "values raster"
     with pytest.raises(ProcessingError, match=label) as failure:
         plan_downstream(sources, request)
     assert failure.value.code == "source_unavailable"
@@ -1490,7 +1490,7 @@ def test_missing_configured_watershed_names_the_runtime_input(tmp_path: Path) ->
     values = AuthorizedRaster(
         sources.rasters["values"], RasterSourceIdentity.read(sources.rasters["values"])
     )
-    with pytest.raises(ProcessingError, match="configured watershed layer") as failure:
+    with pytest.raises(ProcessingError, match="watershed layer") as failure:
         asyncio.run(resolve_downstream_sources(context, request, values))
     assert failure.value.code == "watershed_unavailable"
     assert "private path" not in failure.value.detail

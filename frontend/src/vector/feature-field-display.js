@@ -187,7 +187,7 @@ export class VectorFeatureFieldDisplay {
             this.actions.hidden = false;
             this.status.textContent = this.preview.hidden
                 ? "All fields use the default display."
-                : "Review the preview before applying the formats to this layer.";
+                : "";
             if (!this.preview.hidden && this.root.open) this.preview.focus();
         } catch (error) {
             if (generation === this.generation) this.status.textContent = error.message;
@@ -201,7 +201,7 @@ export class VectorFeatureFieldDisplay {
         if (applied) this.selection.formats = this.previewFormats;
         this.#resetImport();
         if (applied) this.refreshAttributes();
-        this.status.textContent = applied ? "Field formats applied." : "The layer changed. Download a fresh template and try again.";
+        this.status.textContent = applied ? "Field formats applied." : "The layer changed. Download a new prefilled CSV and try again.";
         this.file.focus();
     }
 

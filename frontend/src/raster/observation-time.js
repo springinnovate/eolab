@@ -4,8 +4,8 @@ const dateTimeOptions = {
     timeZone: "UTC", year: "numeric", month: "short", day: "numeric",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 };
-const minuteFormat = new Intl.DateTimeFormat(undefined, dateTimeOptions);
-const secondFormat = new Intl.DateTimeFormat(undefined, {...dateTimeOptions, second: "2-digit"});
+const minuteFormat = new Intl.DateTimeFormat("en-GB", dateTimeOptions);
+const secondFormat = new Intl.DateTimeFormat("en-GB", {...dateTimeOptions, second: "2-digit"});
 
 /**
  * Format a Catalog observation in UTC, showing seconds only when nonzero.

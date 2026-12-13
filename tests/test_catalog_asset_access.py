@@ -62,7 +62,7 @@ def attachment_client(lookup: Any) -> TestClient:
     """
     app = FastAPI()
     app.include_router(
-        create_catalog_router(AsyncMock(), AsyncMock(), AsyncMock(), lookup)
+        create_catalog_router(AsyncMock(), AsyncMock(), lookup)
     )
     return TestClient(app)
 

@@ -6,13 +6,11 @@ import { FakeRasterControlElement } from "../test-support/raster/fake-controls-d
 import {
   buildCatalogItemDetails,
   buildCatalogSearch,
-  buildCatalogSearchRequest,
   buildSubstringFilter,
   CatalogFootprintController,
   CatalogResultStream,
   CatalogSearchClient,
   CatalogSearchSyntaxError,
-  CatalogSurpriseClient,
   MOUNTED_GEOTIFF_COLLECTION_ID,
   MOUNTED_VECTOR_COLLECTION_ID,
   TEMPORAL_COLLECTION_ID,
@@ -299,110 +297,6 @@ test("Catalog search help presents raster, vector and temporal type filters", ()
   );
 });
 
-/**
- * Verify the surprise action remains between Catalog search and its results.
- *
- * @returns {void}
- */
-function testSurpriseActionOrder() {
-  const catalogMarkup = readFileSync(
-    new URL("../index.html", import.meta.url),
-    "utf8",
-  );
-  const searchEnd = catalogMarkup.indexOf(
-    "</label>",
-    catalogMarkup.indexOf('id="catalog-search"'),
-  );
-  const surpriseButton = catalogMarkup.indexOf('id="surprise-catalog"');
-  const catalogResults = catalogMarkup.indexOf('id="catalog-results-scroll"');
-
-  assert.ok(searchEnd < surpriseButton);
-  assert.ok(surpriseButton < catalogResults);
-  assert.match(
-    catalogMarkup,
-    /<button[\s\S]*id="surprise-catalog"[\s\S]*type="button"/,
-  );
-  assert.match(catalogMarkup, /id="catalog-surprise-status" role="status"/);
-}
-
-test("Surprise me appears immediately after Catalog search", testSurpriseActionOrder);
-
-test("CatalogSurpriseClient sends active filters and prior Item identity", async () => {
-  let capturedRequest;
-  const selectedItem = {
-    type: "Feature",
-    id: "item-random",
-    collection: "collection-a",
-    properties: { title: "Random Item" },
-  };
-  const client = new CatalogSurpriseClient(
-    "/api/catalog/surprise",
-    async (url, options) => {
-      capturedRequest = { url, options };
-      return new Response(JSON.stringify({ item: selectedItem }), {
-        status: 200,
-      });
-    },
-  );
-
-  assert.deepEqual(
-    await client.surprise(
-      "barley type:raster date:2020-01..2020-03",
-      { collection: "collection-a", id: "item-previous" },
-    ),
-    selectedItem,
-  );
-
-  assert.equal(capturedRequest.url, "/api/catalog/surprise");
-  assert.equal(capturedRequest.options.method, "POST");
-  assert.deepEqual(JSON.parse(capturedRequest.options.body), {
-    search: buildCatalogSearchRequest(
-      "barley type:raster date:2020-01..2020-03",
-    ),
-    exclude: { collection: "collection-a", id: "item-previous" },
-  });
-  assert.equal(
-    "limit" in JSON.parse(capturedRequest.options.body).search,
-    false,
-  );
-});
-
-test("CatalogSurpriseClient reports no-match detail", async () => {
-  const client = new CatalogSurpriseClient(
-    "/api/catalog/surprise",
-    async () => new Response(
-      JSON.stringify({ detail: "No Catalog Items match the active filters" }),
-      { status: 404 },
-    ),
-  );
-
-  await assert.rejects(
-    client.surprise("date:1900"),
-    /No Catalog Items match the active filters/,
-  );
-});
-
-test("Surprise selection preserves the result-loading path", () => {
-  const mainSource = readFileSync(
-    new URL("../src/main.js", import.meta.url),
-    "utf8",
-  );
-  const handlerStart = mainSource.indexOf(
-    'surpriseCatalogButton.addEventListener("click"',
-  );
-  const handlerEnd = mainSource.indexOf(
-    "refreshCatalogButton.addEventListener",
-    handlerStart,
-  );
-  const surpriseHandler = mainSource.slice(handlerStart, handlerEnd);
-
-  assert.match(surpriseHandler, /selectCatalogItem\(item\)/);
-  assert.match(surpriseHandler, /catalogState\.searchText/);
-  assert.doesNotMatch(surpriseHandler, /catalogSearchInput\.value/);
-  assert.doesNotMatch(surpriseHandler, /loadCatalog\(/);
-  assert.doesNotMatch(surpriseHandler, /replaceChildren\(/);
-});
-
 for (const lateReply of ["success", "failure"]) {
   test(`editing Catalog search supersedes a late ${lateReply} before the next request`, async () => {
     const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
@@ -410,24 +304,20 @@ for (const lateReply of ["success", "failure"]) {
     const events = main.slice(main.indexOf("    const scheduleCatalogSearch"), main.indexOf("    refreshCatalogButton.addEventListener"));
     const elements = Object.fromEntries(
       ["catalogSearchInput", "catalogSearchError", "retryPageButton", "catalogResultsElement", "catalogMessageElement",
-       "catalogSummaryElement", "streamStatusElement", "refreshCatalogButton", "surpriseCatalogButton", "catalogSurpriseStatus"]
+       "catalogSummaryElement", "streamStatusElement", "refreshCatalogButton"]
         .map(name => [name, new FakeRasterControlElement()]),
     );
     const oldSearch = Promise.withResolvers();
-    const randomFilters = [], searches = [], displayed = [];
+    const searches = [], displayed = [];
     let resumeTyping;
     const dependencies = {
       ...elements, createDebouncedAction, CATALOG_SEARCH_DEBOUNCE_MILLISECONDS: 300, CatalogSearchSyntaxError,
       window: {setTimeout: callback => { resumeTyping = callback; return 1; }, clearTimeout() {}},
-      catalogState: {searchSequence: 0, surpriseRequestGeneration: 0, resultViews: new Map(), collectionsDocument: {}, selectedItem: null},
+      catalogState: {searchSequence: 0, resultViews: new Map(), collectionsDocument: {}, selectedItem: null},
       catalogMapActions: {clearTransientState() {}}, pageObserver: {unobserve() {}, takeRecords() { return []; }},
       loadSentinelElement: {}, clearCatalogSelection() {}, catalogSystemStateElements: {}, applyCatalogSystemState() {},
       appendCatalogPage: page => displayed.push(page), selectCatalogItem() {},
       resultStream: {restart(query) { searches.push(query); return query === "pelican" ? oldSearch.promise : Promise.resolve(query); }},
-      surpriseClient: new CatalogSurpriseClient("/surprise", (_url, request) => {
-        randomFilters.push(JSON.parse(request.body).search);
-        return Promise.resolve(Response.json({item: {id: "match", collection: "test", type: "Feature"}}));
-      }),
     };
     const loadCatalog = new Function(...Object.keys(dependencies), load + events + "\nreturn loadCatalog;")(...Object.values(dependencies));
     elements.catalogSearchInput.value = "pelican";
@@ -438,18 +328,14 @@ for (const lateReply of ["success", "failure"]) {
     else oldSearch.reject(new Error("Previous search unavailable"));
     await pending;
     assert.deepEqual(searches, ["pelican"], "typing still debounces the server request");
-    assert.equal(elements.surpriseCatalogButton.disabled, true);
     assert.deepEqual(displayed, []);
-    assert.equal(elements.catalogSummaryElement.textContent, "Updating results…");
+    assert.equal(elements.catalogSummaryElement.textContent, "Loading results…");
     assert.equal(elements.catalogResultsElement.getAttribute("aria-busy"), "true");
     if (lateReply === "failure") await loadCatalog(); // A scan can refresh Catalog while typing.
     resumeTyping();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(searches, ["pelican", "mangrove"]);
     assert.deepEqual(displayed, ["mangrove"]);
-    assert.equal(elements.surpriseCatalogButton.disabled, false);
-    elements.surpriseCatalogButton.dispatchEvent(new Event("click"));
-    assert.deepEqual(randomFilters, [buildCatalogSearchRequest("mangrove")]);
   });
 }
 
@@ -811,7 +697,7 @@ test("formatScanTiming distinguishes wall and cumulative worker clocks", () => {
       100,
     ),
     [
-      { label: "Elapsed wall time", value: "1h 2m 3s" },
+      { label: "Elapsed time", value: "1h 2m 3s" },
       { label: "Catalog inventory", value: "23 ms" },
       { label: "Dataset discovery", value: "1m 2s" },
       { label: "Waiting for metadata results", value: "59.6 s" },
@@ -998,7 +884,7 @@ test("buildCatalogItemDetails presents scanned GeoTIFF metadata", () => {
       properties: {
         datetime: "2025-02-11T17:31:52Z",
         title: "Model Outputs/grassland_2002.tif",
-        description: "Item datetime uses the filesystem modification time.",
+        description: "Date uses the filesystem modification time.",
         "proj:epsg": 4326,
         "proj:shape": [2, 3],
       },
@@ -1021,7 +907,7 @@ test("buildCatalogItemDetails presents scanned GeoTIFF metadata", () => {
   assert.equal(inspector.title, "Model Outputs/grassland_2002.tif");
   assert.equal(
     inspector.description,
-    "Item datetime uses the filesystem modification time.",
+    "Date uses the filesystem modification time.",
   );
   assert.deepEqual(inspector.metadata, [
     { label: "Item ID", value: "stable-item-id" },
@@ -1030,7 +916,7 @@ test("buildCatalogItemDetails presents scanned GeoTIFF metadata", () => {
       value: "Mounted GeoTIFFs (eolab-mounted-geotiffs)",
     },
     { label: "Dataset type", value: "Raster" },
-    { label: "Item datetime", value: "2025-02-11T17:31:52Z" },
+    { label: "Date", value: "2025-02-11T17:31:52Z" },
     { label: "Footprint geometry", value: "Polygon" },
     { label: "Bounding box", value: "-123, 48.8, -122.7, 49" },
     { label: "Coordinate reference system", value: "EPSG:4326" },
@@ -1148,7 +1034,7 @@ test("buildCatalogItemDetails presents mounted Shapefile metadata", () => {
       properties: {
         datetime: "2025-04-03T12:30:00Z",
         title: "Vectors/habitat.shp",
-        description: "Item datetime uses the latest component modification time.",
+        description: "Date uses the latest component modification time.",
         "proj:epsg": 3857,
         "table:row_count": 12345,
         "table:columns": [
@@ -1185,12 +1071,12 @@ test("buildCatalogItemDetails presents mounted Shapefile metadata", () => {
       value: "Mounted vector datasets (eolab-mounted-vectors)",
     },
     { label: "Dataset type", value: "Vector" },
-    { label: "Item datetime", value: "2025-04-03T12:30:00Z" },
+    { label: "Date", value: "2025-04-03T12:30:00Z" },
     { label: "Footprint geometry", value: "Polygon" },
     { label: "Bounding box", value: "-123, 48, -122, 49" },
     { label: "Coordinate reference system", value: "EPSG:3857" },
     { label: "Feature count", value: "12,345" },
-    { label: "Declared feature geometry type", value: "Polygon" },
+    { label: "Geometry type", value: "Polygon" },
   ]);
   assert.deepEqual(inspector.fields, [
     { label: "habitat", value: "str:80" },
@@ -1248,7 +1134,7 @@ test("buildCatalogItemDetails presents File Geodatabase layer metadata", () => {
     { label: "Layer name", value: "habitat" },
     { label: "Layer alias", value: "Priority habitat" },
     { label: "Feature count", value: "1" },
-    { label: "Declared feature geometry type", value: "Polygon" },
+    { label: "Geometry type", value: "Polygon" },
   ]);
 });
 
@@ -1274,7 +1160,7 @@ test("buildCatalogItemDetails omits unavailable vector conventions", () => {
   );
   assert.equal(
     inspector.metadata.some(
-      ({ label }) => label === "Declared feature geometry type",
+      ({ label }) => label === "Geometry type",
     ),
     false,
   );
@@ -1305,7 +1191,7 @@ test("buildCatalogItemDetails omits unavailable optional metadata", () => {
     { label: "Item ID", value: "minimal-item" },
     { label: "Collection", value: "sample" },
     {
-      label: "Item datetime range",
+      label: "Date range",
       value: "2024-06-15T00:00:00Z – 2024-06-16T00:00:00Z",
     },
   ]);

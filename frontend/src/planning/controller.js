@@ -306,7 +306,7 @@ export class PlanningController {
         this.refreshMapLayers(); let keys;
         try { ({keys} = this.readDraftChoices()); } catch (error) { this.state.error = error.message; this.render(); return; }
         const draft = this.state.draft, generation = this.generation;
-        this.state.saving = true; this.state.error = ""; this.state.message = "Saving and validating parcel IDs…"; this.render();
+        this.state.saving = true; this.state.error = ""; this.state.message = "Checking parcel IDs…"; this.render();
         let submittingTool = false;
         try {
             const drawings = keys.filter(key => this.state.choices.find(choice => choice.key === key).builtInId);

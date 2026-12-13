@@ -141,7 +141,7 @@ test("published model choices govern search, retained setup and duplication whil
     assert.equal(h.controller.state.page, "library");
     assert.equal(resumeSetup.hidden, true);
     assert.equal(view.document.activeElement, view.elements.heading);
-    assert.match(view.elements["library-status"].textContent, /no models for new runs/);
+    assert.match(view.elements["library-status"].textContent, /no data tools/);
     assert.equal(startTool.hidden, true);
     assert.equal(resumeSetup.hidden, true);
     assert.equal(viewRuns.hidden, false);
@@ -162,7 +162,7 @@ test("published model choices govern search, retained setup and duplication whil
     await h.controller.cancelRun();
     assert.deepEqual(h.cancelled, [job().jobId]);
     h.controller.setAllowedModelIds([model.id, "retired-tool"]);
-    assert.match(view.elements["library-status"].textContent, /unavailable.*publisher/);
+    assert.match(view.elements["library-status"].textContent, /data tools is unavailable/);
     assert.equal(view.run.duplicate.hidden, false);
     await h.controller.duplicateRun();
     assert.equal(h.controller.state.draft.model.version, model.version);
@@ -218,7 +218,7 @@ test("reopening Data tools clears recovered discovery and history errors on thei
     view.elements["refresh-runs"].click(); await new Promise(setImmediate);
     h.jobs.notify();
     assert.equal(view.elements["runs-list"].children.length, 0, "a refresh removes runs deleted or pruned in another tab");
-    assert.match(view.elements["runs-status"].textContent, /No data tool runs/);
+    assert.match(view.elements["runs-status"].textContent, /No runs in this browser/);
     assert.deepEqual(statusReads.map(ids => ids.sort()), [[finished.jobId, expired.jobId]]);
     view.elements["refresh-runs"].click(); await new Promise(setImmediate);
     assert.equal(statusReads.length, 1, "an already-current history needs no additional status read");
@@ -305,7 +305,7 @@ test("Models navigation retains an unfinished setup and focuses actual model and
         openers[page].click();
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(h.controller.state.page, page);
-        assert.equal(h.tabContext.label, { library: "Data tool library", setup: model.title, runs: "Runs" }[page]);
+        assert.equal(h.tabContext.label, { library: "Data tools", setup: model.title, runs: "Runs" }[page]);
         assert.equal(doc.activeElement, page === "setup" ? view.elements["setup-heading"] : view.elements.heading);
         assert.equal(openers.setup.hidden, false);
         assert.equal(h.controller.state.draft, draft);
@@ -397,7 +397,7 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     const names = fields.children.at(-2);
     assert.equal(fields.children.at(-1), run);
     assert.equal(names.contains(label), true);
-    assert.equal(names.querySelector("label").textContent, "Run and output name");
+    assert.equal(names.querySelector("label").textContent, "Run name");
     label.focus();
     for (const invalid of ["   ", "🌳".repeat(81)]) {
         change(label, invalid, "input");
@@ -1338,7 +1338,7 @@ test("expired focused Undo notices return to visible list navigation", async t =
         assert.equal(h.controller.state.page, page);
         assert.equal(doc.activeElement, view.elements.heading);
         assert.equal(view.elements.heading.hidden, false);
-        assert.equal(view.elements.heading.textContent, page === "runs" ? "View runs" : "Start a data tool");
+        assert.equal(view.elements.heading.textContent, page === "runs" ? "View runs" : "Data tools");
         h.controller.render();
         assert.equal(doc.activeElement, view.elements.heading, "subsequent rendering retains visible focus");
     }
@@ -1491,14 +1491,14 @@ test("named raster and vector controls preserve distinct inputs through refresh,
     assert.match(view.setup.inputs.reference.areaDescription.textContent, /BASIN equals "South"/);
     for (const name of ["observed", "expected"]) {
         assert.equal(view.setup.inputs[name].reason.hidden, false);
-        assert.match(view.setup.inputs[name].reason.textContent, /Copied from the original run/);
+        assert.match(view.setup.inputs[name].reason.textContent, /From the original run/);
     }
     view.setup.inputs.observed.source.value = modelSourceKey(h.context.rasters[1]);
     view.setup.inputs.observed.source.dispatchEvent(new Event("change"));
     h.controller.refreshMapLayers();
     assert.equal(view.setup.inputs.observed.reason.hidden, true);
     assert.equal(view.setup.inputs.observed.reason.textContent, "");
-    assert.match(view.setup.inputs.expected.reason.textContent, /Copied from the original run/);
+    assert.match(view.setup.inputs.expected.reason.textContent, /From the original run/);
     assert.equal(h.submitted.length, 1);
     h.controller.destroy();
 });
@@ -1597,9 +1597,9 @@ test("run sending and uncertain recovery name the original request through reloa
     assert.equal(captured.utcOffsetMinutes, 0 - new Date().getTimezoneOffset());
     assert.equal(captured.label, "KAZA 2018");
     assert.equal(view.elements.error.textContent, "Connection lost");
-    assert.match(view.elements["recovery-message"].textContent, /couldn’t confirm whether “KAZA 2018” started/);
+    assert.match(view.elements["recovery-message"].textContent, /Couldn’t confirm whether “KAZA 2018” started/);
     assert.equal(view.elements.recover.hidden, false);
-    assert.match(SUMMARY_MARKUP, /id="models-recover"[^>]*>Retry starting run</);
+    assert.match(SUMMARY_MARKUP, /id="models-recover"[^>]*>Check run</);
     h.controller.chooseModel(model); h.controller.editDraft({label: "Different draft"});
     assert.match(view.elements["recovery-message"].textContent, /KAZA 2018/);
     const nextView = new ModelsView(new SummaryControlDocument());
@@ -1610,7 +1610,7 @@ test("run sending and uncertain recovery name the original request through reloa
     }}, nextView); t.after(() => next.controller.destroy());
     next.controller.storage = h.storage; next.controller.start();
     assert.equal(nextView.elements.error.hidden, true);
-    assert.match(nextView.elements["recovery-message"].textContent, /couldn’t confirm whether “KAZA 2018” started/);
+    assert.match(nextView.elements["recovery-message"].textContent, /Couldn’t confirm whether “KAZA 2018” started/);
     const retry = nextView.elements.recover;
     retry.focus();
     const retrying = next.controller.submit(true);
@@ -1626,7 +1626,7 @@ test("run sending and uncertain recovery name the original request through reloa
     assert.equal(retry.hidden, false);
     assert.equal(retry.getAttribute("aria-disabled"), "false");
     assert.equal(nextView.elements.error.textContent, "Connection lost again");
-    assert.match(nextView.elements["recovery-message"].textContent, /couldn’t confirm whether “KAZA 2018” started/);
+    assert.match(nextView.elements["recovery-message"].textContent, /Couldn’t confirm whether “KAZA 2018” started/);
     const completing = next.controller.submit(true);
     acceptRetry(job()); await completing;
     assert.deepEqual(next.submitted, [captured, captured]); assert.equal(next.controller.state.pending, null);
@@ -1674,7 +1674,7 @@ test("late submission and saved-input replies cannot replace a newly selected dr
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(view.run.status.textContent, "Sampling raster · 2 of 4 blocks");
     assert.equal(view.run.cancel.hidden, false);
-    assert.equal(view.run.inputsBody.textContent, "Reading saved inputs…");
+    assert.equal(view.run.inputsBody.textContent, "Loading inputs…");
     assert.equal(view.run.duplicate.disabled, true);
     h.controller.chooseModel(model); savedInputs.resolve(invocation); await reading;
     assert.equal(h.controller.state.page, "setup"); assert.equal(h.controller.state.invocation, null);

@@ -97,7 +97,7 @@ test("Catalog scan controls use a native system-state disclosure", () => {
     /class="system-state-details-body catalog-system-state-body"\s*role="region"\s*aria-label="Catalog scanning controls"\s*tabindex="0"/,
   );
   assert.match(catalogDisclosureMarkup, /id="start-scan"/);
-  assert.match(catalogDisclosureMarkup, />Scan locations<\/strong>/);
+  assert.match(catalogDisclosureMarkup, />Catalog folders<\/strong>/);
   assert.match(catalogDisclosureMarkup, /id="scan-locations"/);
   assert.match(catalogDisclosureMarkup, /id="scan-status-disclosure"/);
   assert.match(catalogDisclosureMarkup, /id="scan-errors-disclosure"/);
@@ -136,7 +136,7 @@ test("A running scan reveals the outer Catalog menu only on state transition", (
   assert.equal(elements.scanStatus.open, false);
 });
 
-test("Scan locations replace the loading state with configured paths", () => {
+test("Catalog folders replace the loading state with configured paths", () => {
   const children = [];
   const listElement = {
     ownerDocument: {

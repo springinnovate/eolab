@@ -242,7 +242,7 @@ test("paired zoom coalesces axes, preserves full percentages, and cancels replac
   assert.match(view.histogramSummary.textContent, /33\.3%/);
   assert.equal(view.axes.y.maximum, 24);
   view.highlightPair(32, 24);
-  assert.match(view.histogramSummary.textContent, /^Probe/);
+  assert.match(view.histogramSummary.textContent, /^Selected bin/);
   const originalTrack = x.track;
   toggle.dispatchEvent(new Event("click"));
   view.renderStatistics(sample, {...PRESENTATION, paletteName: "steelRose"});
@@ -315,7 +315,7 @@ test("bivariate controls render labeled legend and inspectable ESOS-C histogram"
     view.histogram.children.some((child) => child.tagName === "TITLE"),
     false,
   );
-  assert.match(view.histogramSummary.textContent, /^Densest · X 6–7 · Y 4–5/);
+  assert.match(view.histogramSummary.textContent, /^Most common bin · X 6–7 · Y 4–5/);
   const tooltip = view.histogram.children.find(
     (child) => child.classList.contains("raster-bivariate-tooltip"),
   );
@@ -423,7 +423,7 @@ test("bivariate controls render labeled legend and inspectable ESOS-C histogram"
 
   view.highlightPair(6.5, 4.5);
   assert.equal(cell.classList.contains("is-sampled"), true);
-  assert.match(view.histogramSummary.textContent, /Probe/);
+  assert.match(view.histogramSummary.textContent, /Selected bin/);
 
   for (const [xUnit, yUnit] of [["%", "m/s"], ["m/s", "%"]]) {
     view.renderStatistics(pairedStatistics(), {...PRESENTATION, xUnit, yUnit});

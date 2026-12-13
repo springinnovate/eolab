@@ -114,7 +114,7 @@ function restoreDraft(state, saved) {
  * @return {string} Readable formula, grid and per-layer settings.
  */
 function describeFormula(value) {
-    const grid = value.grid.kind === "match" ? "Grid of " + value.grid.alias :
+    const grid = value.grid.kind === "match" ? "Match the grid of " + value.grid.alias :
         [value.grid.crs, value.grid.pixelSize.join(" × ")].join(" · ");
     const methods = value.layers.map(layer =>
         layer.alias + " (" + RESAMPLING.find(option => option.value === layer.resampling).label + ")");
@@ -278,7 +278,7 @@ class RasterFormulaView {
         }
         const choices = [{value: "", label: "Choose a raster…"}, ...[...sources].map(([key, source]) => ({
             value: key, label: source.label, disabled: source.available === false,
-            group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Catalog layers",
+            group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers",
         }))];
         for (const layer of state.layers) {
             const row = this.rows.get(layer.alias) ?? this.buildRow(layer.alias);

@@ -351,6 +351,21 @@ test("retrying a failed raster keeps the successful peer's saved result", async 
     h.close();
 });
 
+test("editing a preset updates rows and CSV without replacing an explicit name", async () => {
+    const h = fixture();
+    h.controller.addFormula("area-threshold");
+    h.controller.editFormula(2, {expression: "areaha(a > 25)"});
+    h.controller.editFormula(1, {label: "My statistic"});
+    h.controller.editFormula(1, {expression: "sum(a)"});
+    await h.open();
+    await h.finish();
+    await h.finish("ready", true);
+    assert.equal(h.view.state.statistics[1].rows[0].statisticLabel, "Area above 25");
+    assert.match(h.controller.exportCsv(), /"Area above 25","areaha\(a > 25\)"/);
+    assert.match(h.controller.exportCsv(), /"My statistic","sum\(a\)"/);
+    h.close();
+});
+
 test("formulas share one job per source, retain exact scalar/unit CSV, and presentation edits do not recalculate",async()=>{
     let styleEditing = false;
     const h=fixture({}, new Map(), () => {}, box(0), () => styleEditing);
@@ -835,7 +850,7 @@ test("submission rejects invalid formulas with one shared explanation and retain
     assert.match(h.view.state.message,/Unknown function bad/);
     assert.equal(h.requests.filter(([kind])=>kind==="validate").length,0);
     assert.equal(h.area.results.size,2);
-    assert.ok(h.view.state.rows.every(row=>row.errorMessage==="Not calculated. See the message above."));
+    assert.ok(h.view.state.rows.every(row=>row.errorMessage==="Not calculated."));
     assert.deepEqual(h.storage.savedClientNames(),[],"known rejection needs no recovery");h.close();
 });
 
@@ -1670,7 +1685,7 @@ test("a single box shows measured reading progress and an ETA only after blocks 
         const [job] = h.server.values();
         Object.assign(job, {status: "queued", progress: {phase: "queued"}});
         await h.jobs.refresh(); await flush(); view.draw(h.view.state);
-        assert.match(view.plotProgressDetail.textContent, /Waiting to calculate exact statistics/);
+        assert.match(view.plotProgressDetail.textContent, /Waiting for statistics/);
         assert.equal(view.plotProgressBar.getAttribute("value"), null);
         const start = Date.UTC(2026, 11, 1);
         for (const [elapsed, completed, eta] of [[0, 0, false], [1000, 1, false], [5000, 3, true], [10000, 9, false]]) {

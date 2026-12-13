@@ -25,8 +25,8 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
     async function showBrowserAccess(revision) {
         const access = await getBrowserKeyAccess();
         if (!dialog.open || revision !== latestRevision) return null;
-        const names = [...access.groups, ...(access.ask_enabled ? ["Ask EOLabs"] : [])];
-        groups.textContent = names.length ? "Active access: " + names.join(", ") : "You can search the entire catalog.";
+        const names = [...access.groups, ...(access.ask_enabled ? ["Ask EOLab"] : [])];
+        groups.textContent = names.length ? "Active access: " + names.join(", ") : "";
         forget.hidden = !names.length;
         return access;
     }
@@ -38,7 +38,7 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
     async function openKeyDialog(onAskUnlocked = null) {
         const revision = ++latestRevision;
         focusQuestion = onAskUnlocked;
-        title.textContent = focusQuestion ? "Ask EOLabs access" : catalogTitle;
+        title.textContent = focusQuestion ? "Ask EOLab access" : catalogTitle;
         value.value = "";
         groups.textContent = "";
         forget.hidden = true;
@@ -75,12 +75,12 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
             }
             const access = await showBrowserAccess(revision);
             if (!access) return;
-            if (block === null) status.textContent = "Catalog access ended.";
-            else if (!focusQuestion) status.textContent = "Access remembered on this browser.";
+            if (block === null) status.textContent = "Access keys forgotten in this browser.";
+            else if (!focusQuestion) status.textContent = "Access saved in this browser.";
             else if (!ask) status.textContent = "Could not check Ask access. Close this dialog and choose Check access again.";
-            else if (!ask.enabled) status.textContent = "Ask EOLabs is not enabled on this site.";
+            else if (!ask.enabled) status.textContent = "Ask EOLab is not enabled on this site.";
             else if (!access.ask_enabled && access.groups.length) {
-                status.textContent = "This key does not include Ask EOLabs. Ask your administrator for a key with “Use Ask EOLabs” enabled.";
+                status.textContent = "This key does not include Ask EOLab. Ask your administrator for a key with “Use Ask EOLab” enabled.";
                 value.focus();
             } else {
                 status.textContent = "Could not confirm Ask access. Check that this site can save cookies and try again.";

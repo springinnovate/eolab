@@ -117,7 +117,7 @@ function normalizeCategoryLabel(value, location) {
     const label = value.trim();
     const characters = Array.from(label);
     if (!characters.length || characters.length > MAX_CATEGORICAL_RASTER_LABEL_LENGTH) {
-        throw new Error(`${location} must contain 1 to 128 Unicode code points.`);
+        throw new Error(`${location} must contain 1 to 128 characters.`);
     }
     if (characters.some((character) => {
         const point = character.codePointAt(0);
@@ -161,7 +161,7 @@ export function normalizeCategoricalRasterStyle(style) {
             candidate, ["value", "label", "color", "opacity"], location
         );
         if (!Number.isSafeInteger(category.value)) {
-            throw new Error(`${location} value must be a safe integer.`);
+            throw new Error(`${location} value must be a whole number between −9,007,199,254,740,991 and 9,007,199,254,740,991.`);
         }
         if (values.has(category.value)) {
             throw new Error(`${location} value duplicates another category.`);
@@ -191,7 +191,7 @@ export function normalizeCategoricalRasterStyle(style) {
     });
     if (new TextEncoder().encode(JSON.stringify(normalized)).byteLength >
         MAX_CATEGORICAL_RASTER_STYLE_BYTES) {
-        throw new Error("Categorical style exceeds 65536 UTF-8 bytes.");
+        throw new Error("The category table exceeds 64 KiB. Shorten labels or remove categories.");
     }
     return normalized;
 }

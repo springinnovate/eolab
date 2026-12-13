@@ -54,11 +54,10 @@ export class VectorFieldCalculator {
         this.name.id = "vector-field-calculator-output";
         this.name.type = "text";
         this.name.maxLength = 256;
-        this.name.placeholder = "Name the output field";
         this.name.autocomplete = "off";
-        this.name.setAttribute("aria-label", "Output field name");
+        this.name.setAttribute("aria-label", "New field name");
         const output = this.element("div", "", "fc-output-row");
-        const outputLabel = this.element("label", "Output");
+        const outputLabel = this.element("label", "New field name");
         outputLabel.htmlFor = this.name.id;
         this.editingLabel = this.element("span", "Editing", "fc-editing");
         output.append(outputLabel, this.name, this.editingLabel);
@@ -244,7 +243,7 @@ export class VectorFieldCalculator {
     inputProblem() {
         const target = this.getTarget(this.key);
         if (!target) return "This layer was removed.";
-        if (!this.name.value.trim()) return "Name the output field.";
+        if (!this.name.value.trim()) return "New field name.";
         if (!this.expression.value.trim()) return "Enter an expression.";
         if (this.editing && this.editing !== this.name.value.trim()) return target.removalError(this.editing) ?? "";
         return "";
@@ -298,7 +297,7 @@ export class VectorFieldCalculator {
      * @return {void}
      */
     updateCalculateState() {
-        const reason = this.request ? "Calculation in progress." : this.inputProblem() || this.validationReason;
+        const reason = this.request ? "Calculating…" : this.inputProblem() || this.validationReason;
         this.submit.setAttribute("aria-disabled", String(Boolean(reason)));
         this.reason.textContent = reason; this.reason.hidden = !reason;
         this.submit.textContent = this.editing ? "Recalculate" : "Calculate";
@@ -437,7 +436,8 @@ export class VectorFieldCalculator {
         const target = this.getTarget(this.key);
         this.fieldActions = [];
         this.fieldList.replaceChildren();
-        this.summary.textContent = `${target.calculatedFields.length} existing user-generated ${target.calculatedFields.length === 1 ? "field" : "fields"}`;
+        const count = target.calculatedFields.length;
+        this.summary.textContent = count ? `${count} calculated ${count === 1 ? "field" : "fields"}` : "No calculated fields";
         for (const field of target.calculatedFields) {
             const row = this.element("div", "", "fc-field-row");
             row.setAttribute("role", "group"); row.setAttribute("aria-label", field.name);
@@ -456,7 +456,6 @@ export class VectorFieldCalculator {
             row.append(this.element("span", field.name, "fc-field-name"), formula, actions);
             this.fieldList.append(row);
         }
-        if (!target.calculatedFields.length) this.fieldList.append(this.element("p", "None yet", "fc-empty"));
         this.deletedRow.hidden = !this.deleted;
         this.deletedLabel.textContent = this.deleted ? `${this.deleted.field.name} deleted.` : "";
         for (const button of this.fieldActions) button.disabled = Boolean(this.request);
@@ -526,7 +525,7 @@ export class VectorFieldCalculator {
             this.deleted = action === "delete" ? {field: removedField, index: removedIndex, identity: target.identity} : null;
             if (action === "save" || (action === "delete" && this.editing === name)) this.restoreNewDraft();
             this.fields.open = true; this.renderFields(); this.cancel.hidden = true;
-            this.message("Field saved. Updating the map…"); this.saveDraft();
+            this.message("Updating map…"); this.saveDraft();
             const warning = await refresh;
             if (request.signal.aborted || this.request !== request) return;
             this.displayWarning = warning;
@@ -561,7 +560,7 @@ export class VectorFieldCalculator {
             if (request.signal.aborted || this.request !== request || this.getTarget(this.key)?.identity !== target.identity) return;
             this.displayWarning = warning;
             this.retry.hidden = !warning;
-            this.message(warning ?? "Map refreshed.");
+            this.message(warning ?? "");
         } catch (error) {
             if (!request.signal.aborted && this.getTarget(this.key)?.identity === target.identity) this.message(error.message, true);
         } finally {

@@ -178,7 +178,7 @@ export class MapInteractionTools {
         this.status.textContent = this.editing ? 'Finish editing on the map to draw a lasso.' : this.selectionMessage || (this.layerSelect.value
             ? 'Touching a feature selects it. Release or cross your line to finish. Esc cancels.' : 'Add a vector layer to the map to use Lasso.');
         this.modeStatus.hidden = mode === 'lasso';
-        this.modeStatus.textContent = mode === 'box' ? 'Move the box over the map. Click to see its histogram.' : 'Drag to move the map.';
+        this.modeStatus.textContent = mode === 'box' ? 'Click the map to center the sampling box.' : 'Drag to move the map.';
         if (mode === 'pixel') {
             this.modeStatus.textContent = [
                 rasterValues && 'Point at the map to pick pixel values.',
@@ -220,7 +220,7 @@ export class MapInteractionTools {
         const signature = target ? JSON.stringify([target.key, target.identity ?? target.selection]) : null;
         if (this.targetSignature !== signature) {
             this.#cancelLassoWork();
-            if (this.mode === 'lasso') this.status.textContent = target ? 'Drag around features. Cross your line or release to select. Esc cancels.' : 'Add a vector layer to the map to use Lasso.';
+            if (this.mode === 'lasso') this.status.textContent = target ? 'Release or cross your line to select. Esc cancels.' : 'Add a vector layer to the map to use Lasso.';
         }
         this.targetSignature = signature;
         this.#syncOutlineVisibility();
@@ -258,7 +258,7 @@ export class MapInteractionTools {
         this.container.setPointerCapture(event.pointerId);
         const preview = this.leaflet.polygon([], {color:this.color, weight:2, dashArray:'6 4', fillOpacity:0.2, interactive:false}).addTo(this.map);
         this.stroke = {pointer:event.pointerId, points:[], target:{...target, selection:structuredClone(target.selection)}, preview};
-        this.status.textContent = 'Drawing lasso… Cross your line or release to select. Esc cancels.';
+        this.status.textContent = 'Release to select · Esc to cancel';
         this.moveStroke(event);
     }
 
@@ -324,7 +324,7 @@ export class MapInteractionTools {
         this.stroke = null;
         if (this.container.hasPointerCapture(stroke.pointer)) this.container.releasePointerCapture(stroke.pointer);
         stroke.preview.remove();
-        this.status.textContent = this.selectionMessage || 'Lasso cancelled. Drag around features to try again.';
+        this.status.textContent = this.selectionMessage || 'Lasso cancelled.';
     }
 
     /** Release an unfinished Lasso gesture and supersede its read, preserving completed results.
@@ -412,7 +412,7 @@ export class MapInteractionTools {
         this.#cancelLassoWork();
         this.setSelectionDisplay(null);
         this.clearButton.hidden = true; this.lassoPage.setAttribute('aria-busy','false');
-        this.status.textContent = 'Selection cleared. Drag around features to select again.';
+        this.status.textContent = 'Selection cleared.';
     }
 
     /** Release pointer handlers, pending selection work and map-only geometry.

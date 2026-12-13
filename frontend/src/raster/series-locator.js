@@ -76,7 +76,7 @@ export class RasterResultLocator {
                 caption = box ? box.sideLengthKm + " km sampling box" : "Sampling box";
             } else if (area.kind === "wholeRaster") {
                 corners = extentCorners(state.resultBounds);
-                caption = "Whole raster extent";
+                caption = "Entire raster extent";
             } else if (this.polygon && (area.kind === "polygonArea" ? area.polygonArea.id === this.polygon.reference?.id
                 : vectorSelectionsEqual(area.catalogSelection, this.polygon.selection))) {
                 geometry = this.polygon.geometry;

@@ -18,7 +18,7 @@ EOLab is an open-source mapping tool for environmental teams. Track rainfall thr
 
 ### Find datasets and build a map
 
-Search the **Catalog** by place name, filename, keyword, author, paper title, or DOI when that information appears in the dataset description or its supporting-file metadata. Choose **More details** to check a source or **Add to map** to display it. **Surprise me** opens a random result from the current search.
+Search the **Catalog** by place name, filename, keyword, author, paper title, or DOI when that information appears in the dataset description or its supporting-file metadata. Choose **Details** to check a source or **Add to map** to display it.
 
 <details>
 <summary>Catalog search examples</summary>
@@ -35,7 +35,7 @@ Click **×** at the right end of a layer’s row to remove it from the map. Clic
 
 With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, choose **Choose a tool → More map tools → Show place search**.
 
-The right panel opens at **Choose a tool**. Select an inspection or analysis to open its page. **Back** returns to the previous task and its map mode, up to ten visits. For example, after editing a polygon, use Back to resume the tool setup with your inputs. **Choose a tool** reopens the directory. **Continue** appears when there are selected features or an unfinished tool setup. Choose **Start a data tool** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **More map tools → Settings** and turn off **Fade panels when idle**.
+The right panel opens at **Choose a tool**. Select an inspection or analysis to open its page. **Back** returns to the previous task and its map mode, up to ten visits. For example, after editing a polygon, use Back to resume the tool setup with your inputs. **Choose a tool** reopens the directory. **Continue** appears when there are selected features or an unfinished tool setup. Choose **Data tools** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **Panel fading** and turn off **Fade panels when idle**.
 
 <details>
 <summary>Color scales, category names, and vector labels</summary>
@@ -54,7 +54,7 @@ Hold the middle mouse button and drag to pan the map while keeping your current 
 
 To show friendly field names, units, or currency in **Features**, choose **Edit units and field names** on the vector layer card. This works even when the layer is hidden. Choose **Download prefilled CSV** to get the layer’s current settings. Keep `field` unchanged, enter friendly names in `display_name`, and save the file as UTF-8 CSV. Choose **Upload edited CSV**, review the changes, then choose **Apply to this layer**. Applying the CSV replaces the display settings for that layer view. To preview changes using a feature’s actual values, choose **Inspect one feature → Layer tools → Edit units and field names**.
 
-To see all features matching a layer’s filter, choose **Zoom to matches** beside that layer in **Currently filtered vector layers** at the upper right of the map.
+To see all features matching a layer’s filter, choose **Zoom to filtered features** beside that layer in **Currently filtered vector layers** at the upper right of the map.
 
 To select several features, choose **Lasso features**, pick a vector layer, and drag around the area you want to inspect. Cross your own line to select just the loop, or release to close the outline back to where you started. EOLab selects whole features that intersect the area and match the layer’s filters. Draw again to replace the selection or choose **Clear selection**.
 
@@ -283,7 +283,7 @@ Administrators can open **Manage cached inputs** in model setup or visit `/admin
 
 ### Configure a parcel planning tool
 
-Use **Planning tools** to define an area, a parcel layer, and the interventions a participant can assign. Use polygons drawn in EOLab or custom copies of Catalog polygon layers for either choice. One layer can supply both. For Catalog parcels, choose an original text or integer field with a unique, nonempty ID for each parcel. Drawn parcels have built-in IDs, so their names can repeat. The browser that created the tool can edit its configuration.
+Use **Planning** to define an area, a parcel layer, and the interventions a participant can assign. Use polygons drawn in EOLab or custom copies of Catalog polygon layers for either choice. One layer can supply both. For Catalog parcels, choose an original text or integer field with a unique, nonempty ID for each parcel. Drawn parcels have built-in IDs, so their names can repeat. The browser that created the tool can edit its configuration.
 
 Finish or cancel any polygon in progress before saving the tool. EOLab saves the selected drawings on the site. When you reopen a tool, remembered map, or published map linked to a drawing, it loads the latest saved polygons. Each view keeps its own layer name, filters, and style. Removing a layer from the map leaves its saved drawing available.
 
@@ -301,7 +301,7 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 <details>
 <summary>Which files stay private, what expires, and what a download includes</summary>
 
-A drawing stays on this device until you share its layer or save it through **Planning tools**. Anyone with a layer link, published map, or planning tool linked to a saved drawing can read all its saved polygons, including those hidden by a filter. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer.
+A drawing stays on this device until you share its layer or save it through **Planning**. Anyone with a layer link, published map, or planning tool linked to a saved drawing can read all its saved polygons, including those hidden by a filter. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer.
 
 By default, the site keeps the 1,000 newest layer links. At that limit, creating a new link expires the oldest one. Opening a link or sharing the same settings again keeps its original place in that order. If a link expires, ask the sender to share the layer again. Anyone who already added the layer keeps it on their map.
 
@@ -434,11 +434,11 @@ For a layer that anyone can view and analyze, set both `view` and `analyze` to `
 
 In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group and a recipient, and issue the key. Copy the entire block and deliver it privately. Recipients can paste it into a locked catalog result and choose **Unlock**, or choose **Enter access key** in the Catalog actions menu. **How to get a key** gives them a request to send to their catalog administrator.
 
-Select **Use Ask EOLabs** when issuing a key for the adviser. Choose **No folder access** for a recipient working with public data, or select a folder group to grant both permissions.
+Select **Allow Ask EOLab** when issuing a key for the adviser. Choose **No folders** for a recipient working with public data, or select a folder group to grant both permissions.
 
 To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day. Each attempted request counts, including follow-ups after a tool lookup.
 
-Open **Choose a tool → Ask EOLabs** to find datasets or tools while using the map. Drag the title to move the window or the lower right corner to resize it. You can also focus either control and use the arrow keys. Answers appear as they arrive. Use **Start of answer** and **End of answer** to move within a reply, or the arrows beside the answer number to switch replies. Closing the window keeps the conversation until the page is reloaded.
+Open **Choose a tool → Ask EOLab** to find datasets or tools while using the map. Drag the title to move the window or the lower right corner to resize it. You can also focus either control and use the arrow keys. Answers appear as they arrive. Use **Start of answer** and **End of answer** to move within a reply, or the arrows beside the answer number to switch replies. Closing the window keeps the conversation until the page is reloaded.
 
 The adviser receives the question, recent conversation, visible layer names and a description of the selection or map extent. Choose **Add to map** to display a recommended dataset or **View in Catalog** to inspect its details. **On map →** takes you to the existing layer in Map layers. Use **Open tool** for a recommended tool.
 

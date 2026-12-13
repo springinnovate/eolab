@@ -347,7 +347,7 @@ export function createVectorMapLayerAdapter({
                     candidate = deriveDefaultVectorStyle(publication.style, summary);
                 } catch {
                     defaultStyleNotice = "Automatic numeric coloring was unavailable. " +
-                        "Choose Color by in Style to try again or use another field.";
+                        "Open Style and choose a color field under Numeric ranges.";
                 }
             }
             try {

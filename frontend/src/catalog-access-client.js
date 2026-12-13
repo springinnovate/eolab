@@ -59,7 +59,7 @@ export function forgetCatalogAccess() {
 }
 
 /**
- * Read the folder groups and Ask EOLabs permission currently available to this browser.
+ * Read the folder groups and Ask EOLab permission currently available to this browser.
  * @returns {Promise<{groups:string[],ask_enabled:boolean}>} Active key grants.
  * @throws {Error} If the groups cannot be retrieved.
  */

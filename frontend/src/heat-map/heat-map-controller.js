@@ -192,7 +192,7 @@ export class HeatMapController {
                 return;
             }
             this.error = Boolean(row?.failure);
-            this.message = !included.length ? "Include a raster to see matching areas." : !viewport ? "Move the map to a geographic area."
+            this.message = !included.length ? "Include a raster to see matching areas." : !viewport ? "Pan back within the map bounds."
                 : row.failure ? row.label + " · " + row.failure : "No valid values in " + row.label + ".";
             if (this.shown) this.message += " · Showing the previous result";
             this.render(); return;
@@ -258,7 +258,7 @@ export class HeatMapController {
             if (!this.recipe) {
                 const recipes = await this.api.discoverModels();
                 this.recipe = recipes.find(r => r.id === "raster-calculator");
-                if (!this.recipe) throw new Error("Raster calculator is unavailable on this map.");
+                if (!this.recipe) throw new Error("Heat map is unavailable.");
             }
             for (const [index, {grid, previous}] of jobs.entries()) {
                 signal.throwIfAborted();
@@ -275,7 +275,7 @@ export class HeatMapController {
                 fresh.push(batch);
                 signal.throwIfAborted();
                 if (counts && rules.length < 256) {
-                    this.#showUpdateStage("Preparing the map layer…");
+                    this.#showUpdateStage("Updating heat map…");
                     batch.layerName = (await this.publish({source: counts.source}, signal)).layerName;
                     signal.throwIfAborted();
                 }
@@ -311,11 +311,11 @@ export class HeatMapController {
                     if (batch.shading?.minimum === min) {
                         layerName = batch.shading.layerName;
                     } else {
-                        this.#showUpdateStage("Calculating color ranges…");
+                        this.#showUpdateStage("Updating heat map…");
                         const shaded = await classifyHeatCounts(this.api, this.recipe, batch, thresholds, signal, job => this.release(job));
                         replacements.set(batch, shaded);
                         signal.throwIfAborted();
-                        this.#showUpdateStage("Preparing the map layer…");
+                        this.#showUpdateStage("Updating heat map…");
                         layerName = (await this.publish({source: shaded.source}, signal)).layerName;
                         signal.throwIfAborted();
                         Object.assign(shaded, {layerName, minimum: min});
@@ -324,7 +324,7 @@ export class HeatMapController {
                 layers.push({layerName, styleName: "dynamic-raster", styleDefinition: style, opacity: 1});
             }
             if (layers.length) {
-                this.#showUpdateStage("Drawing the heat map…");
+                this.#showUpdateStage("Updating heat map…");
                 await this.prepare(layers, signal);
                 signal.throwIfAborted();
             }
@@ -367,7 +367,7 @@ export class HeatMapController {
         this.navigating = false;
         this.updateStartedAt = null;
         this.error = false;
-        this.message = this.shown.batches.some(batch => batch.source) ? "Heat map up to date" : "No overlapping data here. Pan to another area.";
+        this.message = this.shown.batches.some(batch => batch.source) ? "" : "No overlapping data here. Pan to another area.";
         this.render();
     }
 

@@ -453,9 +453,9 @@ export class VectorTimeSeriesController {
             [name, count === total ? "" : count + " of " + total])), yFields);
         this.xPicker.trigger.disabled = !count;
         this.fieldButton.disabled = !numericFields.length && !yFields.length;
-        this.xPicker.trigger.textContent = xField ?? "Feature order";
-        this.fieldButton.textContent = yFields.length ? yFields[0] + (yFields.length > 1 ? " +" + (yFields.length - 1) : "") : "Choose fields";
-        this.fieldButton.title = yFields.join(", ");
+        this.xPicker.trigger.textContent = xField ? this.display.fieldLabel(xField) : "Feature order";
+        this.fieldButton.textContent = yFields.length ? this.display.fieldLabel(yFields[0]) + (yFields.length > 1 ? " +" + (yFields.length - 1) : "") : "Choose fields";
+        this.fieldButton.title = yFields.map(field => this.display.fieldLabel(field)).join(", ");
         const showPlot = this.plotPanel.values.hidden;
         this.styleRow.hidden = !showPlot;
         const canConnect = xField !== null && this.ordered.xScale === "numeric";
@@ -559,7 +559,7 @@ export class VectorTimeSeriesController {
             pair.append(term, reading);
             this.readings.append(pair);
         }
-        this.jumpButton.textContent = this.plotPanel.values.hidden ? "View in Values" : "Show on plot";
+        this.jumpButton.textContent = this.plotPanel.values.hidden ? "Show in table" : "Show on plot";
         const canPlot = (xField === null || isOrderableValue(observation.properties[xField])) &&
             yFields.some(name => isNumericFeatureValue(observation.properties[name]));
         this.jumpButton.disabled = !this.plotPanel.values.hidden && !canPlot;

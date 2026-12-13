@@ -14,11 +14,11 @@ const RESULT_STATES = {no_matches: "No cells matched the condition.", no_valid_d
  */
 function observationCoverageElements(coverage, element) {
     const labels = coverage.observationLabels;
-    return [coverage.firstObservation, coverage.lastObservation].map((time, index) => {
+    return [...new Set([coverage.firstObservation, coverage.lastObservation])].map((time, index) => {
         const end = new Date(time).toISOString(), start = labels?.explicitStarts?.[index];
         const label = observationLabel(end, labels?.period, start && new Date(start).toISOString()) ??
             end.replace("T", " ").replace(/(?:\.000)?Z$/, " UTC");
-        return element("span", `${index === 0 ? "First" : "Last"} observation: ${label}`);
+        return element("span", coverage.observationCount === 1 ? label : `${index === 0 ? "First" : "Last"} observation: ${label}`);
     });
 }
 
@@ -37,7 +37,7 @@ function rasterCards(result, element) {
         const coverage = result.temporalCoverage;
         card.append(
             element("span", `Units: ${coverage.unit}`),
-            element("span", `Observations in this run: ${coverage.observationCount.toLocaleString()}`),
+            element("span", `Observations: ${coverage.observationCount.toLocaleString()}`),
             ...observationCoverageElements(coverage, element));
     }
     if (result.preparedInputCoverage !== undefined) {
@@ -93,7 +93,7 @@ function timeSeriesCards(result, element) {
         card.append(element("span", `Statistic: ${describeAreaStatistic(calculation.label)}`), element("code", calculation.expression));
     if (coverage.unit) card.append(element("span", `Units: ${coverage.unit}`));
     card.append(
-        element("span", `Observations in this run: ${coverage.observationCount.toLocaleString()}`),
+        element("span", `Observations: ${coverage.observationCount.toLocaleString()}`),
         ...observationCoverageElements(coverage, element),
         element("p", "The CSV contains each calculation's value and valid pixel count for every available observation.", "models-help"));
     return [card];
@@ -108,7 +108,6 @@ function featureFileCards(result, element) {
     const card = element("article", "", "models-result");
     card.append(element("h5", result.displayName ?? result.label, "models-name"),
         element("span", `${result.featureCount.toLocaleString()} ${result.featureCount === 1 ? "feature" : "features"}`));
-    if (!result.featureCount) card.append(element("p", "This result contains no features.", "models-help"));
     return [card];
 }
 
@@ -135,7 +134,7 @@ export function renderModelResult(root, result, manifest, element, showOutput, l
     if (!view) throw new TypeError("Unsupported model output type.");
     const cards = view.cards(result, element);
     if (listResultMaps && result.name === "reference_similarity") {
-        cards[0].append(element("p", "How closely observed vegetation matches the model’s expectation for this pixel. Scores range from 0 to 1. Higher means a closer match.", "models-help"));
+        cards[0].append(element("p", "Scores range from 0 to 1. Higher scores indicate a closer match between observed and predicted values.", "models-help"));
     }
     root.append(...cards);
     if (!manifest) return [];

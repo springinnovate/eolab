@@ -1,4 +1,4 @@
-"""Describe public Catalog records and installed tools for one Ask EOLabs turn."""
+"""Describe public Catalog records and installed tools for one Ask EOLab turn."""
 
 from collections.abc import Awaitable, Callable
 import re

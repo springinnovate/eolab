@@ -5,7 +5,8 @@
  * @property {boolean} inspectAndSelect Allow inspection and selection tools as a group.
  * @property {boolean} rasterValues Allow raster-value picking.
  * @property {boolean} featurePicking Allow vector and drawing feature picking.
- * @property {boolean} histogramBox Allow drawing or placing a histogram sampling box.
+ * @property {boolean} histogramBox Allow histograms for a sampling box or selected polygons.
+ * @property {boolean} heatMap Allow visitors to compare raster cutoffs in Heat map.
  * @property {boolean} lasso Allow freehand feature selection.
  * @property {boolean} workspacePanels Allow workspace panels as a group.
  * @property {boolean} catalog Allow visitors to open Catalog.
@@ -36,6 +37,7 @@ export const VISITOR_CONTROL_PARENTS = Object.freeze({
     rasterValues: "inspectAndSelect",
     featurePicking: "inspectAndSelect",
     histogramBox: "inspectAndSelect",
+    heatMap: null,
     lasso: "inspectAndSelect",
     workspacePanels: null,
     catalog: "workspacePanels",

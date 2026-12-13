@@ -99,7 +99,7 @@ export class VectorSamplingController {
         const signal = this.abort.signal;
         const candidate = structuredClone(target.filter ?? EMPTY_VECTOR_FILTER);
         this.sourceIdentity = samplingTargetIdentity(target);
-        this.state.phase = "reading"; this.state.message = "Reading filtered polygons…"; this.render();
+        this.state.phase = "reading"; this.state.message = target.selected ? "Reading selected polygons…" : "Reading filtered polygons…"; this.render();
         try {
             // Abort obsolete transport, then let its bounded read settle before
             // starting the next request. Release uploaded inputs from obsolete replies.
@@ -112,7 +112,7 @@ export class VectorSamplingController {
             area.label = target.label;
             this.state.area = area;
             this.state.phase = "active";
-            this.state.message = `Sampling ${area.matched.toLocaleString()} of ${area.total.toLocaleString()} features.`;
+            this.state.message = target.selected ? "" : `Sampling ${area.matched.toLocaleString()} of ${area.total.toLocaleString()} features.`;
             this.onActivate(area);
             this.render();
             return area;
@@ -138,7 +138,7 @@ export class VectorSamplingController {
     /** Render the source view's committed predicate and selection progress. @return {void} */
     render() {
         const target = this.getSelectedTarget();
-        const state = { ...this.state, filterSummary: vectorFilterSummary(target?.filter ?? EMPTY_VECTOR_FILTER) };
+        const state = { ...this.state, filterSummary: target?.selected ? "" : vectorFilterSummary(target?.filter ?? EMPTY_VECTOR_FILTER) };
         this.views.forEach(view => view.render(state));
         this.onSelectionState({ phase: state.phase, message: state.message, explicit: this.explicitSelection, sequence: this.sequence });
     }

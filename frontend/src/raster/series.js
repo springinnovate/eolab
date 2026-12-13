@@ -20,8 +20,23 @@ const SERIES_STATISTICS = Object.freeze({
     "area-class": { label: "Area in class 4", expression: "areaha(a == 4)" },
     percent: samplingBoxFormula({percentAbove: 10}),
     range: { label: "Range", expression: "max(a) - min(a)" },
-    custom: { label: "Custom", expression: "" },
+    custom: { label: "", expression: "" },
 });
+
+/** Name a preset from the current expression. Other formulas display the expression itself.
+ * @param {string} expression Formula being edited.
+ * @return {string} Suggested editable name, or an empty string to show the expression.
+ */
+function defaultStatisticName(expression) {
+    const text = expression.trim();
+    const preset = Object.values(SERIES_STATISTICS).find(item => item.expression === text);
+    if (preset) return preset.label;
+    const match = /^(areaha|count)\(\s*a\s*(>|==)\s*(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*\)$/i.exec(text);
+    if (!match) return "";
+    const [, operation, comparison, value] = match;
+    const name = operation.toLowerCase() === "count" ? "Count" : "Area";
+    return name + (comparison === ">" ? " above " : " in class ") + value;
+}
 
 /**
  * Encode one CSV field, keeping user-supplied text from becoming a spreadsheet formula.
@@ -370,7 +385,7 @@ export class RasterSeriesController {
      */
     temporalSelectionError() {
         const temporal = this.temporal;
-        if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a temporal dataset." : "Add a temporal dataset from Catalog to Map layers.";
+        if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a raster time series." : "Add a raster time series from Catalog.";
         if (temporal.loading) return "Loading dataset variables…";
         if (temporal.error) return temporal.error;
         if (!temporal.item?.properties["cube:variables"][temporal.variable]) return "Choose a variable.";
@@ -528,6 +543,9 @@ export class RasterSeriesController {
             Object.assign(formula, updated);
             this.updateAreaInputs();
         } else if (change.expression !== undefined && change.expression !== formula.expression) {
+            if (change.label === undefined && (!formula.label || formula.label === defaultStatisticName(formula.expression))) {
+                formula.label = defaultStatisticName(change.expression);
+            }
             Object.assign(formula, change);
             delete formula.preview;
             delete formula.unit;
@@ -621,7 +639,7 @@ export class RasterSeriesController {
             return {key: source.key, label: source.label, statisticId: formula.id, statisticLabel: value.label,
                 method: value.method, state: row?.state === "ok" ? "value" : value.error ? "error" : row?.state ?? "waiting",
                 value: row?.value == null ? null : Number(row.value), rawValue: row?.value ?? null, valueType: row?.valueType, unit: row?.unit ?? "",
-                errorMessage: area.commonError && !row ? "Not calculated. See the message above." : value.error ||
+                errorMessage: area.commonError && !row ? "Not calculated." : value.error ||
                     (!row ? area.progress.get(source.key)?.message || "Waiting" : ""),
                 cached: !!value.job?.result?.cacheHit};
         });

@@ -27,12 +27,12 @@ function formatModelRunCreatedTime(job) {
  */
 export function describeModelArea(area, names) {
     if (!area) return "No analysis area selected.";
-    if (area.kind === "wholeRaster") return "Whole raster";
+    if (area.kind === "wholeRaster") return "Entire raster";
     if (area.kind === "samplingBox") return `Sampling box · ${area.samplingBox.sideLengthKm} × ${area.samplingBox.sideLengthKm} km · center ${area.samplingBox.center.latitude.toFixed(4)}°, ${area.samplingBox.center.longitude.toFixed(4)}°`;
     if (area.kind === "selectedArea") {
         const b = Object.fromEntries(Object.entries(area.selectedBounds).map(([key, value]) =>
             [key, Number.isFinite(value) ? value.toFixed(4) : "—"]));
-        return `Box · W ${b.west}°, S ${b.south}°, E ${b.east}°, N ${b.north}°`;
+        return `Sampling box · W ${b.west}°, S ${b.south}°, E ${b.east}°, N ${b.north}°`;
     }
     if (area.kind === "catalogSelection") return `${savedVectorLayerName(area.selection, names)} · ${describeModelFilter(area.selection.filter, names)}`;
     if (area.kind === "polygonGroup") {
@@ -82,10 +82,10 @@ function renderStageTimings(details, list, job) {
         let duration = `${seconds} sec`;
         if (seconds >= 60) duration = `${Math.floor(seconds / 60)} min ${seconds % 60} sec`;
         if (milliseconds > 0 && seconds === 0) duration = "Under 1 sec";
-        const parts = [stage.description ?? "Model stage", duration];
+        const parts = [stage.description ?? "Tool stage", duration];
         if (stage.total != null) parts.push(`${stage.completed ?? 0} of ${stage.total} ${stage.unit}`);
         parts.push(`Started ${new Date(stage.startedAt).toLocaleTimeString()}`,
-            `Last work ${new Date(stage.lastProgressAt).toLocaleTimeString()}`);
+            `Last progress ${new Date(stage.lastProgressAt).toLocaleTimeString()}`);
         if (stage.endedAt) parts.push(`Ended ${new Date(stage.endedAt).toLocaleTimeString()}`);
         return parts.join(" · ");
     });
@@ -257,8 +257,8 @@ export class ModelsView {
         const maskGroup = this.element("div", "", "models-vector");
         const rasterReason = this.element("p", "", "models-help"); rasterReason.id = `models-${name}-raster-reason`;
         const maskHint = this.element("p", references
-            ? "Non-zero cells are reference sites; NoData is ignored. Negative values are included; nonfinite values are excluded. Nearest neighbor preserves reference sites when aligning the raster. Only sites inside the analysis area are used."
-            : "Flow starts in valid cells greater than zero. Zero, negative and NoData cells are excluded.", "models-help");
+            ? "Nonzero cells inside the analysis area are reference sites, including negative values. Excludes NoData and nonfinite values. Uses the nearest neighboring cell."
+            : "Flow starts in valid cells greater than zero.", "models-help");
         maskHint.id = `models-${name}-raster-help`;
         maskGroup.append(rasterReason, maskHint);
         maskGroup.hidden = true; group.append(maskGroup);
@@ -280,7 +280,7 @@ export class ModelsView {
         const areaDescription = this.element("p", "", "models-help"); areaDescription.setAttribute("role", "status");
         const mapHelp = this.element("p", "", "models-help");
         group.append(vectorGroup, areaDescription, mapHelp);
-        if (input.type === "mask_source") group.append(this.element("p", "All selected polygons or positive raster cells form one combined flow starting area and one overall result. Changing map visibility does not change these choices.", "models-help"));
+        if (input.type === "mask_source") group.append(this.element("p", "Flow starts from all selected polygons or positive cells together, including those hidden on the map.", "models-help"));
         return {group, source, choiceHint, sourceOrigin, maskGroup, rasterReason, maskHint, vectorGroup, selectionCard, selectedCount, editFilter,
             filterDescription, vectorStatus, mapFilterStatus, filterHost, areaDescription, mapHelp};
     }
@@ -344,8 +344,8 @@ export class ModelsView {
                 [name]: choice || parameter.type === "summary_expression" ? input.value : input.value === "" ? null : Number(input.value)}}));
             parameters[name] = input;
             fields.append(this.field(`models-parameter-${name}`, `${parameter.label}${parameter.unit ? ` (${parameter.unit})` : ""}${parameter.type === "optional_number" ? " — optional" : ""}`, input));
-            if (modelHasInput(draft.model, "mask_source") && parameter.type === "optional_number") fields.append(this.element("p", "Leave blank for no distance cutoff. Distance is measured in a straight line from the starting cells.", "models-help"));
-            if (parameter.type === "summary_expression") fields.append(this.element("p", "a represents the raster values being summarized. Examples: sum(a), mean(a), stdev(a), min(a), max(a), count(a), areaha(a > 10), sum(a, where=a > 10). stdev uses population standard deviation; areaha returns hectares.", "models-help"));
+            if (modelHasInput(draft.model, "mask_source") && parameter.type === "optional_number") fields.append(this.element("p", "Straight-line distance from the starting cells. Leave blank for no limit.", "models-help"));
+            if (parameter.type === "summary_expression") fields.append(this.element("p", "Use a for raster values. For example, mean(a) averages them and sum(a, where=a > 10) adds values above 10. Other functions include min, max, count, stdev (population) and areaha (hectares).", "models-help"));
         }
         const runLabel = "Run tool";
         const run = this.button(runLabel, () => {}, "models-primary"); run.type = "submit";
@@ -370,9 +370,9 @@ export class ModelsView {
     recipeDetails() {
         const root = this.element("details", "", "models-details"); root.append(this.element("summary", "Tool definition (YAML)"));
         const actions = this.element("div", "", "models-actions");
-        const preview = this.button("View tool definition (YAML)", this.handlers.onYaml, "models-action");
-        const model = this.element("a", "Download tool definition (YAML)"); model.download = "";
-        const run = this.element("a", "Download run record (YAML)"); run.download = "";
+        const preview = this.button("View definition", this.handlers.onYaml, "models-action");
+        const model = this.element("a", "Download definition"); model.download = "";
+        const run = this.element("a", "Download run record"); run.download = "";
         const message = this.element("p", "", "models-help");
         actions.append(preview, model, run); root.append(actions, message);
         return {root, preview, model, run, message};
@@ -395,11 +395,10 @@ export class ModelsView {
         if (value.raster?.available === false) {
             controls.reason.textContent = "This raster is no longer available. Choose another input.";
         } else if (value.raster) {
-            controls.reason.textContent = [value.raster.kind === "uploadedRaster" ? "Uploaded by you · Raster mask" : "",
-                value.copiedFromRun ? "Copied from the original run; choose another raster to change it." : ""].filter(Boolean).join(". ");
+            controls.reason.textContent = value.copiedFromRun ? "From the original run" : "";
         } else {
-            const guidance = sources.length ? "Choose a raster from Map layers." : "Add a raster to Map layers or upload a raster mask.";
-            controls.reason.textContent = optional ? "" : guidance + " To reuse a result, select View runs, then Show on map or Add to map.";
+            controls.reason.textContent = optional || sources.length ? "" :
+                "Add a raster to Map layers, upload a mask or add a result from View runs.";
         }
         controls.reason.hidden = !controls.reason.textContent;
         return optional && !value.raster || Boolean(value.raster) && value.raster.available !== false;
@@ -419,7 +418,7 @@ export class ModelsView {
         const runLabel = "Run tool";
         const areaChoices = [{value: "", label: references ? "Choose reference sites…" : input.type === "mask_source" ? "Choose a starting area…" : "Choose an area…"}];
         if (!usesRasterOrVector) areaChoices.push({value: "viewport", label: "Visible map area"}, {value: "samplingArea", label: "Sampling box"});
-        if (modelSupportsArea(input.type, {kind: "wholeRaster"})) areaChoices.splice(1, 0, {value: "whole", label: "Whole raster"});
+        if (modelSupportsArea(input.type, {kind: "wholeRaster"})) areaChoices.splice(1, 0, {value: "whole", label: "Entire raster"});
         if (value.capturedArea?.kind === "polygonArea" && value.areaOrigin === "map" && modelSupportsArea(input.type, value.capturedArea)) {
             areaChoices.push({value: "mapPolygons", label: "Polygons selected on map"});
         }
@@ -439,7 +438,7 @@ export class ModelsView {
             const rasters = rasterChoicesForField(draft.sources, maskRaster);
             areaChoices.push(...rasters.map(source => ({value: `raster:${modelSourceKey(source)}`,
                 label: `${source.label ?? "Previously selected raster"} · ${source.kind === "uploadedRaster" ? "Raster mask" : "Raster"}` + (source.available === false ? " (unavailable)" : source.visible === false ? " (hidden on map)" : ""),
-                group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Catalog layers", disabled: source.available === false})));
+                group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers", disabled: source.available === false})));
         }
         let selected = value.areaMode;
         if (value.areaMode === "polygonGroup") selected = `polygonGroup:${value.polygonGroupId}`;
@@ -449,10 +448,7 @@ export class ModelsView {
         const rasterActive = usesRasterOrVector && value.areaMode === "raster";
         controls.maskGroup.hidden = !rasterActive;
         const selectedVector = value.areaMode === "vector" ? value.vectors.find(source => source.key === value.vectorKey) : null;
-        controls.sourceOrigin.textContent = selectedVector ? [selectedVector.originLabels?.label, "Polygons"].filter(Boolean).join(" · ")
-            : rasterActive && maskRaster ? maskRaster.kind === "uploadedRaster" ? "Uploaded by you · Raster mask"
-                : maskRaster.kind === "runArtifact" ? "Completed run · Raster" : "Catalog · Raster"
-            : "";
+        controls.sourceOrigin.textContent = selectedVector?.originLabels?.label ?? "";
         controls.sourceOrigin.hidden = !controls.sourceOrigin.textContent;
         controls.source.setAttribute("aria-describedby", [controls.choiceHint?.id ?? "", controls.sourceOrigin.hidden ? "" : controls.sourceOrigin.id,
             rasterActive ? `${controls.rasterReason.id} ${controls.maskHint.id}` : ""].filter(Boolean).join(" "));
@@ -460,17 +456,17 @@ export class ModelsView {
         const rasterReady = Boolean(maskRaster) && maskRaster.available !== false;
         controls.vectorGroup.hidden = value.areaMode !== "vector";
         controls.mapHelp.hidden = !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
-        let capturedHelp = "Uses the exact area from the original run. Choose another area above to change it.";
+        let capturedHelp = "Uses the original area even if you move the map.";
         if (value.capturedArea?.kind === "polygonArea") {
-            capturedHelp = "Uses the original polygons while they are available. Choose another source if the selection has expired.";
+            capturedHelp = "Choose new polygons if the originals have expired.";
         } else if (value.capturedArea?.kind === "catalogSelection") {
             capturedHelp = value.areaOrigin === "run"
-                ? "Uses the original area and filter. Choose a vector layer above to use its current filter."
-                : "Uses the selected features. Choose a vector layer above to follow its current filter.";
+                ? "Choose the layer again to use its current filter."
+                : "Choose the layer to follow its current filter.";
         }
         controls.mapHelp.textContent = ({
-            viewport: `Uses the visible map area when you choose ${runLabel}. Pan or zoom to change it.`,
-            samplingArea: `Uses the sampling box shown in Histograms. Click the map to move the box. ${runLabel} uses its latest position and size.`,
+            viewport: `Uses the area visible when you choose ${runLabel}.`,
+            samplingArea: `Click the map in Raster histogram to move the box. ${runLabel} uses its latest size and position.`,
             mapPolygons: `Uses the polygons selected on the map when you choose ${runLabel}.`,
             captured: capturedHelp,
         })[value.areaMode] ?? "";
@@ -480,16 +476,15 @@ export class ModelsView {
         controls.editFilter.textContent = value.filterOpening ? "Opening filter…" : "Edit filter";
         controls.editFilter.setAttribute("aria-expanded", String(Boolean(value.filterEditing)));
         controls.filterHost.hidden = !value.filterEditing;
-        controls.selectedCount.textContent = value.selecting ? "Checking selected features…" : value.vectorInfo ?
-            `${value.vectorInfo.matched} of ${value.vectorInfo.total} features selected` : value.area?.kind === "catalogSelection" ? "Features from original run" : "Selection needs checking";
+        controls.selectedCount.textContent = value.selecting ? "Counting features…" : value.vectorInfo ?
+            `${value.vectorInfo.matched} of ${value.vectorInfo.total} features selected` : value.area?.kind === "catalogSelection" ? "Features from original run" : "";
         controls.filterDescription.textContent = vectorSource ? describeModelFilter(value.area?.selection?.filter ?? vectorSource.filter) : "";
-        controls.vectorStatus.textContent = value.selecting ? "You can edit the filter while this check runs." : value.selectionError || "";
+        controls.vectorStatus.textContent = value.selectionError || "";
         controls.mapFilterStatus.textContent = value.mapFilterMessage ?? "";
         const wholeRaster = value.areaMode === "whole" && value.area?.kind === "wholeRaster";
         const needsVector = value.areaMode === "vector" && !vectorSource;
-        controls.areaDescription.textContent = value.selectionError || (needsVector
-            ? references ? "" : input.type === "mask_source" ? "Choose a starting area above." : "Choose an analysis area above."
-            : `${describeModelArea(value.area)}${value.areaMode === "captured" ? ` · ${value.areaDescription}` : ""}`);
+        controls.areaDescription.textContent = value.selectionError || (needsVector ? "" :
+            `${describeModelArea(value.area)}${value.areaMode === "captured" ? ` · ${value.areaDescription}` : ""}`);
         controls.areaDescription.hidden = !controls.areaDescription.textContent || value.areaMode === "vector" && Boolean(vectorSource) ||
             usesRasterOrVector && value.areaMode === "raster" || wholeRaster && !value.selectionError;
         const areaReady = usesRasterOrVector && value.areaMode === "raster" ? rasterReady : Boolean(value.area);
@@ -529,7 +524,7 @@ export class ModelsView {
         setupControls.run.textContent = state.submissionWait?.buttonLabel ?? runLabel;
         setupControls.details.model.href = `/api/processing/models/${draft.model.id}/versions/${draft.model.version}/yaml`;
         setupControls.details.run.hidden = true;
-        setupControls.details.message.textContent = supported ? `Model version ${draft.model.version}. Results are temporary.` : "This tool requires input controls not yet available in this interface.";
+        setupControls.details.message.textContent = supported ? `Version ${draft.model.version} · Temporary results` : "This version of the tool needs inputs you can’t set here.";
     }
 
     /** Build stable run controls with deletion confirmation at its action's location.
@@ -567,7 +562,7 @@ export class ModelsView {
         const error = this.element("p", "", "models-error"); const result = this.element("div", "", "models-results");
         const actions = this.element("div", "", "models-actions");
         const cancel = this.button("Cancel run", this.handlers.onCancel, "models-action"); const duplicate = this.button("Duplicate with changes", this.handlers.onDuplicate, "models-action");
-        const renew = this.button("Keep for another 7 days", this.handlers.onRenew, "models-action");
+        const renew = this.button("Keep for at least 7 days from today", this.handlers.onRenew, "models-action");
         actions.append(cancel, duplicate, renew);
         const deletion = this.element("div", "", "models-delete");
         const remove = this.button("Delete run and results", this.handlers.onDelete, "models-action models-action-danger");
@@ -642,7 +637,7 @@ export class ModelsView {
         r.nameEditor.hidden = !r.editingName || !job || job.status === "deleted";
         r.nameInput.disabled = r.saveName.disabled = r.cancelName.disabled = Boolean(state.actionBusy);
         r.saveName.textContent = state.renamingRun === id ? "Saving…" : "Save name";
-        r.status.textContent = job ? describeModelProgress(job) : "Reading run…";
+        r.status.textContent = job ? describeModelProgress(job) : "Loading run…";
         renderStageTimings(r.stageTimings, r.stageList, job);
         r.error.textContent = state.invocationError || job?.error?.message || job?.error?.detail || ""; r.error.hidden = !r.error.textContent;
         r.cancel.hidden = !job || !ACTIVE_JOB_STATES.has(job.status); r.cancel.disabled = state.actionBusy || job?.status === "cancelling";
@@ -659,9 +654,9 @@ export class ModelsView {
         r.remove.disabled = Boolean(state.actionBusy);
         r.confirmation.hidden = !job || job.status === "deleted" || state.deleteConfirmation !== job.jobId;
         r.deletion.hidden = r.remove.hidden && r.confirmation.hidden;
-        r.warning.textContent = `Delete “${job?.label ?? "this run"}” and all its result files? Its outputs will be removed from the map. Undo is available for 30 seconds.`;
+        r.warning.textContent = `Delete “${job?.label ?? "this run"}” and all its result files? Its outputs will be removed from the map. You can undo this for 30 seconds.`;
         r.confirmation.setAttribute("aria-busy", String(Boolean(state.actionBusy)));
-        r.confirm.textContent = state.actionBusy ? "Please wait…" : "Delete run and results";
+        r.confirm.textContent = state.actionBusy ? "Deleting…" : "Delete run and results";
         r.confirm.disabled = Boolean(state.actionBusy); r.keep.disabled = Boolean(state.actionBusy);
         const feedback = state.actionMessage ?? "";
         if (r.feedback.textContent !== feedback) r.feedback.textContent = feedback;
@@ -695,8 +690,10 @@ export class ModelsView {
         updateModelFileActions(r.fileActions, state.outputPreviews, listResultMaps ? "Add to map" : "Show on map");
         r.expiry.hidden = job?.status === "deleted";
         r.inputs.hidden = job?.status === "deleted";
-        r.expiry.textContent = job ? `Temporary run in this browser. Clearing cookies or losing this browser session loses access.${job.expiresAt ? ` Result files expire ${new Date(job.expiresAt).toLocaleString()}.` : ""}` +
-            (job.metadataExpiresAt ? ` Saved inputs expire ${new Date(job.metadataExpiresAt).toLocaleString()}.` : "") : "";
+        const sameExpiry = job?.expiresAt && job.expiresAt === job.metadataExpiresAt;
+        r.expiry.textContent = job ? "Clearing this browser’s cookies removes your access." +
+            (job.expiresAt ? ` ${sameExpiry ? "Results and inputs" : "Results"} expire ${new Date(job.expiresAt).toLocaleString()}.` : "") +
+            (job.metadataExpiresAt && !sameExpiry ? ` Inputs expire ${new Date(job.metadataExpiresAt).toLocaleString()}.` : "") : "";
         if (invocation && (r.invocation !== invocation || r.datasetLabels !== state.habitatDatasetLabels)) {
             r.invocation = invocation; r.datasetLabels = state.habitatDatasetLabels;
             const list = this.element("dl");
@@ -761,12 +758,12 @@ export class ModelsView {
                 list.append(this.element("dt", parameter.label), this.element("dd", description));
             }
             r.inputsBody.replaceChildren(list);
-        } else if (!invocation) { r.inputsBody.textContent = state.invocationError || "Reading saved inputs…"; r.invocation = null; }
+        } else if (!invocation) { r.inputsBody.textContent = state.invocationError || "Loading inputs…"; r.invocation = null; }
         const metadataAvailable = job && job.status !== "deleted" && (!job.metadataExpiresAt || Date.parse(job.metadataExpiresAt) > Date.now());
         r.details.preview.disabled = !metadataAvailable; r.details.model.hidden = r.details.run.hidden = !metadataAvailable;
         r.details.model.href = processingDownloadUrl(`/api/processing/jobs/${id}/model-yaml`, id, "model-yaml");
         r.details.run.href = processingDownloadUrl(`/api/processing/jobs/${id}/run-yaml`, id, "run-yaml");
-        r.details.message.textContent = metadataAvailable ? `Recipe ${job.model.title} · ${job.model.version}` : "Saved recipe and inputs are no longer available.";
+        r.details.message.textContent = metadataAvailable ? `${job.model.title} · ${job.model.version}` : "The tool definition and inputs have expired.";
     }
 
     /** Present compact, separate Undo status rows while keeping focused buttons stable.
@@ -795,7 +792,7 @@ export class ModelsView {
                 notice = {root, message, undo, dismiss}; this.deletionNotices.set(deletion.deletionId, notice);
                 this.elements.deletions.append(root);
             }
-            const message = `“${deletion.label}” deleted. Undo available for 30 seconds.${deletion.busy ? " Updating…" : ""}`;
+            const message = `“${deletion.label}” deleted. You have 30 seconds to undo.${deletion.busy ? " Updating…" : ""}`;
             if (notice.message.textContent !== message) notice.message.textContent = message;
             notice.root.setAttribute("aria-busy", String(Boolean(deletion.busy)));
             notice.undo.disabled = deletion.busy; notice.dismiss.disabled = deletion.busy;
@@ -846,10 +843,10 @@ export class ModelsView {
         this.openers[2].hidden = !state.draft || state.noModelsSelected;
         this.resumeLabel.textContent = state.draft?.label || setupTitle;
         this.elements.back.hidden = state.page !== "setup" && state.page !== "run";
-        this.elements.back.textContent = state.page === "setup" ? "Tool library" : "View runs";
+        this.elements.back.textContent = state.page === "setup" ? "Data tools" : "View runs";
         this.elements.heading.hidden = state.page === "setup" || state.page === "run";
-        this.elements.heading.textContent = state.page === "runs" ? "View runs" : "Start a data tool";
-        this.elements.page.setAttribute("aria-label", {library: "Start a data tool", setup: setupTitle,
+        this.elements.heading.textContent = state.page === "runs" ? "View runs" : "Data tools";
+        this.elements.page.setAttribute("aria-label", {library: "Data tools", setup: setupTitle,
             runs: "View runs", run: "Run details"}[state.page]);
         this.elements["setup-heading"].hidden = state.page !== "setup";
         this.elements["setup-heading"].textContent = setupTitle;
@@ -859,8 +856,8 @@ export class ModelsView {
         this.renderDeletions(state.deletions ?? []);
         this.renderLibraryItems(state.library, state.query);
         let libraryStatus = this.elements["library-items"].children.length || state.libraryError ? "" : "No matching tools.";
-        if (state.noModelsSelected) libraryStatus = "This map offers no models for new runs. To see earlier work, open Choose a tool and select View runs.";
-        if (state.missingModels) libraryStatus = "A model selected for this map is unavailable on this site. Ask the map publisher to review the choices.";
+        if (state.noModelsSelected) libraryStatus = "This map has no data tools. Choose View runs to see earlier work.";
+        if (state.missingModels) libraryStatus = "One of this map’s data tools is unavailable.";
         this.elements["library-status"].textContent = state.loading ? "Loading data tools…" : libraryStatus;
         this.renderSetup(state); this.renderSubmissionStatus(state); this.renderRun(state);
         if (state.active && state.page === "runs") this.renderRunHistory(state);
@@ -884,7 +881,7 @@ export class ModelsView {
         retry.setAttribute("aria-disabled", String(state.submitting));
         if (!state.submitting) retry.hidden = !state.pending;
         const message = wait?.message ?? (state.pending
-            ? `We couldn’t confirm whether “${state.pending.label}” started. Retrying uses the same inputs.` : "");
+            ? `Couldn’t confirm whether “${state.pending.label}” started. Check run uses the same inputs.` : "");
         if (status.textContent !== message) status.textContent = message;
 
         const elapsed = this.elements["submission-elapsed"];
@@ -897,7 +894,7 @@ export class ModelsView {
             const update = () => {
                 const seconds = Math.floor((performance.now() - this.waitStarted) / 1000);
                 const minutes = Math.floor(seconds / 60);
-                elapsed.textContent = `Waited ${minutes ? `${minutes} min ` : ""}${seconds % 60} sec`;
+                elapsed.textContent = seconds ? `${minutes ? `${minutes} min ` : ""}${seconds % 60} sec` : "";
             };
             update(); this.waitTimer = setInterval(update, 1000);
         }
@@ -927,7 +924,7 @@ export class ModelsView {
             card.button.textContent = job.name; card.button.title = job.label; card.button.setAttribute("aria-label", job.label);
             card.status.textContent = `${describeModelProgress(job)} · ${formatModelRunCreatedTime(job)}`;
         }
-        this.elements["runs-status"].textContent = state.clearRunsMessage || (state.historyLoading ? "Loading runs…" : state.runs.length ? "Progress and results from this browser." : "No data tool runs in this browser session yet.");
+        this.elements["runs-status"].textContent = state.clearRunsMessage || (state.historyLoading ? "Loading runs…" : state.runs.length ? "" : "No runs in this browser yet.");
         this.elements.more.hidden = !state.nextCursor; this.elements.more.disabled = state.historyLoading;
         this.elements["refresh-runs"].disabled = state.historyLoading;
         this.elements["clear-runs"].disabled = Boolean(state.historyLoading || (!state.nextCursor && !state.runs.some(job => !ACTIVE_JOB_STATES.has(job.status))));
@@ -953,7 +950,7 @@ export class ModelsView {
         const keep = this.elements["keep-runs"], confirm = this.elements["confirm-clear"];
         const progress = this.elements["clear-progress"], failure = this.elements["clear-error"];
         const count = total === 1 ? "1 finished run" : `${total} finished runs`;
-        let message = "Checking all pages of run history…";
+        let message = "Checking finished runs…";
         if (remainingRunIds) message = deleting || error
             ? `Deleted ${total - remainingRunIds.size} of ${count}.` : `${count} will be deleted.`;
         if (progress.textContent !== message) progress.textContent = message;

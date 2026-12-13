@@ -5,7 +5,7 @@ import { vectorFilterSummary } from "./filter.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
 import { readPickedSelection } from "./lasso.js";
 
-const METHODS = {click: "Point pick", lasso: "Lasso", filter: "Layer filter"};
+const METHODS = {click: "Map click", lasso: "Lasso", filter: "Layer filter"};
 
 /** @typedef {{key:string,label:string,count:number,identity?:string,scope:'selection'|'layer',read:(signal:AbortSignal)=>Promise<Object>}} SelectedPolygonLayer Polygon membership keyed by layer and scope. A layer must be chosen explicitly after a selection clears. */
 
@@ -212,7 +212,7 @@ export class FeatureSelectionAnalysis {
         this.layerRead?.abort();
         const source = this.targets.find(target => target.key === this.layer.value);
         this.options(this.layerField, (source?.numericFields ?? []).map(field => [field.name, field.name]));
-        this.layerScope.textContent = source ? "Whole layer · " + source.label + ". Includes features outside the map filter." : "Add a vector layer to see its statistics.";
+        this.layerScope.textContent = source ? "Whole layer · " + source.label + (source.filter?.enabled && source.filter.rules.length ? ". Includes features outside the map filter." : "") : "Add a vector layer to see its statistics.";
         this.filterGroup.hidden = !source || !this.getAvailability().lasso;
         this.filterButton.disabled = this.filterGroup.hidden;
         this.filterDescription.textContent = source ? vectorFilterSummary(source.filter) : "";
@@ -286,7 +286,7 @@ export class FeatureSelectionAnalysis {
         const source = this.selectedSource, rows = this.sample.observations, label = this.selectionLabel(source.label, rows.length);
         try {
             if (this.sample.method === "click") {
-                this.status.textContent = "Identifying picked features in the original layer…"; this.status.hidden = false;
+                this.status.textContent = "Finding selected features…"; this.status.hidden = false;
             }
             const selection = await readSelectedMembership(source, this.sample, rows, read.signal);
             if (read.signal.aborted || !selection) return;

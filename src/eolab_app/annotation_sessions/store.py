@@ -244,8 +244,8 @@ class AnnotationSessionStore:
             if cursor.fetchone()["total"] >= self.layer_capacity:
                 raise SessionError(
                     429,
-                    f"This site's shared-layer capacity ({self.layer_capacity:,} retained layers) is full. "
-                    "Contact the site administrator to raise EOLAB_SHARED_LAYER_CAPACITY. "
+                    f"This site has reached its limit of {self.layer_capacity:,} shared layers. "
+                    "Contact the site administrator to raise the limit. "
                     "Deleted layers still count because they can be restored.",
                 )
             self._record_layer_creation(cursor)
@@ -308,8 +308,8 @@ class AnnotationSessionStore:
             retry_after = rate["retry_after"]
             raise SessionError(
                 429,
-                f"This site has created {self.creation_limit} shared layers in its current "
-                f"{self.creation_window_seconds}-second window. Try again in {retry_after} seconds.",
+                f"This site reached its limit of {self.creation_limit} new shared layers per "
+                f"{self.creation_window_seconds} seconds. The limit resets in {retry_after} seconds.",
                 retry_after_seconds=retry_after,
             )
         cursor.execute(

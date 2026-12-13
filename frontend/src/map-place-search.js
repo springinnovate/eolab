@@ -81,7 +81,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         panel.hidden = !visible;
         if (visible) panel.showPopover();
         toggleButton.setAttribute("aria-expanded", String(visible));
-        toggleButton.textContent = visible ? "Hide place search" : "Show place search";
+        toggleButton.textContent = visible ? "Hide place search" : "Find a place";
     }
 
     /**
@@ -126,7 +126,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         input.focus();
         results.replaceChildren();
         results.hidden = true;
-        status.textContent = `Map zoomed to ${place.label}.`;
+        status.textContent = "";
     }
 
     /**
@@ -150,7 +150,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         }
         results.hidden = places.length === 0;
         status.textContent = places.length
-            ? `${places.length} matching ${places.length === 1 ? "place" : "places"}.`
+            ? ""
             : "No places found. Try adding a city or country.";
     }
 

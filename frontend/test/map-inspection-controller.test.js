@@ -129,7 +129,7 @@ test("Settings opens from Tools, restores the prior tool on close, and returns k
     const open = h.doc.querySelector("#open-settings");
     const close = h.doc.querySelector("#close-settings");
     open.dispatchEvent(new Event("click"));
-    assert.equal(h.root.getAttribute("aria-label"), "Settings");
+    assert.equal(h.root.getAttribute("aria-label"), "Panel fading");
     assert.equal(panel.getAttribute("data-map-inspection-active"), "true");
     assert.equal(h.doc.activeElement, panel);
     close.dispatchEvent(new Event("click"));
@@ -253,13 +253,11 @@ test("an empty toolbar can collapse and restore with focus on its visible button
     h.controller.destroy();
 });
 
-test("Choose a tool opens a requested command's section and focuses the command", () => {
-    const h = fixture(), group = h.doc.createElement("details"), action = h.doc.createElement("button");
+test("Choose a tool focuses a command directly without opening a submenu", () => {
+    const h = fixture(), action = h.doc.createElement("button");
     h.toolActions.querySelector = () => action;
-    action.closest = () => group;
     h.controller.showFilter("Watersheds");
     h.controller.showToolActions("#toggle-map-legend");
-    assert.equal(group.open, true);
     assert.equal(h.doc.activeElement, action);
     assert.equal(h.controller.activeTool, "home");
     assert.equal(h.filter.hidden, false);
@@ -318,13 +316,13 @@ test("task headers retain their own source and scope while clicks and peer conte
     h.controller.setToolContext("raster-clips", { source: "GEA Chile", scope: "Captured box" });
     h.controller.showRasterClips();
     h.controller.beginMapClick({ lat: 40, lng: 20 });
-    assert.equal(h.root.getAttribute("aria-label"), "Download raster clip");
+    assert.equal(h.root.getAttribute("aria-label"), "Download raster");
     assert.equal(context.textContent, "GEA Chile · Captured box");
     h.minimizeButton.dispatchEvent(new Event("click"));
-    assert.equal(h.root.getAttribute("aria-label"), "Download raster clip");
+    assert.equal(h.root.getAttribute("aria-label"), "Download raster");
     assert.equal(context.textContent, "GEA Chile · Captured box");
     h.controller.showHistogram();
-    assert.equal(h.root.getAttribute("aria-label"), "Histograms");
+    assert.equal(h.root.getAttribute("aria-label"), "Raster histogram");
     assert.equal(context.textContent, "6 raster layers · New map sample");
     h.controller.showFeatureInspector();
     assert.match(context.textContent, /Point · 40\.0000, 20\.0000/);
@@ -371,7 +369,7 @@ test("context validates its presentation boundary and vector identities clear wi
     h.map.focus();
     h.controller.setVectorTimeSeriesIdentity({ label: "Temperature", title: "Climate zones · Temperature" });
     assert.equal(h.doc.querySelector("#map-inspection-context").textContent,
-        "Climate zones · Temperature · Across sampled vector features");
+        "Climate zones · Temperature · Selected features");
     assert.equal(h.doc.querySelector("#map-inspection-context").hidden, true, "the vector panel already identifies the plotted features");
     assert.equal(h.doc.activeElement, h.map);
     h.controller.setVectorTimeSeriesIdentity(null);
@@ -471,7 +469,7 @@ test("raster buttons stay stable beside point results and other retained tools",
     const feature = h.doc.querySelector("#map-inspection-tab-feature");
     h.controller.showHistogram();
     h.controller.showFeatureInspector({activate: false});
-    assert.equal(h.root.getAttribute("aria-label"), "Histograms");
+    assert.equal(h.root.getAttribute("aria-label"), "Raster histogram");
     assert.equal(h.histogramTab.hidden, false);
     h.controller.beginMapClick({lat: 22, lng: 78});
     h.controller.setClickResult("histogram", {state: "ready"});
@@ -577,7 +575,7 @@ test("empty and failed streams remain understandable without opening unavailable
 
 test("launching a floating command returns to the task behind the directory", () => {
     const {doc, controller} = fixture();
-    const ask = doc.querySelector("#open-ask-eolabs");
+    const ask = doc.querySelector("#open-ask-eolab");
     ask.click();
     assert.equal(controller.activeTool, "home", "Ask is independent of the task pages");
     controller.showHistogram(1);
@@ -870,7 +868,7 @@ test("histogram and filter have independent visibility on one persistent surface
     assert.equal(h.histogram.getAttribute("data-map-inspection-active"), "true");
     assert.equal(h.filterTab.hidden, false);
     assert.equal(h.histogramTab.hidden, false);
-    assert.equal(h.histogramTab.textContent, "Histograms");
+    assert.equal(h.histogramTab.textContent, "Raster histogram");
     assert.equal(h.histogramTab.title, "2 raster results");
     h.controller.closeHistogram();
     assert.equal(h.filter.hidden, false);

@@ -95,15 +95,15 @@ export function catalogReferenceIdentity(href) {
 }
 
 /**
- * Create a native disclosure for optional Catalog detail.
+ * Group Catalog metadata under a visible heading.
  * @param {Document} documentContext Owning document.
- * @param {string} label Visible and keyboard-accessible summary.
- * @return {HTMLDetailsElement} Initially closed disclosure ready for content.
+ * @param {string} label Section heading.
+ * @return {HTMLElement} Section ready for its metadata.
  */
-export function createCatalogDisclosure(documentContext, label) {
-    const details = documentContext.createElement("details");
-    details.className = "catalog-detail-disclosure";
-    const summary = documentContext.createElement("summary");
+export function createCatalogSection(documentContext, label) {
+    const details = documentContext.createElement("section");
+    details.className = "catalog-detail-section";
+    const summary = documentContext.createElement("h4");
     summary.textContent = label;
     details.append(summary);
     return details;
@@ -286,7 +286,7 @@ function createPublicationCard(documentContext, publication, headingLevel, refer
     if (publication.notes.length > 0) {
         article.append(createAnnotationList(documentContext, [["Publication notes", publication.notes]], references));
     }
-    const detail = createCatalogDisclosure(documentContext, "Publication record");
+    const detail = createCatalogSection(documentContext, "Publication record");
     detail.append(createAnnotationList(documentContext, [
         ["Publication ID", publication.id],
         ...(publication.url == null ? [] : [["Publication reference", publication.url]]),
@@ -309,8 +309,8 @@ function createPublicationCard(documentContext, publication, headingLevel, refer
 /**
  * Show supplied study context or references in the existing Catalog inspector.
  * Titles/descriptions are rendered by the caller once. Unknown annotations and
- * dataset provenance remain available in a disclosure; file provenance goes
- * inside the caller's File details disclosure. No source files are fetched.
+ * dataset provenance remain available in a section; file provenance goes
+ * inside the caller's File details section. No source files are fetched.
  * @param {CatalogCuratedMetadata} metadata Validated public annotation envelope.
  * @param {Object} options DOM and scope supplied by the existing inspector.
  * @param {Document} [options.documentContext=document] Owning document.
@@ -387,7 +387,7 @@ export function createCuratedMetadataView(metadata, {
     if (scope === "file") {
         appendAnnotationSection(root, "Additional metadata", provenance, headingLevel, references);
     } else if (provenance.length > 0) {
-        const detail = createCatalogDisclosure(documentContext, "Provenance and additional metadata");
+        const detail = createCatalogSection(documentContext, "Provenance and additional metadata");
         detail.append(createAnnotationList(documentContext, provenance, references));
         root.append(detail);
     }

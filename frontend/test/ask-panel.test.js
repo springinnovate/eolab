@@ -193,7 +193,7 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     assert.equal(get("ask-form").hidden, true);
     assert.equal(get("catalog-key-value").value, "");
     assert.match(get("catalog-key-groups").textContent, /basins/);
-    assert.match(get("catalog-key-status").textContent, /does not include Ask EOLabs/);
+    assert.match(get("catalog-key-status").textContent, /does not include Ask EOLab/);
     assert.equal(doc.activeElement, get("catalog-key-value"));
     get("catalog-key-value").value = "Ask key";
     get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
@@ -202,7 +202,7 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     assert.equal(doc.activeElement, get("ask-question"));
     get("catalog-key-open").click();
     await nextEvent();
-    assert.match(get("catalog-key-groups").textContent, /basins, Ask EOLabs/);
+    assert.match(get("catalog-key-groups").textContent, /basins, Ask EOLab/);
     panel.destroy();
 });
 
@@ -232,10 +232,10 @@ test("a late Ask check cannot dismiss a reopened Catalog dialog or move focus", 
     assert.equal(get("catalog-key-value").value, "Next key");
     get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
     await nextEvent();
-    assert.match(get("catalog-key-status").textContent, /Access remembered/);
+    assert.match(get("catalog-key-status").textContent, /Access saved/);
     assert.equal(get("catalog-key-dialog").open, true);
     get("catalog-key-forget").click();
     await nextEvent();
     assert.equal(get("catalog-key-forget").hidden, true);
-    assert.equal(get("catalog-key-status").textContent, "Catalog access ended.");
+    assert.equal(get("catalog-key-status").textContent, "Access keys forgotten in this browser.");
 });
