@@ -40,6 +40,8 @@ test("whole-layer statistics keep their layer and field when another selection a
     assert.equal(get("vector-statistics-layer").value, "Parcels");
     assert.equal(requests.length, 1);
     assert.equal(get("selected-feature-context").textContent, "Streams · Lasso · 3 features");
+    assert.deepEqual(values("feature-selection-source"), ["3 lines selected", "Streams"]);
+    assert.deepEqual(values("inspected-selection-source"), values("feature-selection-source"));
     assert.equal(get("open-features").hidden, false);
     assert.equal(get("feature-area-title").textContent, "Use these features");
     assert.equal(get("feature-selection-histogram").hidden, true);

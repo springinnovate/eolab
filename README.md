@@ -56,7 +56,7 @@ To show friendly field names, units, or currency in **Features**, choose **Edit 
 
 To see all features matching a layer’s filter, choose **Zoom to matches** beside that layer in **Currently filtered vector layers** at the upper right of the map.
 
-To select several features, choose **Lasso features**, pick a vector layer, and drag around the area you want to inspect. Cross your own line to select just the loop, or release to close the outline back to where you started. EOLab selects whole features that intersect the area and match the layer’s filters. Draw again to replace the selection or choose **Clear selection**.
+To select several features, choose **Lasso features**, pick a vector layer, and drag around the area you want to inspect. Cross your own line to select just the loop, or release to close the outline back to where you started. EOLab selects whole features that intersect the area and match the layer’s filters. The highlighted **Lasso active** row shows which layer you are selecting. Draw again to replace the selection, or choose **Add** or **Remove** before drawing. Use **Undo** to restore the previous set, including after changing layers. Choose **Inspect one feature** to step through the selected shapes or click one on the map. **Back** returns to the preceding task.
 
 Choose **Inspect one feature** to see the active feature in yellow over the blue selection. **Previous** and **Next** change the highlight and attributes without moving the map. **Zoom to feature** fits the whole feature, and **Zoom to layer** shows the full layer. If only a location or simplified shape is available, the inspector tells you.
 
@@ -78,7 +78,7 @@ To sample selected polygons, open **Analyze selected features** and choose **Ins
 
 Open **Raster statistics** to sample the visible raster layers. **Point** starts active. Click the map to read a pixel from each layer. Choose **Sampling box** to place a box and change its width with the slider, the kilometer field, or Alt + scroll over the map. **Vector layer** uses a polygon layer’s filter from Map layers. **Values** shows the numbers behind the plot, and **Download CSV** exports them.
 
-For one row per polygon, run **Data tools → Calculate raster statistics for each polygon**. Choose a raster and a polygon layer, apply the desired layer filter, and download the CSV. Each row has the source feature ID, valid pixel count, mean, minimum, maximum, and sum. Overlapping polygons each include their own pixels. The state column distinguishes polygons with no included cell centers from polygons containing only missing values. Rerun after changing the source selection or filter.
+For one row per polygon, run **Data tools → Statistics for each polygon**. Choose a raster and a polygon layer, apply the desired layer filter, and download the CSV. Each row has the source feature ID, valid pixel count, mean, minimum, maximum, and sum. Overlapping polygons each include their own pixels. The state column distinguishes polygons with no included cell centers from polygons containing only missing values. Rerun after changing the source selection or filter.
 
 If you already selected polygons, choose **Inspect raster inside polygons** for their combined area or **Compare raster means by polygon** for one row per polygon. **Data tools for these features** opens compatible tools with that selection as an input. Drawing a new lasso leaves the prepared tool attached to the original features.
 
@@ -89,7 +89,7 @@ Open **Choose statistics** to add a built-in measure or write a formula. For exa
 
 </details>
 
-Use **Data tools → Calculate a raster statistic within an area** to calculate one summary value from the raster pixels in your chosen area, such as average elevation within a watershed. Selected polygons are treated as one combined area.
+Use **Data tools → One statistic for the whole area** to calculate one summary value from the raster pixels in your chosen area, such as average elevation within a watershed. Selected polygons are treated as one combined area.
 
 ### Plot attributes and summarize polygons
 
@@ -111,7 +111,7 @@ In **Compare features**, **Statistics** expands above its graph to compare the s
 
 Use the calculator on a custom vector layer to create a numeric field. For example, `'Population' / 'Area km2'` gives population density. You can filter or style the layer using the new field and save it with the map. **Treat numeric text as numbers** accepts values stored as text. Missing inputs and division by zero produce a missing result.
 
-Use **Data tools → Group polygons and calculate field statistics** to group polygons by a field such as state name. Calculate sums, means, minima, maxima, or population standard deviations for selected numeric fields, and merge each group’s outlines. Each feature's valid field value has equal weight. Choose all features or the layer’s filter. The result contains one GeoPackage feature per group. **Boundary simplification** changes the outlines while preserving the statistics; use 0 to keep detailed merged boundaries.
+Use **Data tools → Group polygons by field** to group polygons by a field such as state name. Calculate sums, means, minima, maxima, or population standard deviations for selected numeric fields, and merge each group’s outlines. Each feature's valid field value has equal weight. Choose all features or the layer’s filter. The result contains one GeoPackage feature per group. **Boundary simplification** changes the outlines while preserving the statistics; use 0 to keep detailed merged boundaries.
 
 ### Follow observations through time
 
@@ -135,8 +135,8 @@ Administrators can prepare a variable on a writable copy of the cube using `pyth
 
 *Rainfall at 06:00 UTC on July 1, 2026. A band of rain crosses the tropical Atlantic toward West Africa. Choose another available hour to see how the pattern changes.*
 
-- Use **Data tools → Map a statistic per pixel for a time period** to find, for example, the highest temperature at each pixel during a month. The second map shows **Valid observations per pixel**. For compatible precipitation-rate data, **Total precipitation (mm)** estimates rainfall over the selected hours.
-- **Export area statistics over time (CSV)** calculates a statistic across an area's valid pixels for each available observation, such as mean temperature within a watershed over time. The CSV contains one row per observation, including valid pixel counts.
+- Use **Data tools → Map a statistic for a period** to find, for example, the highest temperature at each pixel during a month. The second map shows **Valid observations per pixel**. For compatible precipitation-rate data, **Total precipitation (mm)** estimates rainfall over the selected hours.
+- **Area statistics over time** calculates a statistic across an area's valid pixels for each available observation, such as mean temperature within a watershed over time. The CSV contains one row per observation, including valid pixel counts.
 - **Raster statistics** plots statistics or formulas across the dates you select. Compare an area average with a value at a clicked point, or download the plotted values as CSV. You choose the calculation dates independently of the hour displayed on the map.
 
 For a measure such as the mean, each available observation has equal weight. Check observation counts before comparing periods with gaps.
@@ -145,9 +145,9 @@ For a measure such as the mean, each available observation has equal weight. Che
 
 In **Map layers**, select **Download** on the raster you want. Choose **Visible map area** for the view you had when you opened the panel, **Entire raster** for its full extent, or a sampling box or selected polygons. Select **Prepare GeoTIFF**, then **Download GeoTIFF** when it is ready.
 
-In **Data tools**, choose **Clip a raster to an area**, select a raster, and set the area to the visible map, a sampling box, or selected polygons. Choose **Run tool**. When it finishes, download **Clipped raster** from **Runs**. The GeoTIFF keeps the source pixel size and values.
+In **Data tools**, choose **Clip a raster**, select a raster, and set the area to the visible map, a sampling box, or selected polygons. Choose **Run tool**. When it finishes, download **Clipped raster** from **Runs**. The GeoTIFF keeps the source pixel size and values.
 
-To clip to several polygon layers, open **Map layers → Polygon groups → New polygon group**. Name the group and select its layers. In **Clip a raster to an area**, choose the group under **Analysis area**. The clip uses the combined area of the features selected by each layer's filter, including layers hidden on the map.
+To clip to several polygon layers, open **Map layers → Polygon groups → New polygon group**. Name the group and select its layers. In **Clip a raster**, choose the group under **Analysis area**. The clip uses the combined area of the features selected by each layer's filter, including layers hidden on the map.
 
 <details>
 <summary>See the finished biomass clip and GeoTIFF download</summary>
@@ -178,7 +178,7 @@ In heat map mode, open **Reference layers** to show or hide vectors over the sha
 
 ### Run environmental models
 
-**Map monthly actual evapotranspiration** estimates the millimetres of water returned
+**Monthly evapotranspiration** estimates the millimetres of water returned
 to the atmosphere during a calendar month. In Data tools choose a study polygon
 and the prepared raster for the month. Run with **Change in vegetation greenness**
 set to zero for observed conditions. Try +0.1 on the same polygon and input to
@@ -218,7 +218,7 @@ drying events. Humidity determines the wet-canopy fraction. Estimating downstrea
 supply also requires tracking rainfall, inundation, water storage and river flow.
 [PT-JPL method](https://doi.org/10.1016/j.rse.2007.06.025)
 
-**Compare storm runoff with a forest scenario** takes a study polygon and storm rainfall in millimetres.
+**Runoff with more forest** takes a study polygon and storm rainfall in millimetres.
 Choose a second polygon to limit the forest scenario, or keep **Entire study area**.
 The tool uses 2022 satellite land cover and mapped soil drainage to estimate direct runoff under both covers.
 The results show depths, volumes, the assessed area and the area converted in the scenario.
@@ -230,7 +230,7 @@ Operators can install the two model inputs with
 The installer verifies the published editions and requires Python 3.11 or newer.
 The soil data use group D for undrained dual-group soils. [HYSOGs250m](https://doi.org/10.3334/ORNLDAAC/1566) · [Annual satellite land cover](https://cds.climate.copernicus.eu/datasets/satellite-land-cover)
 
-**Compare storm runoff upstream of a selected outlet** uses the same forest scenario and a
+**Runoff upstream of an outlet** uses the same forest scenario and a
 gauge or intake point from Map contents. Filter the point layer to one location. Choose a
 search distance in kilometres or enter zero to use the cell containing the point.
 The model applies the storm across the whole upstream catchment. It changes eligible land
@@ -242,7 +242,7 @@ For this tool, add `--outlet-routing` to the installer command above and scan th
 The two global 30 arc-second grids are HydroSHEDS v1.1 drainage direction and accumulated
 upstream cells. [HydroSHEDS data, attribution and license](https://www.hydrosheds.org/products/hydrosheds)
 
-**Upstream and downstream area** traces flow around selected polygons. Choose
+**Trace water flow** traces flow around selected polygons. Choose
 a polygon layer and an elevation raster with square cells. Turn on **Upstream**
 to find cells that drain into the polygons, **Downstream** to follow paths
 leaving them, or both to combine the areas. The calculation fills depressions
@@ -254,7 +254,7 @@ and **Download** saves it as a GeoTIFF. The mask keeps the DEM grid. A value
 of 1 marks traced cells and 0 marks other valid cells. Missing elevation
 remains NoData.
 
-**Map downstream areas and summarize raster values** uses the WWF model to trace and buffer downstream flow from a starting area, then calculates a statistic from positive raster values within the resulting area. For example, sum a population raster to estimate how many people are within the downstream area of a proposed restoration site.
+**Downstream statistics** uses the WWF model to trace and buffer downstream flow from a starting area, then calculates a statistic from positive raster values within the resulting area. For example, sum a population raster to estimate how many people are within the downstream area of a proposed restoration site.
 
 For **Flow starting area**, choose polygons or a raster from **Map layers**. Flow starts in valid cells greater than zero. To use your own mask, upload a single-band Byte GeoTIFF with a coordinate system, `1` for starting cells and `0` elsewhere. NoData cells are excluded.
 
@@ -262,7 +262,7 @@ For **Flow starting area**, choose polygons or a raster from **Map layers**. Flo
 
 *Sabah, Malaysia. In this example, EOLab mapped the area downstream of a selected corridor and estimated that about 30,800 people were within it using LandScan 2023 population data.*
 
-**Map ecosystem similarity to reference conditions** uses the **Ecosystem Condition** model to learn expected responses from environmental predictors at reference sites. The **Reference similarity score** ranges from 0 to 1 and is higher where observations more closely match expectations. Use **Add to map** beside the score or any **Observed minus expected** response. Positive differences mean the observation was higher than expected, and negative differences mean it was lower.
+**Ecosystem condition** uses the **Ecosystem Condition** model to learn expected responses from environmental predictors at reference sites. The **Reference similarity score** ranges from 0 to 1 and is higher where observations more closely match expectations. Use **Add to map** beside the score or any **Observed minus expected** response. Positive differences mean the observation was higher than expected, and negative differences mean it was lower.
 
 **Predictor distance to nearest reference (in standard deviations)** shows how closely a pixel’s predictors match those of a single reference pixel. Each continuous predictor has a positive distance weight, initially 1. A weight of 2 doubles its standardized difference before the model finds the nearest reference. Weights apply only to predictor distance. A categorical predictor requires an exact category match. Zero means an exact match. Use the continuous distance map to apply your own cutoff if needed. Each map is available as a 500 m Cloud Optimized GeoTIFF. [See the model inputs.](docs/images/eolab-model-habitat-condition.jpg)
 

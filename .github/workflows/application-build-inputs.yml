@@ -182,17 +182,7 @@ jobs:
                 --basetemp=/tmp/eolab-build-tests -ra --tb=short
               if [ "$BACKEND_GROUP" != application ]; then exit 0; fi
               # Give the deployed Java reader fresh outputs from the installed calculator.
-              export_cog() {
-                /tmp/check/bin/python -m pytest "$2" -o pythonpath=services/jobs \
-                  -p no:cacheprovider --basetemp="/tmp/cog-$1" -q
-                find "/tmp/cog-$1" -type f -name result.tif -exec cp {} "/interop/$1.tif" \;
-              }
-              survey=tests/test_raster_calculator.py::test_published_survey_grid_preserves_numeric_meridian_and_height
-              export_cog degrees "$survey[degrees]"
-              export_cog arcminutes "$survey[arcminutes]"
-              export_cog height "$survey[height]"
-              export_cog helmert tests/test_raster_calculator.py::test_matched_survey_retains_datum_shift_and_height
-              export_cog mercator "tests/test_projected_raster_calculator.py::test_matched_mercator_cog_preserves_survey_grid[False]"
+              /tmp/check/bin/python .github/tests/export_calculator_cogs.py /interop
             ' 2>&1 | tee artifacts/application-builds/backend-tests.log
       - name: Symbolize the native stack from the main process
         if: failure() && steps.backend.outcome == 'failure'
