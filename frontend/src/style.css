@@ -306,6 +306,8 @@ select:hover:not(:disabled) {
   #temporal-scrubber[data-range=true] .timeline-heading { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "layer close" "view view" "first first" "last last"; }
 }
 @media (max-width: 445px) {
+  /* Leave room for Hide timeline while choosing a date above the map controls. */
+  #temporal-scrubber .timeline-picker:not([hidden]) ~ .pin-footer:has(p:empty) { display: none; }
   #temporal-scrubber:has(.timeline-view[hidden]) {
     grid-template-areas: "layer layer close" "date date speed" "picker picker picker" "range range range" "transport stride stride";
   }
@@ -921,6 +923,10 @@ h5 {
 .catalog-map-action-status:empty,
 .map-layer-action-status:empty {
   display: none;
+}
+
+#preparing-pins {
+  overflow-wrap: anywhere;
 }
 
 .catalog-map-action-status:not(:empty) {
