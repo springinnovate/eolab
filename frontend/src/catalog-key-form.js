@@ -83,7 +83,7 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
                 status.textContent = "This key does not include Ask EOLab. Ask your administrator for a key with “Use Ask EOLab” enabled.";
                 value.focus();
             } else {
-                status.textContent = "Could not confirm Ask access. Check that this site can save cookies and try again.";
+                status.textContent = "Could not confirm Ask access. Check that this site can save cookies.";
             }
         } catch (error) {
             if (revision === latestRevision) status.textContent = error.message;

@@ -427,7 +427,7 @@ export function formatScanTiming(timing, workerCount, writerCount, batchSize) {
 export function formatCatalogItemCount(itemCollection, isFiltered) {
     const matchedItemCount = itemCollection.numberMatched;
     const qualifier = isFiltered ? "matching " : "";
-    const itemNoun = matchedItemCount === 1 ? "Item" : "Items";
+    const itemNoun = matchedItemCount === 1 ? "dataset" : "datasets";
     const estimatedLabel = itemCollection.numberMatchedEstimated
         ? " (est.)"
         : "";

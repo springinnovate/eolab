@@ -24,7 +24,7 @@
     </svg>
     <section id="map-startup" aria-label="Map startup">
       <p id="map-startup-message" role="status">Loading map settings…</p>
-      <button id="retry-map-startup" class="secondary-button" type="button" hidden>Try again</button>
+      <button id="retry-map-startup" class="secondary-button" type="button" hidden>Reload map</button>
     </section>
     <template id="heat-mode-controls">
       <div class="map-filter-information"><strong class="map-filter-layer">Heat map mode</strong>
@@ -181,7 +181,7 @@
           <label>Map title<input id="published-map-edit-title" required maxlength="160"></label>
           <label>Subtitle<input id="published-map-edit-subtitle" maxlength="240"></label>
           <fieldset id="published-map-visitor-controls" class="visitor-control-options" disabled></fieldset>
-          <p>Fixed URL: <a id="published-map-edit-url" target="_blank" rel="noopener"></a></p>
+          <p>Map URL <a id="published-map-edit-url" target="_blank" rel="noopener"></a></p>
           <div class="published-map-editor-actions">
             <button id="published-map-save" type="submit" disabled>Save changes for everyone</button>
             <a id="published-map-cancel" href="/admin-eolab">Cancel</a>
@@ -876,7 +876,7 @@
               </span>
               <span class="open-view-row">
                 <button id="map-inspection-tab-planning" class="open-view-button" type="button" aria-controls="planning-panel" hidden>Planning</button>
-                <button id="close-planning" class="open-view-close" type="button" aria-label="Close Planning tools">×</button>
+                <button id="close-planning" class="open-view-close" type="button" aria-label="Close Planning">×</button>
               </span>
               <span class="open-view-row">
                 <button id="map-inspection-tab-annotations" class="open-view-button" type="button" aria-controls="annotations-panel" hidden>Polygons</button>
@@ -915,7 +915,7 @@
         </div>
         <div class="workspace-tool-actions-group">
           <button id="task-pan-map" class="workspace-tool-action" type="button" aria-keyshortcuts="Escape" data-task-mode="pan" aria-controls="map">Pan map</button>
-          <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning tools</button>
+          <button id="open-planning" class="workspace-tool-action" type="button" aria-controls="planning-panel">Planning</button>
           <button id="open-raster-clips" class="workspace-tool-action" type="button" aria-controls="raster-clips-panel">Download raster</button>
           <button id="toggle-place-search" class="workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>Find a place</button>
           <button id="toggle-map-legend" class="workspace-tool-action" type="button" aria-pressed="true">Hide legend</button>

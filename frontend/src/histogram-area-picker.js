@@ -143,7 +143,7 @@ export class HistogramAreaPicker {
             this.scope.textContent = label;
             this.samplePolygons(area, label);
         } catch (error) {
-            if (!read.signal.aborted) this.scope.textContent = error.message + " Choose Selected polygons to try again.";
+            if (!read.signal.aborted) this.scope.textContent = error.message;
         } finally {
             if (this.read === read) this.read = null;
         }

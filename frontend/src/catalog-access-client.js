@@ -20,7 +20,7 @@ function changeCatalogAccess(path, method, block) {
         });
         if (!response.ok) {
             const error = await response.json().catch(() => null);
-            throw new Error(typeof error?.detail === "string" ? error.detail : "Could not change catalog access. Try again.");
+            throw new Error(typeof error?.detail === "string" ? error.detail : "Couldn’t change Catalog access.");
         }
     }
     const locks = globalThis.navigator?.locks;

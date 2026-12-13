@@ -517,7 +517,7 @@ export class VectorFieldCalculator {
         try {
             const result = await this.calculate(target.source, definitions, request.signal);
             if (request.signal.aborted) return;
-            if (this.getTarget(this.key)?.identity !== target.identity) throw new Error("This layer changed or was removed. Reopen the calculator and try again.");
+            if (this.getTarget(this.key)?.identity !== target.identity) throw new Error("This layer changed or was removed. Reopen the calculator.");
             const removedIndex = target.calculatedFields.findIndex(field => field.name === name);
             const removedField = target.calculatedFields[removedIndex];
             const refresh = target.apply(result, request.signal);

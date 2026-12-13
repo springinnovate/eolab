@@ -676,7 +676,7 @@ export class VectorFeatureInspectorController {
         if (this.abortController !== null) {
             this.#cancelInspection();
             if (this.#selectionContext.kind === "click" && (this.results.length || this.#selectionHistoryIndex < 0)) {
-                const message = "Inspection stopped before all layers were inspected. Click the map to try again.";
+                const message = "Inspection stopped before all layers were inspected.";
                 this.status.textContent = message;
                 this.#publishSample("interrupted", this.results, message, this.lastSample.failedLayers);
             } else {

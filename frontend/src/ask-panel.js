@@ -22,7 +22,7 @@ async function readAnswer(response, preview) {
     try {
         while (true) {
             const {done, value} = await reader.read();
-            if (done) throw new Error("The answer was interrupted. Please try again.");
+            if (done) throw new Error("The answer was interrupted.");
             const lines = (buffer + value).split("\n");
             buffer = lines.pop();
             for (const line of lines) {
@@ -178,7 +178,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             error.textContent = "";
             updateMapAction();
             try { await openReference(ref, map, action); }
-            catch (failure) { error.textContent = failure.message || "Could not open this layer. Try again."; }
+            catch (failure) { error.textContent = failure.message || "Couldn’t open this layer."; }
             finally { adding = false; updateMapAction(); }
         });
         datasetUpdates.push(updateMapAction);

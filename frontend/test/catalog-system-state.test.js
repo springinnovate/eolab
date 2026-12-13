@@ -36,23 +36,23 @@ test("Catalog state replaces visual classes and announces only changes", () => {
 
   applyCatalogSystemState(
     elements,
-    "Catalog: connected · 42 Items",
+    "Catalog: connected · 42 datasets",
     "is-connected",
   );
 
   assert.equal(classNames.has("is-warning"), false);
   assert.equal(classNames.has("is-connected"), true);
   assert.equal(announcementClasses.has("visually-hidden"), true);
-  assert.equal(elements.stateText.textContent, "Catalog: connected · 42 Items");
+  assert.equal(elements.stateText.textContent, "Catalog: connected · 42 datasets");
   assert.equal(
     elements.stateAnnouncement.textContent,
-    "Catalog: connected · 42 Items",
+    "Catalog: connected · 42 datasets",
   );
 
   elements.stateAnnouncement.textContent = "announcement unchanged";
   applyCatalogSystemState(
     elements,
-    "Catalog: connected · 42 Items",
+    "Catalog: connected · 42 datasets",
     "is-connected",
   );
   assert.equal(elements.stateAnnouncement.textContent, "announcement unchanged");

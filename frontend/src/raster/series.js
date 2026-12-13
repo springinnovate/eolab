@@ -374,7 +374,7 @@ export class RasterSeriesController {
             const variables = Object.keys(item.properties["cube:variables"]);
             if (!temporal.variable && variables.length === 1) temporal.variable = variables[0];
         } catch (error) {
-            if (!abort.signal.aborted) temporal.error = `Dataset could not be loaded: ${error.message} Reload to try again.`;
+            if (!abort.signal.aborted) temporal.error = `Couldn’t load this dataset. ${error.message}`;
         } finally {
             if (!abort.signal.aborted) { temporal.loading = false; this.updateAreaInputs(); }
         }

@@ -530,28 +530,28 @@ test("formatCatalogItemCount displays exact and estimated totals", () => {
 
   assert.equal(
     formatCatalogItemCount(itemCollection, false),
-    "106,967 Items",
+    "106,967 datasets",
   );
   itemCollection.numberMatchedEstimated = true;
   assert.equal(
     formatCatalogItemCount(itemCollection, false),
-    "106,967 (est.) Items",
+    "106,967 (est.) datasets",
   );
 });
 
 test("formatCatalogItemCount handles empty, singular, and filtered results", () => {
-  assert.equal(formatCatalogItemCount(emptyItemCollection, false), "0 Items");
+  assert.equal(formatCatalogItemCount(emptyItemCollection, false), "0 datasets");
   assert.equal(
     formatCatalogItemCount({ features: [{}], numberMatched: 1 }, false),
-    "1 Item",
+    "1 dataset",
   );
   assert.equal(
     formatCatalogItemCount({ features: [{}], numberMatched: 1 }, true),
-    "1 matching Item",
+    "1 matching dataset",
   );
   assert.equal(
     formatCatalogItemCount({ features: [], numberMatched: 534 }, true),
-    "534 matching Items",
+    "534 matching datasets",
   );
 });
 

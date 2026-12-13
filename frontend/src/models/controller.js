@@ -546,7 +546,7 @@ export class ModelsController {
                 }
             }
         } catch (error) {
-            if (isCurrent()) temporal.error = `Dataset could not be loaded: ${error.message} Refresh to try again.`;
+            if (isCurrent()) temporal.error = `Couldn’t load this dataset. ${error.message}`;
         } finally { if (isCurrent()) { temporal.loading = false; this.render(); } }
     }
 
@@ -1055,7 +1055,7 @@ export class ModelsController {
         } catch (error) {
             if (this.destroyed || this.state.clearRunsConfirmation !== confirmation) return;
             this.state.clearRunsConfirmation = null;
-            this.state.historyError = `Could not list all finished runs. Try again. ${error.message}`;
+            this.state.historyError = `Couldn’t list all finished runs. ${error.message}`;
         }
         this.render();
     }

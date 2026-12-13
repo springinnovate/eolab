@@ -1251,7 +1251,7 @@ test("Keep, Escape and an incomplete history read send no deletions", async t =>
     };
     await view.handlers.onClearRuns(); await view.handlers.onConfirmClearRuns();
     assert.equal(controls["clear-dialog"].open, false);
-    assert.match(controls.error.textContent, /Could not list all finished runs.*History unavailable/);
+    assert.match(controls.error.textContent, /Couldn’t list all finished runs.*History unavailable/);
     assert.equal(deletes, 0);
     assert.deepEqual(h.controller.state.runs, [ready]);
 

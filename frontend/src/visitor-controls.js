@@ -26,7 +26,7 @@
  * @property {Readonly<Partial<VisitorInitialPanels>>} [initialPanels] Initial disclosure,
  * independent of availability. Missing entries in an explicit configuration are collapsed.
  * @property {readonly string[]} [modelIds] Recipe identifiers selected by the publisher,
- * including unavailable models and choices retained while Run models is off.
+ * including unavailable models and choices retained while Data tools is off.
  */
 
 export const VISITOR_CONTROLS_VERSION = 1;

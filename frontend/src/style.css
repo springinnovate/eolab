@@ -2985,8 +2985,7 @@ div.chart-tooltip {
   gap: 2px;
 }
 
-.panel-identity h1,
-.panel-identity .subtitle {
+.panel-identity h1 {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2999,6 +2998,11 @@ div.chart-tooltip {
 }
 
 .panel-identity .subtitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   min-width: 0;
   margin: 0;
   color: var(--text-3);

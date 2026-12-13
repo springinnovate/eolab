@@ -201,7 +201,7 @@ export class VectorFeatureFieldDisplay {
         if (applied) this.selection.formats = this.previewFormats;
         this.#resetImport();
         if (applied) this.refreshAttributes();
-        this.status.textContent = applied ? "Field formats applied." : "The layer changed. Download a new prefilled CSV and try again.";
+        this.status.textContent = applied ? "Field formats applied." : "The layer changed. Download a new prefilled CSV.";
         this.file.focus();
     }
 
