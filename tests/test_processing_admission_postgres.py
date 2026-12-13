@@ -54,7 +54,7 @@ def admit(
         Newly accepted job.
 
     Raises:
-        ProcessingError: If an admission budget is exhausted.
+        ProcessingError: If the store cannot admit the request.
     """
     return store.submit(owner, uuid4().hex, plan[1], "fixture-input-hash")
 
@@ -208,29 +208,16 @@ def test_concurrent_owners_can_queue_all_requested_jobs(
     """Serialize admission without rejecting jobs based on backlog size.
 
     Args:
-        store: Disposable PostgreSQL with room for four waiting jobs.
+        store: Disposable PostgreSQL store with no workers draining the queue.
     """
     owners = [f"owner-{index}" for index in range(12)]
     plans = {owner: make_plan(store, owner) for owner in owners}
 
-    def submit(owner: str) -> str:
-        """Return the accepted job ID or classified overload for one session.
-
-        Args:
-            owner: Session submitting its own prepared plan.
-
-        Returns:
-            New ID or the explicit queue-full code.
-        """
-        try:
-            return admit(store, owner, plans[owner])["id"]
-        except ProcessingError as error:
-            assert error.code == "queue_full" and error.status == 429
-            return error.code
-
     with ThreadPoolExecutor(max_workers=12) as clients:
-        results = list(clients.map(submit, owners))
-    assert "queue_full" not in results
+        requests = [
+            clients.submit(admit, store, owner, plans[owner]) for owner in owners
+        ]
+        results = [request.result()["id"] for request in requests]
     assert len(set(results)) == 12
 
 
@@ -471,10 +458,10 @@ def test_cleanup_acknowledgement_does_not_prune_other_jobs(
     assert store.find_request("owner", new["request_key"]) is not None
 
 
-def test_concurrent_maintenance_and_submission_preserve_record_limit(
+def test_concurrent_maintenance_reclaims_old_records_and_admits_every_request(
     store: PostgresJobStore,
 ) -> None:
-    """Maintenance and submissions serialize record reclamation and admission.
+    """Reclaim an expired record while admitting every concurrent request.
 
     Args:
         store: Disposable PostgreSQL store.
@@ -492,15 +479,8 @@ def test_concurrent_maintenance_and_submission_preserve_record_limit(
         requests = [clients.submit(admit, store, "owner", plan) for _ in range(12)]
         maintenance = clients.submit(store.cleanup_candidates)
         maintenance.result()
-        accepted = []
-        for request in requests:
-            try:
-                accepted.append(request.result())
-            except ProcessingError as error:
-                assert error.code == "job_record_capacity"
-    if not accepted:
-        accepted.append(admit(store, "owner", plan))
-    assert len(accepted) == 12
+        accepted = [request.result() for request in requests]
+    assert len({job["id"] for job in accepted}) == 12
     assert store.find_request("owner", old["request_key"]) is None
     assert store.find_request("owner", accepted[0]["request_key"]) is not None
     assert admit(store, "owner", plan)["status"] == "queued"
