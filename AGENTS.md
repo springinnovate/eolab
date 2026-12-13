@@ -449,29 +449,19 @@ Untouched undocumented code is a separate finding.
 
 ## UI wording and naming
 
-Apply the same reader-first standard to labels, buttons, headings, help text,
-status messages, errors and accessible names. The audience is a nontechnical
-person trying to complete a task, not a developer studying the implementation.
+Read and apply the [EOLab UI writing guide](docs/ui-writing-guide.md) when
+writing or reviewing labels, headings, help, statuses, errors, accessible names
+and instructions for using the app. Keep the guide current when introducing
+a shared term or changing what an existing term means.
 
-Before accepting UI wording, ask: **Can someone unfamiliar with the
-implementation understand what this control does and what will happen next?**
+Write for someone using the map. **Can someone new tell what this control
+does and what will happen next?** Name the action, its target and the scope
+that affects the result. Use help for details that change a decision. Give
+the cause of an error and a useful next step when known.
 
-- Name the user's action, object or result in familiar language. Prefer
-  "Visible map area" to "Retained area" and "Run model" to "Submit invocation".
-- Make the affected area, layer or run clear when ambiguity could change the
-  result. Do not use "current selection" when it could mean the visible map,
-  a clicked location or selected features; name the actual choice.
-- Let the label establish understanding. Use nearby help to add useful detail,
-  not to repair a label that only makes sense to its author.
-- Explain implementation details only when they help the user make a decision.
-  Keep internal identifiers, lifecycle terms and architecture out of ordinary
-  controls. Explain necessary domain terms in the user's context.
-- Use consistent words for the same action across the UI. Distinguish actions
-  with different effects, especially choosing inputs, changing map display,
-  running a model and cancelling work.
-- State errors in terms of what happened and what the user can do next.
-- Review wording in the rendered UI, including accessible names and surrounding
-  controls. Apply this rule to the requested work without unrelated text churn.
+Review the wording in the rendered UI with its surrounding controls and
+accessible names, including on narrow screens. Keep changes focused on the
+requested workflow.
 
 ## Check that the app gives users the right result
 
