@@ -118,6 +118,13 @@ def test_provider_loop_and_followup() -> None:
                 "role": "user",
                 "content": "Find rainfall.",
             }
+            instructions = requests[0]["instructions"]
+            assert requests[1]["instructions"] == instructions
+            assert "Find rainfall." not in instructions
+            assert (
+                "Ask EOLabs provides guidance on using EOLabs datasets, map tools "
+                "and analytical workflows."
+            ) in instructions
             assert reservations == ["browser-secret", "browser-secret"]
 
     asyncio.run(exercise())
