@@ -217,7 +217,7 @@ test('release closes a freehand polygon and preserves the chosen hidden view and
     h.tools.setSelectionDisplay(null); // A different, previously selected source disappeared.
     h.tools.moveStroke(pointer(30,10));
     assert.deepEqual(drawing.points, [[1,1],[1,3]]);
-    assert.match(h.status.textContent, /Drawing lasso/);
+    assert.match(h.status.textContent, /Release to select/);
     h.tools.moveStroke(pointer(20,30));h.tools.finishStroke(pointer(10,10));
     await new Promise(setImmediate);
     assert.deepEqual(request.selection,original);assert.deepEqual(h.getTargets()[0].selection,original);

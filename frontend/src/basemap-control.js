@@ -42,8 +42,9 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
     pane.style.zIndex = "150";
     pane.style.pointerEvents = "none";
 
+    const baseName = configuration.url?.includes("tile.opentopomap.org/") ? "OpenTopoMap" : "Default basemap";
     const tileOptions = [
-        { id: "detailed", label: "Detailed", tiles: configuration },
+        { id: "detailed", label: baseName, tiles: configuration },
         { id: "maptiler-streets", label: "Street map", tiles: configuration.maptilerStreets },
         { id: "carto", label: "Light (CARTO)", tiles: configuration.carto },
         { id: "maptiler", label: "Satellite (MapTiler)", tiles: configuration.maptiler },
@@ -173,7 +174,7 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
      */
     control.restore = async function restore(id) {
         const available = options.some(option => option.id === id);
-        const warning = available ? null : "The saved basemap is unavailable on this site; Detailed was selected instead.";
+        const warning = available ? null : "Saved basemap unavailable. Showing " + baseName + ".";
         select.value = warning ? "detailed" : id;
         await selectBasemap(select.value);
         return warning;

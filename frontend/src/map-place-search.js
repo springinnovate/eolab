@@ -61,6 +61,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         pending = null;
         results.replaceChildren();
         results.hidden = true;
+        status.classList.remove("visually-hidden");
         status.textContent = "";
         submitButton.disabled = !input.value.trim();
     }
@@ -81,7 +82,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         panel.hidden = !visible;
         if (visible) panel.showPopover();
         toggleButton.setAttribute("aria-expanded", String(visible));
-        toggleButton.textContent = visible ? "Hide place search" : "Show place search";
+        toggleButton.textContent = visible ? "Hide place search" : "Find a place";
     }
 
     /**
@@ -126,6 +127,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         input.focus();
         results.replaceChildren();
         results.hidden = true;
+        status.classList.add("visually-hidden");
         status.textContent = `Map zoomed to ${place.label}.`;
     }
 
@@ -149,6 +151,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
             results.append(row);
         }
         results.hidden = places.length === 0;
+        status.classList.toggle("visually-hidden", places.length > 0);
         status.textContent = places.length
             ? `${places.length} matching ${places.length === 1 ? "place" : "places"}.`
             : "No places found. Try adding a city or country.";
@@ -172,7 +175,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
             const places = await searchMapTilerPlaces(query, apiKey, request.signal, fetcher);
             if (pending === request) showMatches(places);
         } catch {
-            if (pending === request) status.textContent = "Place search is unavailable. Try again.";
+            if (pending === request) status.textContent = "Place search is unavailable.";
         } finally {
             if (pending === request) {
                 pending = null;

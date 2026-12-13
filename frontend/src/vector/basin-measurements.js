@@ -86,7 +86,7 @@ export class BasinMeasurements {
             this.render();
         });
         click("fields-done", () => this.closePicker("measure-picker", "fields"));
-        for (const [field, label] of [["", "Feature number"], ["HYBAS_ID", "HydroBASINS ID"], ["PFAF_ID", "Pfafstetter code"]]) {
+        for (const [field, label] of [["", "Feature ID"], ["HYBAS_ID", "HydroBASINS ID"], ["PFAF_ID", "Pfafstetter code"]]) {
             const button = doc.createElement("button");
             button.type = "button";
             button.value = field;
@@ -325,8 +325,8 @@ export class BasinMeasurements {
         if (!field) return;
         el("active-name").textContent = this.name(field);
         const count = summary?.count ?? 0;
-        const scope = this.choices.reference === "selection" ? " selected" : " whole-layer";
-        el("range-caption").textContent = summary ? "Range across " + count.toLocaleString() + scope +
+        const scope = this.choices.reference === "selection" ? " selected" : "";
+        el("range-caption").textContent = summary ? "Range across " + (scope ? "" : "all ") + count.toLocaleString() + scope +
             (count === 1 ? " basin" : " basins") : "";
         el("rail").hidden = !count;
         el("min").textContent = count ? "Min " + this.reading(field, summary.minimum) : "";
@@ -361,7 +361,7 @@ export class BasinMeasurements {
         }
         const field = this.choices.field;
         el("value-detail").textContent = !body.children.length ? "No matching fields." :
-            field ? this.name(field) + " · " + field + " · " + comparisonValue(properties[field]) : "";
+            field ? [...new Set([this.name(field), field])].join(" · ") + " · " + comparisonValue(properties[field]) : "";
         el("show-field").hidden = !body.children.length || !MEASUREMENTS.has(field);
         el("show-field").textContent = this.choices.fields.has(field) ? "Show in profile" : "Add to profile";
     }

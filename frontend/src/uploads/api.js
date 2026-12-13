@@ -191,7 +191,7 @@ async function requestUploads(suffix, options, fetchImplementation, root = "/api
             cache: "no-store",
         });
     } catch {
-        throw new Error("Could not reach the server. Check your connection and try again.");
+        throw new Error("Could not reach the server. Check your connection.");
     }
     if (!response.ok) {
         if (response.status === 404 && options.method !== "POST") {
@@ -202,13 +202,13 @@ async function requestUploads(suffix, options, fetchImplementation, root = "/api
             ? detail.map(error => error.msg).join("; ")
             : response.status === 413
                 ? "The server rejected this file because of its size. Choose a smaller file or ask the administrator about the server's upload limit."
-                : `The upload request failed (${response.status}). Try again.`;
+                : `The upload request failed (${response.status}).`;
         throw new Error(message);
     }
     if (response.status === 204) return null;
     try {
         return await response.json();
     } catch {
-        throw new Error("The server returned an unreadable upload response. Try again.");
+        throw new Error("The server returned an unreadable upload response.");
     }
 }

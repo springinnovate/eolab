@@ -307,7 +307,7 @@ export class TemporalScrubber {
         const action = this.playing ? "Pause" : next ? "Play" : "Replay";
         c.play.setAttribute("aria-label", action); c.play.title = action;
         c.playGlyph.textContent = this.playing ? "⏸︎" : "▶︎";
-        c.status.textContent = t.error || this.error || (failed ? "Could not draw this observation. Retry the map or choose another date." : "");
+        c.status.textContent = t.error || this.error || (failed ? "Couldn’t display this observation. Choose another date or reload the missing tiles." : "");
         if (axis) {
             const time = this.preview === null ? t.time : axis.time(this.preview);
             c.time.value = Date.parse(time);

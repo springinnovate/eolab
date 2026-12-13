@@ -1052,7 +1052,6 @@ def create_app(
     )
     application.include_router(
         create_catalog_router(
-            catalog_database.random_matching_item,
             raster_source_authorizer.get_time_choices,
             get_field_values,
             get_catalog_attachment,

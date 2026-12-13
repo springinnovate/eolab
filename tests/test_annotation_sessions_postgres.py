@@ -138,7 +138,7 @@ def test_deleted_layers_still_count_toward_capacity(
     with pytest.raises(SessionError) as rejected:
         limited.create_session("owner", "Over capacity", "Owner")
     assert rejected.value.status == 429
-    assert "EOLAB_SHARED_LAYER_CAPACITY" in str(rejected.value)
+    assert "limit of 2 shared layers" in str(rejected.value)
     assert rejected.value.retry_after_seconds is None
     assert len(store.list_layers_for_administration()) == 2
     AnnotationSessionStore(store.conninfo, layer_capacity=3).create_session(
@@ -498,7 +498,7 @@ def test_creation_rate_recovery_and_retry_header(store: AnnotationSessionStore) 
     response = client.post(BASE, json={"name": "Second", "contributorName": "Visitor"})
     assert response.status_code == 429
     assert 1 <= int(response.headers["Retry-After"]) <= 120
-    assert "120-second window" in response.json()["detail"]
+    assert "per 120 seconds" in response.json()["detail"]
     assert "private, no-store" == response.headers["Cache-Control"]
     with store.transaction(write=True) as cursor:
         cursor.execute(

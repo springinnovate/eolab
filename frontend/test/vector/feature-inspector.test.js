@@ -1052,11 +1052,11 @@ test("the inspector heading follows returned IDs and clears with the results", a
   const next = h.documentContext.querySelector("#next-vector-feature");
 
   await h.controller.inspect(inspectionEvent(12, 24));
-  assert.equal(heading.textContent, `Feature inspector (FID ${qualifiedId})`);
+  assert.equal(heading.textContent, `Feature ${qualifiedId}`);
   assert.equal(heading.title, heading.textContent);
 
   next.dispatchEvent(new Event("click"));
-  assert.equal(heading.textContent, "Feature inspector (FID 0)");
+  assert.equal(heading.textContent, "Feature 0");
   assert.equal(heading.title, heading.textContent);
 
   next.dispatchEvent(new Event("click"));
@@ -1064,7 +1064,7 @@ test("the inspector heading follows returned IDs and clears with the results", a
   assert.equal(heading.title, heading.textContent);
 
   previous.dispatchEvent(new Event("click"));
-  assert.equal(heading.textContent, "Feature inspector (FID 0)");
+  assert.equal(heading.textContent, "Feature 0");
   assert.equal(heading.title, heading.textContent);
 
   const plottedFeature = h.currentObservationChanges.at(-1);
@@ -1072,7 +1072,7 @@ test("the inspector heading follows returned IDs and clears with the results", a
     .dispatchEvent(new Event("click"));
   assert.equal(h.documentContext.querySelector("#vector-feature-inspector").hidden, true);
   assert.equal(h.currentObservationChanges.at(-1), plottedFeature, "closing Features keeps the plotted observation");
-  assert.equal(heading.textContent, "Feature inspector (FID 0)", "Closing details retains the selection used by plots");
+  assert.equal(heading.textContent, "Feature 0", "Closing details retains the selection used by plots");
   assert.equal(h.controller.results.length, 3);
   h.controller.showResult(0);
   assert.equal(h.currentObservationChanges.at(-1).featureId, qualifiedId);
@@ -1164,7 +1164,7 @@ test("inspector queries composed visible targets and navigates overlapping featu
   assert.deepEqual(requestedLayers, ["eolab:parcels"]);
   assert.deepEqual(requestedProperties, ["name,rank"]);
   assert.equal(h.documentContext.querySelector("#vector-feature-status").textContent,
-    "2 features found in under 0.1 s.");
+    "2 features found.");
   assert.equal(h.documentContext.querySelector("#vector-feature-layer").textContent,
     "Parcels");
   assert.equal(h.documentContext.querySelector("#vector-feature-position").textContent,
@@ -1182,7 +1182,7 @@ test("inspector queries composed visible targets and navigates overlapping featu
   );
   assert.equal(
     h.documentContext.querySelector("#vector-time-series-action-help").textContent,
-    "Compare numeric fields across the selected features.",
+    "Compare numeric fields.",
   );
   h.documentContext.querySelector("#open-vector-time-series")
     .dispatchEvent(new Event("click"));
@@ -1285,8 +1285,7 @@ test("inspector presents out-of-order layer results progressively in map order",
   );
   assert.equal(
     h.documentContext.querySelector("#vector-feature-status").textContent,
-    "1 feature found; 1 of 2 vector layers inspected in 0.4 s; " +
-      "waiting for 1 more…",
+    "1 feature found · 1 of 2 layers inspected…",
   );
   assert.deepEqual(
     h.sampleChanges.map((sample) => sample.state),
@@ -1314,7 +1313,7 @@ test("inspector presents out-of-order layer results progressively in map order",
   );
   assert.equal(
     h.documentContext.querySelector("#vector-feature-status").textContent,
-    "2 features found in 1.2 s.",
+    "2 features found.",
   );
   assert.deepEqual(
     h.sampleChanges.at(-1).observations.map((observation) =>
@@ -1397,7 +1396,7 @@ test("an empty click closes the transient inspection progress", async () => {
   );
   assert.equal(
     h.documentContext.querySelector("#vector-feature-status").textContent,
-    "Click the map to inspect visible vector features.",
+    "No vector feature was found at that location.",
   );
   assert.deepEqual(
     h.sampleChanges.map((sample) => [sample.state, sample.message]),
@@ -1466,7 +1465,7 @@ test("an actionable inspection failure still opens the inspector", async () => {
   );
   assert.equal(
     h.documentContext.querySelector("#vector-feature-status").textContent,
-    "GeoServer is warming up. Inspection finished in under 0.1 s.",
+    "GeoServer is warming up.",
   );
   assert.equal(h.sampleChanges.at(-1).state, "empty");
 });
@@ -1757,7 +1756,7 @@ test("a newer click owns presentation and closing does not disable later inspect
   });
   await Promise.all([first, second]);
   assert.equal(h.documentContext.querySelector("#vector-feature-status").textContent,
-    "1 feature found in under 0.1 s.");
+    "1 feature found.");
 
   h.documentContext.querySelector("#close-vector-inspector")
     .dispatchEvent(new Event("click"));
@@ -1915,13 +1914,13 @@ test("unavailable feature location keeps attributes and explains the rejected zo
   zoom.dispatchEvent(new Event("click"));
   assert.equal(zoom.disabled, true);
   assert.equal(h.documentContext.querySelector("#vector-feature-status").textContent,
-    "Feature location is unavailable. The map has not moved.");
+    "Feature location is unavailable.");
   assert.equal(h.currentObservationChanges.at(-1).properties.name, "Selected parcel");
   h.targets[0] = {...h.targets[0], label: "Renamed parcels"};
   h.controller.syncVisibleLayers();
   assert.equal(zoom.disabled, true);
   assert.equal(h.documentContext.querySelector("#vector-feature-status").textContent,
-    "Feature location is unavailable. The map has not moved.");
+    "Feature location is unavailable.");
   h.controller.destroy();
 });
 
@@ -1941,10 +1940,10 @@ test("paging away from a feature without bounds clears obsolete zoom failure tex
   zoom.dispatchEvent(new Event("click"));
   assert.match(status.textContent, /unavailable/);
   h.controller.navigateResult("next");
-  assert.equal(status.textContent, "2 features found in under 0.1 s.");
+  assert.equal(status.textContent, "2 features found.");
   assert.equal(zoom.disabled, false);
   zoom.dispatchEvent(new Event("click"));
-  assert.equal(status.textContent, "2 features found in under 0.1 s.");
+  assert.equal(status.textContent, "2 features found.");
   h.controller.destroy();
 });
 

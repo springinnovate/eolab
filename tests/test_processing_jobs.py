@@ -1049,7 +1049,7 @@ def test_worker_restart_interrupts_unfinished_jobs(
     assert interrupted["status"] == expected_status
     if status != "cancelling":
         assert interrupted["error"]["code"] == "worker_restarted"
-        assert "Submit a new job" in interrupted["error"]["detail"]
+        assert "EOLab restarted" in interrupted["error"]["detail"]
     assert (
         store.find_request("other-owner", "unfinished-request")["status"]
         == expected_status

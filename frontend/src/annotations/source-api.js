@@ -74,10 +74,10 @@ export class DrawingSourceApi {
             ...(body === undefined ? {} : {headers: {"Content-Type": "application/json", "X-EOLab-Drawings": "1"}, body: JSON.stringify(body)})});
         let value;
         try { value = await response.json(); }
-        catch { throw new DrawingSourceError("The drawing service returned an unreadable response. Try again.", response.status); }
+        catch { throw new DrawingSourceError("The drawing service returned an unreadable response.", response.status); }
         if (!response.ok) {
             const details = Array.isArray(value?.detail) ? value.detail.map(part => part?.msg).filter(part => typeof part === "string") : [];
-            throw new DrawingSourceError(typeof value?.detail === "string" ? value.detail : details.join(" ") || "The drawing could not be saved. Try again.", response.status);
+            throw new DrawingSourceError(typeof value?.detail === "string" ? value.detail : details.join(" ") || "The drawing could not be saved.", response.status);
         }
         return value;
     }

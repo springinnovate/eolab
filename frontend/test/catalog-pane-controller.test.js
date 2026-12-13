@@ -410,7 +410,7 @@ test("appending a catalog page initializes the new actions without rewriting pre
   assert.deepEqual(rendered, ["Remove from map"]);
   assert.equal(resultViews.get(first.id), firstView);
   assert.equal(resultViews.get(next.id).item, next);
-  assert.match(announcement.textContent, /1 additional/);
+  assert.equal(announcement.textContent, "");
   resultViews.get(next.id).onReveal("rain:second-view");
   assert.deepEqual(revealed, ["open", "rain:second-view"]);
 });

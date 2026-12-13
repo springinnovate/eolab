@@ -516,7 +516,7 @@ def open_soils_on_cover_grid(cover: DatasetReader, soil: DatasetReader) -> Warpe
     if cover.dtypes != ("uint8",) or soil.dtypes != ("uint8",):
         raise ProcessingError(
             "invalid_landscape",
-            "Reinstall the model's single-band soil and land-cover inputs.",
+            "The soil and land-cover rasters must each have one band.",
             422,
         )
     return WarpedVRT(

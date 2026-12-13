@@ -18,7 +18,7 @@ export class AnnotationSessionsView {
         this.dialog.setAttribute("aria-labelledby", this.heading.id);
         this.form = document.createElement("form");
         this.layerName = this.field("Layer name", 160);
-        this.code = this.field("Share code", 8); this.code.input.autocapitalize = "characters";
+        this.code = this.field("Join code", 8); this.code.input.autocapitalize = "characters";
         this.name = this.field("Your name", 160);
         this.library = document.querySelector("#joined-layer-list");
         this.libraryStatus = document.querySelector("#joined-layer-status");
@@ -69,7 +69,7 @@ export class AnnotationSessionsView {
         this.layerName.hidden = mode !== "create"; this.layerName.input.disabled = mode !== "create";
         this.code.hidden = mode !== "join"; this.code.input.disabled = mode !== "join";
         const field = mode === "create" ? this.layerName.input : this.code.input; field.value = value;
-        this.heading.textContent = mode === "create" ? "Create shared layer" : mode === "contribute" ? "Your name for this shared layer" : "Join shared layer";
+        this.heading.textContent = mode === "create" ? "Create shared layer" : mode === "contribute" ? "Join shared layer" : "Join shared layer";
         this.submit.textContent = mode === "create" ? "Create shared layer" : mode === "contribute" ? "Join and draw polygon" : "Join shared layer";
         this.help.textContent = mode === "rename" ? "Changes your name only in this shared layer. Your polygons and editing access stay the same."
             : "Everyone with the code can join and see all polygons. You can edit only your own polygons.";

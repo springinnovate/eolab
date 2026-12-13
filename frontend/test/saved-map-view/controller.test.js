@@ -317,7 +317,7 @@ test("calculated fields restore before dependent styles and filters and unavaila
   await controller.restoreStartupView();
   assert.deepEqual(order, ["fields", "style", "filter"]);
   assert.equal(view.result.loaded, 1);
-  assert.match(view.result.details.join(" "), /remain saved/);
+  assert.match(view.result.details.join(" "), /still saved/);
   const copied = await publication.saveEdits(controller);
   assert.deepEqual(copied.layers, saved.layers);
 });
@@ -1707,7 +1707,7 @@ test("reset and one-step undo reuse complete validated restore documents", async
     storage.serialized = original;
     controller.scheduleRemember();
     await controller.restoreStartupView("");
-    assert.match(view.error.message, /Reset view/);
+    assert.match(view.error.message, /Reset map/);
     controller.scheduleRemember();
     assert.equal(timers.scheduled.size, 0);
     assert.equal(storage.serialized, original);

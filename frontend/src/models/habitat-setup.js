@@ -55,15 +55,15 @@ export function getHabitatEarthEngineInput(draft) {
  */
 export function captureHabitatPreparationSelection(draft) {
     const state = draft.setupState;
-    if (state.loading || !state.loaded) throw new Error(state.error || "Wait for preparation selections to load.");
+    if (state.loading || !state.loaded) throw new Error(state.error || "Loading analysis areas…");
     if (state.error) throw new Error(state.error);
-    if (!state.selections.length) throw new Error("No preparation selections are available. Ask an administrator to prepare inputs for a Catalog selection.");
+    if (!state.selections.length) throw new Error("No areas have prepared inputs. Ask an administrator to prepare an area.");
     const selection = state.selections.find(value => vectorSelectionsEqual(value, state.selectedSelection));
     if (!selection) throw new Error(state.unavailable
-        ? "The original Catalog selection is not available for preparation. Choose another selection."
-        : "Choose a Catalog selection with prepared inputs.");
+        ? "The original area is unavailable. Choose another area."
+        : "Choose an area with prepared inputs.");
     if (state.coverageError) throw new Error(state.coverageError);
-    if (state.coverageLoading || !state.coverage) throw new Error("Wait for prepared-input coverage to be checked.");
+    if (state.coverageLoading || !state.coverage) throw new Error("Checking prepared inputs…");
     if (state.coverage.missingTiles) throw new Error(`The selected inputs are missing for ${state.coverage.missingTiles} of ${state.coverage.requiredTiles} tiles. Ask an administrator to prepare the missing inputs.`);
     return {kind: "catalogSelection", selection: structuredClone(selection)};
 }
@@ -77,7 +77,7 @@ function captureDistanceWeights(entries) {
     const weights = [];
     for (const [name, value] of entries) {
         const weight = Number(value ?? 1);
-        if (!Number.isFinite(weight) || weight <= 0) throw new Error("Enter a positive, finite distance weight for each selected continuous predictor.");
+        if (!Number.isFinite(weight) || weight <= 0) throw new Error("Enter a weight greater than zero for each continuous predictor.");
         if (weight !== 1) weights.push([name, weight]);
     }
     return weights.length ? {predictorWeights: Object.fromEntries(weights)} : {};
@@ -92,7 +92,7 @@ function captureDistanceWeights(entries) {
  */
 export function captureHabitatStack(state, sources, captureRaster) {
     if (state.kind === "earthEngine") {
-        if (!state.configuration) throw new Error("Wait for the Earth Engine year choices to load, or retry.");
+        if (!state.configuration) throw new Error("Loading years…");
         if (!Number.isInteger(state.year) || state.year < state.configuration.minimumYear || state.year > state.configuration.maximumYear)
             throw new Error("Choose an assessment year from the available years.");
         const selected = {};
@@ -246,7 +246,7 @@ class HabitatSetupSession {
             }
             void this.loadTitles(draft, selections, abort);
         } catch (error) {
-            if (isCurrent()) state.error = "Analysis areas could not be loaded. Reopen this tool to try again. " + error.message;
+            if (isCurrent()) state.error = "Couldn’t load analysis areas. " + error.message;
         } finally {
             if (isCurrent()) {
                 state.loading = false; this.render(); await this.refreshCoverage();
@@ -309,8 +309,8 @@ class HabitatSetupSession {
         try {
             await this.addAreaToMap(state.selectedSelection, abort.signal);
             if (!abort.signal.aborted) state.mapMessage = needsSourceLayerForSelection(state.selectedSelection.filter)
-                ? "Zoomed to the selected features. Map layers shows the full source layer."
-                : "Zoomed to the area. You can manage it in Map layers.";
+                ? "Zoomed to the selection. Map layers includes the entire layer."
+                : "";
         } catch (error) {
             if (!abort.signal.aborted) state.mapMessage = `Could not show this area on the map. ${error.message}`;
         } finally {
@@ -347,7 +347,7 @@ class HabitatSetupSession {
             const coverage = await this.api.getHabitatPreparationCoverage(selection, year, abort.signal, undefined, selectedBands);
             if (isCurrent()) state.coverage = coverage;
         } catch (error) {
-            if (isCurrent()) state.coverageError = "Prepared-input coverage could not be checked. Clear and reselect the analysis area to try again. " + error.message;
+            if (isCurrent()) state.coverageError = "Couldn’t check prepared inputs. " + error.message;
         } finally {
             if (isCurrent()) { state.coverageLoading = false; this.render(); }
         }

@@ -148,7 +148,7 @@ export class RasterDownloadSheet {
                 detail.textContent = choice ? choice.label + " · " + choice.count.toLocaleString() + (choice.count === 1 ? " polygon" : " polygons")
                     : draft.polygonChoices?.length ? "Choose a polygon layer" : "Pick or lasso polygons on the map";
             }
-            if (radio.value === "viewport") detail.textContent = draft.viewportError || "The view when you opened Download";
+            if (radio.value === "viewport") detail.textContent = draft.viewportError || "Area visible when you opened this window";
         }
         const choices = draft.polygonChoices ?? [];
         e["polygon-choice"].hidden = draft.choice !== "polygons" || choices.length < 2;
@@ -162,14 +162,14 @@ export class RasterDownloadSheet {
         }
         e["polygon-layer"].value = draft.polygonKey ?? "";
         e.file.textContent = ready ? `${job.result.filename} · ${formatDownloadBytes(job.result.bytes)}` : "GeoTIFF · Original pixel values and resolution";
-        const status = blocked ? "Another download is awaiting confirmation. Choose Download raster clip in Tools to check it."
-            : error || (pending ? submitting ? "Preparing your download…" : "The request is unconfirmed. Retry to check the original download."
+        const status = blocked ? "Open Download raster under Choose a tool to check an earlier request."
+            : error || (pending ? submitting ? "Preparing your download…" : "Couldn’t confirm whether the download started."
             : job ? job.error?.detail || (ready ? "File ready" : describeJobProgress(job))
             : draft.jobId ? "This download is no longer available." : "");
         if (e.status.textContent !== status) e.status.textContent = status;
         e.prepare.hidden = !!draft.jobId;
         e.prepare.disabled = blocked || submitting || (!pending && !draft.areas[draft.choice]);
-        e.prepare.textContent = pending ? submitting ? "Preparing…" : "Retry download" : "Prepare GeoTIFF";
+        e.prepare.textContent = pending ? submitting ? "Preparing…" : "Check download" : "Prepare GeoTIFF";
         e.cancel.hidden = !working;
         e.cancel.disabled = cancelling || job?.status === "cancelling";
         e.new.hidden = !draft.jobId || !!working;

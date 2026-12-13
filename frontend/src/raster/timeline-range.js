@@ -269,7 +269,7 @@ export class TimelineRange {
             this.actions.showPin?.("summary", null);
             this.c.retryRange.hidden = this.c.progress.hidden = true;
             this.c.rangeState.textContent = ""; this.c.rangePlan.textContent = "";
-            this.c.rangeDetail.textContent = "Range summaries are unavailable. Ask an administrator to build the cache for this variable.";
+            this.c.rangeDetail.textContent = "Time-range summaries are unavailable for this variable.";
         } else this.update();
     }
 
@@ -283,7 +283,7 @@ export class TimelineRange {
         const count = Math.max(0, last - first + 1);
         const error = !draft.start || !draft.end ? "Enter both ends of the range." :
             draft.start > draft.end ? "End must be on or after start." :
-            draft.start < fieldValue(axis, 0) || draft.end > fieldValue(axis, axis.count - 1) ? "Choose dates within this cube’s coverage." :
+            draft.start < fieldValue(axis, 0) || draft.end > fieldValue(axis, axis.count - 1) ? `Choose dates between ${fieldValue(axis, 0)} and ${fieldValue(axis, axis.count - 1)}.` :
             !count ? "No observations in this range." : "";
         return {first, last, count, error};
     }
@@ -354,7 +354,7 @@ export class TimelineRange {
         if (running && draft.progress?.total) { c.progress.max = draft.progress.total; c.progress.value = draft.progress.done; }
         else c.progress.removeAttribute("value");
         const displayed = this.mapPhase === "outside" ? "" : this.drawnRange?.label || this.onMap;
-        const recovery = this.mapPhase === "error" ? "Choose Retry map contents." : "Choose Retry missing tiles.";
+        const recovery = this.mapPhase === "error" ? "Choose Retry loading layers." : "Choose Retry missing tiles.";
         const message = draft.message || publicationError || (drawFailed ? recovery : draft.progress?.message);
         c.rangeDetail.textContent = [message, !drawn && displayed ? "Map still shows "+displayed+"." : ""].filter(Boolean).join(" ");
     }
@@ -444,7 +444,7 @@ export class TimelineRange {
         const viewport = this.actions.viewport();
         if (!viewport) {
             this.#cancelCalculation(draft);
-            draft.message = "Move the map to a geographic area.";
+            draft.message = "Pan back within the map bounds.";
             return;
         }
         const grid = mapTileGrid(viewport);
@@ -511,7 +511,7 @@ export class TimelineRange {
         } catch (failure) {
             if (draft.run === run) {
                 draft.retryable = failure.code !== "no_overlap";
-                draft.message = draft.retryable ? failure.message : "Outside this cube’s coverage. Pan to see the range.";
+                draft.message = draft.retryable ? failure.message : "This layer has no data here. Pan to an area it covers.";
                 if (accepted || failure.jobId) draft.request = {key: draft.request.key};
             }
         } finally {

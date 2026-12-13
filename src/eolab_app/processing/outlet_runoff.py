@@ -259,7 +259,7 @@ def _catchment_runoff(
         ):
             raise ProcessingError(
                 "invalid_landscape",
-                "Install the matching global HydroSHEDS and ESA land-cover grid editions.",
+                "The HydroSHEDS and ESA land-cover grids don’t match.",
             )
         extent = cover.window_bounds(Window(x0, y0, x1 - x0, y1 - y0))
         full = PixelAreaCalculator(

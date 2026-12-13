@@ -321,7 +321,7 @@ def run_original_downstream(
     except Exception as error:
         raise ProcessingError(
             "watershed_read_failed",
-            "The model could not read or process its configured watershed layer. Check the source and field mappings in Model YAML.",
+            "The tool couldn’t read or process the configured watershed layer. Ask the administrator to check its fields.",
             422,
         ) from error
     partition_coverage_paths = []
@@ -352,7 +352,7 @@ def run_original_downstream(
         except Exception as error:
             raise ProcessingError(
                 "dem_read_failed",
-                "The model could not read or process its configured DEM. Check the source in Model YAML.",
+                "The tool couldn’t read or process the configured elevation raster.",
                 422,
             ) from error
         beneficiaries_model.calc_flow_dir(

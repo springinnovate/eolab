@@ -6,7 +6,7 @@ import { EMPTY_VECTOR_FILTER } from "./vector/filter.js";
  * @type {Record<string, {group:string,label:string}>}
  */
 const fileOriginLabels = {
-    catalog: {group: "Catalog layers", label: "Catalog"},
+    catalog: {group: "Map layers", label: "Catalog"},
     upload: {group: "Your uploads", label: "Uploaded by you"},
     runArtifact: {group: "Completed runs", label: "Completed run"},
 };

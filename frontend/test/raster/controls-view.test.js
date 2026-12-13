@@ -295,8 +295,8 @@ test("RasterControlsView labels exact bounded histogram provenance", () => {
 
     view.renderHistogram(EXACT_RASTER_STATISTICS, DEFAULT_RASTER_STYLE, "K");
 
-    assert.match(chart.children[0].textContent, /^Exact bounded band 1/);
-    assert.match(chart.getAttribute("aria-label"), /^Exact bounded band 1/);
+    assert.match(chart.children[0].textContent, /^Exact band 1/);
+    assert.match(chart.getAttribute("aria-label"), /^Exact band 1/);
     assert.match(chart.getAttribute("aria-label"), /Horizontal axis: Raster value \(K\)/);
 });
 

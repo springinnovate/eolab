@@ -20,9 +20,10 @@ export async function readSelectedFeatures(selection, polygon, signal, fetchImpl
         body: JSON.stringify(fromFilter ? {selection, featureIds: "allMatching"} : {selection, polygon}),
     });
     const result = await response.json();
+    const filterError = "Couldn’t select matching features. Check the layer filter.";
     if (!response.ok) {
         throw new Error(typeof result.detail === "string" ? result.detail :
-            response.status === 422 ? "Check the layer filter or draw a closed outline that does not cross itself." : "Could not select these features. Draw the area again to retry.");
+            fromFilter ? filterError : response.status === 422 ? "Draw a closed outline that does not cross itself." : "Could not select these features. Draw the area again to retry.");
     }
     if (fromFilter && Array.isArray(result.features)) {
         result.featureIds = result.features.map(row => row.id);
@@ -33,7 +34,7 @@ export async function readSelectedFeatures(selection, polygon, signal, fetchImpl
         result.featureIds.some(id => typeof id !== "string" || !/^(0|-?[1-9]\d*)$/.test(id)) ||
         new Set(result.featureIds).size !== result.matched ||
         !(result.geometry === null || typeof result.geometry === "object")) {
-        throw new Error("The feature selection response was invalid. Draw the area again to retry.");
+        throw new Error(fromFilter ? filterError : "Couldn’t select features. Draw the area again.");
     }
     const invalid = "The selected feature attributes were incomplete or invalid. Select the features again.";
     if (!Array.isArray(result.features) || result.features.length !== result.matched) throw new Error(invalid);

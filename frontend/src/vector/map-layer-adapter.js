@@ -347,7 +347,7 @@ export function createVectorMapLayerAdapter({
                     candidate = deriveDefaultVectorStyle(publication.style, summary);
                 } catch {
                     defaultStyleNotice = "Automatic numeric coloring was unavailable. " +
-                        "Choose Color by in Style to try again or use another field.";
+                        "Open Style and choose a color field under Numeric ranges.";
                 }
             }
             try {
@@ -364,7 +364,7 @@ export function createVectorMapLayerAdapter({
                 return {
                     ...publication,
                     defaultStyleNotice: "Automatic coloring could not be applied. " +
-                        "The layer uses a single color; open Style to try again.",
+                        "The layer uses a single color. Open Style to change it.",
                 };
             }
         },
@@ -674,7 +674,7 @@ export function createVectorMapLayerAdapter({
             const source = record.state.source;
             const result = await style(source, normalized);
             if (record.state.disposed || record.state.source !== source) {
-                throw new Error("This layer changed while its style was updating. Reopen Style and try again.");
+                throw new Error("This layer changed while its style was updating. Reopen Style.");
             }
             const applied = normalizeVectorStyle(result.style);
             record.publication = {
