@@ -1001,7 +1001,9 @@ async function initializeCatalog(
     let selectingMapClick = false;
     let rasterClickSelected = false;
     let latestHistogramPresentation = null;
-    const mapLayerStackView = new MapLayerStackView(document, { allowRemoval: !isSharedViewer });
+    const mapLayerStackView = new MapLayerStackView(document, {
+        allowRemoval: !isSharedViewer, onLassoHere: key => mapInteractionTools.chooseLassoTarget(key),
+    });
     let rasterClips = null;
     let heatMap = null;
     const mapLegend = new OnMapLegend(L, leafletMap, {
@@ -2590,7 +2592,8 @@ async function initializeCatalog(
             const layer = layers.get(key);
             const target = layer ? drawingSelectionTarget(layer, source.allSelection, (view, predicate, signal) =>
                 spatialViews.matchingDrawingIds(view, predicate, () => !signal.aborted, signal)) : {key, label, selection};
-            vectorTargets.set(key, {...target, filter});
+            vectorTargets.set(key, {...target, filter, geometryKind: source.geometryKind,
+                filtered: filter.enabled && filter.rules.length > 0});
             return {...source, identity: target.identity, selection: target.selection};
         }));
     }
@@ -2632,7 +2635,10 @@ async function initializeCatalog(
             vectorTimeSeries.setSample(sample, update);
             vectorFeatureProfile.setFeatureChoices(sample.observations);
         },
-        onSelectionNavigationChange: navigation => vectorTimeSeries.setSelectionNavigation(navigation),
+        onSelectionNavigationChange: navigation => {
+            vectorTimeSeries.setSelectionNavigation(navigation);
+            mapInteractionTools?.setLassoNavigation(navigation);
+        },
         onCurrentObservationChange: (observation, navigation, change) =>
             vectorFeatureProfile.setCurrentObservation(observation, navigation, change),
         onFeatureProfileRequested: openFeaturePlot,
@@ -2660,6 +2666,9 @@ async function initializeCatalog(
     });
     refreshSelectionSources();
     mapInspection.subscribeActiveTool(page => {
+        if ((page === "feature-details" || page === "feature") && mapInteractionTools?.mode === "lasso") {
+            mapInteractionTools.restoreMode("pan");
+        }
         featureAnalysis.setActivePage(page);
         vectorFeatureInspector.setDetailsActive(page === "feature-details");
     });
@@ -2838,11 +2847,14 @@ async function initializeCatalog(
             } else if (mode === "pixel") mapInspection.showPointInspection();
             else mapInspection.showLasso();
         },
-        selectFeatures: async (target, polygon, signal) => {
-            await vectorFeatureInspector.inspectSelection(target, polygon, signal);
-            if (mapInspection.activeTool === "lasso" && !mapInspection.minimized) mapInspection.showFeatureInspector();
-        },
-        onClearSelection: () => vectorFeatureInspector.clearSelection(),
+        selectFeatures: (target, polygon, signal, operation) =>
+            vectorFeatureInspector.inspectSelection(target, polygon, signal, operation),
+        onClearSelection: target => vectorFeatureInspector.resetLasso(target),
+        onLassoTarget: (key, keys, count) => mapLayerStackView.setLassoTarget(key, keys, count),
+        layerKey: key => mapLayerStackView.layerPalette(key),
+        showLayer: key => mapLayerController.setVisible(key, true),
+        navigateSelection: direction => vectorFeatureInspector.navigateSelection(direction),
+        inspectFeature: id => vectorFeatureInspector.inspectLassoFeature(id),
         onActionsChange: actions => {
             mapPointerActions = actions;
             mapInspection.refreshBackButton();

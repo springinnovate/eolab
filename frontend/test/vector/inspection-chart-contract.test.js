@@ -64,7 +64,8 @@ function composition(fetchImplementation = null) {
        */
       zoomToLayer(key) { status.zoomedLayer = key; return true; },
     },
-    mapInteractionTools: {setSelectionDisplay: display => {status.display = display;}},
+    mapInteractionTools: {setSelectionDisplay: display => {status.display = display;},
+      setLassoNavigation: navigation => {status.lassoNavigation = navigation;}},
     VectorTimeSeriesController: function (options) {
       return new VectorTimeSeriesController({...options, documentContext});
     },

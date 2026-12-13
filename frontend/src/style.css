@@ -1088,6 +1088,21 @@ h5 {
 .map-layer-title .map-layer-kind, .map-layer-removal .map-layer-kind { display: block; font-size: 11px; line-height: 13px; }
 .map-layer-title .map-layer-kind { grid-column: 1 / -1; }
 .map-layer-kind { color: var(--text-3); white-space: nowrap; font-size: .65rem; }
+.raster-layer-row.is-lasso-target {
+  background: light-dark(#eaf2eb, #1b342a); box-shadow: inset 3px 0 light-dark(#28634a, #a2d3ae);
+}
+.is-lasso-target .raster-layer-name { white-space: normal; overflow-wrap: anywhere; }
+.map-layer-title .map-layer-kind[data-lasso="active"] {
+  font: 600 11.5px/16px var(--font-sans); color: light-dark(#28634a, #a2d3ae); white-space: normal;
+}
+.map-layer-kind[data-lasso="active"]::before {
+  content: ""; display: inline-block; width: 14px; height: 14px; vertical-align: -3px; margin-right: 4px;
+  background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M6 16C-1 13 2 3 12 3s13 12 3 14l-4 .5M8 19c1 3 9 3 9 0'/%3E%3Ccircle cx='8' cy='17' r='2.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.map-layer-kind button {
+  font: 500 11.5px/16px var(--font-sans); color: var(--brand-hover); text-decoration: underline;
+  border: 0; background: transparent; padding: 0 2px; cursor: pointer;
+}
 .layer-eye, .layer-hide-all { --layer-eye-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M3 3l18 18M2 12s3-6 10-6c6 0 10 6 10 6s-3 6-10 6S2 12 2 12z'/%3E%3C/svg%3E"); }
 .layer-eye:checked, .layer-show-all { --layer-eye-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M2 12s3-6 10-6 10 6 10 6-3 6-10 6S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='2.6'/%3E%3C/svg%3E"); }
 .layer-eye {
@@ -4360,7 +4375,10 @@ article.raster-histogram-summary {
 .point-source-label, .task-page .task-scope > span { color: var(--text-2); font-size: 12px; }
 .task-page :is(p, dl) { margin: 0; }
 .task-page :is(select, input[type="number"]) { width: 100%; min-height: 34px; min-width: 0; padding: 5px 7px; border: 1px solid var(--border-1); border-radius: var(--radius); background: var(--surface-1); color: var(--text-1); }
-#feature-selection-source { padding: 8px 10px; border: 0; border-inline-start: 3px solid #28634a; background: #eaf2eb; color: #25382f; font-weight: 600; }
+#feature-selection-source, #inspected-selection-source, .lasso-result {
+  padding: 8px 10px; border: 0; border-inline-start: 3px solid light-dark(#28634a, #a2d3ae);
+  background: light-dark(#eaf2eb, #1b342a); color: light-dark(#25382f, #d4eadc); font-weight: 600;
+}
 .task-page > button { justify-self: start; }
 .task-options { margin: 10px 0; border-top: 1px solid var(--border-2); }
 .task-options > summary { cursor: pointer; padding: 7px 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
@@ -4632,7 +4650,15 @@ article.raster-histogram-summary {
   content: ""; display: inline-block; width: 18px; height: 5px; margin: 0 7px 2px 1px;
   border-radius: var(--radius); background: #ffda35; box-shadow: 0 0 0 1.5px #172434;
 }
-.inspected-lasso-feature { filter: drop-shadow(0 0 1px #172434) drop-shadow(0 0 1px #172434); }
+/* Casing is confined to the inspected feature and the unfilled last gesture. */
+.lasso-boundary { filter: drop-shadow(0 0 1px white) drop-shadow(0 0 1px white); }
+.inspected-lasso-feature {
+  filter: drop-shadow(0 0 1px #192332) drop-shadow(0 0 1px #192332) drop-shadow(0 0 2px white) drop-shadow(0 0 2px white);
+}
+.leaflet-tooltip.lasso-feature-label {
+  max-width: 220px; white-space: normal; overflow-wrap: anywhere; padding: 3px 6px;
+  border: 1px solid #192332; color: #192332; font: 600 12px/16px var(--font-sans);
+}
 .inspected-feature-zoom { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: -6px; }
 #vector-feature-result .summary-text-button {
   font-size: var(--font-size-ui); font-weight: 600; color: var(--brand-hover); white-space: normal;
@@ -6233,4 +6259,95 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 
 .catalog-detail-disclosure > .catalog-asset {
   margin-top: 12px;
+}
+
+/* The lasso uses the layer list's palette, toolbar dimensions and selected surface. */
+#lasso-task-page, #map-inspection .is-lasso-selection {
+  padding: 4px 10px 10px; gap: 0; grid-template-columns: minmax(0, 1fr);
+}
+.lasso-target { position: relative; min-width: 0; }
+.lasso-layer-face {
+  display: flex; align-items: center; gap: 8px; min-height: 34px; width: 100%; padding: 4px 7px;
+  border: 1px solid color-mix(in srgb, var(--brand) 32%, var(--border-2)); border-radius: var(--radius);
+  background: var(--surface-selected); color: var(--brand-hover);
+}
+#lasso-layer-name { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text-1); font: 600 14px/16px var(--font-sans); }
+#lasso-layer { position: absolute; inset: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.lasso-target:hover .lasso-layer-face { border-color: var(--brand-hover); }
+.lasso-target:focus-within .lasso-layer-face { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.lasso-target:has(:disabled) .lasso-layer-face { opacity: .65; }
+.lasso-icon { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+#lasso-task-page .map-layer-toolbar { flex-wrap: wrap; }
+#lasso-task-page [role="group"] { display: flex; align-items: center; gap: 2px; }
+#lasso-task-page .map-layer-toolbar button, .lasso-result button {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 2px 7px; background: transparent;
+  border: 0; border-radius: var(--radius); color: var(--brand-hover); font: 500 12px/1.35 var(--font-sans); cursor: pointer;
+}
+#lasso-task-page .map-layer-toolbar button:disabled { color: var(--text-3); cursor: default; }
+#lasso-task-page .map-layer-toolbar button:enabled:hover { background: var(--surface-hover); }
+#lasso-task-page .map-layer-toolbar button[aria-pressed="true"] {
+  background: var(--surface-selected); font-weight: 600; box-shadow: inset 0 -2px var(--brand);
+}
+#lasso-task-page #sampler-pan { font-weight: 400; color: var(--text-2); margin-left: auto; }
+.lasso-instructions { display: flex; gap: 8px; align-items: flex-start; padding: 5px 7px 6px; font: 400 12px/16px var(--font-sans); color: var(--text-2); }
+.lasso-instructions > svg { color: light-dark(#28634a, #a2d3ae); }
+#lasso-instruction { font-size: 13px; font-weight: 500; color: var(--text-1); }
+#lasso-selection-status:not(.visually-hidden) { padding: 2px 7px 6px; font-size: 12px; }
+.lasso-result { padding: 2px 6px 5px; font: 400 11.5px/16px var(--font-sans); font-variant-numeric: tabular-nums; }
+.lasso-result > div { display: flex; align-items: center; gap: 8px; min-height: 29px; flex-wrap: wrap; }
+.lasso-result button { margin-left: auto; padding-inline: 4px; }
+#lasso-count, .task-scope[data-lasso] strong { font: 600 14px/16px var(--font-sans); }
+.last-lasso::before { content: ""; display: inline-block; width: 18px; margin: 0 8px 3px 0; border-top: 2px dashed currentColor; }
+.lasso-key::before, .task-scope[data-lasso] strong::before,
+#vector-feature-details-page.is-lasso-selection #vector-feature-inspector-heading::before {
+  content: ""; display: inline-block; width: 16px; height: 12px; margin: 0 8px 0 1px;
+  border: 2px solid #ffe12e; box-shadow: 0 0 0 1.5px #192332, inset 0 0 0 1px #192332; border-radius: 2px;
+}
+[data-lasso="line"] .lasso-key::before, .task-scope[data-lasso="line"] strong::before {
+  height: 4px; background: #ffe12e; vertical-align: 3px;
+}
+[data-lasso="point"] .lasso-key::before, .task-scope[data-lasso="point"] strong::before {
+  width: 12px; border-radius: 50%; background: #ffe12e; box-shadow: 0 0 0 1.5px #192332;
+}
+#map-inspection :is(#lasso-task-page, #vector-feature-inspector.is-lasso-selection) .task-row {
+  gap: 8px; min-height: 35px; padding: 4px 7px; border-color: var(--border-2);
+}
+#map-inspection .is-lasso-selection h2 {
+  font: 600 15px/19px var(--font-sans); letter-spacing: normal; padding: 5px 0;
+}
+#map-inspection .is-lasso-selection .task-scope { display: grid; gap: 2px; padding: 6px 8px; }
+.task-scope[data-lasso] > span { padding-inline-start: 26px; font: 400 12px/16px var(--font-sans); overflow-wrap: anywhere; }
+#map-inspection #vector-feature-inspector.is-lasso-selection { grid-template-columns: auto 1fr; }
+#vector-feature-inspector.is-lasso-selection > :not(button, .vector-selection-history) { grid-column: 1 / -1; }
+#vector-feature-inspector.is-lasso-selection > button { margin: 4px 6px 0 0; }
+#vector-feature-inspector.is-lasso-selection .task-section { margin: 7px 0; }
+#vector-feature-inspector.is-lasso-selection .task-row small { font-size: 11.5px; line-height: 15px; }
+#vector-feature-inspector.is-lasso-selection .vector-selection-history,
+#map-inspection[data-active-tool="feature-details"]:has(.is-lasso-selection) #task-parent,
+#vector-feature-details-page.is-lasso-selection :is(#sampler-pan, .inspected-layer-tools,
+  .inspected-feature-source, #zoom-inspected-vector-layer, .immediate-action-help, #vector-feature-highlight[data-highlighted="true"]) { display: none; }
+#vector-feature-details-page.is-lasso-selection #vector-feature-inspector-details {
+  grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 6px;
+}
+.is-lasso-selection #vector-feature-inspector-details #vector-feature-result:not([hidden]) { display: contents; }
+.is-lasso-selection #vector-feature-inspector-details .vector-feature-navigation {
+  grid-column: 1 / -1; grid-row: 1; min-height: 35px; border-bottom: 1px solid var(--border-2);
+}
+.is-lasso-selection #vector-feature-inspector-details .vector-feature-navigation button {
+  border: 0; background: transparent; min-height: 30px; padding: 2px 5px; font: 500 12px/1.35 var(--font-sans);
+}
+.is-lasso-selection #vector-feature-inspector-details .vector-feature-navigation button:first-child { justify-self: start; }
+.is-lasso-selection #vector-feature-inspector-details .vector-feature-navigation button:last-child { justify-self: end; }
+.is-lasso-selection #vector-feature-inspector-details .inspected-feature-zoom { display: block; margin: 0; grid-area: 2 / 2; }
+.is-lasso-selection #vector-feature-inspector-details .inspected-feature-header { grid-area: 2 / 1; min-height: 36px; align-items: center; }
+.is-lasso-selection #vector-feature-inspector-details h3 { margin: 0; font: 600 14px/16px var(--font-sans); overflow-wrap: anywhere; }
+.is-lasso-selection #vector-feature-inspector-details :is(.task-group, #vector-feature-status) { grid-column: 1 / -1; }
+.is-lasso-selection #vector-feature-inspector-details :is(dt, dd) { padding: 6px 3px; }
+@container map-inspection (max-width: 350px) {
+  #lasso-task-page .map-layer-toolbar button { gap: 3px; padding-inline: 4px; }
+  .lasso-layer-face { gap: 5px; padding-inline: 5px; }
+}
+@media (pointer: coarse) {
+  .lasso-layer-face, #lasso-task-page .map-layer-toolbar button, .lasso-result button,
+  #map-inspection #lasso-task-page .task-row { min-height: 44px; }
 }

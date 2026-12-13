@@ -67,6 +67,7 @@ export class MapInspectionController {
             ["#open-heat-map", "heat-map"],
             ["#open-vector-statistics", "vector-statistics"],
             ["#open-selected-feature-details", "feature-details"],
+            ["#inspect-lasso-feature", "feature-details"],
             ["#open-selected-field-summary", "feature-summary"],
         ].map(([selector, name]) => [documentContext.querySelector(selector), name]));
         this.onPageCommand = event => this.#visitPage(this.pageCommands.get(event.currentTarget));
@@ -431,7 +432,8 @@ export class MapInspectionController {
     #visitPage(name) {
         const moveFocus = this.root.contains(this.document.activeElement);
         this.#leaveFor(name);
-        this.fromFeatures = this.#returningTo?.fromFeatures ?? ["feature-details", "feature-summary"].includes(name);
+        this.fromFeatures = this.#returningTo?.fromFeatures ??
+            (this.activeTool === "feature" && ["feature-details", "feature-summary"].includes(name));
         this.activeTool = name;
         if (!this.#returningTo) this.minimized = false;
         this.#renderDock();

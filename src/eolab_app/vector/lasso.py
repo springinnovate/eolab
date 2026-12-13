@@ -11,7 +11,7 @@ from time import monotonic
 from typing import Literal
 
 import httpx2
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, NonNegativeInt, TypeAdapter
 from shapely import get_dimensions, get_num_coordinates
 from shapely.geometry import mapping
 from shapely.geometry.base import BaseGeometry
@@ -31,6 +31,7 @@ from eolab_app.vector.spatial_read import INTERSECTION_SECONDS
 LASSO_EXECUTION_SECONDS = INTERSECTION_SECONDS + ceil(2 * READ_SECONDS)
 """Outer Jobs deadline for membership and two individually supervised native reads."""
 
+_COVERED_COUNT = TypeAdapter(NonNegativeInt | None)
 _FEATURE_ROWS = TypeAdapter(tuple[FeatureAttributes, ...])
 _HIGHLIGHTS = TypeAdapter(dict[str, JsonValue])
 
@@ -52,6 +53,7 @@ class LassoSelectionResult(BaseModel):
 
     Attributes:
         matched: Exact number of selected original features, including zero.
+        fullyInside: Matches entirely covered by the area, omitted for restricted views.
         featureIds: Canonical decimal native IDs in numeric ascending order,
             with each feature once. Text preserves signed-64-bit identity in browsers.
         features: Original scalar attributes in that same order for inspection and plots.
@@ -63,6 +65,7 @@ class LassoSelectionResult(BaseModel):
     """
 
     matched: int = Field(ge=0)
+    fullyInside: NonNegativeInt | None = Field(exclude_if=lambda value: value is None)
     featureIds: tuple[str, ...]
     features: tuple[FeatureAttributes, ...]
     geometry: dict[str, JsonValue] | None
@@ -76,12 +79,14 @@ class LassoRead:
         deadline: Request-owned timer that cancels and reaps a stalled native job.
         locations_only: Accept only the marker delivery after inspecting a download-restricted source.
         result: Complete selection, available from delivery of the ordered scalar rows.
+        fully_inside: Whole matches counted at intersection, if available.
         next_stage: The only worker delivery still authorized to advance this read.
     """
 
     deadline: asyncio.Timeout
     locations_only: bool = False
     result: LassoSelectionResult | None = None
+    fully_inside: int | None = None
     next_stage: (
         Literal["intersection", "attributes", "features", "highlights", "locations"]
         | None
@@ -103,12 +108,14 @@ class LassoRead:
             self.next_stage = "attributes"
             seconds = INTERSECTION_SECONDS
         elif stage == "attributes":
+            self.fully_inside = _COVERED_COUNT.validate_json(body)
             self.next_stage = "features"
             seconds = READ_SECONDS
         elif stage == "features":
             rows = _FEATURE_ROWS.validate_json(body)
             self.result = LassoSelectionResult(
                 matched=len(rows),
+                fullyInside=None if self.locations_only else self.fully_inside,
                 featureIds=tuple(row.id for row in rows),
                 features=rows,
                 geometry=None,
@@ -131,6 +138,7 @@ async def deliver_lasso_features(
     feature_ids: tuple[int, ...],
     *,
     locations_only: bool,
+    fully_inside: int | None,
 ) -> None:
     """Send every selected row to the waiting application before reading any outlines.
 
@@ -141,6 +149,7 @@ async def deliver_lasso_features(
         target: Independently authorized original, including its applied predicates.
         locations_only: Send safe map locations while keeping original coordinates in the worker.
         feature_ids: Exact matches in ascending native ID order.
+        fully_inside: Fully covered matches, or None for restricted locations.
 
     Raises:
         GeometryValidationError: The complete attribute read exceeds its budgets.
@@ -148,7 +157,10 @@ async def deliver_lasso_features(
         httpx2.HTTPError: The requesting application cannot accept the delivery.
     """
     limits = VectorReadLimits()
-    started = await client.put(url, headers=headers, params={"stage": "attributes"})
+    started = await client.put(
+        url, headers=headers, params={"stage": "attributes"},
+        content=_COVERED_COUNT.dump_json(fully_inside),
+    )
     started.raise_for_status()
     rows = collect_feature_attributes(target, feature_ids, limits)
     delivered = await client.put(
