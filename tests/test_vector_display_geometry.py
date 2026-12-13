@@ -47,12 +47,13 @@ def test_display_preserves_holes_multipolygon_and_dateline_components() -> None:
 
 
 def test_component_fallback_is_bounded_without_mutating_exact_selection() -> None:
-    """An irreducible archipelago cannot exhaust browser resources."""
+    """Fall back to 500 components without dropping islands from the exact input."""
+    # Even four coordinates per closed ring exceed the 10,000-coordinate limit.
     polygons = [
         mapping(box(index % 100, index // 100, index % 100 + 0.1, index // 100 + 0.1))[
             "coordinates"
         ]
-        for index in range(5000)
+        for index in range(2501)
     ]
     exact = {
         "type": "FeatureCollection",
@@ -64,8 +65,9 @@ def test_component_fallback_is_bounded_without_mutating_exact_selection() -> Non
             }
         ],
     }
-    result = display_geometry(exact, (0, 0, 100, 50))
-    assert len(exact["features"][0]["geometry"]["coordinates"]) == 5000
+    result = display_geometry(exact, (0, 0, 100, 26))
+    assert len(result["features"]) == 500
+    assert len(exact["features"][0]["geometry"]["coordinates"]) == 2501
     assert (
         sum(
             int(get_num_coordinates(shape(feature["geometry"])))
