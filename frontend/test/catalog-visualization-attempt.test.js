@@ -40,17 +40,6 @@ function vector(id, eligible = true, reason = null) {
   };
 }
 
-/**
- * Control completion at an asynchronous publication boundary.
- * @return {{promise:Promise<Object|null>,resolve:(value:Object|null)=>void,reject:(reason:Error)=>void}}
- * Promise and settlement callbacks.
- */
-function deferred() {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
-
 /** DOM node supporting the native events and properties used by Catalog actions. */
 class ActionElement extends EventTarget {
   /** Create an event-capable control. @param {string} tagName Element name. */
@@ -260,7 +249,7 @@ test("Zoom to targets the requested raster or vector bbox without selection or l
 });
 
 test("Zoom to rejects missing bounds, pending actions, and removed or unretained Items", async () => {
-  const item = raster("zoom-lifecycle"), completion = deferred();
+  const item = raster("zoom-lifecycle"), completion = Promise.withResolvers();
   const h = harness({ selectedItem: item, retained: [item], prepare: () => completion.promise });
   assert.equal(h.zoomButton.disabled, true);
   assert.match(h.zoomButton.title, /no usable bounding box/);
@@ -288,7 +277,7 @@ test("Zoom to rejects missing bounds, pending actions, and removed or unretained
 });
 
 test("Style is absent before adding and after removal, and stale or busy requests do nothing", async () => {
-  const item = raster("style-lifecycle"), completion = deferred();
+  const item = raster("style-lifecycle"), completion = Promise.withResolvers();
   const h = harness({ selectedItem: item, prepare: () => completion.promise });
   assert.equal(h.styleButton.hidden, true);
   h.style(item);
@@ -324,7 +313,7 @@ test("disabled Catalog row and details shortcuts cannot open a retained layer's 
 });
 
 test("pending row Add needs no selection, disables only its Item, and prevents duplicates", async () => {
-  const item = raster("pending"), completion = deferred();
+  const item = raster("pending"), completion = Promise.withResolvers();
   const h = harness({ prepare: () => completion.promise });
   const row = h.addRow(item), other = h.addRow(vector("other"));
   const attempt = h.run(item);
@@ -347,7 +336,7 @@ test("pending row Add needs no selection, disables only its Item, and prevents d
 });
 
 test("selected Item mirrors pending and success states", async () => {
-  const item = raster("eligible"), completion = deferred();
+  const item = raster("eligible"), completion = Promise.withResolvers();
   const h = harness({ selectedItem: item, prepare: () => completion.promise });
   const attempt = h.run();
   assert.equal(h.layerButton.disabled, true);
@@ -486,7 +475,7 @@ test("preparation and publication errors are local and retryable", async () => {
 });
 
 test("selection changes during preparation do not cancel Add or overwrite another inspector", async () => {
-  const first = raster("first"), second = raster("second"), completion = deferred();
+  const first = raster("first"), second = raster("second"), completion = Promise.withResolvers();
   const h = harness({ selectedItem: first, prepare: () => completion.promise });
   const attempt = h.run();
   h.state.selectedItem = second;
@@ -501,7 +490,7 @@ test("selection changes during preparation do not cancel Add or overwrite anothe
 });
 
 test("a replaced selected vector receives its completed assessment before publication", async () => {
-  const item = vector("refreshed-vector"), completion = deferred();
+  const item = vector("refreshed-vector"), completion = Promise.withResolvers();
   const h = harness({ selectedItem: item, prepare: () => completion.promise });
   const attempt = h.run();
   const replacement = { ...vector(item.id), properties: { title: "New search title" } };
@@ -524,7 +513,7 @@ test("a replaced selected vector receives its completed assessment before public
 
 test("concurrent raster and vector Adds use collection plus Item ID", async () => {
   const first = raster("same-id"), second = vector("same-id");
-  const a = deferred(), b = deferred();
+  const a = Promise.withResolvers(), b = Promise.withResolvers();
   const h = harness({ prepare: (item) => item.collection === first.collection ? a.promise : b.promise });
   const rowA = h.addRow(first), rowB = h.addRow(second);
   const addA = h.run(first), addB = h.run(second);
@@ -541,7 +530,7 @@ test("concurrent raster and vector Adds use collection plus Item ID", async () =
 });
 
 test("a late successful addition keeps the newly browsed Catalog item in place", async () => {
-  const item = raster("first"), completion = deferred();
+  const item = raster("first"), completion = Promise.withResolvers();
   const h = harness({ selectedItem: item, show: () => completion.promise });
   const attempt = h.run(item);
   await Promise.resolve();
@@ -554,7 +543,7 @@ test("a late successful addition keeps the newly browsed Catalog item in place",
 });
 
 test("replacement search rows inherit in-flight actions and completion by Item identity", async () => {
-  const item = raster("refreshed"), completion = deferred();
+  const item = raster("refreshed"), completion = Promise.withResolvers();
   const h = harness({ prepare: () => completion.promise });
   h.addRow(item);
   const attempt = h.run(item);
@@ -570,7 +559,7 @@ test("replacement search rows inherit in-flight actions and completion by Item i
 });
 
 test("search reset clears completed feedback and assessments without cancelling pending additions", async () => {
-  const completed = vector("completed"), pendingItem = raster("pending-reset"), completion = deferred();
+  const completed = vector("completed"), pendingItem = raster("pending-reset"), completion = Promise.withResolvers();
   const h = harness({ prepare: item => item === pendingItem ? completion.promise : Promise.resolve(item) });
   const completedRow = h.addRow(completed);
   await h.run(completed);
@@ -622,7 +611,7 @@ test("unsupported Items and canceled publication never claim to be on map", asyn
 
 test("temporal Catalog controls explain which view they remove and pass the dataset to Style", async () => {
   const item = { collection: "eolab-temporal-datasets", id: "era5", properties: { title: "ERA5" } };
-  const completion = deferred();
+  const completion = Promise.withResolvers();
   const h = harness({ selectedItem: item, show: () => completion.promise });
   const attempt = h.run();
   assert.equal(h.actionStatus.textContent, "Opening a variable and observation time from this dataset.");

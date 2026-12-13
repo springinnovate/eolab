@@ -10,7 +10,6 @@ import { ProcessingApiClient, ProcessingRequestError } from "../../src/processin
 const source = { collectionId: "rasters", itemId: "hfp", label: "Human footprint" };
 const box = west => ({ kind: "selectedArea", selectedBounds: { west, south: 22, east: west + 1, north: 23 } });
 const grid = { width: 100, height: 100, crs: "EPSG:3857", dtype: "float32", transform: [1,0,0,0,-1,0], nativeBlocks: 4 };
-const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return { promise, resolve, reject }; };
 const flush = async () => { for (let i=0;i<30;i++) await Promise.resolve(); };
 
 test("the executor does not import the statistics controller or its view", () => {
@@ -49,7 +48,7 @@ test("job queue capacity waits automatically, keeps the request key, and can be 
 
 
 test("cancellation during an in-flight submission still obtains and cancels an accepted job",async()=>{
-    const h=fixture(), submit=h.api.submitCalculation, response=deferred();
+    const h=fixture(), submit=h.api.submitCalculation, response=Promise.withResolvers();
     h.api.submitCalculation=async request=>{const job=await submit(request);await response.promise;return job;};
     await h.run(true);h.controller.stop();response.resolve();await flush();
     assert.equal(h.requests.filter(([kind])=>kind==="cancel").length,1);
@@ -180,7 +179,7 @@ test("failed submission retains exclusive admission until explicit recovery", as
 });
 
 test("intent is copied before asynchronous submission and no editor validation is invoked", async () => {
-    const h = fixture(); const pending = deferred(); const submit = h.api.submitCalculation;
+    const h = fixture(); const pending = Promise.withResolvers(); const submit = h.api.submitCalculation;
     h.api.submitCalculation = async intent => { await pending.promise; return submit(intent); };
     const input = h.intent();
     h.execute(input);
@@ -244,7 +243,7 @@ test("explicit cancellation of an uncertain submission is persisted before retry
 });
 
 test("repeating identical inputs during submission admits only one job", async () => {
-    const response = deferred(); const h = fixture(); const original = h.api.submitCalculation;
+    const response = Promise.withResolvers(); const h = fixture(); const original = h.api.submitCalculation;
     h.api.submitCalculation = async intent => { const job = await original(intent); await response.promise; return job; };
     h.execute(h.intent()); h.execute(h.intent());
     response.resolve(); await flush();
@@ -287,7 +286,7 @@ test("replacement requests cancel old work and retain only the latest area until
 
 
 test("click during submission cancels its eventual accepted job before admitting a replacement", async () => {
-    const h=fixture();const acceptance=deferred();const original=h.api.submitCalculation;
+    const h=fixture();const acceptance=Promise.withResolvers();const original=h.api.submitCalculation;
     h.api.submitCalculation=async value=>{const job=await original(value);await acceptance.promise;return job;};
     h.execute(h.intent(),true);await flush();
     h.click(79);await h.tick(650);
@@ -355,7 +354,7 @@ for (const [kind, code, message] of [
 
 
 test("shared job polling coalesces concurrent editors and protects accepted jobs", async () => {
-    const response=deferred();const h=fixture({listJobs:()=>response.promise});
+    const response=Promise.withResolvers();const h=fixture({listJobs:()=>response.promise});
     const one=h.jobs.refresh();const two=h.jobs.refresh();assert.equal(one,two);
     h.jobs.accept({jobId:"a",status:"queued"});response.resolve([]);await one;
     assert.equal(h.jobs.jobs.length,1);

@@ -8,15 +8,6 @@ const source = { key: "areas", label: "Project areas", selection, fields: [{ nam
 const options = { minimumYear: 2015, maximumYear: 2019, defaultYear: 2018, datasets: [{id: "era5_daily", label: "ERA5 daily"}],
     interpolation: {era5_daily: "nearest"} };
 
-/** Supply a controlled external response without starting timers or native work.
- * @returns {{promise:Promise<unknown>,resolve:Function,reject:Function}} Response controls.
- */
-function deferred() {
-    let resolve, reject;
-    const promise = new Promise((accept, fail) => { resolve = accept; reject = fail; });
-    return { promise, resolve, reject };
-}
-
 /** Create an authoritative job snapshot for transport-boundary tests.
  * @param {Object} [changes={}] Server fields changed by the scenario.
  * @returns {Object} Administrator preparation job.
@@ -117,7 +108,7 @@ test("incomplete ready reports are retryable and failure logs only load on expli
     const reads = [], failures = [{column: 7, row: -5, stage: "download", code: "earth_engine_access_denied",
         detail: "Access to a source dataset was denied.", httpStatus: 403}];
     const h = fixture({list: async () => ({jobs: [original], nextCursor: null}), failureLog: (_report, signal) => {
-        const request = deferred(); reads.push({request, signal}); return request.promise;
+        const request = Promise.withResolvers(); reads.push({request, signal}); return request.promise;
     }});
     t.after(() => h.controller.destroy());
     await h.controller.start();
@@ -167,7 +158,7 @@ test("named Catalog filters are validated and frozen without preparing or checki
 });
 
 test("editing the area or years aborts an explicit coverage check and ignores its late reply", async t => {
-    const pending = deferred(); let signal;
+    const pending = Promise.withResolvers(); let signal;
     const h = fixture({ coverage: async (value, year, requestSignal) => { signal = requestSignal; return pending.promise; } });
     t.after(() => h.controller.destroy()); await chooseArea(h);
     const checking = h.handlers.check();
@@ -198,7 +189,7 @@ test("multiple years submit distinct commands once and continue definite row fai
 });
 
 test("double preparation clicks cannot duplicate accepted area/year commands", async t => {
-    const pending = deferred(); let calls = 0;
+    const pending = Promise.withResolvers(); let calls = 0;
     const h = fixture({ submit: async () => { calls++; return pending.promise; } });
     t.after(() => h.controller.destroy()); await chooseArea(h);
     const first = h.handlers.prepare(); await h.handlers.prepare();
@@ -271,7 +262,7 @@ test("retry all hands one request to the server without browser planning or chan
 });
 
 test("pagehide does not abort a bulk handoff and the receipt needs no follow-up submissions", async t => {
-    const pending = deferred(); let signal, calls = 0;
+    const pending = Promise.withResolvers(); let signal, calls = 0;
     const h = fixture({retryAll: async (_requestId, requestSignal) => { calls++; signal = requestSignal; return pending.promise; }});
     t.after(() => h.controller.destroy()); await h.controller.start();
     const submitted = h.handlers.retryAll(); await h.handlers.retryAll();
@@ -284,7 +275,7 @@ test("pagehide does not abort a bulk handoff and the receipt needs no follow-up 
 });
 
 test("closing before the bulk response retains its exact command for recovery after reload", async t => {
-    const pending = deferred(), values = new Map(), attempts = []; let signal;
+    const pending = Promise.withResolvers(), values = new Map(), attempts = []; let signal;
     const first = fixture({retryAll: async (requestId, requestSignal) => { attempts.push(requestId); signal = requestSignal; return pending.promise; }}, values);
     await first.controller.start(); const submitting = first.handlers.retryAll();
     first.controller.destroy(); assert.equal(signal.aborted, true);
@@ -362,7 +353,7 @@ test("a definite admission failure without HTTP status still permits correcting 
 });
 
 test("older history responses cannot undo a cancellation acknowledgement", async t => {
-    const pending = deferred(); let reads = 0;
+    const pending = Promise.withResolvers(); let reads = 0;
     const h = fixture({ list: async () => ++reads === 1 ? { jobs: [job()], nextCursor: null } : pending.promise });
     t.after(() => h.controller.destroy()); await h.controller.start();
     const refresh = h.handlers.refreshHistory(); await h.handlers.cancel(job().jobId);
@@ -425,7 +416,7 @@ test("polling follows more than fifty new arrivals until the previous newest att
 
 test("full refresh reconciles all pages without deleting a retry accepted during the read", async t => {
     const original = historyJob(1, {status: "cancelled"}), removed = historyJob(2, {status: "expired"});
-    const child = historyJob(3), tail = deferred(); let refreshing = false; const cursors = [];
+    const child = historyJob(3), tail = Promise.withResolvers(); let refreshing = false; const cursors = [];
     const h = fixture({list: async ({cursor}) => { cursors.push(cursor);
         if (!refreshing) return {jobs: [removed, original], nextCursor: null};
         return cursor === null ? {jobs: [original], nextCursor: "tail"} : tail.promise;
@@ -473,7 +464,7 @@ test("history rendering work grows with retained jobs without rescanning every p
 });
 
 test("later pages update progress and a subsequent failure presents every received attempt", async t => {
-    const tail = deferred(), jobs = Array.from({length: 100}, (_, index) => historyJob(index + 1)).reverse();
+    const tail = Promise.withResolvers(), jobs = Array.from({length: 100}, (_, index) => historyJob(index + 1)).reverse();
     const h = fixture({list: async ({cursor}) => {
         if (cursor === "100") return tail.promise;
         const offset = Number(cursor ?? 0);
@@ -490,7 +481,7 @@ test("later pages update progress and a subsequent failure presents every receiv
 
 test("a one-page poll presents new history before waiting for an older active job", async t => {
     const active = historyJob(1), previous = historyJob(2, {status: "ready"});
-    const newest = historyJob(3, {status: "ready"}), updated = deferred();
+    const newest = historyJob(3, {status: "ready"}), updated = Promise.withResolvers();
     let polling = false;
     const h = fixture({list: async () => ({jobs: polling ? [newest, previous] : [previous, active], nextCursor: null}),
         get: async () => updated.promise});
@@ -504,7 +495,7 @@ test("a one-page poll presents new history before waiting for an older active jo
 });
 
 test("visibility changes stop reads/timers and immediately refresh on return", async t => {
-    const pending = deferred(); let reads = 0, hiddenSignal;
+    const pending = Promise.withResolvers(); let reads = 0, hiddenSignal;
     const h = fixture({ list: async ({ signal }) => { reads++; if (reads === 2) { hiddenSignal = signal; return pending.promise; }
         return { jobs: [job({ status: "ready" })], nextCursor: null }; } });
     t.after(() => h.controller.destroy()); await h.controller.start();
@@ -518,7 +509,7 @@ test("visibility changes stop reads/timers and immediately refresh on return", a
 });
 
 test("destroy aborts page-owned requests and never cancels accepted server work", async () => {
-    const pending = deferred(); let signal;
+    const pending = Promise.withResolvers(); let signal;
     const h = fixture({ coverage: async (value, year, requestSignal) => { signal = requestSignal; return pending.promise; } });
     await chooseArea(h); const checking = h.handlers.check(); const renders = h.renders.length;
     h.controller.destroy(); assert.equal(signal.aborted, true); assert.equal(h.timers.size, 0);
@@ -550,7 +541,7 @@ test("inventory reads require explicit refresh and remain separate from coverage
 
 
 test("hiding the page cancels inventory reads and late replies cannot replace an explicit newer snapshot", async t => {
-    const pending = deferred(); let signal, calls = 0;
+    const pending = Promise.withResolvers(); let signal, calls = 0;
     const h = fixture({inventory: async requestSignal => { calls++; signal = requestSignal; return pending.promise; }});
     t.after(() => h.controller.destroy());
     await h.controller.start();
@@ -591,7 +582,7 @@ test("saved-area cache checks remain explicit timestamped snapshots across histo
 
 test("hiding cancels a saved-area check and its late reply cannot replace a newer explicit check", async t => {
     const reads = [], h = fixture({list: async () => ({jobs: [job()], nextCursor: null}),
-        coverage: (selected, year, signal) => { const request = deferred(); reads.push({selected, year, signal, request}); return request.promise; }});
+        coverage: (selected, year, signal) => { const request = Promise.withResolvers(); reads.push({selected, year, signal, request}); return request.promise; }});
     t.after(() => h.controller.destroy()); await h.controller.start();
     const key = h.controller.state.areaRows[0].key;
     const first = h.handlers.checkSavedArea(key); await h.handlers.checkSavedArea(key);
