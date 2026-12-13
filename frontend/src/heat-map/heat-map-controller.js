@@ -1,6 +1,6 @@
 /** Own heat-map edits and the lifecycle of their temporary calculator results. */
 import {rasterSourceKey} from "../raster-source.js";
-import {calculateHeatCounts, changedCutoff, classifyHeatCounts, heatCutoff, heatMapStyle, releaseHeatRun} from "./heat-map-calculation.js";
+import {calculateHeatCounts, changedCutoff, classifyHeatCounts, heatCutoff, heatMapStyle, heatPercentileLabel, releaseHeatRun} from "./heat-map-calculation.js";
 import {mapTileGrid, mapTileSelection, MAX_TILE_BATCHES, planMapTiles} from "../map-tiles.js";
 
 /** @typedef {import("../map-tiles.js").MapTileGrid} MapTileGrid */
@@ -422,7 +422,11 @@ export class HeatMapController {
         const included = this.rows.filter(row => row.included);
         const rules = frame.batches[0].rules.map(({cutoff, atMost}, i) => ({label: included[i].label, cutoff, atMost}));
         const minimum = this.minimum === "all" ? frame.total : Math.min(frame.total, Number(this.minimum));
-        return {name: "Heat map", detail: `At least ${minimum} of ${frame.total} matching rasters`,
+        const customCount = included.filter(row => row.custom).length;
+        const cutoff = customCount === included.length ? "Custom cutoffs"
+            : heatPercentileLabel(this.overall) + (customCount ? " with custom cutoffs" : "");
+        return {name: "Heat map · " + cutoff,
+            detail: `At least ${minimum} of ${frame.total} matching ${frame.total === 1 ? "raster" : "rasters"}`,
             sources, rules, minimum, ...heatMapStyle(frame.total, minimum)};
     }
 }

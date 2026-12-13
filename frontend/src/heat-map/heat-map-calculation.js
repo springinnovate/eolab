@@ -3,6 +3,17 @@ import {rasterSourceKey, rasterSourceReference} from "../raster-source.js";
 import {estimateRasterHistogramPercentile} from "../raster/statistics.js";
 import {ACTIVE_JOB_STATES} from "../processing/jobs.js";
 
+const ordinal = new Intl.PluralRules("en", {type: "ordinal"});
+const suffix = {one: "st", two: "nd", few: "rd", other: "th"};
+
+/** Name the same cutoff in the heat map controls and the captured layer.
+ * @param {number} percentile Selected percentile between 0 and 100.
+ * @return {string} English ordinal label, such as "91st percentile".
+ */
+export function heatPercentileLabel(percentile) {
+    return percentile + suffix[ordinal.select(percentile)] + " percentile";
+}
+
 /** Return a layer's effective cutoff in its stored units, or null while its percentile is unavailable.
  * @param {Object} row Layer with an optional custom cutoff and whole-raster statistics.
  * @param {number} overall Shared percentile. @return {number|null} Threshold for the numeric comparison.
