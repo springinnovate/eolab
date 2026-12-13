@@ -637,13 +637,16 @@ def test_transfers_protect_files_without_blocking_queued_work(
     assert not asyncio.run(worker.run_once())
 
 
-def _paused_clip(queue: Any, operation: str, arguments: tuple) -> None:
-    """Pause a real clip before or after file finalization for race tests.
+def _paused_clip(queue: Any, operation: str, arguments: tuple[Any, ...]) -> None:
+    """Wait for release or cancellation before or after writing a real clip.
 
     Args:
         queue: Supervisor result writer.
         operation: Expected explicit clip operation.
         arguments: Native clip source/spec/directory/limits.
+
+    Raises:
+        TimeoutError: If neither release nor cancellation arrives at the checkpoint.
     """
     if operation == "plan":
         from eolab_app.processing.raster_clip import clip_process_target
@@ -656,7 +659,12 @@ def _paused_clip(queue: Any, operation: str, arguments: tuple) -> None:
     if (directory.parent.parent / "pause-after-output").exists():
         artifact = create_clip(*arguments)
     (directory / "checkpoint").write_text("paused")
-    time.sleep(5)
+    resume = directory.parent.parent / "resume-clip"
+    deadline = time.monotonic() + 30
+    while not resume.exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Clip was neither released nor cancelled")
+        time.sleep(0.02)
     if artifact is None:
         artifact = create_clip(*arguments)
     queue.put(("ok", artifact))
