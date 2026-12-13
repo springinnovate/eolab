@@ -28,13 +28,11 @@
 #ask-move svg:nth-child(2) { color: var(--brand-hover); width: 19px; height: 19px; }
 #ask-eolabs-page.is-minimized #ask-move svg:nth-child(2) { display: none; }
 #ask-eolabs-page.is-minimized #ask-move { font-size: 14px; }
-#ask-greeting { flex: 1; overflow: auto; padding: 19px 16px; }
-#ask-greeting h2 { font: 600 17px/1.35 var(--font-sans); margin: 0; }
-#ask-greeting p { font-size: 13px; color: var(--text-2); margin: 5px 0 15px; }
-#ask-greeting button {
-    display: block; width: 100%; margin-top: 7px; min-height: 36px;
-    font-size: 13px; text-align: start; font-weight: 500; white-space: normal;
+#ask-greeting {
+    margin: auto; padding: 16px 20px; max-width: 350px; overflow: auto; text-align: center; text-wrap: balance;
 }
+#ask-greeting h2 { margin: 0; font: 600 18px/1.3 var(--font-sans); }
+#ask-greeting p { margin: 10px 0 0; font-size: 14px; color: var(--text-2); }
 #ask-answer-nav, #ask-edge-nav {
     display: flex; align-items: center; flex: none; color: var(--text-2); font-size: 12px;
 }
@@ -150,17 +148,9 @@ button.ask-map-action[data-action="add"]:is(:hover, :active) {
     #ask-eolabs-page footer { padding-inline: 12px 15px; }
     #ask-answer-nav { padding-inline: 4px; gap: 0; }
     #ask-eolabs-page #ask-start { padding-inline: 4px; gap: 3px; }
-    #ask-greeting { padding-inline: 11px; }
-    #ask-greeting button { padding-inline: 6px; }
-}
-@container ask (max-height: 388px) {
-    #ask-greeting { padding-block: 12px; }
-    #ask-greeting h2 { margin-bottom: 8px; font-size: 15px; }
-    #ask-greeting p { display: none; }
-    #ask-greeting button { margin-top: 5px; min-height: 32px; padding-block: 4px; }
 }
 @media (pointer: coarse) {
-    .ask-dataset-actions button, #ask-eolabs-page header button, #ask-greeting button, #ask-answer-nav button,
+    .ask-dataset-actions button, #ask-eolabs-page header button, #ask-answer-nav button,
     #ask-edge-nav, #ask-form button { min-height: 44px; }
     #ask-eolabs-page header button, #ask-answer-nav button { min-width: 40px; }
     #ask-send { width: 44px; }
@@ -168,6 +158,9 @@ button.ask-map-action[data-action="add"]:is(:hover, :active) {
     #ask-eolabs-page footer { padding-bottom: 32px; }
 }
 @container ask (max-height: 388px) {
+    #ask-greeting { padding: 8px 14px; }
+    #ask-greeting h2 { font-size: 16px; }
+    #ask-greeting p { margin-top: 6px; font-size: 13px; }
     #ask-eolabs-page footer { padding: 7px 37px 7px 10px; }
     #ask-form label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     #ask-question { min-height: 44px; height: 44px; padding-block: 3px; }

@@ -6,8 +6,11 @@ import {initializeAskPanel} from "../src/ask-panel.js";
 import {initializeCatalogKeyForm} from "../src/catalog-key-form.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 
-test("the send icon names its action and the resize grip stays a separate keyboard control", async () => {
+test("Ask opens with guidance and separate controls for sending and resizing", async () => {
     const markup = await readFile(new URL("../index.html", import.meta.url), "utf8");
+    const greeting = markup.match(/<div id="ask-greeting"[^>]*>([\s\S]*?)<\/div>/)?.[1];
+    assert.ok(greeting?.trim());
+    assert.doesNotMatch(greeting, /<button\b/);
     const send = markup.match(/<button id="ask-send"[\s\S]*?<\/button>/)?.[0];
     assert.match(send, /type="submit"/);
     assert.match(send, /aria-label="Send question"/);
