@@ -574,7 +574,7 @@
      * @throws {Error} If a Data tools page loses its keyboard navigation or named draft.
      */
     async function checkDataToolPages(dock) {
-      const api = {discoverModels: async () => [model], listModelRuns: async () => ({jobs: [], nextCursor: null})};
+      const api = {discoverModels: async () => [{...model, version: "1.1.0"}], listModelRuns: async () => ({jobs: [], nextCursor: null})};
       const jobs = new ProcessingJobs(api);
       const models = new ModelsController({
         api, jobs, view: new ModelsView(document), getContext: () => ({rasters: [raster], area}),
@@ -593,6 +593,10 @@
         check(!document.querySelector("#models-library").hidden && document.activeElement === heading,
           "Starting a data tool reopened the previous run history");
         const choose = document.querySelector("#models-library-items button");
+        const diagram = choose.querySelector(".models-diagram");
+        check(diagram?.getBBox().width > 80 && diagram.getBoundingClientRect().width === 90,
+          "The combined-area example must load at the reviewed size");
+        check(choose.scrollWidth <= choose.clientWidth && isReachable(choose), "The tool row is clipped or unreachable");
         choose.focus();
         choose.click();
         await settleLayout();
