@@ -1900,11 +1900,13 @@
           <form id="ask-form" hidden>
             <label for="ask-question">Your question</label>
             <textarea id="ask-question" rows="2" maxlength="4000" placeholder="Ask about this map…" required></textarea>
-            <button id="ask-send" type="submit" class="secondary-button">Ask</button>
+            <button id="ask-send" type="submit" class="secondary-button" aria-label="Send question" title="Send question">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+            </button>
             <button id="ask-cancel" type="button" class="secondary-button" hidden>Cancel</button>
           </form>
           <button id="ask-resize" type="button" aria-label="Resize Ask EOLabs with the arrow keys" title="Drag to resize or use the arrow keys">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10V4h6m-6 0 16 16m-6 0h6v-6"/></svg>
+            <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14 14 2M7 14l7-7m-2 7 2-2"/></svg>
           </button>
         </footer>
       </section>
