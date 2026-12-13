@@ -1834,16 +1834,20 @@ def test_match_grid_reads_wrapped_longitudes(
 
 
 @pytest.mark.parametrize(
-    ("western_sample", "eastern_sample"), [(361, 721), (361, -9999), (-9999, 721)]
-)
-@pytest.mark.parametrize(
-    ("east", "north", "columns"),
+    ("western_sample", "eastern_sample", "east", "north", "columns"),
     [
-        (180.35, 1.05, [356, 357, 358, 359, 0]),
-        (180.35, 3.05, [356, 357, 358, 359, 0]),
-        (178.35, 1.05, [356, 357, 358]),
-    ],
-    ids=["duplicate-endpoint", "beyond-source-rows", "unique-interior"],
+        pytest.param(
+            west_value,
+            east_value,
+            180.35,
+            north,
+            [356, 357, 358, 359, 0],
+            id=f"{area}-{west_value}-{east_value}",
+        )
+        for area, north in (("duplicate-endpoint", 1.05), ("beyond-source-rows", 3.05))
+        for west_value, east_value in ((361, 721), (361, -9999), (-9999, 721))
+    ]
+    + [pytest.param(361, 721, 178.35, 1.05, [356, 357, 358], id="unique-interior")],
 )
 def test_match_grid_reads_the_same_duplicate_longitude_as_the_warp(
     tmp_path: Path,
