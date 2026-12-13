@@ -22,15 +22,17 @@ function sumTerms(terms) {
     return "(" + sumTerms(terms.slice(0, mid)) + "+" + sumTerms(terms.slice(mid)) + ")";
 }
 
-/** Capture the visible area's grid and included cutoffs in the ordinary calculator request.
+/** Compare each included raster at the map's resolution with its whole-layer or custom cutoff.
  * @param {Object} model Discovered calculator recipe with its immutable definition digest.
  * @param {Array<{source:Object,cutoff:number,atMost:boolean}>} rules Included comparisons in display order.
  * @param {{bounds:Object,pixelSize:number}} viewport Visible WGS84 extent and Web Mercator map pixel size in meters.
- * @param {string} requestId Stable idempotency key for this edit. @return {Object} Processing model submission.
+ * @param {string} requestId Stable idempotency key for this edit.
+ * @return {Object} Processing model submission.
+ * @throws {TypeError} If an included raster has no valid source identity.
  */
 export function heatMapSubmission(model, rules, viewport, requestId) {
     const terms = rules.map((rule, index) => comparison("r" + index, rule));
-    return calculatorRequest(model, rules.map(rule => rule.source), sumTerms(terms), viewport, requestId);
+    return calculatorRequest(model, {rasters: rules.map(rule => rule.source)}, sumTerms(terms), viewport, requestId);
 }
 
 /** Make an inclusive numeric comparison in the calculator's expression language.
@@ -40,12 +42,20 @@ function comparison(alias, rule) {
     return "(" + alias + (rule.atMost ? "<=" : ">=") + rule.cutoff + ")";
 }
 
-/** Bind raster variables and the formula to the same map-aligned calculator grid at every stage.
- * @param {Object} model Discovered model. @param {Object[]} sources Original or temporary source identities.
- * @param {string} expression Numeric formula using r0, r1, etc. @param {Object} viewport Captured extent and resolution.
- * @param {string} requestId Idempotency key. @return {Object} Ordinary Processing submission. */
-function calculatorRequest(model, sources, expression, viewport, requestId) {
-    const layers = sources.map((source, index) => ({alias: "r" + index, source: rasterSourceReference(source), resampling: "nearest"}));
+/** Sample the input rasters from their pyramids and reuse completed counts exactly on the same grid.
+ * @param {Object} model Discovered model.
+ * @param {{counts?:Object[],rasters?:Object[]}} inputs Aligned count rasters followed by sources to compare.
+ * @param {string} expression Numeric formula using r0, r1, etc.
+ * @param {import("../map-tiles.js").MapViewport} viewport Captured extent and resolution.
+ * @param {string} requestId Idempotency key.
+ * @return {Object} Ordinary Processing submission.
+ * @throws {TypeError} If a count or input raster has no valid source identity.
+ */
+function calculatorRequest(model, {counts = [], rasters = []}, expression, viewport, requestId) {
+    const layers = [...counts, ...rasters].map((source, index) => ({
+        alias: "r" + index, source: rasterSourceReference(source),
+        resampling: index < counts.length ? "nearest" : "overview",
+    }));
     return {model: {id: model.id, version: model.version, definitionSha256: model.definitionSha256},
         requestId, label: "Heat map", parameters: {}, utcOffsetMinutes: 0, inputs: {
             calculation: {layers, expression, grid: {kind: "custom", crs: "EPSG:3857",
@@ -103,7 +113,8 @@ export async function calculateHeatCounts(api, model, rules, viewport, previous,
     const index = reusable ? changedCutoff(rules, previous.rules) : -1;
     if (index !== -1) {
         const expression = "r0-" + comparison("r1", previous.rules[index]) + "+" + comparison("r1", rules[index]);
-        return run(calculatorRequest(model, [previous.source, rules[index].source], expression, viewport, crypto.randomUUID()));
+        const inputs = {counts: [previous.source], rasters: [rules[index].source]};
+        return run(calculatorRequest(model, inputs, expression, viewport, crypto.randomUUID()));
     }
     // Forty-eight comparisons, including negative literals, fit the calculator's 256-node expression limit.
     const batchSize = 48;
@@ -120,12 +131,12 @@ export async function calculateHeatCounts(api, model, rules, viewport, previous,
             for (let first = 0; first < sources.length; first += batchSize) {
                 const group = sources.slice(first, first + batchSize);
                 const formula = sumTerms(group.map((_, i) => "r" + i));
-                const result = await run(calculatorRequest(model, group, formula, viewport, crypto.randomUUID()));
+                const result = await run(calculatorRequest(model, {counts: group}, formula, viewport, crypto.randomUUID()));
                 partials.push(result.job); next.push(result.source);
             }
             sources = next;
         }
-        return await run(calculatorRequest(model, sources, sumTerms(sources.map((_, i) => "r" + i)), viewport, crypto.randomUUID()));
+        return await run(calculatorRequest(model, {counts: sources}, sumTerms(sources.map((_, i) => "r" + i)), viewport, crypto.randomUUID()));
     } finally { partials.forEach(release); }
 }
 
@@ -135,7 +146,7 @@ export async function calculateHeatCounts(api, model, rules, viewport, previous,
  * @param {(job:Object)=>void} release Retire an owned shading run. @return {Promise<{job:Object,source:Object}>} Ordinal category raster. */
 export function classifyHeatCounts(api, model, output, thresholds, signal, release) {
     const expression = sumTerms(thresholds.map(cutoff => comparison("r0", {cutoff, atMost: false})));
-    return runFormula(api, calculatorRequest(model, [output.source], expression, output.viewport, crypto.randomUUID()), signal, release);
+    return runFormula(api, calculatorRequest(model, {counts: [output.source]}, expression, output.viewport, crypto.randomUUID()), signal, release);
 }
 
 /** Style integer match counts and label their colors on one numeric scale.

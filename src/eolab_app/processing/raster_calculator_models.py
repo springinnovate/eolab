@@ -30,11 +30,15 @@ class RasterCalculatorSchema(BaseModel):
 
 
 class RasterFormulaLayer(RasterCalculatorSchema):
-    """Bind a formula alias to one raster file or dated observation and its resampling method."""
+    """Bind a formula alias to a raster or dated observation and a sampling method.
+
+    The "overview" method takes nearest samples from a pyramid level chosen for
+    the output resolution. Other methods operate on the original cells.
+    """
 
     alias: Alias
     source: RasterAnalysisSourceReference
-    resampling: Literal["nearest", "bilinear", "mode", "min", "max", "mean"]
+    resampling: Literal["nearest", "overview", "bilinear", "mode", "min", "max", "mean"]
 
 
 class MatchRasterGrid(RasterCalculatorSchema):

@@ -30,6 +30,7 @@ test("24 cutoff comparisons preserve absolute values, direction, and all sources
     assert.deepEqual(doc.inputs.area,{kind:"selectedArea",selectedBounds:viewport.bounds});
     assert.deepEqual(doc.inputs.calculation.grid,{kind:"custom",crs:"EPSG:3857",pixelSize:[250,250]});
     assert.deepEqual(doc.inputs.calculation.layers.map(r=>r.source),rows.map(r=>r.source));
+    assert.ok(doc.inputs.calculation.layers.every(layer => layer.resampling === "overview"));
     assert.match(doc.inputs.calculation.expression,/\(r3>=-5\)/);
     assert.match(doc.inputs.calculation.expression,/\(r23<=23\)/);
     const depths=[0];for(const c of doc.inputs.calculation.expression) depths.push(depths.at(-1)+(c==="("?1:c===")"?-1:0));
@@ -115,6 +116,7 @@ test("a single changed threshold reuses the aligned counts including on ties, an
     const next = rules.with(4, {...rules[4], cutoff:8, atMost:true});
     await calculateHeatCounts(api, model, next, viewport, previous, signal, ()=>{});
     assert.deepEqual(requests.at(-1).layers.map(layer => layer.source), [count.source, source(4)]);
+    assert.deepEqual(requests.at(-1).layers.map(layer => layer.resampling), ["nearest", "overview"]);
     assert.equal(requests.at(-1).expression, "r0-(r1>=4)+(r1<=8)");
     await calculateHeatCounts(api, model, next, {...viewport, pixelSize:500}, previous, signal, ()=>{});
     assert.equal(requests.at(-1).layers.length, 24);
@@ -134,12 +136,14 @@ test("a 300-layer count retires partial runs and GeoServer receives one category
     const count = await calculateHeatCounts(api, model, rules, viewport, null, signal, job=>released.push(job.jobId));
     assert.deepEqual(requests.slice(0,-1).map(req=>req.layers.length), [48,48,48,48,48,48,12]);
     assert.equal(requests.at(-1).layers.length,7);
+    assert.ok(requests.at(-1).layers.every(layer => layer.resampling === "nearest"));
     assert.equal(new Set(released).size,7); assert.ok(!released.includes(count.job.jobId));
     const {style,thresholds,legend} = heatMapStyle(300,136);
     assert.deepEqual(thresholds,[136,151,226,300]); assert.deepEqual(legend.labels,["136","300"]);
     assert.deepEqual(style.categories.map(c=>c.value),[1,2,3,4]);
     await classifyHeatCounts(api,model,{...count,viewport},thresholds,signal,()=>{});
     assert.deepEqual(requests.at(-1).layers.map(layer=>layer.source),[count.source]);
+    assert.equal(requests.at(-1).layers[0].resampling, "nearest");
     assert.match(requests.at(-1).expression,/r0>=300/);
 });
 

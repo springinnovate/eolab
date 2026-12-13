@@ -274,6 +274,60 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
     assert not list(tmp_path.rglob("polygon-mask.tif"))
 
 
+def test_map_scale_counts_use_pyramid_values_and_masks_before_projection(
+    tmp_path: Path,
+) -> None:
+    """Compare each zoom with the stored averages and the original nearest samples.
+
+    Args:
+        tmp_path: Directory for a geographic pyramid and Web Mercator results.
+    """
+    values = np.zeros((8, 8), dtype="float32")
+    values[::4, ::4] = 40
+    source = write_source(
+        tmp_path / "elevation.tif", values, transform=from_origin(0, 0.08, 0.01, 0.01)
+    )
+    mask = np.full(values.shape, 255, dtype="uint8")
+    mask[4:, 4:] = 0
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True), rasterio.open(source, "r+") as dst:
+        dst.write_mask(mask)
+        dst.build_overviews([2, 4], rasterio.enums.Resampling.average)
+    sources = RasterCalculatorSources({"a": source}, None)
+    # Each 4x4 patch has one 40. Its 2x2 averages are 10, 0, 0, 0 and
+    # its 4x4 average is exactly the inclusive cutoff of 2.5.
+    for method, factor in [
+        ("nearest", 4),
+        ("overview", 4),
+        ("overview", 2),
+        ("overview", 1),
+    ]:
+        size = 1120 * factor
+        request = RasterCalculatorRequest(
+            calculation=RasterFormulaInput(
+                layers=(
+                    RasterFormulaLayer(alias="a", source=SOURCE, resampling=method),
+                ),
+                expression="a>=2.5",
+                grid=CustomRasterGrid(
+                    kind="custom", crs="EPSG:3857", pixelSize=(size, size)
+                ),
+            ),
+            selectedBounds=Wgs84Bounds(west=0, south=0, east=0.08, north=0.08),
+        )
+        plan = plan_calculator_grid(
+            sources, QueuedRasterCalculator(request=request, polygonArea=None)
+        )
+        directory = tmp_path / f"{method}-{factor}"
+        directory.mkdir()
+        result = calculate_raster(sources, plan, directory, RasterAggregateLimits())
+        expected = np.zeros((8 // factor, 8 // factor))
+        if method == "overview":
+            expected[:: 4 // factor, :: 4 // factor] = 1
+        expected[4 // factor :, 4 // factor :] = np.nan
+        with rasterio.open(directory / result.filename) as output:
+            np.testing.assert_array_equal(output.read(1), expected)
+
+
 def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
     """Recalculate only an exposed block and retain empty coverage across attempts.
 
@@ -2590,6 +2644,10 @@ def test_published_raster_keeps_reference_longitudes(
     ("method", "pixel_size", "source_left", "expected"),
     [
         ("nearest", 0.02, 0, [[6, 12], [7, 16]]),
+        ("overview", 0.02, 0, [[6, 12], [7, 16]]),
+        # No pyramid. A virtual 1x1 sample at the source center gives 4.
+        # Warping the original directly to the shifted output center gives 3.
+        ("overview", 0.04, 0.004, [[4]]),
         ("mean", 0.02, 0, [[3, 9], [4, 7]]),
         ("min", 0.02, 0, [[2, 8], [3, 4]]),
         ("max", 0.02, 0, [[6, 12], [7, 16]]),

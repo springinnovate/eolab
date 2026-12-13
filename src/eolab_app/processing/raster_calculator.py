@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from functools import cache
 import json
-from math import isfinite, tau
+from math import ceil, isfinite, tau
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -67,6 +67,7 @@ from eolab_app.raster import source_contract
 from eolab_app.raster.bounded_window import project_polygons_to_output_grid
 from eolab_app.raster.geotiff_crs import GeoTiffReader
 from eolab_app.raster.models import CatalogRasterRequest, Wgs84Bounds
+from eolab_app.raster.source_access import describe_projected_grid
 from eolab_app.raster.source_models import (
     RasterAnalysisSourceReference,
     TemporalRasterSelection,
@@ -194,7 +195,10 @@ def queue_raster_calculator(
 def _tile_identity(
     context: OperationContext, request: RasterCalculatorRequest
 ) -> list[object] | None:
-    """Identify a pointwise, nearest-neighbor calculation on a fixed map grid.
+    """Identify pointwise native or pyramid samples on a fixed map grid.
+
+    The serialized layer methods distinguish the two. Pyramid selection depends
+    only on the source and grid resolution, so a pan can reuse the same samples.
 
     Args:
         context: Worker-authorized inputs with their admitted catalog metadata.
@@ -210,7 +214,10 @@ def _tile_identity(
         request.selectedBounds is None
         or not isinstance(grid, CustomRasterGrid)
         or grid.crs != "EPSG:3857"
-        or any(layer.resampling != "nearest" for layer in calculation.layers)
+        or any(
+            layer.resampling not in {"nearest", "overview"}
+            for layer in calculation.layers
+        )
         or any(node.op in AREA_FUNCTIONS for node in walk(calculation.formula))
     ):
         return None
@@ -478,6 +485,89 @@ def _native_grid_offset(
     return None
 
 
+def _open_calculator_overview(
+    source: rasterio.io.DatasetReader,
+    grid: RasterGrid,
+    path: Path,
+    readers: ExitStack,
+) -> rasterio.io.DatasetReader:
+    """Open a pyramid level before GDAL expands output blocks into source windows.
+
+    Measure the input cells at the source center so overlapping requests at one
+    scale select the same level. Use the coarsest level with enough samples on
+    both axes. For missing or shallow pyramids, a nearest-neighbor virtual level
+    keeps the warp near the output resolution without copying the raster.
+
+    Args:
+        source: Authorized GeoTIFF with its original grid and validity metadata.
+        grid: Output resolution and coordinate system for the calculation.
+        path: Private virtual raster filename for this input and attempt.
+        readers: Calculation scope that closes the view before scratch cleanup.
+
+    Returns:
+        The original reader at fine scales or an aligned virtual source with
+        the selected values and mask at a coarser scale.
+
+    Raises:
+        ValueError: The source pixel size cannot be projected.
+        RasterioError: GDAL cannot open the source or create the virtual level.
+    """
+    from osgeo import gdal
+
+    x_size, y_size = describe_projected_grid(
+        source, grid.crs.to_wkt(version="WKT2_2019")
+    ).pixelSize
+    columns = ceil(source.width * x_size / grid.transform.a)
+    rows = ceil(source.height * y_size / -grid.transform.e)
+    if columns >= source.width and rows >= source.height:
+        return source
+
+    try:
+        with gdal.ExceptionMgr(), gdal.Open(source.name) as dataset:
+            band = dataset.GetRasterBand(1)
+            level: int | str = "NONE"
+            width, height = source.width, source.height
+            # Rounded reduction factors can misrepresent the last row or column.
+            for index in reversed(range(band.GetOverviewCount())):
+                overview = band.GetOverview(index)
+                if overview.XSize < columns or overview.YSize < rows:
+                    continue
+                if (
+                    MaskFlags.per_dataset in source.mask_flag_enums[0]
+                    and not overview.GetMaskFlags() & gdal.GMF_PER_DATASET
+                ):
+                    continue
+                level = index
+                width, height = overview.XSize, overview.YSize
+                break
+            # A complete pyramid normally halves each dimension at every step.
+            # Decimate virtually only when another full step is missing.
+            if width > 2 * columns:
+                width = columns
+            if height > 2 * rows:
+                height = rows
+            if (width, height) == (source.width, source.height):
+                return source
+            # Pin the same level for the value band and its mask when the
+            # validity VRT reopens the file later by name.
+            with gdal.Translate(
+                str(path),
+                dataset,
+                format="VRT",
+                overviewLevel=level,
+                width=width,
+                height=height,
+                resampleAlg="nearest",
+                outputSRS=source.crs.to_wkt(version="WKT2_2019"),
+            ):
+                pass
+    except RuntimeError as error:
+        raise rasterio.errors.RasterioError(
+            "Could not open the raster pyramid"
+        ) from error
+    return readers.enter_context(rasterio.open(path))
+
+
 def _calculator_tile_reader(
     source: rasterio.io.DatasetReader,
     resampling: Resampling,
@@ -488,7 +578,7 @@ def _calculator_tile_reader(
     """Read matching native cells directly and open one GDAL view for any other tiles.
 
     Args:
-        source: Authorized original raster, kept open for both formula passes.
+        source: Original raster or selected pyramid view, open for both formula passes.
         resampling: Method selected for this input.
         grid: Output grid on which tile windows are addressed.
         vrt_path: Attempt-owned filename for the native-grid validity view.
@@ -772,6 +862,9 @@ def calculate_raster(
 ) -> RasterCalculatorArtifact:
     """Evaluate the masked raster formula and publish a verified Cloud Optimized GeoTIFF.
 
+    Each binding selects original cells or a pyramid level before alignment.
+    Record the requested method and the original band's units in provenance.
+
     Args:
         sources: Authorized original files and polygon selection.
         spec: Prepared grid and accepted formula settings.
@@ -781,6 +874,8 @@ def calculate_raster(
         Completed, verified primary result and its valid-cell count.
     Raises:
         ProcessingError: If the area, arithmetic, or completed result is invalid.
+        ValueError: If an input resolution cannot be projected.
+        RasterioError: If an input, virtual view or result cannot be read or written.
         OSError: If a raster or attempt file cannot be read or written.
     """
     grid = RasterGrid(
@@ -799,10 +894,7 @@ def calculate_raster(
     calculation = spec.inputs.calculation
     names = referenced_rasters(calculation)
     inputs = {
-        layer.alias: (
-            sources.rasters[layer.alias],
-            Resampling["average" if layer.resampling == "mean" else layer.resampling],
-        )
+        layer.alias: (sources.rasters[layer.alias], layer.resampling)
         for layer in calculation.layers
         if layer.alias in names
     }
@@ -815,16 +907,24 @@ def calculate_raster(
         ExitStack() as readers,
     ):
         scratch = Path(temporary)
-        for index, (alias, (path, method)) in enumerate(inputs.items()):
+        for index, (alias, (path, sampling)) in enumerate(inputs.items()):
             source = readers.enter_context(GeoTiffReader(path))
-            rasters[alias] = _calculator_tile_reader(
-                source, method, grid, scratch / f"input-{index}.vrt", readers
-            )
             encodings[alias] = {
                 "scale": str(source.scales[0]),
                 "offset": str(source.offsets[0]),
                 "unit": source.units[0],
             }
+            if sampling == "overview":
+                input_raster = _open_calculator_overview(
+                    source, grid, scratch / f"overview-{index}.vrt", readers
+                )
+                method = Resampling.nearest
+            else:
+                input_raster = source
+                method = Resampling["average" if sampling == "mean" else sampling]
+            rasters[alias] = _calculator_tile_reader(
+                input_raster, method, grid, scratch / f"input-{index}.vrt", readers
+            )
         polygon_mask = readers.enter_context(
             temporary_polygon_mask(
                 grid,
