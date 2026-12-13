@@ -940,9 +940,18 @@ def test_scan_continues_after_an_invalid_geotiff(tmp_path: Path) -> None:
     assert catalog_database.search_count_cache_invalidations == 2
 
 
-def test_scan_reports_null_geometry_before_catalog_write(tmp_path: Path) -> None:
-    """Treat an empty dataset as one failure instead of rejecting its batch."""
+def test_scan_reports_each_invalid_shapefile_and_writes_the_raster(
+    tmp_path: Path,
+) -> None:
+    """Isolate three shapefile failures while admitting the valid raster.
+
+    Args:
+        tmp_path: Mounted directory containing all four logical datasets.
+    """
     write_shapefile(tmp_path / "empty.shp", write_feature=False)
+    (tmp_path / "incomplete.shp").touch()
+    write_shapefile(tmp_path / "nested" / "corrupt.shp")
+    (tmp_path / "nested" / "corrupt.dbf").write_bytes(b"not a dBASE table")
     write_geotiff(tmp_path / "valid.tif")
     catalog_writer = RecordingCatalogWriter()
     scan_manager = ScanManager(
@@ -956,6 +965,7 @@ def test_scan_reports_null_geometry_before_catalog_write(tmp_path: Path) -> None
     )
 
     async def run_scan() -> dict[str, Any]:
+        """Return the terminal status of the concurrent scan."""
         await scan_manager.start()
         while scan_manager.status()["state"] in {"discovering", "scanning"}:
             await asyncio.sleep(0.01)
@@ -964,23 +974,24 @@ def test_scan_reports_null_geometry_before_catalog_write(tmp_path: Path) -> None
     status = asyncio.run(run_scan())
 
     assert status["state"] == "completed"
-    assert status["sourceDatasetsDiscovered"] == 2
-    assert status["sourceDatasetsProcessed"] == 2
+    assert status["sourceDatasetsDiscovered"] == 4
+    assert status["sourceDatasetsProcessed"] == 4
     assert status["catalogItemsWritten"] == 1
-    assert status["failed"] == 1
-    assert status["errors"] == [
-        {
-            "path": "empty.shp",
-            "error": (
-                "Spatial dataset has no footprint; only explicitly described nonspatial Items may omit geometry"
-            ),
-        }
-    ]
-    assert all(
-        item["geometry"] is not None
-        for batch in catalog_writer.write_session.item_batches
-        for item in batch
+    assert status["failed"] == len(status["errors"]) == 3
+    errors = {entry["path"]: entry["error"] for entry in status["errors"]}
+    assert errors["empty.shp"] == (
+        "Spatial dataset has no footprint; only explicitly described nonspatial Items may omit geometry"
     )
+    assert (
+        errors["incomplete.shp"]
+        == "Shapefile is missing required components: .dbf, .prj, .shx"
+    )
+    assert "corrupt.dbf" in errors["nested/corrupt.shp"]
+    (item,) = [
+        item for batch in catalog_writer.write_session.item_batches for item in batch
+    ]
+    assert item["properties"]["title"] == "valid.tif"
+    assert item["geometry"] is not None
 
 
 def test_scan_combines_multiple_directories_under_one_mount(tmp_path: Path) -> None:
@@ -1472,71 +1483,6 @@ def test_catalog_delete_failure_rolls_back_reconciliation(
     assert status["reconciliation"]["missing"] == 1
     assert status["reconciliation"]["removed"] == 0
     assert item_key in catalog_writer.write_session.items
-
-
-def test_scan_continues_after_an_incomplete_shapefile(tmp_path: Path) -> None:
-    """Report one logical vector error while cataloging other datasets."""
-    write_geotiff(tmp_path / "valid.tif")
-    (tmp_path / "incomplete.shp").touch()
-    catalog_writer = RecordingCatalogWriter()
-    scan_manager = ScanManager(
-        tmp_path,
-        (tmp_path,),
-        catalog_writer,
-        RecordingCatalogDatabase(catalog_writer),
-        LocalReadSlots(2),
-        2,
-        100,
-    )
-
-    async def run_scan() -> dict[str, Any]:
-        await scan_manager.start()
-        while scan_manager.status()["state"] in {"discovering", "scanning"}:
-            await asyncio.sleep(0.01)
-        return scan_manager.status()
-
-    status = asyncio.run(run_scan())
-
-    assert status["state"] == "completed"
-    assert status["sourceDatasetsDiscovered"] == 2
-    assert status["sourceDatasetsProcessed"] == 2
-    assert status["catalogItemsWritten"] == 1
-    assert status["failed"] == 1
-    assert status["errors"] == [{
-        "path": "incomplete.shp",
-        "error": "Shapefile is missing required components: .dbf, .prj, .shx",
-    }]
-
-
-def test_scan_continues_after_an_unreadable_shapefile(tmp_path: Path) -> None:
-    """Reject a corrupt attribute table even when geometry remains readable."""
-    write_geotiff(tmp_path / "valid.tif")
-    write_shapefile(tmp_path / "corrupt.shp")
-    (tmp_path / "corrupt.dbf").write_bytes(b"not a dBASE table")
-    catalog_writer = RecordingCatalogWriter()
-    scan_manager = ScanManager(
-        tmp_path,
-        (tmp_path,),
-        catalog_writer,
-        RecordingCatalogDatabase(catalog_writer),
-        LocalReadSlots(2),
-        2,
-        100,
-    )
-
-    async def run_scan() -> dict[str, Any]:
-        await scan_manager.start()
-        while scan_manager.status()["state"] in {"discovering", "scanning"}:
-            await asyncio.sleep(0.01)
-        return scan_manager.status()
-
-    status = asyncio.run(run_scan())
-
-    assert status["state"] == "completed"
-    assert status["catalogItemsWritten"] == 1
-    assert status["failed"] == 1
-    assert status["errors"][0]["path"] == "corrupt.shp"
-    assert status["errors"][0]["error"]
 
 
 def test_scan_continues_after_item_finalization_failure(
