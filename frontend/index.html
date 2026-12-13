@@ -1873,11 +1873,8 @@
           </button>
         </header>
         <div id="ask-greeting" hidden>
-          <h2>What would you like to know?</h2>
-          <p>Ask about your map or try a question below.</p>
-          <button type="button" class="secondary-button">How do I read a raster histogram?</button>
-          <button type="button" class="secondary-button">How can I compare two areas?</button>
-          <button type="button" class="secondary-button">How can I check a single pixel?</button>
+          <h2>What would you like to map, measure, or compare?</h2>
+          <p>Ask which datasets cover your study area, how to use the analytical tools in EOLabs, or what conclusions the data support.</p>
         </div>
         <div id="ask-answer-nav" role="group" aria-label="Navigate answers" hidden>
           <button id="ask-prev" type="button" title="Previous answer" aria-label="Previous answer">
@@ -1905,12 +1902,14 @@
           <button id="ask-retry" type="button" class="secondary-button" hidden>Check access again</button>
           <form id="ask-form" hidden>
             <label for="ask-question">Your question</label>
-            <textarea id="ask-question" rows="2" maxlength="4000" placeholder="Ask about this map…" required></textarea>
-            <button id="ask-send" type="submit" class="secondary-button">Ask</button>
+            <textarea id="ask-question" rows="2" maxlength="4000" placeholder="Enter your question…" required></textarea>
+            <button id="ask-send" type="submit" class="secondary-button" aria-label="Send question" title="Send question">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+            </button>
             <button id="ask-cancel" type="button" class="secondary-button" hidden>Cancel</button>
           </form>
           <button id="ask-resize" type="button" aria-label="Resize Ask EOLabs with the arrow keys" title="Drag to resize or use the arrow keys">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10V4h6m-6 0 16 16m-6 0h6v-6"/></svg>
+            <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14 14 2M7 14l7-7m-2 7 2-2"/></svg>
           </button>
         </footer>
       </section>
