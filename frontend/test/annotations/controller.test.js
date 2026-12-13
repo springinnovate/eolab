@@ -723,7 +723,7 @@ test("recovered filter notices belong to their layers and clear when a filter is
     }
 });
 
-test("action and export errors open the panel while draft errors stay in the map editor", async () => {
+test("action and download errors open the panel while draft errors stay in the map editor", async () => {
     const annotations = controller();
     annotations.perform(() => { throw new Error("Layer limit reached"); });
     assert.equal(annotations.panel.open, true);
@@ -731,7 +731,7 @@ test("action and export errors open the panel while draft errors stay in the map
     annotations.panel.open = false;
     await annotations.exportGeoJSONFile("missing-layer");
     assert.equal(annotations.panel.open, true);
-    assert.match(annotations.fileStatus.textContent, /Cannot export GeoJSON/);
+    assert.equal(annotations.fileStatus.textContent, "Couldn’t download polygons as GeoJSON. This polygon layer no longer exists.");
     annotations.panel.open = false;
     const layer = annotations.model.createLayer();
     annotations.model.beginPolygon(layer.id);

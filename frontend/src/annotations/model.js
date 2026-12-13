@@ -183,7 +183,7 @@ export class AnnotationModel {
             polygons: imported.polygons.map(polygon => ({ ...structuredClone(polygon), id: this.newId() })) };
         const document = { version: 1, layers: [layer, ...this.layers] };
         if (new TextEncoder().encode(JSON.stringify(document)).byteLength > MAX_ANNOTATION_DOCUMENT_BYTES) {
-            throw new Error("Import would exceed the 8 MiB polygon storage limit. Export and remove an existing layer first.");
+            throw new Error("Import would exceed the 8 MiB polygon storage limit. Download the polygons from an existing layer, then remove that layer.");
         }
         this.layers.unshift(layer);
         return layer;
@@ -203,7 +203,7 @@ export class AnnotationModel {
                 ? {...existing, polygons: layer.polygons, drawingSource: layer.drawingSource} : existing) : this.layers;
         const document = {version: 1, layers: [layer, ...remaining]};
         if (new TextEncoder().encode(JSON.stringify(document)).byteLength > MAX_ANNOTATION_DOCUMENT_BYTES) {
-            throw new Error("Adding this layer would exceed the 8 MiB polygon storage limit. Export and remove another layer first.");
+            throw new Error("Adding this layer would exceed the 8 MiB polygon storage limit. Download the polygons from an existing layer, then remove that layer.");
         }
     }
 

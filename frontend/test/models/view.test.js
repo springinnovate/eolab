@@ -232,7 +232,7 @@ test("tool rows and run cards retain native buttons and focus without rewriting 
     assert.equal(cardAttributes.mock.callCount(), 0, "search must leave the hidden run button untouched");
     assert.equal(h.doc.activeElement, h.view.elements.query);
     assert.equal(libraryButton.type, "button");
-    assert.equal(libraryButton.getAttribute("aria-label"), `Set up ${model.title}`);
+    assert.equal(libraryButton.getAttribute("aria-label"), model.title);
     libraryButton.dispatchEvent(new Event("click"));
     assert.deepEqual(h.actions, [["Run", run.jobId], ["Choose", model]]);
 });
@@ -259,7 +259,8 @@ test("the period map leads Time series without changing discovery order or selec
     assert.equal(h.view.elements["library-status"].textContent, "No matching tools.");
     h.state.query = ""; h.view.render(h.state);
     const choose = h.view.elements["library-items"].querySelector("button");
-    assert.equal(choose.getAttribute("aria-label"), `Set up ${periodName}`);
+    assert.equal(choose.getAttribute("aria-label"), periodName);
+    assert.equal(choose.getAttribute("aria-describedby"), choose.querySelector("small").id);
     choose.dispatchEvent(new Event("click"));
     assert.deepEqual(h.actions, [["Choose", period]]);
 });
