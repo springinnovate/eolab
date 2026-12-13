@@ -593,6 +593,10 @@
         check(!document.querySelector("#models-library").hidden && document.activeElement === heading,
           "Starting a data tool reopened the previous run history");
         const choose = document.querySelector("#models-library-items button");
+        const minTarget = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+        const search = document.querySelector("#models-query");
+        check(search.getBoundingClientRect().height >= minTarget && isReachable(search),
+          "Data tools search must be reachable and large enough for the current pointer");
         const diagram = choose.querySelector(".models-diagram");
         check(diagram?.getBBox().width > 80 && diagram.getBoundingClientRect().width === 90,
           "The combined-area example must load at the reviewed size");
@@ -622,7 +626,6 @@
         check(destination?.textContent === "Back to " + model.title, "Back must identify the exact return destination for assistive technology");
         const chooser = document.querySelector("#map-tool-chooser"), hide = document.querySelector("#toggle-map-inspection-dock");
         const [chooseBox, backBox, hideBox] = [chooser, previous, hide].map(button => button.getBoundingClientRect());
-        const minTarget = matchMedia("(pointer: coarse)").matches ? 44 : 32;
         check(chooser.textContent.trim() === "Choose a tool" && chooseBox.right <= backBox.left && backBox.right <= hideBox.left &&
           Math.min(chooseBox.bottom, backBox.bottom, hideBox.bottom) > Math.max(chooseBox.top, backBox.top, hideBox.top) &&
           [chooseBox, backBox, hideBox].every(box => box.height >= minTarget && box.width >= minTarget),
