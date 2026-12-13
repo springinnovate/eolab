@@ -64,11 +64,16 @@ when the format helps identify it.
 
 **Downloading a raster**
 
-Use **Download raster** in the tools list. In a raster's layer menu, the
-layer supplies the context for **Download**. In the download window,
-**Visible map area** means the area in view when it opened. **Entire raster** covers
-the full extent at the original resolution. Use **Prepare GeoTIFF** to start
-the work and **Download GeoTIFF** when the file is ready.
+- In **Map layers**, open a raster's **More actions** menu and choose
+  **Download**. The download window offers **Visible map area** (the area
+  in view when the window opened), **Entire raster**, **Sampling box** and
+  **Selected polygons**.
+- In **Choose a tool**, **Download raster** offers **Sampling box**,
+  **Entire raster** and **Polygon layer**.
+
+Both paths use **Prepare GeoTIFF** to start the work and **Download GeoTIFF**
+when the file is ready. **Entire raster** covers the full extent at the
+original resolution.
 
 **Editing field labels**
 
@@ -89,10 +94,10 @@ leave the layer unchanged.
 | **Raster** | A grid of pixels. Name the value and unit a pixel represents. |
 | **Vector layer** | A set of features. A **feature** is one point, line or polygon. A **field** holds an attribute such as population. |
 
-- **Add to map** adds a layer. **On map** means the layer is already in the list,
-  even when hidden. **Show on map** displays a chosen observation or result.
-  **Show all** and **Hide all** change visibility. **Remove from map**
-  takes the layer out of the list.
+- Use **Add to map** for a source layer and **Show on map** for a chosen
+  observation or tool result. In the Catalog, **On map** means the layer is
+  already in the list, even when hidden. **Show all** and **Hide all**
+  change visibility. **Remove from map** takes the layer out of the list.
 - **Duplicate layer** makes another map entry. **Rename layer** changes its
   label. **Restore original name** brings the source name back. Name the
   ordering rule in **Sort layers**, as in **Sort by layer type**.
@@ -104,8 +109,9 @@ leave the layer unchanged.
 - **Back** returns to the previous task. **Close** dismisses a window.
   **Cancel** stops the current action. **Undo** reverses a completed change.
   Say what someone can recover and how long the option lasts when it expires.
-- Name what gets updated. **Refresh results** repeats the search.
-  **Refresh dates** checks which observations are available for a dataset.
+- Name what gets updated. **Refresh results** repeats the Catalog search
+  and refreshes available dates for time series on the map and in open tools.
+  **Refresh dates** checks available observations for one dataset.
   **Refresh list** updates **Shared layers**. **Refresh runs** updates run
   history. **Reload map** loads the map again.
 
@@ -119,7 +125,7 @@ explain the gesture, the area or the question it answers.
 | **Inspect point** | Click to read pixel values and find features at that location. |
 | **Raster histogram** | Sample around a clicked location or inside selected polygons. |
 | **Lasso features** | Draw around features in one vector layer. |
-| **Heat map** | See where important features overlap across layers. |
+| **Heat map** | See how many rasters meet their cutoffs at each location. |
 | **Raster statistics** | Compare pixel values or area statistics across rasters and dates. |
 | **Vector layer statistics** | Summarize a numeric field or analyze filtered features. |
 
@@ -130,9 +136,10 @@ between features at that location.
 Call the tool **Heat map**. Use **Heat map mode** while it changes how the map
 works, with **Edit cutoffs** and **Exit heat map** available. Explain a
 **match** as a raster meeting its cutoff at that location. **Default cutoff**
-sets a percentile for each raster. **Minimum matches** sets how many rasters
-must qualify for a location to be shaded. Distinguish zero matches from
-missing data, which leaves the location unshaded.
+sets a common percentile. People can override it for individual rasters.
+**Minimum matches** sets the fewest matches to show. Distinguish zero matches
+from missing data, which leaves the location unshaded. **Reference layers**
+show vector features for context. Only rasters count toward the total.
 
 ## Areas and selections
 
@@ -146,19 +153,27 @@ form one analysis area.
 | **Sampling box** | The square centered on the clicked location. Give **Box width** in km. |
 | **Visible map area** | The area in view. Say when EOLab captures it if the person can move the map afterward. |
 | **Entire raster** | The raster's full extent, including the part beyond the screen. |
-| **Selected polygons** | The chosen shapes in the named **Polygon layer**. Show the count when known, as in **Selected polygons (8)**. |
+| **Selected polygons** | The polygons picked or lassoed in the chosen **Polygon layer**. Give the sampled layer's count, as in **Selected polygons (8)**. |
 | **Matching features** | The features that meet the layer's filter. |
 | **Whole layer** | All features in the layer, including those outside a filter or selection. |
 
+When the person uses a drawing directly, the histogram can sample every
+polygon matching its filter. Say **all matching polygons** in that case.
+When several layers are available, distinguish the total available across
+layers from the count used for the chosen layer.
+
 A **filter** sets criteria. A **selection** identifies particular features.
-A lasso selects whole features that intersect the outline and pass the filter.
+A lasso selects whole features that intersect the enclosed area and pass
+the filter.
 **Replace**, **Add** and **Remove** change membership. **Undo** restores
 the previous selection. **Clear selection** clears the chosen features.
 **Clear filter** removes the criteria. In **Filtered layers**, use
 **Edit filter** for the criteria and **Zoom to filtered features** for their extent.
 
-Use **Lasso active** to mark the target layer. Show the total selected
-separately from how many fell inside or crossed the last outline. Use
+Use **Lasso active** to mark the target layer. Show the selected total
+separately from the matches on the last lasso. For **Add** and **Remove**,
+give the number that changed, as in “2 matched · 1 added · 1 already selected.”
+Give counts for features fully inside the lasso when available. Use
 **Inspect one feature** for a single member, **Analyze selected features**
 for the set and **Compare features** for a comparison.
 
@@ -182,9 +197,11 @@ that distinction into the table, chart and file.
   explains how to read it.
 - Give **Opacity** as a percentage in controls and validation messages.
   State the scale in file instructions when the CSV uses values from 0 to 1.
-- Use **NoData** for missing raster data, **Unmapped values** for valid
-  values outside the defined categories and **No value** for a missing
-  field value. Treat zero as a number and transparency as a display choice.
+- For rasters, use **NoData** for missing data and **Unmapped values** for
+  valid pixel values outside the defined categories. For vector layers,
+  use **Other** for values outside the listed categories and **No value**
+  for a missing field value. Treat zero as a number and transparency as a
+  display choice.
 
 ## Charts and dates
 
@@ -196,10 +213,13 @@ Use **Summary** for the main result, **Table** for the underlying rows and
   compare results. A short label like **Rainfall · May 2024 (mm)** works
   when the surrounding panel already identifies the dataset. Keep two
   measurements distinguishable even when they share a date.
-- In the **Timeline**, an **Observation** is one measurement at a date or
-  time. A **Time range** covers a period. **Statistic per pixel** explains
-  how observations become a single map. Label time boundaries **Start (UTC)**
-  and **End (UTC)** when the inputs use UTC.
+- In the **Timeline**, an **Observation** can be a snapshot or a value for a
+  period, such as monthly rainfall. A **Time range** covers a series of
+  observations. **Statistic per pixel** explains how they become a single map.
+  Use **Start (UTC)** and **End (UTC)** for ordinary ranges. When people
+  choose observations by their period end times, use **First period end (UTC)**
+  and **Last period end (UTC)**. Explain that each period covers the time
+  from its start up to, but excluding, its end.
 - Use the precision the data supports. Include units on axes, table headings
   and inputs. Write **12 mm**, **3.5 km**, **42 ha**, **80%** and
   **95th percentile**. Match the unit to the quantity, such as runoff depth
@@ -240,10 +260,15 @@ or linking to a tool.
 | Area statistics over time | Export area statistics over time (CSV) |
 
 Explain what goes in, what comes out and what affects interpretation.
-For example, **Ecosystem condition** gives a **similarity score from 0 to 1**
-relative to reference conditions. For a reference-site mask, say that 1
-includes a cell and 0 and NoData exclude it. For **Raster calculator**, say
-which output grid and resampling method the calculation uses.
+For **Raster calculator**, name the output grid and resampling method.
+**Ecosystem condition** gives a **similarity score from 0 to 1** relative
+to reference conditions. Identify the mask by its purpose and source.
+
+- **Uploaded reference mask** — 1 marks a reference site. Zero and NoData
+  exclude a cell.
+- **Catalog reference raster** — every valid, finite, nonzero value inside
+  the analysis area marks a reference site, including negative values.
+- **Output mask** — EOLab calculates scores only where the mask equals 1.
 
 ## Runs
 
@@ -254,14 +279,14 @@ the scope of a queue count.
 | Action | Effect to describe |
 | --- | --- |
 | **Resume tool setup** | Return to the inputs being edited. |
-| **Check run** | Find out whether a request with those inputs started when confirmation was interrupted. |
+| **Check run** | Resend the original request. EOLab returns the existing run or starts one if the original request was lost. |
 | **Duplicate with changes** | Start a new setup using an earlier run's inputs. |
 | **Rename run** | Change the name that identifies this run in history. |
 | **Show on map** · **Download** | Display a result as a layer or get its file. |
 | **Download definition** · **Download run record** | Get the tool definition or the record of this particular run. |
 | **Cancel run** | Request that active work stop. |
 | **Keep for at least 7 days from today** | Give the minimum retention period and the day it counts from. |
-| **Delete run and results** | Name both the history entry and the files being deleted. |
+| **Delete run and results** | Delete one run and its files, including outputs on the map. Offer **Undo** for 30 seconds. |
 | **Delete my finished runs** | Explain permanent deletion for this browser session, including results on the map. Active runs continue. |
 
 During setup, **Run name** identifies the run. **Use tool name** fills in
@@ -280,21 +305,24 @@ Use **Deleted** after removal.
   each shape. Distinguish unfinished edits from saved polygons. Say
   **on this device** when that is where the copy lives. Offer
   **Download polygons** before someone removes their only copy.
-- Name the scope of **Download polygons** and **Share layer link** for a
-  drawing. Both include all saved polygons, including those hidden by a
-  filter. A download gives the person a GeoJSON file. A layer link gives
-  anyone with the link read access. The browser that created the saved
-  drawing keeps editing rights.
-- Use **Shared layers** for collaboration. **Invite contributors** and
-  **Copy join code** help people join a layer. Label the value **Join code**.
-  Explain that contributors can see everyone's saved polygons and edit their own.
+- **Download polygons** gives the person a GeoJSON file with all saved
+  polygons, including those hidden by a filter.
+- Explain what **Share layer link** allows. For a personal drawing, anyone
+  with the link can read all saved polygons, including hidden ones. The
+  browser that created the drawing keeps editing rights.
+- For a collaborative layer, **Share layer link** is an invitation. People
+  can view saved contributions and join to draw. Each contributor edits
+  their own polygons. Use **Shared layers**, **Invite contributors** and
+  **Copy join code** for collaboration. Label the value **Join code**.
 - **Publish map** creates a map for visitors. **Visitor access** sets what
-  they can use. Give visitors the **Shared map link**. Explain who can edit
-  with the **Private edit link** and who will see changes before the editor
-  chooses **Save changes for everyone**.
-- In **Planning**, a **planning tool** defines the choices, a **scenario**
-  groups proposed changes and an **intervention** records a change to a
-  parcel. Use **Save planning tool**, **Open scenario** and **Save intervention**.
+  they can use. Give visitors the **Shared map link**. Explain that the
+  **Private edit link** lets someone edit the published map. Drawings keep
+  their own editing permissions. Say who will see the changes before the
+  editor chooses **Save changes for everyone**.
+- In **Planning**, a **planning tool** defines the available choices.
+  An **intervention** is one choice, such as planting trees. A **scenario**
+  records which intervention, if any, is assigned to each parcel. Use
+  **Save planning tool**, **Open scenario** and **Save intervention**.
 
 ## Access and administration
 
@@ -304,9 +332,10 @@ Use **Enter access key** to open the form and **Use key** to submit it.
 Spell out the full effect of **Forget all access keys in this browser**.
 
 Use **Your uploads** for files the person has supplied. Explain who can see
-the data, where it is stored and when it expires. For example, **Edit geometry**
-changes a copy. **Save changes** keeps it in this browser's private uploads
-for seven days. Name the object being removed, whether it is a map layer,
+the data, where it is stored and when it expires. In **Edit geometry**,
+each time someone chooses **Save changes**, EOLab stores a new private copy
+of the whole layer on the server for seven days. Only the uploading browser
+can access it. Name the object being removed, whether it is a map layer,
 an upload or a field.
 
 Give operators the precise operation and target. **Scan folders** checks
@@ -319,9 +348,13 @@ key from one that supports analysis only and one that failed to load.
 
 ## Ask EOLab
 
-Open with **What would you like to map, measure, or compare?** Use
+When access is granted, open a new conversation with
+**What would you like to map, measure, or compare?** Use
 **Enter your question…** in the field and **Send question** on the action.
 **Waiting for an answer…** covers the wait until the answer starts.
+
+When a key is required, show “Ask EOLab requires an access key.”
+Offer **Enter access key**. If the access check fails, offer **Check access again**.
 
 Lead with the answer or a specific question that clarifies the request.
 Name the datasets, area and dates behind a recommendation. Use the same
@@ -357,7 +390,8 @@ the following before publishing.
   Start the accessible name with the visible label and add context for
   repeated controls, as in **Edit filter** and **Edit filter for Rainfall**.
   Give icon buttons an action such as **Close Ask EOLab**. Explain the
-  effect of a shortcut when it matters. For example, **Esc** returns to
-  **Pan map** and keeps the last completed selection.
+  effect of a shortcut when it matters. For example, with **Lasso features**
+  active and focus on the map, **Esc** returns to **Pan map** and keeps the
+  last completed selection.
 - Do the result, chart, table and downloaded file agree on names, units,
   dates and which data they include?
