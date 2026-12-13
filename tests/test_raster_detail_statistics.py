@@ -131,17 +131,17 @@ class _NativeBlockDataset:
         ].copy()
 
 
-@pytest.fixture
-def overview_path(tmp_path: Path) -> Path:
+@pytest.fixture(scope="module")
+def overview_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Create an integer raster whose pixel values identify their native positions.
 
     Args:
-        tmp_path: Directory for the tiled GeoTIFF.
+        tmp_path_factory: Allocates storage for the shared overview pyramid.
 
     Returns:
         Original raster with three embedded nearest-neighbor overviews.
     """
-    path = tmp_path / "overview.tif"
+    path = tmp_path_factory.mktemp("detail-statistics") / "overview.tif"
     values = numpy.arange(1024 * 1024, dtype=numpy.int32).reshape(1024, 1024)
     with rasterio.open(
         path, "w", driver="GTiff", width=1024, height=1024, count=1,

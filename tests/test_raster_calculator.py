@@ -1,6 +1,7 @@
 """Check raster calculator values, source alignment, and output masks with real TIFFs."""
 
 from collections import Counter, defaultdict
+from collections.abc import Callable
 import json
 import math
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from affine import Affine
 import fiona
 import numpy as np
+from numpy.typing import NDArray
 from osgeo import gdal
 from pyproj import CRS as ProjCRS, Transformer
 import pytest
@@ -1401,6 +1403,48 @@ def test_polar_selection_distinguishes_source_and_target_cuts(
         np.testing.assert_array_equal(output.read(1), np.where(inside, 21, np.nan))
 
 
+LongitudeRasterLookup = Callable[[NDArray[np.generic], Affine, str], Path]
+
+
+@pytest.fixture(scope="module")
+def longitude_raster(tmp_path_factory: pytest.TempPathFactory) -> LongitudeRasterLookup:
+    """Write each distinct input grid once for the small longitude comparison tables.
+
+    Args:
+        tmp_path_factory: Allocates the directory for immutable calculator inputs.
+
+    Returns:
+        A lookup by native pixels, grid and CRS that returns a closed TIFF's path.
+    """
+    directory = tmp_path_factory.mktemp("longitude-inputs")
+    paths: dict[tuple[tuple[int, ...], str, bytes, Affine, str], Path] = {}
+
+    def raster_for_grid(
+        values: NDArray[np.generic], transform: Affine, crs: str
+    ) -> Path:
+        """Reuse a TIFF only when every input to the fixture writer matches.
+
+        Args:
+            values: Small two-dimensional band in native row and column order.
+            transform: Pixel grid including its origin, resolution and shear.
+            crs: Exact coordinate system passed to the writer.
+
+        Returns:
+            The original input path for these band values and grid.
+        """
+        key = values.shape, values.dtype.str, values.tobytes(), transform, crs
+        if key not in paths:
+            paths[key] = write_source(
+                directory / f"grid-{len(paths)}.tif",
+                values,
+                transform=transform,
+                crs=crs,
+            )
+        return paths[key]
+
+    return raster_for_grid
+
+
 @pytest.mark.parametrize("source_left", [0, -180])
 @pytest.mark.parametrize("crs", ["EPSG:4326", "EPSG:3857"])
 @pytest.mark.parametrize("longitude_shear", [0, 0.2])
@@ -1409,6 +1453,7 @@ def test_polar_selection_distinguishes_source_and_target_cuts(
 )
 def test_global_bilinear_samples_agree_across_longitude_encodings(
     tmp_path: Path,
+    longitude_raster: LongitudeRasterLookup,
     source_left: int,
     crs: str,
     west: float,
@@ -1419,7 +1464,8 @@ def test_global_bilinear_samples_agree_across_longitude_encodings(
     """Use periodic neighbors in either longitude encoding, including sheared rows.
 
     Args:
-        tmp_path: Original source and published calculator output directory.
+        tmp_path: Private calculator workspace and output directory.
+        longitude_raster: Read-only input TIFFs for the requested grids.
         source_left: Equivalent longitude origin of the global input.
         crs: Geographic or projected output coordinate system.
         west: Western edge of the analysis area in degrees.
@@ -1428,10 +1474,10 @@ def test_global_bilinear_samples_agree_across_longitude_encodings(
         longitude_shear: Longitude displacement per source row.
     """
     values = (source_left + np.arange(360, dtype="int16")) % 360
-    source = write_source(
-        tmp_path / "source.tif",
+    source = longitude_raster(
         np.tile(values, (2, 1)),
-        transform=Affine(1, longitude_shear, source_left, 0, -1, 2),
+        Affine(1, longitude_shear, source_left, 0, -1, 2),
+        "EPSG:4326",
     )
     project = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     dx, top = project.transform(0.5, 2)
@@ -1539,12 +1585,18 @@ def test_disconnected_area_can_have_an_unprojectable_grid_center(
 @pytest.mark.parametrize("y_size", [35000, 97517.9])
 @pytest.mark.parametrize("epsg", [4326, 4807])
 def test_bilinear_values_do_not_depend_on_aoi_width(
-    tmp_path: Path, source_left: int, columns: int, y_size: float, epsg: int
+    tmp_path: Path,
+    longitude_raster: LongitudeRasterLookup,
+    source_left: int,
+    columns: int,
+    y_size: float,
+    epsg: int,
 ) -> None:
     """Keep global bilinear samples stable across source encodings and AOI widths.
 
     Args:
-        tmp_path: Input rasters and published calculator output directory.
+        tmp_path: Private calculator workspace and output directory.
+        longitude_raster: Read-only input TIFFs for the requested grids.
         source_left: Equivalent longitude origin of the full-period source.
         columns: Narrow or nearly full-world selection on the same output grid.
         y_size: Output Y resolution, upsampling or downsampling the source rows.
@@ -1553,23 +1605,21 @@ def test_bilinear_values_do_not_depend_on_aoi_width(
     crs = CRS.from_epsg(epsg)
     degrees_to_units = math.radians(1) / crs.units_factor[1]
     values = ((np.arange(360) * 153 + 79) % 360) // 9
-    source = write_source(
-        tmp_path / "source.tif",
+    source = longitude_raster(
         np.tile(np.roll(values, -source_left), (9, 1)).astype("uint8"),
-        transform=from_origin(
+        from_origin(
             source_left * degrees_to_units,
             2.93 * degrees_to_units,
             degrees_to_units,
             0.5 * degrees_to_units,
         ),
-        crs=crs.to_wkt(),
+        crs.to_wkt(),
     )
     axes = from_origin(-20037508.0, 291588.7, 79235.0, y_size)
-    reference = write_source(
-        tmp_path / "reference.tif",
+    reference = longitude_raster(
         np.ones((4, 505), dtype="uint8"),
-        transform=axes,
-        crs="EPSG:3857",
+        axes,
+        "EPSG:3857",
     )
     to_geographic = Transformer.from_crs(3857, 4326, always_xy=True)
     west, south = to_geographic.transform(axes.c, axes.f + 4 * axes.e)
@@ -1904,12 +1954,18 @@ def test_warp_uses_native_neighbours_across_greenwich(
     "method,expected", [("mean", 57.2), ("min", 20), ("max", 80), ("mode", 80)]
 )
 def test_aggregate_cell_crossing_dateline_uses_only_adjacent_values(
-    tmp_path: Path, source_left: int, epsg: int, method: str, expected: float
+    tmp_path: Path,
+    longitude_raster: LongitudeRasterLookup,
+    source_left: int,
+    epsg: int,
+    method: str,
+    expected: float,
 ) -> None:
     """Aggregate the cell footprint across the seam without distant longitudes.
 
     Args:
-        tmp_path: Original inputs and published calculator output directory.
+        tmp_path: Private calculator workspace and output directory.
+        longitude_raster: Read-only input TIFFs for the requested grids.
         source_left: Equivalent longitude origin of the full-period input.
         epsg: Geographic or projected reference grid.
         method: Requested aggregate resampling method.
@@ -1919,10 +1975,10 @@ def test_aggregate_cell_crossing_dateline_uses_only_adjacent_values(
     values[178:180] = 80
     values[180:182] = [20, 50]
     values[5], values[100] = 999, 1
-    source = write_source(
-        tmp_path / "source.tif",
+    source = longitude_raster(
         np.tile(np.roll(values, -source_left), (8, 1)),
-        transform=from_origin(source_left, 2, 1, 0.5),
+        from_origin(source_left, 2, 1, 0.5),
+        "EPSG:4326",
     )
     project = Transformer.from_crs(4326, epsg, always_xy=True)
     left, top = project.transform(178.76, 0.9)
@@ -1930,11 +1986,10 @@ def test_aggregate_cell_crossing_dateline_uses_only_adjacent_values(
     # Web Mercator has a continuous X spacing even beyond its canonical seam.
     cell_width = 2 * (math.pi * 6378137 / 180 if epsg == 3857 else 1)
     axes = from_origin(left, top, cell_width, top - bottom)
-    reference = write_source(
-        tmp_path / "reference.tif",
+    reference = longitude_raster(
         np.ones((1, 1), dtype="uint8"),
-        transform=axes,
-        crs=f"EPSG:{epsg}",
+        axes,
+        f"EPSG:{epsg}",
     )
     request = RasterCalculatorRequest(
         calculation=RasterFormulaInput(
