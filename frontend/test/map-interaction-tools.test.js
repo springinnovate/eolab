@@ -182,6 +182,20 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     h.tools.dispose();
 });
 
+test('lasso starts on a visible layer and respects an explicit hidden choice during refresh', () => {
+    const h = fixture();
+    const hidden = h.getTargets()[0];
+    const roads = {...hidden, key:'roads', label:'Major roads', visible:true};
+    h.setTargets([hidden, roads]);
+    h.tools.refresh();
+    h.tools.requestMode('lasso');
+    assert.equal(h.select.value, roads.key);
+    h.tools.chooseLassoTarget(hidden.key);
+    h.tools.refresh();
+    assert.equal(h.select.value, hidden.key);
+    assert.equal(h.document.querySelector('#show-lasso-layer').hidden, false);
+});
+
 test('release closes a freehand polygon and preserves the chosen hidden view and Match any filter',async()=>{
     let request;
     const h=fixture(async(selection,area,signal)=>{request={selection,area,signal};return {matched:2,featureIds:[1,3],geometry:{type:'FeatureCollection',features:[]}};});

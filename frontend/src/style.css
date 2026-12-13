@@ -4658,7 +4658,7 @@ article.raster-histogram-summary {
   filter: drop-shadow(0 0 1px #192332) drop-shadow(0 0 1px #192332) drop-shadow(0 0 2px white) drop-shadow(0 0 2px white);
 }
 .leaflet-tooltip.lasso-feature-label {
-  max-width: 220px; white-space: normal; overflow-wrap: anywhere; padding: 3px 6px;
+  width: max-content; max-width: 220px; white-space: normal; overflow-wrap: anywhere; padding: 3px 6px;
   border: 1px solid #192332; color: #192332; font: 600 12px/16px var(--font-sans);
 }
 .inspected-feature-zoom { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: -6px; }
@@ -6295,19 +6295,17 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .lasso-result { padding: 2px 6px 5px; font: 400 11.5px/16px var(--font-sans); font-variant-numeric: tabular-nums; }
 .lasso-result > div { display: flex; align-items: center; gap: 8px; min-height: 29px; flex-wrap: wrap; }
 .lasso-result button { margin-left: auto; padding-inline: 4px; }
-#lasso-count, .task-scope[data-lasso] strong { font: 600 14px/16px var(--font-sans); }
+#lasso-count, .is-lasso-selection .task-scope strong { font: 600 14px/16px var(--font-sans); }
 .last-lasso::before { content: ""; display: inline-block; width: 18px; margin: 0 8px 3px 0; border-top: 2px dashed currentColor; }
-.lasso-key::before, .task-scope[data-lasso] strong::before,
-#vector-feature-details-page.is-lasso-selection #vector-feature-inspector-heading::before {
-  content: ""; display: inline-block; width: 16px; height: 12px; margin: 0 8px 0 1px;
-  border: 2px solid #ffe12e; box-shadow: 0 0 0 1.5px #192332, inset 0 0 0 1px #192332; border-radius: 2px;
+.lasso-key::before, .is-lasso-selection :is(.task-scope strong, #vector-feature-inspector-heading)::before {
+  content: ""; display: inline-block; box-sizing: border-box; margin: 0 8px 0 1px;
+  width: var(--lasso-width, 16px); height: var(--lasso-height, 12px);
+  border: 2px solid #ffe12e; border-radius: var(--lasso-radius, 2px);
+  box-shadow: 0 0 0 1.5px #192332, inset 0 0 0 1px var(--lasso-fill, #192332);
+  background: var(--lasso-fill, transparent); vertical-align: middle;
 }
-[data-lasso="line"] .lasso-key::before, .task-scope[data-lasso="line"] strong::before {
-  height: 4px; background: #ffe12e; vertical-align: 3px;
-}
-[data-lasso="point"] .lasso-key::before, .task-scope[data-lasso="point"] strong::before {
-  width: 12px; border-radius: 50%; background: #ffe12e; box-shadow: 0 0 0 1.5px #192332;
-}
+[data-lasso="line"] { --lasso-width: 20px; --lasso-height: 4px; --lasso-fill: #ffe12e; }
+[data-lasso="point"] { --lasso-width: 12px; --lasso-radius: 50%; --lasso-fill: #ffe12e; }
 #map-inspection :is(#lasso-task-page, #vector-feature-inspector.is-lasso-selection) .task-row {
   gap: 8px; min-height: 35px; padding: 4px 7px; border-color: var(--border-2);
 }
@@ -6315,7 +6313,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   font: 600 15px/19px var(--font-sans); letter-spacing: normal; padding: 5px 0;
 }
 #map-inspection .is-lasso-selection .task-scope { display: grid; gap: 2px; padding: 6px 8px; }
-.task-scope[data-lasso] > span { padding-inline-start: 26px; font: 400 12px/16px var(--font-sans); overflow-wrap: anywhere; }
+.is-lasso-selection .task-scope > span { padding-inline-start: 26px; font: 400 12px/16px var(--font-sans); overflow-wrap: anywhere; }
 #map-inspection #vector-feature-inspector.is-lasso-selection { grid-template-columns: auto 1fr; }
 #vector-feature-inspector.is-lasso-selection > :not(button, .vector-selection-history) { grid-column: 1 / -1; }
 #vector-feature-inspector.is-lasso-selection > button { margin: 4px 6px 0 0; }
@@ -6332,7 +6330,10 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .is-lasso-selection #vector-feature-inspector-details .vector-feature-navigation {
   grid-column: 1 / -1; grid-row: 1; min-height: 35px; border-bottom: 1px solid var(--border-2);
 }
-.is-lasso-selection #vector-feature-inspector-details .vector-feature-navigation button {
+#vector-feature-details-page:not(.is-lasso-selection) .lasso-icon { display: none; }
+#zoom-inspected-vector-feature .lasso-icon { order: -1; }
+.is-lasso-selection #vector-feature-inspector-details :is(.vector-feature-navigation button, #zoom-inspected-vector-feature) {
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
   border: 0; background: transparent; min-height: 30px; padding: 2px 5px; font: 500 12px/1.35 var(--font-sans);
 }
 .is-lasso-selection #vector-feature-inspector-details .vector-feature-navigation button:first-child { justify-self: start; }
@@ -6348,5 +6349,6 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 }
 @media (pointer: coarse) {
   .lasso-layer-face, #lasso-task-page .map-layer-toolbar button, .lasso-result button,
-  #map-inspection #lasso-task-page .task-row { min-height: 44px; }
+  #map-inspection #lasso-task-page .task-row,
+  .is-lasso-selection #vector-feature-inspector-details :is(.vector-feature-navigation button, #zoom-inspected-vector-feature) { min-height: 44px; }
 }

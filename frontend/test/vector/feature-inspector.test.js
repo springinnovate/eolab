@@ -537,6 +537,8 @@ test("Inspect one feature follows the lassoed road by native ID without moving t
   assert.deepEqual(first?.feature, roads[1], "The first inspected road is highlighted above the selection");
   assert.equal(first.options.interactive, false);
   assert.equal(first.label, "Coast Road");
+  assert.equal(h.documentContext.querySelector("#open-vector-feature-profile").hidden, true,
+    "Lasso inspection only offers navigation and zoom alongside attributes");
   h.controller.inspectLassoFeature(12);
   assert.equal(h.currentObservationChanges.at(-1).properties.name, "Market Road");
   h.controller.inspectLassoFeature(7);
@@ -1347,6 +1349,7 @@ test("current numeric feature actions publish separate plotting intents", async 
   const selectedButton = h.documentContext.querySelector(
     "#open-vector-time-series",
   );
+  assert.equal(profileButton.hidden, false);
   assert.equal(profileButton.disabled, false);
   assert.equal(selectedButton.disabled, false);
   profileButton.dispatchEvent(new Event("click"));
