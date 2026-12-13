@@ -242,7 +242,7 @@ export class HabitatAdminApi {
         } catch (error) {
             if (error.name === "AbortError") throw error;
             throw new HabitatAdminRequestError(
-                "Could not reach EOLab. Check your connection and try again.", null, true,
+                "Could not reach EOLab. Check your connection.", null, true,
             );
         }
         if (!response.ok) {

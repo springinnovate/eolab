@@ -61,13 +61,13 @@ export class UploadsDialog {
         heading.id = "upload-polygons-heading";
         heading.textContent = "Upload a file";
         const privacy = document.createElement("p");
-        privacy.textContent = `Other users cannot access your uploads. ${appTitle} stores and processes them on its servers. Files are deleted after 7 days, or when you delete them. Files in use are kept until the calculation stops.`;
+        privacy.textContent = `Only this browser can access your uploads. ${appTitle} processes and stores files on its servers for up to 7 days, or until you delete them. Files in use are kept until the calculation finishes.`;
         this.usage = document.createElement("p");
         this.usage.className = "upload-storage-usage";
         this.retention = document.createElement("p");
         this.retention.hidden = true;
         const removalHelp = document.createElement("p");
-        removalHelp.textContent = "Available only in this browser. Removing a layer from the map keeps its uploaded file.";
+        removalHelp.textContent = "Removing a layer from the map keeps its uploaded file.";
         this.uploadList = document.createElement("ul");
         this.uploadList.className = "upload-polygons-list";
         this.empty = document.createElement("p");
@@ -99,8 +99,6 @@ export class UploadsDialog {
         });
         this.confirmation.append(this.confirmationText, this.keep, this.confirmDelete);
         this.form = document.createElement("form");
-        const newHeading = document.createElement("h3");
-        newHeading.textContent = "Upload a new file";
         const fileLabel = document.createElement("label");
         fileLabel.textContent = "Choose file";
         this.file = document.createElement("input");
@@ -111,7 +109,7 @@ export class UploadsDialog {
         this.fileHelp = document.createElement("p");
         this.fileHelp.id = "upload-polygons-file-help";
         this.quotaHelp = document.createElement("p");
-        this.quotaHelp.textContent = "You've reached the upload limit. Delete an uploaded file to make room. Files still used by calculations keep their slots until those calculations stop.";
+        this.quotaHelp.textContent = "You've reached the upload limit. Delete an uploaded file to make room. Storage is released when those calculations finish.";
         this.quotaHelp.hidden = true;
         const nameLabel = document.createElement("label");
         nameLabel.textContent = "Layer name";
@@ -122,7 +120,7 @@ export class UploadsDialog {
         this.name.pattern = ".*\\S.*";
         nameLabel.append(this.name);
         this.progress = document.createElement("progress");
-        this.progress.setAttribute("aria-label", "Working with uploaded files");
+        this.progress.setAttribute("aria-label", "File progress");
         this.progress.hidden = true;
         this.status = document.createElement("p");
         this.status.setAttribute("role", "status");
@@ -137,7 +135,7 @@ export class UploadsDialog {
         this.cancel.className = "secondary-button";
         this.cancel.textContent = "Close";
         actions.append(this.submit, this.cancel);
-        this.form.append(newHeading, fileLabel, this.fileHelp, nameLabel, this.quotaHelp, actions);
+        this.form.append(fileLabel, this.fileHelp, nameLabel, this.quotaHelp, actions);
         this.libraryStatus = document.createElement("p");
         this.libraryStatus.setAttribute("role", "status");
         this.library.append(this.usage, this.retention, this.uploadList, this.empty, this.retry, this.confirmation, this.libraryStatus);
@@ -174,7 +172,7 @@ export class UploadsDialog {
         this.file.accept = this.allowedKinds.flatMap(kind => UPLOAD_EXTENSIONS[kind]).join(",");
         const formats = this.allowedKinds.map(kind => FILE_DESCRIPTIONS[kind]);
         this.filePrompt = formats.length ? `Choose ${formats.join(" or ")}.` : "File uploads are turned off for this map.";
-        this.formatHelp = this.filePrompt + (rasterUploads ? " In a mask, 1 marks reference sites, 0 excludes cells, and NoData is ignored." : "");
+        this.formatHelp = this.filePrompt + (rasterUploads ? " A value of 1 includes a cell. Values of 0 and NoData exclude it." : "");
         this.fileHelp.textContent = this.formatHelp;
         if (this.confirming && !this.allowedKinds.includes(this.confirming.kind)) {
             this.confirming = null;
@@ -272,7 +270,7 @@ export class UploadsDialog {
         this.summary = summary;
         this.uploads = summary.uploads;
         this.renderUploads();
-        this.trigger.textContent = `Upload a file · ${summary.used_files} of ${summary.max_files}`;
+        this.trigger.textContent = "Upload a file";
         this.usage.textContent = `${summary.used_files} of ${summary.max_files} files used · ${formatUploadBytes(summary.used_bytes)} of ${formatUploadBytes(summary.max_bytes)}`;
         const pendingFiles = summary.used_files - summary.uploads.length - summary.retained_files;
         this.retention.hidden = summary.retained_files === 0 && pendingFiles === 0;
@@ -388,7 +386,7 @@ export class UploadsDialog {
             this.confirming = null;
             this.confirmation.hidden = true;
             if (!await this.refreshUsage()) this.renderUploads();
-            this.message(`${upload.name} was deleted from the server.`);
+            this.message(`${upload.name} was removed from Your uploads.`);
         } catch (error) {
             this.message(error.message, true);
         } finally {
@@ -425,7 +423,7 @@ export class UploadsDialog {
             this.dialog.close();
         } catch (error) {
             this.message(this.uploaded === null ? error.message
-                : `Your file was uploaded, but could not be added to the map. ${error.message} Retry adding it, or close this dialog.`, true);
+                : `File uploaded. Couldn’t add it to the map. ${error.message}`, true);
             if (this.uploaded === null) {
                 this.summary = null;
                 this.usage.textContent = "Checking upload storage…";
@@ -473,7 +471,7 @@ export class UploadsDialog {
         }
         this.progress.hidden = !working;
         this.dialog.setAttribute("aria-busy", String(working));
-        this.submit.textContent = this.uploaded === null ? "Upload and add to map" : "Retry add to map";
+        this.submit.textContent = this.uploaded === null ? "Upload and add to map" : "Retry adding to map";
     }
 }
 

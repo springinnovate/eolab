@@ -174,12 +174,12 @@ export class HistogramRangeNavigator {
             const toggle = doc.createElement("button");
             toggle.type = "button";
             toggle.className = "histogram-text-action histogram-zoom-toggle";
-            toggle.textContent = "Hide zoom";
+            toggle.textContent = "Hide zoom controls";
             toggle.setAttribute("aria-expanded", "true");
             toggle.addEventListener("click", () => {
                 this.track.hidden = !this.track.hidden;
                 toggle.setAttribute("aria-expanded", String(!this.track.hidden));
-                toggle.textContent = this.track.hidden ? "Show zoom" : "Hide zoom";
+                toggle.textContent = this.track.hidden ? "Show zoom controls" : "Hide zoom controls";
             });
             this.root.append(ticks, this.rangePanel, this.status, toggle);
         }

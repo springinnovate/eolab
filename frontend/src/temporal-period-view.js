@@ -109,7 +109,7 @@ export class TemporalPeriodView {
     createDateField(name, caption, {element, field, idPrefix, describedBy}, onEdit) {
         const input = this[name] = element("input"); input.type = "text"; input.required = true;
         input.placeholder = "YYYY-MM-DD"; input.setAttribute("aria-describedby", describedBy);
-        const label = field(`${idPrefix}-${name}`, `${caption} (YYYY-MM-DD)`, input);
+        const label = field(`${idPrefix}-${name}`, caption, input);
         const picker = this[name + "Picker"] = element("input", "", "temporal-calendar-picker"); picker.type = "date";
         picker.setAttribute("aria-label", `Choose ${caption.toLowerCase()} from calendar`);
         picker.title = `Choose ${caption.toLowerCase()} from calendar`;

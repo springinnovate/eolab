@@ -623,8 +623,8 @@ export class BivariateRasterControlsView {
             highest.count
         );
         const provenance = statistics.approximate
-            ? "Approximate bounded sample"
-            : "Exact X-reference sample";
+            ? "Estimated"
+            : "Exact on the X raster grid";
         const summary =
             `${presentation.xLabel}, horizontal range ${formatRange(
                 statistics.xMinimum,
@@ -1077,7 +1077,7 @@ export class BivariateRasterControlsView {
         this.histogram.removeAttribute("aria-busy");
         this.histogram.removeAttribute("hidden");
         this.histogramSummary.textContent =
-            this.inView ? `Densest · ${this.#compactCellDescription(
+            this.inView ? `Most common bin · ${this.#compactCellDescription(
                 highest.xBin,
                 highest.yBin,
                 highest.count
@@ -1173,7 +1173,7 @@ export class BivariateRasterControlsView {
         this.#selectCell(
             bin.xBin,
             bin.yBin,
-            `Probe · ${this.#compactCellDescription(
+            `Selected bin · ${this.#compactCellDescription(
                 bin.xBin,
                 bin.yBin,
                 this.statistics.histogram.counts[bin.yBin][bin.xBin]
@@ -1231,15 +1231,15 @@ export class BivariateRasterControlsView {
             }
         }
         const description =
-            `Bivariate additive color encoding. Horizontal X axis ` +
+            `X axis ` +
             `${state.xLabel}, range ${formatRange(
                 state.xStyle.minimum,
                 state.xStyle.maximum, state.xUnit
-            )}. Vertical Y axis ${state.yLabel}, range ${formatRange(
+            )}. Y axis ${state.yLabel}, range ${formatRange(
                 state.yStyle.minimum,
                 state.yStyle.maximum, state.yUnit
-            )}. Channel clipping and finite RGB precision can make different ` +
-            "value pairs share a displayed color.";
+            )}. Different ` +
+            "value pairs can share a color.";
         const title = svgElement(this.documentContext, "title");
         title.textContent = description;
         this.legend.replaceChildren(title, ...children);

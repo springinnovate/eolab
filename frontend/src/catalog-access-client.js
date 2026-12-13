@@ -20,7 +20,7 @@ function changeCatalogAccess(path, method, block) {
         });
         if (!response.ok) {
             const error = await response.json().catch(() => null);
-            throw new Error(typeof error?.detail === "string" ? error.detail : "Could not change catalog access. Try again.");
+            throw new Error(typeof error?.detail === "string" ? error.detail : "Couldn’t change Catalog access.");
         }
     }
     const locks = globalThis.navigator?.locks;
@@ -59,7 +59,7 @@ export function forgetCatalogAccess() {
 }
 
 /**
- * Read the folder groups and Ask EOLabs permission currently available to this browser.
+ * Read the folder groups and Ask EOLab permission currently available to this browser.
  * @returns {Promise<{groups:string[],ask_enabled:boolean}>} Active key grants.
  * @throws {Error} If the groups cannot be retrieved.
  */

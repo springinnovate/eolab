@@ -342,9 +342,9 @@ export class RasterHistogramControlsView {
         if (this.allOutsideBox) {
             this.histogramEmpty.textContent = "No raster layers overlap this sampling box.";
         } else if (this.samplingAreaMode === "vector") {
-            this.histogramEmpty.textContent = "No polygon sample area is available.";
+            this.histogramEmpty.textContent = "Select polygons to sample.";
         } else {
-            this.histogramEmpty.textContent = "No visible raster layers. Show a raster layer to see its histogram.";
+            this.histogramEmpty.textContent = "Show a raster layer to see its histogram.";
         }
     }
 

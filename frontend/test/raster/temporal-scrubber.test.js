@@ -74,7 +74,7 @@ test("range edits count available observations and automatically display the lat
     t.after(() => widget.destroy());
     drawn(times[0]);
     assert.equal(controls.rangeOption.disabled, true);
-    assert.match(controls.rangeDetail.textContent, /administrator to build the cache/);
+    assert.match(controls.rangeDetail.textContent, /Time-range summaries are unavailable/);
     layer.timeline.axis.rangeCache = {width: 1440, height: 720};
     Object.assign(layer.timeline, {collectionId: "cubes", itemId: "fire"});
     widget.setLayers([layer]);

@@ -245,7 +245,7 @@ test("Zoom to targets the requested raster or vector bbox without selection or l
   const first = { ...raster("same-id"), bbox: [-123, 48, -122, 49] };
   const second = { ...vector("same-id"), bbox: [10, 20, 100, 11, 21, 200] };
   const h = harness({ selectedItem: second, retained: [first, second] });
-  assert.match(MARKUP, /id="toggle-catalog-layer"[\s\S]*?id="zoom-catalog-layer"[\s\S]*?aria-controls="map"[\s\S]*?>\s*Zoom to\s*<[\s\S]*?id="style-catalog-layer"/);
+  assert.match(MARKUP, /id="toggle-catalog-layer"[\s\S]*?id="zoom-catalog-layer"[\s\S]*?aria-controls="map"[\s\S]*?>\s*Zoom to layer\s*<[\s\S]*?id="style-catalog-layer"/);
   assert.equal(h.zoomButton.hidden, false);
   assert.equal(h.zoomButton.disabled, false);
   assert.equal(h.row.state.canZoom, true);
@@ -263,7 +263,7 @@ test("Zoom to rejects missing bounds, pending actions, and removed or unretained
   const item = raster("zoom-lifecycle"), completion = deferred();
   const h = harness({ selectedItem: item, retained: [item], prepare: () => completion.promise });
   assert.equal(h.zoomButton.disabled, true);
-  assert.match(h.zoomButton.title, /no usable bounding box/);
+  assert.match(h.zoomButton.title, /no recorded extent/);
   assert.equal(h.row.state.canZoom, false);
   h.zoom(item);
   h.zoom(null);
@@ -329,7 +329,7 @@ test("pending row Add needs no selection, disables only its Item, and prevents d
   const row = h.addRow(item), other = h.addRow(vector("other"));
   const attempt = h.run(item);
   await h.run(item);
-  assert.equal(row.state.pendingAction.buttonText, "Adding to map...");
+  assert.equal(row.state.pendingAction.buttonText, "Adding…");
   assert.equal(other.state.pendingAction, null);
   assert.deepEqual(h.calls, [["prepare", "pending"]]);
   completion.resolve(item);
@@ -351,8 +351,8 @@ test("selected Item mirrors pending and success states", async () => {
   const h = harness({ selectedItem: item, prepare: () => completion.promise });
   const attempt = h.run();
   assert.equal(h.layerButton.disabled, true);
-  assert.equal(h.layerButton.textContent, "Adding to map...");
-  assert.equal(h.actionStatus.textContent, "Publishing this prepared raster.");
+  assert.equal(h.layerButton.textContent, "Adding…");
+  assert.equal(h.actionStatus.textContent, "Adding layer…");
   completion.resolve(item);
   await attempt;
   assert.deepEqual(h.calls, [
@@ -363,7 +363,7 @@ test("selected Item mirrors pending and success states", async () => {
   assert.equal(h.layerButton.classList.contains("catalog-add-action"), false);
   assert.equal(h.onMap.hidden, false);
   assert.equal(h.row.state.retained, true);
-  assert.equal(h.actionStatus.textContent, "Raster added to the map.");
+  assert.equal(h.actionStatus.textContent, "Added Mounted/Model_outputs/eligible.tif to the map.");
   assert.equal(h.actionStatus.classList.contains("visually-hidden"), true);
   assert.equal(h.status.textContent, "");
   assert.equal(h.actionContainer.getAttribute("aria-busy"), "false");
@@ -419,17 +419,17 @@ test("row and inspector name the current topmost view and report its pre-removal
   h.retainExternally(item, {key: copyKey, label: "Dry season"});
   h.row.reveal.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["reveal", copyKey]);
-  assert.equal(h.layerButton.textContent, "Remove topmost: “Dry season”");
+  assert.equal(h.layerButton.textContent, "Remove top layer “Dry season”");
   assert.equal(h.row.removeButton.textContent, h.layerButton.textContent);
-  assert.equal(h.row.removeButton.getAttribute("aria-label"), "Remove topmost: “Dry season”: rain");
+  assert.equal(h.row.removeButton.getAttribute("aria-label"), "Remove top layer “Dry season”: rain");
   h.stack.get(originalKey).label = "Wet season";
   h.stack.moveTo(originalKey, 0);
   h.refresh();
-  assert.equal(h.layerButton.textContent, "Remove topmost: “Wet season”");
+  assert.equal(h.layerButton.textContent, "Remove top layer “Wet season”");
   assert.equal(h.row.removeButton.textContent, h.layerButton.textContent);
   h.stack.get(copyKey).label = "Wet season";
   h.refresh();
-  assert.equal(h.layerButton.textContent, "Remove topmost: “Wet season”", "identical names still identify stack position");
+  assert.equal(h.layerButton.textContent, "Remove top layer “Wet season”", "identical names still identify stack position");
   h.row.reveal.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["reveal", originalKey]);
   h.row.removeButton.dispatchEvent(new Event("click"));
@@ -536,7 +536,7 @@ test("concurrent raster and vector Adds use collection plus Item ID", async () =
   await addA;
   assert.equal(rowA.state.retained, true);
   assert.equal(rowB.state.pendingAction, null);
-  assert.equal(rowB.state.feedback.message, "Vector layer added to the map.");
+  assert.equal(rowB.state.feedback.message, "Added same-id.gpkg to the map.");
   assert.equal(h.calls.some(([call]) => call === "reveal"), false);
 });
 
@@ -566,7 +566,7 @@ test("replacement search rows inherit in-flight actions and completion by Item i
   await attempt;
   assert.equal(replacement.state.pendingAction, null);
   assert.equal(replacement.state.retained, true);
-  assert.equal(replacement.state.feedback.message, "Raster added to the map.");
+  assert.equal(replacement.state.feedback.message, "Added Mounted/Model_outputs/refreshed.tif to the map.");
 });
 
 test("search reset clears completed feedback and assessments without cancelling pending additions", async () => {
@@ -574,7 +574,7 @@ test("search reset clears completed feedback and assessments without cancelling 
   const h = harness({ prepare: item => item === pendingItem ? completion.promise : Promise.resolve(item) });
   const completedRow = h.addRow(completed);
   await h.run(completed);
-  assert.equal(completedRow.state.feedback.message, "Vector layer added to the map.");
+  assert.equal(completedRow.state.feedback.message, "Added completed.gpkg to the map.");
   const pendingRow = h.addRow(pendingItem);
   const attempt = h.run(pendingItem);
   assert.notEqual(pendingRow.state.pendingAction, null);
@@ -588,7 +588,7 @@ test("search reset clears completed feedback and assessments without cancelling 
   await attempt;
   assert.equal(replacement.state.pendingAction, null);
   assert.equal(replacement.state.retained, true);
-  assert.equal(replacement.state.feedback.message, "Raster added to the map.");
+  assert.equal(replacement.state.feedback.message, "Added Mounted/Model_outputs/pending-reset.tif to the map.");
   assert.equal(h.calls.filter(([call]) => call === "prepare").length, 2);
 });
 
@@ -625,7 +625,7 @@ test("temporal Catalog controls explain which view they remove and pass the data
   const completion = deferred();
   const h = harness({ selectedItem: item, show: () => completion.promise });
   const attempt = h.run();
-  assert.equal(h.actionStatus.textContent, "Opening a variable and observation time from this dataset.");
+  assert.equal(h.actionStatus.textContent, "Adding layer…");
   completion.resolve({ layerName: "eolab:observation" });
   await attempt;
   assert.equal(h.layerButton.textContent, "Remove from map");

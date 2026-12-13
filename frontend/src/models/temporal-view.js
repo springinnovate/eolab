@@ -95,14 +95,14 @@ export class TemporalModelInputsView {
         const intervalObservations = variable && variable["eolab:time_support"] !== "instantaneous";
         this.period.render(temporal, {roundToHour: precipitation});
         this.periodHelp.textContent = precipitation ?
-            "Total precipitation between these dates. Dates round to the nearest whole UTC hour when you finish editing; 30 minutes rounds forward. The calculation uses the dates shown." :
-            (intervalObservations ? "Include each complete observation whose time interval overlaps this period. Dates are not rounded; values are not prorated or integrated over time." :
-                temporal.periodMode === "times" ? "Include observations at or after the start and before the end." : "Include available observations throughout the selected whole UTC days.") +
-            " Changing the observation displayed on the map does not change these dates.";
+            "Dates round to the nearest UTC hour, with 30 minutes rounded up. The total uses the dates shown." :
+            (intervalObservations ? "Includes each overlapping observation in full. Dates stay exact. Values are neither prorated nor multiplied by elapsed time." :
+                temporal.periodMode === "times" ? "Includes the start and excludes the end." : "Includes whole UTC days.") +
+            " Changing the map date won’t change this period.";
         const period = temporal.item?.properties["eolab:time_labels"];
         this.useMonth.textContent = period ? "Use this period" : "Use this month";
-        this.availabilityHelp.textContent = period ? "Use this period sets the analysis dates to cover the observations listed here." :
-            "Browsing months does not change your period. Use this month sets the start to its first day and the end to the first day of the next month, both at 00:00 UTC. " +
+        this.availabilityHelp.textContent = period ? "Covers the observations listed here." :
+            "Use this month selects the full calendar month in UTC. Browsing leaves your dates unchanged. " +
             (precipitation ? "These are observation labels, not the boundaries of the intervals they represent. Missing intervals are omitted from the total." : "Missing observations are omitted from the calculation.");
         const selectionError = temporalSelectionError(temporal, reduction.reducer);
         this.status.textContent = selectionError; this.status.hidden = !selectionError;
@@ -119,10 +119,10 @@ export class TemporalModelInputsView {
         this.refresh.disabled = temporal.loading || !temporal.datasetKey;
         this.availability.hidden = !temporal.datasetKey;
         const label = time => observationLabel(time, period, choices.interval_starts?.[time]) ?? formatUtcTime(time);
-        this.coverage.textContent = temporal.loading ? "Loading available observations…" : temporal.datesError ? temporal.datesError : !choices ? "Choose a variable to see available observations." :
-            choices.times.length === 1 && period ? `1 observation · ${label(choices.times[0])}` :
+        this.coverage.textContent = temporal.loading ? "Loading observations…" : temporal.datesError ? temporal.datesError : !choices ? "Choose a variable to see available observations." :
+            choices.times.length === 1 ? `1 observation · ${label(choices.times[0])}` :
             choices.times.length ? `${choices.times.length.toLocaleString()} observations in ${observationMonthLabel(choices.month, period)}. First: ${label(choices.times[0])}. Last: ${label(choices.times.at(-1))}.` :
-                "No observations are available in this month. Choose another month or enter a different period.";
+                "No observations this month. Choose another month or change the dates.";
         this.options(this.statistic, getTemporalStatistics(variable, temporal), reduction.reducer);
         this.percentileField.hidden = reduction.reducer !== "percentile";
         this.percentile.disabled = reduction.reducer !== "percentile";
@@ -135,9 +135,9 @@ export class TemporalModelInputsView {
                 reduction.reducer === "sum" ? " The sum adds observations without multiplying by elapsed time." : "";
         const unit = variable?.unit;
         this.reductionHelp.textContent = areaSeries ?
-            `Each CSV row summarizes valid pixels in the selected area for one observation. Pixels have equal weight; missing pixel values are omitted. Rows with no valid pixels have an empty value and are marked as having no valid data.${reduction.reducer === "count" ? " Result units: cells." : unit ? ` Result units: ${unit}.` : ""}${reduction.reducer === "stdev" ? " Standard deviation uses the population formula." : ""}` : precipitation ?
+            `Each CSV row covers one observation. Valid pixels have equal weight. Rows with no valid pixels are flagged and left blank.${reduction.reducer === "count" ? " Result units: cells." : unit ? ` Result units: ${unit}.` : ""}${reduction.reducer === "stdev" ? " Standard deviation uses the population formula." : ""}` : precipitation ?
             `Each mean rate in ${temporal.precipitation.inputUnit} is multiplied by the seconds it covers within your dates and converted to ${temporal.precipitation.outputUnit}. For a partial interval, this estimates precipitation assuming the rate stayed constant. Missing intervals and missing pixel values are omitted, not filled with zero. A second map counts valid available observations at each pixel.` :
-            `Each valid observation has equal weight; missing values are omitted.${unit ? ` Result units: ${unit}.` : ""}${convention} A second map counts valid observations at each pixel.`;
+            `Valid observations have equal weight. Missing values are omitted.${unit ? ` Result units: ${unit}.` : ""}${convention} A second map counts valid observations at each pixel.`;
         return selectionError || reductionError;
     }
 }

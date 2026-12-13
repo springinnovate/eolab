@@ -374,9 +374,11 @@ def compile_expression(text: str, alias: str) -> Node:
         or root.boolean
         or not any(node.op in FUNCTIONS for node in nodes)
     ):
-        raise parser.error("A calculation must produce a scalar aggregate result")
+        raise parser.error(
+            "The formula must return one value for the area, for example mean(a)"
+        )
     if not any(node.op == "source" for node in nodes):
-        raise parser.error("A calculation must reference its raster")
+        raise parser.error("Use a in the formula to refer to the input raster")
     return root
 
 

@@ -19,9 +19,9 @@ test("an empty vector histogram describes the missing area instead of missing ra
     view.setSamplingAreaMode("vector");
     const empty = doc.querySelector("#raster-histogram-empty");
     assert.equal(empty.hidden, false);
-    assert.equal(empty.textContent, "No polygon sample area is available.");
+    assert.equal(empty.textContent, "Select polygons to sample.");
     view.setSamplingAreaMode("wholeRaster");
-    assert.match(empty.textContent, /No visible raster layers/);
+    assert.match(empty.textContent, /Show a raster layer/);
     view.unbind();
 });
 
@@ -44,7 +44,7 @@ test("a box outside every raster shows one empty result and hides the detailed h
     view.setModeCompatible(true);
     assert.equal(empty.hidden, false);
     view.renderLayerHistograms([], null);
-    assert.match(empty.textContent, /No visible raster layers/);
+    assert.match(empty.textContent, /Show a raster layer/);
     view.unbind();
 });
 
@@ -395,7 +395,7 @@ test("zoom inputs debounce, repaint counted bins, and reject stale windows", asy
     assert.equal(requests.length, 0);
     t.mock.timers.tick(1);
     assert.deepEqual(requests[0].range, [2, 5]);
-    const toggle = nav.root.children.find(child => child.textContent === "Hide zoom");
+    const toggle = nav.root.children.find(child => child.textContent === "Hide zoom controls");
     toggle.dispatchEvent(new Event("click"));
     assert.equal(nav.track.hidden, true);
     assert.equal(toggle.getAttribute("aria-expanded"), "false");

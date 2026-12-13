@@ -253,8 +253,6 @@ export class CatalogMapActions {
     async toggle(item, {allowRemoval = true} = {}) {
         const visualization = getCatalogVisualization(item);
         if (visualization === null || this.#pending.get(item) !== null) return;
-        const datasetNoun = visualization.metadata?.temporal ? "First dataset view"
-            : visualization.kind === "raster" ? "Raster" : "Vector layer";
         const removalTarget = this.commands.removalTarget(item);
         if (removalTarget !== null) {
             if (!allowRemoval) return;
@@ -267,12 +265,7 @@ export class CatalogMapActions {
         this.#feedback.delete(getCatalogItemKey(item));
         const pendingAction = this.#pending.begin(
             item,
-            "Adding to map...",
-            visualization.kind === "vector"
-                ? "Checking whether this vector layer can be rendered."
-                : visualization.metadata?.temporal
-                    ? "Opening a variable and observation time from this dataset."
-                    : "Publishing this prepared raster."
+            "Adding…", "Adding layer…"
         );
         this.commands.onChange();
         try {
@@ -286,12 +279,12 @@ export class CatalogMapActions {
                 currentVisualization.metadata?.eligible !== true) {
                 this.#setFeedback(item, formatCatalogVisualizationReason(
                     item, currentVisualization.metadata?.reason
-                ) || "Visualization is unavailable for this item.", true);
+                ) || "Can’t display this layer.", true);
                 return;
             }
             const publication = await this.commands.show(preparedItem);
             if (publication === null) return;
-            this.#setFeedback(item, `${datasetNoun} added to the map.`);
+            this.#setFeedback(item, `Added ${publication.entry?.label || item.properties?.title || item.id} to the map.`);
         } catch (error) {
             this.#setFeedback(item, formatCatalogVisualizationReason(
                 item, error.message

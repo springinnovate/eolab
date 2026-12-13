@@ -84,7 +84,7 @@ export class HabitatAdminView {
         this.error = this.element("p", "", "habitat-error"); this.error.setAttribute("role", "alert");
         this.root.append(this.error);
         const inventory = this.section("Cache inventory");
-        inventory.append(this.element("p", "Completed input tiles across all configurations and years. Some source datasets may still contain missing values (NoData)."));
+        inventory.append(this.element("p", "Completed tiles can still contain missing values (NoData)."));
         this.refreshInventory = this.button("Refresh cache inventory", () => this.handlers.refreshInventory());
         this.inventoryStatus = this.element("p"); this.inventoryStatus.setAttribute("role", "status");
         this.inventoryError = this.element("p", "", "habitat-error"); this.inventoryError.setAttribute("role", "alert");
@@ -94,17 +94,17 @@ export class HabitatAdminView {
         this.inventoryTable = this.element("table");
         this.inventoryTable.append(this.element("caption", "Completed cached input tiles"));
         const inventoryHead = this.element("thead"), inventoryHeaders = this.element("tr");
-        for (const title of ["Scientific configuration", "Assessment year", "Completed tiles", "Stored tile bytes"]) {
+        for (const title of ["Scientific configuration", "Assessment year", "Completed tiles", "Storage used"]) {
             const heading = this.element("th", title); heading.setAttribute("scope", "col"); inventoryHeaders.append(heading);
         }
         inventoryHead.append(inventoryHeaders); this.inventoryRows = this.element("tbody");
         this.inventoryTable.append(inventoryHead, this.inventoryRows); this.inventoryScroll.append(this.inventoryTable);
         inventory.append(this.refreshInventory, this.inventoryStatus, this.inventoryError, this.inventoryScroll);
         const selection = this.section("Choose areas and assessment years");
-        selection.append(this.element("p", "Choose Catalog polygon layers and optional attribute conditions. Choosing inputs never starts a download."));
+        selection.append(this.element("p", "Select polygon layers from the Catalog. You can filter them before adding an area."));
         this.searchForm = this.element("form", "", "habitat-inline");
         this.query = this.element("input"); this.query.type = "search";
-        this.searchButton = this.button("Search polygon layers", () => this.handlers.search(this.query.value));
+        this.searchButton = this.button("Search", () => this.handlers.search(this.query.value));
         this.searchForm.append(this.field("habitat-query", "Find polygon layers", this.query), this.searchButton);
         selection.append(this.searchForm);
         this.searchStatus = this.element("p"); this.searchStatus.setAttribute("role", "status"); selection.append(this.searchStatus);
@@ -112,9 +112,9 @@ export class HabitatAdminView {
         this.searchMore = this.button("Load more polygon layers", () => this.handlers.searchMore());
         selection.append(this.field("habitat-source", "Polygon layer", this.source), this.searchMore);
         this.name = this.element("input"); this.name.type = "text"; this.name.maxLength = 80;
-        selection.append(this.field("habitat-area-name", "Area name (1–80 characters)", this.name));
+        selection.append(this.field("habitat-area-name", "Area name (up to 80 characters)", this.name));
         this.filterSummary = this.element("p");
-        this.editFilter = this.button("Choose area conditions", () => this.openFilter());
+        this.editFilter = this.button("Edit filter", () => this.openFilter());
         this.filterHost = this.element("div"); this.filterHost.id = "habitat-area-filter";
         this.addArea = this.button("Add area", () => this.handlers.addArea(this.name.value.trim(), this.sourceKey, structuredClone(this.filter)));
         selection.append(this.filterSummary, this.editFilter, this.filterHost, this.addArea);
@@ -124,20 +124,20 @@ export class HabitatAdminView {
         const actions = this.element("div", "", "habitat-actions");
         this.check = this.button("Check cached inputs", () => this.handlers.check());
         this.prepare = this.button("Prepare inputs", () => this.handlers.prepare()); actions.append(this.check, this.prepare); selection.append(actions);
-        const coverage = this.section("Checked area coverage");
-        coverage.append(this.element("p", "Coverage is a snapshot for these areas and years, not a complete cache inventory. Cached tiles do not guarantee valid observations in every dataset."));
+        const coverage = this.section("Selected areas");
+        coverage.append(this.element("p", "Check cached inputs to see which tiles are missing for these areas and years."));
         this.coverageStatus = this.element("p"); this.coverageStatus.setAttribute("role", "status");
         this.coverage = this.element("div", "", "habitat-cards"); coverage.append(this.coverageStatus, this.coverage);
         this.preparationSection = this.section("Requests from this visit");
         const preparation = this.element("details"); this.submissionDetails = preparation;
-        preparation.append(this.element("summary", "Submission receipts and recovery")); this.preparationSection.append(preparation);
+        preparation.append(this.element("summary", "Request status")); this.preparationSection.append(preparation);
         this.submissionStatus = this.element("p"); this.submissionStatus.setAttribute("role", "status");
         this.submissions = this.element("div", "", "habitat-cards"); preparation.append(this.submissionStatus, this.submissions);
         const history = this.section("Area and year status");
-        history.append(this.element("p", "Each row shows the latest preparation for one exact area and year. Preparation results describe that attempt; Check cache reads current availability without starting a download."));
+        history.append(this.element("p", "Check cache updates the tile counts without starting a download."));
         this.refresh = this.button("Refresh saved preparations", () => this.handlers.refreshHistory());
         this.retryAll = this.button("Retry all missing inputs", () => this.handlers.retryAll());
-        this.retryAllHelp = this.element("p", "Ask the server to check all areas and years still saved in preparation history and prepare missing current inputs. Once accepted, checks and preparation continue after you leave this page. Cached tiles and work already in progress are reused.");
+        this.retryAllHelp = this.element("p", "Checks every saved area and year and prepares missing inputs. Work continues after you leave. Existing tiles and work in progress are reused.");
         this.retryAllHelp.id = "habitat-retry-all-help"; this.retryAll.setAttribute("aria-describedby", this.retryAllHelp.id);
         this.retryAllStatus = this.element("p"); this.retryAllStatus.setAttribute("role", "status");
         this.historyStatus = this.element("p"); this.historyStatus.setAttribute("role", "status");
@@ -248,8 +248,8 @@ export class HabitatAdminView {
             apply: async filter => filter,
             complete: filter => { this.filter = structuredClone(filter); this.editingFilter = false; this.updateAreaControls(); },
             cancel() {}, onClose: () => { this.editingFilter = false; this.updateAreaControls(); },
-            applyLabel: "Use these area conditions", filterLabel: "Area conditions",
-            help: "Save these conditions for the area you will add. This does not check cached inputs or start preparation."});
+            applyLabel: "Use filter", filterLabel: "Area filter",
+            help: "Applies to the next area you add."});
     }
 
     /** Keep keyed cards and their focused controls stable during status updates.
@@ -350,7 +350,7 @@ export class HabitatAdminView {
         card.logSummary.setAttribute("aria-label", `View ${kind} failure log for ${label}`);
         const failures = card.log.hidden ? null : log?.failures;
         card.logStatus.textContent = log?.loading ? `Loading ${kind} failure log…` : log?.error
-            ? `Could not load the ${kind} failure log. ${log.error} Close and reopen the log to try again.`
+            ? `Couldn’t load the ${kind} failure log. ${log.error}`
             : !failures ? "Open the log again to read it."
             : failures.length > VISIBLE_TILE_FAILURES
                 ? `Showing the first ${VISIBLE_TILE_FAILURES} of ${failures.length} ${kind} failures. Download the report for the full log.` : "";
@@ -368,7 +368,7 @@ export class HabitatAdminView {
                     row.append(this.element("p", `${label}: ${interpolationLabels[method]}`));
                 }
                 if (!bulk && failure.code === "earth_engine_empty_image") {
-                    row.append(this.element("p", "A source calculation returned no image data, so this tile could not be prepared. Ask the administrator to check the source data and calculation for the selected year."),
+                    row.append(this.element("p", "No image data for this tile. Check the source and calculation for the selected year."),
                         this.element("p", `Technical details: ${failure.detail}`));
                 } else row.append(this.element("p", failure.detail));
                 card.logRows.append(row);
@@ -383,12 +383,12 @@ export class HabitatAdminView {
      */
     renderInventory(state) {
         this.refreshInventory.disabled = state.inventoryLoading;
-        this.refreshInventory.textContent = state.inventoryLoading ? "Reading cache inventory…" : "Refresh cache inventory";
+        this.refreshInventory.textContent = state.inventoryLoading ? "Loading inventory…" : "Refresh cache inventory";
         this.inventoryScroll.setAttribute("aria-busy", String(state.inventoryLoading));
         this.inventoryError.textContent = state.inventoryError; this.inventoryError.hidden = !state.inventoryError;
-        this.inventoryStatus.textContent = state.inventoryLoading ? "Reading completed cached input tiles…" :
-            state.inventory === null ? "Refresh to read the completed tiles currently stored in the cache." :
-                `${state.inventory.length ? "Snapshot refreshed" : "No completed cached input tiles. Refreshed"} ${timeLabel(state.inventoryCheckedAt)}.${state.inventoryError ? " The previous snapshot is shown." : ""}`;
+        this.inventoryStatus.textContent = state.inventoryLoading ? "" :
+            state.inventory === null ? "" :
+                `${state.inventory.length ? "Checked" : "No completed tiles. Checked"} ${timeLabel(state.inventoryCheckedAt)}.${state.inventoryError ? " Showing earlier counts." : ""}`;
         this.inventoryScroll.hidden = state.inventory === null || !state.inventory.length;
         const signature = JSON.stringify(state.inventory);
         if (signature !== this.inventorySignature) {
@@ -420,7 +420,7 @@ export class HabitatAdminView {
             this.source.value = this.sourceKey;
         }
         this.searchButton.disabled = Boolean(state.searching); this.searchMore.hidden = !state.nextSearch; this.searchMore.disabled = Boolean(state.searching);
-        this.searchStatus.textContent = state.searchError || (state.searching ? "Searching polygon layers…" : `${state.sources.length} polygon layers available.`);
+        this.searchStatus.textContent = state.searchError || (state.searching ? "Searching polygon layers…" : `${state.sources.length} polygon ${state.sources.length === 1 ? "layer" : "layers"}.`);
         this.updateAreaControls();
         this.renderCards("area", this.areas, state.areas, area => area.id, area => {
             const card = this.textCard(); card.remove = this.button("Remove area", () => this.handlers.removeArea(area.id)); card.root.append(card.remove); return card;
@@ -435,8 +435,8 @@ export class HabitatAdminView {
         this.check.disabled = !state.areas.length || !state.years.length || state.checking || this.busy;
         this.check.textContent = state.checking ? "Checking cached inputs…" : "Check cached inputs";
         const bulkSubmission = state.submissions.findLast(row => row.kind === "retryAll");
-        this.prepare.disabled = !state.canPrepare || this.busy; this.prepare.textContent = this.busy && bulkSubmission?.status !== "submitting" ? "Submitting preparations…" : "Prepare inputs";
-        this.coverageStatus.textContent = state.checking ? "Checking selected areas and years…" : state.coverageRows.length ? "Last checks for selected areas and years" : "No cache checks yet.";
+        this.prepare.disabled = !state.canPrepare || this.busy; this.prepare.textContent = this.busy && bulkSubmission?.status !== "submitting" ? "Requesting inputs…" : "Prepare inputs";
+        this.coverageStatus.textContent = state.checking ? "Checking selected areas and years…" : state.coverageRows.length ? "" : "";
         this.renderCards("coverage", this.coverage, state.coverageRows, row => row.key, () => this.textCard(), (card, row) => {
             card.title.textContent = `${row.name} · ${row.year}`;
             card.detail.textContent = row.coverage ? `${row.coverage.cachedTiles} cached · ${row.coverage.missingTiles} missing · ${row.coverage.requiredTiles} required tiles. Checked ${timeLabel(row.checkedAt)}.` : "Not checked yet.";
@@ -444,15 +444,15 @@ export class HabitatAdminView {
         });
         this.preparationSection.hidden = !state.submissions.length;
         if (state.submissions.some(row => row.status !== "accepted")) this.submissionDetails.open = true;
-        this.submissionStatus.textContent = `${state.submissions.filter(row => row.status === "accepted").length} requests accepted during this visit. This counts submissions, not finished downloads.`;
+        const accepted = state.submissions.filter(row => row.status === "accepted").length;
+        this.submissionStatus.textContent = `${accepted} ${accepted === 1 ? "request" : "requests"} accepted. Downloads may still be running.`;
         this.renderCards("submission", this.submissions, state.submissions, row => row.key, row => {
-            const card = this.textCard(); card.recover = this.button("Recover submission", () => this.handlers.recover(row.key)); card.root.append(card.recover); return card;
+            const card = this.textCard(); card.recover = this.button("Check request", () => this.handlers.recover(row.key)); card.root.append(card.recover); return card;
         }, (card, row) => {
             card.title.textContent = row.kind === "retryAll" ? row.name : `${row.name} · ${row.year}`;
-            card.detail.textContent = ({submitting: "Submitting…", uncertain: "The submission result is unknown. Recover it using the original request.",
-                accepted: row.kind === "retryAll" ? "Request accepted. Checks and preparation continue after you leave this page; follow Checks for all saved areas." : "Accepted; see Area and year status for progress.",
-                failed: row.kind === "retry" ? "Submission failed. Address the error, then use Retry missing inputs on the original job." :
-                    row.kind === "retryAll" ? "Request failed. Address the error, then use Retry all missing inputs to try again." : "Submission failed. Address the error, then use Prepare inputs to try again."})[row.status] ?? row.status;
+            card.detail.textContent = ({submitting: "Submitting…", uncertain: "Couldn’t confirm whether this request was accepted.",
+                accepted: row.kind === "retryAll" ? "Accepted. See Checks for all saved areas." : "Accepted. See Area and year status for progress.",
+                failed: "Request failed."})[row.status] ?? row.status;
             card.error.textContent = row.error || ""; card.error.hidden = !row.error;
             card.recover.hidden = row.status !== "uncertain"; card.recover.disabled = this.busy;
         });
@@ -460,11 +460,11 @@ export class HabitatAdminView {
         const pending = state.submissions.some(row => ["uncertain", "submitting"].includes(row.status));
         const bulkActive = state.jobs.some(job => job.operation === RETRY_ALL_OPERATION && ACTIVE_PREPARATION_STATES.has(job.status));
         this.retryAll.disabled = this.busy || pending || bulkActive;
-        this.retryAll.textContent = bulkSubmission?.status === "submitting" ? "Sending retry request…" : "Retry all missing inputs";
+        this.retryAll.textContent = bulkSubmission?.status === "submitting" ? "Requesting missing inputs…" : "Retry all missing inputs";
         this.retryAllStatus.textContent = state.submissions.some(row => row.status === "uncertain")
-            ? "Use Recover submission in Requests from this visit to check unknown results before retrying all."
+            ? "Use Check request in Requests from this visit to check unknown results before retrying all."
             : bulkActive ? "Checking saved areas and years. Any preparations queued run separately in Area and year status. You can leave this page."
-            : bulkSubmission?.status === "accepted" ? "Request accepted. Check results appear below; download progress appears in Area and year status." : "";
+            : bulkSubmission?.status === "accepted" ? "Accepted. See Area and year status for download progress." : "";
         this.retryAllStatus.hidden = !this.retryAllStatus.textContent;
         this.renderStatusTable(state);
     }
@@ -477,7 +477,7 @@ export class HabitatAdminView {
         this.historyStatus.textContent = state.historyError ? `Could not refresh preparation status. ${state.historyComplete ? "Displayed progress may be out of date." : "History is incomplete; more saved areas may exist."} ${state.historyError}` :
             state.historyLoading ? state.historyComplete ? "Refreshing preparation status…" : `Loading all saved preparations… ${state.historyReadCount} read so far. More areas may appear.` :
                 !state.historyComplete ? "History is incomplete. Refresh saved preparations to finish loading." :
-                    `${state.areaRows.length} saved area/year entries. Status refreshed ${timeLabel(state.historyCheckedAt)}. Current cache coverage requires a separate check.`;
+                    `${state.areaRows.length ? "Updated" : "No saved areas. Checked"} ${timeLabel(state.historyCheckedAt)}.`;
         this.refresh.disabled = Boolean(state.historyLoading);
         this.tableScroll.setAttribute("aria-busy", String(state.historyLoading));
     }
@@ -518,8 +518,8 @@ export class HabitatAdminView {
             card.previousSummary.textContent = `Earlier attempts (${row.previous.length}${active ? `; ${active} still active` : ""})`;
             card.previous.hidden = !row.previous.length;
             card.coverage.textContent = row.coverage ? `${row.coverage.cachedTiles} cached · ${row.coverage.missingTiles} missing · ${row.coverage.requiredTiles} required tiles` : "Not checked";
-            card.checkedAt.textContent = row.checkedAt ? `Checked ${timeLabel(row.checkedAt)}. This snapshot does not update automatically.` : "";
-            card.error.textContent = row.coverageError ? `Cache check failed: ${row.coverageError}${row.coverage ? " The previous snapshot is shown." : ""}` : "";
+            card.checkedAt.textContent = row.checkedAt ? `Checked ${timeLabel(row.checkedAt)}.` : "";
+            card.error.textContent = row.coverageError ? `Cache check failed: ${row.coverageError}${row.coverage ? " Showing earlier counts." : ""}` : "";
             card.error.hidden = !row.coverageError;
             card.check.disabled = row.checking; card.check.textContent = row.checking ? "Checking cache…" : "Check cache";
             card.check.setAttribute("aria-label", `${row.checking ? "Checking" : "Check"} cached inputs for ${row.name} ${row.year}`);

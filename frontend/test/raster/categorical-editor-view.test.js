@@ -20,7 +20,7 @@ test("category editor starts with an invalid empty draft and reads canonical sty
     const view = new CategoricalRasterEditorView(new FakeRasterControlDocument());
     assert.equal(view.rows.length, 1);
     assert.equal(view.rows[0].inputs.value.value, "");
-    assert.throws(() => view.readStyle(), /Category 1 value must be a safe integer/);
+    assert.throws(() => view.readStyle(), /Category 1 value must be a whole number/);
     view.setStyle(style);
     assert.deepEqual(view.readStyle(), style);
     assert.equal(view.rows[0].inputs.opacity.value, "0");
@@ -46,10 +46,14 @@ test("category errors mark the relevant row or unmapped field and do not erase e
     assert.equal(view.rows[0].inputs.value.getAttribute("aria-invalid"), null);
     assert.equal(view.rows[1].inputs.value.value, "0");
     view.rows[1].inputs.value.value = "-3";
+    view.rows[1].inputs.opacity.value = "101";
+    assert.throws(() => view.readStyle(), /Category 2 opacity.*0 to 100%/);
+    view.rows[1].inputs.opacity.value = "35";
     view.unmappedOpacity.value = "";
     try { view.readStyle(); } catch (caught) { error = caught; }
     view.renderError(error);
     assert.match(view.error.textContent, /Unmapped opacity/);
+    assert.match(view.error.textContent, /0 to 100%/);
     assert.equal(view.unmappedOpacity.getAttribute("aria-invalid"), "true");
     assert.equal(view.rows[1].inputs.value.getAttribute("aria-invalid"), null);
     view.renderError();

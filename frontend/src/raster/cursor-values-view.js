@@ -310,7 +310,7 @@ export class RasterCursorValuesView {
         this.position.textContent = formatPosition(snapshot.position);
         this.list.replaceChildren(...rows);
         this.limit.textContent = snapshot.omittedCount > 0
-            ? `${snapshot.omittedCount} additional rasters omitted.`
+            ? `${snapshot.omittedCount} additional ${snapshot.omittedCount === 1 ? "raster" : "rasters"} omitted.`
             : "";
         this.limit.hidden = snapshot.omittedCount === 0;
         this.root.setAttribute(

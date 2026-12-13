@@ -80,9 +80,7 @@ export class AnnotationMapEditor {
         noteField.append(noteLabel, this.polygonNote);
         this.polygonName.addEventListener("input", () => onTextChange(this.polygonName.value, this.polygonNote.value));
         this.polygonNote.addEventListener("input", () => onTextChange(this.polygonName.value, this.polygonNote.value));
-        const saveHelp = this.document.createElement("p");
-        saveHelp.textContent = "Save stores the shape, name and notes together. Cancel discards all edits.";
-        this.strip.append(this.heading, nameField, noteField, this.instruction, actions, this.error, saveHelp, help);
+        this.strip.append(this.heading, nameField, noteField, this.instruction, actions, this.error, help);
         this.strip.addEventListener("keydown", event => {
             if (event.key === "Enter" && (event.ctrlKey || event.metaKey || event.target === this.polygonName)) {
                 event.preventDefault(); event.stopPropagation(); onSave(false);
@@ -193,8 +191,8 @@ export class AnnotationMapEditor {
         this.remove.disabled = vertices.length === 0;
         this.instruction.textContent = vertices.length === 0 ? "Click on the map to start a polygon."
             : vertices.length < 3 ? `${vertices.length} ${vertices.length === 1 ? "vertex" : "vertices"} — click to add more; drag to adjust.`
-            : draft.outlineClosed ? "Outline closed. Drag vertices to reshape, or hover an edge to insert one. Save when ready."
-                : "Click blue to close the outline. Drag vertices or the polygon to adjust; Save when ready.";
+            : draft.outlineClosed ? "Outline closed. Drag vertices to reshape, or click an edge to add one."
+                : "Click the first blue vertex to close the polygon. Drag vertices or the polygon to adjust.";
         const latlngs = vertices.map(([lng, lat]) => [lat, lng]);
         if (vertices.length > 0) {
             const draggable = vertices.length >= 3;

@@ -821,7 +821,7 @@ export class MapLayerController {
             "name-descending": { compare: (a, b) => names.compare(b.label, a.label), label: "Name Z–A" },
             "visible-first": { compare: (a, b) => Number(b.visible) - Number(a.visible), label: "Visible first" },
             "layer-type": { compare: (a, b) => (types[a.datasetKind] ?? 3) - (types[b.datasetKind] ?? 3),
-                label: "Shared layers, vectors, then rasters" },
+                label: "Drawings, vectors, then rasters" },
         };
         if (!Object.hasOwn(actions, order)) throw new TypeError("Unsupported map layer sort action.");
         const action = actions[order];

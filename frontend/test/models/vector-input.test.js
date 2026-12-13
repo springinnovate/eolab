@@ -143,7 +143,7 @@ test("a tool opened from a lasso keeps its source, matching features and editabl
 
     await h.controller.openForSelection(pickedLayer);
     assert.equal(h.view.selectionSource.textContent, pickedLayer.label);
-    h.view.elements["library-items"].children[0].dispatchEvent(new Event("click"));
+    h.view.elements["library-items"].querySelector("button").click();
     const controls = h.view.setup.inputs.features;
     assert.equal(controls.source.children[0].textContent, pickedLayer.label);
     assert.equal(controls.scope.disabled, true);

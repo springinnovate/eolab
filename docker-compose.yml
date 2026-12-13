@@ -290,7 +290,7 @@ services:
       - "EOLAB_OPENAI_API_KEY=${EOLAB_OPENAI_API_KEY:-}"
       - "EOLAB_OPENAI_MODEL=${EOLAB_OPENAI_MODEL:-}"
       - "EOLAB_ASK_DAILY_CALLS=${EOLAB_ASK_DAILY_CALLS:-100}"
-      - "APP_SUBTITLE=${EOLAB_APP_SUBTITLE:-Explore, visualize, and analyze Earth observation data}"
+      - "APP_SUBTITLE=${EOLAB_APP_SUBTITLE:-}"
       - "CATALOG_URL=${EOLAB_CATALOG_URL:-/stac}"
       - "CATALOG_INTERNAL_URL=http://stac-api:8080"
       - "WMS_URL=/geoserver/eolab/wms"

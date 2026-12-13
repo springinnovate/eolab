@@ -158,11 +158,11 @@ export class CategoricalRasterEditorView {
     readStyle() {
         return normalizeCategoricalRasterStyle({
             mode: "categorical",
-            categories: this.rows.map(({ inputs }) => ({
+            categories: this.rows.map(({ inputs }, index) => ({
                 value: this.#number(inputs.value),
                 label: inputs.label.value,
                 color: inputs.color.value,
-                opacity: this.#number(inputs.opacity) / 100,
+                opacity: this.#opacity(inputs.opacity, "Category " + (index + 1)),
             })),
             unmapped: this.#readUnmappedAppearance(),
         });
@@ -250,7 +250,7 @@ export class CategoricalRasterEditorView {
             }
             this.csvStyle = parseCategoricalRasterCsv(text);
             this.#renderCsvPreview(this.csvStyle, file.name);
-            this.csvStatus.textContent = "Preview ready. Replace categories to apply the complete table; unmapped settings are preserved.";
+            this.csvStatus.textContent = "Unmapped settings are preserved.";
             this.csvApply.disabled = false;
         } catch (error) {
             if (generation !== this.csvGeneration) return;
@@ -321,8 +321,20 @@ export class CategoricalRasterEditorView {
     #readUnmappedAppearance() {
         return {
             color: this.unmappedColor.value,
-            opacity: this.#number(this.unmappedOpacity) / 100,
+            opacity: this.#opacity(this.unmappedOpacity, "Unmapped"),
         };
+    }
+
+    /** Convert a manual opacity percentage into the fraction stored in the style.
+     * @param {HTMLInputElement} input Percentage field.
+     * @param {string} label Row or fallback name used to identify the invalid field.
+     * @return {number} Opacity from zero to one.
+     * @throws {Error} When the field is blank or outside the percentage range.
+     */
+    #opacity(input, label) {
+        const percent = this.#number(input);
+        if (!(percent >= 0 && percent <= 100)) throw new Error(label + " opacity must be from 0 to 100%.");
+        return percent / 100;
     }
 
     /**

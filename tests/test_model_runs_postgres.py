@@ -123,7 +123,7 @@ def test_recorded_stages_survive_heartbeats_and_model_history(
         during["status"] == "running"
         and during["artifacts"]["availability"] == "pending"
     )
-    assert during["progress"]["description"] == "Verifying and publishing output files"
+    assert during["progress"]["description"] == "Checking and saving results"
     assert (
         client.get("/api/processing/model-runs").json()["jobs"][0]["progress"]
         == during["progress"]

@@ -337,7 +337,7 @@ test("filter descriptions follow applied rules and independent count success or 
     await flush();
     assert.deepEqual(adapter.describeFilter(record), {
         filter: yearFilter(2024),
-        status: "Filter active · Count queue full; apply filter again to retry",
+        status: "Filter active · Count unavailable",
     });
     assert.deepEqual(calls, ["apply filter", "count filter", "apply filter", "count filter"]);
 });

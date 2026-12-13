@@ -74,7 +74,7 @@ test("the download dialog offers the generated default and submits it unchanged"
     const choice = view.choose(DEFAULT_FILENAME, "<Condition layer>");
     assert.equal(view.dialog.open, true);
     assert.equal(view.input.value, DEFAULT_FILENAME);
-    assert.equal(view.description.textContent, "Download all saved polygons from “<Condition layer>”.");
+    assert.equal(view.description.textContent, "Download all saved polygons from “<Condition layer>”, including hidden ones. Unfinished edits are excluded.");
     assert.equal(view.error.hidden, true);
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     assert.equal(await choice, DEFAULT_FILENAME);

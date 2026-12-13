@@ -75,19 +75,19 @@ async function loadLayers() {
     if (!layer.deletedAt) {
       const copy = document.createElement('button');
       copy.textContent = 'Copy code';
-      copy.setAttribute('aria-label', `Copy share code for ${layer.name}`);
+      copy.setAttribute('aria-label', `Copy join code for ${layer.name}`);
       copy.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(layer.joinCode);
-          status.textContent = `Share code copied for ${layer.name}.`;
+          status.textContent = `Join code copied for ${layer.name}.`;
         } catch {
-          status.textContent = 'Copy was unavailable. Select the share code in the table to copy it.';
+          status.textContent = 'Copy was unavailable. Select the join code in the table to copy it.';
         }
       });
       actions.append(copy);
     }
     const change = document.createElement('button');
-    change.textContent = layer.deletedAt ? 'Undo delete' : 'Delete';
+    change.textContent = layer.deletedAt ? 'Restore' : 'Delete';
     change.classList.toggle('delete', !layer.deletedAt);
     change.setAttribute('aria-label', `${change.textContent}: ${layer.name}`);
     change.addEventListener('click', () => changeDeletion(layer));
@@ -95,7 +95,7 @@ async function loadLayers() {
     row.append(actions);
     return row;
   }));
-  status.textContent = layers.length ? `${layers.length} shared layers.` : 'No shared layers on this site.';
+  status.textContent = layers.length ? `${layers.length} shared ${layers.length === 1 ? "layer" : "layers"}.` : 'No shared layers on this site.';
 }
 
 /**
@@ -111,7 +111,7 @@ async function changeDeletion(layer) {
     const path = `/api/admin/shared-layers/${layer.id}`;
     await request(layer.deletedAt ? `${path}/restore` : path, layer.deletedAt ? 'POST' : 'DELETE');
     await loadLayers();
-    status.textContent = layer.deletedAt ? `Restored ${layer.name}.` : `Deleted ${layer.name}. Undo is available in its row.`;
+    status.textContent = layer.deletedAt ? `Restored ${layer.name}.` : `Deleted ${layer.name}. Choose Restore in its row to undo.`;
     rows.querySelector(`[data-layer-id="${layer.id}"] button`)?.focus();
   } catch (error) {
     status.textContent = `${error.message} Refresh the list to check the current state.`;
@@ -227,7 +227,7 @@ async function loadPublishedMaps() {
       state.textContent = map.deletedAt ? 'Deleted' : 'Active';
       if (map.deletedAt) state.title = new Date(map.deletedAt).toLocaleString();
       const change = document.createElement('button');
-      change.textContent = map.deletedAt ? 'Undo delete' : 'Delete';
+      change.textContent = map.deletedAt ? 'Restore' : 'Delete';
       change.classList.toggle('delete', !map.deletedAt);
       change.setAttribute('aria-label', `${change.textContent}: ${map.title}`);
       change.addEventListener('click', () => changeMapDeletion(map));
@@ -235,7 +235,7 @@ async function loadPublishedMaps() {
       row.append(title, url, state, actionCell);
       return row;
     }));
-    message.textContent = maps.length ? `${maps.length} published maps.` : 'No published maps on this site.';
+    message.textContent = maps.length ? `${maps.length} published ${maps.length === 1 ? "map" : "maps"}.` : 'No published maps on this site.';
     return true;
   } catch (error) {
     message.textContent = error.message;
@@ -296,7 +296,7 @@ async function changeMapDeletion(map) {
     const path = `/api/admin/saved-maps/${encodeURIComponent(map.slug)}`;
     await request(map.deletedAt ? `${path}/restore` : path, map.deletedAt ? 'POST' : 'DELETE');
     if (await loadPublishedMaps()) {
-      message.textContent = map.deletedAt ? `Restored ${map.title}.` : `Deleted ${map.title}. Undo is available in its row.`;
+      message.textContent = map.deletedAt ? `Restored ${map.title}.` : `Deleted ${map.title}. Choose Restore in its row to undo.`;
     }
   } catch (error) {
     message.textContent = `${error.message} Refresh the list to check the current state.`;
@@ -338,13 +338,13 @@ document.querySelector('#copy-issued-key').addEventListener('click', async () =>
 async function loadCatalogKeys() {
   try {
     const [keys, groups] = await Promise.all([request(keyPath), request(keyPath + '/groups')]);
-    keyGroup.replaceChildren(new Option('No folder access', ''), ...groups.map(name => new Option(name, name)));
+    keyGroup.replaceChildren(new Option('No folders', ''), ...groups.map(name => new Option(name, name)));
     keyList.replaceChildren();
     for (const key of keys) {
       const row = document.createElement('li');
       const state = key.active ? 'Active' : (key.revoked_at ? 'Revoked' : 'Expired');
       const until = key.expires_at ? 'Expires ' + new Date(key.expires_at).toLocaleString() : 'No expiration';
-      row.append(document.createTextNode([key.recipient, key.group_name, key.ask_enabled && 'Ask EOLabs', state, until].filter(Boolean).join(' · ') + ' '));
+      row.append(document.createTextNode([key.recipient, key.group_name, key.ask_enabled && 'Ask EOLab', state, until].filter(Boolean).join(' · ') + ' '));
       if (key.active) {
         for (const action of ['Replace', 'Revoke']) {
           const button = document.createElement('button');
@@ -377,7 +377,7 @@ document.querySelector('#catalog-key-issue').addEventListener('submit', async ev
   const expires = document.querySelector('#key-expiry').value;
   const ask = document.querySelector('#key-ask').checked;
   try {
-    if (!keyGroup.value && !ask) throw new Error('Choose a folder group or enable Ask EOLabs.');
+    if (!keyGroup.value && !ask) throw new Error('Choose a folder group or enable Ask EOLab.');
     showIssuedKey(await request(keyPath, 'POST', {
       group_name: keyGroup.value || null, ask_enabled: ask, recipient: document.querySelector('#key-recipient').value,
       expires_at: expires ? new Date(expires).toISOString() : null,

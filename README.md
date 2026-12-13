@@ -18,7 +18,7 @@ EOLab is an open-source mapping tool for environmental teams. Track rainfall thr
 
 ### Find datasets and build a map
 
-Search the **Catalog** by place name, filename, keyword, author, paper title, or DOI when that information appears in the dataset description or its supporting-file metadata. Choose **More details** to check a source or **Add to map** to display it. **Surprise me** opens a random result from the current search.
+Search the **Catalog** by place name, filename, keyword, author, paper title, or DOI when that information appears in the dataset description or its supporting-file metadata. Choose **Details** to check a source or **Add to map** to display it.
 
 <details>
 <summary>Catalog search examples</summary>
@@ -29,13 +29,13 @@ Search the **Catalog** by place name, filename, keyword, author, paper title, or
 
 </details>
 
-Click **+ Add data** to jump straight to catalog search. Use the source name and arrow beside it to switch between **Catalog**, **Your uploads**, and **Shared layers**. In a Catalog result, **On map →** takes you to the layer. Open **Layer actions** to zoom to it, change its style, or remove it. In **Map layers**, drag the grip to change the drawing order, or click it to choose a position. The first layer draws on top. Click the pencil beside a layer name to edit it. Press **Enter** or click the check mark to save, or press **Escape** to cancel. Choose **More actions → Use source name** to restore the original name. Click a color swatch to open or close that layer’s style. Open **Catalog & rendering** at the foot of either panel to scan the Catalog or check GeoServer. Duplicate a layer to try a second style or filter and keep both views. Copy a style between compatible layers, and use the legend to show readers what the colors mean.
+Click **+ Add data** to jump straight to catalog search. Use the source name and arrow beside it to switch between **Catalog**, **Your uploads**, and **Shared layers**. In a Catalog result, **On map** takes you to the layer. Open **Layer actions** to zoom to it, change its style, or remove it. In **Map layers**, drag the grip to change the drawing order, or click it to choose a position. The first layer draws on top. Click the pencil beside a layer name to edit it. Press **Enter** or click the check mark to save, or press **Escape** to cancel. Choose **More actions → Use source name** to restore the original name. Click a color swatch to open or close that layer’s style. Open **Catalog & rendering** at the foot of either panel to scan the Catalog or check GeoServer. Duplicate a layer to try a second style or filter and keep both views. Copy a style between compatible layers, and use the legend to show readers what the colors mean.
 
 Click **×** at the right end of a layer’s row to remove it from the map. Click the same **×** again to dismiss the row, or choose **Undo** just to its left to restore the layer to its original drawing position.
 
-With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, choose **Choose a tool → More map tools → Show place search**.
+With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, select **Choose a tool → Find a place**.
 
-The right panel opens at **Choose a tool**. Select an inspection or analysis to open its page. **Back** returns to the previous task and its map mode, up to ten visits. For example, after editing a polygon, use Back to resume the tool setup with your inputs. **Choose a tool** reopens the directory. **Continue** appears when there are selected features or an unfinished tool setup. Choose **Start a data tool** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **More map tools → Settings** and turn off **Fade panels when idle**.
+The right panel opens at **Choose a tool**. Select an inspection or analysis to open its page. **Back** returns to the previous task and its map mode, up to ten visits. For example, after editing a polygon, use Back to resume the tool setup with your inputs. **Choose a tool** reopens the directory. Choose **Analyze selected features** or **Resume tool setup** to return to work in progress. Choose **Data tools** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **Panel fading** and turn off **Fade panels when idle**.
 
 <details>
 <summary>Color scales, category names, and vector labels</summary>
@@ -50,25 +50,25 @@ Use a color gradient for continuous measurements such as rainfall. A percentile 
 
 With the map or an inspection tool in focus, press `1` for **Inspect point**, `2` for **Raster histogram**, or `3` for **Lasso features**. Press `Esc` to return to **Pan map**. This cancels an unfinished lasso and keeps your last completed selection.
 
-Hold the middle mouse button and drag to pan the map while keeping your current tool active. To use the left mouse button for panning, choose **Choose a tool → More map tools → Pan map**. Choose **Inspect point** and click the map to see raster values and the first matching feature’s attributes together. Use **Next**, **Previous**, or the list to highlight another feature at the same point. The closest matching line in each layer comes first. Use **Analyze** to open the highlighted feature’s layer with that feature selected. **Lasso features** selects features in one vector layer. Reopen a selection from **Choose a tool → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
+Hold the middle mouse button and drag to pan the map while keeping your current tool active. To use the left mouse button for panning, select **Choose a tool → Pan map**. Choose **Inspect point** and click the map to see raster values and the first matching feature’s attributes together. Use **Next**, **Previous**, or the list to highlight another feature at the same point. The closest matching line in each layer comes first. Use **Analyze features** to open the highlighted feature’s layer with that feature selected. **Lasso features** selects features in one vector layer. Reopen a selection from **Choose a tool → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
 
-To show friendly field names, units, or currency in **Features**, choose **Edit units and field names** on the vector layer card. This works even when the layer is hidden. Choose **Download prefilled CSV** to get the layer’s current settings. Keep `field` unchanged, enter friendly names in `display_name`, and save the file as UTF-8 CSV. Choose **Upload edited CSV**, review the changes, then choose **Apply to this layer**. Applying the CSV replaces the display settings for that layer view. To preview changes using a feature’s actual values, choose **Inspect one feature → Layer tools → Edit units and field names**.
+To show friendly field names, units, or currency in **Inspect one feature**, choose **Edit units and field names** on the vector layer card. This works even when the layer is hidden. Choose **Download prefilled CSV** to get the layer’s current settings. Keep `field` unchanged, enter friendly names in `display_name`, and save the file as UTF-8 CSV. Choose **Upload edited CSV**, review the changes, then choose **Apply to this layer**. Applying the CSV replaces the display settings for that layer view. To preview changes using a feature’s actual values, click it with **Inspect point**, then choose **Inspect one feature → Layer tools → Edit units and field names**.
 
-To see all features matching a layer’s filter, choose **Zoom to matches** beside that layer in **Currently filtered vector layers** at the upper right of the map.
+To see all features matching a layer’s filter, choose **Zoom to filtered features** beside that layer in **Filtered layers** at the upper right of the map.
 
-To select several features, choose **Lasso features**, pick a vector layer, and drag around the area you want to inspect. Cross your own line to select just the loop, or release to close the outline back to where you started. EOLab selects whole features that intersect the area and match the layer’s filters. Draw again to replace the selection or choose **Clear selection**.
+To select several features, choose **Lasso features**, pick a vector layer, and drag around the area you want to inspect. Cross your own line to select just the loop, or release to close the outline back to where you started. EOLab selects whole features that intersect the area and match the layer’s filters. The highlighted **Lasso active** row shows which layer you are selecting. Draw again to replace the selection, or choose **Add** or **Remove** before drawing. Use **Undo** to restore the previous set, including after changing layers. Choose **Inspect one feature** to step through the selected shapes or click one on the map. **Back** returns to the preceding task.
 
-Choose **Inspect one feature** to see the active feature in yellow over the blue selection. **Previous** and **Next** change the highlight and attributes without moving the map. **Zoom to feature** fits the whole feature, and **Zoom to layer** shows the full layer. If only a location or simplified shape is available, the inspector tells you.
+In **Inspect one feature**, the map highlights the active feature. **Previous** and **Next** change the highlight and attributes without moving the map. **Zoom to feature** fits the whole feature. After a point inspection, **Zoom to layer** shows the full layer. If only a location or simplified shape is available, the inspector tells you.
 
 Choose **Raster histogram** to plot pixel values inside selected polygons or a sampling box. The tool opens on **Selected polygons** when you have polygons selected and on **Sampling box** otherwise. You can switch areas at the top of the panel. Selected polygons are combined into one histogram per raster. If a point pick includes multiple polygon layers, choose the layer to sample.
 
 With **Sampling box**, move over the map and click to place the box. Switching back from polygons restores your last box. Drag the **Box width** slider in the task panel, enter an exact width in kilometers, or hold **Alt** and scroll over the map. You can resize the box before or after placing it. **1D** plots the distribution for each visible raster. Integer rasters show one bar per whole number for ranges of up to 64 values. Wider ranges group consecutive integers. The **Linear** and **Log** buttons above each chart change its bar heights. Choose **Statistics** to see sample values and select which ones to mark on the chart. Click a marked value to copy the unrounded number. Drag either end of the slider below a chart to zoom, drag the middle to pan, or open **Set range…** to enter exact limits. Hover over the slider or focus a handle to see the full distribution.
 
-With at least two visible continuous rasters, **Compare in 2D** at the top of the task compares the top pair in the sampling square. Reorder the layers to change the pair or swap X and Y. Larger squares show more common pairs of values. Matching colors locate them on the map. The X slider sits above the chart and the Y slider sits beside the bars on the right. **Hide zoom windows** keeps the selected ranges. **Reset both axes** shows the full sample again. Zoom changes the displayed counts while sample statistics, percentages and color thresholds keep their original reference.
+With at least two visible continuous rasters, **Compare in 2D** at the top of the task compares the top pair in the sampling square. Reorder the layers to change the pair or swap X and Y. Larger squares show more common pairs of values. Matching colors locate them on the map. The X slider sits above the chart and the Y slider sits beside the bars on the right. **Hide zoom controls** keeps the selected ranges. **Reset both axes** shows the full sample again. Zoom changes the displayed counts while sample statistics, percentages and color thresholds keep their original reference.
 
 If zeros dominate a 1D histogram, choose **Ignore zeros** under **Percentiles**. To exclude a range, choose **Ignore below** or **Ignore above** and enter a cutoff in the layer’s units. Values equal to the cutoff stay in the sample. The chart, statistics and percentiles use the included pixels. Turn on **Match map colors to percentiles** to stretch the colors without hiding excluded pixels. Choose **All values** to restore the full sample.
 
-To sample selected polygons, open **Analyze selected features** and choose **Inspect raster inside polygons**. For a categorical raster, point at a cell to read its class and code. The chart estimates hectares and percentage of valid area for each class. Missing pixels are excluded. A valid code with no class label is counted as **Unmapped**.
+To sample selected polygons, open **Analyze selected features** and choose **Raster histogram**. For a categorical raster, point at a cell to read its class and code. The chart estimates hectares and percentage of valid area for each class. Missing pixels are excluded. A valid code with no class label is counted as **Unmapped**.
 
 ![A biome map on either side of the Strait of Messina, with bars showing the share of each land and marine class inside the blue sampling box.](docs/images/eolab-categorical-areas.jpg)
 
@@ -76,11 +76,11 @@ To sample selected polygons, open **Analyze selected features** and choose **Ins
 
 ### Calculate statistics for an area
 
-Open **Raster statistics** to sample the visible raster layers. **Point** starts active. Click the map to read a pixel from each layer. Choose **Sampling box** to place a box and change its width with the slider, the kilometer field, or Alt + scroll over the map. **Vector layer** uses a polygon layer’s filter from Map layers. **Values** shows the numbers behind the plot, and **Download CSV** exports them.
+Open **Raster statistics** to sample the visible raster layers. **Point** starts active. Click the map to read a pixel from each layer. Choose **Sampling box** to place a box and change its width with the slider, the kilometer field, or Alt + scroll over the map. **Vector layer** uses a polygon layer’s filter from Map layers. **Table** shows the numbers behind the plot, and **Download CSV** exports them.
 
-For one row per polygon, run **Data tools → Calculate raster statistics for each polygon**. Choose a raster and a polygon layer, apply the desired layer filter, and download the CSV. Each row has the source feature ID, valid pixel count, mean, minimum, maximum, and sum. Overlapping polygons each include their own pixels. The state column distinguishes polygons with no included cell centers from polygons containing only missing values. Rerun after changing the source selection or filter.
+For one row per polygon, run **Data tools → Statistics for each polygon**. Choose a raster and a polygon layer, apply the desired layer filter, and download the CSV. Each row has the source feature ID, valid pixel count, mean, minimum, maximum, and sum. Overlapping polygons each include their own pixels. The state column distinguishes polygons with no included cell centers from polygons containing only missing values. Rerun after changing the source selection or filter.
 
-If you already selected polygons, choose **Inspect raster inside polygons** for their combined area or **Compare raster means by polygon** for one row per polygon. **Data tools for these features** opens compatible tools with that selection as an input. Drawing a new lasso leaves the prepared tool attached to the original features.
+If you already selected polygons, choose **Raster histogram** for their combined area or **Mean raster value per polygon** for one row per polygon. **Use in a data tool** opens compatible tools with that selection as an input. Drawing a new lasso leaves the prepared tool attached to the original features.
 
 <details>
 <summary>Example formulas, thresholds, and exact statistics</summary>
@@ -89,19 +89,19 @@ Open **Choose statistics** to add a built-in measure or write a formula. For exa
 
 </details>
 
-Use **Data tools → Calculate a raster statistic within an area** to calculate one summary value from the raster pixels in your chosen area, such as average elevation within a watershed. Selected polygons are treated as one combined area.
+Use **Data tools → One statistic for the whole area** to calculate one summary value from the raster pixels in your chosen area, such as average elevation within a watershed. Selected polygons are treated as one combined area.
 
 ### Plot attributes and summarize polygons
 
-In **Selected features and vector statistics**, pick or lasso features on the map, or choose **Select features matching the layer filter**. To summarize a numeric field, select **Selected features** or **Whole layer** and choose **Summarize field**. The result identifies the layer and scope so you can tell which features contributed.
+For a whole layer, open **Vector layer statistics** and choose a layer and numeric field. To summarize a selection, pick or lasso features and choose **Analyze selected features → Summarize a field**. For a filtered layer, use **Analyze matching features** in **Vector layer statistics** to select the features that match the map filter.
 
-In **Features**, **Plot this feature** graphs numeric fields from one feature. Its **Stacked bars** option combines checked fields that use the same units. In **Compare features**, choose an **X axis** and one or more **Y axis** fields. Each Y field gets its own plot. A numeric X axis also supports **Connected points**. Switch to **Values** to read exact measurements, including missing values.
+After a point inspection, **Inspect one feature → Feature plot** graphs numeric fields from one feature. Its **Stacked bars** option combines checked fields that use the same units. In **Compare features**, choose an **X axis** and one or more **Y axis** fields. Each Y field gets its own plot. A numeric X axis also supports **Connected points**. Switch to **Table** to read exact measurements, including missing values.
 
-For HydroBASINS, **Plot this feature** opens a basin profile. Choose a measurement to see its range across the selected basins or the whole layer. Click the basin number to change its identifier, or switch to **Values** for exact source attributes.
+For HydroBASINS, **Feature plot** opens a basin profile. Choose a measurement to see its range across the selected basins or the whole layer. Click the basin number to change its identifier, or switch to **Table** for exact source attributes.
 
-Select a point or a Values row, then use **Zoom to feature** beside the feature ID to fit it on the main map and continue comparing. For large selections, use **Features shown** to page through the comparison or **Plot all** to draw every feature.
+Select a point or a table row, then use **Zoom to feature** beside the feature ID to fit it on the main map and continue comparing. For large selections, use **Features shown** to page through the comparison or **Plot all** to draw every feature.
 
-In **Compare features**, use **Selection history** to revisit a map selection. In **Features**, **Previous selection** and **Next selection** revisit selections, and **Previous** and **Next** step through features within one selection.
+In **Compare features**, use **Selection history** to revisit a map selection. In **Analyze selected features**, **Previous selection** and **Next selection** revisit selections, and **Previous** and **Next** step through features within one selection.
 
 In **Compare features**, **Statistics** expands above its graph to compare the selection with each original layer. **Show whole-layer mean on plot** draws that reference even with Statistics closed. Whole-layer summaries include features outside the current view or filter.
 
@@ -111,7 +111,7 @@ In **Compare features**, **Statistics** expands above its graph to compare the s
 
 Use the calculator on a custom vector layer to create a numeric field. For example, `'Population' / 'Area km2'` gives population density. You can filter or style the layer using the new field and save it with the map. **Treat numeric text as numbers** accepts values stored as text. Missing inputs and division by zero produce a missing result.
 
-Use **Data tools → Group polygons and calculate field statistics** to group polygons by a field such as state name. Calculate sums, means, minima, maxima, or population standard deviations for selected numeric fields, and merge each group’s outlines. Each feature's valid field value has equal weight. Choose all features or the layer’s filter. The result contains one GeoPackage feature per group. **Boundary simplification** changes the outlines while preserving the statistics; use 0 to keep detailed merged boundaries.
+Use **Data tools → Group polygons by field** to group polygons by a field such as state name. Calculate sums, means, minima, maxima, or population standard deviations for selected numeric fields, and merge each group’s outlines. Each feature's valid field value has equal weight. Choose all features or the layer’s filter. The result contains one GeoPackage feature per group. **Boundary simplification** changes the outlines while preserving the statistics; use 0 to keep detailed merged boundaries.
 
 ### Follow observations through time
 
@@ -133,8 +133,8 @@ Administrators can prepare a variable on a writable copy of the cube using `pyth
 
 *Rainfall at 06:00 UTC on July 1, 2026. A band of rain crosses the tropical Atlantic toward West Africa. Choose another available hour to see how the pattern changes.*
 
-- Use **Data tools → Map a statistic per pixel for a time period** to find, for example, the highest temperature at each pixel during a month. The second map shows **Valid observations per pixel**. For compatible precipitation-rate data, **Total precipitation (mm)** estimates rainfall over the selected hours.
-- **Export area statistics over time (CSV)** calculates a statistic across an area's valid pixels for each available observation, such as mean temperature within a watershed over time. The CSV contains one row per observation, including valid pixel counts.
+- Use **Data tools → Map a statistic for a period** to find, for example, the highest temperature at each pixel during a month. The second map shows **Valid observations per pixel**. For compatible precipitation-rate data, **Total precipitation (mm)** estimates rainfall over the selected hours.
+- **Area statistics over time** calculates a statistic across an area's valid pixels for each available observation, such as mean temperature within a watershed over time. The CSV contains one row per observation, including valid pixel counts.
 - **Raster statistics** plots statistics or formulas across the dates you select. Compare an area average with a value at a clicked point, or download the plotted values as CSV. You choose the calculation dates independently of the hour displayed on the map.
 
 For a measure such as the mean, each available observation has equal weight. Check observation counts before comparing periods with gaps.
@@ -143,9 +143,9 @@ For a measure such as the mean, each available observation has equal weight. Che
 
 In **Map layers**, select **Download** on the raster you want. Choose **Visible map area** for the view you had when you opened the panel, **Entire raster** for its full extent, or a sampling box or selected polygons. Select **Prepare GeoTIFF**, then **Download GeoTIFF** when it is ready.
 
-In **Data tools**, choose **Clip a raster to an area**, select a raster, and set the area to the visible map, a sampling box, or selected polygons. Choose **Run tool**. When it finishes, download **Clipped raster** from **Runs**. The GeoTIFF keeps the source pixel size and values.
+In **Data tools**, choose **Clip a raster**, select a raster, and set the area to the visible map, a sampling box, or selected polygons. Choose **Run tool**. When it finishes, download **Clipped raster** from **View runs**. The GeoTIFF keeps the source pixel size and values.
 
-To clip to several polygon layers, open **Map layers → Polygon groups → New polygon group**. Name the group and select its layers. In **Clip a raster to an area**, choose the group under **Analysis area**. The clip uses the combined area of the features selected by each layer's filter, including layers hidden on the map.
+To clip to several polygon layers, open **Map layers → Polygon groups → New polygon group**. Name the group and select its layers. In **Clip a raster**, choose the group under **Analysis area**. The clip uses the combined area of the features selected by each layer's filter, including layers hidden on the map.
 
 <details>
 <summary>See the finished biomass clip and GeoTIFF download</summary>
@@ -162,13 +162,13 @@ In **Data tools**, choose **Raster calculator** and select rasters from **Map la
 
 For a threshold mask, enter `a < 25`. Cells below 25 become 1, cells at or above 25 become 0, and missing cells stay NoData. Use `a >= 25` to select the other side of the cutoff.
 
-Choose a resampling method for each input, an analysis area, and an output grid. Area functions such as `area_mean` use valid cells after resampling to that grid. A missing formula input or division by zero gives that cell NoData. Choose **Run tool**, then **Show on map** or **Download** in **Runs**.
+Choose a resampling method for each input, an analysis area, and an output grid. Area functions such as `area_mean` use valid cells after resampling to that grid. A missing formula input or division by zero gives that cell NoData. Choose **Run tool**, then **Show on map** or **Download** in **View runs**.
 
 To open a downloaded calculator GeoTIFF in another application, use a reader that supports ZSTD compression.
 
 Choose **Choose a tool → Heat map** to shade the visible map by how many rasters meet their cutoffs. **Default cutoff** uses the same percentile of each included raster’s whole-layer histogram. Open a raster to set a custom cutoff or clear its checkbox to exclude it.
 
-Move **Matching rasters** to set the fewest matches to show. Zero includes areas with no matches. The right end requires every included raster to match. Areas missing data in any included raster stay unshaded. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts automatically. The previous result stays in color until the first new tile arrives. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
+Adjust **Minimum matches** to set the fewest matches to show. Zero includes areas with no matches. The right end requires every included raster to match. Areas missing data in any included raster stay unshaded. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts automatically. The previous result stays in color until the first new tile arrives. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
 
 If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to restore the ordinary map and unlock the data panel.
 
@@ -176,7 +176,7 @@ In heat map mode, open **Reference layers** to show or hide vectors over the sha
 
 ### Run environmental models
 
-**Map monthly actual evapotranspiration** estimates the millimetres of water returned
+**Monthly evapotranspiration** estimates the millimetres of water returned
 to the atmosphere during a calendar month. In Data tools choose a study polygon
 and the prepared raster for the month. Run with **Change in vegetation greenness**
 set to zero for observed conditions. Try +0.1 on the same polygon and input to
@@ -216,7 +216,7 @@ drying events. Humidity determines the wet-canopy fraction. Estimating downstrea
 supply also requires tracking rainfall, inundation, water storage and river flow.
 [PT-JPL method](https://doi.org/10.1016/j.rse.2007.06.025)
 
-**Compare storm runoff with a forest scenario** takes a study polygon and storm rainfall in millimetres.
+**Runoff with more forest** takes a study polygon and storm rainfall in millimetres.
 Choose a second polygon to limit the forest scenario, or keep **Entire study area**.
 The tool uses 2022 satellite land cover and mapped soil drainage to estimate direct runoff under both covers.
 The results show depths, volumes, the assessed area and the area converted in the scenario.
@@ -228,7 +228,7 @@ Operators can install the two model inputs with
 The installer verifies the published editions and requires Python 3.11 or newer.
 The soil data use group D for undrained dual-group soils. [HYSOGs250m](https://doi.org/10.3334/ORNLDAAC/1566) · [Annual satellite land cover](https://cds.climate.copernicus.eu/datasets/satellite-land-cover)
 
-**Compare storm runoff upstream of a selected outlet** uses the same forest scenario and a
+**Runoff upstream of an outlet** uses the same forest scenario and a
 gauge or intake point from Map contents. Filter the point layer to one location. Choose a
 search distance in kilometres or enter zero to use the cell containing the point.
 The model applies the storm across the whole upstream catchment. It changes eligible land
@@ -240,7 +240,7 @@ For this tool, add `--outlet-routing` to the installer command above and scan th
 The two global 30 arc-second grids are HydroSHEDS v1.1 drainage direction and accumulated
 upstream cells. [HydroSHEDS data, attribution and license](https://www.hydrosheds.org/products/hydrosheds)
 
-**Upstream and downstream area** traces flow around selected polygons. Choose
+**Trace water flow** traces flow around selected polygons. Choose
 a polygon layer and an elevation raster with square cells. Turn on **Upstream**
 to find cells that drain into the polygons, **Downstream** to follow paths
 leaving them, or both to combine the areas. The calculation fills depressions
@@ -252,7 +252,7 @@ and **Download** saves it as a GeoTIFF. The mask keeps the DEM grid. A value
 of 1 marks traced cells and 0 marks other valid cells. Missing elevation
 remains NoData.
 
-**Map downstream areas and summarize raster values** uses the WWF model to trace and buffer downstream flow from a starting area, then calculates a statistic from positive raster values within the resulting area. For example, sum a population raster to estimate how many people are within the downstream area of a proposed restoration site.
+**Downstream statistics** uses the WWF model to trace and buffer downstream flow from a starting area, then calculates a statistic from positive raster values within the resulting area. For example, sum a population raster to estimate how many people are within the downstream area of a proposed restoration site.
 
 For **Flow starting area**, choose polygons or a raster from **Map layers**. Flow starts in valid cells greater than zero. To use your own mask, upload a single-band Byte GeoTIFF with a coordinate system, `1` for starting cells and `0` elsewhere. NoData cells are excluded.
 
@@ -260,7 +260,7 @@ For **Flow starting area**, choose polygons or a raster from **Map layers**. Flo
 
 *Sabah, Malaysia. In this example, EOLab mapped the area downstream of a selected corridor and estimated that about 30,800 people were within it using LandScan 2023 population data.*
 
-**Map ecosystem similarity to reference conditions** uses the **Ecosystem Condition** model to learn expected responses from environmental predictors at reference sites. The **Reference similarity score** ranges from 0 to 1 and is higher where observations more closely match expectations. Use **Add to map** beside the score or any **Observed minus expected** response. Positive differences mean the observation was higher than expected, and negative differences mean it was lower.
+**Ecosystem condition** uses the **Ecosystem Condition** model to learn expected responses from environmental predictors at reference sites. The **Reference similarity score** ranges from 0 to 1 and is higher where observations more closely match expectations. Use **Add to map** beside the score or any **Observed minus expected** response. Positive differences mean the observation was higher than expected, and negative differences mean it was lower.
 
 **Predictor distance to nearest reference (in standard deviations)** shows how closely a pixel’s predictors match those of a single reference pixel. Each continuous predictor has a positive distance weight, initially 1. A weight of 2 doubles its standardized difference before the model finds the nearest reference. Weights apply only to predictor distance. A categorical predictor requires an exact category match. Zero means an exact match. Use the continuous distance map to apply your own cutoff if needed. Each map is available as a 500 m Cloud Optimized GeoTIFF. [See the model inputs.](docs/images/eolab-model-habitat-condition.jpg)
 
@@ -283,7 +283,7 @@ Administrators can open **Manage cached inputs** in model setup or visit `/admin
 
 ### Configure a parcel planning tool
 
-Use **Planning tools** to define an area, a parcel layer, and the interventions a participant can assign. Use polygons drawn in EOLab or custom copies of Catalog polygon layers for either choice. One layer can supply both. For Catalog parcels, choose an original text or integer field with a unique, nonempty ID for each parcel. Drawn parcels have built-in IDs, so their names can repeat. The browser that created the tool can edit its configuration.
+Use **Planning** to define an area, a parcel layer, and the interventions a participant can assign. Use polygons drawn in EOLab or custom copies of Catalog polygon layers for either choice. One layer can supply both. For Catalog parcels, choose an original text or integer field with a unique, nonempty ID for each parcel. Drawn parcels have built-in IDs, so their names can repeat. The browser that created the tool can edit its configuration.
 
 Finish or cancel any polygon in progress before saving the tool. EOLab saves the selected drawings on the site. When you reopen a tool, remembered map, or published map linked to a drawing, it loads the latest saved polygons. Each view keeps its own layer name, filters, and style. Removing a layer from the map leaves its saved drawing available.
 
@@ -296,12 +296,12 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 - **Share one layer.** In **Map layers**, open the layer’s **More actions** (•••) menu and choose **Share layer link**. Opening the link adds that view to the recipient’s map with its style, field filters, and selected observation. Catalog layers use the recipient’s own catalog access. Sharing a drawing saves its committed polygons on this site. If a filter uses another polygon layer, use **Publish map** to share the layers together.
 - **Reshape a copy.** In **Map layers**, duplicate a GeoPackage polygon layer, choose **Edit geometry**, then click a polygon. Drag its vertices, click an edge to insert one, or hover or focus a vertex and press **Delete**. **Save changes** keeps the edited layer in your browser’s private uploads. Each save uses a file slot for seven days.
 - **Collect observations together.** Create a shared polygon layer or join one with a share code and contributor name. Everyone can see saved contributions and edit their own. **Invite contributors** makes a private drawing available for collaboration. On a shared drawing, choose **Copy join code** to invite someone else. Saved drawings and their filters can also define an analysis area.
-- **Publish a map.** Choose **Publish map**, enter a title and link name, and choose what visitors can use, including **Style editing** and **Run models**. With **Workspace panels** on, visitors can use **Add data** to add their own polygon files and GeoTIFF raster masks, even with **Catalog** off. Uncheck **Upload polygon files** or **Upload raster masks** to turn either off. Each visitor’s uploads stay private to their browser. Select **Review and publish** to check the datasets and their licenses, then share the **Shared map link**. Keep the **Private edit link** safe. Anyone with it can edit the map and use **Save changes for everyone** to update the map at the same link.
+- **Publish a map.** Choose **Publish map**, enter a title and link name, and choose what visitors can use, including **Style editing**, **Heat map** and **Data tools**. With **Panels** on, visitors can use **Add data** to add their own polygon files and GeoTIFF raster masks, even with **Catalog** off. Uncheck **Upload polygon files** or **Upload raster masks** to turn either off. Each visitor’s uploads stay private to their browser. Select **Review and publish** to check the datasets and their licenses, then share the **Shared map link**. Keep the **Private edit link** safe. Anyone with it can edit the map and use **Save changes for everyone** to update the map at the same link.
 
 <details>
 <summary>Which files stay private, what expires, and what a download includes</summary>
 
-A drawing stays on this device until you share its layer or save it through **Planning tools**. Anyone with a layer link, published map, or planning tool linked to a saved drawing can read all its saved polygons, including those hidden by a filter. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer.
+A drawing stays on this device until you share its layer or save it through **Planning**. Anyone with a layer link, published map, or planning tool linked to a saved drawing can read all its saved polygons, including those hidden by a filter. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer.
 
 By default, the site keeps the 1,000 newest layer links. At that limit, creating a new link expires the oldest one. Opening a link or sharing the same settings again keeps its original place in that order. If a link expires, ask the sender to share the layer again. Anyone who already added the layer keeps it on their map.
 
@@ -311,13 +311,13 @@ Private uploads are available to the uploading browser for seven days. **Your up
 
 ### Keep the results of a run
 
-Before you choose **Run tool**, edit **Run and output name** to preview the map layer names and download filenames. Each result keeps its own label and shares the run name and start time. Choose **Use tool name** to restore the default.
+Before you choose **Run tool**, edit **Run name** to preview the map layer names and download filenames. Each result keeps its own label and shares the run name and start time. Choose **Use tool name** to restore the default.
 
 Select **View runs** to follow progress while you work. Choose **Cancel run** to stop a calculation or **Duplicate with changes** to try other inputs. To reuse a result in another tool, choose **Show on map** or **Add to map** beside that output. Hidden layers stay in the input list. Removing a layer from **Map layers** takes it out of the input list and keeps the result in your run history.
 
-Runs are private to your browser and expire on the date shown. Download files to keep them or choose **Keep for another 7 days**.
+Runs are private to your browser and expire on the date shown. Download files to keep them or choose **Keep for at least 7 days from today**.
 
-To clear your run history, choose **Delete all finished runs**. Review the count, then confirm to permanently delete those runs and their result files, including outputs shown on the map. Active runs continue.
+To clear your run history, choose **Delete my finished runs**. Review the count, then confirm to permanently delete those runs and their result files, including outputs shown on the map. Active runs continue.
 
 ## Deploy EOLab
 
@@ -343,7 +343,7 @@ Connect this repository with the Docker Compose build pack and select [docker-co
 
 ### Check your first map
 
-Open **Status**, expand the **Catalog** row, and choose **Scan directories**. When the scan finishes, find your file in the **Catalog**, choose **Add to map**, and check that the layer draws in the expected place.
+Open **Catalog & rendering**, expand the **Catalog** row, and choose **Scan folders**. When the scan finishes, find your file in the **Catalog**, choose **Add to map**, and check that the layer draws in the expected place.
 
 ### Ask an AI for deployment help
 
@@ -393,8 +393,8 @@ GeoTIFF per available variable and producing configuration. Titles include the y
 model inputs; some variables use observations from other periods. Each map
 covers the cached tiles, with uncached areas marked as missing. Rerun the same
 command on the same extracted snapshot to resume. Use a new output folder if
-the snapshot's tile coverage changes. Open **Status**, expand the **Catalog**
-row, and choose **Scan directories**. Search the **Catalog** for the variable or
+the snapshot's tile coverage changes. Open **Catalog & rendering**, expand the **Catalog**
+row, and choose **Scan folders**. Search the **Catalog** for the variable or
 assessment year and choose **Add to map**.
 
 #### Make a temporal layer from GeoTIFFs
@@ -432,17 +432,17 @@ Folder access declarations use `eolab-access.yaml` under `restricted_by_license/
 
 For a layer that anyone can view and analyze, set both `view` and `analyze` to `public` in its provider declaration. Omitted uses inherit the folder defaults. Set `downloads` to `key_required` for keyed original-file access. Visitors can inspect fields and use the polygons in calculations. Without download access, Lasso and selection outlines show locations for selected areas, and clicking the map returns fields and bounds.
 
-In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group and a recipient, and issue the key. Copy the entire block and deliver it privately. Recipients can paste it into a locked catalog result and choose **Unlock**, or choose **Enter access key** in the Catalog actions menu. **How to get a key** gives them a request to send to their catalog administrator.
+In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group and a recipient, and issue the key. Copy the entire block and deliver it privately. Recipients can paste it into a locked catalog result and choose **Use key**, or choose **Enter access key** in the Catalog actions menu. **How to get a key** gives them a request to send to their catalog administrator.
 
-Select **Use Ask EOLabs** when issuing a key for the adviser. Choose **No folder access** for a recipient working with public data, or select a folder group to grant both permissions.
+Select **Allow Ask EOLab** when issuing a key for the adviser. Choose **No folders** for a recipient working with public data, or select a folder group to grant both permissions.
 
 To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day. Each attempted request counts, including follow-ups after a tool lookup.
 
-Open **Choose a tool → Ask EOLabs** to find datasets or tools while using the map. Drag the title to move the window or the lower right corner to resize it. You can also focus either control and use the arrow keys. Answers appear as they arrive. Use **Start of answer** and **End of answer** to move within a reply, or the arrows beside the answer number to switch replies. Closing the window keeps the conversation until the page is reloaded.
+Open **Choose a tool → Ask EOLab** to find datasets or tools while using the map. Drag the title to move the window or the lower right corner to resize it. You can also focus either control and use the arrow keys. Answers appear as they arrive. Use **Start of answer** and **End of answer** to move within a reply, or the arrows beside the answer number to switch replies. Closing the window keeps the conversation until the page is reloaded.
 
-The adviser receives the question, recent conversation, visible layer names and a description of the selection or map extent. Choose **Add to map** to display a recommended dataset or **View in Catalog** to inspect its details. **On map →** takes you to the existing layer in Map layers. Use **Open tool** for a recommended tool.
+The adviser receives the question, recent conversation, visible layer names and a description of the selection or map extent. Choose **Add to map** to display a recommended dataset or **View in Catalog** to inspect its details. **On map** takes you to the existing layer in Map layers. To open a recommended tool, choose **Open** followed by its name.
 
-EOLab remembers access in the same browser profile across restarts. Each visit renews it for a year. An issued key's expiration, replacement, or revocation ends its access immediately. To forget all catalog keys on this browser, choose **Catalog actions → Enter access key → End catalog access**. Sharing a map keeps your personal catalog key private.
+EOLab remembers access in the same browser profile across restarts. Each visit renews it for a year. An issued key's expiration, replacement, or revocation ends its access immediately. To remove every saved key, choose **More catalog actions (•••) → Enter access key → Forget all access keys in this browser**. Sharing a map keeps your personal catalog key private.
 
 Saved calculation results inherit the access requirements of their original datasets, including inputs from earlier runs. Viewing a summary requires analysis access. Exporting original values, such as a clipped raster, also requires download access. After a key expires or is revoked, those permissions are checked again when opening a result, preview, or download. An older result whose inputs cannot be identified must be run again.
 

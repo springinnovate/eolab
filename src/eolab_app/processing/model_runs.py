@@ -270,7 +270,7 @@ def build_model_calculation_request(
     if request.model.definitionSha256 != digest:
         raise ProcessingError(
             "model_changed",
-            "The model definition changed. Refresh model setup before running.",
+            "This tool changed. Reopen it to use the latest settings.",
             409,
         )
     if set(request.inputs) != set(definition.inputs) or set(request.parameters) - set(
@@ -861,7 +861,7 @@ def read_model_invocation(row: dict[str, Any]) -> ModelInvocation:
     ):
         raise ProcessingError(
             "model_metadata_expired",
-            "This run's captured metadata is no longer available.",
+            "The saved settings for this run have expired.",
             410,
         )
     metadata = json.loads(encode_canonical_json(row["retained_metadata"]))
@@ -964,7 +964,7 @@ def decode_model_run_cursor(value: str | None) -> tuple[datetime, str] | None:
         return cursor.createdAt, cursor.jobId
     except (ValueError, ValidationError) as error:
         raise ProcessingError(
-            "invalid_cursor", "This model-list cursor is invalid.", 422
+            "invalid_cursor", "Couldn’t load the next page of tools.", 422
         ) from error
 
 

@@ -84,7 +84,7 @@ test("unavailable saved layer is explicit and save progress disables editing", (
     const view = new PlanningView(new SummaryControlDocument()), state = editorState(); view.bind({});
     state.draft.parcelKey = "missing:parcel-layer";
     view.render(state, new Map([["parcel-layer", {customName: "Saved parcels", catalogItem: {id: "source"}}]]));
-    assert.equal(view.parcels.value, "missing:parcel-layer"); assert.match(view.parcelSummary.textContent, /Saved parcels.*could not restore/);
+    assert.equal(view.parcels.value, "missing:parcel-layer"); assert.match(view.parcelSummary.textContent, /Saved parcels.*couldn’t restore/);
     assert.equal(view.parcelFilter.disabled, true); assert.equal(view.idField.disabled, true);
     state.saving = true; state.error = "IDs are not unique"; view.render(state, new Map());
     assert.equal(view.saveButton.disabled, true); assert.equal(view.title.disabled, true);
@@ -108,19 +108,19 @@ test("drawn parcels show automatic IDs and restore Catalog ID controls when the 
     assert.equal(view.idField.value, "id"); assert.equal(view.idField.disabled, true);
     assert.equal(view.checkIds.hidden, true);
     assert.match(view.idField.children[1].textContent, /Polygon ID \(automatic\)/);
-    assert.match(view.idHelp.textContent, /checked when you save.*names and notes can be repeated/);
+    assert.match(view.idHelp.textContent, /permanent ID.*Names and notes can repeat/);
     delete state.choices[0].builtInId;
     state.choices[0].idFields = [{name: "parcel_id", type: "int"}];
     state.draft.parcelIdField = "parcel_id";
     view.render(state, new Map());
     assert.equal(view.idField.disabled, false); assert.equal(view.checkIds.hidden, false);
-    assert.match(view.idHelp.textContent, /original integer or text field/);
+    assert.match(view.idHelp.textContent, /original text or integer field/);
 });
 
 test("an unavailable drawn reference keeps an actionable label without a Catalog identity", () => {
     const view = new PlanningView(new SummaryControlDocument()), state = editorState(); view.bind({});
     state.draft.aoiKey = "missing:drawing-view";
     view.render(state, new Map([["drawing-view", {drawingLayerId: "opaque-source"}]]));
-    assert.match(view.aoiSummary.textContent, /Drawn polygons.*could not restore/);
+    assert.match(view.aoiSummary.textContent, /Drawn polygons.*couldn’t restore/);
     assert.equal(view.aoiFilter.disabled, true);
 });
