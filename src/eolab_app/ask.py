@@ -333,9 +333,7 @@ class AskAdviser:
                     yield AskAnswer(answer=reply)
                     return
                 if len(calls) != 1 or round_index == MAX_PROVIDER_ROUNDS - 1:
-                    raise AskError(
-                        502, "Couldn’t retrieve the requested data."
-                    )
+                    raise AskError(502, "Couldn’t retrieve the requested data.")
                 if has_text:
                     yield None
                 call = calls[0]
@@ -360,7 +358,5 @@ class AskAdviser:
                     }
                 )
             except (httpx2.HTTPError, ValueError, KeyError, TypeError):
-                raise AskError(
-                    502, "Ask EOLab didn’t receive a reply."
-                ) from None
+                raise AskError(502, "Ask EOLab didn’t receive a reply.") from None
         raise AskError(502, "Couldn’t retrieve the requested data.")
