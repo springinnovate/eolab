@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Barrier, Event, Lock
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import fiona
@@ -1989,12 +1989,25 @@ def test_catalog_writer_uses_standard_bulk_upserts() -> None:
     ]
 
 
-def test_refresh_stamps_temporal_publications() -> None:
-    """Give replacement pixels at the same observation labels a new cache identity."""
-    updates: list[str] = []
+@pytest.mark.parametrize("advance_us", [0, 1])
+def test_refresh_stamps_temporal_publications(advance_us: int) -> None:
+    """Give replacement pixels a new identity even when two scans read the same clock.
+
+    Args:
+        advance_us: Elapsed microseconds between the two publications.
+    """
+    published: list[dict[str, Any]] = []
+    first = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    second = first.replace(microsecond=advance_us)
+    item = {
+        "id": "rain",
+        "collection": "eolab-temporal-datasets",
+        "properties": {},
+        "assets": {"eolab:temporal-source": {"href": "file:///mount/dataset.yaml"}},
+    }
 
     def receive(request: httpx2.Request) -> httpx2.Response:
-        """Record the timestamp actually sent to the catalog.
+        """Record the Item actually sent to the catalog.
 
         Args:
             request: Bulk item upsert.
@@ -2002,18 +2015,30 @@ def test_refresh_stamps_temporal_publications() -> None:
         Returns:
             Successful catalog response.
         """
-        item = json.loads(request.content)["items"]["rain"]
-        updates.append(item["properties"]["updated"])
+        published.append(json.loads(request.content)["items"]["rain"])
         return httpx2.Response(200, json="written")
 
     async def refresh() -> None:
-        """Publish identical metadata before and after replacing the underlying files."""
+        """Publish the same Item from two independent scan sessions."""
         writer = StacApiWriter("http://stac-api:8080", httpx2.MockTransport(receive))
-        item = {"id": "rain", "collection": "eolab-temporal-datasets", "properties": {}}
-        async with writer.session() as session:
-            await session.upsert_items([item])
-            await session.upsert_items([item])
+        with patch("eolab_app.catalog.stac_api.datetime") as clock:
+            clock.now.side_effect = [first, second]
+            for _ in range(2):
+                async with writer.session() as session:
+                    await session.upsert_items([item])
 
     asyncio.run(refresh())
-    first, second = map(datetime.fromisoformat, updates)
-    assert first < second
+    assert [
+        datetime.fromisoformat(record["properties"]["updated"]) for record in published
+    ] == [first, second]
+    original, replacement = (
+        record["assets"]["eolab:temporal-source"] for record in published
+    )
+    assert original["eolab:publication_id"] != replacement["eolab:publication_id"]
+    assert (
+        original["href"]
+        == replacement["href"]
+        == item["assets"]["eolab:temporal-source"]["href"]
+    )
+    assert "eolab:publication_id" not in item["assets"]["eolab:temporal-source"]
+    assert item["properties"] == {}

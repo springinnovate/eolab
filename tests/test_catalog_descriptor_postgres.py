@@ -392,34 +392,60 @@ def test_provider_preserves_http_identity_and_geometry_validation(
             api_request(base, "DELETE", f"/collections/{ordinary_id}")
 
 
+@pytest.mark.parametrize("temporal", [False, True])
 def test_provider_retains_ordinary_spatial_http_writes(
     descriptor_api: tuple[str, str],
+    temporal: bool,
 ) -> None:
-    """Keep ordinary spatial admission and geographic search on the same API.
+    """Check spatial writes, including a temporal refresh at an unchanged timestamp.
 
     Args:
         descriptor_api: Ready private STAC API and guarded database DSN.
+        temporal: Republish the same Item with only its private publication ID changed.
     """
     base, _ = descriptor_api
     records = json.loads(FIXTURE.read_text(encoding="utf-8"))
     item = deepcopy(
         next(record["item"] for record in records if record["item"]["geometry"])
     )
+    if temporal:
+        item["collection"] = "eolab-temporal-datasets"
+        item["properties"]["updated"] = "2026-12-01T00:00:00Z"
+        item["assets"] = {
+            "eolab:temporal-source": {
+                "href": "file:///scan-source/weather/dataset.yaml",
+                "type": "application/yaml",
+                "roles": ["metadata"],
+            }
+        }
     collection = api_request(base, "GET", f"/collections/{COLLECTION}")
     collection["id"] = item["collection"]
     collection["links"] = []
     api_request(base, "POST", "/collections", collection)
     try:
-        api_request(
-            base,
-            "POST",
-            f"/collections/{item['collection']}/bulk_items",
-            {"method": "upsert", "items": {item["id"]: item}},
-        )
-        returned = api_request(
-            base, "GET", f"/collections/{item['collection']}/items/{item['id']}"
-        )
-        assert returned["geometry"] == item["geometry"]
+        for publication_id in (("1" * 32, "2" * 32) if temporal else (None,)):
+            if temporal:
+                item["assets"]["eolab:temporal-source"][
+                    "eolab:publication_id"
+                ] = publication_id
+            api_request(
+                base,
+                "POST",
+                f"/collections/{item['collection']}/bulk_items",
+                {"method": "upsert", "items": {item["id"]: item}},
+            )
+            returned = api_request(
+                base, "GET", f"/collections/{item['collection']}/items/{item['id']}"
+            )
+            assert returned["geometry"] == item["geometry"]
+            if temporal:
+                assert (
+                    returned["properties"]["updated"] == item["properties"]["updated"]
+                )
+                assert (
+                    returned["assets"]["eolab:temporal-source"]["eolab:publication_id"]
+                    == publication_id
+                )
         assert [
             found["id"]
             for found in api_request(

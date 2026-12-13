@@ -2,7 +2,7 @@
 
 import asyncio
 from functools import partial
-from eolab_app.catalog.stac_api import read_access_item
+from eolab_app.catalog.stac_api import read_access_item, stamp_temporal_publications
 from collections.abc import Iterator
 from contextlib import closing
 from copy import deepcopy
@@ -112,6 +112,18 @@ def temporal_boundary(
             observation_path(era5_archive, TEMPERATURE, 2, hour), 721, numpy.nan
         )
     scanner, writer = create_scanner(era5_archive)
+    items = writer.write_session.items
+
+    async def publish_metadata(keys: tuple[tuple[str, str], ...]) -> None:
+        """Apply the STAC publication step omitted by the recording scanner.
+
+        Args:
+            keys: Published or retired Items in this test catalog.
+        """
+        if ITEM_KEY in keys and ITEM_KEY in items:
+            (items[ITEM_KEY],) = stamp_temporal_publications([items[ITEM_KEY]])
+
+    scanner.items_updated = publish_metadata
     assert asyncio.run(scan(scanner))["errors"] == []
 
     def catalog_response(request: httpx2.Request) -> httpx2.Response:
@@ -124,7 +136,7 @@ def temporal_boundary(
             The admitted item, or a missing-item response.
         """
         parts = request.url.path.split("/")
-        item = writer.write_session.items.get((parts[-3], parts[-1]))
+        item = items.get((parts[-3], parts[-1]))
         return httpx2.Response(200, json=item) if item else httpx2.Response(404)
 
     catalog_client = httpx2.AsyncClient(

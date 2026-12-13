@@ -177,8 +177,9 @@ def test_range_tiles_across_the_native_seam(era5_archive: Path, tmp_path: Path) 
         startTime="2000-02-01T00:00:00Z",
         endTime="2000-02-01T01:00:01Z",
     )
+    asset = {"href": descriptor.as_uri(), "eolab:publication_id": "first"}
     item = {
-        "assets": {"eolab:temporal-source": {"href": descriptor.as_uri()}},
+        "assets": {"eolab:temporal-source": asset},
         "properties": {
             "cube:variables": {variable: {"eolab:time_support": "mean_rate"}},
             "updated": "2026-12-01T00:00:00Z",
@@ -259,8 +260,26 @@ def test_range_tiles_across_the_native_seam(era5_archive: Path, tmp_path: Path) 
         assert decode.call_count == 10
         selection = both
         item["properties"]["updated"] = "2026-12-02T00:00:00Z"
+        asset["eolab:publication_id"] = "second"
         assert display("refresh", 5, 6, [5.25]) == ([15], [2])
         assert decode.call_count == 12
         prepare_range_cache(descriptor, variable, clear=True)
         with pytest.raises(RasterConflictError, match="administrator"):
             display("withdrawn", 5, 6, [5.25])
+
+        # Replace both observations and rebuild at the same labels and publication time.
+        for hour, value in enumerate((70, 90)):
+            with rasterio.open(
+                observation_path(era5_archive, variable, 2, hour), "r+"
+            ) as dataset:
+                dataset.write(np.full(dataset.shape, value, dtype="float32"), 1)
+        prepare_range_cache(descriptor, variable)
+        asset["eolab:publication_id"] = "third"
+        assert display("replacement", 5, 6, [5.25]) == ([80], [2])
+        assert display("revisit", 5, 6, [5.25]) == ([80], [2])
+        assert decode.call_count == 14
+
+        del asset["eolab:publication_id"]
+        for index in range(2):
+            assert display(f"unidentified-{index}", 5, 6, [5.25]) == ([80], [2])
+        assert decode.call_count == 18
