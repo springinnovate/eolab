@@ -22,7 +22,7 @@ async function readAnswer(response, preview) {
     try {
         while (true) {
             const {done, value} = await reader.read();
-            if (done) throw new Error("The answer was interrupted. Please try again.");
+            if (done) throw new Error("The answer was interrupted.");
             const lines = (buffer + value).split("\n");
             buffer = lines.pop();
             for (const line of lines) {
@@ -103,15 +103,15 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             authorized = access.enabled && access.authorized;
             enterKey.hidden = !access.enabled || authorized;
             retry.hidden = true;
-            if (!pending) status.textContent = !access.enabled ? "Ask EOLabs is not enabled on this site." :
-                authorized ? "" : "Enter an EOLab key with Ask access to ask a question.";
+            if (!pending) status.textContent = !access.enabled ? "Ask EOLab is not enabled on this site." :
+                authorized ? "" : "Ask EOLab requires an access key.";
             return access;
         } catch (error) {
             if (read.signal.aborted) return null;
             authorized = false;
             enterKey.hidden = true;
             retry.hidden = false;
-            status.textContent = "Could not check Ask access. Check your connection and try again.";
+            status.textContent = "Couldn’t check Ask access.";
             return null;
         } finally {
             if (accessRead === read && !read.signal.aborted) {
@@ -178,7 +178,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             error.textContent = "";
             updateMapAction();
             try { await openReference(ref, map, action); }
-            catch (failure) { error.textContent = failure.message || "Could not open this layer. Try again."; }
+            catch (failure) { error.textContent = failure.message || "Couldn’t open this layer."; }
             finally { adding = false; updateMapAction(); }
         });
         datasetUpdates.push(updateMapAction);
@@ -219,7 +219,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             if (ref.kind === "dataset") {
                 section.append(createDatasetRow(ref, index + 1, button));
             } else {
-                button.textContent = "[" + (index + 1) + "] Open tool · " + ref.title;
+                button.textContent = "[" + (index + 1) + "] Open " + ref.title;
                 section.append(button);
             }
         });
@@ -240,9 +240,9 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         const content = doc.createElement("div");
         content.className = "ask-markdown";
         const user = appendMessage("You", prompt);
-        const answer = appendMessage("Ask EOLabs", content);
+        const answer = appendMessage("Ask EOLab", content);
         updateControls();
-        status.textContent = "Looking up data and tools…";
+        status.textContent = "Waiting for an answer…";
         navigation.begin(answer);
         question.focus({preventScroll:true});
         try {
@@ -258,7 +258,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             }
             const reply = await readAnswer(response, preview => {
                 if (turn.signal.aborted) return;
-                const progress = preview ? "Writing answer…" : "Looking up data and tools…";
+                const progress = preview ? "" : "Waiting for an answer…";
                 if (status.textContent !== progress) status.textContent = progress;
                 renderAskMarkdown(content, preview);
                 navigation.update();
@@ -275,8 +275,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             answer.remove();
             navigation.discard();
             if (error.status === 403) { authorized = false; enterKey.hidden = false; }
-            if (error.status === 503) retry.hidden = false;
-            status.textContent = turn.signal.aborted ? "Question cancelled." : error.message || "Could not reach Ask EOLabs.";
+            status.textContent = turn.signal.aborted ? "Question cancelled." : error.message || "Could not reach Ask EOLab.";
         } finally {
             const stopped = doc.activeElement === cancel;
             pending = null;

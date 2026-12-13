@@ -546,7 +546,7 @@ export class ModelsController {
                 }
             }
         } catch (error) {
-            if (isCurrent()) temporal.error = `Dataset could not be loaded: ${error.message} Refresh to try again.`;
+            if (isCurrent()) temporal.error = `Couldn’t load this dataset. ${error.message}`;
         } finally { if (isCurrent()) { temporal.loading = false; this.render(); } }
     }
 
@@ -831,7 +831,7 @@ export class ModelsController {
             if (!retry) { this.refreshMapLayers(); this.refreshMapArea(); }
             const submission = retry ? this.state.pending : captureModelSubmission(draft, this.newId());
             if (!submission) return;
-            if (!this.storage) throw new Error("Enable session storage to submit a recoverable run.");
+            if (!this.storage) throw new Error("Enable session storage in this browser to run the tool.");
             const wait = retry ? {buttonLabel: "Confirming run…", message: `Confirming whether “${submission.label}” started…`}
                 : draft.integration?.describeSubmissionWait?.(draft, {sourceKey: modelSourceKey, describeFilter: describeModelFilter})
                     ?? {buttonLabel: "Starting run…", message: `Starting run “${submission.label}”…`};
@@ -846,7 +846,7 @@ export class ModelsController {
                 }
             }
             const serialized = JSON.stringify(submission);
-            if (new TextEncoder().encode(serialized).length > 256 * 1024) throw new Error("Tool inputs exceed the 256 KiB submission limit.");
+            if (new TextEncoder().encode(serialized).length > 256 * 1024) throw new Error("The inputs exceed 256 KiB. Reduce the size of the inputs.");
             if (!retry) {
                 this.storage.setItem(recoveryKey, capturedInputIds.length
                     ? JSON.stringify({...submission, attachmentIds: capturedInputIds}) : serialized);
@@ -1055,7 +1055,7 @@ export class ModelsController {
         } catch (error) {
             if (this.destroyed || this.state.clearRunsConfirmation !== confirmation) return;
             this.state.clearRunsConfirmation = null;
-            this.state.historyError = `Could not list all finished runs. Try again. ${error.message}`;
+            this.state.historyError = `Couldn’t list all finished runs. ${error.message}`;
         }
         this.render();
     }
@@ -1291,7 +1291,7 @@ export class ModelsController {
                 for (const job of result.jobs) this.rememberRun(job);
             }
             this.scheduleDeletions();
-        } catch { this.state.error = "Could not recover deletion Undo. Reload to retry before its 30 seconds end."; }
+        } catch { this.state.error = "Couldn’t check which deletions you can still undo. The time limit is 30 seconds."; }
         this.render();
     }
 
@@ -1312,9 +1312,9 @@ export class ModelsController {
                 this.runSnapshots.get(id)?.updatedAt === job.updatedAt;
             if (restore && isCurrent()) {
                 try { await this.restoreRunLayers(notice.layers, isCurrent); }
-                catch (error) { this.state.error = `Run restored. Some map items could not be restored: ${error.message} Open the run to show them again.`; }
+                catch (error) { this.state.error = `Run restored. Open the run to add missing layers again. ${error.message}`; }
             }
-        } catch (error) { this.state.error = `${restore ? "Could not undo deletion" : "Could not dismiss Undo"}: ${error.message}`; }
+        } catch (error) { this.state.error = `${restore ? "Could not undo deletion" : "Couldn’t dismiss the notice"}: ${error.message}`; }
         finally { notice.busy = false; this.scheduleDeletions(); this.render(); }
     }
 
@@ -1360,7 +1360,7 @@ export class ModelsController {
                 input.area = definition.type === "habitat_references" && value.kind === "vector"
                     ? {kind: "catalogSelection", selection: structuredClone(value.selection)} : structuredClone(value);
                 input.capturedArea = structuredClone(input.area); input.areaMode = input.area.kind === "wholeRaster" ? "whole" : "captured"; input.areaOrigin = "run";
-                input.areaDescription = input.area.kind === "polygonArea" ? "Exact polygons from the original run." : "Exact area and filter copied from the original run.";
+                input.areaDescription = "From the original run";
             }
         }
         draft.integration?.restoreState(draft, saved.inputs);
@@ -1405,7 +1405,7 @@ export class ModelsController {
             return { key: "runs", label: "Runs", available: () => true, restore: () => this.navigate("runs") };
         }
         const selection = this.librarySelection;
-        return { key: selection ?? "library", label: selection ? "Tools for " + selection.label : "Data tool library",
+        return { key: selection ?? "library", label: selection ? "Tools for " + selection.label : "Data tools",
             available: () => true, restore: () => this.navigate("library", selection) };
     }
 

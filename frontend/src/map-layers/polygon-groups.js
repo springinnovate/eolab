@@ -100,7 +100,7 @@ export class MapPolygonGroups {
             actions.append(edit, this.groupButton("Remove group", group, () => {
                 this.groups = this.groups.filter(value => value.id !== group.id);
                 if (this.editing === group.id) this.closeEditor();
-                this.commitGroups(`Removed ${group.name}.`);
+                this.commitGroups(`Removed group “${group.name}”.`);
                 this.focusGroup(null);
             }));
             card.append(summary, members, actions);
@@ -179,7 +179,7 @@ export class MapPolygonGroups {
         const group = {id: current?.id ?? globalThis.crypto.randomUUID(), name, members};
         this.groups = current ? this.groups.map(value => value.id === group.id ? group : value) : [...this.groups, group];
         this.closeEditor();
-        this.commitGroups(`Saved ${name}.`, group.id);
+        this.commitGroups(`Saved group “${name}”.`, group.id);
         this.focusGroup(group.id);
     }
 

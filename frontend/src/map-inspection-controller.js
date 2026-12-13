@@ -114,19 +114,19 @@ export class MapInspectionController {
                 tab: documentContext.querySelector("#map-inspection-tab-planning") },
             { name: "models", label: "Data tools", panel: documentContext.querySelector("#models-panel"),
                 tab: documentContext.querySelector("#map-inspection-tab-models") },
-            { name: "settings", label: "Settings", panel: this.settingsPanel,
+            { name: "settings", label: "Panel fading", panel: this.settingsPanel,
                 tab: documentContext.querySelector("#map-inspection-tab-settings") },
             { name: "raster-series", label: "Raster statistics", panel: this.rasterSeries, raster: true, resultTab: true,
                 tab: documentContext.querySelector("#open-raster-series-dock") },
             { name: "annotations", label: "Polygons", panel: this.annotations,
                 tab: documentContext.querySelector("#map-inspection-tab-annotations") },
             {
-                name: "raster-clips", label: "Download raster clip", panel: this.rasterClips,
+                name: "raster-clips", label: "Download raster", panel: this.rasterClips,
                 tab: documentContext.querySelector("#map-inspection-tab-raster-clips"),
             },
             {
                 name: "histogram",
-                label: "Histograms", raster: true, resultTab: true,
+                label: "Raster histogram", raster: true, resultTab: true,
                 panel: this.histogram,
                 tab: documentContext.querySelector("#map-click-histogram"),
             },
@@ -144,7 +144,7 @@ export class MapInspectionController {
             },
             {
                 name: "feature-profile",
-                label: "One feature",
+                label: "Feature plot",
                 panel: this.vectorFeatureProfile,
                 tab: documentContext.querySelector("#map-inspection-tab-feature-profile"),
             },
@@ -261,8 +261,6 @@ export class MapInspectionController {
     showToolActions(command) {
         this.#visitPage("home");
         const target = command && this.toolActions.querySelector(command);
-        const group = target?.closest?.("details");
-        if (group) group.open = true;
         (target || this.homeHeading).focus();
     }
 
@@ -463,7 +461,7 @@ export class MapInspectionController {
         }
         this.#setToolLabel(
             "histogram",
-            "Histograms",
+            "Raster histogram",
             resultCount === null ? "" : String(resultCount) + " raster results"
         );
         this.#showTool("histogram", options);
@@ -959,7 +957,7 @@ export class MapInspectionController {
         this.#setToolLabel(name, identity.label, identity.title);
         this.setToolContext(name, {
             source: identity.title,
-            scope: name === "time-series" ? "Across sampled vector features" : "Selected vector feature",
+            scope: name === "time-series" ? "Selected features" : "Selected feature",
         });
     }
 
@@ -1029,7 +1027,6 @@ export class MapInspectionController {
             ? { source: "", scope: featureClickLabel }
             : { source: "", scope: "" });
         this.dockContext.textContent = [context.source, context.scope].filter(Boolean).join(" · ");
-        this.dockContext.hidden = !this.dockContext.textContent || this.activeTool !== "raster-clips";
         const expandWasFocused = this.document.activeElement === this.expandButton;
         this.toolbar.hidden = this.minimized;
         this.expandButton.hidden = !this.minimized;

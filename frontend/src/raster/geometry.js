@@ -34,13 +34,11 @@ export const MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM =
 
 /** Guidance shown when a sample window cannot use the non-wrapping contract. */
 export const RASTER_SAMPLE_WINDOW_EDGE_GUIDANCE =
-    "This box reaches a pole or date line. Use a smaller box, move it, " +
-    "or choose Whole raster / Whole overlap for global sampling. " +
-    "The previous selection is unchanged.";
+    "This sampling box reaches a pole or the date line. Move it or reduce its width. The previous selection is unchanged.";
 
 /** Guidance shown when the pointer is outside the canonical map world. */
 export const RASTER_SAMPLE_WINDOW_MAP_BOUNDS_GUIDANCE =
-    "Move the sample window inside the map bounds.";
+    "Move the sampling box inside the map.";
 
 /**
  * Return whether a position belongs to the canonical non-wrapping WGS 84 world.

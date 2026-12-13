@@ -2,7 +2,7 @@ import { createLayerActionIcon } from "./map-layers/action-icon.js";
 import { numericInspectorFields } from "./feature-field-formats.js";
 import {
     createCuratedMetadataView, catalogAssetReference, createCatalogReferenceLink,
-    catalogReferenceIdentity, createCatalogDisclosure, safeCatalogHttpReference,
+    catalogReferenceIdentity, createCatalogSection, safeCatalogHttpReference,
 } from "./catalog-curated-metadata.js";
 import { captureMapViewportArea, polygonSamplingArea, rasterSamplingAreaBounds, viewFilter, waitingForPolygonLayer } from "./selected-area.js";
 import { MapFeatureHover } from "./map-feature-hover.js";
@@ -30,7 +30,6 @@ import {
     CatalogResultStream,
     CatalogSearchClient,
     CatalogSearchSyntaxError,
-    CatalogSurpriseClient,
     createDebouncedAction,
     formatCatalogItemCount,
     formatScanReconciliation,
@@ -299,7 +298,6 @@ function initializeMap(appGlobalConfiguration) {
 function applyAppGlobalConfiguration(appGlobalConfiguration) {
     applyMapHeading(appGlobalConfiguration.appTitle, appGlobalConfiguration.appSubtitle);
     document.querySelector("#app-version").textContent = appGlobalConfiguration.appVersion;
-    const catalogLinkElement = document.querySelector("#catalog-link");
     applyCatalogSystemState(
         {
             disclosure: document.querySelector("#system-state"),
@@ -309,7 +307,6 @@ function applyAppGlobalConfiguration(appGlobalConfiguration) {
         "Catalog: connecting"
     );
     renderScanLocations(document.querySelector("#scan-locations"), appGlobalConfiguration.scanDisplayPaths);
-    catalogLinkElement.href = appGlobalConfiguration.catalogUrl;
 }
 
 /**
@@ -542,19 +539,10 @@ function renderCatalogItemInspector(
 
     // Render the empty state when no Item is selected.
     if (item === null) {
-        inspectorHeading.textContent = "Selected item";
+        inspectorHeading.textContent = "Dataset details";
         inspectorHeading.removeAttribute("title");
         inspectorContext.textContent = "";
-        const emptyInspector = document.createElement("div");
-        emptyInspector.className = "catalog-inspector-empty";
-        const emptyHeading = document.createElement("strong");
-        emptyHeading.textContent = "No item selected";
-        const emptyMessage = document.createElement("p");
-        emptyMessage.textContent =
-            "Select a Catalog result to inspect its metadata.";
-        emptyInspector.append(emptyHeading, emptyMessage);
-        inspectorContent.append(emptyInspector);
-        inspectorStatus.textContent = "No Catalog Item is selected.";
+        inspectorStatus.textContent = "";
         return;
     }
 
@@ -569,7 +557,7 @@ function renderCatalogItemInspector(
         MOUNTED_DATASET_TYPES.get(item.collection)
     );
     if (layer) {
-        inspectorContent = createCatalogDisclosure(document, "Dataset details");
+        inspectorContent = createCatalogSection(document, "Dataset details");
         content.append(createLayerOverview(layer, inspector.description, actions), inspectorContent);
     } else {
         inspectorHeading.textContent = presentation.filename;
@@ -627,7 +615,7 @@ function renderCatalogItemInspector(
         section: "references", references,
     }) : null;
     const technicalDetails = curated
-        ? createCatalogDisclosure(document, "Technical details") : document.createElement("div");
+        ? createCatalogSection(document, "Technical details") : document.createElement("div");
     technicalDetails.append(createCatalogMetadataList([
         { label: "Item title", value: inspector.title },
         ...inspector.metadata,
@@ -641,7 +629,7 @@ function renderCatalogItemInspector(
     if (!curated) inspectorContent.append(technicalDetails);
 
     // Announce selection without changing the independent map or analysis actions.
-    if (!layer) inspectorStatus.textContent = `Selected item: ${inspector.title}.`;
+    if (!layer) inspectorStatus.textContent = `Dataset details: ${inspector.title}.`;
     if (inspector.assets !== null) {
         const assetsHeading = document.createElement("h4");
         assetsHeading.textContent = "Data and supporting files";
@@ -685,7 +673,7 @@ function renderCatalogItemInspector(
             scope: "file", headingLevel: 6, section: "context", references,
         }));
         const fileDetails = curated
-            ? createCatalogDisclosure(document, "File details") : document.createElement("div");
+            ? createCatalogSection(document, "File details") : document.createElement("div");
         fileDetails.append(createCatalogMetadataList([
             { label: "Asset key", value: asset.key },
             ...(repeatedReference ? [{ label: "Source reference", value: reference.href }] : []),
@@ -780,12 +768,6 @@ async function initializeCatalog(
     const catalogSearchInput = document.querySelector("#catalog-search");
     new CatalogSearchSuggestions(document);
     const catalogSearchError = document.querySelector("#catalog-search-error");
-    const surpriseCatalogButton = document.querySelector(
-        "#surprise-catalog"
-    );
-    const catalogSurpriseStatus = document.querySelector(
-        "#catalog-surprise-status"
-    );
     const refreshCatalogButton = document.querySelector("#refresh-catalog");
     const streamStatusElement = document.querySelector(
         "#catalog-stream-status"
@@ -793,9 +775,6 @@ async function initializeCatalog(
     const retryPageButton = document.querySelector("#retry-catalog-page");
     const loadSentinelElement = document.querySelector(
         "#catalog-load-sentinel"
-    );
-    const streamAnnouncementElement = document.querySelector(
-        "#catalog-stream-announcement"
     );
     const catalogMapActionsElement = document.querySelector(
         "#catalog-map-actions"
@@ -819,7 +798,6 @@ async function initializeCatalog(
     const resultStream = new CatalogResultStream(
         new CatalogSearchClient(catalogUrl)
     );
-    const surpriseClient = new CatalogSurpriseClient();
     const catalogState = {
         collectionsDocument: null,
         resultViews: new Map(),
@@ -827,9 +805,6 @@ async function initializeCatalog(
         searchText: "",
         selectedButton: null,
         selectedItem: null,
-        // Generation token: filter/search changes invalidate older async
-        // Surprise responses so they cannot select an Item from stale criteria.
-        surpriseRequestGeneration: 0,
     };
 
     let visitorAvailability = resolveVisitorControls(isSharedViewer
@@ -1183,10 +1158,8 @@ async function initializeCatalog(
             mapLegend.setDisplayLegend(layers !== null, legend);
         },
     });
-    /** Honor the map author's choice of runnable models.
-     * @return {void} */
-    const updateHeatAvailability = () => heatMap.setAvailable(visitorAvailability.runModels &&
-        (visitorAvailability.allowedModelIds === null || visitorAvailability.allowedModelIds.includes("raster-calculator")));
+    /** Apply the publisher’s Heat map choice independently of the Data tools list. @return {void} */
+    const updateHeatAvailability = () => heatMap.setAvailable(visitorAvailability.heatMap);
     updateHeatAvailability();
     heatMap.setLayers(mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations && layer.source));
     mapInspection.subscribeActiveTool(tool => heatMap.setPanel(tool === "heat-map"));
@@ -1411,7 +1384,7 @@ async function initializeCatalog(
         onHistogramChange: snapshot => {
             latestHistogramPresentation = snapshot;
             document.querySelector("#histogram-placement-hint").textContent = snapshot
-                ? "Move the square over the map. Click to sample the pixels inside."
+                ? "Click the map to center the sampling box."
                 : "Add a raster layer, then click the map to sample it.";
             mapInspection.setToolContext("histogram", snapshot === null ? null : { source: snapshot.source, scope: snapshot.scope });
             if (rasterClickSelected) mapInspection.setClickResult("histogram", snapshot);
@@ -2022,7 +1995,7 @@ async function initializeCatalog(
                 },
                 complete: request.complete, cancel: request.cancel,
                 applyLabel: "Apply filter", filterLabel: "Selected features", onClose: request.close,
-                help: "Change the filter for this map item and every tool input using it. Create a copy to use a different filter.",
+                help: "Change the filter for this layer and every tool input using it. Duplicate the layer to use a different filter.",
             });
         },
         closeVectorFilter: () => modelFilterControls?.close(),
@@ -2094,7 +2067,7 @@ async function initializeCatalog(
     vectorSampling = new VectorSamplingController({
         view: new VectorSamplingView(document),
         getTargets: () => [...selectedPolygonChoices.map(choice => ({
-            key: "features:" + choice.key, label: choice.label + " · " + choice.count.toLocaleString() + " selected",
+            key: "features:" + choice.key, label: choice.label + " · " + choice.count.toLocaleString() + (choice.count === 1 ? " selected polygon" : " selected polygons"),
             sourceKey: choice.key, selected: choice, filter: EMPTY_VECTOR_FILTER, selectionIdentity: () => choice.identity,
         })), ...getModelVectorSources().filter(source => source.geometryKind === "polygon").map(source => ({
             ...source, selectionIdentity: () => [source.selection, source.featureCounts],
@@ -2218,7 +2191,7 @@ async function initializeCatalog(
         applyVisitorControls: settings => {
             visitorAvailability = resolveVisitorControls(settings);
             askPanel?.refreshDatasets();
-            document.querySelector("#open-ask-eolabs").hidden = !visitorAvailability.workspacePanels;
+            document.querySelector("#open-ask-eolab").hidden = !visitorAvailability.workspacePanels;
             if (!visitorAvailability.workspacePanels) askWindow?.close();
             updateHeatAvailability();
             pointInspection.setAvailability(visitorAvailability);
@@ -2622,8 +2595,8 @@ async function initializeCatalog(
                 let message = sample.message;
                 if (sample.state === "ready") {
                     const layerCount = new Set(sample.observations.map(observation => observation.sourceId)).size;
-                    message = `${returned} feature${returned === 1 ? "" : "s"} returned across ${layerCount} layer${layerCount === 1 ? "" : "s"}` +
-                        (sample.failedLayers ? ` · ${sample.failedLayers} layer${sample.failedLayers === 1 ? "" : "s"} unavailable` : " · Ready");
+                    message = `${returned} feature${returned === 1 ? "" : "s"} in ${layerCount} layer${layerCount === 1 ? "" : "s"}` +
+                        (sample.failedLayers ? ` · ${sample.failedLayers} layer${sample.failedLayers === 1 ? "" : "s"} unavailable` : "");
                 }
                 mapInspection.setClickResult("feature", sample.state === "interrupted" ? null : {
                     state: sample.failedLayers && sample.state !== "loading" ? "error" : sample.state,
@@ -2966,7 +2939,6 @@ async function initializeCatalog(
      * @return {void}
      */
     function appendCatalogPage(itemCollection, isInitialPage) {
-        const returnedItemCount = itemCollection.features.length;
         if (isInitialPage) {
             const isFiltered = catalogState.searchText.trim() !== "";
             const itemCountLabel = formatCatalogItemCount(
@@ -3022,14 +2994,11 @@ async function initializeCatalog(
             const emptyCatalogMessage = document.createElement("p");
             emptyCatalogMessage.className = "catalog-empty";
             emptyCatalogMessage.textContent = catalogState.searchText.trim()
-                ? `No Items matched “${catalogState.searchText.trim()}”.`
-                : "The catalog is connected but has no Items.";
+                ? `No results for “${catalogState.searchText.trim()}”.`
+                : "The Catalog is empty.";
+            catalogSummaryElement.textContent = "";
+            catalogMessageElement.textContent = "";
             catalogResultsElement.append(emptyCatalogMessage);
-        }
-
-        if (!isInitialPage) {
-            streamAnnouncementElement.textContent =
-                `${returnedItemCount.toLocaleString()} additional Items loaded.`;
         }
     }
 
@@ -3037,7 +3006,7 @@ async function initializeCatalog(
     async function prefetchNextCatalogPage() {
         const searchSequence = catalogState.searchSequence;
         retryPageButton.hidden = true;
-        streamStatusElement.textContent = "Preparing more Catalog Items…";
+        streamStatusElement.textContent = "";
         try {
             const bufferedPage = await resultStream.prefetchNextPage();
             if (
@@ -3046,8 +3015,7 @@ async function initializeCatalog(
             ) {
                 return;
             }
-            streamStatusElement.textContent =
-                "More Items are ready as you scroll.";
+            streamStatusElement.textContent = "";
             if (!resultStream.isLoading) {
                 pageObserver.observe(loadSentinelElement);
             }
@@ -3057,7 +3025,7 @@ async function initializeCatalog(
             }
             pageObserver.unobserve(loadSentinelElement);
             streamStatusElement.textContent =
-                `Additional Items could not be prepared: ${catalogError.message}`;
+                `Couldn’t load more results: ${catalogError.message}`;
             retryPageButton.hidden = false;
         }
     }
@@ -3067,7 +3035,7 @@ async function initializeCatalog(
         pageObserver.unobserve(loadSentinelElement);
         retryPageButton.hidden = true;
         if (!resultStream.hasNextPage) {
-            streamStatusElement.textContent = "End of results.";
+            streamStatusElement.textContent = "";
             return;
         }
         void prefetchNextCatalogPage();
@@ -3078,19 +3046,15 @@ async function initializeCatalog(
      * @return {number} Search revision allowed to update the displayed results.
      */
     function beginCatalogSearch() {
-        catalogState.surpriseRequestGeneration += 1;
         catalogSearchInput.removeAttribute("aria-invalid");
         catalogSearchError.textContent = "";
         pageObserver.unobserve(loadSentinelElement);
         pageObserver.takeRecords();
         retryPageButton.hidden = true;
-        catalogSummaryElement.textContent = "Updating results…";
+        catalogSummaryElement.textContent = "Loading results…";
         streamStatusElement.textContent = "";
         catalogResultsElement.setAttribute("aria-busy", "true");
         refreshCatalogButton.disabled = true;
-        surpriseCatalogButton.disabled = true;
-        surpriseCatalogButton.setAttribute("aria-busy", "false");
-        catalogSurpriseStatus.textContent = "";
         return ++catalogState.searchSequence;
     }
 
@@ -3111,10 +3075,9 @@ async function initializeCatalog(
             catalogSystemStateElements,
             "Catalog: searching"
         );
-        catalogMessageElement.textContent =
-            "Requesting Collections and Items from the STAC API.";
-        catalogSummaryElement.textContent = "Loading results...";
-        streamStatusElement.textContent = "Loading Catalog Items…";
+        catalogMessageElement.textContent = "";
+        catalogSummaryElement.textContent = "Loading results…";
+        streamStatusElement.textContent = "";
 
         try {
             const collectionsRequest =
@@ -3151,10 +3114,9 @@ async function initializeCatalog(
                     catalogSystemStateElements,
                     "Catalog: search needs correction"
                 );
-                catalogMessageElement.textContent =
-                    "Correct the field filter and try again.";
-                catalogSummaryElement.textContent = "Search needs correction";
-                streamStatusElement.textContent = "Catalog search was not sent.";
+                catalogMessageElement.textContent = "";
+                catalogSummaryElement.textContent = "";
+                streamStatusElement.textContent = "";
                 return;
             }
             applyCatalogSystemState(
@@ -3162,15 +3124,13 @@ async function initializeCatalog(
                 "Catalog: unavailable",
                 "is-warning"
             );
-            catalogMessageElement.textContent =
-                "Check the catalog services and try again.";
-            catalogSummaryElement.textContent = "Catalog unavailable";
-            streamStatusElement.textContent = "Catalog search failed.";
+            catalogMessageElement.textContent = "";
+            catalogSummaryElement.textContent = catalogError.message || "Catalog search failed.";
+            streamStatusElement.textContent = "";
         } finally {
             if (searchSequence === catalogState.searchSequence) {
                 catalogResultsElement.setAttribute("aria-busy", "false");
                 refreshCatalogButton.disabled = false;
-                surpriseCatalogButton.disabled = false;
             }
         }
     }
@@ -3184,7 +3144,7 @@ async function initializeCatalog(
         const searchSequence = catalogState.searchSequence;
         pageObserver.unobserve(loadSentinelElement);
         retryPageButton.hidden = true;
-        streamStatusElement.textContent = "Loading more Catalog Items…";
+        streamStatusElement.textContent = "Loading more results…";
         catalogResultsElement.setAttribute("aria-busy", "true");
         try {
             const itemCollection = await resultStream.loadNextPage();
@@ -3201,7 +3161,7 @@ async function initializeCatalog(
                 return;
             }
             streamStatusElement.textContent =
-                `Additional Items could not be loaded: ${catalogError.message}`;
+                `Couldn’t load more results: ${catalogError.message}`;
             retryPageButton.hidden = false;
         } finally {
             if (searchSequence === catalogState.searchSequence) {
@@ -3302,14 +3262,14 @@ async function initializeCatalog(
             throw new Error("This recommendation is unavailable on this map.");
         },
     });
-    document.querySelector("#open-ask-eolabs").hidden = !visitorAvailability.workspacePanels;
+    document.querySelector("#open-ask-eolab").hidden = !visitorAvailability.workspacePanels;
     askWindow = initializeAskWindow(document, {
         leftPanel: document.querySelector("#control-panel"),
         dock: document.querySelector("#map-inspection"),
         onLaunch: () => mapInspection.returnFromDirectory(),
         onActiveChange: askPanel.setActive,
         returnFocus: () => {
-            const launchers = ["#open-ask-eolabs", "#map-tool-chooser", "#open-map-tools"];
+            const launchers = ["#open-ask-eolab", "#map-tool-chooser", "#open-map-tools"];
             launchers.map(selector => document.querySelector(selector)).find(button => button.getClientRects().length)?.focus();
         },
     });
@@ -3331,46 +3291,6 @@ async function initializeCatalog(
     );
     catalogSearchInput.addEventListener("input", () => {
         scheduleCatalogSearch(beginCatalogSearch());
-    });
-    surpriseCatalogButton.addEventListener("click", async () => {
-        const requestGeneration = ++catalogState.surpriseRequestGeneration;
-        surpriseCatalogButton.disabled = true;
-        surpriseCatalogButton.setAttribute("aria-busy", "true");
-        catalogSurpriseStatus.textContent = "Finding a random match…";
-        catalogSearchInput.removeAttribute("aria-invalid");
-        catalogSearchError.textContent = "";
-        try {
-            const item = await surpriseClient.surprise(
-                catalogState.searchText,
-                catalogState.selectedItem
-            );
-            if (
-                requestGeneration !== catalogState.surpriseRequestGeneration ||
-                item === null
-            ) {
-                return;
-            }
-            selectCatalogItem(item);
-            const itemTitle = item.properties?.title ?? item.id;
-            catalogSurpriseStatus.textContent = `Selected ${itemTitle}.`;
-        } catch (catalogError) {
-            if (requestGeneration !== catalogState.surpriseRequestGeneration) {
-                return;
-            }
-            if (catalogError instanceof CatalogSearchSyntaxError) {
-                catalogSearchInput.setAttribute("aria-invalid", "true");
-                catalogSearchError.textContent = catalogError.message;
-                catalogSurpriseStatus.textContent =
-                    "Correct the Catalog search before trying again.";
-                return;
-            }
-            catalogSurpriseStatus.textContent = catalogError.message;
-        } finally {
-            if (requestGeneration === catalogState.surpriseRequestGeneration) {
-                surpriseCatalogButton.disabled = false;
-                surpriseCatalogButton.setAttribute("aria-busy", "false");
-            }
-        }
     });
     refreshCatalogButton.addEventListener("click", refreshCatalogDatasets);
     retryPageButton.addEventListener("click", prefetchNextCatalogPage);
@@ -3498,7 +3418,7 @@ function renderScanStatus(scanStatus) {
     const wasRunning = scanStatusDisclosureElement.dataset.running === "true";
 
     startScanButton.disabled = isRunning;
-    startScanButton.textContent = isRunning ? "Scanning…" : "Scan directories";
+    startScanButton.textContent = isRunning ? "Scanning…" : "Scan folders";
     scanStatusSummaryElement.textContent = formatScanStatusSummary(scanStatus);
     // Set defaults only when a scan starts or stops so polling does not
     // override a user's disclosure choices during the same run.
@@ -3546,18 +3466,18 @@ function renderScanStatus(scanStatus) {
     }
 
     const statusMessages = {
-        not_started: "No scan has run since EOLab started.",
+        not_started: "",
         discovering:
-            "Discovering geospatial datasets in the mounted directories.",
+            "Finding datasets…",
         scanning: scanStatus.currentFile
             ? `Latest file: ${scanStatus.currentFile}`
-            : "Preparing discovered geospatial datasets.",
+            : "Scanning datasets…",
         completed: "Scan completed.",
         failed: "The scan stopped before it could complete."
     };
     scanStatusElement.textContent =
         statusMessages[scanStatus.state] ??
-        `Unknown scan state: ${scanStatus.state}`;
+        `Scan status unavailable`;
 
     scanErrorsDisclosureElement.hidden =
         scanStatus.state === "not_started" || scanStatus.errors.length === 0;
@@ -3614,7 +3534,7 @@ async function startApplication() {
     if (isSharedViewer || editableMapSlug !== null) {
         document.querySelector("#reset-map-view").hidden = true;
         document.querySelector("#copy-map-link").hidden = true;
-        if (isSharedViewer) document.querySelector(".map-layers-empty-state").textContent = "No layers loaded. Reload to retry, or ask the author for a complete map link.";
+        if (isSharedViewer) document.querySelector(".map-layers-empty-state").textContent = "No layers to show.";
         if (editableMapSlug !== null) {
             document.querySelector("#published-map-editor").hidden = false;
             if (privateMapEdit !== null) {
@@ -3635,7 +3555,7 @@ async function startApplication() {
         appGlobalConfiguration = await loadAppGlobalConfiguration();
     } catch {
         document.querySelector("#map-startup-message").textContent =
-            "Couldn’t load the map settings. Check your connection and try again.";
+            "Couldn’t load the map settings. Check your connection.";
         const retry = document.querySelector("#retry-map-startup");
         retry.hidden = false;
         retry.addEventListener("click", () => window.location.reload(), {once: true});

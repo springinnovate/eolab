@@ -792,7 +792,7 @@ def test_visitor_controls_validate_and_round_trip() -> None:
         for ids in ([], ["raster-clip", "missing_model"]):
             candidate["view"]["visitorControls"] = {
                 "version": 1,
-                "choices": {"runModels": run_models},
+                "choices": {"runModels": run_models, "heatMap": not run_models},
                 "modelIds": ids,
             }
             saved = CreateSavedMap.model_validate(candidate)
@@ -805,6 +805,7 @@ def test_visitor_controls_validate_and_round_trip() -> None:
         {"version": 1, "choices": []},
         {"version": 1, "choices": {"lasso": "true"}},
         {"version": 1, "choices": {"styleEditing": 1}},
+        {"version": 1, "choices": {"heatMap": "true"}},
         {"version": 1, "choices": {"polygonUploads": "false"}},
         {"version": 1, "choices": {"zoom": True}},
         {"version": 1, "choices": {}, "unknown": True},

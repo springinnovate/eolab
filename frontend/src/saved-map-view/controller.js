@@ -28,7 +28,7 @@ export class SavedMapViewController {
      * @param {Object|null} [configuration.storage] Opaque serialized-view
      * persistence adapter exposing read, write, and clear operations.
      * @param {Object|null} [configuration.initialViewport] Configured canonical
-     * viewport used by Reset view.
+     * viewport used by Reset map.
      * @param {boolean} [configuration.restoreSharedMap=false] Reset to the opening
      * named map and keep personal map storage private to the authoring viewer.
      * @param {(isCurrent:()=>boolean)=>void|Promise<void>} [configuration.beforeRestore] Composition-owned
@@ -208,7 +208,7 @@ export class SavedMapViewController {
             this.publishingView = this.#snapshotCurrentView();
             return this.view.showPublicationForm(this.publicationDefaults, this.#loadPublisherModels());
         } catch (error) {
-            this.view.showError(asError(error), "copy");
+            this.view.showError(asError(error), "publish");
         } finally {
             this.#setBusy(false);
         }
@@ -239,7 +239,7 @@ export class SavedMapViewController {
             const view = { ...this.publishingView, visitorControls };
             const sharing = await this.#reviewSharing(view, false);
             if (sharing === null) {
-                this.view.showPublicationError("Sharing review cancelled.");
+                this.view.showPublicationError("");
                 return;
             }
             const saved = await this.publicationApi.create({ ...fields, view, sharing });
@@ -309,7 +309,7 @@ export class SavedMapViewController {
             const view = { ...this.#snapshotCurrentView(), visitorControls };
             const sharing = await this.#reviewSharing(view, true);
             if (sharing === null) {
-                this.view.showPublishedMapEditStatus("Sharing review cancelled.");
+                this.view.showPublishedMapEditStatus("");
                 return;
             }
             const saved = await this.publicationApi.update(this.namedMapSlug, {
@@ -381,7 +381,7 @@ export class SavedMapViewController {
             if (error instanceof IncompatibleSavedMap) {
                 this.#cancelScheduledRemember();
                 this.keepUnsupportedMap = true;
-                this.view.showError(new Error("Your remembered map has settings this site cannot open. Choose Reset view to replace the copy in this browser."), "open");
+                this.view.showError(new Error("This browser’s saved map has unsupported settings. Reset map replaces the saved copy."), "open");
                 return;
             }
             this.storage.clear();
@@ -596,7 +596,7 @@ export class SavedMapViewController {
         const generation = this.restoreGeneration;
         const isCurrent = () => !this.destroyed && generation === this.restoreGeneration;
         try {
-            if (this.keepUnsupportedMap) throw new Error("Your remembered map could not be opened. Use Reset view before adding this shared layer.");
+            if (this.keepUnsupportedMap) throw new Error("Your remembered map could not be opened. Use Reset map before adding this shared layer.");
             const layer = await this.publicationApi.getLinkedLayer(id);
             if (!isCurrent()) return null;
             let key = this.#matchingLinkedLayer(layer);
@@ -766,7 +766,7 @@ export class SavedMapViewController {
     #exportCatalogLayer(record) {
         if (typeof record.adapter.exportSavedState !== "function") {
             throw new Error(
-                `${record.entry.label} cannot yet be saved as a portable layer.`
+                `${record.entry.label} can’t be included in a saved map.`
             );
         }
         return {
@@ -877,7 +877,7 @@ export class SavedMapViewController {
             loaded: stagedLayers.length + preparations.filter(result => result.key).length,
             total: savedMapView.layers.length,
             details: [...(basemapWarning ? [basemapWarning] : []),
-                ...(this.unavailableLayers.length ? ["Unavailable layers remain saved. Use Unavailable layers to review or remove them, or reopen this map to retry."] : []), ...preparations
+                ...(this.unavailableLayers.length ? ["Missing layers are still saved. Review or remove them under Unavailable layers."] : []), ...preparations
                 .map(({ detail }) => detail)
                 .filter((detail) => detail !== null)],
         };

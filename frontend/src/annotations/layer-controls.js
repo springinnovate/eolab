@@ -41,7 +41,7 @@ export class AnnotationLayerControls {
         this.edit = this.button("Edit", actions.open);
         this.edit.dataset.layerCommandIcon = "rename";
         this.edit.setAttribute("aria-controls", "annotations-panel");
-        this.draw = this.button("Add polygon to this layer", actions.add);
+        this.draw = this.button("Add polygon", actions.add);
         this.draw.title = "Draw a polygon on the map";
         this.draw.dataset.layerCommandIcon = "edit-geometry";
         const download = this.button("Download", actions.exportGeoJSON);
@@ -126,10 +126,12 @@ export class AnnotationLayerControls {
         const heading = this.document.createElement("h3");
         heading.textContent = polygon.name;
         const author = this.document.createElement("p");
-        author.textContent = `${polygon.contributor ?? (canEdit ? "You" : "Contributor")}${canEdit ? " · Your polygon" : " · Read-only polygon"}`;
+        author.textContent = canEdit ? (polygon.contributor ?? "Your polygon") :
+            (polygon.contributor ?? "Contributor") + " · Read-only polygon";
         const note = this.document.createElement("p");
         note.className = "annotation-inspected-note";
-        note.textContent = polygon.note || "No notes yet.";
+        note.textContent = polygon.note ?? "";
+        note.hidden = !polygon.note;
         this.inspection.replaceChildren(selected, heading, author, note);
         if (canEdit) {
             const actions = this.document.createElement("div");
@@ -250,8 +252,8 @@ export class AnnotationLayerControls {
             empty.textContent = filtered ? "No polygons match the filter." : this.readOnlyDrawing
                 ? "This saved drawing has no polygons. Its owner can add them."
                 : this.collaborating
-                ? "Draw a polygon and add its name and notes in the editor. Save shares the complete polygon with this layer's contributors."
-                : "Draw a polygon and add its name and notes in the editor. Save stores the complete polygon on this device.";
+                ? "Contributors can see polygons you save."
+                : "Add a polygon to this drawing.";
             this.polygonList.append(empty);
         }
         if (focusPolygon) {
@@ -267,8 +269,9 @@ export class AnnotationLayerControls {
     setDrawingSource(canEdit) {
         this.readOnlyDrawing = !canEdit;
         this.draw.disabled = !canEdit;
+        this.edit.textContent = canEdit ? "Edit" : "View polygons";
         this.share.hidden = true;
-        this.sharedStatus.textContent = canEdit ? "Saved drawing · polygon edits update its linked uses" : "Read-only drawing · only its owner can edit the saved polygons";
+        this.sharedStatus.textContent = canEdit ? "Changes appear in every map using this drawing." : "Read-only drawing · only its owner can edit the saved polygons";
         this.refresh();
     }
 
@@ -286,18 +289,18 @@ export class AnnotationLayerControls {
             this.appearance.classList.add("has-shared-color");
             this.sharedAppearance.querySelector("legend").hidden = false;
             this.localAppearance.querySelector("legend").hidden = false;
-            this.styleInputs.fillOpacity.parentElement.querySelector("span").textContent = "Layer fill opacity (your view)";
-            this.styleInputs.fillOpacity.parentElement.title = "Fades the fill of all polygons in this layer on your map. Other viewers are unaffected.";
+            this.styleInputs.fillOpacity.parentElement.querySelector("span").textContent = "Layer fill opacity";
+            this.styleInputs.fillOpacity.parentElement.title = "Adjust the fill of all polygons on your map.";
             this.refresh();
         }
         const colorInput = this.styleInputs.color;
         colorInput.parentElement.querySelector("span").textContent = "Your polygon color";
         colorInput.value = data.contributors.find(person => person.own)?.color ?? this.layer.style.color;
-        colorInput.parentElement.title = "Shared with everyone. Changes the fill of all your polygons in this layer. Other appearance controls affect only your map.";
+        colorInput.parentElement.title = "Changes the color of your polygons for everyone.";
         this.members.hidden = false;
         this.renameContributor.hidden = !data.contributors.some(person => person.own);
         if (this.share.parentElement !== this.cardActions) this.cardActions.insertBefore(this.share, this.members);
-        this.share.title = data.code ? `Copy share code: ${data.code}` : "Copy this layer's sharing code";
+        this.share.title = data.code ? `Copy join code: ${data.code}` : "Copy this layer's join code";
         this.name.querySelector("input").disabled = true;
         this.sharedStatus.textContent = data.status;
         this.sharedStatus.classList.toggle("is-error", !!data.error);

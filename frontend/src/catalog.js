@@ -44,8 +44,8 @@ export const CATALOG_SEARCH_FILTERS = Object.freeze([
         field: "type",
         token: "type:raster",
         value: "raster",
-        label: "Raster items",
-        description: "Only mounted raster Items.",
+        label: "Rasters",
+        description: "",
         keywords: Object.freeze(["type", "datatype", "raster", "image"]),
         searchImmediately: true,
         collectionId: MOUNTED_GEOTIFF_COLLECTION_ID
@@ -54,8 +54,8 @@ export const CATALOG_SEARCH_FILTERS = Object.freeze([
         field: "type",
         token: "type:vector",
         value: "vector",
-        label: "Vector items",
-        description: "Only mounted vector Items.",
+        label: "Vector layers",
+        description: "",
         keywords: Object.freeze(["type", "datatype", "vector", "feature"]),
         searchImmediately: true,
         collectionId: MOUNTED_VECTOR_COLLECTION_ID
@@ -74,7 +74,7 @@ export const CATALOG_SEARCH_FILTERS = Object.freeze([
         field: "type",
         token: "type:nonspatial",
         value: "nonspatial",
-        label: "Files without map geometry",
+        label: "Nonspatial files",
         description: "Standalone tables, documents and other described files.",
         keywords: Object.freeze(["type", "datatype", "nonspatial", "table", "document", "file"]),
         searchImmediately: true,
@@ -113,7 +113,7 @@ export const MOUNTED_DATASET_TYPES = new Map([
     [MOUNTED_GEOTIFF_COLLECTION_ID, "Raster"],
     [MOUNTED_VECTOR_COLLECTION_ID, "Vector"],
     [TEMPORAL_COLLECTION_ID, "Raster time series"],
-    [NONSPATIAL_COLLECTION_ID, "Nonspatial data"]
+    [NONSPATIAL_COLLECTION_ID, "Nonspatial files"]
 ]);
 
 /**
@@ -202,6 +202,7 @@ export function formatCatalogVisualizationReason(item, rawReason) {
     if (typeof rawReason !== "string" || rawReason.trim() === "") {
         return "";
     }
+    if (/GeoServer|datastore adapter|rendering image/i.test(rawReason)) return "Can’t display this layer.";
     const reasonPrefix = "Visualization unavailable:";
     const trimmedReason = rawReason.trim();
     if (!trimmedReason.startsWith(reasonPrefix)) {
@@ -374,7 +375,7 @@ export function formatScanReconciliation(reconciliation) {
  */
 export function formatScanTiming(timing, workerCount, writerCount, batchSize) {
     return [
-        { label: "Elapsed wall time", seconds: timing.elapsedSeconds },
+        { label: "Elapsed time", seconds: timing.elapsedSeconds },
         {
             label: "Catalog inventory",
             seconds: timing.catalogInventorySeconds
@@ -426,7 +427,7 @@ export function formatScanTiming(timing, workerCount, writerCount, batchSize) {
 export function formatCatalogItemCount(itemCollection, isFiltered) {
     const matchedItemCount = itemCollection.numberMatched;
     const qualifier = isFiltered ? "matching " : "";
-    const itemNoun = matchedItemCount === 1 ? "Item" : "Items";
+    const itemNoun = matchedItemCount === 1 ? "dataset" : "datasets";
     const estimatedLabel = itemCollection.numberMatchedEstimated
         ? " (est.)"
         : "";
@@ -743,7 +744,7 @@ export function buildCatalogSearch(searchText) {
 }
 
 /**
- * Build the shared STAC fields used by result and random-discovery requests.
+ * Build STAC fields used by Catalog search.
  *
  * @param {string} searchText Text and field filters entered by the user.
  * @param {number|null} limit Optional Item Search page size.
@@ -894,13 +895,13 @@ export function buildCatalogItemDetails(
     } else if (properties.datetime === null) {
         metadata.push({
             label: properties["eolab:time_basis"] === "observation"
-                ? "Observation period" : "Item datetime range",
+                ? "Observation period" : "Date range",
             value: `${properties.start_datetime} – ${properties.end_datetime}`
         });
     } else {
         metadata.push({
             label: properties["eolab:time_basis"] === "source-modified" ? "Source file modified"
-                : properties["eolab:time_basis"] === "observation" ? "Observation time" : "Item datetime",
+                : properties["eolab:time_basis"] === "observation" ? "Observation time" : "Date",
             value: properties.datetime,
         });
     }
@@ -1059,7 +1060,7 @@ function buildVectorInspectorDetails(properties) {
     );
     if (primaryGeometryColumn?.type !== undefined) {
         metadata.push({
-            label: "Declared feature geometry type",
+            label: "Geometry type",
             value: primaryGeometryColumn.type
         });
     }
@@ -1226,94 +1227,6 @@ export class CatalogSearchClient {
         }
         itemCollection.numberMatchedEstimated = this.numberMatchedEstimated;
         return itemCollection;
-    }
-}
-
-/**
- * Selects a random Item through the application Catalog discovery endpoint.
- */
-export class CatalogSurpriseClient {
-    /**
-     * @param {string} endpoint Random Catalog discovery endpoint.
-     * @param {Function} fetchImplementation Fetch-compatible request function.
-     */
-    constructor(
-        endpoint = "/api/catalog/surprise",
-        fetchImplementation = globalThis.fetch
-    ) {
-        this.endpoint = endpoint;
-        this.fetchImplementation = fetchImplementation.bind(globalThis);
-        this.activeAbortController = null;
-        this.requestSequence = 0;
-    }
-
-    /**
-     * Return one Item matching the current search and avoid the prior Item.
-     *
-     * @param {string} searchText Current Catalog search text.
-     * @param {Object|null} excludedItem Most recently selected STAC Item.
-     * @return {Promise<Object|null>} Item, or null when superseded.
-     */
-    async surprise(searchText, excludedItem = null) {
-        const requestBody = {
-            search: buildCatalogSearchRequest(searchText)
-        };
-        if (excludedItem !== null) {
-            requestBody.exclude = {
-                collection: excludedItem.collection,
-                id: excludedItem.id
-            };
-        }
-
-        this.activeAbortController?.abort();
-        const abortController = new AbortController();
-        this.activeAbortController = abortController;
-        const requestSequence = ++this.requestSequence;
-        let response;
-        try {
-            response = await this.fetchImplementation(this.endpoint, {
-                method: "POST",
-                headers: {
-                    Accept: "application/json",
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(requestBody),
-                signal: abortController.signal
-            });
-        } catch (requestError) {
-            if (abortController.signal.aborted) {
-                return null;
-            }
-            throw requestError;
-        }
-        if (requestSequence !== this.requestSequence) {
-            return null;
-        }
-        if (!response.ok) {
-            let errorDetail = `Random Catalog discovery returned ${response.status}`;
-            try {
-                const errorBody = await response.json();
-                if (typeof errorBody.detail === "string") {
-                    errorDetail = errorBody.detail;
-                }
-            } catch {
-                // Preserve the status-based fallback for a non-JSON response.
-            }
-            throw new Error(errorDetail);
-        }
-        const responseBody = await response.json();
-        if (requestSequence !== this.requestSequence) {
-            return null;
-        }
-        const item = responseBody.item;
-        if (
-            item?.type !== "Feature" ||
-            typeof item.id !== "string" ||
-            typeof item.collection !== "string"
-        ) {
-            throw new Error("Random Catalog discovery returned no valid Item");
-        }
-        return item;
     }
 }
 

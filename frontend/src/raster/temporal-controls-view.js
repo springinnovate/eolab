@@ -97,11 +97,12 @@ export class TemporalControlsView {
         } else this.time.value = time;
         this.month.disabled = months.length === 0;
         this.time.disabled = times.length === 0;
+        this.timeCaption.parentElement.hidden = this.monthCaption.textContent === "Year" && times.length === 1 && times[0] === time;
         this.period = period;
         this.retry.disabled = loading;
         this.element.setAttribute("aria-busy", String(loading));
         this.status.textContent = error ?? (loading ? "Loading observation…" :
-            times.length ? "Only available observations are listed. Times are UTC." : "No observations are available in this month.");
+            times.length ? "" : "No observations are available in this month.");
         this.status.classList.toggle("is-error", error !== null);
     }
 

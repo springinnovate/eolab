@@ -90,7 +90,7 @@ def test_model_snapshot_retains_stage_times_and_completed_work() -> None:
         "habitat.condition.v1", {"phase": "publishing_outputs", "stages": stages}
     )
     snapshot = ModelJobResponse.model_validate(serialize_model_job(row)).progress
-    assert snapshot.description == "Verifying and publishing output files"
+    assert snapshot.description == "Checking and saving results"
     assert [stage.phase for stage in snapshot.stages] == [
         record["phase"] for record in stages
     ]

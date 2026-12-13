@@ -437,7 +437,7 @@ def _range_tiles(
             except (FloatingPointError, OverflowError) as error:
                 raise ProcessingError(
                     "numerical_error",
-                    "The temporal statistic exceeds float64 arithmetic.",
+                    "The result is outside the supported numeric range.",
                 ) from error
             except (ValueError, sqlite3.Error, zlib.error) as error:
                 raise ProcessingError(
@@ -501,7 +501,7 @@ def _reduce_windows(
     except FloatingPointError as error:
         raise ProcessingError(
             "numerical_error",
-            "The temporal statistic exceeds float64 arithmetic.",
+            "The result is outside the supported numeric range.",
         ) from error
 
 

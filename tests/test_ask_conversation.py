@@ -122,7 +122,7 @@ def test_provider_loop_and_followup() -> None:
             assert requests[1]["instructions"] == instructions
             assert "Find rainfall." not in instructions
             assert (
-                "Ask EOLabs provides guidance on using EOLabs datasets, map tools "
+                "Ask EOLab provides guidance on using EOLab datasets, map tools "
                 "and analytical workflows."
             ) in instructions
             assert reservations == ["browser-secret", "browser-secret"]

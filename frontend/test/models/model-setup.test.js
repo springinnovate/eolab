@@ -143,5 +143,5 @@ test("saved input descriptions use their model owner and leave ordinary inputs t
     const ordinaryRows = view.run.inputsBody.children[0].children.map(node => node.textContent);
     assert.equal(selectedDefinitions.at(-1), model);
     assert.equal(ordinaryRows[2], "Analysis area");
-    assert.match(ordinaryRows[3], /Box · W 0.0000°/);
+    assert.match(ordinaryRows[3], /Sampling box · W 0.0000°/);
 });

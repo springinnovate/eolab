@@ -118,7 +118,7 @@ export function buildOutputNames({element, button}, model, onChange) {
     input.type = "text"; input.id = "models-run-label"; input.required = true;
     input.autocomplete = "off"; input.spellcheck = false;
     input.addEventListener("input", () => onChange(input.value));
-    const label = element("label", "Run and output name");
+    const label = element("label", "Run name");
     label.htmlFor = input.id;
     const reset = button("Use tool name", () => {
         input.value = model.title;
@@ -126,7 +126,7 @@ export function buildOutputNames({element, button}, model, onChange) {
         input.focus();
     }, "models-action");
     header.append(label, reset);
-    const hint = element("p", "All results share this name and the date and time of the run.", "models-help");
+    const hint = element("p", "Results use this name and the run date and time.", "models-help");
     hint.id = "models-run-name-help";
     const error = element("p", "", "models-error");
     error.id = "models-run-name-error"; error.setAttribute("role", "alert");

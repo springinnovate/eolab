@@ -25,14 +25,14 @@ export class HabitatBandMapAction {
         Object.assign(this, {input, label, maps});
         const state = this.input && maps?.status(input);
         this.add.disabled = !maps || !input || Boolean(state?.busy || state?.onMap);
-        this.add.textContent = state?.busy ? "Working…" : state?.onMap ? "On map" : "Add to map";
+        this.add.textContent = state?.busy ? "Adding…" : state?.onMap ? "On map" : "Add to map";
         this.add.setAttribute("aria-label", `${this.add.textContent} · ${label}`);
         this.progress.hidden = !state?.busy;
         if (state?.progress?.total > 0) {
             this.progress.max = state.progress.total;
             this.progress.value = state.progress.completed ?? 0;
         } else this.progress.removeAttribute("value");
-        this.status.textContent = state?.message || (!input ? "Choose an analysis area to map its inputs." : "");
+        this.status.textContent = state?.message || "";
         this.status.hidden = !this.status.textContent;
     }
 }

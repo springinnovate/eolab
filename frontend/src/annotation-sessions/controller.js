@@ -183,7 +183,7 @@ export class AnnotationSessionsController {
             if (this.closed) return;
             const existing = [...this.bindings.values()].find(item => item.sessionId === snapshot.id && this.getLayers().some(layer => layer.id === item.localId));
             if (existing?.contributorId) {
-                if (existing.contributorId !== snapshot.contributorId) throw new Error("This device's saved layer belongs to a different contributor. Export it before removing it and joining again.");
+                if (existing.contributorId !== snapshot.contributorId) throw new Error("This device's saved layer belongs to a different contributor. Download it before removing it and joining again.");
                 if (!this.isLayerOnMap(existing.localId)) {
                     const saved = this.getLayers().find(layer => layer.id === existing.localId);
                     await this.createLayer(snapshot.name, saved.collection, { localId: existing.localId });
@@ -254,8 +254,8 @@ export class AnnotationSessionsController {
             this.view.open("create", localId, this.getLayers().find(layer => layer.id === localId)?.collection.name ?? ""); return;
         }
         if (!binding.snapshot) { void this.refresh(); return; }
-        try { await navigator.clipboard.writeText(binding.snapshot.joinCode); this.display(binding, "Share code copied"); }
-        catch { this.display(binding, `Share code: ${binding.snapshot.joinCode}`); }
+        try { await navigator.clipboard.writeText(binding.snapshot.joinCode); this.display(binding, "Join code copied"); }
+        catch { this.display(binding, `Join code: ${binding.snapshot.joinCode}`); }
     }
 
     /** Publish shared-layer identity, contributor presentation and synchronization status.
@@ -358,7 +358,7 @@ export class AnnotationSessionsController {
                 if (this.bindings.get(id) !== binding || !this.isLayerOnMap(id)) continue;
                 if (!binding.contributorId) {
                     binding.retryDelay = 5000; binding.nextAttempt = 0;
-                    this.display(binding, "Choose Draw polygon to add your contribution.");
+                    this.display(binding, "Choose Add polygon to draw on this layer.");
                     continue;
                 }
                 const saved = this.getLayers().find(layer => layer.id === id);
@@ -379,7 +379,7 @@ export class AnnotationSessionsController {
                 const own = snapshot.layers.find(layer => layer.contributorId === snapshot.contributorId);
                 if (own) own.polygonCount = collection.features.length;
                 else snapshot.layers.push({ contributorId: snapshot.contributorId, polygonCount: collection.features.length });
-                this.display(binding, binding.conflict ? "Changed in another tab. Your local edits are safe; export them before rejoining." : "Saved", !!binding.conflict);
+                this.display(binding, binding.conflict ? "Changed in another tab. Your local edits are safe; download them before rejoining." : "Saved", !!binding.conflict);
             } catch (error) {
                 if (this.closed) return;
                 if (error.status === 409) binding.conflict = true;

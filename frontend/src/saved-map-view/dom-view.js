@@ -66,16 +66,15 @@ function showModelChoices(fields, settings, models) {
     const status = fields.querySelector("[data-visitor-model-status]");
     let message = "";
     if (models === undefined) {
-        message = settings === undefined
-            ? "Loading model choices. You can turn off Run models to save now." : "Loading model choices…";
+        message = "Loading data tools…";
     } else if (models === null) {
         message = settings === undefined
-            ? "The model list could not load. Reopen these settings to try again, or turn off Run models to save."
-            : "The model list could not load. Your saved choices are shown. Reopen these settings to try again.";
+            ? "Couldn’t load the tool list. Turn off Data tools to publish without them."
+            : "Couldn’t load the tool list. Showing saved choices.";
     } else if ([...selected].some(id => !titles.has(id))) {
-        message = "Keep unavailable models selected for when they return, or uncheck them to remove them.";
+        message = "Selected tools will become available to visitors when they return.";
     } else if (titles.size === 0) {
-        message = "This site has no models available in Data tools.";
+        message = "No data tools available.";
     }
     status.textContent = message;
     status.hidden = !message;
@@ -282,7 +281,7 @@ export class SavedMapViewDomView {
         link.href = `/maps/${encodeURIComponent(saved.slug)}`;
         link.textContent = link.href;
         this.document.querySelector("#published-map-save").disabled = false;
-        this.showPublishedMapEditStatus(complete ? "Ready to edit." : "Some map contents or settings could not load. Review the map and any Unavailable layers before saving.");
+        this.showPublishedMapEditStatus(complete ? "" : "Some layers or settings didn’t load. Review the map before saving.");
         return this.#showVisitorChoices(this.editVisitorControls, saved.view.visitorControls, modelRequest);
     }
 
@@ -560,9 +559,9 @@ export class SavedMapViewDomView {
         this.#prepareDialog(
             completedWithWarnings
                 ? "Map opened with warnings"
-                : "Map partially opened",
-            `${formatCount(report.loaded, "item")} loaded from ` +
-                `${formatCount(report.total, "saved item")}.`,
+                : "Some layers didn’t load",
+            `Loaded ${report.loaded} of ` +
+                `${formatCount(report.total, "item")}.`,
             report.details
         );
         this.cancelButton.textContent = "Close";
@@ -576,7 +575,7 @@ export class SavedMapViewDomView {
      * @return {void}
      */
     showLoading() {
-        this.#prepareDialog("Opening map…", "Reading the saved map…", []);
+        this.#prepareDialog("Opening map…", "", []);
         this.cancelButton.hidden = true;
         this.dialogDetails.setAttribute("aria-busy", "true");
         this.#setCancelBlocked(true);
@@ -595,14 +594,14 @@ export class SavedMapViewDomView {
             return;
         }
         const count = `${checked} of ${formatCount(total, "map item")} checked.`;
-        this.dialogSummary.textContent = checked === total ? `${count} Applying map settings…` : count;
+        this.dialogSummary.textContent = checked === total ? "Applying map settings…" : count;
     }
 
     /**
      * Present a link creation or validation error without changing map state.
      *
      * @param {Error} error User-facing failure.
-     * @param {"copy"|"open"|"reset"|"undo"|"shareLayer"|"openLayer"} operation Failed operation.
+     * @param {"copy"|"publish"|"open"|"reset"|"undo"|"shareLayer"|"openLayer"} operation Failed operation.
      * @return {void}
      */
     showError(error, operation) {
@@ -611,12 +610,13 @@ export class SavedMapViewDomView {
             shareLayer: "Layer link could not be created",
             openLayer: "Shared layer could not be added",
             copy: "Map link could not be created",
+            publish: "Couldn’t open Publish map",
             open: "Shared map view could not be opened",
             reset: "Map view could not be reset",
             undo: "Reset could not be undone",
         };
         this.#prepareDialog(
-            titles[operation] ?? "Saved map operation failed",
+            titles[operation] ?? "Map error",
             error.message,
             []
         );

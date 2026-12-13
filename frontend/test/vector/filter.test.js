@@ -43,7 +43,7 @@ test("filter editor debounces valid drafts and leaves applied rules visible duri
     assert.deepEqual(applied, [filter(2022)]);
     input.value = ""; input.dispatchEvent(new Event("input"));
     assert.equal(pending, null);
-    assert.match(controls.status.textContent, /previous applied filter remains/);
+    assert.match(controls.status.textContent, /previous filter is still active/);
     assert.match(controls.applied.textContent, /2022/);
     controls.clear.dispatchEvent(new Event("click")); await flush();
     assert.equal(current.rules.length, 0);
@@ -207,7 +207,7 @@ test("analysis filters submit only the explicitly applied complete draft and exp
     controls.applyButton.dispatchEvent(new Event("click"));
     resolve({ id: "new-area" }); await flush();
     assert.deepEqual(completed, [{ id: "new-area" }]); assert.equal(controls.key, null);
-    controls.open("countries"); assert.equal(controls.applyButton.textContent, "Apply filter");
+    controls.open("countries"); assert.equal(controls.applyButton.textContent, "Apply now");
     controls.open("countries", action);
     controls.applyButton.dispatchEvent(new Event("click"));
     controls.destroy();
@@ -237,7 +237,7 @@ test("queued count replies and errors cannot replace a newer filter; busy counts
     counts[1].reject(Object.assign(Error("Full"), { category: "filter_count_queue_full" })); await flush();
     assert.equal(record.publication.layerName, "eolab:filtered-2021");
     assert.deepEqual(record.state.filter, filter(2021));
-    assert.equal(vectorFilterStatus(record.state), "Filter active · Count queue full; apply filter again to retry");
+    assert.equal(vectorFilterStatus(record.state), "Filter active · Count unavailable");
 
     await adapter.applyFilterState(record, filter(2022));
     await adapter.applyFilterState(record, filter(2023));
@@ -245,7 +245,7 @@ test("queued count replies and errors cannot replace a newer filter; busy counts
     assert.equal(record.state.filterCountError, null);
     assert.equal(record.state.filterCounting, true);
     counts[3].reject(Object.assign(Error("Timeout"), { category: "filter_count_queue_timeout" })); await flush();
-    assert.equal(vectorFilterStatus(record.state), "Filter active · Count wait expired; apply filter again to retry");
+    assert.equal(vectorFilterStatus(record.state), "Filter active · Count unavailable");
 
     await adapter.applyFilterState(record, filter(2023));
     assert.equal(record.state.filterCountError, null);

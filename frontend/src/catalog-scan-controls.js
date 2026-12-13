@@ -190,7 +190,7 @@ export class CatalogScanControls {
      */
     showUnavailable(message, delay) {
         this.startButton.disabled = true;
-        this.startButton.textContent = "Scan directories";
+        this.startButton.textContent = "Scan folders";
         this.recovery.hidden = false;
         this.retryButton.disabled = false;
         this.warning.textContent = `${message} ${delay === null
