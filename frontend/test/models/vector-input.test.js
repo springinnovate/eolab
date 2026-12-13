@@ -448,10 +448,13 @@ test("repeated row capture rejects incomplete fields and choices without imposin
     state.rows[0].parameters.method = "typical";
     assert.equal(captured.rows[0].parameters.method, "combined");
     const h = setup(recipeFor(repeatedDefinition)); t.after(() => h.controller.destroy());
+    // Submit the whole synthetic draft without building 1,024 sets of form controls.
+    t.mock.method(h.view.setup.inputs.features, "render", () => true);
     Object.assign(h.controller.state.draft.inputs.features, state);
     await h.controller.submit();
     assert.equal(h.submitted.length, 1, h.controller.state.error);
     assert.equal(h.submitted[0].inputs.features.rows.length, 1024);
+    assert.deepEqual(h.submitted[0].inputs.features.rows, state.rows);
 });
 
 test("changing or losing the source clears every field while preserving row count and settings", t => {
