@@ -15,8 +15,7 @@ from eolab_app.catalog.geopackage_overviews import (
 from scripts.prepare_vector_overviews import prepare_vector_overviews
 
 
-@pytest.fixture
-def original_package(tmp_path: Path) -> Path:
+def _write_original_package(tmp_path: Path) -> Path:
     """Create native polygons with nonsequential IDs and representative fields.
 
     Args:
@@ -62,6 +61,36 @@ def original_package(tmp_path: Path) -> Path:
     points.CreateFeature(point)
     dataset = None
     return path
+
+
+@pytest.fixture
+def original_package(tmp_path: Path) -> Path:
+    """Create an independent source for tests that prepare or change it.
+
+    Args:
+        tmp_path: Private directory for this test.
+
+    Returns:
+        Writable GeoPackage with polygon and point layers.
+    """
+    return _write_original_package(tmp_path)
+
+
+@pytest.fixture(scope="module")
+def prepared_overview_bytes(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """Build a closed overview package once for independent SQL corruptions.
+
+    Args:
+        tmp_path_factory: Supplies a directory separate from each mutation.
+
+    Returns:
+        Complete GeoPackage bytes with a ten-metre overview.
+    """
+    directory = tmp_path_factory.mktemp("overview")
+    source = _write_original_package(directory)
+    output = directory / "prepared.gpkg"
+    prepare_vector_overviews(source, output, "areas", [10])
+    return output.read_bytes()
 
 
 def test_preparation_preserves_original_fields_and_indexes_display_geometry(
@@ -202,7 +231,7 @@ def test_preparation_finalizes_wal_source_as_one_read_only_artifact(
     ],
 )
 def test_admission_rejects_broken_relationships(
-    original_package: Path,
+    prepared_overview_bytes: bytes,
     tmp_path: Path,
     mutation: str,
     message: str,
@@ -210,13 +239,13 @@ def test_admission_rejects_broken_relationships(
     """Reject invalid external package relationships before exposing display levels.
 
     Args:
-        original_package: Valid native source.
+        prepared_overview_bytes: Closed, unmodified package copied for this case.
         tmp_path: Isolated output directory.
         mutation: SQL corruption applied to the prepared fixture.
         message: Expected owning-boundary error text.
     """
     output = tmp_path / "prepared.gpkg"
-    prepare_vector_overviews(original_package, output, "areas", [10])
+    output.write_bytes(prepared_overview_bytes)
     with closing(sqlite3.connect(output)) as connection:
         connection.execute(mutation)
         connection.commit()
@@ -228,20 +257,21 @@ def test_admission_rejects_broken_relationships(
     "levels", [[], [0], [-1], [float("nan")], [float("inf")], [10, 10]]
 )
 def test_preparation_rejects_invalid_distances_before_publishing(
-    original_package: Path,
     tmp_path: Path,
     levels: list[float],
 ) -> None:
     """Invalid user distances leave neither an output nor temporary package.
 
     Args:
-        original_package: Source that must remain intact.
         tmp_path: Isolated output directory.
         levels: Invalid command-level tolerance values.
     """
+    pytest.importorskip("osgeo.gdal")
+    source = tmp_path / "unopened.gpkg"
+    source.touch()
     output = tmp_path / "prepared.gpkg"
     with pytest.raises(ValueError, match="tolerances"):
-        prepare_vector_overviews(original_package, output, "areas", levels)
+        prepare_vector_overviews(source, output, "areas", levels)
     assert not output.exists()
     assert not list(tmp_path.glob(".prepared-*.gpkg"))
 
