@@ -159,11 +159,13 @@ export class FeatureSelectionAnalysis {
         this.heading.textContent = sample?.state === "empty" ? "No features selected" : "Analyze selected features";
         const lasso = ready && sample.method === "lasso" && source;
         this.detailsLabel.hidden = !lasso;
-        for (const page of this.selectionPages) page.classList.toggle("is-lasso-selection", !!lasso);
+        for (const page of this.selectionPages) {
+            page.classList.toggle("is-lasso-selection", !!lasso);
+            page.dataset.lasso = lasso ? source.geometryKind : "";
+        }
         this.inspectHelp.textContent = lasso ? "Highlight one feature on the map and read its attributes." :
             "Find a feature on the map, read its attributes or plot its values.";
         for (const banner of [this.sourceLabel, this.detailsLabel]) {
-            banner.dataset.lasso = lasso ? source.geometryKind : "";
             if (lasso) {
                 const total = this.document.createElement("strong");
                 total.textContent = lassoCount(source, rows.length);

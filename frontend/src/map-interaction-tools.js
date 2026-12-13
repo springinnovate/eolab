@@ -195,12 +195,19 @@ export class MapInteractionTools {
         }
     }
 
-    /** Apply the allowed mode to the map and inform composition which actions can run.
+    /** Apply a map mode, favoring a visible layer when starting a lasso without retained results.
      * @param {MapMode} mode Available mode to present, including during drawing suspension.
      * @return {void}
      */
     #activateMode(mode) {
         if (mode !== this.mode || this.editing) this.#cancelLassoWork();
+        if (mode === 'lasso' && this.mode !== 'lasso' && !this.display) {
+            const visible = this.targets.find(target => target.visible);
+            if (visible && !this.targets.some(target => target.key === this.layerSelect.value && target.visible)) {
+                this.layerSelect.value = visible.key;
+                this.refresh();
+            }
+        }
         this.mode = mode;
         const { rasterValues, featurePicking } = this.availability;
         this.resumeButton.hidden = mode === 'lasso' || !this.availability.lasso;

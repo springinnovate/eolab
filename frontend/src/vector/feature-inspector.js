@@ -1535,6 +1535,7 @@ export class VectorFeatureInspectorController {
         this.position.textContent = `${navigation.position} of ${navigation.total}`;
         this.previous.disabled = !navigation.canPrevious;
         this.next.disabled = !navigation.canNext;
+        this.featureProfileButton.hidden = this.#selectionDisplay !== null;
         this.featureProfileButton.disabled = !Object.values(observation.properties).some(isNumericFeatureValue);
         this.#showAttributes(this.results[this.resultIndex]);
         this.#highlightCurrentFeature();
@@ -1599,7 +1600,7 @@ export class VectorFeatureInspectorController {
                 const label = this.document.createElement("span");
                 label.textContent = this.heading.textContent;
                 this.highlightLayer.bindTooltip(label, {permanent: true, direction: "top", offset: [0, -7],
-                    className: "lasso-feature-label", interactive: false});
+                    className: "lasso-feature-label", interactive: false, opacity: 1});
             }
         }
         if (lasso) this.#syncLassoHighlight(this.getSelectionTargets());
