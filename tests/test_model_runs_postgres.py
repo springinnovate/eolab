@@ -2303,6 +2303,7 @@ def test_model_owner_idempotency_pagination_and_cancel(
         model_boundary: HTTP and native worker fixture.
         store: Real storage for opaque unrelated-job fixtures.
     """
+    client, worker, _ = model_boundary
     first_body = model_request(client, model_id)
     first = submit(client, first_body)
     assert submit(client, first_body)["jobId"] == first["jobId"]
