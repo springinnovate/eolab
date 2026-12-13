@@ -37,6 +37,37 @@ BASE = "/api/vector-uploads"
 HEADERS = {"X-EOLab-Uploads": "1"}
 
 
+def _wetland_feature() -> dict[str, Any]:
+    """Build a fresh polygon feature for the GeoJSON and GeoPackage uploads.
+
+    Returns:
+        Projected exterior and hole rings with string, integer and decimal fields.
+    """
+    return {
+        "geometry": {
+            "coordinates": [
+                [
+                    (0.0, 0.0),
+                    (1000.0, 0.0),
+                    (1000.0, 1000.0),
+                    (0.0, 1000.0),
+                    (0.0, 0.0),
+                ],
+                [
+                    (200.0, 200.0),
+                    (200.0, 400.0),
+                    (400.0, 400.0),
+                    (400.0, 200.0),
+                    (200.0, 200.0),
+                ],
+            ],
+            "type": "Polygon",
+        },
+        "properties": {"label": "Café wetlands", "count": 7, "weight": 2.5},
+        "type": "Feature",
+    }
+
+
 def write_layer(
     path: Path,
     geometry: str = "Polygon",
@@ -54,10 +85,8 @@ def write_layer(
     Returns:
         Original file bytes after the writer closes.
     """
-    rings = [
-        [(0, 0), (1000, 0), (1000, 1000), (0, 1000), (0, 0)],
-        [(200, 200), (200, 400), (400, 400), (400, 200), (200, 200)],
-    ]
+    feature = _wetland_feature()
+    rings = feature["geometry"]["coordinates"]
     coordinates = rings
     if geometry == "MultiPolygon":
         coordinates = [
@@ -77,12 +106,8 @@ def write_layer(
             "properties": {"label": "str", "count": "int", "weight": "float"},
         },
     ) as dataset:
-        dataset.write(
-            {
-                "geometry": {"type": geometry, "coordinates": coordinates},
-                "properties": {"label": "Café wetlands", "count": 7, "weight": 2.5},
-            }
-        )
+        feature["geometry"] = {"type": geometry, "coordinates": coordinates}
+        dataset.write(feature)
     return path.read_bytes()
 
 
@@ -151,11 +176,7 @@ def test_geojson_upload_preserves_geometry_and_attributes(
         declared_crs: Preserve an explicit projected CRS or use GeoJSON's WGS84 default.
         elevation: Preserve third coordinates when the source supplies elevations.
     """
-    source = tmp_path / "original.gpkg"
-    write_layer(source)
-    with fiona.open(source) as dataset:
-        feature = to_dict(next(iter(dataset)))
-    del feature["id"]
+    feature = _wetland_feature()
     if not declared_crs:
         feature["geometry"]["coordinates"] = [
             [(x / 1000, y / 1000) for x, y in ring]

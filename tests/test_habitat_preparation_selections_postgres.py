@@ -41,7 +41,7 @@ from eolab_app.processing.models import ProcessingError
 from eolab_app.vector.geometry import build_outline
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_jobs.client import JobResult, JobsClient
-from test_habitat_admin import ADMIN_HEADERS, PASSWORD, source
+from test_habitat_admin import ADMIN_HEADERS, PASSWORD, habitat_areas, source
 from test_habitat_preparation_selection_admission import _request
 from test_habitat_preparation_selection_routes import BASE, COVERAGE
 from test_habitat_preparation_selections import make_selection

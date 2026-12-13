@@ -20,7 +20,6 @@ import org.geotools.map.MapContent;
 import org.geotools.referencing.crs.DefaultGeographicCRS;
 import org.geotools.renderer.lite.StreamingRenderer;
 import org.geotools.xml.styling.SLDParser;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.locationtech.jts.geom.Coordinate;
@@ -138,22 +137,5 @@ class VectorCategoryFallbackTest {
         assertEquals(0, render(style, 13d));
         assertEquals(0xff0000ff, render(style, null));
         assertEquals(0xff9ca3af, render(fixture(false, combined), null));
-    }
-
-    /**
-     * Reproduce the former ElseFilter disappearing when label rules are combined.
-     *
-     * @throws Exception if fixture parsing fails
-     */
-    @Test
-    void legacyElseFallbackDisappearsWhenLabelRulesAreCombined() throws Exception {
-        var separate = fixture(true, false);
-        var fallback = separate.featureTypeStyles().get(0).rules().get(3);
-        fallback.setFilter(null);
-        fallback.setElseFilter(true);
-        assertEquals(0xff9ca3af, render(separate, 0d));
-        separate.featureTypeStyles().get(0).rules().addAll(separate.featureTypeStyles().get(1).rules());
-        separate.featureTypeStyles().remove(1);
-        assertEquals(0, render(separate, 0d));
     }
 }

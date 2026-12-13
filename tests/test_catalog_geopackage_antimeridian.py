@@ -157,6 +157,21 @@ def test_full_world_geopackage_rejects_invalid_latitude(tmp_path: Path) -> None:
         build_stac_items(tmp_path, path)
 
 
+@pytest.fixture(scope="module")
+def boundary_layer(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Write a valid two-point layer for tests that inject transformed bounds.
+
+    Args:
+        tmp_path_factory: Allocates the mounted directory for this module.
+
+    Returns:
+        Path to the original WGS 84 GeoPackage.
+    """
+    path = tmp_path_factory.mktemp("boundary-layer") / "edges.gpkg"
+    write_source(path, "EPSG:4326", [[0, 0], [1, 1]])
+    return path
+
+
 @pytest.mark.parametrize(
     ("bounds", "kind"),
     [
@@ -172,7 +187,7 @@ def test_full_world_geopackage_rejects_invalid_latitude(tmp_path: Path) -> None:
     ],
 )
 def test_transformed_boundary_extents(
-    tmp_path: Path,
+    boundary_layer: Path,
     monkeypatch: pytest.MonkeyPatch,
     bounds: list[float],
     kind: str,
@@ -180,7 +195,7 @@ def test_transformed_boundary_extents(
     """Handle exact transform endpoints without empty or invalid polygon parts.
 
     Args:
-        tmp_path: Isolated source directory.
+        boundary_layer: Original GeoPackage with valid native bounds.
         monkeypatch: Inject exact native-library transform outputs.
         bounds: Geographic transform result.
         kind: Expected GeoJSON geometry family.
@@ -188,13 +203,11 @@ def test_transformed_boundary_extents(
     Returns:
         None.
     """
-    path = tmp_path / "edges.gpkg"
-    write_source(path, "EPSG:4326", [[0, 0], [1, 1]])
     monkeypatch.setattr(
         "eolab_app.catalog.geopackage.transform_bounds",
         lambda *args: bounds,
     )
-    (item,) = build_stac_items(tmp_path, path)
+    (item,) = build_stac_items(boundary_layer.parent, boundary_layer)
     assert item["bbox"] == bounds
     footprint = shape(item["geometry"])
     assert footprint.geom_type == kind
@@ -215,25 +228,23 @@ def test_transformed_boundary_extents(
     ],
 )
 def test_invalid_geographic_bounds_are_rejected(
-    tmp_path: Path,
+    boundary_layer: Path,
     monkeypatch: pytest.MonkeyPatch,
     bounds: list[float],
 ) -> None:
     """Keep invalid external transform results out of catalog metadata.
 
     Args:
-        tmp_path: Isolated source directory.
+        boundary_layer: Original GeoPackage with valid native bounds.
         monkeypatch: Inject invalid native-library transform outputs.
         bounds: Non-finite, out-of-world, or latitude-reversed bounds.
 
     Returns:
         None.
     """
-    path = tmp_path / "bad-bounds.gpkg"
-    write_source(path, "EPSG:4326", [[0, 0], [1, 1]])
     monkeypatch.setattr(
         "eolab_app.catalog.geopackage.transform_bounds",
         lambda *args: bounds,
     )
     with pytest.raises(ValueError, match="no catalogable spatial vector layers"):
-        build_stac_items(tmp_path, path)
+        build_stac_items(boundary_layer.parent, boundary_layer)
