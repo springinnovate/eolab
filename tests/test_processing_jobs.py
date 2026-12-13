@@ -323,13 +323,11 @@ def test_real_clip_worker_download_ranges_ownership_and_idempotency(
     """
     client, worker, source, artifacts, app = boundary
     plan = {**SOURCE, "wholeRaster": True} if whole else clip_inputs(client)
-    assert (
-        client.post(
-            "/api/processing/raster-clips", content=b"x" * 20000, headers=HEADERS
-        ).status_code
-        == 413
+    oversized = client.post(
+        "/api/processing/raster-clips", content=b"x" * 20000, headers=HEADERS
     )
-    assert "Set-Cookie" not in plan
+    assert oversized.status_code == 413
+    assert "Set-Cookie" not in oversized.headers
     if delay_history:
         assert client.get("/api/config").status_code == 200
         # Hold tab A's actual response out of the shared cookie jar until tab B finishes.
