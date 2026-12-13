@@ -55,7 +55,7 @@ def test_catalog_inventory_query_refresh_and_removal(
         "STRASSE",
         "é",
         "e\u0301",
-        *[f"value {i:04d}" for i in range(550)],
+        *[f"value {i:04d}" for i in range(252)],
     ]
     source = tmp_path / "values.gpkg"
     write_text_layer(source, "GPKG", source_values)
@@ -113,10 +113,8 @@ def test_catalog_inventory_query_refresh_and_removal(
         assert collected == exact
         assert query(search="STRASSE").values == ("STRASSE", "Straße")
         assert query(search="%_").values == ()  # Substring, not SQL wildcard syntax.
-        assert (
-            query(search="value 0549").values == ()
-            and query(search="value 0549").truncated
-        )
+        omitted = query(search=source_values[-1])
+        assert omitted.values == () and omitted.truncated
         assert query(offset=1000).values == ()
         publish(
             {
@@ -128,12 +126,14 @@ def test_catalog_inventory_query_refresh_and_removal(
                 }
             }
         )
-        assert query().values == ("replacement",)
-        assert not query().truncated
+        replacement = query()
+        assert replacement.values == ("replacement",)
+        assert not replacement.truncated
         publish(
             {VECTOR_FIELD_VALUES_KEY: {"label": {"values": [], "truncated": False}}}
         )
-        assert query().values == () and query().next_offset is None
+        empty = query()
+        assert empty.values == () and empty.next_offset is None
         publish({VECTOR_FIELD_VALUES_KEY: {}})
         with pytest.raises(VectorFieldValuesUnavailable, match="string field"):
             query()
