@@ -1,6 +1,7 @@
 """Filtered original-source reads decode only selected GeoPackage geometries."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -21,21 +22,21 @@ from eolab_app.catalog_selection import (
 from eolab_app.raster.read_cancellation import RasterReadCancelled
 
 
-def write_filtered_source(
-    directory: Path, driver: str, predicate: VectorFilter
-) -> ResolvedCatalogSelection:
-    """Create an immutable polygon fixture with text and numeric filter fields.
+def write_polygon_file(
+    tmp_path_factory: pytest.TempPathFactory, variant: str
+) -> tuple[Path, str]:
+    """Write one original polygon layer with text and numeric filter fields.
 
     Args:
-        directory: Isolated native source directory.
-        driver: Native driver, or GPKG-wide-ids to include colliding 64-bit IDs.
-        predicate: Captured exact attribute selection.
+        tmp_path_factory: Gives each layer a separate directory.
+        variant: Native driver or GPKG-wide-ids for colliding 64-bit feature IDs.
 
     Returns:
-        Native source descriptor with its conservative driver predicate.
+        Closed file's path and native driver name.
     """
-    wide_ids = driver == "GPKG-wide-ids"
-    driver = "GPKG" if wide_ids else driver
+    directory = tmp_path_factory.mktemp("filtered-polygons")
+    wide_ids = variant == "GPKG-wide-ids"
+    driver = "GPKG" if wide_ids else variant
     extension = {"GPKG": ".gpkg", "GeoJSON": ".geojson", "ESRI Shapefile": ".shp"}
     path = directory / f"polygons{extension[driver]}"
     with fiona.open(
@@ -65,6 +66,37 @@ def write_filtered_source(
         ):
             dataset.ExecuteSQL(f"UPDATE polygons SET fid = {2**32 + 1} WHERE fid = 2")
             dataset.ExecuteSQL(f"UPDATE polygons SET fid = {2**31} WHERE fid = 3")
+    return path, driver
+
+
+@pytest.fixture(scope="module")
+def polygon_file(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[str], tuple[Path, str]]:
+    """Build each requested original once, keeping native handles local to each read.
+
+    Args:
+        tmp_path_factory: Supplies storage for this module's source files.
+
+    Returns:
+        Lookup from source variant to its immutable path and driver.
+    """
+    return cache(partial(write_polygon_file, tmp_path_factory))
+
+
+def filtered_selection(
+    original: tuple[Path, str], predicate: VectorFilter
+) -> ResolvedCatalogSelection:
+    """Compile the test's exact filter against one existing polygon layer.
+
+    Args:
+        original: Source path and native driver.
+        predicate: Attribute filter for this read.
+
+    Returns:
+        Fresh selection with its conservative native predicate.
+    """
+    path, driver = original
     selection = CatalogSelection(
         collectionId="eolab-mounted-vectors",
         itemId="polygons",
@@ -103,7 +135,7 @@ def write_filtered_source(
     ],
 )
 def test_filtered_native_reads_preserve_exact_predicates_and_bbox(
-    tmp_path: Path,
+    polygon_file: Callable[[str], tuple[Path, str]],
     monkeypatch: pytest.MonkeyPatch,
     driver: str,
     predicate: VectorFilter,
@@ -112,13 +144,13 @@ def test_filtered_native_reads_preserve_exact_predicates_and_bbox(
     """Match the exact oracle while GeoPackages retrieve geometry only by selected FID.
 
     Args:
-        tmp_path: Isolated native source directory.
+        polygon_file: Read-only original for the requested source variant.
         monkeypatch: Observe native geometry retrieval without replacing its result.
         driver: Source format whose supported reading strategy is exercised.
         predicate: Exact text, numeric, null or combined filter.
         bbox: Native candidate envelope, or an unrestricted attribute scan.
     """
-    source = write_filtered_source(tmp_path, driver, predicate)
+    source = filtered_selection(polygon_file(driver), predicate)
     expected = []
     with fiona.open(source.path, layer="polygons") as dataset:
         for feature in dataset.filter(bbox=bbox):
@@ -181,15 +213,16 @@ def test_filtered_native_reads_preserve_exact_predicates_and_bbox(
     assert len(decoded) == (len(expected) if source.driver == "GPKG" else 0)
 
 
-def test_filtered_candidate_budget_counts_nonmatching_features(tmp_path: Path) -> None:
+def test_filtered_candidate_budget_counts_nonmatching_features(
+    polygon_file: Callable[[str], tuple[Path, str]],
+) -> None:
     """Retain the candidate-work ceiling even when every attribute fails the filter.
 
     Args:
-        tmp_path: Isolated original GeoPackage.
+        polygon_file: Read-only original GeoPackage.
     """
-    source = write_filtered_source(
-        tmp_path,
-        "GPKG",
+    source = filtered_selection(
+        polygon_file("GPKG"),
         VectorFilter(
             rules=[{"field": "label", "operator": "contains", "value": "absent"}]
         ),
@@ -200,17 +233,16 @@ def test_filtered_candidate_budget_counts_nonmatching_features(tmp_path: Path) -
 
 
 def test_filtered_cancellation_closes_both_native_sources(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    polygon_file: Callable[[str], tuple[Path, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify cancellation releases the open GeoPackage handles while still referenced.
 
     Args:
-        tmp_path: Isolated original GeoPackage.
+        polygon_file: Read-only original GeoPackage.
         monkeypatch: Observe real source handles through their close lifecycle.
     """
-    source = write_filtered_source(
-        tmp_path,
-        "GPKG",
+    source = filtered_selection(
+        polygon_file("GPKG"),
         VectorFilter(rules=[{"field": "label", "operator": "contains", "value": "06"}]),
     )
     original_open = fiona.open
@@ -262,17 +294,16 @@ def test_filtered_cancellation_closes_both_native_sources(
 
 
 def test_filtered_missing_native_feature_reports_source_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    polygon_file: Callable[[str], tuple[Path, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Translate a failed native FID read instead of publishing incomplete geometry.
 
     Args:
-        tmp_path: Isolated original GeoPackage.
+        polygon_file: Read-only original GeoPackage.
         monkeypatch: Inject an actual-read failure at the native feature boundary.
     """
-    source = write_filtered_source(
-        tmp_path,
-        "GPKG",
+    source = filtered_selection(
+        polygon_file("GPKG"),
         VectorFilter(rules=[{"field": "label", "operator": "contains", "value": "06"}]),
     )
     monkeypatch.setattr(ogr.Layer, "GetFeature", lambda *_args: None)
@@ -284,16 +315,15 @@ def test_filtered_missing_native_feature_reports_source_failure(
 
 
 def test_filtered_consumer_failure_is_not_translated_to_a_source_error(
-    tmp_path: Path,
+    polygon_file: Callable[[str], tuple[Path, str]],
 ) -> None:
     """Preserve an exception raised by a consumer while its source scope is open.
 
     Args:
-        tmp_path: Isolated source for an accepted filtered polygon read.
+        polygon_file: Read-only original for the filtered polygon read.
     """
-    source = write_filtered_source(
-        tmp_path,
-        "GPKG",
+    source = filtered_selection(
+        polygon_file("GPKG"),
         VectorFilter(rules=[{"field": "label", "operator": "contains", "value": "06"}]),
     )
     with pytest.raises(RuntimeError, match="consumer calculation failed"):

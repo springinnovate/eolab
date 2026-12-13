@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 from raster_source_support import LocalReadSlots
-from test_habitat_admin import source
+from test_habitat_admin import habitat_areas, source
 
 from eolab_app.catalog_selection import (
     CatalogSelection,

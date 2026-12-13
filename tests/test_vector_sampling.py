@@ -65,11 +65,18 @@ def test_unsupported_selection_reports_source_without_private_path(
     assert str(tmp_path) not in str(failure.value)
 
 
-@pytest.fixture
-def source(tmp_path: Path) -> ResolvedCatalogSelection:
-    """Create real polygons with a hole and an exact 64-bit selection attribute."""
+@pytest.fixture(scope="module")
+def polygon_layer(tmp_path_factory: pytest.TempPathFactory) -> ResolvedCatalogSelection:
+    """Create real polygons with a hole and an exact 64-bit selection attribute.
+
+    Args:
+        tmp_path_factory: Allocates storage for the original layer.
+
+    Returns:
+        Read-only layer with the selected 64-bit value in its filter.
+    """
     return write_selection(
-        tmp_path / "polygons.gpkg",
+        tmp_path_factory.mktemp("sampling") / "polygons.gpkg",
         [
             mapping(
                 Polygon(
@@ -85,6 +92,27 @@ def source(tmp_path: Path) -> ResolvedCatalogSelection:
                 {"field": "selected", "operator": "eq", "value": 6060007000},
             ]
         ),
+    )
+
+
+@pytest.fixture
+def source(polygon_layer: ResolvedCatalogSelection) -> ResolvedCatalogSelection:
+    """Reauthorize the polygon filter against the original layer for each test.
+
+    Args:
+        polygon_layer: Immutable polygon file and its public selection.
+
+    Returns:
+        A new selection resolved through this test's catalog.
+    """
+    catalog = FixtureCatalog(
+        ResolvedVectorSource(
+            "mounted", "geopackage", polygon_layer.path, "data", "polygons"
+        )
+    )
+    service = VectorSamplingService(catalog, catalog)
+    return asyncio.run(
+        service.resolve_for_sampling(polygon_layer.selection.model_copy(deep=True))
     )
 
 
