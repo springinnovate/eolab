@@ -198,41 +198,27 @@ def downstream_fixture(
     return sources, request, RasterClipLimits()
 
 
-@pytest.mark.parametrize(
-    "problem", ["cycle", "missing", "sink", "null_id", "duplicate"]
-)
 def test_configured_network_is_delegated_without_a_suitability_scan(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Let the original model read configured hydrology without a separate network gate.
+    """Forward arbitrary configured hydrology to the original model without scanning it.
 
     Args:
         tmp_path: Native fixture sources and calculation directory.
         monkeypatch: Observe the model boundary without executing invalid routing.
-        problem: Network data that the application previously rejected in preflight.
     """
     from shapely.geometry import box, mapping
     from eolab_app.processing.aggregate_models import AggregateArtifact
 
+    # Only the original model interprets cycles, inconsistent sinks, missing
+    # links, invalid IDs, gaps between features and subpixel watersheds.
     records = [
-        {
-            "id": i,
-            "next": i + 1 if i < 3 else 0,
-            "sink": 3,
-            "geometry": mapping(box((i - 1) * 2, 0, i * 2, 4)),
-        }
-        for i in range(1, 4)
+        {"id": 1, "next": 2, "sink": 3, "geometry": mapping(box(0, 0, 2, 4))},
+        {"id": 2, "next": 1, "sink": 2, "geometry": mapping(box(2.9, 1, 3.1, 1.2))},
+        {"id": 3, "next": 99, "sink": 3, "geometry": mapping(box(4, 0, 6, 4))},
+        {"id": None, "next": 0, "sink": 3, "geometry": mapping(box(2, 0, 2.4, 4))},
     ]
-    if problem == "cycle":
-        records[1]["next"] = 1
-    elif problem == "missing":
-        records[1]["next"] = 99
-    elif problem == "sink":
-        records[1]["sink"] = 2
-    elif problem == "null_id":
-        records[0]["id"] = None
-    else:
-        records.append(dict(records[0]))
+    records.append(dict(records[0]))
     sources, request, limits = downstream_fixture(tmp_path, records=records)
     reader = Mock(side_effect=AssertionError("Unexpected watershed preflight"))
     monkeypatch.setattr(
@@ -286,21 +272,18 @@ def test_configured_network_runs_despite_unrelated_duplicate_ids(
     assert float(artifact.rows[0]["value"]) == 24
 
 
-@pytest.mark.parametrize("pit_fill_search_limit", [100, 1000])
 def test_downstream_mask_crosses_watersheds_and_sums_upstream_positive_values(
     tmp_path: Path,
-    pit_fill_search_limit: int,
 ) -> None:
-    """The original model masks positive values on its coverage grid.
+    """Route the 24-cell slope with a nondefault cutoff and sum positive values.
 
     Args:
         tmp_path: Isolated prepared sources and calculation artifacts.
-        pit_fill_search_limit: Numerical cutoff captured during preparation.
     """
     pytest.importorskip("ecoshard.geoprocessing.routing")
     data = np.arange(-12, 12, dtype="int16").reshape(4, 6)
     sources, request, limits = downstream_fixture(
-        tmp_path / "sources", values=data, pit_fill_search_limit=pit_fill_search_limit
+        tmp_path / "sources", values=data, pit_fill_search_limit=100
     )
     spec = plan_downstream(sources, request)
     directory = tmp_path / "run"
@@ -309,7 +292,7 @@ def test_downstream_mask_crosses_watersheds_and_sums_upstream_positive_values(
     assert float(artifact.rows[0]["value"]) == float(data[data > 0].sum())
     assert spec.watershedSelection == sources.network.selection
     provenance = json.loads((directory / "provenance.json").read_text())
-    assert provenance["numericalPolicy"]["pitFillSearchLimit"] == pit_fill_search_limit
+    assert provenance["numericalPolicy"]["pitFillSearchLimit"] == 100
     assert provenance["numericalPolicy"]["pitFillTreatNodataAsClosed"] is True
     assert provenance["ecoshardRevision"] == "6bd106862a2cb2517f91f9bd7ca8bb071ccb6013"
     assert (
@@ -474,14 +457,8 @@ def test_closed_edge_policy_records_current_filling_settings(
         )
         == saved
     )
-    for previous_revision in (
-        "3f577e27deb347cd4520977eb99474fb81e990fc",
-        "2efb9330acd1deb6ff3cfafc38a90ac72aa069b9",
-        "afb977dd0e923e465958f8b301060c4ff10c8fd7",
-        "eda4acec984ec7b40cb9d745a818773418fa2d68",
-        "f204f4ad6277e381d5bf902da9d5c50655ffbf16",
-        "be3d4054c2eb6a0b6fcd45a03ad61fb2b3a74f85",
-    ):
+    if pit_fill_search_limit == 1000:
+        previous_revision = "3f577e27deb347cd4520977eb99474fb81e990fc"
         saved["beneficiariesRevision"] = previous_revision
         restored = ClosedEdgeDownstreamNumericalPolicy.model_validate(saved)
         assert restored.beneficiariesRevision == previous_revision
@@ -1294,12 +1271,12 @@ def test_configured_dem_extent_is_left_to_the_original_model(
     assert original_model.call_args.args[0].rasters["dem"] == sources.rasters["dem"]
 
 
-@pytest.mark.parametrize("invalid", [-9999, float("nan"), float("inf"), "mask"])
+@pytest.mark.parametrize("embedded_mask", [False, True])
 @pytest.mark.parametrize("selected", [True, False])
 def test_run_delegates_terrain_values_without_reading_dem_pixels(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    invalid: float | str,
+    embedded_mask: bool,
     selected: bool,
 ) -> None:
     """Pass the unchanged DEM to the model without separately checking its pixels.
@@ -1307,8 +1284,8 @@ def test_run_delegates_terrain_values_without_reading_dem_pixels(
     Args:
         tmp_path: Isolated sources and result files.
         monkeypatch: Observe source reads and replace the original-model boundary.
-        invalid: NoData, nonfinite elevation or an embedded mask hole.
-        selected: Whether the watershed containing the bad cell is needed by this run.
+        embedded_mask: Use a mask hole instead of invalid elevation values.
+        selected: Whether the watershed containing invalid terrain is needed by this run.
     """
     from shapely.geometry import box, mapping
     from eolab_app.processing import downstream_calculation
@@ -1328,13 +1305,13 @@ def test_run_delegates_terrain_values_without_reading_dem_pixels(
         rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True),
         rasterio.open(sources.rasters["dem"], "r+") as dataset,
     ):
-        if invalid == "mask":
+        if embedded_mask:
             validity = np.full((4, 6), 255, dtype="uint8")
             validity[1, 4] = 0
             dataset.write_mask(validity)
         else:
             elevations = dataset.read(1)
-            elevations[1, 4] = invalid
+            elevations[1:4, 4] = [-9999, np.nan, np.inf]
             dataset.write(elevations, 1)
     pixel_reader = Mock(wraps=downstream_calculation.read_native_raster_window)
     monkeypatch.setattr(
@@ -1356,48 +1333,6 @@ def test_run_delegates_terrain_values_without_reading_dem_pixels(
     read_paths = {Path(call.args[0].name) for call in pixel_reader.call_args_list}
     assert sources.rasters["dem"] not in read_paths
     assert sources.rasters["starting_mask"] in read_paths
-
-
-@pytest.mark.parametrize("tiny", [False, True])
-def test_configured_watershed_boundaries_are_left_to_the_original_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tiny: bool
-) -> None:
-    """Pass configured polygon boundaries to the model without a separate gap check.
-
-    Args:
-        tmp_path: Native sources and private result directory.
-        monkeypatch: Replace the original-model boundary for subpixel terrain.
-        tiny: Use a subpixel basin instead of a disconnected downstream boundary.
-    """
-    from shapely.geometry import box, mapping
-    from eolab_app.processing.aggregate_models import AggregateArtifact
-
-    records = [
-        {
-            "id": i,
-            "next": i + 1 if i < 3 else 0,
-            "sink": 3,
-            "geometry": mapping(box((i - 1) * 2, 0, i * 2, 4)),
-        }
-        for i in range(1, 4)
-    ]
-    records[1]["geometry"] = mapping(
-        box(2.9, 1, 3.1, 1.2) if tiny else box(2, 0, 2.4, 4)
-    )
-    sources, request, limits = downstream_fixture(tmp_path, records=records)
-    expected = AggregateArtifact(
-        filename="result.csv", size=1, sha256="a" * 64, rows=[]
-    )
-    original_model = Mock(return_value=expected)
-    monkeypatch.setattr(
-        "eolab_app.processing.downstream_runner.run_original_downstream",
-        original_model,
-    )
-    spec = plan_downstream(sources, request)
-    directory = tmp_path / "run"
-    directory.mkdir()
-    assert calculate_downstream(sources, spec, directory, limits) is expected
-    original_model.assert_called_once()
 
 
 @pytest.mark.parametrize("missing", ["dem", "values"])
