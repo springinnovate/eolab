@@ -22,6 +22,8 @@ from eolab_app.processing.model_runs import (
 from eolab_app.processing.model_run_contracts import ModelArtifactManifest, ModelOutcome
 from eolab_app.processing.models import ProcessingError
 
+STATISTICS_CSV = b"value\n42\n"
+
 
 @pytest.fixture
 def routing_dem_files(
@@ -38,12 +40,10 @@ def routing_dem_files(
     storage = LocalJobArtifacts(tmp_path)
     storage.initialize()
     directory = storage.prepare("a" * 32)
-    statistics = b"value\n42\n"
-    (directory / "result.csv").write_bytes(statistics)
-    outputs = []
+    (directory / "result.csv").write_bytes(STATISTICS_CSV)
+    grids = {}
     for drain in (2, 3):
-        name = f"routing_dem_drain_{drain}"
-        path = directory / f"{name}.tif"
+        path = directory / f"routing_dem_drain_{drain}.tif"
         with rasterio.open(
             path,
             "w",
@@ -57,14 +57,33 @@ def routing_dem_files(
             transform=from_origin(drain, 4, 0.1, 0.1),
         ) as raster:
             raster.write(np.array([[3, 2, -9999], [4, 3, 1]], dtype="int16"), 1)
-        data = path.read_bytes()
+        grids[drain] = path.read_bytes()
+    row, artifact = routing_dem_declarations(grids)
+    return storage, row, artifact
+
+
+def routing_dem_declarations(
+    grids: dict[int, bytes],
+) -> tuple[dict[str, Any], AggregateArtifact]:
+    """Describe the recipe and native results without requiring an artifact store.
+
+    Args:
+        grids: Contents by drain number for computing declared sizes and digests.
+            Contract-only tests can supply representative bytes.
+
+    Returns:
+        The captured output configuration and matching native output metadata.
+    """
+    outputs = []
+    for drain, data in grids.items():
+        name = f"routing_dem_drain_{drain}"
         outputs.append(
             ProducedFile(
                 name=name,
                 output_name="routing_dem",
                 member_label=f"Drain {drain}",
-                storage_name=path.name,
-                filename=path.name,
+                storage_name=f"{name}.tif",
+                filename=f"{name}.tif",
                 media_type="image/tiff",
                 size=len(data),
                 sha256=hashlib.sha256(data).hexdigest(),
@@ -72,8 +91,8 @@ def routing_dem_files(
         )
     artifact = AggregateArtifact(
         filename="statistics.csv",
-        size=len(statistics),
-        sha256=hashlib.sha256(statistics).hexdigest(),
+        size=len(STATISTICS_CSV),
+        sha256=hashlib.sha256(STATISTICS_CSV).hexdigest(),
         rows=[],
         additional_outputs=tuple(outputs),
     )
@@ -96,7 +115,7 @@ def routing_dem_files(
             },
         }
     }
-    return storage, row, artifact
+    return row, artifact
 
 
 def test_collection_members_use_normal_publication_and_cleanup(
@@ -221,17 +240,13 @@ def test_many_drainage_files_publish_without_an_inventory_ceiling(
         "wrong-role",
     ],
 )
-def test_collection_contract_rejects_invalid_native_results(
-    routing_dem_files: tuple[LocalJobArtifacts, dict[str, Any], AggregateArtifact],
-    invalid: str,
-) -> None:
+def test_collection_contract_rejects_invalid_native_results(invalid: str) -> None:
     """Reject incomplete or misdeclared collections before artifact publication.
 
     Args:
-        routing_dem_files: Complete declarations and files before corruption.
         invalid: Contract violation to introduce at the native result boundary.
     """
-    _, row, artifact = routing_dem_files
+    row, artifact = routing_dem_declarations({2: b"Drain 2", 3: b"Drain 3"})
     first, second = artifact.additional_outputs
     if invalid == "missing":
         artifact = replace(artifact, additional_outputs=())
