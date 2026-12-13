@@ -447,6 +447,9 @@ test("clip form and job cards show grid, real progress, direct links and indepen
     const doc = new ClipControlDocument(); const view = new RasterClipsView(doc, { onContextChange: context => contexts.push(context) });
     const actions=[]; view.bind({ onOpen() {}, onClose() {}, onSource() {}, onNew() {}, onShowJob() {}, onCreate() {}, onRetrySubmission() {}, onEditArea() {}, onCancel: id => actions.push(id), onDelete: id => actions.push(id) });
     h.controller.open();
+    view.render({ ...h.view.state, sources: [], source: null, area: null });
+    assert.equal(view.elements["source-name"].textContent, "Add a raster to the map");
+    assert.equal(view.elements.source.disabled, true);
     view.render(h.view.state);
     assert.equal(contexts.at(-1).source, source.label);
     assert.equal(contexts.at(-1).scope, doc.querySelector("#raster-clips-area-description").textContent);
