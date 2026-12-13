@@ -284,12 +284,6 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         }
     }
 
-    for (const starter of greeting.querySelectorAll("button")) {
-        starter.addEventListener("click", () => {
-            question.value = starter.textContent;
-            form.requestSubmit();
-        }, options);
-    }
     question.addEventListener("keydown", event => {
         if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
             event.preventDefault();

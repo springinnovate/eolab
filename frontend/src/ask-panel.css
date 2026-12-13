@@ -28,11 +28,11 @@
 #ask-move svg:nth-child(2) { color: var(--brand-hover); width: 19px; height: 19px; }
 #ask-eolab-page.is-minimized #ask-move svg:nth-child(2) { display: none; }
 #ask-eolab-page.is-minimized #ask-move { font-size: 14px; }
-#ask-greeting { flex: 1; overflow: auto; padding: 19px 16px; }
-#ask-greeting button {
-    display: block; width: 100%; margin-top: 7px; min-height: 36px;
-    font-size: 13px; text-align: start; font-weight: 500; white-space: normal;
+#ask-greeting {
+    margin: auto; padding: 16px 20px; max-width: 350px; overflow: auto; text-align: center; text-wrap: balance;
 }
+#ask-greeting h2 { margin: 0; font: 600 18px/1.3 var(--font-sans); }
+#ask-greeting p { margin: 10px 0 0; font-size: 14px; color: var(--text-2); }
 #ask-answer-nav, #ask-edge-nav {
     display: flex; align-items: center; flex: none; color: var(--text-2); font-size: 12px;
 }
@@ -46,7 +46,7 @@
 #ask-eolab-page #ask-start { margin-inline-start: auto; padding: 3px 7px; font-weight: 600; }
 #ask-edge-nav { border-top: 1px solid var(--border-2); height: 31px; background: var(--surface-hover); }
 #ask-eolab-page #ask-end { width: 100%; height: 100%; font-weight: 600; }
-#ask-answer-nav svg, #ask-edge-nav svg, #ask-resize svg {
+#ask-answer-nav svg, #ask-edge-nav svg, #ask-send svg, #ask-resize svg {
     width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8;
     stroke-linecap: round; stroke-linejoin: round;
 }
@@ -75,7 +75,7 @@
     flex: 1; overflow: auto; padding-top: 19px; border-top: 0;
 }
 #ask-status { font-size: 12px; color: var(--text-2); font-weight: 500; margin: 0 0 4px; }
-#ask-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; align-items: end; margin: 0; }
+#ask-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; align-items: center; margin: 0; }
 #ask-form label { grid-column: 1 / -1; font-size: 13px; font-weight: 600; }
 #ask-question {
     display: block; width: 100%; margin: 0; font: 14px/1.35 var(--font-sans); min-height: 54px;
@@ -85,12 +85,18 @@
 #ask-question:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 #ask-question::placeholder { color: var(--text-3); }
 #ask-question:read-only { color: var(--text-3); background: var(--surface-3); }
-#ask-form button { font: 600 13px/1.4 var(--font-sans); padding: 7px 12px; min-width: 59px; min-height: 36px; }
-#ask-send { background: var(--brand-hover); color: var(--surface-1); border-color: transparent; }
+#ask-cancel { font: 600 13px/1.4 var(--font-sans); padding: 7px 12px; min-width: 59px; min-height: 36px; }
+#ask-send {
+    display: grid; place-items: center; width: 36px; aspect-ratio: 1; padding: 0; border-radius: 50%;
+    background: var(--brand-hover); color: var(--surface-1); border-color: transparent;
+}
+#ask-send svg { width: 22px; height: 22px; stroke-width: 2.3; }
 #ask-send:hover:enabled { background: var(--brand-press); }
 #ask-resize { position: absolute; bottom: 0; right: 0; width: 21px; height: 21px; cursor: nwse-resize; }
 #ask-resize:focus-visible, #ask-end:focus-visible { outline-offset: -2px; }
-#ask-resize svg { width: 17px; height: 17px; }
+#ask-resize svg {
+    position: absolute; right: 3px; bottom: 3px; stroke-width: 1.5; color: var(--text-3);
+}
 .ask-dataset { display: grid; justify-items: start; gap: 6px; margin: 12px 0 6px; }
 .ask-dataset + .ask-dataset { margin-top: 13px; }
 .ask-dataset h4 { margin: 0; font-size: 14px; line-height: 1.3; font-weight: 600; }
@@ -142,22 +148,20 @@ button.ask-map-action[data-action="add"]:is(:hover, :active) {
     #ask-eolab-page footer { padding-inline: 12px 15px; }
     #ask-answer-nav { padding-inline: 4px; gap: 0; }
     #ask-eolab-page #ask-start { padding-inline: 4px; gap: 3px; }
-    #ask-greeting { padding-inline: 11px; }
-    #ask-greeting button { padding-inline: 6px; }
-}
-@container ask (max-height: 388px) {
-    #ask-greeting { padding-block: 12px; }
-    #ask-greeting button { margin-top: 5px; min-height: 32px; padding-block: 4px; }
 }
 @media (pointer: coarse) {
-    .ask-dataset-actions button, #ask-eolab-page header button, #ask-greeting button, #ask-answer-nav button,
+    .ask-dataset-actions button, #ask-eolab-page header button, #ask-answer-nav button,
     #ask-edge-nav, #ask-form button { min-height: 44px; }
     #ask-eolab-page header button, #ask-answer-nav button { min-width: 40px; }
+    #ask-send { width: 44px; }
     #ask-resize { width: 32px; height: 32px; }
     #ask-eolab-page footer { padding-bottom: 32px; }
 }
 @container ask (max-height: 388px) {
-    #ask-eolab-page footer { padding: 7px 33px 7px 10px; }
+    #ask-greeting { padding: 8px 14px; }
+    #ask-greeting h2 { font-size: 16px; }
+    #ask-greeting p { margin-top: 6px; font-size: 13px; }
+    #ask-eolab-page footer { padding: 7px 37px 7px 10px; }
     #ask-form label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     #ask-question { min-height: 44px; height: 44px; padding-block: 3px; }
 }

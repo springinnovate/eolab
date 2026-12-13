@@ -85,6 +85,11 @@ def test_grounded_catalog_and_installed_recipe() -> None:
         else:
             details = json.loads(payload["input"][-1]["output"])
             assert details["id"] == "raster-summary" and "area" in details["inputs"]
+            # The flood exposure example must use the installed area tool's controls.
+            statistic = details["parameters"]["summary"]
+            assert details["inputs"]["area"]["label"] in instructions
+            assert statistic["label"] in instructions
+            assert f"sum({statistic['alias']})" in instructions
             output = [
                 {
                     "type": "message",

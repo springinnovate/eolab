@@ -217,7 +217,13 @@ def test_raster_routes_translate_application_errors_at_http_boundary() -> None:
                 "east": -122.0,
                 "north": 38.0,
             },
-            "temporaryAoiId": "temporaryAoiIdentity012345678901",
+            "catalogSelection": {
+                "collectionId": "eolab-mounted-vectors",
+                "itemId": "polygons",
+                "assetKey": "data",
+                "layerName": "polygons",
+                "filter": {},
+            },
         },
     ],
     ids=[
@@ -229,22 +235,14 @@ def test_raster_routes_translate_application_errors_at_http_boundary() -> None:
 def test_analysis_statistics_route_rejects_unowned_sampling_parameters(
     request_overrides: dict[str, object],
 ) -> None:
-    """Reject browser-controlled reads outside the strict sampling union.
+    """Reject invalid statistics inputs, including two valid areas sent together.
 
     Args:
-        request_overrides: Missing or unsafe fields applied to base identity.
-
-    Returns:
-        None.
+        request_overrides: Sampling fields added to a valid raster identity.
     """
     service = _ConflictService()
-    feature = create_raster_feature(
-        service,
-        PublishedRasterRegistry(),
-    )
     application = FastAPI()
     application.include_router(create_raster_analysis_router(service, service))
-    application.include_router(feature.router)
     request_body: dict[str, object] = {
         "collectionId": "eolab-mounted-geotiffs",
         "itemId": "geotiff-0123456789abcdef01234567",
@@ -257,6 +255,10 @@ def test_analysis_statistics_route_rejects_unowned_sampling_parameters(
     )
 
     assert response.status_code == 422
+    if "catalogSelection" in request_overrides:
+        assert any(
+            "mutually exclusive" in error["msg"] for error in response.json()["detail"]
+        )
 
 
 def test_publication_route_returns_actionable_category_document() -> None:
