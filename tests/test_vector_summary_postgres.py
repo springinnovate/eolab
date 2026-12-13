@@ -447,9 +447,7 @@ def test_duplicate_preserves_drawing_intersection(
     selected = SavedDrawingReference(
         drawingLayerId=uuid4(),
         revision=revision,
-        featureIds=tuple(
-            str(uuid4()) for _ in range(450 if origin == "attachment" else 1)
-        ),
+        featureIds=(str(uuid4()),),
     )
 
     async def read_filter(
@@ -477,7 +475,6 @@ def test_duplicate_preserves_drawing_intersection(
 
     service.read_filter_drawing = read_filter
     target, documents = drawing_input(geometry)
-    saved_doc = json.dumps({"name": "Creek boundary", "polygons": [geometry] * len(selected.featureIds)}).encode()
     if origin == "device":
         area = client.post(
             "/api/processing/polygon-areas",
@@ -487,8 +484,16 @@ def test_duplicate_preserves_drawing_intersection(
     elif origin == "saved":
         area = selected.model_dump(mode="json")
     elif origin == "attachment":
-        assert len(saved_doc) > 16 * 1024
+        document = {"name": "Creek boundary", "polygons": [geometry]}
+        first_size = len(json.dumps(document).encode())
+        extra_size = len(json.dumps(geometry).encode()) + len(b", ")
+        extra_count = (16 * 1024 - first_size) // extra_size + 1
+        saved_doc = json.dumps(
+            {**document, "polygons": [geometry] * (1 + extra_count)}
+        ).encode()
+        assert 16 * 1024 < len(saved_doc) <= 16 * 1024 + extra_size
         area = {"id": uuid4().hex, "sha256": hashlib.sha256(saved_doc).hexdigest()}
+        documents[area["id"]] = saved_doc
     if origin == "retained_vector":
         operand, attached = drawing_input(geometry)
         documents.update(attached)
@@ -511,8 +516,6 @@ def test_duplicate_preserves_drawing_intersection(
             "area": {"kind": "catalogSelection", "selection": target},
         },
     )
-    if origin == "attachment":
-        documents[area["id"]] = saved_doc
     job = submit(client, request, documents)
     url = "/api/processing/jobs/" + job["jobId"]
     saved_run = client.get(url + "/invocation").json()

@@ -393,13 +393,13 @@ def test_polygon_upload_has_its_own_body_limit(boundary: Any, store: Any) -> Non
         boundary: HTTP routes with body-size limits enabled.
         store: Disposable PostgreSQL input store.
     """
-    import json
     from test_processing_calculations import ENDPOINT
 
     client, _, _, _, _ = boundary
     polygon = rectangle(0.1, 9.1, 0.5, 9.5)
-    body = json.dumps({"polygons": [polygon] * 500})
-    assert len(body) > 16384
+    # Trailing JSON whitespace puts the same valid body one byte over the command limit.
+    body = json.dumps({"polygons": [polygon]}).encode().ljust(16_385, b" ")
+    assert len(body) == 16_385
     headers = {**HEADERS, "Content-Type": "application/json"}
     assert (
         client.post(

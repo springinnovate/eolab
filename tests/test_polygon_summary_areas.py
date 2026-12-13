@@ -49,7 +49,10 @@ def test_polygon_validation_and_order_independent_identity() -> None:
         value.geometry_hash()
         == PolygonSummaryInput(polygons=[second, first, first]).geometry_hash()
     )
+    at_limit = value.polygons * 250
+    assert len(PolygonSummaryInput(polygons=at_limit).polygons) == 500
     for polygons in [
+        [*at_limit, first],
         [],
         [{"type": "Point", "coordinates": [0, 0]}],
         [
