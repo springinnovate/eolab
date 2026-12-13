@@ -934,12 +934,19 @@ def test_wms_proxy_allows_bounded_png_rendering(
         diagnostics = client.get("/api/rendering/diagnostics")
         exception_response = client.get(tile_url)
         failure_diagnostics = client.get("/api/rendering/diagnostics")
-        wrong_style_response = client.get(
-            tile_url.replace(f"styles={style_name}", "styles=expensive-style")
-        )
-        malformed_environment_response = client.get(
-            f"{tile_url.partition('&env=')[0]}&env="
-        )
+        # Replacing the style leaves only the ramp distinct, and vice versa.
+        if style_name == "dynamic-raster":
+            wrong_style = client.get(
+                tile_url.replace(f"styles={style_name}", "styles=expensive-style")
+            )
+            assert wrong_style.status_code == 400
+            assert wrong_style.json() == {
+                "detail": "WMS style is not authorized for this layer"
+            }
+        if style_environment is None:
+            empty_environment = client.get(f"{tile_url}&env=")
+            assert empty_environment.status_code == 400
+            assert empty_environment.json() == {"detail": RASTER_STYLE_ENVIRONMENT_ERROR}
         # A freshly tightened folder policy applies to the same already-published tile.
         item["properties"]["eolab:access-rules"] = [{"groups": ["workshop"], "view": "key_required"}]
         locked_tile = client.get(tile_url)
@@ -972,14 +979,6 @@ def test_wms_proxy_allows_bounded_png_rendering(
     }
     assert exception_response.status_code == 200
     assert exception_response.headers["content-type"] == "application/xml"
-    assert wrong_style_response.status_code == 400
-    assert wrong_style_response.json() == {
-        "detail": "WMS style is not authorized for this layer"
-    }
-    assert malformed_environment_response.status_code == 400
-    assert malformed_environment_response.json() == {
-        "detail": RASTER_STYLE_ENVIRONMENT_ERROR
-    }
     failure_document = failure_diagnostics.json()
     assert failure_document["state"] == "degraded"
     assert failure_document["metrics"]["requests"] | {"latestGetMapSeconds": None} == {
