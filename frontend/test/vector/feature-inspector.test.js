@@ -1949,10 +1949,10 @@ test("paging away from a feature without bounds clears obsolete zoom failure tex
 
 test("repeated lassos change exact membership, retain the filter and undo a clear", async t => {
   const big = "9007199254740993";
-  const batches = [["2", big], ["2", "5"], ["2", "9"]];
+  const batches = [["2", big], ["2", "5"], ["2", "9"], ["5"], []];
   const h = createFixture(async () => {
     const ids = batches.shift();
-    return Response.json({featureIds: ids, matched: ids.length, fullyInside: 1,
+    return Response.json({featureIds: ids, matched: ids.length, fullyInside: Math.min(1, ids.length),
       features: ids.map(id => ({id, properties: {name: "Road " + id}})),
       geometry: {type: "FeatureCollection", features: ids.map(id => ({type: "Feature", id,
         properties: {}, geometry: {type: "LineString", coordinates: [[0, 0], [1, 1]]}}))}});
@@ -1976,4 +1976,8 @@ test("repeated lassos change exact membership, retain the filter and undo a clea
   assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, [big, "5"]);
   h.controller.navigateSelection("next");
   assert.equal(h.displays.at(-1).count, 0);
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "replace");
+  assert.equal(h.displays.at(-1).report, "1 fully inside");
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "replace");
+  assert.equal(h.displays.at(-1).report, "0 matched");
 });

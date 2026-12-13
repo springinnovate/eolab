@@ -94,7 +94,8 @@ export async function readPickedSelection(selection, featureIds, signal) {
 export function applyLasso(source, previous, hits, operation) {
     const matched = hits.matched.toLocaleString();
     if (operation === "replace") {
-        const report = hits.fullyInside == null ? `${matched} matched` :
+        const report = !hits.matched || hits.fullyInside == null ? `${matched} matched` :
+            hits.fullyInside === hits.matched ? `${matched} fully inside` :
             `${hits.fullyInside.toLocaleString()} fully inside · ${(hits.matched - hits.fullyInside).toLocaleString()} crossing`;
         return {...hits, report};
     }
