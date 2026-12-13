@@ -554,6 +554,8 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
         assert.ok(command.source.includes(`aria-keyshortcuts="${key}"`));
         assert.ok(command.source.includes(`<strong>${label}</strong><kbd aria-hidden="true">${key}</kbd>`));
     }
+    const heatMap = requireElementRange("open-heat-map");
+    assert.ok(heatMap.source.includes("<small>See how many rasters meet their cutoffs at each location.</small>"));
     const shortcut = requireElementRange("sampler-pan");
     assert.match(shortcut.source, /aria-keyshortcuts="Escape"/);
     assert.match(shortcut.source, /data-task-mode="pan"/);

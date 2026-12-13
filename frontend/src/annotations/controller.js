@@ -383,7 +383,7 @@ export class AnnotationController {
             link.click();
             this.fileStatus.textContent = `Downloading “${collection.name}”.`;
         } catch (error) {
-            this.fileStatus.textContent = `Cannot export GeoJSON: ${error.message}`;
+            this.fileStatus.textContent = `Couldn’t download polygons as GeoJSON. ${error.message}`;
             this.fileStatus.classList.add("is-error");
             this.panel.show();
         } finally {

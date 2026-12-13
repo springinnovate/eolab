@@ -697,7 +697,7 @@ export class ModelsView {
             if (available && result) r.fileActions = renderModelResult(r.result, result,
                 job.artifacts?.availability === "available" ? job.artifacts : null, this.element.bind(this), this.handlers.onShowOutput, listResultMaps);
         }
-        updateModelFileActions(r.fileActions, state.outputPreviews, listResultMaps ? "Add to map" : "Show on map");
+        updateModelFileActions(r.fileActions, state.outputPreviews);
         r.expiry.hidden = job?.status === "deleted";
         r.inputs.hidden = job?.status === "deleted";
         const sameExpiry = job?.expiresAt && job.expiresAt === job.metadataExpiresAt;
@@ -847,7 +847,7 @@ export class ModelsView {
                 description.append(this.element("strong", name), result);
                 if (guide) open.append(toolDiagram(this.document, guide));
                 open.append(description);
-                open.setAttribute("aria-label", "Set up " + name);
+                open.setAttribute("aria-label", name);
                 open.setAttribute("aria-describedby", result.id);
                 section.append(open);
             }

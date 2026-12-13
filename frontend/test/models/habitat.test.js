@@ -218,7 +218,7 @@ test("dataset rows map their own variables for the selected year without startin
 test("Habitat starts with all datasets selected in collapsed role groups", async () => {
     const h = await fixture(), stack = h.view.setup.inputs.stack;
     const chooser = h.view.elements["library-items"].querySelector("button");
-    assert.equal(chooser.getAttribute("aria-label"), "Set up Ecosystem condition");
+    assert.equal(chooser.getAttribute("aria-label"), "Ecosystem condition");
     assert.equal(h.view.elements["setup-heading"].textContent, "Ecosystem Condition");
     assert.equal(h.view.setup.fields.getAttribute("aria-labelledby"), "models-setup-heading");
     assert.equal(h.view.setup.label.value, "Ecosystem Condition");
@@ -640,10 +640,11 @@ test("Habitat shows score and predictor distance before response maps and omits 
     distance.children.at(-2).children[0].dispatchEvent(new Event("click"));
     assert.deepEqual(h.shownFiles.splice(0), [environmental[1].artifactId]);
     const buttons = [result, canopy, productivity].map(card => card.children.at(-2).children[0]);
-    assert.deepEqual(buttons.map(button => button.textContent), ["Add to map", "Add to map", "Add to map"]);
+    assert.deepEqual(buttons.map(button => button.textContent), ["Show on map", "Show on map", "Show on map"]);
+    assert.equal(buttons[0].getAttribute("aria-label"), `Show on map: ${primary.label}`);
     assert.deepEqual(h.shownFiles, []);
     buttons[2].dispatchEvent(new Event("click")); h.controller.render();
-    assert.deepEqual(buttons.map(button => button.textContent), ["Add to map", "Add to map", "On map"]);
+    assert.deepEqual(buttons.map(button => button.textContent), ["Show on map", "Show on map", "On map"]);
     buttons[2].dispatchEvent(new Event("click")); buttons[1].dispatchEvent(new Event("click"));
     assert.deepEqual(h.shownFiles, [differences[1].artifactId, differences[0].artifactId]);
     assert.equal(details.children[1].children[0].textContent, diagnostics.displayName);

@@ -198,13 +198,12 @@ function appendFileActions(root, file, label, jobId, element, showOutput) {
 /** Update each file's map action while preserving its button and download link.
  * @param {Array<{artifactId:string,label:string,button:HTMLButtonElement,error:HTMLElement}>} controls File controls returned by renderModelResult.
  * @param {Object<string,{canShow?:boolean,onMap?:boolean,busy?:boolean,error?:string}>} [previews={}] Map availability, inclusion and loading states keyed by file ID.
- * @param {string} [mapActionLabel="Show on map"] Action offered for a file the user can add.
  * @return {void}
  */
-export function updateModelFileActions(controls, previews = {}, mapActionLabel = "Show on map") {
+export function updateModelFileActions(controls, previews = {}) {
     for (const {artifactId, label, button, error} of controls) {
         const state = previews[artifactId] ?? {};
-        const caption = state.onMap ? "On map" : state.busy ? "Adding to map…" : mapActionLabel;
+        const caption = state.onMap ? "On map" : state.busy ? "Adding to map…" : "Show on map";
         button.hidden = !state.canShow;
         if (button.textContent !== caption) button.textContent = caption;
         button.setAttribute("aria-label", `${caption}: ${label}`);
