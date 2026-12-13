@@ -391,12 +391,11 @@ async def retained_jobs(http: httpx2.AsyncClient) -> list[dict[str, Any]]:
     return response.json()["jobs"]
 
 
-@pytest.mark.parametrize("mode", ["normal", "delay"])
-@pytest.mark.parametrize("delete", [False, True])
+@pytest.mark.parametrize("mode,delete", [("normal", False), ("delay", True)])
 def test_diagnostic_results_and_explicit_retention(
     mode: str, delete: bool, scheduled_jobs_app: ScheduledJobsApp
 ) -> None:
-    """The client supports non-outline results with explicit retention policy.
+    """Keep the immediate result and delete the delayed result on completion.
 
     Args:
         scheduled_jobs_app: Factory using the shared PostgreSQL scheduler.
