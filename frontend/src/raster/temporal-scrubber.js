@@ -300,7 +300,7 @@ export class TemporalScrubber {
         c.back.disabled = !this.#neighbor(-1); c.forward.disabled = !next;
         c.time.disabled = !axis || (axis.count < 2 && t.time === axis.time(0));
         this.actions.showPin?.("observation", !this.range.active && ready && drawn && !failed && !this.playing && !this.preview ? {
-            key: this.layer.key, name: t.name, detail: [t.variableLabel, date, clock].filter(Boolean).join(" · "),
+            key: this.layer.key, name: t.name, detail: [[date, clock].filter(Boolean).join(" "), t.variableLabel].join(" · "),
             source: {collectionId: t.collectionId, itemId: t.itemId, variable: t.variable, time: t.time},
         } : null);
         c.play.disabled = !this.playing && (!axis || !ready || Boolean(failed) || (!next && axis.time(0) === t.time));

@@ -400,7 +400,7 @@ export class SavedMapViewDomView {
             }
             const content = this.document.createElement("span");
             const name = this.document.createElement("strong");
-            name.textContent = row.name.endsWith(" · " + row.detail) ? row.name.slice(0, -row.detail.length - 3) : row.name;
+            name.textContent = row.name;
             const detail = this.document.createElement("small");
             detail.textContent = (row.session ? "Pinned · " : "") + row.detail;
             content.append(name, detail);
