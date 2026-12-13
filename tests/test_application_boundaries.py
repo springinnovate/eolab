@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+from architecture_imports import imported_modules
 
 APPLICATION_SOURCE = Path("src/eolab_app")
 GEOSERVER_INITIALIZER = Path("geoserver/initialize.py")
@@ -19,25 +20,6 @@ ROOT_GENERIC_MODULE_NAMES = {
     "utilities.py",
     "utils.py",
 }
-
-
-def imported_modules(source_path: Path) -> set[str]:
-    """Return absolute modules imported by one Python source file.
-
-    Args:
-        source_path: Python module to parse.
-
-    Returns:
-        Absolute import names declared by the module.
-    """
-    syntax_tree = ast.parse(source_path.read_text(encoding="utf-8"))
-    modules = set()
-    for node in ast.walk(syntax_tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module is not None:
-            modules.add(node.module)
-    return modules
 
 
 def reads_process_environment(source_path: Path) -> bool:
