@@ -60,7 +60,9 @@ test("range edits count available observations and automatically display the lat
     const times = ["2021-01-01T00:00:00.000Z", "2023-01-01T00:00:00.000Z", "2024-01-01T00:00:00.000Z"];
     const requests = [], swaps = [];
     let complete, lifetime;
+    const pinViews = {};
     const {controls, widget, layer, calls, drawn, openButton} = fixture({
+        showPin: (kind, selection) => { pinViews[kind] = selection; },
         canCalculateRange: () => true,
         calculateRange: (request, report, signal) => {
             lifetime = signal;
@@ -73,6 +75,7 @@ test("range edits count available observations and automatically display the lat
     }, times, "calendar_year");
     t.after(() => widget.destroy());
     drawn(times[0]);
+    assert.equal(pinViews.observation.detail, "2020 · Rain");
     assert.equal(controls.rangeOption.disabled, true);
     assert.match(controls.rangeDetail.textContent, /Time-range summaries are unavailable/);
     layer.timeline.axis.rangeCache = {width: 1440, height: 720};
@@ -105,6 +108,8 @@ test("range edits count available observations and automatically display the lat
     assert.doesNotMatch(controls.rangeDetail.textContent, /still shows/);
     drawn(times[0], {range: {id: "1", label: "mean value, 2021–2023"}});
     assert.equal(controls.rangeState.textContent, "On map");
+    assert.equal(pinViews.summary.detail, "Mean value, 2021–2023");
+    assert.equal(pinViews.observation, null);
     controls.close.click();
     assert.equal(lifetime.aborted, false, "Collapsing the timeline keeps a visible range");
     openButton.click();

@@ -156,7 +156,7 @@ async def resolve_downstream_sources(
     except SelectionUnavailableError as error:
         raise ProcessingError(
             "watershed_unavailable",
-            "The model's configured watershed layer is missing or unreadable. Check the configured source and try again.",
+            "The configured watershed layer is missing or unreadable.",
             409,
         ) from error
     starting = (

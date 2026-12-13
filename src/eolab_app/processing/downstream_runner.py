@@ -321,7 +321,7 @@ def run_original_downstream(
     except Exception as error:
         raise ProcessingError(
             "watershed_read_failed",
-            "The tool couldn’t read or process the watershed layer. Ask the administrator to check its fields.",
+            "The tool couldn’t read or process the configured watershed layer. Ask the administrator to check its fields.",
             422,
         ) from error
     partition_coverage_paths = []
@@ -352,7 +352,7 @@ def run_original_downstream(
         except Exception as error:
             raise ProcessingError(
                 "dem_read_failed",
-                "The tool couldn’t read or process the elevation raster.",
+                "The tool couldn’t read or process the configured elevation raster.",
                 422,
             ) from error
         beneficiaries_model.calc_flow_dir(

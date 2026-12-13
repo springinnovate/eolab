@@ -1124,6 +1124,7 @@ h5 {
   font: 500 11.5px/16px var(--font-sans); color: var(--brand-hover); text-decoration: underline;
   border: 0; background: transparent; padding: 0 2px; cursor: pointer;
 }
+.raster-layer-row .map-layer-kind.is-session-pin { color: var(--brand); font-weight: 600; }
 .layer-eye, .layer-hide-all { --layer-eye-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M3 3l18 18M2 12s3-6 10-6c6 0 10 6 10 6s-3 6-10 6S2 12 2 12z'/%3E%3C/svg%3E"); }
 .layer-eye:checked, .layer-show-all { --layer-eye-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M2 12s3-6 10-6 10 6 10 6-3 6-10 6S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='2.6'/%3E%3C/svg%3E"); }
 .layer-eye {
@@ -5519,12 +5520,14 @@ article.raster-histogram-summary {
 }
 
 #published-map-editor {
+  max-height: calc(.5 * var(--map-workspace-height));
+  overflow-y: auto;
   padding: 12px 16px;
   border-bottom: 2px solid var(--brand);
   background: var(--surface-selected);
 }
 #published-map-editor p { margin: 6px 0; font-size: 0.9rem; }
-#published-map-editor label { display: block; margin-top: 6px; }
+#published-map-editor > label { display: block; margin-top: 6px; }
 #published-map-editor input:not([type="checkbox"]) { width: 100%; }
 #published-map-edit-url { overflow-wrap: anywhere; }
 .published-map-editor-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }

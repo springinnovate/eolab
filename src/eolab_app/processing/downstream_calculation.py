@@ -189,10 +189,14 @@ def plan_downstream(
                 if name == "values":
                     grid = describe_values_grid(dataset)
         except (OSError, rasterio.errors.RasterioIOError) as error:
-            label = "configured DEM" if name == "dem" else "values raster"
+            label = (
+                "configured elevation raster"
+                if name == "dem"
+                else "selected values raster"
+            )
             raise ProcessingError(
                 "source_unavailable",
-                f"The model's {label} is missing or unreadable. Check the source and try again.",
+                f"The {label} is missing or unreadable.",
                 422,
             ) from error
     return DownstreamPlan(

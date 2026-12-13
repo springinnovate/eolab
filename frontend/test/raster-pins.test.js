@@ -1,12 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {heatMapStyle} from "../src/heat-map/heat-map-calculation.js";
-import {heatPinAppearance} from "../src/raster/pins.js";
+import {heatPinAppearance, RasterPins} from "../src/raster/pins.js";
 import {normalizeRasterAppearanceState} from "../src/raster/appearance-state.js";
 import {rasterThumbnailUrl} from "../src/raster/thumbnail.js";
 import {rasterSourceKey, rasterSourceReference} from "../src/raster-source.js";
 import {buildRasterStyleEnvironment} from "../src/raster/wms.js";
 import {getRasterStyleOpacity} from "../src/raster/style.js";
+
+test("compact cards start with the date or summary so pins from the same long dataset stay distinct", async () => {
+    const labels = [];
+    const pins = new RasterPins({authoring: false, changed() {}, display: async (raster, lifecycle, presentation) => {
+        labels.push(presentation.sourceName);
+        return {entry: {key: presentation.key}};
+    }});
+    const name = "Annual mean total fire fuel load, 2003–2021";
+    for (const [kind, detail] of [["observation", "2003 · Fuel"], ["summary", "Sum, 2003–2021"]]) {
+        await pins.add({pinId: String(labels.length).repeat(32), metadata: {kind, detail, name, grid: {}}}, {});
+    }
+    assert.deepEqual(labels, ["2003 · Fuel · " + name, "Sum, 2003–2021 · " + name]);
+});
 
 test("previews use the captured WMS style and a private path-free pin identity", () => {
     const pinId = "b".repeat(32);

@@ -491,14 +491,44 @@ for (const keepAvailableLayer of [true, false]) test(`published map saves curren
   assert.match(view.editStatus, /Saved/);
 });
 
+test("a title-only edit keeps a newly published pin visible until the editor hides it", async () => {
+  const initial = emptySavedMap(0, 0, 2), view = createView(), records = [], writes = [];
+  const sessionId = "a".repeat(32), sharedId = "b".repeat(32);
+  const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
+    continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
+  const layers = {retainedRecords: records, commitStaged() {},
+    setVisible(key, visible) { records.find(record => record.entry.key === key).entry.visible = visible; }};
+  const controller = createController({view, editPublishedMap: true, namedMapSlug: "rain",
+    viewerVersion: "1", viewerOrigin: initial.viewer.origin, pinForRecord: record => record.pin,
+    viewport: {restore() {}, snapshot: () => initial.viewport}, mapLayers: layers, catalogVisualization: {clear() {}},
+    publicationApi: {review: async () => ({datasets: []}),
+      getForEditing: async () => ({title: "Rain", revision: 1, view: initial}),
+      async update(slug, request) {
+        writes.push(request.view.layers);
+        const saved = structuredClone(request);
+        saved.view.layers[0].pinId = sharedId;
+        return {...saved, slug, revision: request.revision + 1};
+      }}});
+  await controller.openNamedMap();
+  records.push({entry: {key: "rain", item: null, visible: false, opacity: 0.6, isCustom: false},
+    adapter: {exportSavedState: () => style}, pin: {metadata: {name: "Rain", detail: "July"}, shared: false, pinId: sessionId}});
+  await controller.savePublishedMapChanges({title: "Rain", selectedLayers: [sessionId]});
+  await controller.savePublishedMapChanges({title: "July rainfall"});
+  layers.setVisible("rain", false);
+  await controller.savePublishedMapChanges({title: "July rainfall"});
+  assert.deepEqual(writes.map(([layer]) => [layer.pinId, layer.visible]),
+    [[sessionId, true], [sharedId, true], [sharedId, false]]);
+});
+
 test("only checked pins reach review and publication, independently of the map eyes", async () => {
   const author = createNamedMapFixture(), view = createView();
   const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
     continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
   const records = ["a", "b", "c"].map((id, index) => ({
     entry: {key: id, item: null, label: id, customName: "Rain " + id, visible: index === 1, opacity: 0.6, isCustom: true},
-    adapter: {exportSavedState: () => style}, pin: {metadata: {detail: "July"}, shared: false, pinId: id.repeat(32)},
+    adapter: {exportSavedState: () => style}, pin: {metadata: {name: "Rainfall", detail: "July"}, shared: false, pinId: id.repeat(32)},
   }));
+  records[1].entry.customName = null;
   const original = emptySavedMap(0, 0, 2);
   const reviewed = [];
   const controller = createController({...author.author, view, viewerVersion: "1", viewerOrigin: original.viewer.origin,
@@ -509,6 +539,7 @@ test("only checked pins reach review and publication, independently of the map e
   view.showPublicationForm = (_, models, choices) => { view.choices = choices; };
   await controller.openPublicationDialog();
   assert.deepEqual(view.choices.map(row => row.thumbnail), ["/preview/a", "/preview/b", "/preview/c"]);
+  assert.deepEqual(view.choices.map(row => row.name), ["Rain a", "Rainfall", "Rain c"]);
   const fields = {title: "Rain", slug: "rain", subtitle: ""};
   await controller.publishMap(fields);
   assert.deepEqual(author.record.view.layers, []);

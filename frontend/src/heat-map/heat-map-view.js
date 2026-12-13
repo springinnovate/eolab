@@ -4,10 +4,7 @@ import {HistogramStatisticsMenu} from "../raster/histogram-statistics-menu.js";
 import {clearRasterHistogramChart, renderRasterHistogramChart} from "../raster/histogram-view.js";
 import {formatHistogramMagnitude} from "../raster/histogram-axes.js";
 import {DEFAULT_RASTER_STYLE, RASTER_COLOR_PALETTES} from "../raster/style.js";
-import {heatCutoff, heatMapStyle} from "./heat-map-calculation.js";
-
-const ordinal = new Intl.PluralRules("en", {type: "ordinal"});
-const suffix = {one: "st", two: "nd", few: "rd", other: "th"};
+import {heatCutoff, heatMapStyle, heatPercentileLabel} from "./heat-map-calculation.js";
 
 /** Reserve both mode bars in the map layout and notify the map when its drawable area changes.
  * @param {HTMLElement} map Map canvas container between the matching bars.
@@ -269,7 +266,7 @@ export class HeatMapView {
             return;
         }
         by("heat-overall").value = state.overall;
-        const percentile = state.overall + suffix[ordinal.select(state.overall)] + " percentile or higher";
+        const percentile = heatPercentileLabel(state.overall) + " or higher";
         by("heat-percentile-label").textContent = percentile;
         by("heat-overall").setAttribute("aria-valuetext", percentile);
         if (by("heat-overall-number") !== this.doc.activeElement) by("heat-overall-number").value = state.overall;

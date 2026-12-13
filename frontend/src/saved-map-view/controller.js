@@ -237,8 +237,8 @@ export class SavedMapViewController {
     /**
      * Publish the captured view without replacing an existing named map.
      * A rejected name leaves the form and captured view available for correction.
-     * @param {{title:string,subtitle:string,slug:string,visitorControls:import("../visitor-controls.js").VisitorControls}} fields
-     * Creator's publication labels and visitor choices.
+     * @param {{title:string,subtitle:string,slug:string,selectedLayers?:string[],visitorControls:import("../visitor-controls.js").VisitorControls}} fields
+     * Labels, visitor choices and checked raster IDs. Omitted choices exclude session pins.
      * @return {Promise<void>} Completion after success or an actionable form error.
      */
     async publishMap({ visitorControls, selectedLayers, ...fields }) {
@@ -305,10 +305,10 @@ export class SavedMapViewController {
     }
 
     /**
-     * Capture current map settings and save the draft at its existing published URL.
+     * Save changes at the existing map URL and show newly shared pins in the editor.
      * Failures preserve the draft and revision; no shared polygon writes are performed.
-     * @param {{title:string,subtitle:string,visitorControls:import("../visitor-controls.js").VisitorControls}} fields
-     * Editor's updated headings and visitor choices.
+     * @param {{title:string,subtitle:string,selectedLayers?:string[],visitorControls:import("../visitor-controls.js").VisitorControls}} fields
+     * Updated headings, visitor choices and any session pin IDs to publish.
      * @return {Promise<void>} Completion after saved confirmation or an actionable error.
      */
     async savePublishedMapChanges({ visitorControls, selectedLayers, ...fields }) {
@@ -332,6 +332,9 @@ export class SavedMapViewController {
                 if (index >= 0 && saved.view.layers[index]?.pinId) {
                     choice.pin.pinId = saved.view.layers[index].pinId;
                     choice.pin.shared = true;
+                    // The next edit reads visibility from the stack, including title-only saves.
+                    const retained = this.mapLayers.retainedRecords.find(record => this.pinForRecord(record) === choice.pin);
+                    if (retained) this.mapLayers.setVisible(retained.entry.key, saved.view.layers[index].visible);
                 }
             }
             this.refreshEditorPins();
@@ -755,7 +758,7 @@ export class SavedMapViewController {
         const choices = [];
         for (const record of this.mapLayers.retainedRecords) {
             const pin = this.pinForRecord(record);
-            if (pin && !pin.shared) choices.push({id: pin.pinId, name: record.entry.label, session: true,
+            if (pin && !pin.shared) choices.push({id: pin.pinId, name: record.entry.customName ?? pin.metadata.name, session: true,
                 detail: pin.metadata.detail, thumbnail: this.thumbnail(record)});
         }
         this.view.showEditorPins?.(choices);
@@ -800,7 +803,8 @@ export class SavedMapViewController {
             if (!layer) continue;
             if (choices && layer.style?.kind === "raster") {
                 const index = retainedLayers.length;
-                choices.push({id: pin?.pinId ?? "raster-" + index, index, session, pin, name: record.entry.label,
+                choices.push({id: pin?.pinId ?? "raster-" + index, index, session, pin,
+                    name: pin ? record.entry.customName ?? pin.metadata.name : record.entry.label,
                     detail: pin?.metadata.detail ?? (layer.temporalSource ? "Live timeline" : layer.visible ? "Raster" : "Raster · Hidden"),
                     thumbnail: this.thumbnail(record)});
             }
