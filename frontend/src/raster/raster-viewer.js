@@ -2466,7 +2466,7 @@ export function initializeRasterViewer(
          * Saves shared analysis state first when this record is active.
          *
          * @param {Object} record Retained raster entry and interaction state.
-         * @return {{datasetKind:"raster",typeLabel?:"Temporal raster",sourceOrigin:"upload"|"runArtifact"|"catalog"|"pin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
+         * @return {{datasetKind:"raster",typeLabel?:"Temporal raster"|"Raster"|"Pinned · This session",sourceOrigin:"upload"|"runArtifact"|"catalog"|"sharedPin"|"sessionPin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
          * valueUnit:string,roleBadge:({label:"X"|"Y",description:string}|null),
          * legend:import("../map-layers/layer-stack-view.js").LayerLegend}}
          * Opacity in [0, 1], an optional paired-axis badge, and either a
@@ -2481,7 +2481,9 @@ export function initializeRasterViewer(
             const metadata = {source, bounds: record.state.item.bbox,
                 valueUnit: getRasterBandDisplayUnit(record.state.item),
                 ...(source.kind === "pinnedRaster" ? {typeLabel: record.state.item.pin.shared ? "Raster" : "Pinned · This session"} : {}),
-                sourceOrigin: selection ? "catalog" : source.kind === "pinnedRaster" ? "pin" : source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
+                sourceOrigin: selection ? "catalog" : source.kind === "pinnedRaster"
+                    ? (record.state.item.pin.shared ? "sharedPin" : "sessionPin")
+                    : source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
                 canInfo: record.entry.item !== null || Boolean(record.state.lifecycle?.info),
                 ...(record.state.temporal ? {typeLabel: "Temporal raster", informationItem: record.state.temporal.item,
                     controls: record.state.temporal.controls.element,

@@ -497,8 +497,9 @@ test("only checked pins reach review and publication, independently of the map e
     continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
   const records = ["a", "b", "c"].map((id, index) => ({
     entry: {key: id, item: null, label: id, customName: "Rain " + id, visible: index === 1, opacity: 0.6, isCustom: true},
-    adapter: {exportSavedState: () => style}, pin: {metadata: {detail: "July"}, shared: false, pinId: id.repeat(32)},
+    adapter: {exportSavedState: () => style}, pin: {metadata: {name: "Rainfall", detail: "July"}, shared: false, pinId: id.repeat(32)},
   }));
+  records[1].entry.customName = null;
   const original = emptySavedMap(0, 0, 2);
   const reviewed = [];
   const controller = createController({...author.author, view, viewerVersion: "1", viewerOrigin: original.viewer.origin,
@@ -509,6 +510,7 @@ test("only checked pins reach review and publication, independently of the map e
   view.showPublicationForm = (_, models, choices) => { view.choices = choices; };
   await controller.openPublicationDialog();
   assert.deepEqual(view.choices.map(row => row.thumbnail), ["/preview/a", "/preview/b", "/preview/c"]);
+  assert.deepEqual(view.choices.map(row => row.name), ["Rain a", "Rainfall", "Rain c"]);
   const fields = {title: "Rain", slug: "rain", subtitle: ""};
   await controller.publishMap(fields);
   assert.deepEqual(author.record.view.layers, []);

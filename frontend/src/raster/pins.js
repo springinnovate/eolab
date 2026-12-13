@@ -91,8 +91,7 @@ export class RasterPins {
             const record = key && this.record(key);
             const appearance = kind === "heat" ? heatPinAppearance(current) : record.adapter.exportSavedState(record);
             const opacity = record?.entry.opacity ?? 1;
-            const label = [name, detail].join(" · ").slice(0, 512);
-            const result = await requestRasterPin({kind, name: label, detail: detail.slice(0, 512), ...source});
+            const result = await requestRasterPin({kind, name: name.slice(0, 512), detail: detail.slice(0, 512), ...source});
             await this.add({...result, identity}, {visible: false, opacity, appearance});
             this.notify("Pinned in Map layers for this session. Choose it in Publish map to share it.");
         } catch (error) {
@@ -113,7 +112,9 @@ export class RasterPins {
         const {metadata, pinId} = pin;
         const source = {kind: "pinnedRaster", pinId};
         const key = presentation.key ?? rasterSourceKey(source);
-        const raster = {source, label: metadata.name, bbox: metadata.grid.bounds, pin,
+        const {name, detail} = metadata;
+        const label = (metadata.kind === "heat" ? [name, detail] : [detail, name]).join(" · ").slice(0, 512);
+        const raster = {source, label, bbox: metadata.grid.bounds, pin,
             assets: {data: {"raster:bands": [{unit: metadata.unit ?? metadata.grid.unit}]}},
             capabilities: {pixels: true, statistics: true, calculations: false, modelInput: false}};
         this.layers.set(key, pin);
@@ -125,7 +126,7 @@ export class RasterPins {
                     for (const [kind, state] of this.buttons) this.offer(kind, state.current);
                     this.changed();
                 },
-            }, {sourceName: metadata.name, ...presentation, key});
+            }, {sourceName: label, ...presentation, key});
             if (!record) this.layers.delete(key);
             this.changed();
             return record?.entry.key ?? null;

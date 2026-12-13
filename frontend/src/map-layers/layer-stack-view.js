@@ -34,7 +34,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {string} key Stable retained-layer identity.
  * @property {string} label Current display name.
  * @property {boolean} isCustom Whether this is a user-created Custom layer rather than an ordinary Catalog layer.
- * @property {"upload"|"catalog"|"runArtifact"} [sourceOrigin] Source owner's origin, independent of Custom presentation.
+ * @property {"upload"|"catalog"|"runArtifact"|"sessionPin"|"sharedPin"} [sourceOrigin] Source owner's origin, independent of Custom presentation.
  * @property {{collection:string,id:string}|null} item Catalog identity, or null for an owner-supplied layer.
  * @property {Object} [informationItem] Catalog metadata for a locally retained temporal observation.
  * @property {string} datasetKind Owner-reported layer type.
@@ -698,7 +698,9 @@ export class MapLayerStackView {
         const kind = this.documentContext.createElement("span");
         kind.className = "map-layer-kind";
         kind.textContent = layer.sourceOrigin === "upload" ? `Uploaded ${typeLabel.toLowerCase()}` : typeLabel;
-        kind.title = `${layer.sourceOrigin === "upload" ? "Your uploads" : layer.isCustom ? "Custom" : "Catalog"} · ${typeLabel}`;
+        kind.classList.toggle("is-session-pin", layer.sourceOrigin === "sessionPin");
+        kind.title = layer.sourceOrigin === "sessionPin" || layer.sourceOrigin === "sharedPin" ? typeLabel :
+            `${layer.sourceOrigin === "upload" ? "Your uploads" : layer.isCustom ? "Custom" : "Catalog"} · ${typeLabel}`;
         const canRename = layer.item !== null || Boolean(layer.sourceName);
         if (this.renameEditor?.key === layer.key) {
             this.renameEditor.updatePreview();
@@ -837,7 +839,7 @@ export class MapLayerStackView {
             const removeFromMap = () => { this.handlers?.onRemove(layer.key); };
             row.append(this.#button("×", `Remove ${layer.label} from map`, layer.key,
                 "remove", removeFromMap, focusTargets));
-            const removeLabel = layer.sourceOrigin === "pin" && layer.typeLabel !== "Raster" ? "Unpin layer" : "Remove from map";
+            const removeLabel = layer.sourceOrigin === "sessionPin" ? "Unpin layer" : "Remove from map";
             const menuRemove = this.#button(removeLabel, `${removeLabel}: ${accessibleName}`, layer.key,
                 "menu-remove", removeFromMap, focusTargets);
             menuRemove.classList.add("layer-remove-action");

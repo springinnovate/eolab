@@ -638,6 +638,8 @@ test("uploaded provenance is visible independently of names, view keys and Custo
   const layers = [
     {...LAYERS[0], key: "catalog-shaped-id", datasetKind: "vector", sourceOrigin: "upload", isCustom: true, label: "Renamed study sites"},
     {...LAYERS[1], key: "local:upload:misleading", datasetKind: "vector", sourceOrigin: "catalog", isCustom: true},
+    {...LAYERS[0], key: "date", sourceOrigin: "sessionPin", isCustom: true, typeLabel: "Pinned · This session"},
+    {...LAYERS[0], key: "published-date", sourceOrigin: "sharedPin", isCustom: true, typeLabel: "Raster"},
   ];
   view.render(layers, null);
   const rows = doc.querySelector("#raster-layer-list").children;
@@ -645,6 +647,10 @@ test("uploaded provenance is visible independently of names, view keys and Custo
   assert.equal(elementsByClass(rows[0], "map-layer-kind")[0].textContent, "Uploaded vector");
   assert.equal(elementsByClass(rows[1], "map-layer-kind")[0].textContent, "Vector");
   assert.match(elementsByClass(rows[0], "map-layer-kind")[0].title, /Your uploads/);
+  assert.equal(elementsByClass(rows[2], "map-layer-kind")[0].title, "Pinned · This session");
+  assert.equal(actionControl(rows[2], "menu-remove").textContent, "Unpin layer");
+  assert.equal(elementsByClass(rows[3], "map-layer-kind")[0].title, "Raster");
+  assert.equal(actionControl(rows[3], "menu-remove").textContent, "Remove from map");
 });
 
 test("full names stay on the card while More actions preserves disclosure and utility focus through refresh and reorder", () => {
