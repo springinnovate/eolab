@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import pstdev
 from types import SimpleNamespace, TracebackType
 from typing import Any, Literal
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 from numpy.typing import NDArray
@@ -830,12 +830,74 @@ def test_temporal_stdev_preserves_small_spread_at_large_offsets(
         np.testing.assert_array_equal(counts.read(1), [[3, 3, 1, 0]])
 
 
-@pytest.mark.parametrize(
-    "reducer", ["sum", "mean", "min", "max", "median", "percentile", "stdev"]
+ORDINARY_REDUCERS = ("sum", "mean", "min", "max", "median", "percentile", "stdev")
+SOURCE_UNITS = (
+    ("instantaneous", "K"),
+    ("mean_rate", "mm/hour"),
+    ("accumulation", "J/m2"),
 )
+
+
+@pytest.mark.parametrize("support,unit", SOURCE_UNITS)
+def test_ordinary_reducers_keep_source_units_and_equal_weights(
+    interval: ResolvedTemporalInterval,
+    support: Literal["instantaneous", "mean_rate", "accumulation"],
+    unit: str,
+) -> None:
+    """Check the saved period-map policy for every ordinary reducer on one real grid.
+
+    Args:
+        interval: Gapped observations with mixed validity.
+        support: Meaning of the source observations.
+        unit: Unit that must survive planning without precipitation conversion.
+    """
+    source = replace(interval, time_support=support, unit=unit)
+    selection = TemporalIntervalSelection(
+        collectionId="eolab-temporal-datasets",
+        itemId="weather",
+        variable="temperature",
+        startTime=source.observations[0].time,
+        endTime=source.observations[-1].time + timedelta(hours=1),
+    )
+    limits = RasterAggregateLimits()
+    grid = plan_temporal_grid(
+        source.observations[0], AggregateArea(kind="wholeRaster"), limits
+    )
+    context = Mock(
+        spec=OperationContext,
+        run_native=AsyncMock(return_value=("ok", grid)),
+        native=None,
+        aggregate_limits=limits,
+    )
+    for reducer in ORDINARY_REDUCERS:
+        request = TemporalMapRequest(
+            source=selection,
+            wholeRaster=True,
+            reduction=TemporalReduction(
+                reducer=reducer, percentile=25 if reducer == "percentile" else None
+            ),
+            precipitation=PrecipitationConversion(
+                inputUnit="mm/s", outputUnit="mm", factor=1
+            ),
+        )
+        queued = period_map.QueuedTemporalMap(request=request)
+        plan = asyncio.run(period_map.prepare_temporal_map(context, queued, source))
+        spec = TemporalMapSpec.model_validate(plan.specification)
+        policy = describe_temporal_policy(spec)
+        assert policy.reduction == request.reduction
+        assert policy.unit == unit and policy.timeSupport == support, reducer
+        assert policy.weighting == "equal_observation", reducer
+        assert spec.conversionFactor == 1, reducer
+
+
 @pytest.mark.parametrize(
-    "support,unit",
-    [("instantaneous", "K"), ("mean_rate", "mm/hour"), ("accumulation", "J/m2")],
+    "support,unit,reducer",
+    [
+        (support, unit, reducer)
+        for support, unit in SOURCE_UNITS
+        for reducer in ORDINARY_REDUCERS
+        if support == "instantaneous" or reducer in {"sum", "mean"}
+    ],
 )
 def test_reducers_match_native_values_and_preserve_count_nodata(
     interval: ResolvedTemporalInterval,
@@ -919,9 +981,7 @@ def test_reducers_match_native_values_and_preserve_count_nodata(
     assert provenance["allTouched"] is False
     assert provenance["unit"] == unit
     assert provenance["timeSupport"] == support
-    policy = describe_temporal_policy(spec)
-    assert policy.timeSupport == support
-    assert policy.weighting == "equal_observation"
+    assert provenance["weighting"] == "equal observations"
     assert str(tmp_path / "archive") not in json.dumps(provenance)
     assert "observations" not in spec.model_dump()
     assert source_files == {path: path.read_bytes() for path in source_files}
