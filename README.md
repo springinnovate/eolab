@@ -168,6 +168,8 @@ To open a downloaded calculator GeoTIFF in another application, use a reader tha
 
 Choose **Choose a tool → Heat map** to shade the visible map by how many rasters meet their cutoffs. **Default cutoff** uses the same percentile of each included raster’s whole-layer histogram. Open a raster to set a custom cutoff or clear its checkbox to exclude it.
 
+At wide zoom levels, Heat map uses reduced-resolution copies stored in each raster’s pyramid when available. The cutoffs stay fixed as you zoom, but the match count can change as finer values come into view. **Inspect point** reads the original pixel, so its value can differ from the shading when you zoom out.
+
 Adjust **Minimum matches** to set the fewest matches to show. Zero includes areas with no matches. The right end requires every included raster to match. Areas missing data in any included raster stay unshaded. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts automatically. The previous result stays in color until the first new tile arrives. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
 
 If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to restore the ordinary map and unlock the data panel.

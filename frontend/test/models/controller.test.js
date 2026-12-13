@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { ModelsView } from "../../src/models/view.js";
 import { SummaryControlDocument, SUMMARY_MARKUP } from "../../test-support/processing/summary-document.js";
 import { ModelsController } from "../../src/models/controller.js";
+import { getModelInputHandler } from "../../src/models/input-handlers.js";
 import { VectorFilterControls } from "../../src/vector/filter-controls.js";
 import { createVectorMapLayerAdapter } from "../../src/vector/map-layer-adapter.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
@@ -418,6 +419,15 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     assert.equal(h.submitted[0].label, "Sabah biomass gain");
     assert.equal(h.submitted[0].inputs.calculation.expression, "min(a, c)^2");
     assert.deepEqual(h.submitted[0].inputs.calculation.layers.map(row => row.alias), ["a", "c"]);
+    const saved = structuredClone(h.submitted[0].inputs.calculation);
+    saved.layers[0].resampling = "overview";
+    const handler = getModelInputHandler(calculator.inputs.calculation);
+    assert.match(handler.describe(saved), /a \(Raster pyramid\)/);
+    const restored = handler.createDraft(calculator.inputs.calculation, h.context);
+    handler.restore(restored, saved);
+    editor.render(restored);
+    assert.equal(editor.rows.get("a").method.value, "overview");
+    assert.deepEqual(handler.capture(restored), saved);
 });
 
 for (const type of ["raster", "raster_formula"]) test(`${type} observes deletion of a selected completed-run input`, async t => {

@@ -7,6 +7,8 @@ const RESAMPLING = [
     {value: "mode", label: "Mode"}, {value: "min", label: "Minimum"},
     {value: "max", label: "Maximum"}, {value: "mean", label: "Mean"},
 ];
+// A restored map calculation can also contain a pyramid sample.
+const RESAMPLING_WITH_OVERVIEW = [...RESAMPLING, {value: "overview", label: "Raster pyramid"}];
 const AREA_FUNCTIONS = ["area_min", "area_max", "area_mean", "area_stdev", "area_sum", "area_count"];
 const FUNCTIONS = ["min", "max", ...AREA_FUNCTIONS];
 const OPERATORS = {
@@ -117,7 +119,7 @@ function describeFormula(value) {
     const grid = value.grid.kind === "match" ? "Match the grid of " + value.grid.alias :
         [value.grid.crs, value.grid.pixelSize.join(" × ")].join(" · ");
     const methods = value.layers.map(layer =>
-        layer.alias + " (" + RESAMPLING.find(option => option.value === layer.resampling).label + ")");
+        layer.alias + " (" + RESAMPLING_WITH_OVERVIEW.find(option => option.value === layer.resampling).label + ")");
     return [value.expression, grid, methods.join(", ")].join(" · ");
 }
 
@@ -285,7 +287,8 @@ class RasterFormulaView {
             this.rows.set(layer.alias, row);
             const missing = layer.key && !sources.has(layer.key);
             ui.options(row.source, missing ? [...choices, {value: layer.key, label: "Previous raster (unavailable)", disabled: true}] : choices, layer.key);
-            ui.options(row.method, RESAMPLING, layer.resampling);
+            const methods = layer.resampling === "overview" ? RESAMPLING_WITH_OVERVIEW : RESAMPLING;
+            ui.options(row.method, methods, layer.resampling);
             row.metadata.textContent = this.metadata.get(layer.key)?.description ?? "";
             row.remove.disabled = state.layers.length === 1;
         }

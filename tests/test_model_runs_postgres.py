@@ -1325,7 +1325,10 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
         "north": south_north[1],
     }
     previous = None
-    for _ in range(2):
+    # The map may reuse overview counts across sessions, never a native calculation.
+    for method in ("nearest", "nearest", "overview", "overview"):
+        for layer in body["inputs"]["calculation"]["layers"]:
+            layer["resampling"] = method
         body["requestId"] = uuid4().hex
         run = submit(client, body)
         assert client.portal.call(worker.run_once)
@@ -1340,14 +1343,16 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
                 [cell[0] for cell in raster.sample(zip(x, y))], [3, 2, 2, 3, numpy.nan]
             )
         with closing(sqlite3.connect(path)) as db:
-            [(identity, expiry, used)] = db.execute(
-                "SELECT key, expires, used FROM tiles"
-            )
-        if previous is not None:
+            entries = db.execute(
+                "SELECT key, expires, used FROM tiles ORDER BY used DESC"
+            ).fetchall()
+        assert len(entries) == (1 if method == "nearest" else 2)
+        identity, expiry, used = entries[0]
+        if previous is not None and method == previous[3]:
             # Hits update recency without publishing another tile or extending expiry.
             assert (identity, expiry) == previous[:2]
             assert used > previous[2]
-        previous = (identity, expiry, used)
+        previous = (identity, expiry, used, method)
         client.cookies.clear()
         assert client.get(url).status_code == 404
 
