@@ -278,6 +278,10 @@ export class TimelineRange {
         const drawFailed = ready && ["incomplete", "error"].includes(this.mapPhase);
         const shown = ready && drawn && !publicationError && ["complete", "outside"].includes(this.mapPhase);
         c.feedback.dataset.ready = String(shown);
+        this.actions.showPin?.("summary", shown ? {
+            key: this.layer.key, name: this.layer.timeline.name, detail: draft.result.choice.runLabel,
+            source: {kind: "runArtifact", jobId: draft.result.id, artifactId: draft.result.output.file.artifactId},
+        } : null);
         if (error) c.rangeState.textContent = error;
         else if (running) c.rangeState.textContent = matching ? "Loading new areas…" : "Calculating…";
         else if (draft.message) c.rangeState.textContent = "Range not updated";

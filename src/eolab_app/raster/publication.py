@@ -25,6 +25,7 @@ from eolab_app.raster.source_access import RasterSourceAccess, read_raster_metad
 from eolab_app.raster.source_models import (
     RasterSourceRequest,
     RunArtifactReference,
+    PinnedRasterReference,
     UploadedRasterReference,
     TemporalRasterSelection,
 )
@@ -64,6 +65,19 @@ def temporary_raster_source(layer_name: str) -> RunArtifactReference | None:
         if match
         else None
     )
+
+
+def pinned_raster_source(layer_name: str) -> PinnedRasterReference | None:
+    """Recover a pin identity to recheck access on each WMS request.
+
+    Args:
+        layer_name: Qualified layer or unqualified coverage name.
+
+    Returns:
+        The pin reference, or None for another publication namespace.
+    """
+    match = re.fullmatch(r"(?:eolab:)?pin_([a-f0-9]{32})", layer_name)
+    return PinnedRasterReference(kind="pinnedRaster", pinId=match[1]) if match else None
 
 
 def uploaded_raster_source(layer_name: str) -> UploadedRasterReference | None:
@@ -163,7 +177,7 @@ class RasterPublicationService:
         """
         if isinstance(request, RasterSourceRequest):
             if isinstance(
-                request.source, (RunArtifactReference, UploadedRasterReference)
+                request.source, (RunArtifactReference, UploadedRasterReference, PinnedRasterReference)
             ):
                 return await self._publish_temporary(
                     request.source, owner, upload_owner
@@ -345,7 +359,7 @@ class RasterPublicationService:
 
     async def _publish_temporary(
         self,
-        reference: RunArtifactReference | UploadedRasterReference,
+        reference: RunArtifactReference | UploadedRasterReference | PinnedRasterReference,
         owner: str | None,
         upload_owner: str | None = None,
     ) -> PublishedRaster:
@@ -382,6 +396,8 @@ class RasterPublicationService:
         resource_name = (
             f"raster_upload_{reference.upload_id.hex}"
             if isinstance(reference, UploadedRasterReference)
+            else f"pin_{reference.pin_id}"
+            if isinstance(reference, PinnedRasterReference)
             else f"model_{reference.job_id}_{reference.artifact_id}"
         )
         async with self._publish_lock:
@@ -414,7 +430,8 @@ class RasterPublicationService:
         """
         private = False
         for name in layer_names:
-            reference = temporary_raster_source(name) or uploaded_raster_source(name)
+            reference = (temporary_raster_source(name) or uploaded_raster_source(name)
+                         or pinned_raster_source(name))
             if reference is None:
                 continue
             private = True
@@ -436,6 +453,13 @@ class RasterPublicationService:
             names = await self._publisher.temporary_layers()
             await self._cleanup_temporal_publications(names)
             for name in names:
+                pin = pinned_raster_source(name)
+                if pin is not None:
+                    pins = self._source_access.pins if self._source_access else None
+                    if pins and not await asyncio.to_thread(pins.available, pin.pin_id):
+                        await self._publisher.remove(name)
+                        self._raster_registry.revoke(f"{GEOSERVER_WORKSPACE_NAME}:{name}")
+                    continue
                 upload = uploaded_raster_source(name)
                 if upload is not None:
                     if (

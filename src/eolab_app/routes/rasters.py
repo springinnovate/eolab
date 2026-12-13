@@ -20,6 +20,7 @@ from eolab_app.routes.http_disconnect import (
 from eolab_app.raster.source_models import (
     RasterSourceRequest,
     RunArtifactReference,
+    PinnedRasterReference,
     UploadedRasterReference,
 )
 from eolab_app.source_files import SourceFileError
@@ -84,7 +85,7 @@ def create_raster_feature(
             owner = None
             upload_owner = None
             if isinstance(request, RasterSourceRequest) and isinstance(
-                request.source, RunArtifactReference
+                request.source, (RunArtifactReference, PinnedRasterReference)
             ):
                 if session_owner is None:
                     raise SourceFileError(

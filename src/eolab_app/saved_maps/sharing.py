@@ -97,11 +97,14 @@ def has_restricted_use(rules: tuple[FolderRule, ...]) -> bool:
     )
 
 
-def catalog_layers(view: SavedMapView) -> tuple[CatalogIdentity, ...]:
+def catalog_layers(
+    view: SavedMapView, pin_inputs: tuple[CatalogIdentity, ...] = ()
+) -> tuple[CatalogIdentity, ...]:
     """Return every distinct catalog identity in display order, including hidden layers.
 
     Args:
         view: Validated map containing regular catalog or temporal layers.
+        pin_inputs: Original datasets from authorized pin records.
 
     Returns:
         Collection and item ID pairs used for both publication and viewer reads.
@@ -114,6 +117,7 @@ def catalog_layers(view: SavedMapView) -> tuple[CatalogIdentity, ...]:
             identities[
                 (layer.temporalSource.collectionId, layer.temporalSource.itemId)
             ] = None
+    identities.update(dict.fromkeys(pin_inputs))
     return tuple(identities)
 
 
@@ -196,7 +200,8 @@ def _explain_sharing_blocker(
 
 
 async def review_map(
-    view: SavedMapView, groups: frozenset[str], lookup: ItemLookup
+    view: SavedMapView, groups: frozenset[str], lookup: ItemLookup,
+    pin_inputs: tuple[CatalogIdentity, ...] = (),
 ) -> tuple[PublicationReview, list[SharedMapLayerGrant]]:
     """Review sharing permissions for every catalog dataset, including hidden layers.
 
@@ -204,6 +209,7 @@ async def review_map(
         view: Validated portable map definition.
         groups: Groups from the publisher's catalog keys, independent of any shared map session.
         lookup: Trusted catalog identity lookup.
+        pin_inputs: Original datasets recovered from the pin catalog.
 
     Returns:
         Each dataset's terms, permitted uses and any reason it blocks publication,
@@ -211,7 +217,7 @@ async def review_map(
     """
     datasets: list[ReviewedDataset] = []
     grants: list[SharedMapLayerGrant] = []
-    for collection, item_id in catalog_layers(view):
+    for collection, item_id in catalog_layers(view, pin_inputs):
         item = await lookup(collection, item_id)
         if item is None:
             datasets.append(

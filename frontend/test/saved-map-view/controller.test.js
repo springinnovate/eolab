@@ -491,6 +491,38 @@ for (const keepAvailableLayer of [true, false]) test(`published map saves curren
   assert.match(view.editStatus, /Saved/);
 });
 
+test("only checked pins reach review and publication, independently of the map eyes", async () => {
+  const author = createNamedMapFixture(), view = createView();
+  const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
+    continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
+  const records = ["a", "b", "c"].map((id, index) => ({
+    entry: {key: id, item: null, label: id, customName: "Rain " + id, visible: index === 1, opacity: 0.6, isCustom: true},
+    adapter: {exportSavedState: () => style}, pin: {metadata: {detail: "July"}, shared: false, pinId: id.repeat(32)},
+  }));
+  const original = emptySavedMap(0, 0, 2);
+  const reviewed = [];
+  const controller = createController({...author.author, view, viewerVersion: "1", viewerOrigin: original.viewer.origin,
+    viewport: {snapshot: () => original.viewport}, mapLayers: {retainedRecords: records},
+    pinForRecord: record => record.pin, thumbnail: record => "/preview/" + record.entry.key,
+    publicationApi: {review: async snapshot => { reviewed.push(snapshot); return {datasets: []}; },
+      create: async candidate => { author.record.view = candidate.view; return candidate; }}});
+  view.showPublicationForm = (_, models, choices) => { view.choices = choices; };
+  await controller.openPublicationDialog();
+  assert.deepEqual(view.choices.map(row => row.thumbnail), ["/preview/a", "/preview/b", "/preview/c"]);
+  const fields = {title: "Rain", slug: "rain", subtitle: ""};
+  await controller.publishMap(fields);
+  assert.deepEqual(author.record.view.layers, []);
+  await controller.openPublicationDialog();
+  await controller.publishMap({...fields, selectedLayers: [records[2].pin.pinId, records[0].pin.pinId]});
+  const published = author.record.view.layers;
+  assert.deepEqual(published.map(layer => layer.pinId), ["a".repeat(32), "c".repeat(32)]);
+  assert.deepEqual(reviewed.at(-1).layers, published);
+  assert.ok(published.every(layer => layer.visible && layer.opacity === 0.6 && !layer.temporalSource));
+  assert.equal(published[0].customName, "Rain a");
+  assert.deepEqual(published[0].style, style);
+  assert.equal(records[0].entry.visible, false);
+});
+
 test("publication captures once and preserves that view while correcting a duplicate name", async () => {
   const view = createView(), submissions = [];
   let finishDiscovery;

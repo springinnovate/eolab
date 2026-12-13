@@ -40,6 +40,9 @@ export class SavedMapViewController {
      * @param {(record:Object)=>Object|null} [configuration.exportDrawing] Export a linked drawing reference and view, or null for another layer kind.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<{key:string,record:Object,layer:Object}|null>} [configuration.stageDrawing] Prepare a detached drawing through its source owner for the ordinary staged commit, or null after supersession.
      * @param {(record:Object)=>Object|null} configuration.exportUpload Export an upload identifier and map appearance, or null for another layer kind.
+     * @param {(record:Object)=>Object|undefined} [configuration.pinForRecord] Fixed raster metadata, when available.
+     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restorePin] Display a published raster.
+     * @param {(record:Object)=>string|null} [configuration.thumbnail] Capture a styled preview URL for a raster.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} configuration.restoreUpload Open this browser's upload with its saved appearance and return its map key, or null after supersession.
      * @param {(record:Object)=>Object|null} [configuration.exportArtifact] Export a private vector result reference and view definitions.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restoreArtifact] Reauthorize and restore a private vector result through its run owner.
@@ -80,6 +83,9 @@ export class SavedMapViewController {
         stageDrawing = async () => { throw new Error("Saved drawings are unavailable."); },
         exportUpload,
         restoreUpload,
+        pinForRecord = () => undefined,
+        restorePin,
+        thumbnail = () => null,
         exportArtifact = () => null,
         restoreArtifact = async () => { throw new Error("Run-result layers are unavailable."); },
         exportTemporal,
@@ -126,6 +132,9 @@ export class SavedMapViewController {
         this.stageDrawing = stageDrawing;
         this.exportUpload = exportUpload;
         this.restoreUpload = restoreUpload;
+        this.pinForRecord = pinForRecord;
+        this.restorePin = restorePin;
+        this.thumbnail = thumbnail;
         this.exportArtifact = exportArtifact;
         this.restoreArtifact = restoreArtifact;
         /** @type {Array<{index:number,layer:Object,origin:string}>} Unavailable calculated, result and drawing views retained for the next save or retry. */
@@ -205,8 +214,9 @@ export class SavedMapViewController {
         if (this.busy || this.destroyed) return;
         this.#setBusy(true);
         try {
-            this.publishingView = this.#snapshotCurrentView();
-            return this.view.showPublicationForm(this.publicationDefaults, this.#loadPublisherModels());
+            this.publicationChoices = [];
+            this.publishingView = this.#snapshotCurrentView(this.publicationChoices);
+            return this.view.showPublicationForm(this.publicationDefaults, this.#loadPublisherModels(), this.publicationChoices);
         } catch (error) {
             this.view.showError(asError(error), "copy");
         } finally {
@@ -231,12 +241,12 @@ export class SavedMapViewController {
      * Creator's publication labels and visitor choices.
      * @return {Promise<void>} Completion after success or an actionable form error.
      */
-    async publishMap({ visitorControls, ...fields }) {
+    async publishMap({ visitorControls, selectedLayers, ...fields }) {
         if (this.busy || this.destroyed || this.publishingView === null) return;
         this.#setBusy(true);
         this.view.setPublicationBusy(true);
         try {
-            const view = { ...this.publishingView, visitorControls };
+            const view = this.#publicationView(this.publishingView, this.publicationChoices, selectedLayers, visitorControls);
             const sharing = await this.#reviewSharing(view, false);
             if (sharing === null) {
                 this.view.showPublicationError("Sharing review cancelled.");
@@ -301,12 +311,14 @@ export class SavedMapViewController {
      * Editor's updated headings and visitor choices.
      * @return {Promise<void>} Completion after saved confirmation or an actionable error.
      */
-    async savePublishedMapChanges({ visitorControls, ...fields }) {
+    async savePublishedMapChanges({ visitorControls, selectedLayers, ...fields }) {
         if (!this.editPublishedMap || this.editRevision === null || this.busy || this.destroyed) return;
         this.#setBusy(true);
         this.view.setPublishedMapSaving(true);
         try {
-            const view = { ...this.#snapshotCurrentView(), visitorControls };
+            const choices = [];
+            const snapshot = this.#snapshotCurrentView(choices);
+            const view = this.#publicationView(snapshot, choices.filter(row => row.session), selectedLayers, visitorControls);
             const sharing = await this.#reviewSharing(view, true);
             if (sharing === null) {
                 this.view.showPublishedMapEditStatus("Sharing review cancelled.");
@@ -315,6 +327,14 @@ export class SavedMapViewController {
             const saved = await this.publicationApi.update(this.namedMapSlug, {
                 ...fields, view, revision: this.editRevision, sharing,
             });
+            for (const choice of choices.filter(row => row.session)) {
+                const index = view.layers.findIndex(layer => layer.pinId === choice.id);
+                if (index >= 0 && saved.view.layers[index]?.pinId) {
+                    choice.pin.pinId = saved.view.layers[index].pinId;
+                    choice.pin.shared = true;
+                }
+            }
+            this.refreshEditorPins();
             this.editRevision = saved.revision;
             this.applyMapHeading(saved.title, saved.subtitle);
             this.view.showPublishedMapEditor(saved, true, this.editorModelRequest);
@@ -712,7 +732,10 @@ export class SavedMapViewController {
      * @throws {Error} If the source owner's saved state cannot be exported.
      */
     #exportRetainedLayer(record) {
-        const layer = this.exportTemporal(record) ?? (record.entry.item === null
+        const pin = this.pinForRecord(record);
+        const layer = pin ? {pinId: pin.pinId, visible: record.entry.visible, opacity: record.entry.opacity,
+            ...(record.entry.customName ? {customName: record.entry.customName} : {}),
+            style: record.adapter.exportSavedState(record)} : this.exportTemporal(record) ?? (record.entry.item === null
             ? this.exportUpload(record) ?? this.exportArtifact(record) ?? this.exportDrawing(record) ?? this.exportAnnotation(record)
             : this.#exportCatalogLayer(record));
         if (layer === null) return null;
@@ -724,25 +747,75 @@ export class SavedMapViewController {
             ...(record.entry.legendIncluded === false ? {legendIncluded: false} : {})};
     }
 
+    /** Offer newly captured layers for explicit inclusion when editing an existing map.
+     * @return {void}
+     */
+    refreshEditorPins() {
+        if (!this.editPublishedMap) return;
+        const choices = [];
+        for (const record of this.mapLayers.retainedRecords) {
+            const pin = this.pinForRecord(record);
+            if (pin && !pin.shared) choices.push({id: pin.pinId, name: record.entry.label, session: true,
+                detail: pin.metadata.detail, thumbnail: this.thumbnail(record)});
+        }
+        this.view.showEditorPins?.(choices);
+    }
+
+    /** Select the exact layers reviewed and sent to storage. Unchecked pins stay private.
+     * @param {Object} snapshot Captured map with all available layers.
+     * @param {Object[]} choices Selectable rows indexed into the captured map.
+     * @param {string[]|undefined} selected Checked identities, or defaults for a headless client.
+     * @param {Object} visitorControls Visitor options submitted with this map.
+     * @return {Object} Map document in its original drawing order.
+     */
+    #publicationView(snapshot, choices, selected, visitorControls) {
+        const rows = new Map(choices.map(row => [row.index, row]));
+        const layers = snapshot.layers.flatMap((layer, index) => {
+            const row = rows.get(index);
+            if (!row) return [layer];
+            if (!(selected?.includes(row.id) ?? !row.session)) return [];
+            return [row.session ? {...layer, visible: true} : layer];
+        });
+        return {...snapshot, layers, visitorControls};
+    }
+
     /**
      * Capture layer identifiers and map appearance in drawing order.
      * Every exported layer records whether its card is Catalog or Custom.
      * Upload references grant no access; GeoPackage contents and browser credentials are excluded.
      *
+     * @param {Object[]|null} [choices] Collect publication rows and include session pins only for explicit review.
      * @return {Readonly<Object>} Validated portable map document.
      * @throws {Error} If a layer cannot be exported or the saved document is invalid.
      */
-    #snapshotCurrentView() {
+    #snapshotCurrentView(choices = null) {
         const records = this.mapLayers.retainedRecords;
         const viewport = this.viewport.snapshot();
-        const layers = records.map(record => this.#exportRetainedLayer(record));
-        const retainedLayers = layers.filter(layer => layer !== null);
-        const sourceOrigins = new Set(retainedLayers.some(layer => layer.uploadId || layer.runArtifact || layer.sharedAnnotation || layer.drawingLayerId) ? [this.viewerOrigin] : []);
+        const retainedLayers = [];
+        for (const record of records) {
+            const pin = this.pinForRecord(record);
+            const session = Boolean(pin && !pin.shared);
+            if (session && !choices) continue;
+            const layer = this.#exportRetainedLayer(record);
+            if (!layer) continue;
+            if (choices && layer.style?.kind === "raster") {
+                const index = retainedLayers.length;
+                choices.push({id: pin?.pinId ?? "raster-" + index, index, session, pin, name: record.entry.label,
+                    detail: pin?.metadata.detail ?? (layer.temporalSource ? "Live timeline" : layer.visible ? "Raster" : "Raster · Hidden"),
+                    thumbnail: this.thumbnail(record)});
+            }
+            retainedLayers.push(layer);
+        }
+        const sourceOrigins = new Set(retainedLayers.some(layer => layer.pinId || layer.uploadId || layer.runArtifact || layer.sharedAnnotation || layer.drawingLayerId) ? [this.viewerOrigin] : []);
         for (const entry of this.unavailableLayers) {
-            if (entry.layer.uploadId || entry.layer.runArtifact || entry.layer.drawingLayerId) sourceOrigins.add(entry.origin);
+            if (entry.layer.pinId || entry.layer.uploadId || entry.layer.runArtifact || entry.layer.drawingLayerId) sourceOrigins.add(entry.origin);
         }
         if (sourceOrigins.size > 1) throw new Error("This map includes layers linked to different EOLab sites. Open Unavailable layers and remove those saved layers, or remove this site's linked layers before saving.");
-        for (const entry of this.unavailableLayers) retainedLayers.splice(Math.min(entry.index, retainedLayers.length), 0, structuredClone(entry.layer));
+        for (const entry of this.unavailableLayers) {
+            const index = Math.min(entry.index, retainedLayers.length);
+            for (const row of choices ?? []) if (row.index >= index) row.index++;
+            retainedLayers.splice(index, 0, structuredClone(entry.layer));
+        }
         return createSavedMapView({
             viewer: {
                 version: this.viewerVersion,
@@ -942,6 +1015,10 @@ export class SavedMapViewController {
             restore = this.restoreArtifact;
             label = layer.customName ?? "Private run result";
             sourceLabel = "Private run results";
+        } else if (layer.pinId) {
+            restore = this.restorePin;
+            label = layer.customName ?? "Pinned raster";
+            sourceLabel = "Pinned layers";
         } else if (layer.temporalSource) {
             restore = this.restoreTemporal;
             label = layer.customName ?? layer.temporalSource.variable;

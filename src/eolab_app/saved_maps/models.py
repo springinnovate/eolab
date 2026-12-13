@@ -141,6 +141,18 @@ class MapTemporalLayer(MapDocumentPart):
     style: MapRasterStyle
 
 
+class MapPinnedLayer(MapDocumentPart):
+    """A static raster whose ownership and provenance reside in the pin catalog."""
+
+    pinId: str = Field(pattern=r"^[a-f0-9]{32}$")
+    customName: Title | None = None
+    isCustom: bool = False
+    visible: bool
+    legendIncluded: bool = True
+    opacity: Annotated[float, Field(ge=0, le=1)]
+    style: MapRasterStyle
+
+
 class MapUploadLayer(MapStyledLayer):
     """One raster or polygon upload view, without access credentials or data.
 
@@ -388,6 +400,7 @@ class SavedMapView(MapDocumentPart):
         | MapVectorArtifactLayer
         | MapAnnotationLayer
         | MapTemporalLayer
+        | MapPinnedLayer
         | MapDrawingLayer
     ]
 
@@ -432,7 +445,7 @@ class SavedMapView(MapDocumentPart):
         view_ids = [
             layer.filterViewId
             for layer in self.layers
-            if not isinstance(layer, MapTemporalLayer) and layer.filterViewId is not None
+            if not isinstance(layer, (MapTemporalLayer, MapPinnedLayer)) and layer.filterViewId is not None
         ]
         if len(set(view_ids)) != len(view_ids):
             raise ValueError("Each polygon view in a saved map needs its own ID.")
