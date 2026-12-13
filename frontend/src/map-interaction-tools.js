@@ -54,6 +54,8 @@ export class MapInteractionTools {
         this.editing = editing;
         this.generation = 0;
         this.targetSignature = null;
+        /** @type {string|null} User-picked layer, including an intentionally hidden one. */
+        this.chosenLassoKey = null;
         this.stroke = null;
         /** @type {string|null} View whose completed lasso the outlines represent. */
         this.outlineViewKey = null;
@@ -195,19 +197,12 @@ export class MapInteractionTools {
         }
     }
 
-    /** Apply a map mode, favoring a visible layer when starting a lasso without retained results.
+    /** Apply the allowed mode to the map and inform composition which actions can run.
      * @param {MapMode} mode Available mode to present, including during drawing suspension.
      * @return {void}
      */
     #activateMode(mode) {
         if (mode !== this.mode || this.editing) this.#cancelLassoWork();
-        if (mode === 'lasso' && this.mode !== 'lasso' && !this.display) {
-            const visible = this.targets.find(target => target.visible);
-            if (visible && !this.targets.some(target => target.key === this.layerSelect.value && target.visible)) {
-                this.layerSelect.value = visible.key;
-                this.refresh();
-            }
-        }
         this.mode = mode;
         const { rasterValues, featurePicking } = this.availability;
         this.resumeButton.hidden = mode === 'lasso' || !this.availability.lasso;
@@ -253,7 +248,8 @@ export class MapInteractionTools {
         this.#activateMode(this.mode);
     }
 
-    /** Refresh layer choices, cancel obsolete gestures and show outlines for visible views.
+    /** Refresh the lasso picker as layers load, preserving explicit choices, gestures and results.
+     * Prefer a visible default even when a hidden drawing is the first layer restored.
      * @return {void}
      */
     refresh() {
@@ -263,9 +259,13 @@ export class MapInteractionTools {
             const option = this.document.createElement('option'); option.value = target.key; option.textContent = target.label; return option;
         });
         this.layerSelect.replaceChildren(...options);
-        if (this.targets.some(target => target.key === previous)) this.layerSelect.value = previous;
+        const retained = this.targets.find(target => target.key === previous);
+        if (!retained) this.chosenLassoKey = null;
+        const keepTarget = retained && (retained.visible || retained.key === this.chosenLassoKey ||
+            this.display || this.stroke || this.abort);
+        const target = keepTarget ? retained : this.targets.find(item => item.visible) ?? retained ?? this.targets[0];
+        if (target) this.layerSelect.value = target.key;
         this.layerSelect.disabled = this.editing || !this.targets.length;
-        const target = this.targets.find(value => value.key === this.layerSelect.value);
         this.filterContext.hidden = !target?.filtered;
         this.controls['layer-name'].textContent = target?.label ?? 'Add a vector layer';
         this.controls['layer-icon'].setAttribute('d', LAYER_ICONS[target?.geometryKind] ?? LAYER_ICONS.polygon);
@@ -290,6 +290,7 @@ export class MapInteractionTools {
         const target = this.targets.find(item => item.key === key);
         if (!target || this.editing || this.mode !== 'lasso') return;
         this.#cancelLassoWork();
+        this.chosenLassoKey = key;
         this.layerSelect.value = key;
         this.operation = 'replace';
         this.refresh();

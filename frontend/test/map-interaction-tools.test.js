@@ -190,6 +190,11 @@ test('lasso starts on a visible layer and respects an explicit hidden choice dur
     h.tools.refresh();
     h.tools.requestMode('lasso');
     assert.equal(h.select.value, roads.key);
+    const restoring = fixture();
+    restoring.tools.requestMode('lasso');
+    restoring.setTargets([hidden, roads]);
+    restoring.tools.refresh();
+    assert.equal(restoring.select.value, roads.key, 'Visible layers can finish loading after Lasso opens');
     h.tools.chooseLassoTarget(hidden.key);
     h.tools.refresh();
     assert.equal(h.select.value, hidden.key);
