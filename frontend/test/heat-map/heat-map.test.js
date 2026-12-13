@@ -1,4 +1,5 @@
 import test from "node:test";
+import {setImmediate as nextTurn} from "node:timers/promises";
 import assert from "node:assert/strict";
 import {calculateHeatCounts, classifyHeatCounts, heatCutoff, heatMapSubmission, heatMapStyle} from "../../src/heat-map/heat-map-calculation.js";
 import {HeatMapController} from "../../src/heat-map/heat-map-controller.js";
@@ -9,7 +10,19 @@ const stats = {validSampleCount:5, sampleMinimum:0, sampleMaximum:100, percentil
     histogram:{edges:[0,100],counts:[5]}};
 const viewport = {bounds:{west:0,south:0,east:1,north:1},pixelSize:250};
 const model = {id:"raster-calculator",version:"1.0.0",definitionSha256:"a".repeat(64)};
-const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
+
+/** Control heat map deadlines while letting histogram and calculator promises settle.
+ * @param {import("node:test").TestContext} t Test that owns the clock.
+ * @return {() => Promise<void>} Advance one calculator debounce after pending reads finish.
+ */
+function startHeatMapClock(t) {
+    t.mock.timers.enable({apis: ["Date", "setTimeout"], now: 1_800_000_000_000});
+    return async () => {
+        await nextTurn();
+        t.mock.timers.tick(200);
+        await nextTurn();
+    };
+}
 
 test("24 cutoff comparisons preserve absolute values, direction, and all sources on the map grid", () => {
     const rows=Array.from({length:24},(_,i)=>({source:source(i),cutoff:i===3?-5:i,atMost:i===23}));
@@ -38,7 +51,8 @@ test("24 cutoff comparisons preserve absolute values, direction, and all sources
     assert.deepEqual(heatMapStyle(1,0).style.categories.map(c=>c.value),[0,1]);
 });
 
-test("only the latest calculation paints, minimum changes reuse the result, and exit restores the ordinary map",async()=>{
+test("only the latest calculation paints, minimum changes reuse the result, and exit restores the ordinary map", async t => {
+    const settle = startHeatMapClock(t);
     const submissions=[],pending=[],drawn=[],released=[],reads=[],modeChanges=[];
     const api={discoverModels: async()=>[model],submitModelRun: req=>{submissions.push(req);return new Promise(done=>pending.push(done));},
         deleteModelRun: async id=>released.push(id)};
@@ -47,41 +61,42 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
     c.setAvailable(true);
     c.setLayers(Array.from({length:24},(_,i)=>({key:"k"+i,source:source(i),label:"Layer "+i,visible:false})));
     c.setPanel(true);
-    await pause(240);assert.equal(reads.length,24);assert.equal(submissions.length,1);
-    c.edit("overall",50);c.edit("overall",95);await pause(240);
+    await settle();assert.equal(reads.length,24);assert.equal(submissions.length,1);
+    c.edit("overall",50);c.edit("overall",95);await settle();
     assert.ok(Number.isFinite(c.updateStartedAt));assert.equal(c.lastUpdateMs,null);
     assert.equal(submissions.length,2);assert.match(submissions[1].inputs.calculation.expression,/r23>=95/);
     const finish=(i,id)=>pending[i]({status:"ready",jobId:id,artifacts:{files:[{artifactId:"a",role:"result",mediaType:"image/tiff"}]}});
-    finish(1,"new"); await pause(1);
+    finish(1,"new"); await nextTurn();
     const duration=c.lastUpdateMs;
     assert.ok(Number.isFinite(duration));assert.equal(c.updateStartedAt,null);
-    finish(0,"obsolete");await pause(1);
+    finish(0,"obsolete");await nextTurn();
     assert.equal(drawn.at(-1)[0].layerName,"new");assert.deepEqual(released,["obsolete"]);
-    c.edit("minimum",5);await pause(1);
+    c.edit("minimum",5);await nextTurn();
     const styled=drawn.at(-1)[0];
     assert.equal(styled.layerName,"new");
     assert.deepEqual(styled.styleDefinition.categories.map(r=>r.value),Array.from({length:20},(_,i)=>i+5));
     assert.equal(styled.styleDefinition.unmapped.opacity,0);
     const paints=drawn.length;
-    c.edit("minimum",5);await pause(1);
+    c.edit("minimum",5);await nextTurn();
     assert.equal(drawn.length,paints,"releasing the slider after a pause must not request the same tiles twice");
-    c.setPanel(false);assert.equal(c.active,true);c.edit("minimum","all");await pause(1);
+    c.setPanel(false);assert.equal(c.active,true);c.edit("minimum","all");await nextTurn();
     assert.deepEqual(modeChanges,[true],"Hiding the heat controls keeps the data workspace locked");
     assert.deepEqual(drawn.at(-1)[0].styleDefinition.categories.map(r=>r.value),[24]);assert.equal(submissions.length,2);
     assert.equal(c.lastUpdateMs,duration);
-    c.exit();await pause(1);assert.equal(drawn.at(-1),null);assert.deepEqual(released,["obsolete","new"]);
+    c.exit();await nextTurn();assert.equal(drawn.at(-1),null);assert.deepEqual(released,["obsolete","new"]);
     assert.equal(c.overall,95);
     assert.equal(c.lastUpdateMs,null);
     assert.deepEqual(modeChanges,[true,false]);
 });
 
-test("missing source statistics wait for the layer or an explicit value; no partial heat map is submitted",async()=>{
+test("missing source statistics wait for the layer or an explicit value; no partial heat map is submitted", async t => {
+    const settle = startHeatMapClock(t);
     const submitted=[], visible=[];
     const c=new HeatMapController({api:{discoverModels:async()=>[model],submitModelRun:async req=>{submitted.push(req);throw Error("stop");}},
         view:{render(){}},viewport:()=>viewport,loadStatistics:async()=>{throw Error("Source unavailable");},display:x=>visible.push(x)});
     c.setAvailable(true);c.setLayers([{key:"k",label:"Flood",source:source(0)}]);c.setPanel(true);
-    await pause(230);assert.equal(submitted.length,0);assert.match(c.message,/Source unavailable/);
-    c.edit("marker",0,"k");await pause(240);assert.equal(submitted.length,1);assert.match(submitted[0].inputs.calculation.expression,/r0>=0/);
+    await settle();assert.equal(submitted.length,0);assert.match(c.message,/Source unavailable/);
+    c.edit("marker",0,"k");await settle();assert.equal(submitted.length,1);assert.match(submitted[0].inputs.calculation.expression,/r0>=0/);
     c.edit("included",false,"k");assert.equal(c.active,true);assert.deepEqual(visible.at(-1),[]);
     c.setAvailable(false);assert.equal(c.active,false); assert.equal(visible.at(-1),null);
 });
@@ -137,7 +152,7 @@ test("a 300-layer count retires partial runs and GeoServer receives one category
  * Public interactions and observable work.
  */
 function navigationFixture(t, count = 24) {
-    t.mock.timers.enable({apis: ["Date", "setTimeout"], now: 1_800_000_000_000});
+    const settle = startHeatMapClock(t);
     const requests = [], frames = [], retired = [];
     const pixelSize = 2 * Math.PI * 6378137 / 65536;
     const home = {pixelSize, bounds: {west: 0.1, east: 4.5, south: 0.1, north: 4.5}};
@@ -169,12 +184,6 @@ function navigationFixture(t, count = 24) {
     controller.setLayers(Array.from({length: count}, (_, i) => ({key: String(i), source: source(i)})));
     controller.enter();
     t.after(() => controller.exit());
-    /** Let histogram reads finish and advance past the calculator debounce. @return {Promise<void>} */
-    async function settle() {
-        await new Promise(setImmediate);
-        t.mock.timers.tick(200);
-        await new Promise(setImmediate);
-    }
     /** Navigate and wait for the new selection. @param {Object} next New viewport. @return {Promise<void>} */
     async function move(next) {
         view = next;
@@ -354,21 +363,27 @@ test("a 300-layer return visit reuses both the numeric counts and the display ca
     assert.equal(new Set(retired).size, requests.length);
 });
 
-test("a result kept for 60 days stays visible when its lifetime exceeds the browser's timer range", async () => {
-    const id = "a".repeat(32), artifactId = "b".repeat(32);
-    const job = {status: "ready", jobId: id, expiresAt: new Date(Date.now() + 60 * 86400000).toISOString(),
-        artifacts: {files: [{role: "result", mediaType: "image/tiff", artifactId}]}};
-    const api = {discoverModels: async () => [model], submitModelRun: async () => job, deleteModelRun: async () => {}};
-    const shown = [];
-    const controller = new HeatMapController({api, view: {render() {}}, viewport: () => viewport,
-        loadStatistics: async () => stats, publish: async () => ({layerName:"count"}), prepare: async () => {},
-        display: layers => shown.push(layers)});
-    try {
-        controller.setAvailable(true);
-        controller.setLayers([{key:"rain", source:source(0), label:"Rain"}]);
-        controller.setPanel(true);
-        await pause(250);
-        assert.equal(controller.message, "Heat map up to date");
-        assert.equal(shown.at(-1)[0].layerName, "count");
-    } finally { controller.exit(); }
+test("a result kept for 60 days stays visible when its lifetime exceeds the browser's timer range", async t => {
+    const {controller, frames, options, retired, settle} = navigationFixture(t, 1);
+    const timerLimit = 2_147_483_647;
+    options.expiresIn = 60 * 86_400_000;
+    const schedule = t.mock.method(globalThis, "setTimeout");
+    await settle();
+    const original = frames.at(-1);
+    assert.equal(original.length, 1);
+    assert.equal(controller.message, "Heat map up to date");
+
+    for (let remaining = options.expiresIn; remaining > timerLimit; remaining -= timerLimit) {
+        assert.equal(schedule.mock.calls.at(-1).arguments[1], timerLimit);
+        t.mock.timers.tick(timerLimit);
+        await nextTurn();
+        assert.deepEqual(frames.at(-1), original);
+        assert.deepEqual(retired, []);
+    }
+    t.mock.timers.tick(options.expiresIn % timerLimit - 1);
+    assert.deepEqual(frames.at(-1), original);
+    t.mock.timers.tick(1);
+    assert.deepEqual(frames.at(-1), []);
+    assert.deepEqual(retired, original);
+    assert.match(controller.message, /expired/);
 });

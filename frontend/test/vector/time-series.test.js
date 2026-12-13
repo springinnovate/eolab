@@ -397,7 +397,8 @@ test("a missing feature location is reported beside the reading and another feat
   controller.destroy();
 });
 
-test("a slow previous zoom cannot label the next feature as still being located", async () => {
+test("a slow previous zoom cannot label the next feature as still being located", async t => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
   let finish;
   const {controller,documentContext:doc} = fixture(() => new Promise(resolve => { finish = resolve; }));
   try {
@@ -408,7 +409,9 @@ test("a slow previous zoom cannot label the next feature as still being located"
     points[0].click();
     doc.querySelector("#zoom-vector-time-series-feature").click();
     points[2].click();
-    await new Promise(resolve => setTimeout(resolve, 260));
+    await nextTurn();
+    t.mock.timers.tick(220);
+    await nextTurn();
     assert.equal(compareControl(doc,"selection-text").textContent, "");
   } finally {
     finish?.(false);

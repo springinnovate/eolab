@@ -3241,7 +3241,8 @@ test("a drawing masks both histogram modes and clearing it does not sample the w
     h.controlsView.handlers.onClearSampleWindow();
 });
 
-test('a late histogram cannot overwrite another layer editor or an edited range', async () => {
+test('a late histogram cannot overwrite another layer editor or an edited range', async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
     const pending = createDeferred();
     const h = visibleLayerFixture(item => item.id.endsWith('later')
         ? pending.promise : Promise.resolve(createLayerStatistics(item)));
@@ -3257,7 +3258,9 @@ test('a late histogram cannot overwrite another layer editor or an edited range'
     await flushPromises();
     assert.equal(h.controlsView.style.minimum, -2);
     h.mapLayers.removeKey(firstKey);
-    await new Promise(resolve => setTimeout(resolve, 180));
+    await flushPromises();
+    t.mock.timers.tick(200);
+    await flushPromises();
     assert.notEqual(h.mapLayers.snapshots()[0].legend.labels[0], -2);
     h.destroy();
 });
