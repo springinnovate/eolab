@@ -1069,9 +1069,9 @@ test("compact rows expose Zoom directly and open the same layer actions from the
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const raster = {...LAYERS[0], datasetKind: "raster", capabilities: {calculations: true}, legend: {kind: "fixed", label: "Raster"}};
   const vector = {...LAYERS[1], datasetKind: "vector", capabilities: undefined, canFilter: true, canEditFieldDisplay: true, visible: false};
-  const opened = [], removals = [];
+  const opened = [], removals = [], downloads = [];
   view.bind({onInfo: layer => opened.push(layer.key), onEditFieldDisplay: key => opened.push(key),
-    onRemove: key => removals.push(key)});
+    onDownload: key => downloads.push(key), onRemove: key => removals.push(key)});
   view.render([raster, vector], null);
   const [rasterRow, vectorRow] = view.list.children;
   for (const row of [rasterRow, vectorRow]) {
@@ -1125,7 +1125,10 @@ test("compact rows expose Zoom directly and open the same layer actions from the
   assert.equal(actionControl(rasterRow, "info").textContent, "Layer details");
   assert.equal(actionControl(rasterRow, "style").textContent, "Style", "layers without a swatch keep a visible Style action");
   assert.equal(actionControl(vectorRow, "info").textContent, "Layer details");
-  assert.throws(() => actionControl(vectorRow, "download"), /expected one download/);
+  const download = actionControl(vectorRow, "download");
+  assert.equal(download.textContent, "Download");
+  assert.match(download.getAttribute("aria-label"), /Download vector/);
+  assert.ok(!download.getAttribute("aria-haspopup"));
   actionControl(vectorRow, "name").dispatchEvent(new Event("click"));
   assert.equal(elementsByClass(rasterRow, "map-layer-details")[0].hidden, true);
   assert.equal(actionControl(rasterRow, "name").getAttribute("aria-expanded"), "false");
@@ -1136,6 +1139,10 @@ test("compact rows expose Zoom directly and open the same layer actions from the
   editor.dispatchEvent(new Event("click"));
   assert.deepEqual(opened, [raster.key, vector.key, vector.key]);
   assert.throws(() => actionControl(rasterRow, "edit-field-display"));
+  download.dispatchEvent(new Event("click"));
+  assert.deepEqual(downloads, [vector.key]);
+  view.render([{...vector, filterActive: true}], null);
+  assert.equal(actionControl(view.list.children[0], "download").textContent, "Download entire layer");
 });
 
 test("More shares the chosen catalog view, temporal observation or drawing and omits private sources", () => {

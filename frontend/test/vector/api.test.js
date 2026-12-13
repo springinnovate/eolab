@@ -7,6 +7,7 @@ import {
     classifyVectorNumbers,
     countVectorFilter,
     describeVectorArtifact,
+    downloadVectorLayer,
     getVectorFieldValues,
     getVectorFilterExtent,
     getVectorLayerStatistics,
@@ -20,6 +21,35 @@ import {
 const VECTOR_ITEM = Object.freeze({
     collection: "eolab-mounted-vectors",
     id: "geopackage-0123456789abcdef01234567",
+});
+
+test("vector downloads use the original layer and private credentials even in a filtered view", async () => {
+    const mime = "application/geopackage+sqlite3";
+    const signal = new AbortController().signal;
+    for (const identity of [
+        {collectionId: VECTOR_ITEM.collection, itemId: VECTOR_ITEM.id, assetKey: "data"},
+        {uploadId: "a".repeat(32)},
+        {kind: "runArtifact", jobId: "b".repeat(32), artifactId: "c".repeat(32)},
+    ]) {
+        const layer = {...identity, layerName: "sites"};
+        const blob = await downloadVectorLayer({...layer, filter: {rules: [{field: "x"}]},
+            calculatedFields: [{name: "twice", expression: "'x' * 2"}]}, signal, async (url, options) => {
+            assert.equal(url, "/api/vector-sampling/download");
+            assert.equal(options.method, "POST");
+            assert.equal(options.signal, signal);
+            assert.equal(options.credentials, "same-origin");
+            assert.equal(options.cache, "no-store");
+            assert.equal(options.headers.Accept, mime);
+            assert.equal(options.headers["X-EOLab-Uploads"], identity.uploadId ? "1" : undefined);
+            assert.equal(options.headers["X-EOLab-Processing"], identity.jobId ? "1" : undefined);
+            assert.deepEqual(JSON.parse(options.body), {...layer, filter: {}});
+            return new Response("geopackage", {headers: {"Content-Type": mime}});
+        });
+        assert.equal(await blob.text(), "geopackage");
+        await assert.rejects(downloadVectorLayer(layer, signal, async () =>
+            Response.json({detail: "The layer exceeds the 1 GB limit."}, {status: 413})), /1 GB/);
+        await assert.rejects(downloadVectorLayer(layer, signal, async () => new Response("html")), /GeoPackage/);
+    }
 });
 
 test("selected attributes preserve exact IDs, missing values and private ownership", async () => {
