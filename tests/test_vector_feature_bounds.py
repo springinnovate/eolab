@@ -352,16 +352,15 @@ def test_inspection_retains_feature_bounds_and_requested_attributes(
         assert captured[0]["buffer"] == "8"
         assert ("cql_filter" in captured[0]) == filtered
         assert response.headers["x-content-type-options"] == "nosniff"
-        untrusted = {**query, "info_format": "application/vnd.eolab.feature-info+json"}
-        assert browser.post("/geoserver/eolab/wms", data=untrusted).status_code == 400
-        invalid_flag = {**query, "vector_feature_bounds": "false"}
-        assert (
-            browser.post("/geoserver/eolab/wms", data=invalid_flag).status_code == 400
-        )
-        custom_options = {**query, "format_options": "eolabProperties:anything"}
-        assert (
-            browser.post("/geoserver/eolab/wms", data=custom_options).status_code == 400
-        )
+        # The proxy rejects these requests before it can see the native MIME type.
+        if not separator:
+            for invalid in (
+                {"info_format": "application/vnd.eolab.feature-info+json"},
+                {"vector_feature_bounds": "false"},
+                {"format_options": "eolabProperties:anything"},
+            ):
+                denied = browser.post("/geoserver/eolab/wms", data={**query, **invalid})
+                assert denied.status_code == 400, invalid
         assert len(captured) == 1
     asyncio.run(client.aclose())
 
