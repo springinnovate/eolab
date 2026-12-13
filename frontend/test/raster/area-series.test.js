@@ -27,8 +27,6 @@ const box = west => ({kind:"selectedArea",selectedBounds:{west,south:0,east:west
 const source = id => ({key:id,label:"Raster "+id,item:{collection:"catalog",id},visible:true});
 /** @return {Promise<void>} Drain queued lifecycle callbacks. */
 const flush = async () => { for (let i=0;i<120;i++) await Promise.resolve(); };
-/** @return {{promise:Promise,resolve:Function,reject:Function}} Controllable transport response. */
-const deferred = () => { let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject}; };
 
 /** Exercise independent calculation requests and their shared observer against a controlled Processing API.
  * @param {Object} [overrides={}] API fault injection.
@@ -283,7 +281,7 @@ test("accepting polygon features automatically starts recoverable background wor
 });
 
 test("changing area mode cancels polygon selection and ignores its late reply", async () => {
-    const read = deferred();
+    const read = Promise.withResolvers();
     let sampling, signal;
     const h = fixture({}, new Map(), (choice, explicit) => {
         if (!explicit) return;
@@ -513,7 +511,7 @@ test("a waiting Sum plot shows raster stack progress until its first result arri
 test("each raster finishes its box statistics independently of slower preview reads", async () => {
     const previews = new Map();
     const h = fixture({readBoxPreview(source) {
-        const reply = deferred();
+        const reply = Promise.withResolvers();
         previews.set(source.key, reply);
         return reply.promise;
     }});
@@ -941,7 +939,7 @@ test("all statistics keep identities and raster positions through out-of-order r
 });
 
 test("later raster can finish while the first raster's submission response is still in flight",async()=>{
-    const h=fixture(), gate=deferred(), submit=h.api.submitCalculation;
+    const h=fixture(), gate=Promise.withResolvers(), submit=h.api.submitCalculation;
     h.api.submitCalculation=async intent=>{
         const result=await submit(intent);
         if(intent.source.itemId==="1")await gate.promise;
@@ -1444,7 +1442,7 @@ test("zooming to filtered features preserves statistics inputs and rejects obsol
 test("sampling-box statistics share a preview and automatically refine only estimates", async () => {
     const reads = [];
     const h = fixture({readBoxPreview(source, box, statistics, signal) {
-        const reply = deferred();
+        const reply = Promise.withResolvers();
         reads.push({source, box, statistics, signal, reply});
         return reply.promise;
     }});
@@ -1487,7 +1485,7 @@ test("sampling-box statistics share a preview and automatically refine only esti
 
 test("exact statistics show each band unit in Values and CSV after a slow preview or retry", async () => {
     const units = new Map([["estimated", "m"], ["pending", "K"], ["failed", "mg/kg"], ["unitless", null]]);
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     let failed = true;
     const unavailable = {method: "unavailable", values: Array(3).fill({value: null, unit: null})};
     const h = fixture({readBoxPreview: async source => {
@@ -1609,7 +1607,7 @@ test("duplicate views share a raster preview while maximum runs exactly and retr
 test("moving the box and leaving Raster statistics cancel pending reads and submitted exact jobs", async () => {
     const reads = [];
     const h = fixture({readBoxPreview(source, box, statistics, signal) {
-        const reply = deferred(); reads.push({box, signal, reply}); return reply.promise;
+        const reply = Promise.withResolvers(); reads.push({box, signal, reply}); return reply.promise;
     }});
     /** @param {number} longitude Placed box center in degrees. @return {Object} Sampling area for the map click. */
     const selection = longitude => ({kind: "samplingBox", samplingBox: {center: {longitude, latitude: 42}, sideLengthKm: 1000}});
@@ -1641,7 +1639,7 @@ test("moving the box and leaving Raster statistics cancel pending reads and subm
 });
 
 test("reload finishes cancelling a box submission whose acceptance arrived after leaving", async () => {
-    const accepted = deferred();
+    const accepted = Promise.withResolvers();
     const h = fixture({readBoxPreview: async () => ({method: "estimated", values: [{value: 1, unit: "m"}, {value: 20, unit: "%"}]})});
     const submit = h.api.submitCalculation;
     h.api.submitCalculation = async request => { const job = await submit(request); await accepted.promise; return job; };
@@ -1700,7 +1698,7 @@ test("visible duplicate, empty and outside rasters keep their own results beside
 });
 
 test("a single box shows measured reading progress and an ETA only after blocks advance", async () => {
-    const preview = deferred();
+    const preview = Promise.withResolvers();
     const h = fixture({readBoxPreview: () => preview.promise});
     const c = samplingComposition(h);
     try {

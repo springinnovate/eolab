@@ -9,16 +9,6 @@ import {
 } from "../../src/raster/value-format.js";
 import { MOUNTED_GEOTIFF_ITEM } from "../../test-support/raster/fixtures.js";
 
-function createDeferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
-
 function participant(key, axis = null) {
   return {
     key,
@@ -39,7 +29,7 @@ test("point samples run concurrently and publish immutable ordered results", asy
   const snapshots = [];
   const controller = new RasterPointSamplesController(
     (item, point, signal) => {
-      const deferred = createDeferred();
+      const deferred = Promise.withResolvers();
       requests.push({ deferred, item, point, signal });
       return deferred.promise;
     },
@@ -115,7 +105,7 @@ test("a newer click aborts and prevents stale results from repainting", async ()
   const layer = participant("temperature");
   const controller = new RasterPointSamplesController(
     (_item, point, signal) => {
-      const deferred = createDeferred();
+      const deferred = Promise.withResolvers();
       requests.push({ deferred, point, signal });
       return deferred.promise;
     },

@@ -46,9 +46,7 @@ function vector(id, eligible = true, reason = null) {
  * Promise and settlement callbacks.
  */
 function deferred() {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
+  return Promise.withResolvers();
 }
 
 /** DOM node supporting the native events and properties used by Catalog actions. */

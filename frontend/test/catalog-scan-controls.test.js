@@ -3,13 +3,6 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { CatalogScanControls } from "../src/catalog-scan-controls.js";
 
-/** @return {{promise: Promise<*>, resolve: Function, reject: Function}} Controllable transport result. */
-function deferred() {
-    let resolve, reject;
-    const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-    return { promise, resolve, reject };
-}
-
 /** @return {Promise<void>} Flush asynchronous fetch/render/timer continuations. */
 async function settle() {
     for (let index = 0; index < 20; ++index) await Promise.resolve();
@@ -155,7 +148,7 @@ test("an initial completed snapshot does not need a duplicate Catalog refresh", 
 
 for (const status of [202, 409]) {
     test(`an explicit start handles ${status} and fences repeated clicks`, async () => {
-        const post = deferred();
+        const post = Promise.withResolvers();
         const f = fixture([response("not_started"), () => post.promise, response(), response("completed")]);
         await f.controls.observe();
         const start = f.controls.startScan();
@@ -185,7 +178,7 @@ test("an uncertain start offers status recovery without automatically resubmitti
 
 for (const outcome of ["success", "failure"]) {
     test(`a replaced response's late ${outcome} cannot render or schedule retries`, async () => {
-        const old = deferred();
+        const old = Promise.withResolvers();
         const f = fixture([() => old.promise, response("completed", "new-scan")]);
         const first = f.controls.observe();
         await f.controls.observe();
@@ -215,7 +208,7 @@ test("status timeout aborts the read and enters bounded retry", async () => {
 });
 
 test("pagehide aborts and clears timers; bfcache restore resumes status rather than POST", async () => {
-    const old = deferred();
+    const old = Promise.withResolvers();
     const f = fixture([() => old.promise, response("failed")]);
     const reading = f.controls.observe();
     f.window.dispatchEvent(new Event("pagehide"));
@@ -251,7 +244,7 @@ test("refresh failures have distinct feedback and retry to one successful refres
 });
 
 test("rechecking the same completed scan shares an outstanding refresh", async () => {
-    const refreshing = deferred();
+    const refreshing = Promise.withResolvers();
     const f = fixture([response(), response("completed"), response("completed")], () => refreshing.promise);
     await f.controls.observe();
     await f.tick(750);
@@ -265,7 +258,7 @@ test("rechecking the same completed scan shares an outstanding refresh", async (
 });
 
 test("a paused POST cannot prevent restoration or replace a newer observation", async () => {
-    const oldPost = deferred();
+    const oldPost = Promise.withResolvers();
     const f = fixture([response("not_started"), () => oldPost.promise, response("scanning", "resumed")]);
     await f.controls.observe();
     const starting = f.controls.startScan();
@@ -296,7 +289,7 @@ test("manual recovery clears the scheduled retry and preserves disclosure choice
 });
 
 test("finishing recovery does not steal focus after the user selects another control", async () => {
-    const refresh = deferred();
+    const refresh = Promise.withResolvers();
     const f = fixture([new Error("offline"), response("completed")], () => refresh.promise);
     await f.controls.observe();
     f.element("#retry-scan-status").focus();
