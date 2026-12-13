@@ -614,7 +614,9 @@ class ProcessingWorker:
                 self.jobs.heartbeat, row["id"], attempt, progress
             ):
                 raise ProcessingError(
-                    "job_cancelled", "The calculation stopped before results were saved.", 409
+                    "job_cancelled",
+                    "The calculation stopped before results were saved.",
+                    409,
                 )
 
             def report_verified(count: int) -> None:

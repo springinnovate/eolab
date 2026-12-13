@@ -374,7 +374,9 @@ def compile_expression(text: str, alias: str) -> Node:
         or root.boolean
         or not any(node.op in FUNCTIONS for node in nodes)
     ):
-        raise parser.error("The formula must return one value for the area, for example mean(a)")
+        raise parser.error(
+            "The formula must return one value for the area, for example mean(a)"
+        )
     if not any(node.op == "source" for node in nodes):
         raise parser.error("Use a in the formula to refer to the input raster")
     return root
