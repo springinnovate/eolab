@@ -27,7 +27,6 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
     buildCatalogItemDetails,
-    CatalogFootprintController,
     CatalogResultStream,
     CatalogSearchClient,
     CatalogSearchSyntaxError,
@@ -418,19 +417,6 @@ function initializeRenderingDiagnostics() {
 }
 
 /**
- * Creates a selected or preview Leaflet layer for one STAC Item.
- *
- * @param {Object} item STAC Item.
- * @param {string} visualState Either selected or preview.
- * @return {L.GeoJSON} Leaflet footprint layer.
- */
-function createCatalogFootprintLayer(item, visualState) {
-    return L.geoJSON(item, {
-        style: { className: `catalog-footprint is-${visualState}` }
-    });
-}
-
-/**
  * Loads and validates the catalog's STAC Collections document.
  *
  * @param {string} catalogUrl Browser-facing STAC root URL.
@@ -811,10 +797,6 @@ async function initializeCatalog(
     const catalogUrl = appGlobalConfiguration.catalogUrl.replace(/\/$/, "");
     const resultStream = new CatalogResultStream(
         new CatalogSearchClient(catalogUrl)
-    );
-    const footprintController = new CatalogFootprintController(
-        leafletMap,
-        createCatalogFootprintLayer
     );
     const catalogState = {
         collectionsDocument: null,
@@ -2863,7 +2845,7 @@ async function initializeCatalog(
     }
 
     /**
-     * Clear the selected result, analysis session, footprint, and inspector.
+     * Clear the selected Catalog result, its analysis session and its details.
      *
      * @return {void}
      */
@@ -2875,7 +2857,6 @@ async function initializeCatalog(
         }
         catalogState.selectedButton?.classList.remove("is-selected");
         catalogState.selectedButton?.setAttribute("aria-pressed", "false");
-        footprintController.clear();
         catalogState.selectedButton = null;
         catalogState.selectedItem = null;
         catalogMapActionStatus.textContent = "";
@@ -2890,14 +2871,13 @@ async function initializeCatalog(
     }
 
     /**
-     * Select a result or retained layer, show its footprint until details close, and activate
-     * analysis when it is a Catalog raster.
+     * Show Catalog details without moving the map. Activate analysis for non-temporal rasters.
      *
      * @param {Object} item Catalog Item selected from results or discovery.
      * @param {HTMLElement|null} [requestedButton=null] Optional matching result
      * button when the Item is already present in the current page.
-     * @param {HTMLElement|null} [returnFocusTarget=null] Layer-information opener;
-     * defaults to the matching Catalog result button.
+     * @param {HTMLElement|null} [returnFocusTarget=null] Control to focus on close,
+     * defaulting to the matching Catalog result button.
      * @return {void}
      */
     function selectCatalogItem(item, requestedButton = null, returnFocusTarget = null) {
@@ -2913,7 +2893,6 @@ async function initializeCatalog(
         catalogMapActionStatus.textContent = "";
         itemButton?.classList.add("is-selected");
         itemButton?.setAttribute("aria-pressed", "true");
-        footprintController.select(item);
         renderCatalogItemInspector(
             item,
             catalogState.collectionsDocument?.collections ?? [],
@@ -2928,7 +2907,6 @@ async function initializeCatalog(
         updateCatalogMapAction(item);
         catalogPaneControls.showInspector({
             moveFocus: true, returnFocusTarget: returnFocusTarget ?? itemButton,
-            onDismiss: () => footprintController.clearSelectedFootprint(),
         });
     }
 
@@ -2983,8 +2961,6 @@ async function initializeCatalog(
                 onStyle: item => catalogMapActions.style(item),
                 onZoom: item => catalogMapActions.zoom(item),
                 onReveal: revealCatalogLayer,
-                onPreview: (previewItem) => footprintController.preview(previewItem),
-                onClearPreview: () => footprintController.clearPreview(),
             });
             const itemButton = view.detailsButton;
             catalogState.resultViews.set(getCatalogItemKey(item), view);

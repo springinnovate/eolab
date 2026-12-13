@@ -51,7 +51,7 @@ test("map overlays and inspection surfaces retain contrast contracts", () => {
   );
   assert.match(
     STYLESHEET,
-    /\.catalog-footprint\.is-selected\s*\{[^}]*fill:[^}]*stroke:/s,
+    /\.map-selection-footprint\s*\{[^}]*fill:[^}]*stroke:/s,
   );
   assert.match(STYLESHEET, /\.raster-histogram-bar\.is-hovered/);
   const rasterStyles = readFileSync(new URL("../src/raster/series.css", import.meta.url), "utf8");

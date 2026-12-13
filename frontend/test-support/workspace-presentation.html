@@ -1057,10 +1057,10 @@
         bottom.querySelector(".heat-mode-edit").click();
         result.resolve();
         await publishing.promise;
-        check(!progress.hidden && progress.innerText.includes("Preparing the map layer"), "Report publication progress");
+        check(!progress.hidden && progress.innerText.includes("Updating heat map"), "Report publication progress");
         published.resolve();
         await drawing.promise;
-        check(!progress.hidden && progress.innerText.includes("Drawing the heat map"), "Report tile loading");
+        check(!progress.hidden && progress.innerText.includes("Updating heat map"), "Report tile loading");
         painted.resolve();
         await settleLayout();
         check(progress.hidden && mapOverlay.content === "none", "The finished map must have no progress overlay");
@@ -1082,7 +1082,7 @@
         west = 0.02;
         heat.schedule();
         await settleLayout();
-        check(progress.hidden && submissions === beforePan && top.innerText.includes("Heat map up to date"),
+        check(progress.hidden && submissions === beforePan && top.querySelector(".heat-mode-status").textContent === "",
           "A covered pan keeps the same map without a new calculation");
         west = 0.2;
         heat.schedule();
@@ -1090,14 +1090,14 @@
           top.innerText === bottom.innerText && top.innerText.includes("Loading new areas"),
           "Both bars announce new coverage without shading the existing heat map");
         await settleLayout();
-        check(submissions === beforePan + 1 && top.innerText.includes("Heat map up to date"),
+        check(submissions === beforePan + 1 && top.querySelector(".heat-mode-status").textContent === "",
           "One new strip should finish in a single run");
         check(cities.checked && map.hasLayer(retained.get("Cities")) && !map.hasLayer(retained.get("Rivers")),
           "New heat tiles must preserve the chosen references");
         const shownScale = [...legend.root.querySelectorAll(".map-layer-legend-contents")].find(element => element.checkVisibility());
-        check(!by("heat-map-page").hidden && top.innerText === bottom.innerText && top.innerText.includes("Heat map up to date") &&
-          top.innerText.includes("Last update took"), "Both bars must show the completed cutoff edit");
-        check(shownScale?.querySelector(".map-layer-legend-field").textContent === "Matching layers" &&
+        check(!by("heat-map-page").hidden && top.innerText === bottom.innerText && top.querySelector(".heat-mode-status").textContent === "" &&
+          top.innerText.includes("Last update took"), "Both bars keep the timing and clear the message after the cutoff edit");
+        check(shownScale?.querySelector(".map-layer-legend-field").textContent === "Matching rasters" &&
           shownScale.querySelector(".map-layer-legend-gradient") && !shownScale.querySelector("ul") &&
           [...shownScale.querySelector(".map-layer-legend-values").children].map(label => label.textContent).join(",") === "1,2,3,4" &&
           !legend.chooser.checkVisibility() && !legend.root.innerText.includes("Annual rainfall") && !by("heat-map-key"),
@@ -1123,7 +1123,7 @@
           "A failed edit must keep the previous result and show the full error beside Retry");
         bottom.querySelector(".heat-mode-exit").click();
         check(legend.chooser.checkVisibility() && legend.root.innerText.includes("Annual rainfall") &&
-          !legend.root.innerText.includes("Matching layers"), "Exiting must restore the ordinary layer legend and its choices");
+          !legend.root.innerText.includes("Matching rasters"), "Exiting must restore the ordinary layer legend and its choices");
         check(composites.at(-1).map(layer => layer.layerName).join() === "Rivers" && !map.hasLayer(retained.get("Cities")),
           "Exit must restore the ordinary map without the temporary vector choices");
         vectors.length = 0;
@@ -1135,7 +1135,7 @@
         by("toggle-map-layers").click();
         heat.setLayers([]);
         open();
-        check(progress.hidden && top.innerText === bottom.innerText && top.innerText.includes("No rasters included"), "The empty heat map needs matching bars without a spinner");
+        check(progress.hidden && top.innerText === bottom.innerText && top.innerText.includes("Include a raster to see matching areas."), "The empty heat map needs matching bars without a spinner");
         check(by("heat-references").hidden, "Hide the reference section when no vectors are loaded");
         top.querySelector(".heat-mode-exit").click();
         check(bars.every(bar => bar.hidden) && !workbench.inert, "Exiting from the top bar must also restore the workspace");
@@ -1189,7 +1189,7 @@
         await settleLayout();
         check(progress.hidden && legend.collapsed && !workbench.inert, "A late result must keep the overlay cleared and respect the collapsed legend");
         legend.collapse.click();
-        check(legend.root.innerText.includes("Annual rainfall") && !legend.root.innerText.includes("Matching layers"),
+        check(legend.root.innerText.includes("Annual rainfall") && !legend.root.innerText.includes("Matching rasters"),
           "A superseded result must not replace the restored ordinary legend");
       } finally {
         heat.setAvailable(false);

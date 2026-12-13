@@ -165,8 +165,8 @@ export function heatMapStyle(total, minimum) {
     const labels = span <= 3 ? Array.from({length: span + 1}, (_, index) => String(minimum + index))
         : [String(minimum), String(total)];
     const legend = {kind: "gradient", label: "Matching rasters", gradient: "linear-gradient(90deg, " + stops.join(", ") + ")",
-        labels, description: labels.length === 1 ? total + (total === 1 ? " matching layer" : " matching layers")
-            : minimum + "–" + total + " matching layers"};
+        labels, description: labels.length === 1 ? total + (total === 1 ? " matching raster" : " matching rasters")
+            : minimum + "–" + total + " matching rasters"};
     return {style: {mode: "categorical", categories, unmapped: {color: "#000000", opacity: 0}}, legend, thresholds};
 }
 

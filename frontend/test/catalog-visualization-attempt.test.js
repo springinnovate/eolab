@@ -172,7 +172,7 @@ function harness({ selectedItem = null, prepare = async (item) => item,
       onMapAction: requested => { lastAction = actions.toggle(requested); },
       onStyle: requested => actions.style(requested),
       onZoom: requested => actions.zoom(requested),
-      onDetails: () => {}, onPreview: () => {}, onClearPreview: () => {},
+      onDetails: () => {},
     });
     const actionRow = view.element.children.find(child => child.className === "catalog-result-actions");
     const menu = actionRow.children.find(child => child.className === "catalog-result-layer-menu");
