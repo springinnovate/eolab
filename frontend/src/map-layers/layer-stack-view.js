@@ -139,11 +139,16 @@ export class MapLayerStackView {
      * @param {Document} [documentContext=globalThis.document] Application
      * document.
      * @param {Object} [options] Layer-list presentation options.
+     * @param {(key:string)=>void} [options.onLassoHere] Change the active lasso to an eligible view.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
-    constructor(documentContext = globalThis.document, { allowRemoval = true } = {}) {
+    constructor(documentContext = globalThis.document, { allowRemoval = true, onLassoHere } = {}) {
         this.allowRemoval = allowRemoval;
         this.styleTarget = null;
+        this.onLassoHere = onLassoHere;
+        /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
+        this.lassoRows = new Map();
+        this.lasso = {key:null, keys:[], count:0};
         this.dataRemoval = requireLayerStackElement(documentContext, "#data-removal");
         this.dataUndo = this.dataRemoval.querySelector("button");
         this.dataUndo.addEventListener("click", () => {
@@ -411,6 +416,7 @@ export class MapLayerStackView {
             return;
         }
         this.#hideActionTooltip();
+        this.lassoRows.clear();
         const preserveViewport = (requestedFocus === null || ["visibility", "copy-style", "paste-style"].includes(requestedFocus.action)) &&
             layers.length === this.layers.length &&
             layers.every((layer, index) => layer.key === this.layers[index].key);
@@ -483,6 +489,7 @@ export class MapLayerStackView {
             row.prepend(heading);
         });
         this.list.replaceChildren(...display.map(card => card.row));
+        if (this.lasso.key !== null) this.setLassoTarget(this.lasso.key, this.lasso.keys, this.lasso.count);
         this.root.hidden = display.length === 0;
         if (preserveViewport) {
             const replacement = rows.find(row => row.dataset.layerKey === anchor?.dataset.layerKey);
@@ -853,6 +860,7 @@ export class MapLayerStackView {
         }
         row.append(details.panel);
         title.append(kind);
+        this.lassoRows.set(layer.key, {row, kind, label:kind.textContent});
         if (layer.filterStatus) {
             const filterStatus = this.#button(
                 layer.filterStatus, `Edit filter for ${accessibleName}: ${layer.filterStatus}`,
@@ -974,6 +982,45 @@ export class MapLayerStackView {
             for (const [otherKey, other] of this.details) {
                 if (otherKey !== key && other.expanded) this.#toggleDetails(otherKey, false);
             }
+        }
+    }
+
+    /** Build a copy of the current legend key for a layer picker.
+     * @param {string} key Retained layer identity.
+     * @return {HTMLSpanElement|null} Legend at the same opacity as the map row, if available.
+     */
+    layerPalette(key) {
+        const layer = this.layers.find(item => item.key === key);
+        return layer ? this.#buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity) : null;
+    }
+
+    /** Show the lasso target or a switch action on eligible vector rows without rebuilding the list.
+     * @param {string|null} key Active lasso target or null when another map tool owns the pointer.
+     * @param {string[]} keys Eligible retained view identities.
+     * @param {number} count Selected features on the target layer.
+     * @return {void}
+     */
+    setLassoTarget(key, keys, count) {
+        if (key === null && this.lasso.key === null) return;
+        this.lasso = {key, keys, count};
+        const eligible = new Set(keys);
+        for (const [id, {row, kind, label}] of this.lassoRows) {
+            const active = key === id;
+            const state = active ? 'active' : key && eligible.has(id) ? 'available' : '';
+            if (!active && (kind.dataset.lasso ?? '') === state) continue;
+            kind.dataset.lasso = state;
+            row.classList.toggle("is-lasso-target", active);
+            if (active) {
+                kind.textContent = "Lasso active" + (count ? ` · ${count.toLocaleString()} selected` : "");
+            } else if (state === 'available') {
+                const change = this.documentContext.createElement("button");
+                change.type = "button";
+                change.textContent = "Lasso here";
+                change.setAttribute("aria-label", "Lasso here on " + row.getAttribute("aria-label"));
+                change.addEventListener("click", () => this.onLassoHere(id));
+                kind.textContent = "Map only · ";
+                kind.append(change);
+            } else kind.textContent = label;
         }
     }
 

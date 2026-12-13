@@ -1272,7 +1272,7 @@
             <section id="feature-attribute-actions" class="task-section" aria-labelledby="feature-attributes-title" hidden>
               <h3 id="feature-attributes-title">Feature attributes</h3>
               <div class="task-list">
-                <button id="open-selected-feature-details" class="task-row" type="button" aria-controls="vector-feature-details-page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5h4m8 0h4v4M4 15v4h4m8 0h4v-4M8 12h8"/></svg><span><strong>Inspect feature</strong><small>View attributes and plot values.</small></span></button>
+                <button id="open-selected-feature-details" class="task-row" type="button" aria-controls="vector-feature-details-page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5h4m8 0h4v4M4 15v4h4m8 0h4v-4M8 12h8"/></svg><span><strong>Inspect one feature</strong><small id="inspect-feature-help">Find a feature on the map, read its attributes or plot its values.</small></span></button>
                 <button id="open-vector-time-series" class="task-row" type="button" aria-controls="vector-time-series" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Compare features</strong><small id="vector-time-series-action-help">Compare numeric fields.</small></span></button>
                 <button id="open-selected-field-summary" class="task-row" type="button" aria-controls="vector-feature-summary-page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5zm3 4h8m-7 5h1m4 0h1m-6 4h1m4 0h1"/></svg><span><strong>Summarize a field</strong><small>Count, mean, minimum and maximum.</small></span></button>
               </div>
@@ -1286,7 +1286,8 @@
               </div>
             </section>
             <p id="feature-selection-feedback" role="status" hidden></p>
-            <button id="draw-another-lasso" class="secondary-button" type="button" hidden>Draw another lasso</button>
+            <button id="draw-another-lasso" class="secondary-button" type="button" hidden>Resume lasso</button>
+            <button id="clear-lasso-results" class="summary-text-button" type="button" hidden>Clear selection</button>
             <div class="vector-selection-history" role="group" aria-label="Selection history">
               <button id="previous-vector-selection" class="secondary-button" type="button"
                 aria-controls="vector-feature-inspector-details" disabled><span aria-hidden="true">←</span> Previous selection</button>
@@ -1296,17 +1297,46 @@
             </div>
           </section>
           <section id="lasso-task-page" class="task-page" aria-labelledby="lasso-task-title" data-map-shortcuts hidden>
-            <div class="sampler-heading">
-              <h2 id="lasso-task-title" tabindex="-1">Lasso features</h2>
+            <h2 class="visually-hidden" id="lasso-task-title" tabindex="-1">Lasso features</h2>
+            <label class="lasso-target">
+              <span class="visually-hidden">Change layer for the lasso</span>
+              <span class="lasso-layer-face" aria-hidden="true">
+                <svg class="lasso-icon" viewBox="0 0 24 24"><path id="lasso-layer-icon"/></svg>
+                <span id="lasso-layer-name"></span><span id="lasso-layer-palette"></span>
+                <svg class="lasso-icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+              </span>
+              <select id="lasso-layer" aria-describedby="lasso-rule"></select>
+            </label>
+            <div class="sampler-heading map-layer-toolbar">
+              <div role="group" aria-label="Next lasso">
+                <button type="button" id="lasso-replace" aria-pressed="true"><svg class="lasso-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4"/></svg>Replace</button>
+                <button type="button" id="lasso-add" aria-pressed="false"><svg class="lasso-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Add</button>
+                <button type="button" id="lasso-remove" aria-pressed="false"><svg class="lasso-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>Remove</button>
+              </div>
             </div>
-            <p>Drag around features. Drag with the middle mouse button to pan.</p>
-            <label for="lasso-layer">Vector layer</label>
-            <select id="lasso-layer"></select>
-            <p id="lasso-filter-context" class="task-scope"></p>
+            <div class="lasso-instructions">
+              <svg class="lasso-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 16C-1 13 2 3 12 3s13 12 3 14l-4 .5M8 19c1 3 9 3 9 0"/><circle cx="8" cy="17" r="2.5"/></svg>
+              <div><p id="lasso-instruction"></p><p id="lasso-rule"></p><p id="lasso-filter-context"></p></div>
+            </div>
             <p id="lasso-selection-status" role="status" aria-live="polite"></p>
-            <button id="resume-lasso-mode" class="secondary-button" type="button" hidden>Activate lasso</button>
-            <button id="show-lasso-selection" class="secondary-button" type="button" hidden>Return to selected features</button>
-            <button id="clear-lasso-selection" class="summary-text-button" type="button" hidden>Clear selection</button>
+            <button id="resume-lasso-mode" class="secondary-button" type="button" hidden>Resume lasso</button>
+            <div class="lasso-result">
+              <div><strong id="lasso-count"></strong>
+                <button type="button" id="zoom-lasso-selection" class="summary-text-button" hidden><svg class="lasso-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg>Zoom to selection</button>
+                <button type="button" id="show-lasso-layer" class="summary-text-button" hidden>Show layer</button>
+              </div>
+              <p id="lasso-report"></p>
+              <p id="lasso-display-note" hidden></p>
+            </div>
+            <div class="map-layer-toolbar">
+              <div role="group" aria-label="Edit selection">
+                <button type="button" id="lasso-undo" disabled><svg class="lasso-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5-6 6 6 6M3 11h11q7 0 7 8"/></svg>Undo</button>
+                <button type="button" id="lasso-redo" disabled><svg class="lasso-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5 6 6-6 6m6-6H10q-7 0-7 8"/></svg>Redo</button>
+              </div>
+              <button id="clear-lasso-selection" type="button" disabled><svg class="lasso-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>Clear selection</button>
+            </div>
+            <button id="inspect-lasso-feature" class="task-row" type="button" aria-controls="vector-feature-details-page" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5h4m8 0h4v4M4 15v4h4m8 0h4v-4M8 12h8"/></svg><span><strong>Inspect one feature</strong></span></button>
+            <button id="show-lasso-selection" class="task-row" type="button" aria-controls="vector-feature-inspector" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><strong>Analyze selected features</strong></span></button>
           </section>
           <section id="vector-statistics-page" class="task-page" aria-labelledby="vector-statistics-title" hidden>
             <h2 id="vector-statistics-title" tabindex="-1">Vector layer statistics</h2>
@@ -1329,8 +1359,9 @@
           </section>
           <section id="vector-feature-details-page" class="task-page" aria-labelledby="feature-details-title" data-map-shortcuts hidden>
             <div class="sampler-heading">
-              <h2 id="feature-details-title" tabindex="-1">Inspect feature</h2>
+              <h2 id="feature-details-title" tabindex="-1">Inspect one feature</h2>
             </div>
+            <p id="inspected-selection-source" class="task-scope" hidden></p>
             <div id="vector-feature-inspector-details">
               <header class="inspected-feature-header">
                 <div class="inspected-feature-source">

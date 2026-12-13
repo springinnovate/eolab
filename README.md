@@ -56,7 +56,7 @@ To show friendly field names, units, or currency in **Inspect feature**, choose 
 
 To see all features matching a layer’s filter, choose **Zoom to filtered features** beside that layer in **Filtered layers** at the upper right of the map.
 
-To select several features, choose **Lasso features**, pick a vector layer, and drag around the area you want to inspect. Cross your own line to select just the loop, or release to close the outline back to where you started. EOLab selects whole features that intersect the area and match the layer’s filters. Draw again to replace the selection or choose **Clear selection**.
+To select several features, choose **Lasso features**, pick a vector layer, and drag around the area you want to inspect. Cross your own line to select just the loop, or release to close the outline back to where you started. EOLab selects whole features that intersect the area and match the layer’s filters. The highlighted **Lasso active** row shows which layer you are selecting. Draw again to replace the selection, or choose **Add** or **Remove** before drawing. Use **Undo** to restore the previous set, including after changing layers. Choose **Inspect one feature** to step through the selected shapes or click one on the map. **Back** returns to the preceding task.
 
 Choose **Inspect feature** to see the active feature in yellow over the blue selection. **Previous** and **Next** change the highlight and attributes without moving the map. **Zoom to feature** fits the whole feature, and **Zoom to layer** shows the full layer. If only a location or simplified shape is available, the inspector tells you.
 
