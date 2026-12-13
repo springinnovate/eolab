@@ -291,38 +291,37 @@ def test_discovery_docs_and_schemas(monkeypatch: pytest.MonkeyPatch) -> None:
     dispatch.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "body,headers",
-    [
-        (SUBMISSION, {"Authorization": f"Bearer {TOKEN}"}),
-        ({**SUBMISSION, "priority": True}, KEY),
-        ({**SUBMISSION, "priority": 1001}, KEY),
-        ({**SUBMISSION, "owner": "other"}, KEY),
-        ({**SUBMISSION, "executionTimeoutSeconds": 0}, KEY),
-        ({**SUBMISSION, "queueTimeoutSeconds": -1}, KEY),
-        ({**SUBMISSION, "inputs": []}, KEY),
-        ({**SUBMISSION, "operation": "../code.py"}, KEY),
-    ],
-)
-def test_submission_boundary(body: dict, headers: dict) -> None:
-    """Reject malformed contracts before admission without exposing raw inputs."""
-    response = TestClient(create_app()).post(BASE, json=body, headers=headers)
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "invalid_request"
+def test_submission_boundary() -> None:
+    """Reject malformed requests before admission without exposing raw inputs."""
+    client = TestClient(create_app())
+    cases = {
+        "missing-idempotency-key": (SUBMISSION, {"Authorization": f"Bearer {TOKEN}"}),
+        "boolean-priority": ({**SUBMISSION, "priority": True}, KEY),
+        "priority-range": ({**SUBMISSION, "priority": 1001}, KEY),
+        "supplied-owner": ({**SUBMISSION, "owner": "other"}, KEY),
+        "execution-timeout": ({**SUBMISSION, "executionTimeoutSeconds": 0}, KEY),
+        "queue-timeout": ({**SUBMISSION, "queueTimeoutSeconds": -1}, KEY),
+        "inputs-type": ({**SUBMISSION, "inputs": []}, KEY),
+        "operation-path": ({**SUBMISSION, "operation": "../code.py"}, KEY),
+    }
+    for case, (body, headers) in cases.items():
+        client.cookies.clear()
+        response = client.post(BASE, json=body, headers=headers)
+        assert response.status_code == 422, case
+        assert response.json()["error"]["code"] == "invalid_request", case
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
+def test_invalid_job_identity_or_listing() -> None:
+    """Reject invalid job identifiers, listing limits and statuses at the HTTP boundary."""
+    client = TestClient(create_app())
+    for path in (
         f"{BASE}?limit=0",
         f"{BASE}?limit=101",
         f"{BASE}?status=unknown",
         f"{BASE}/not-a-uuid",
-    ],
-)
-def test_invalid_job_identity_or_listing(path: str) -> None:
-    """Listing and IDs are validated at the HTTP boundary."""
-    assert TestClient(create_app()).get(path, headers=KEY).status_code == 422
+    ):
+        client.cookies.clear()
+        assert client.get(path, headers=KEY).status_code == 422, path
 
 
 def test_unknown_method_path_and_body_limit() -> None:

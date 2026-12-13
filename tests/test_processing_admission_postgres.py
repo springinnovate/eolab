@@ -54,7 +54,7 @@ def admit(
         Newly accepted job.
 
     Raises:
-        ProcessingError: If an admission budget is exhausted.
+        ProcessingError: If the store cannot admit the request.
     """
     return store.submit(owner, uuid4().hex, plan[1], "fixture-input-hash")
 
@@ -208,29 +208,16 @@ def test_concurrent_owners_can_queue_all_requested_jobs(
     """Serialize admission without rejecting jobs based on backlog size.
 
     Args:
-        store: Disposable PostgreSQL with room for four waiting jobs.
+        store: Disposable PostgreSQL store with no workers draining the queue.
     """
     owners = [f"owner-{index}" for index in range(12)]
     plans = {owner: make_plan(store, owner) for owner in owners}
 
-    def submit(owner: str) -> str:
-        """Return the accepted job ID or classified overload for one session.
-
-        Args:
-            owner: Session submitting its own prepared plan.
-
-        Returns:
-            New ID or the explicit queue-full code.
-        """
-        try:
-            return admit(store, owner, plans[owner])["id"]
-        except ProcessingError as error:
-            assert error.code == "queue_full" and error.status == 429
-            return error.code
-
     with ThreadPoolExecutor(max_workers=12) as clients:
-        results = list(clients.map(submit, owners))
-    assert "queue_full" not in results
+        requests = [
+            clients.submit(admit, store, owner, plans[owner]) for owner in owners
+        ]
+        results = [request.result()["id"] for request in requests]
     assert len(set(results)) == 12
 
 
@@ -337,7 +324,7 @@ def test_admission_returns_after_commit_and_lock_release(
 def test_retry_precedes_stopping_work_and_capacity_decisions(
     store: PostgresJobStore,
 ) -> None:
-    """Batched lookups must preserve retry recovery and conflicting-input errors.
+    """Allow retries but block new identical work until the expired attempt stops.
 
     Args:
         store: Disposable PostgreSQL store with one expired-lease worker.
@@ -361,6 +348,15 @@ def test_retry_precedes_stopping_work_and_capacity_decisions(
     with pytest.raises(ProcessingError) as stopping:
         store.submit("other-owner", "fresh", plan, "hash")
     assert stopping.value.code == "previous_attempt_stopping"
+    assert stopping.value.status == 429
+    assert (
+        stopping.value.detail
+        == "Waiting for the previous attempt to stop. Retrying shortly."
+    )
+    assert store.find_request("other-owner", "fresh") is None
+    store.interrupt_unfinished_jobs_on_restart()
+    retry = store.submit("other-owner", "fresh", plan, "hash")
+    assert retry["job_id"] != original["job_id"]
 
 
 def test_record_capacity_recovers_after_worker_maintenance(
@@ -471,10 +467,10 @@ def test_cleanup_acknowledgement_does_not_prune_other_jobs(
     assert store.find_request("owner", new["request_key"]) is not None
 
 
-def test_concurrent_maintenance_and_submission_preserve_record_limit(
+def test_concurrent_maintenance_reclaims_old_records_and_admits_every_request(
     store: PostgresJobStore,
 ) -> None:
-    """Maintenance and submissions serialize record reclamation and admission.
+    """Reclaim an expired record while admitting every concurrent request.
 
     Args:
         store: Disposable PostgreSQL store.
@@ -492,15 +488,8 @@ def test_concurrent_maintenance_and_submission_preserve_record_limit(
         requests = [clients.submit(admit, store, "owner", plan) for _ in range(12)]
         maintenance = clients.submit(store.cleanup_candidates)
         maintenance.result()
-        accepted = []
-        for request in requests:
-            try:
-                accepted.append(request.result())
-            except ProcessingError as error:
-                assert error.code == "job_record_capacity"
-    if not accepted:
-        accepted.append(admit(store, "owner", plan))
-    assert len(accepted) == 12
+        accepted = [request.result() for request in requests]
+    assert len({job["id"] for job in accepted}) == 12
     assert store.find_request("owner", old["request_key"]) is None
     assert store.find_request("owner", accepted[0]["request_key"]) is not None
     assert admit(store, "owner", plan)["status"] == "queued"
@@ -714,55 +703,6 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
                 )
 
 
-def test_retained_files_do_not_block_new_preparation(store: PostgresJobStore) -> None:
-    """Run new work without reserving space beside completed files.
-
-    Args:
-        store: Disposable PostgreSQL with a retained result.
-    """
-    admit(store, "first", make_plan(store, "first"))
-    finish(store, store.claim_next_job())
-    pending = store.submit(
-        "second", "new", PreparedJobPlan({}, {}, operation="test.v1"), "hash"
-    )
-    claimed = store.claim_next_job()
-    assert claimed["id"] == pending["job_id"]
-    prepared = PreparedJobPlan({"input": "prepared"}, {}, operation="test.v1")
-    saved = store.save_prepared_job(claimed["id"], claimed["attempt_id"], prepared)
-    assert saved["status"] == "running" and saved["reserved_bytes"] == 0
-    assert saved["attempt_id"] == claimed["attempt_id"]
-
-
-def test_identical_work_with_a_lost_lease_can_retry_after_attempt_stops(
-    store: PostgresJobStore,
-) -> None:
-    """Distinguish a stopping identical attempt from a full queue.
-
-    Args:
-        store: Disposable PostgreSQL retaining the old worker's execution slot.
-    """
-    plan = PreparedJobPlan({}, {}, operation="test.v1", work_key="same-work")
-    first = store.submit("first", "one", plan, "hash")
-    claimed = store.claim_next_job()
-    with psycopg.connect(store.conninfo) as connection:
-        connection.execute(
-            "UPDATE processing.jobs SET lease_until=now()-interval '1 second' WHERE id=%s",
-            (claimed["id"],),
-        )
-    with pytest.raises(ProcessingError) as denied:
-        store.submit("second", "two", plan, "hash")
-    assert denied.value.code == "previous_attempt_stopping"
-    assert denied.value.status == 429
-    assert (
-        denied.value.detail
-        == "Waiting for the previous attempt to stop. Retrying shortly."
-    )
-    assert store.find_request("second", "two") is None
-    store.interrupt_unfinished_jobs_on_restart()
-    retry = store.submit("second", "two", plan, "hash")
-    assert retry["job_id"] != first["job_id"]
-
-
 @pytest.mark.parametrize("operation", ["raster-clips", "raster-calculations"])
 def test_clip_and_calculation_http_report_session_backlog(
     boundary: Any, store: PostgresJobStore, operation: str
@@ -939,13 +879,17 @@ def test_retained_terminal_files_do_not_reserve_capacity(
     )
     old = store.claim_next_job()
     assert store.finish(old["id"], old["attempt_id"], Artifact(80, "0" * 64, "old.csv"))
-    with psycopg.connect(store.conninfo) as connection:
-        connection.execute(
-            "UPDATE processing.jobs SET status=%s WHERE id=%s",
-            (status, retained["job_id"]),
-        )
-    store.submit("next", "new", PreparedJobPlan({}, {}, operation="test.v1"), "hash")
+    if status != "ready":
+        with psycopg.connect(store.conninfo) as connection:
+            connection.execute(
+                "UPDATE processing.jobs SET status=%s WHERE id=%s",
+                (status, retained["job_id"]),
+            )
+    pending = store.submit(
+        "next", "new", PreparedJobPlan({}, {}, operation="test.v1"), "hash"
+    )
     current = store.claim_next_job()
+    assert current["id"] == pending["job_id"]
     saved = store.save_prepared_job(
         current["id"],
         current["attempt_id"],

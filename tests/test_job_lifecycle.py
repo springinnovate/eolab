@@ -216,9 +216,14 @@ def test_queue_expiry_and_capacity(scheduled_jobs_app: ScheduledJobsApp) -> None
         wait(client, recovery, "succeeded")
 
 
-@pytest.mark.parametrize(
-    "method,suffix,body",
-    [
+def test_owner_isolation(client: TestClient) -> None:
+    """Hide one private job from every operation by a different caller.
+
+    Args:
+        client: Isolated service with two authenticated callers.
+    """
+    job = submit(client, "private", "delay")
+    for method, suffix, body in (
         ("GET", "", None),
         ("PATCH", "", {"priority": 1}),
         ("POST", "/cancel", None),
@@ -226,22 +231,19 @@ def test_queue_expiry_and_capacity(scheduled_jobs_app: ScheduledJobsApp) -> None
         ("GET", "/events", None),
         ("GET", "/artifacts/00000000-0000-4000-8000-000000000001", None),
         ("DELETE", "", None),
-    ],
-)
-def test_owner_isolation(
-    client: TestClient, method: str, suffix: str, body: dict | None
-) -> None:
-    """Every ID-based hook hides other callers' records.
-
-    Args:
-        client: Isolated service.
-        method: HTTP operation.
-        suffix: Job-relative URL.
-        body: Optional request body.
-    """
-    job = submit(client, "private", "delay")
-    response = client.request(method, f"{BASE}/{job}{suffix}", headers=BOB, json=body)
-    assert response.status_code == 404
+    ):
+        response = client.request(
+            method, f"{BASE}/{job}{suffix}", headers=BOB, json=body
+        )
+        assert response.status_code == 404, (method, suffix)
+        owned = client.get(f"{BASE}/{job}", headers=ALICE)
+        assert owned.status_code == 200, (method, suffix)
+        snapshot = owned.json()
+        assert snapshot["jobId"] == job and snapshot["priority"] == 0, (method, suffix)
+        assert snapshot["status"] in {"queued", "running", "succeeded"}, (
+            method,
+            suffix,
+        )
     assert client.get(BASE, headers=BOB).json()["jobs"] == []
     assert client.get(BASE, headers=BOB, params={"cursor": job}).status_code == 422
 
@@ -513,9 +515,13 @@ def test_idempotency_pagination_deletion_and_retention(
         assert client.get(f"{BASE}/{second}", headers=ALICE).status_code == 404
 
 
-@pytest.mark.parametrize(
-    "inputs",
-    [
+def test_operation_input_boundary(client: TestClient) -> None:
+    """Reject each malformed diagnostic request before admitting any work.
+
+    Args:
+        client: Isolated service with an empty queue.
+    """
+    for inputs in (
         {"mode": "unknown"},
         {"mode": "delay"},
         {"mode": "delay", "seconds": -1},
@@ -523,22 +529,14 @@ def test_idempotency_pagination_deletion_and_retention(
         {"mode": "delay", "seconds": True},
         {"mode": "exception", "filename": "/etc/passwd"},
         {"value": "x" * 8193},
-    ],
-)
-def test_operation_input_boundary(client: TestClient, inputs: dict) -> None:
-    """Operation validation rejects malformed work before queue admission.
-
-    Args:
-        client: Isolated service.
-        inputs: Invalid diagnostic arguments.
-    """
-    response = client.post(
-        BASE,
-        headers={**ALICE, "Idempotency-Key": "invalid"},
-        json={"operation": "diagnostic.v1", "inputs": inputs},
-    )
-    assert response.status_code == 422
-    assert client.get(BASE, headers=ALICE).json()["jobs"] == []
+    ):
+        response = client.post(
+            BASE,
+            headers={**ALICE, "Idempotency-Key": "invalid"},
+            json={"operation": "diagnostic.v1", "inputs": inputs},
+        )
+        assert response.status_code == 422, inputs
+        assert client.get(BASE, headers=ALICE).json()["jobs"] == [], inputs
 
 
 @pytest.mark.parametrize("during_startup", [False, True])

@@ -3,21 +3,21 @@
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
 from eolab_app.processing.artifacts import LocalJobArtifacts, write_progress
 
 
-def test_prepare_does_not_scan_retained_outputs(
+def test_prepare_ignores_retained_outputs_and_disk_capacity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Preparing a job ignores retained file totals and never walks storage.
+    """Create a private attempt without scanning outputs or querying free space.
 
     Args:
         tmp_path: Isolated private result volume.
-        monkeypatch: Controlled free space and a forbidden directory traversal.
+        monkeypatch: Observe disk usage queries and reject directory traversal.
     """
     artifacts = LocalJobArtifacts(tmp_path)
     artifacts.initialize()
@@ -38,56 +38,10 @@ def test_prepare_does_not_scan_retained_outputs(
         raise AssertionError("Preparation must not scan retained outputs")
 
     monkeypatch.setattr("os.scandir", reject_scan)
-    monkeypatch.setattr(
-        "eolab_app.processing.artifacts.shutil.disk_usage",
-        lambda path: SimpleNamespace(free=100),
-    )
+    disk_usage = Mock(side_effect=OSError("free space unavailable"))
+    monkeypatch.setattr("eolab_app.processing.artifacts.shutil.disk_usage", disk_usage)
     assert artifacts.prepare("b" * 32).is_dir()
-
-
-def test_prepare_does_not_reserve_physical_free_space(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Create the attempt without withholding filesystem space in advance.
-
-    Args:
-        tmp_path: Isolated private result volume.
-        monkeypatch: Controlled disk free-space response.
-    """
-    artifacts = LocalJobArtifacts(tmp_path)
-    artifacts.initialize()
-    monkeypatch.setattr(
-        "eolab_app.processing.artifacts.shutil.disk_usage",
-        lambda path: SimpleNamespace(free=20),
-    )
-    assert artifacts.prepare("a" * 32).is_dir()
-
-
-def test_prepare_does_not_query_free_space(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Attempt creation does not depend on a free-space query.
-
-    Args:
-        tmp_path: Isolated private result volume.
-        monkeypatch: Simulated unavailable disk headroom.
-    """
-    artifacts = LocalJobArtifacts(tmp_path)
-    artifacts.initialize()
-
-    def unavailable(path: object) -> None:
-        """Reject a free-space query as an unavailable filesystem would.
-
-        Args:
-            path: Requested volume.
-
-        Raises:
-            OSError: Filesystem headroom is unavailable.
-        """
-        raise OSError("free space unavailable")
-
-    monkeypatch.setattr("eolab_app.processing.artifacts.shutil.disk_usage", unavailable)
-    assert artifacts.prepare("a" * 32).is_dir()
+    disk_usage.assert_not_called()
 
 
 def test_progress_replacement_after_reader_releases_snapshot(
@@ -151,7 +105,7 @@ def test_persistent_progress_replacement_error_is_reported(
 
     Args:
         tmp_path: Isolated attempt storage.
-        monkeypatch: Keep the destination inaccessible on every replacement.
+        monkeypatch: Deny every replacement and record the retry delays.
     """
     artifacts = LocalJobArtifacts(tmp_path)
     artifacts.initialize()
@@ -162,8 +116,15 @@ def test_persistent_progress_replacement_error_is_reported(
     error = PermissionError("progress.json is inaccessible")
     error.winerror = 5
 
-    monkeypatch.setattr(Path, "replace", Mock(side_effect=error))
+    replace = Mock(side_effect=error)
+    sleep = Mock()
+    monkeypatch.setattr(Path, "replace", replace)
+    monkeypatch.setattr(
+        "eolab_app.processing.artifacts.time", SimpleNamespace(sleep=sleep)
+    )
     with pytest.raises(PermissionError) as raised:
         write_progress(directory, "calculating", 2, 2)
+    assert replace.call_count == 5
+    assert sleep.call_args_list == [call(0.01), call(0.02), call(0.04), call(0.08)]
     assert raised.value is error
     assert artifacts.progress(attempt) == previous

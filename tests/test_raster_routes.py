@@ -104,8 +104,9 @@ def test_raster_routes_translate_application_errors_at_http_boundary() -> None:
     application = FastAPI()
     application.include_router(create_raster_analysis_router(service, service))
     application.include_router(feature.router)
+    client = TestClient(application)
 
-    response = TestClient(application).post(
+    response = client.post(
         "/api/rendering/layers",
         json={
             "collectionId": "eolab-mounted-geotiffs",
@@ -117,7 +118,7 @@ def test_raster_routes_translate_application_errors_at_http_boundary() -> None:
     assert response.json() == {"detail": "controlled raster conflict"}
     assert feature.registry is registry
 
-    pixel_response = TestClient(application).post(
+    pixel_response = client.post(
         "/api/raster-analysis/pixels",
         json={
             "collectionId": "eolab-mounted-geotiffs",
@@ -130,7 +131,7 @@ def test_raster_routes_translate_application_errors_at_http_boundary() -> None:
     assert pixel_response.json() == {
         "detail": "controlled raster conflict"
     }
-    retired_rendering_pixel_response = TestClient(application).post(
+    retired_rendering_pixel_response = client.post(
         "/api/rendering/pixels",
         json={
             "collectionId": "eolab-mounted-geotiffs",
@@ -141,7 +142,7 @@ def test_raster_routes_translate_application_errors_at_http_boundary() -> None:
     )
     assert retired_rendering_pixel_response.status_code == 404
 
-    statistics_response = TestClient(application).post(
+    statistics_response = client.post(
         "/api/raster-analysis/statistics",
         json={
             "collectionId": "eolab-mounted-geotiffs",
@@ -158,7 +159,7 @@ def test_raster_routes_translate_application_errors_at_http_boundary() -> None:
     assert statistics_response.json() == {
         "detail": "controlled raster conflict"
     }
-    paired_response = TestClient(application).post(
+    paired_response = client.post(
         "/api/raster-analysis/paired-statistics",
         json={
             "xRaster": {
@@ -175,14 +176,14 @@ def test_raster_routes_translate_application_errors_at_http_boundary() -> None:
     assert paired_response.json() == {
         "detail": "controlled raster conflict"
     }
-    assert TestClient(application).post(
+    assert client.post(
         "/api/rendering/statistics",
         json={
             "collectionId": "eolab-mounted-geotiffs",
             "itemId": "geotiff-0123456789abcdef01234567",
         },
     ).status_code == 404
-    assert TestClient(application).post(
+    assert client.post(
         "/api/rendering/detail-statistics",
         json={
             "collectionId": "eolab-mounted-geotiffs",

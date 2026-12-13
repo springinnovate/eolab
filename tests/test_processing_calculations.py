@@ -398,11 +398,13 @@ def test_calculation_http_lifecycle_mixed_history_and_owned_csv(
     key = uuid4().hex
     job = submit_calculation(client, plan, key)
     assert submit_calculation(client, plan, key)["jobId"] == job["jobId"]
+    authorize.assert_not_awaited()
     assert asyncio.run(worker.run_once())
     authorize.assert_awaited_once()
     url = f"/api/processing/jobs/{job['jobId']}"
     ready = client.get(url).json()
     assert ready["status"] == "ready", ready
+    assert str(source) not in str(ready)
     assert "preparation" not in ready
     assert (
         not {"performance", "executionTiming", "queuedToReadySeconds"}
@@ -457,31 +459,26 @@ def test_calculation_http_lifecycle_mixed_history_and_owned_csv(
     )
 
 
-@pytest.mark.parametrize("remove_source", [False, True])
-def test_summary_reauthorizes_source_after_queue_wait(
-    boundary: Any, store: Any, monkeypatch: pytest.MonkeyPatch, remove_source: bool
+def test_summary_reauthorizes_missing_source_after_queue_wait(
+    boundary: Any, store: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reauthorize a queued calculation even when its source disappears before execution.
+    """Fail without exposing the source path when a queued raster disappears.
 
     Args:
         boundary: Real API, source and worker.
         store: Disposable PostgreSQL queue.
-        monkeypatch: Observes source authorization.
-        remove_source: Whether the source disappears after the request is accepted.
+        monkeypatch: Observe source authorization after submission.
     """
     client, worker, source, _, _ = boundary
     job = submit_calculation(client, calculation_inputs(client, wholeRaster=True))
     authorize = AsyncMock(wraps=worker.authorizer.authorize)
     monkeypatch.setattr(worker.authorizer, "authorize", authorize)
-    if remove_source:
-        source.unlink()
+    source.unlink()
     assert asyncio.run(worker.run_once())
     assert authorize.await_count >= 1
     completed = client.get(f"/api/processing/jobs/{job['jobId']}").json()
-    assert completed["status"] == ("failed" if remove_source else "ready")
+    assert completed["status"] == "failed"
     assert str(source) not in str(completed)
-    if not remove_source:
-        assert completed["result"]["rows"][0]["value"] == "4999"
 
 
 def test_batched_plan_execution_and_provenance(boundary: Any, store: Any) -> None:
