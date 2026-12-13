@@ -34,12 +34,12 @@ API = "/api/admin/habitat/cache-coverage"
 ADMIN_HEADERS = {"X-EOLab-Admin": "1"}
 
 
-@pytest.fixture
-def source(tmp_path: Path) -> ResolvedCatalogSelection:
+@pytest.fixture(scope="module")
+def habitat_areas(tmp_path_factory: pytest.TempPathFactory) -> ResolvedCatalogSelection:
     """Write two separated polygons inside distinct acquisition tiles.
 
     Args:
-        tmp_path: Isolated directory for the original mounted GeoPackage.
+        tmp_path_factory: Allocates storage for the original mounted GeoPackage.
 
     Returns:
         Unfiltered catalog descriptor for tiles 0_0 and 3_0 on the original grid.
@@ -58,10 +58,31 @@ def source(tmp_path: Path) -> ResolvedCatalogSelection:
         for column in (0, 3)
     ]
     return write_selection(
-        tmp_path / "habitat-areas.gpkg",
+        tmp_path_factory.mktemp("habitat-areas") / "habitat-areas.gpkg",
         geometries,
         crs=grid.crs,
         values=[1, 2],
+    )
+
+
+@pytest.fixture
+def source(habitat_areas: ResolvedCatalogSelection) -> ResolvedCatalogSelection:
+    """Authorize the two acquisition areas through a fresh catalog for each test.
+
+    Args:
+        habitat_areas: Immutable polygon file and its public selection.
+
+    Returns:
+        A new catalog selection for both tiles.
+    """
+    catalog = FixtureCatalog(
+        ResolvedVectorSource(
+            "mounted", "geopackage", habitat_areas.path, "data", "polygons"
+        )
+    )
+    service = VectorSamplingService(catalog, catalog)
+    return asyncio.run(
+        service.resolve_for_sampling(habitat_areas.selection.model_copy(deep=True))
     )
 
 
@@ -228,6 +249,7 @@ def test_filtered_source_reports_exact_cold_partial_and_warm_coverage(
         "cachedTiles": 1,
         "missingTiles": 0,
     }
+    assert source.path.parent.name not in response.text
     assert str(tmp_path) not in response.text
 
     tile = cache_directory / identity / "3_0"
@@ -327,6 +349,7 @@ def test_cache_coverage_rejects_unsupported_years(
     )
     assert response.status_code == 422
     assert response.headers["cache-control"] == "private, no-store"
+    assert source.path.parent.name not in response.text
     assert str(tmp_path) not in response.text
     assert not cache_directory.exists()
 
@@ -350,6 +373,7 @@ def test_cache_coverage_reauthorizes_catalog_source_identity(
     )
     assert response.status_code == 409
     assert response.headers["cache-control"] == "private, no-store"
+    assert source.path.parent.name not in response.text
     assert str(tmp_path) not in response.text
 
 
@@ -372,6 +396,7 @@ def test_cache_coverage_rejects_empty_filtered_area(
     )
     assert response.status_code == 422
     assert response.headers["cache-control"] == "private, no-store"
+    assert source.path.parent.name not in response.text
     assert str(tmp_path) not in response.text
 
 
@@ -402,7 +427,7 @@ def test_cache_coverage_accepts_only_path_free_catalog_requests(
 
     Args:
         source: Valid public catalog descriptor used as the starting request.
-        tmp_path: Isolated private source and cache directories.
+        tmp_path: Isolated private cache directory.
         kind: Unsupported extra path or upload descriptor to submit.
     """
     payload = _request_body(source)
@@ -574,7 +599,7 @@ def test_child_or_scheduler_failure_returns_safe_private_errors(
 
     Args:
         source: Real catalog source authorized before the failed native execution.
-        tmp_path: Isolated private source and cache directories.
+        tmp_path: Isolated private cache directory.
         monkeypatch: Represent the execution mechanism's child-exit failure.
     """
 
@@ -610,6 +635,7 @@ def test_child_or_scheduler_failure_returns_safe_private_errors(
         "detail": "Cached Ecosystem Condition inputs could not be checked. Try again later."
     }
     assert response.headers["cache-control"] == "private, no-store"
+    assert source.path.parent.name not in response.text
     assert str(tmp_path) not in response.text
     assert "Child exited" not in response.text
     monkeypatch.setattr(
