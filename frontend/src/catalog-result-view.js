@@ -29,13 +29,11 @@ function resultButton(doc, className, label) {
  * @param {(key:string)=>void} options.onReveal Show the topmost matching retained layer in drawing order.
  * @param {(item:Object)=>void} options.onStyle Open the existing editor for this Item.
  * @param {(item:Object)=>void} options.onZoom Fit the map to this Item's bounding box.
- * @param {(item:Object)=>void} options.onPreview Preview the Item footprint.
- * @param {()=>void} options.onClearPreview Clear the transient footprint.
  * @param {Document} [options.documentContext=document] Owning document.
  * @return {{item:Object,element:HTMLDivElement,detailsButton:HTMLButtonElement,showKeyResult:(moveFocus:boolean)=>void,update:(state:import("./catalog-map-actions.js").CatalogMapActionState,canReveal:boolean)=>void}} Row, inspector trigger and actions for the server-authorized Item.
  */
 export function createCatalogResultView({
-    item, presentation, id, onDetails, onMapAction, onUnlock, onStyle, onZoom, onReveal, onPreview, onClearPreview,
+    item, presentation, id, onDetails, onMapAction, onUnlock, onStyle, onZoom, onReveal,
     documentContext = document,
 }) {
     const element = documentContext.createElement("div");
@@ -145,13 +143,6 @@ export function createCatalogResultView({
     status.setAttribute("aria-live", "polite");
     status.setAttribute("aria-atomic", "true");
     element.append(actions, status);
-
-    element.addEventListener("pointerenter", () => onPreview(item));
-    element.addEventListener("pointerleave", onClearPreview);
-    element.addEventListener("focusin", () => onPreview(item));
-    element.addEventListener("focusout", (event) => {
-        if (!element.contains(event.relatedTarget)) onClearPreview();
-    });
 
     return {
         item, element, detailsButton,

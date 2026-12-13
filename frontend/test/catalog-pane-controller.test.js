@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
-import { CatalogFootprintController } from "../src/catalog.js";
 
 class FakeClassList {
   constructor() {
@@ -303,45 +302,14 @@ test("Escape closes only the progressive inspector and restores results focus", 
   assert.equal(fixture.document.activeElement, fixture.resultsHeading);
 });
 
-test("Dismissing item details clears the solid outline without leaving a focus preview", () => {
+test("Escape returns focus to the result that opened details", () => {
   const fixture = createCatalogPaneFixture();
   const controls = initializeCatalogPaneControls(fixture.document);
-  const visible = new Set();
-  const map = { removeLayer: layer => visible.delete(layer) };
-  const footprints = new CatalogFootprintController(map, (_item, state) => ({
-    state,
-    addTo() { visible.add(this); return this; },
-    getBounds: () => ({ isValid: () => false }),
-  }));
-  const item = { collection: "catalog", id: "workshop" };
   const opener = new FakeElement({}, fixture.document);
   opener.isConnected = true;
-  opener.focus = () => {
-    fixture.document.activeElement = opener;
-    footprints.preview(item);
-  };
-  const escape = new Event("keydown", { cancelable: true });
-  Object.defineProperty(escape, "key", { value: "Escape" });
-
-  const dismissals = [
-    [fixture.closeItemDetails, new Event("click")],
-    [fixture.inspectorPane, escape],
-  ];
-  for (const [target, event] of dismissals) {
-    footprints.select(item);
-    controls.showInspector({
-      moveFocus: true, returnFocusTarget: opener,
-      onDismiss: () => footprints.clearSelectedFootprint(),
-    });
-    assert.deepEqual([...visible].map(layer => layer.state), ["selected"]);
-
-    target.dispatchEvent(event);
-
-    assert.equal(fixture.document.activeElement, opener);
-    assert.equal(visible.size, 0);
-    footprints.preview(item);
-    assert.deepEqual([...visible].map(layer => layer.state), ["preview"]);
-  }
+  controls.showInspector({ moveFocus: true, returnFocusTarget: opener });
+  fixture.inspectorPane.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  assert.equal(fixture.document.activeElement, opener);
 });
 
 test("Catalog inspector shows requested metadata without a second disclosure", () => {
@@ -489,7 +457,6 @@ for (const catalogAvailable of [true, false]) {
       layerStyleEditor: {open: key => actions.push(["style view", key])},
       vectorFilterControls: {open: key => actions.push(["filter view", key])},
       updateCatalogMapAction: item => { actionItem = item; },
-      footprintController: {select() {}, clearSelectedFootprint() {}},
       rasterVisualization: {deactivateAnalysis() {}, activateAnalysis() {}},
       onCatalogWorkspaceRequested: () => assert.fail("Layer details must not open Catalog"),
     };
@@ -504,6 +471,8 @@ for (const catalogAvailable of [true, false]) {
     )(...Object.values(dependencies));
     if (catalogAvailable) {
       select(canopy);
+      assert.equal(displayedItem, canopy);
+      assert.deepEqual(actions, [], "Opening Catalog details must leave the map unchanged");
       pane.showResults();
     }
     opener.focus();
