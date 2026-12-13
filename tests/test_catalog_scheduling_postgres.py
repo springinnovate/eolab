@@ -98,7 +98,6 @@ def test_scan_and_selected_rebuild_share_workers_with_clip(
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(mount))
     database = Mock(
         wraps=RecordingCatalogDatabase(writer),
-        random_matching_item=AsyncMock(),
         get_vector_field_values=AsyncMock(),
     )
     monkeypatch.setattr("eolab_app.main.PgStacCatalogDatabase", lambda: database)

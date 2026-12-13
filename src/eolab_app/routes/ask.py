@@ -138,7 +138,7 @@ def create_ask_router(
     Returns:
         Same-origin status and question routes.
     """
-    router = APIRouter(prefix="/api/ask", tags=["Ask EOLabs"])
+    router = APIRouter(prefix="/api/ask", tags=["Ask EOLab"])
 
     @router.get("/status")
     async def status(request: Request, response: Response) -> dict[str, bool]:

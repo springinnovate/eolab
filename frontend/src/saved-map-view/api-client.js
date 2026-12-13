@@ -127,7 +127,7 @@ export class SavedMapApiClient {
      */
     async createLayerLink(layer) {
         const result = await this.#postMapSharing("/api/saved-maps/layers", {layer: validateLinkedLayer(layer)});
-        if (!LAYER_LINK_ID_PATTERN.test(result?.id)) throw new Error("The site could not create a layer link. Try again.");
+        if (!LAYER_LINK_ID_PATTERN.test(result?.id)) throw new Error("The site could not create a layer link.");
         return result.id;
     }
 
@@ -180,7 +180,7 @@ export class SavedMapApiClient {
         });
         if (response.status === 204) return null;
         const result = await response.json();
-        if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "The map request failed. Try again.");
+        if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "The map request failed.");
         return result;
     }
 
@@ -271,7 +271,7 @@ export class SavedMapApiClient {
         const response = await this.fetch(path, {
             ...options, cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(15000),
         });
-        if (!response.body) throw new Error("Saved-map service returned an empty response. Try again shortly.");
+        if (!response.body) throw new Error("Saved-map service returned an empty response.");
         const reader = response.body.getReader();
         const chunks = []; let size = 0;
         try {
@@ -288,9 +288,9 @@ export class SavedMapApiClient {
         }
         let record;
         try { record = JSON.parse(await new Blob(chunks).text()); }
-        catch { throw new Error("Saved-map service returned an unreadable response. Try again shortly."); }
+        catch { throw new Error("Saved-map service returned an unreadable response."); }
         if (!response.ok) {
-            throw Object.assign(new Error(typeof record?.detail === "string" ? record.detail : `Saved-map request failed (${response.status}). Try again shortly.`), { status: response.status });
+            throw Object.assign(new Error(typeof record?.detail === "string" ? record.detail : `Saved-map request failed (${response.status}).`), { status: response.status });
         }
         return record;
     }

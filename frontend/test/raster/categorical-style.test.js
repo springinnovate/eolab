@@ -62,7 +62,7 @@ test("normalization copies and freezes the entire style independently of its inp
   assert.deepEqual(normalizeCategoricalRasterStyle(normalized), normalized);
 });
 
-test("exact matching accepts safe integer extrema and rejects coercion or rounding", () => {
+test("exact matching accepts whole number extrema and rejects coercion or rounding", () => {
   for (const value of [0, -1, 41.0, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]) {
     const style = candidateStyle();
     style.categories[0].value = value;
@@ -72,7 +72,7 @@ test("exact matching accepts safe integer extrema and rejects coercion or roundi
     Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1]) {
     const style = candidateStyle();
     style.categories[0].value = value;
-    assert.throws(() => normalizeCategoricalRasterStyle(style), /safe integer/);
+    assert.throws(() => normalizeCategoricalRasterStyle(style), /whole number/);
   }
 });
 
@@ -192,5 +192,5 @@ test("serialized style budget counts UTF-8 bytes as well as table and label limi
   assert.ok(JSON.stringify(style).length < MAX_CATEGORICAL_RASTER_STYLE_BYTES);
   assert.ok(new TextEncoder().encode(JSON.stringify(style)).byteLength >
     MAX_CATEGORICAL_RASTER_STYLE_BYTES);
-  assert.throws(() => normalizeCategoricalRasterStyle(style), /65536 UTF-8 bytes/);
+  assert.throws(() => normalizeCategoricalRasterStyle(style), /64 KiB/);
 });

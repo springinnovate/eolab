@@ -315,7 +315,7 @@ test("returning while a new strip is drawing discards that strip and keeps the v
     await settle();
     assert.equal(frames.at(-1), original);
     assert.deepEqual(retired, [String(2).padStart(32, "0")]);
-    assert.equal(controller.message, "Heat map up to date");
+    assert.equal(controller.message, "");
 });
 
 test("a long pan evicts old jobs while retaining a recently revisited area", async t => {
@@ -368,7 +368,7 @@ test("a result kept for 60 days stays visible when its lifetime exceeds the brow
         controller.setLayers([{key:"rain", source:source(0), label:"Rain"}]);
         controller.setPanel(true);
         await pause(250);
-        assert.equal(controller.message, "Heat map up to date");
+        assert.equal(controller.message, "");
         assert.equal(shown.at(-1)[0].layerName, "count");
     } finally { controller.exit(); }
 });

@@ -194,8 +194,8 @@ test("one raster leads with its statistic and Values retains full precision for 
     assert.equal(h.view.values.hidden,false);
     assert.equal(h.view.root.classList.contains("raster-series-single-result"),true);
     assert.deepEqual(h.view.table.children.map(row=>row.children.map(cell=>cell.textContent)),[
-        ["Raster A","Pixel value","3","Value"],["Raster A","Mean","2.5000000000000001 K","Value"],
-        ["Raster A","Cyclone frequency","0","Value"]]);
+        ["Raster A","Pixel value","3",""],["Raster A","Mean","2.5000000000000001 K",""],
+        ["Raster A","Cyclone frequency","0",""]]);
     assert.equal(h.view.valueCaption.textContent,"Raster A");
     h.state.statistics[0].rows = [h.state.rows[2]];
     h.view.resultButton.dispatchEvent(new Event("click"));
@@ -356,14 +356,14 @@ test("one temporal observation shows its timestamp and scalar; several observati
     const row = {label: "2000-01-01 00:00 UTC", statisticLabel: "Mean", state: "value",
         value: 280.5, rawValue: "280.5", unit: "K"};
     rows.push(row); h.state.rows = rows; h.draw();
-    assert.equal(h.view.resultButton.textContent, "Result");
+    assert.equal(h.view.resultButton.textContent, "Summary");
     assert.equal(h.document.querySelector("#raster-series-number").textContent, "280.5");
     assert.equal(h.document.querySelector("#raster-series-observation").textContent, row.label);
     h.view.valuesButton.dispatchEvent(new Event("click"));
     assert.equal(h.view.values.hidden, false);
     assert.equal(h.view.valueCaption.textContent, row.label);
     assert.deepEqual(h.view.table.children[0].children.map(cell => cell.textContent),
-        [row.label, "Mean", "280.5 K", "Value"]);
+        [row.label, "Mean", "280.5 K", ""]);
     rows.push({...row, label: "2000-01-01 01:00 UTC", state: "no_valid_data", value: null, rawValue: null});
     h.draw();
     assert.equal(h.view.values.hidden, false);
@@ -389,7 +389,7 @@ test("closed values create no table rows and opening shows the latest results", 
     h.view.valuesButton.dispatchEvent(new Event("click"));
     assert.equal(h.view.table.children.length, rows.length);
     assert.deepEqual(h.view.table.children.at(-1).children.map(cell => cell.textContent),
-        ["Observation 999", "Mean", "999.125 K", "Value"]);
+        ["Observation 999", "Mean", "999.125 K", ""]);
     const firstRow = h.view.table.children[0];
     h.view.valuesButton.dispatchEvent(new Event("click"));
     assert.equal(h.view.table.children[0], firstRow, "unchanged opening events retain table nodes");
@@ -418,7 +418,7 @@ test("the first temporal calculation opens a prominent plot progress area with m
     h.state.workProgress = {completed: 2, total: 8, unit: "blocks"};
     h.state.message = "Summarizing each observation · 2 of 8 blocks";
     h.draw();
-    assert.equal(h.view.plotProgressDetail.textContent, "Summarizing each observation · 2 of 8 blocks · 6 remaining");
+    assert.equal(h.view.plotProgressDetail.textContent, "Summarizing each observation · 2 of 8 blocks");
     assert.equal(h.view.plotProgressBar.getAttribute("max"), "8");
     assert.equal(h.view.plotProgressBar.getAttribute("value"), "2");
     h.state.busy = false; h.state.message = "Calculation cancelled."; h.draw();
@@ -702,6 +702,12 @@ test("a previously hidden plot draws at its visible width as soon as it has a va
     assert.equal(chart.getAttribute("viewBox").split(" ")[2], "640");
     assert.equal(chart.querySelectorAll(".series-chart-point").length, 2);
 
+    const savedRows = rows.map(row => ({...row}));
+    state.busy = false;
+    for (const row of rows) Object.assign(row, {state: "error", value: null, rawValue: null});
+    view.renderPlots(state);
+    assert.match(view.cards.get(2).empty.textContent, /No values to plot/);
+    rows.forEach((row, index) => Object.assign(row, savedRows[index]));
     state.busy = true;
     for (const row of rows) Object.assign(row, { state: "waiting", value: null, rawValue: null });
     view.renderPlots(state);
@@ -871,7 +877,7 @@ test("adding a secondary plot reveals it once; initial drawing and updates prese
     assert.equal(added.title.textContent, "Plot 2");
     assert.equal(added.card.getAttribute("aria-label"), "Plot 2");
     assert.equal(added.scale.getAttribute("aria-label"), "Plot 2 Y axis");
-    assert.equal(added.empty.textContent, "Choose this plot beside a statistic to show it here.");
+    assert.equal(added.empty.textContent, "Assign a statistic to Plot 2.");
     assert.deepEqual(added.card.scrollRequests, [{ block: "start", inline: "nearest" }]);
     added.scale.focus();
     view.renderPlots(state);

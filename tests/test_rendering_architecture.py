@@ -1,7 +1,8 @@
 """Protect shared rendering dependency direction."""
 
-import ast
 from pathlib import Path
+
+from architecture_imports import imported_modules
 
 RENDERING_SOURCE = Path("src/eolab_app/rendering")
 WMS_PROXY_SOURCE = Path("src/eolab_app/routes/wms_proxy.py")
@@ -9,26 +10,6 @@ COMPOSITE_MAP_SOURCE = Path("src/eolab_app/routes/composite_map.py")
 HTTP_DISCONNECT_SOURCE = Path("src/eolab_app/routes/http_disconnect.py")
 GEOTIFF_CATALOG_SOURCE = Path("src/eolab_app/catalog/geotiff.py")
 APPLICATION_COMPOSITION_SOURCE = Path("src/eolab_app/main.py")
-
-
-def imported_modules(source_path: Path) -> set[str]:
-    """Return absolute modules imported by one Python source file.
-
-    Args:
-        source_path: Python module to parse.
-
-    Returns:
-        Absolute import names declared by the module.
-    """
-    syntax_tree = ast.parse(source_path.read_text(encoding="utf-8"))
-    modules = set()
-    for node in ast.walk(syntax_tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module is not None:
-            modules.add(node.module)
-    return modules
-
 
 def test_shared_rendering_has_no_dataset_feature_dependency() -> None:
     """Keep assessment and publication policy in owning feature packages."""

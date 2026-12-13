@@ -39,7 +39,7 @@ test("sample window previews and commits composition-owned positions", () => {
   );
 
   assert.equal(controller.selectAt({ lng: 238, lat: 48 }), null);
-  assert.match(guidance.at(-1), /inside the map bounds/);
+  assert.match(guidance.at(-1), /inside the map/);
   assert.equal(selections.length, 0);
   assert.equal(map.layers.length, 0);
 
@@ -138,7 +138,7 @@ test("resizing reuses the displayed rectangle without committing another selecti
   assert.equal(activity.at(-1), true);
 });
 
-test("resizing across a pole or date line preserves the displayed rectangle", () => {
+test("resizing across a pole or the date line preserves the displayed rectangle", () => {
   for (const center of [{lng: 179, lat: 0}, {lng: 0, lat: 89}]) {
     const map = createFakeLeafletMap();
     const layers = [], selections = [], guidance = [];
@@ -175,7 +175,7 @@ test("sample window replaces its rectangle and supports complete teardown", () =
   assert.equal(layers.length, 1);
   assert.equal(layers[0].boundsHistory.length, 2);
   assert.equal(controller.selectAt({ lng: 179.8, lat: 0 }), null);
-  assert.match(guidance.at(-1), /pole or date line/);
+  assert.match(guidance.at(-1), /pole or the date line/);
 
   controller.clear();
   assert.deepEqual(rasterSamplingAreaBounds(controller.selectedArea), null);
@@ -196,7 +196,7 @@ test("large invalid previews and clicks retain the previous selected bounds", ()
   assert.deepEqual(rasterSamplingAreaBounds(controller.selectedArea), selected);
   assert.deepEqual(selections, [selected]);
   assert.match(guidance.at(-1), /previous selection is unchanged/);
-  assert.match(guidance.at(-1), /Whole overlap/);
+  assert.match(guidance.at(-1), /Move it or reduce/);
 });
 
 test("continental selections report immutable clicked centers independently of their envelopes", () => {

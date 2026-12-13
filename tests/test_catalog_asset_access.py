@@ -61,9 +61,7 @@ def attachment_client(lookup: Any) -> TestClient:
         In-process client with no map, renderer or GeoServer dependency.
     """
     app = FastAPI()
-    app.include_router(
-        create_catalog_router(AsyncMock(), AsyncMock(), AsyncMock(), lookup)
-    )
+    app.include_router(create_catalog_router(AsyncMock(), AsyncMock(), lookup))
     return TestClient(app)
 
 

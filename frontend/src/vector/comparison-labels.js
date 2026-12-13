@@ -39,7 +39,7 @@ export function comparisonFeatureLabels(observations, field) {
         seen.add(label);
     }
     return qualified.map((label, i) => collisions.has(label)
-        ? label + " · " + observations[i].sourceId + " · " + (i + 1) : label);
+        ? label + " (" + (i + 1) + ")" : label);
 }
 
 /**

@@ -184,5 +184,5 @@ test("temporal selection identity reaches ordinary publication and original-sour
 test("temporal date discovery reports proxy failures without showing HTML or JSON parser errors", async context => {
     context.mock.method(globalThis, "fetch", async () => new Response("<html>Bad gateway</html>", {status: 502, headers: {"Content-Type": "text/html"}}));
     await assert.rejects(loadTemporalTimes({collection: "weather", id: "era5"}, "temperature"),
-        /Available dates could not be loaded \(502\). Try again\./);
+        /Available dates could not be loaded \(502\)\./);
 });

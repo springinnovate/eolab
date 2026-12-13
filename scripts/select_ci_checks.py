@@ -52,6 +52,7 @@ PROCESSING_FILES = {
     "scripts/test_processing_postgres.py",
     "scripts/verify_processing_postgres.py",
     "tests/test_processing_postgres_lane.py",
+    "tests/test_model_progress.py",
     "catalog/migrations/0010_catalog_access_keys.sql",
     "catalog/migrations/0011_ask_usage.sql",
     "src/eolab_app/ask.py",

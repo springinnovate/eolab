@@ -77,7 +77,7 @@ export class HeatMapView {
      * @param {number} count Number of included rasters. @return {void} */
     showMinimum(value, count) {
         const slider = this.get("heat-minimum");
-        const summary = !count ? "Select a raster" : !value ? "Include zero matches" :
+        const summary = !count ? "" : !value ? "Include zero matches" :
             value < count ? "At least " + value + " of " + count :
             count === 1 ? "1 match" : count === 2 ? "Both rasters" : "All " + count;
         this.get("heat-match-label").textContent = summary;
@@ -195,6 +195,9 @@ export class HeatMapView {
         get(".heat-unit").value = row.unit; get(".heat-direction").value = row.atMost ? "le" : "ge";
         get(".heat-unit-label").textContent = row.unit === "value" ? "Layer value" + (unit ? " (" + unit + ")" : "") : "Percentile";
         const range = get('[type="range"]'), number = get('[type="number"]');
+        for (const input of [range, number]) {
+            input.setAttribute("aria-label", row.label + " · " + get(".heat-unit-label").textContent);
+        }
         range.min = row.unit === "value" ? row.stats?.sampleMinimum ?? 0 : 0;
         range.max = row.unit === "value" ? row.stats?.sampleMaximum ?? 1 : 100;
         range.step = row.unit === "percentile" ? "0.1" : "any";
@@ -241,7 +244,7 @@ export class HeatMapView {
         if (updating) by("heat-map-progress-stage").textContent = state.message;
         const message = updating && state.shown ? state.message + " · Showing the previous result" : state.message;
         by("open-heat-map").hidden = !state.available;
-        const summary = included ? included + (included === 1 ? " raster included" : " rasters included") : "No rasters included";
+        const summary = included ? included + (included === 1 ? " raster included" : " rasters included") : "";
         for (const {bar, editButton, summary: count, status} of this.bars) {
             bar.hidden = !state.active;
             editButton.hidden = state.panel;

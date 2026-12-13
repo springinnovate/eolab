@@ -56,7 +56,7 @@ test("CSV category codes cannot be rounded or coerced into integer categories", 
     }
     for (const code of ["9007199254740992", "-9007199254740992", "9".repeat(400)]) {
         assert.throws(() => parseCategoricalRasterCsv(`value,label,color\n${code},Test,#000000`),
-            /CSV row 2, column "value": must be a safe integer/, code);
+            /CSV row 2, column "value": must be a whole number/, code);
     }
 });
 
@@ -110,7 +110,7 @@ test("CSV row widths and empty fields do not silently create partial imports", (
     assert.throws(() => parseCategoricalRasterCsv("value,label,color\n,,\n1,Test,#000000"),
         /CSV row 2, column "value"/);
     assert.throws(() => parseCategoricalRasterCsv("value,label,color\n1,,#000000"),
-        /CSV row 2, column "label": must contain 1 to 128 Unicode code points/);
+        /CSV row 2, column "label": must contain 1 to 128 characters/);
     assert.throws(() => parseCategoricalRasterCsv("value,label,color\n1,Test,"),
         /CSV row 2, column "color": must use a six-digit hex color/);
     assert.throws(() => parseCategoricalRasterCsv("value,label,color\n\n"),
@@ -125,7 +125,7 @@ test("CSV semantic errors retain physical row numbers after blank or multiline r
     assert.throws(() => parseCategoricalRasterCsv(`${prefix}2,Second,red`),
         /CSV row 6, column "color": must use a six-digit hex color/);
     assert.throws(() => parseCategoricalRasterCsv(`${prefix}2,${"x".repeat(129)},#123456`),
-        /CSV row 6, column "label": must contain 1 to 128 Unicode code points/);
+        /CSV row 6, column "label": must contain 1 to 128 characters/);
     assert.throws(() => parseCategoricalRasterCsv("value,label,color\n0,Zero,#000000\n-0.00,Duplicate,#ffffff"),
         /CSV row 3, column "value": duplicates another category/);
 });
@@ -154,7 +154,7 @@ test("CSV enforces input bytes, category count and canonical serialized size ind
         /CSV row 258: import at most 256 category rows/);
     const oversizedStyle = Array.from({ length: 140 }, (_, index) => `${index},${"🌳".repeat(128)},#000000`);
     assert.throws(() => parseCategoricalRasterCsv(`value,label,color\n${oversizedStyle.join("\n")}`),
-        /CSV table: Categorical style exceeds 65536 UTF-8 bytes/);
+        /CSV table: The category table exceeds 64 KiB/);
     assert.throws(() => parseCategoricalRasterCsv(null), TypeError);
     assert.throws(() => parseCategoricalRasterCsv(small, { color: "red", opacity: 1 }), /CSV table: Unmapped color/);
 });

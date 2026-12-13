@@ -70,7 +70,7 @@ export class PairedHistogramControls {
     #showSliders(visible) {
         this.hosts.sliders.hidden = !visible;
         this.toggle.setAttribute("aria-expanded", String(visible));
-        this.toggle.textContent = visible ? "Hide zoom windows" : "Show zoom windows";
+        this.toggle.textContent = visible ? "Hide zoom controls" : "Show zoom controls";
     }
 
     /** Carry a manual axis swap across a change of reference grid.

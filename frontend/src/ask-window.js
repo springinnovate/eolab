@@ -15,8 +15,8 @@
  */
 export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveChange, returnFocus}) {
     const view = doc.defaultView;
-    const panel = doc.querySelector("#ask-eolabs-page");
-    const launcher = doc.querySelector("#open-ask-eolabs");
+    const panel = doc.querySelector("#ask-eolab-page");
+    const launcher = doc.querySelector("#open-ask-eolab");
     const move = doc.querySelector("#ask-move");
     const resize = doc.querySelector("#ask-resize");
     const minimize = doc.querySelector("#ask-minimize");

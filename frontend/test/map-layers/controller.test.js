@@ -721,12 +721,12 @@ test("direct pastes retain the current action through concurrent completion and 
     click(source, "copy-style");
     assert.equal(doc.activeElement, action(source, "copy-style"));
     assert.equal(action(incompatible, "paste-style"), undefined);
-    assert.equal(action(first, "paste-style").textContent, "Paste");
+    assert.equal(action(first, "paste-style").textContent, "Paste style");
     assert.match(action(first, "paste-style").getAttribute("aria-label"), /^Paste style onto raster first/);
 
     click(first, "paste-style");
     assert.equal(doc.activeElement, action(first, "paste-style"));
-    assert.equal(action(first, "paste-style").textContent, "Paste");
+    assert.equal(action(first, "paste-style").textContent, "Paste style");
     assert.equal(action(first, "paste-style").getAttribute("aria-disabled"), "true");
     assert.equal(action(first, "paste-style").getAttribute("aria-busy"), "true");
     assert.equal(action(first, "paste-style").disabled, false);

@@ -29,13 +29,11 @@ function resultButton(doc, className, label) {
  * @param {(key:string)=>void} options.onReveal Show the topmost matching retained layer in drawing order.
  * @param {(item:Object)=>void} options.onStyle Open the existing editor for this Item.
  * @param {(item:Object)=>void} options.onZoom Fit the map to this Item's bounding box.
- * @param {(item:Object)=>void} options.onPreview Preview the Item footprint.
- * @param {()=>void} options.onClearPreview Clear the transient footprint.
  * @param {Document} [options.documentContext=document] Owning document.
  * @return {{item:Object,element:HTMLDivElement,detailsButton:HTMLButtonElement,showKeyResult:(moveFocus:boolean)=>void,update:(state:import("./catalog-map-actions.js").CatalogMapActionState,canReveal:boolean)=>void}} Row, inspector trigger and actions for the server-authorized Item.
  */
 export function createCatalogResultView({
-    item, presentation, id, onDetails, onMapAction, onUnlock, onStyle, onZoom, onReveal, onPreview, onClearPreview,
+    item, presentation, id, onDetails, onMapAction, onUnlock, onStyle, onZoom, onReveal,
     documentContext = document,
 }) {
     const element = documentContext.createElement("div");
@@ -59,7 +57,7 @@ export function createCatalogResultView({
     } else if (access?.view === "disabled" || access?.view === "key_required") {
         accessLabel = documentContext.createElement("small");
         accessLabel.className = "catalog-result-context";
-        accessLabel.textContent = access.view === "disabled" ? "Viewing unavailable" : "Unlocked";
+        accessLabel.textContent = access.view === "disabled" ? "Access restricted" : "Unlocked";
         element.append(accessLabel);
     }
     if (presentation.context !== null) {
@@ -80,7 +78,7 @@ export function createCatalogResultView({
     const onMap = documentContext.createElement("span");
     onMap.className = "catalog-on-map catalog-result-on-map";
     onMap.hidden = true;
-    onMap.title = "This Item is on the map, even when its layer is hidden.";
+    onMap.title = "This layer may be hidden on the map.";
     const checkmark = documentContext.createElement("span");
     checkmark.setAttribute("aria-hidden", "true");
     checkmark.textContent = "✓";
@@ -109,8 +107,8 @@ export function createCatalogResultView({
     layerActions.popoverTargetElement = menu;
     layerActions.setAttribute("aria-controls", menu.id);
 
-    const zoomButton = resultButton(documentContext, "catalog-result-zoom", "Zoom to");
-    zoomButton.setAttribute("aria-label", `Zoom to: ${presentation.fullTitle}`);
+    const zoomButton = resultButton(documentContext, "catalog-result-zoom", "Zoom to layer");
+    zoomButton.setAttribute("aria-label", `Zoom to layer: ${presentation.fullTitle}`);
     zoomButton.setAttribute("aria-controls", "map");
     zoomButton.addEventListener("click", () => { menu.hidePopover(); onZoom(item); });
 
@@ -124,7 +122,7 @@ export function createCatalogResultView({
     removeButton.addEventListener("click", () => { menu.hidePopover(); onMapAction(item); });
     menu.append(zoomButton, styleButton, removeButton);
 
-    const detailsButton = resultButton(documentContext, "catalog-result-details", "More details");
+    const detailsButton = resultButton(documentContext, "catalog-result-details", "Details");
     detailsButton.setAttribute("aria-label", presentation.accessibleLabel);
     detailsButton.setAttribute("aria-controls", "catalog-item-inspector");
     detailsButton.setAttribute("aria-pressed", "false");
@@ -146,13 +144,6 @@ export function createCatalogResultView({
     status.setAttribute("aria-atomic", "true");
     element.append(actions, status);
 
-    element.addEventListener("pointerenter", () => onPreview(item));
-    element.addEventListener("pointerleave", onClearPreview);
-    element.addEventListener("focusin", () => onPreview(item));
-    element.addEventListener("focusout", (event) => {
-        if (!element.contains(event.relatedTarget)) onClearPreview();
-    });
-
     return {
         item, element, detailsButton,
         /**
@@ -161,9 +152,9 @@ export function createCatalogResultView({
          * @returns {void}
          */
         showKeyResult(moveFocus) {
-            if (keyEntry) keyEntry.message.textContent = "Key remembered. This layer needs a different key.";
+            if (keyEntry) keyEntry.message.textContent = "This key doesn’t grant access to this layer.";
             else if (accessLabel && access?.allowed?.view) {
-                accessLabel.textContent = "Access remembered on this browser.";
+                accessLabel.textContent = "Access saved in this browser.";
                 status.textContent = accessLabel.textContent;
             }
             if (moveFocus) (keyEntry?.field ?? (!addButton.hidden && !addButton.disabled ? addButton : detailsButton)).focus();
@@ -194,20 +185,20 @@ export function createCatalogResultView({
             addButton.setAttribute("aria-disabled", String(addButton.disabled || pendingAction !== null));
             addButton.setAttribute("aria-busy", String(pendingAction !== null));
             const addLabel = pendingAction?.buttonText ?? "Add to map";
-            addButton.textContent = addLabel.startsWith("Adding") ? "Adding..." : addLabel;
+            addButton.textContent = addLabel.startsWith("Adding") ? "Adding…" : addLabel;
             addButton.setAttribute("aria-label", `${addLabel}: ${presentation.fullTitle}`);
             removeButton.hidden = !supported;
             removeButton.disabled = pendingAction !== null;
             const removalLabel = removalTarget?.count > 1
-                ? `Remove topmost: “${removalTarget.label}”` : "Remove from map";
+                ? `Remove top layer “${removalTarget.label}”` : "Remove from map";
             removeButton.textContent = removalLabel;
             removeButton.setAttribute("aria-label", `${removalLabel}: ${presentation.fullTitle}`);
             styleButton.hidden = !canStyle;
             styleButton.disabled = !canStyle || pendingAction !== null;
             zoomButton.hidden = !retained;
             zoomButton.disabled = pendingAction !== null || !canZoom;
-            zoomButton.title = canZoom ? "Zoom to this item's bounding box."
-                : "Zoom unavailable: this item has no usable bounding box.";
+            zoomButton.title = canZoom ? "Zoom to the dataset’s extent."
+                : "This dataset has no recorded extent.";
             if (retained && focused === addButton) {
                 (canReveal ? reveal : layerActions).focus({preventScroll: true});
             } else if (!retained && focusInLayerActions) {

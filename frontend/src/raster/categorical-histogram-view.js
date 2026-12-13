@@ -65,7 +65,7 @@ export function createCategoricalRasterHistogram(presentation, documentContext, 
     root.setAttribute("aria-label", "Estimated categorical ground area");
     const heading = documentContext.createElement("p");
     heading.className = "categorical-area-caption";
-    heading.textContent = "Estimated ground area · % of valid area · hectares";
+    heading.textContent = "Estimated area · % of valid area";
     const rows = documentContext.createElement("div");
     rows.className = "categorical-area-rows";
     const toggle = documentContext.createElement("button");
@@ -79,7 +79,7 @@ export function createCategoricalRasterHistogram(presentation, documentContext, 
         const elements = visible.map((row) => createAreaRow(row, documentContext));
         if (!expanded && presentation.rows.length > 12) {
             const remaining = presentation.rows.slice(12);
-            elements.push(createAreaRow({ label: remaining.length + " more categories", code: null,
+            elements.push(createAreaRow({ label: remaining.length + (remaining.length === 1 ? " more category" : " more categories"), code: null,
                 color: "#808080", opacity: 1,
                 hectares: remaining.reduce((sum, row) => sum + row.hectares, 0),
                 percentage: remaining.reduce((sum, row) => sum + row.percentage, 0),

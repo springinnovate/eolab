@@ -229,7 +229,7 @@ test("temporal stack automatically samples one period and axis edits reuse its e
         h.controller.updateAvailableRasters([{...ORDINARY, visible: false}], [{...DATASET, time: "2001-06-01T00:00:00Z"}]);
         h.view.actions.onDownload(); await h.tick();
         const exported = csvParse(h.view.csv), original = csvParse(csv);
-        const names = {"stat-1": "Average", "stat-2": "Pixel value", "stat-3": "Custom"};
+        const names = {"stat-1": "Average", "stat-2": "Pixel value", "stat-3": "pixelValue(a) - mean(a)"};
         assert.deepEqual(exported.columns, original.columns);
         assert.deepEqual([...exported], original.map(row => ({...row, calculation: names[row.calculation],
             unit: ["pixelValue(a)", "mean(a)"].includes(row.expression) ? "K" : row.unit})),

@@ -444,7 +444,7 @@ test("duplication names the data type and disables only its pending addition", (
   view.render(layers, layers[0].key);
   const list = doc.querySelector("#raster-layer-list");
   const button = actionControl(list.children[0], "add-view");
-  assert.equal(button.textContent, "Duplicate raster");
+  assert.equal(button.textContent, "Duplicate layer");
   assert.ok(button.getAttribute("aria-label").includes(layers[0].label));
   button.dispatchEvent(new Event("click"));
   assert.deepEqual(added, [layers[0].key]);
@@ -467,7 +467,7 @@ test("vector calculators stay visible beside duplication and Catalog actions do 
   assert.equal(elementsByClass(row, "map-layer-details")[0].contains(calculator), true);
   assert.equal(elementsByClass(row, "map-layer-details")[0].contains(calculator), true);
   actionControl(row, "details").dispatchEvent(new Event("click"));
-  assert.equal(actionControl(row, "add-view").textContent, "Duplicate vector");
+  assert.equal(actionControl(row, "add-view").textContent, "Duplicate layer");
   assert.ok(calculator.getAttribute("aria-label").includes(layer.label));
   calculator.dispatchEvent(new Event("click"));
   assert.deepEqual(opened, [layer.key]);
@@ -478,7 +478,7 @@ test("vector calculators stay visible beside duplication and Catalog actions do 
   catalogCalculator.dispatchEvent(new Event("click"));
   assert.deepEqual(opened, [layer.key]);
   const tooltip = actionTooltip(view.list.children[0], "field-calculator");
-  assert.equal(tooltip.textContent, "Duplicate this vector to calculate custom fields.");
+  assert.equal(tooltip.textContent, "Duplicate this layer to calculate fields.");
   assert.equal(tooltip.popoverOpen, true);
   view.render([{...layer, datasetKind: "raster"}], layer.key);
   assert.throws(() => actionControl(doc.querySelector("#raster-layer-list").children[0], "field-calculator"));
@@ -622,9 +622,9 @@ test("Catalog and Custom rows share one unchanged order and use explicit layer m
   assert.deepEqual(rows.map(row => row.dataset.layerKey), layers.map(layer => layer.key));
   assert.deepEqual(rows.map(row => row.classList.contains("is-custom-layer")), [true, false, true]);
   assert.deepEqual(rows.map(row => elementsByClass(row, "map-layer-kind")[0].title),
-    ["Custom · Raster", "Catalog · Raster", "Custom · Raster"]);
+    ["Duplicate · Raster", "Catalog · Raster", "Duplicate · Raster"]);
   assert.deepEqual(rows.map(row => actionControl(row, "add-view").textContent),
-    ["Duplicate raster", "Duplicate raster", "Duplicate raster"]);
+    ["Duplicate layer", "Duplicate layer", "Duplicate layer"]);
   actionControl(rows[0], "add-view").dispatchEvent(new Event("click"));
   assert.deepEqual(added, [layers[0].key]);
   assert.match(actionControl(rows[0], "add-view").getAttribute("aria-label"), /^Duplicate /);
@@ -771,7 +771,7 @@ test("filter strips retain independent edit and zoom actions while layers reorde
   view.render([first, second], first.key);
   const secondZoom = elementsByClass(secondStrip, "map-filter-zoom")[0];
   assert.ok(secondZoom, "the filtered layer has a direct zoom action");
-  assert.equal(secondZoom.textContent, "Zoom to matches");
+  assert.equal(secondZoom.textContent, "Zoom to filtered features");
   secondZoom.focus();
   view.render([second, first], first.key);
   assert.deepEqual(slot.children, [secondStrip, firstStrip]);
@@ -781,7 +781,7 @@ test("filter strips retain independent edit and zoom actions while layers reorde
   assert.deepEqual(opened, []);
   assert.equal(secondZoom.textContent, "Cancel zoom");
   secondZoom.dispatchEvent(new Event("click"));
-  assert.equal(secondZoom.textContent, "Zoom to matches");
+  assert.equal(secondZoom.textContent, "Zoom to filtered features");
   assert.equal(elementsByClass(secondStrip, "map-filter-zoom-status")[0].textContent, "Zoom cancelled.");
   firstEdit.dispatchEvent(new Event("click"));
   secondEdit.dispatchEvent(new Event("click"));
@@ -1034,7 +1034,7 @@ test("rows retain identity, map, style, clipboard, and removal actions", () => {
     assert.equal(actionControl(row, "style").getAttribute("aria-controls"), "layer-style-editor");
     assert.match(actionControl(row, "style").getAttribute("aria-label"), /^Style /);
     assert.match(actionControl(row, "zoom").getAttribute("aria-label"), /^Zoom to /);
-    assert.match(actionControl(row, "info").getAttribute("aria-label"), /^Raster information for /);
+    assert.match(actionControl(row, "info").getAttribute("aria-label"), /^Layer details for /);
     assert.equal(actionControl(row, "copy-style").disabled, false);
     assert.equal(subtreeText(actionControl(row, "copy-style")), "Copy style");
     assert.match(elementsByClass(row, "map-layer-action-tooltip")[0].textContent, /Copy style and opacity/);
@@ -1061,7 +1061,7 @@ test("an uploaded vector keeps map controls without an unavailable Catalog Info 
   const view = new MapLayerStackView(doc);
   view.render([{ ...LAYERS[0], item: null, datasetKind: "vector", canInfo: false, canFilter: true }], null);
   const row = doc.querySelector("#raster-layer-list").children[0];
-  assert.equal(actionControl(row, "info").textContent, "Vector information");
+  assert.equal(actionControl(row, "info").textContent, "Layer details");
   assert.throws(() => actionControl(row, "source-info"));
   for (const action of ["style", "filter", "zoom", "visibility", "copy-style", "remove"]) actionControl(row, action);
 });
@@ -1111,7 +1111,7 @@ test("compact rows expose Zoom directly and open the same layer actions from the
     for (const action of ["zoom", "rename"]) {
       const button = actionControl(row, action);
       assert.equal(button.tagName, "BUTTON");
-      assert.match(button.getAttribute("aria-label"), /Catalog Item/);
+      assert.ok(button.getAttribute("aria-label").endsWith(row.getAttribute("aria-label")));
       assert.equal(button.children[0].getAttribute("aria-hidden"), "true");
       assert.equal(button.children[0].getAttribute("focusable"), "false");
     }
@@ -1123,9 +1123,9 @@ test("compact rows expose Zoom directly and open the same layer actions from the
   }
   actionControl(rasterRow, "details").dispatchEvent(new Event("click"));
   for (const action of ["calculate", "legend", "download"]) assert.ok(actionControl(rasterRow, action).closest(".map-layer-details"));
-  assert.equal(actionControl(rasterRow, "info").textContent, "Raster information");
+  assert.equal(actionControl(rasterRow, "info").textContent, "Layer details");
   assert.equal(actionControl(rasterRow, "style").textContent, "Style", "layers without a swatch keep a visible Style action");
-  assert.equal(actionControl(vectorRow, "info").textContent, "Vector information");
+  assert.equal(actionControl(vectorRow, "info").textContent, "Layer details");
   assert.throws(() => actionControl(vectorRow, "download"), /expected one download/);
   actionControl(vectorRow, "name").dispatchEvent(new Event("click"));
   assert.equal(elementsByClass(rasterRow, "map-layer-details")[0].hidden, true);
@@ -2107,8 +2107,7 @@ test("layer types and owner style targets distinguish annotations without embedd
     view.render([shared], null);
     const row = doc.querySelector("#raster-layer-list").children[0];
     assert.equal(elementsByClass(row, "map-layer-kind")[0].textContent, "Shared annotation");
-    assert.match(row.getAttribute("aria-label"), /shared annotation layer/);
-    assert.match(row.getAttribute("aria-label"), /; Custom$/);
+    assert.equal(row.getAttribute("aria-label"), shared.label);
     assert.equal(actionControl(row, "style").getAttribute("aria-controls"), "layer-style-editor");
 });
 
@@ -2393,7 +2392,7 @@ test("identical nonadjacent category legends share one table and literal member 
   legend.update(layers);
   assert.equal(legend.contents.children.length, 2);
   const shared = legend.contents.children[0];
-  assert.equal(shared.children[0].textContent, "Shared categories");
+  assert.equal(shared.children[0].textContent, "Categories");
   const members = elementsByClass(shared, "on-map-legend-members")[0];
   assert.equal(members.children[0].textContent, "2 layers");
   assert.deepEqual(members.children[1].children.map(name => name.textContent), [first.label, copy.label]);
@@ -2574,4 +2573,24 @@ test("opacity-only rendering preserves legend controls for fixed, classified and
     }
   }
   view.unbind();
+});
+
+test("Lasso active follows the target through a reorder and restores source labels when panning", () => {
+  const doc = new FakeLayerStackDocument(), changes = [];
+  const view = new MapLayerStackView(doc, {onLassoHere: key => changes.push(key)});
+  const layers = LAYERS.slice(0, 2).map(layer => ({...layer, datasetKind: "vector", sourceOrigin: "catalog"}));
+  const keys = layers.map(layer => layer.key);
+  view.render(layers, null);
+  const list = doc.querySelector("#raster-layer-list");
+  view.setLassoTarget(keys[0], keys, 28);
+  assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Lasso active · 28 selected");
+  const other = elementsByClass(list.children[1], "map-layer-kind")[0];
+  assert.equal(other.children[0].textContent, "Lasso here");
+  other.children[0].dispatchEvent(new Event("click"));
+  assert.deepEqual(changes, [keys[1]]);
+  view.setLassoTarget(keys[1], keys, 0);
+  view.render([...layers].reverse(), null);
+  assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Lasso active");
+  view.setLassoTarget(null, keys, 0);
+  assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Vector");
 });
