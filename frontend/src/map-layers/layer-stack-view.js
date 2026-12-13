@@ -845,7 +845,8 @@ export class MapLayerStackView {
             const removeFromMap = () => { this.handlers?.onRemove(layer.key); };
             row.append(this.#button("×", `Remove ${layer.label} from map`, layer.key,
                 "remove", removeFromMap, focusTargets));
-            const menuRemove = this.#button("Remove from map", `Remove from map: ${accessibleName}`, layer.key,
+            const removeLabel = layer.sourceOrigin === "pin" && layer.typeLabel !== "Raster" ? "Unpin layer" : "Remove from map";
+            const menuRemove = this.#button(removeLabel, `${removeLabel}: ${accessibleName}`, layer.key,
                 "menu-remove", removeFromMap, focusTargets);
             menuRemove.classList.add("layer-remove-action");
             details.panel.append(menuRemove);

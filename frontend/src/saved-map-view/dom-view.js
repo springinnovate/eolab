@@ -191,6 +191,7 @@ export class SavedMapViewDomView {
             savePublishedMap: event => {
                 event.preventDefault();
                 onSavePublishedMap({
+                    ...this.#selectedLayers("#edit-map-pins"),
                     title: this.document.querySelector("#published-map-edit-title").value,
                     subtitle: this.document.querySelector("#published-map-edit-subtitle").value,
                     visitorControls: readVisitorControls(this.editVisitorControls),
@@ -198,7 +199,7 @@ export class SavedMapViewDomView {
             },
             publish: event => {
                 event.preventDefault();
-                onPublish({ title: this.publishTitle.value, subtitle: this.publishSubtitle.value,
+                onPublish({ ...this.#selectedLayers("#publish-map-layers"), title: this.publishTitle.value, subtitle: this.publishSubtitle.value,
                     slug: this.publishSlug.value, visitorControls: readVisitorControls(this.publishVisitorControls) });
             },
             visitorChoice: event => updateVisitorChoiceInputs(event.currentTarget),
@@ -313,9 +314,11 @@ export class SavedMapViewDomView {
      * Show a fresh publication form with the default visitor choices.
      * @param {{title:string,subtitle:string}} defaults Initial map labels.
      * @param {Promise<PublisherModels|null>} modelRequest Model discovery for the publication.
+     * @param {Object[]} [choices] Captured raster rows, including unchecked private pins.
      * @return {Promise<void>} Completion after the model list settles.
      */
-    showPublicationForm(defaults, modelRequest) {
+    showPublicationForm(defaults, modelRequest, choices = []) {
+        this.#showLayerChoices("#publish-map-layers", choices);
         this.publishTitle.value = defaults.title;
         this.publishSubtitle.value = defaults.subtitle;
         this.publishSlug.value = suggestMapLinkName(defaults.title);
@@ -330,6 +333,82 @@ export class SavedMapViewDomView {
         this.publishTitle.focus();
         this.publishTitle.select();
         return this.#showVisitorChoices(this.publishVisitorControls, undefined, modelRequest);
+    }
+
+    /** Update private pins available for the next revision without resetting any checks.
+     * @param {Object[]} choices Session pins, in map order.
+     * @return {void}
+     */
+    showEditorPins(choices) {
+        const selector = "#edit-map-pins";
+        this.#showLayerChoices(selector, choices, this.#selectedLayers(selector).selectedLayers);
+    }
+
+    /** Read the explicitly checked layer identities.
+     * @param {string} selector Section belonging to this form.
+     * @return {{selectedLayers?:string[]}} Included rows when layer choices were offered.
+     */
+    #selectedLayers(selector) {
+        const section = this.document.querySelector(selector);
+        if (!section?.querySelectorAll || section.hidden) return {};
+        return {selectedLayers: [...section.querySelectorAll("input:checked")].map(input => input.value)};
+    }
+
+    /** Show styled rasters and how many private pins will move to shared storage.
+     * @param {string} selector Layer list in the editor or publication form.
+     * @param {Object[]} choices Previews from the captured map.
+     * @param {string[]} [selected] Previously checked pins in the edit form.
+     * @return {void}
+     */
+    #showLayerChoices(selector, choices, selected = []) {
+        const section = this.document.querySelector(selector);
+        if (!section) return;
+        section.hidden = !choices.length;
+        if (!choices.length) return;
+        const heading = this.document.createElement("strong");
+        heading.textContent = "Rasters to publish";
+        const list = this.document.createElement("div");
+        const impact = this.document.createElement("p");
+        impact.setAttribute("role", "status");
+        const pins = [];
+        const describe = () => {
+            const count = pins.filter(input => input.checked).length;
+            const remaining = pins.length - count;
+            impact.textContent = [
+                count ? `Publishing creates ${count} static ${count === 1 ? "copy" : "copies"} in shared storage.` : "",
+                remaining ? `${remaining} ${remaining === 1 ? "pin stays" : "pins stay"} in this session only.` : "",
+            ].filter(Boolean).join(" ");
+            impact.hidden = !pins.length;
+        };
+        for (const row of choices) {
+            const label = this.document.createElement("label");
+            const input = this.document.createElement("input");
+            input.type = "checkbox";
+            input.value = row.id;
+            input.checked = !row.session || selected.includes(row.id);
+            if (row.session) pins.push(input);
+            input.addEventListener("change", describe);
+            const preview = this.document.createElement("span");
+            preview.className = "raster-thumbnail";
+            if (row.thumbnail) {
+                const image = this.document.createElement("img");
+                image.alt = "";
+                image.loading = "lazy";
+                image.addEventListener("error", () => image.remove(), {once: true});
+                image.src = row.thumbnail;
+                preview.append(image);
+            }
+            const content = this.document.createElement("span");
+            const name = this.document.createElement("strong");
+            name.textContent = row.name.endsWith(" · " + row.detail) ? row.name.slice(0, -row.detail.length - 3) : row.name;
+            const detail = this.document.createElement("small");
+            detail.textContent = (row.session ? "Pinned · " : "") + row.detail;
+            content.append(name, detail);
+            label.append(input, preview, content);
+            list.append(label);
+        }
+        section.replaceChildren(heading, list, impact);
+        describe();
     }
 
     /** Update the visible URL suggestion after title or link-name edits. @return {void} */

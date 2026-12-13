@@ -59,6 +59,7 @@ from eolab_app.routes.ask import create_ask_router
 from eolab_app.vector_field_values import CatalogVectorFieldValueQuery, VectorFieldValuePage
 from eolab_app.catalog.data_permissions import (
     CatalogPermissionDenied,
+    catalog_read_scope,
     can_download_catalog_source,
     require_catalog_use,
 )
@@ -70,6 +71,8 @@ from eolab_app.routes.catalog_permissions import (
 from eolab_app.routes.shared_map_access import SharedMapAccess
 from eolab_app.routes.catalog_keys import create_catalog_keys_router
 from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
+from eolab_app.catalog.raster_pins import RasterPinCatalog
+from eolab_app.routes.raster_pins import create_raster_pin_router
 from eolab_app.catalog.reconciliation import MissingItemReconciler
 from eolab_app.catalog.scanner import ScanManager
 from eolab_app.catalog.search_counts import number_matched_is_estimated
@@ -128,6 +131,7 @@ from eolab_app.raster.publication import (
     RasterPublicationService,
     is_temporal_raster_layer,
     temporary_raster_source,
+    pinned_raster_source,
     uploaded_raster_source,
 )
 from eolab_app.raster.source_authorization import (
@@ -409,6 +413,11 @@ def create_app(
     )
     ask_client = httpx2.AsyncClient(timeout=60)
     ask_adviser = AskAdviser(ask_settings, ask_client, AskAllowance(catalog_keys, ask_settings.daily_calls).reserve)
+    pins = RasterPinCatalog(
+        app_global_configuration.vector_upload_data_path / ".raster-pins",
+        partial(read_access_item, catalog_client, app_global_configuration.catalog_internal_url),
+        processing_limits.result_ttl_seconds,
+    )
     map_access = SharedMapAccess(
         saved_maps,
         catalog_keys,
@@ -417,6 +426,7 @@ def create_app(
             catalog_client,
             app_global_configuration.catalog_internal_url,
         ),
+        pins,
     )
     subject_grants = partial(
         grants_for_catalog_subject, catalog_keys, map_access.allows_session
@@ -448,7 +458,7 @@ def create_app(
     source_files = create_model_source_files(processing_service)
     artifact_vectors = ArtifactVectorSourceResolver(source_files, request_slots)
     raster_sources = RasterSourceAccess(
-        raster_source_authorizer, source_files, uploads=upload_storage
+        raster_source_authorizer, source_files, uploads=upload_storage, pins=pins
     )
     processing_session_ttl = max(
         7 * 86_400,
@@ -602,19 +612,20 @@ def create_app(
                     await asyncio.to_thread(
                         vector_uploads.get_upload_source, upload_owner, identifier
                     )
-            has_run_rasters = any(temporary_raster_source(name) for name in layer_names)
+            has_run_rasters = any(temporary_raster_source(name) or pinned_raster_source(name) for name in layer_names)
             if has_run_rasters or has_raster_uploads:
                 owner = (
                     get_processing_session_owner_hash(
                         request, Response(), processing_session_ttl
                     ) if has_run_rasters else None
                 )
-                private = (
-                    await raster_publication.authorize_layers(
-                        layer_names, owner, upload_owner
+                with catalog_read_scope(operation):
+                    private = (
+                        await raster_publication.authorize_layers(
+                            layer_names, owner, upload_owner
+                        )
+                        or private
                     )
-                    or private
-                )
             if drawings or any(inputs.artifacts for inputs in vector_inputs):
                 owner = get_processing_session_owner_hash(
                     request, Response(), processing_session_ttl
@@ -722,6 +733,7 @@ def create_app(
             await asyncio.sleep(5)
             try:
                 await finish_upload_disk_operation(upload_storage.sweep_expired)
+                await finish_upload_disk_operation(pins.sweep)
             except (OSError, UploadError):
                 logging.getLogger(__name__).warning(
                     "Expired upload cleanup will retry."
@@ -1008,6 +1020,9 @@ def create_app(
         read_drawing=read_drawing_source,
     )
     application.include_router(create_planning_scenarios_router(planning_scenarios))
+    application.include_router(create_raster_pin_router(
+        pins, raster_sources, processing_service, request_slots, processing_session_ttl
+    ))
     application.include_router(create_saved_maps_router(saved_maps, map_access))
     application.add_middleware(
         CatalogPermissionMiddleware, keys=catalog_keys, shared_map_allows=map_access.allows_session
@@ -1199,6 +1214,7 @@ def create_app(
             use_layers=use_map_layers,
             hidden_layer=lambda name: (
                 temporary_raster_source(name) is not None
+                or pinned_raster_source(name) is not None
                 or uploaded_raster_source(name) is not None
                 or is_temporal_raster_layer(name)
                 or published_vectors.private_inputs(name).private

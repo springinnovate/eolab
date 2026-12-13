@@ -137,7 +137,7 @@
           <label class="timeline-stride"><span class="timeline-caption">Step</span><select data-timeline="stride" aria-describedby="timeline-step-description"><option value="all">Every observation</option><option value="day">Every day</option><option value="month">Every month</option><option value="year">Every year</option></select></label>
           <label class="timeline-speed"><span class="timeline-caption">Speed</span><select data-timeline="speed"><option value="1" selected>1 frame/s</option><option value="2">2 frames/s</option><option value="4">4 frames/s</option></select></label>
           <span class="timeline-sr" id="timeline-step-description">Day, month, and year steps show the first available observation in each UTC period.</span>
-          <p data-timeline="status" class="timeline-status" role="status"></p>
+          <div class="timeline-status pin-footer"><p data-timeline="status" role="status"></p><button type="button" id="pin-observation" class="pin-view" title="Keep this view in Map layers for this session" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 3 6 6-4 1-4 5-1 4-7-7 4-1 5-4zM9 15l-6 6"/></svg><span>Pin date</span></button></div>
           <div class="timeline-range-editor range-only">
             <div class="timeline-range-selection">
               <div class="timeline-rail" data-timeline="rangeRail">
@@ -153,7 +153,7 @@
           </div>
           <div class="timeline-range-feedback" data-timeline="feedback" role="status" hidden>
             <div><strong data-timeline="rangeState"></strong> <span data-timeline="rangePlan"></span></div>
-            <div class="timeline-range-actions"><button type="button" data-timeline="retryRange" hidden>Retry range</button></div>
+            <div class="timeline-range-actions"><button type="button" id="pin-summary" class="pin-view" title="Keep this view in Map layers for this session" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 3 6 6-4 1-4 5-1 4-7-7 4-1 5-4zM9 15l-6 6"/></svg><span>Pin summary</span></button><button type="button" data-timeline="retryRange" hidden>Retry range</button></div>
             <div class="timeline-range-detail"><progress data-timeline="progress" aria-label="Calculation progress" hidden></progress><span data-timeline="rangeDetail"></span></div>
           </div>
         </section>
@@ -181,6 +181,7 @@
           <label>Map title<input id="published-map-edit-title" required maxlength="160"></label>
           <label>Subtitle<input id="published-map-edit-subtitle" maxlength="240"></label>
           <fieldset id="published-map-visitor-controls" class="visitor-control-options" disabled></fieldset>
+          <section id="edit-map-pins" class="publication-layers" aria-label="Pinned layers" hidden></section>
           <p>Map URL <a id="published-map-edit-url" target="_blank" rel="noopener"></a></p>
           <div class="published-map-editor-actions">
             <button id="published-map-save" type="submit" disabled>Save changes for everyone</button>
@@ -944,6 +945,7 @@
               <h3><button id="heat-reference-toggle" aria-expanded="true" aria-controls="heat-reference-list" type="button">Reference layers</button></h3>
               <div id="heat-reference-list" role="group" aria-label="Reference layer visibility"></div>
             </section>
+            <div class="pin-footer" id="heat-pin-footer" hidden><span>Keep in this session</span><button type="button" id="pin-heat" class="pin-view" title="Keep this view in Map layers for this session" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 3 6 6-4 1-4 5-1 4-7-7 4-1 5-4zM9 15l-6 6"/></svg><span>Pin heat map</span></button></div>
             <section class="task-section" aria-labelledby="heat-layers-title">
               <h3 id="heat-layers-title">Raster layers</h3>
               <div id="heat-layers" class="raster-histogram-list"></div>
@@ -2391,6 +2393,7 @@
           <label>Map subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
           <label>Map URL ending<input id="publish-map-slug" required maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocomplete="off" spellcheck="false" aria-describedby="publish-map-preview"></label>
           <p id="publish-map-preview" class="publish-map-url"></p>
+          <section id="publish-map-layers" class="publication-layers" aria-label="Layers to publish" hidden></section>
           <fieldset id="publish-map-visitor-controls" class="visitor-control-options"></fieldset>
           <p>Updates to shared layers appear here automatically. You’ll get a private edit link.</p>
         </fieldset>

@@ -60,7 +60,7 @@ from eolab_app.processing.model_run_contracts import (
 )
 from eolab_app.routes.processing_events import JobEventResponse
 from eolab_app.routes.model_input_stream import ModelInputStream
-from eolab_app.routes.browser_identity import get_browser_owner_hash
+from eolab_app.routes.browser_identity import PROCESSING_COOKIE as COOKIE, get_browser_owner_hash
 from eolab_app.routes.catalog_permissions import catalog_read
 from eolab_app.raster.errors import RasterFeatureError
 from eolab_app.routes.raster_http import raster_http_exception
@@ -77,7 +77,6 @@ SupportedJobResponse = Annotated[
     Field(discriminator="operation"),
 ]
 
-COOKIE = "__Host-eolab-processing"
 JobId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
 MUTATION_SCHEMA = {
     "parameters": [
