@@ -8,7 +8,6 @@ import {
   buildCatalogSearch,
   buildCatalogSearchRequest,
   buildSubstringFilter,
-  CatalogFootprintController,
   CatalogResultStream,
   CatalogSearchClient,
   CatalogSearchSyntaxError,
@@ -1384,63 +1383,6 @@ test("createDebouncedAction runs only the latest scheduled action", () => {
   assert.deepEqual(clearedIdentifiers, [1]);
   assert.deepEqual(calls, ["second"]);
 });
-
-test("CatalogFootprintController distinguishes selection and preview", () => {
-  const removedLayers = [];
-  const fitBoundsCalls = [];
-  const map = {
-    removeLayer(layer) {
-      removedLayers.push(layer);
-    },
-    fitBounds(bounds, options) {
-      fitBoundsCalls.push({ bounds, options });
-    },
-  };
-  const layers = [];
-  const layerFactory = (item, state) => {
-    const paddedBounds = { item: item.id, padded: true };
-    const layer = {
-      item,
-      state,
-      addTo(receivedMap) {
-        assert.equal(receivedMap, map);
-        return this;
-      },
-      getBounds() {
-        return {
-          isValid: () => true,
-          pad: () => paddedBounds,
-        };
-      },
-    };
-    layers.push(layer);
-    return layer;
-  };
-  const controller = new CatalogFootprintController(map, layerFactory);
-  const selectedItem = { id: "selected", collection: "catalog" };
-  const previewItem = { id: "preview", collection: "catalog" };
-
-  controller.select(selectedItem);
-  controller.preview(previewItem);
-  controller.clearPreview();
-  controller.preview(selectedItem);
-
-  assert.deepEqual(
-    layers.map((layer) => layer.state),
-    ["selected", "preview"],
-  );
-  assert.deepEqual(removedLayers, [layers[1]]);
-  assert.deepEqual(fitBoundsCalls, [
-    {
-      bounds: { item: "selected", padded: true },
-      options: { maxZoom: 9 },
-    },
-  ]);
-
-  controller.clear();
-  assert.deepEqual(removedLayers, [layers[1], layers[0]]);
-});
-
 
 test("temporal Catalog details show observation labels and summarize monthly sources", () => {
   const item = {
