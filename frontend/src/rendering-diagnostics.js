@@ -355,14 +355,14 @@ function formatObservedAt(observedAt) {
  */
 function unavailableMetricValues() {
     return {
-        heap: "Not available",
-        cpu: "Not available",
-        requests: "Not available",
-        latestGetMap: "Not available",
-        failures: "Not available",
-        garbageCollection: "Not available",
-        threads: "Not available",
-        uptime: "Not available"
+        heap: "—",
+        cpu: "—",
+        requests: "—",
+        latestGetMap: "—",
+        failures: "—",
+        garbageCollection: "—",
+        threads: "—",
+        uptime: "—"
     };
 }
 

@@ -130,7 +130,7 @@ export class HistogramAreaPicker {
         const layer = this.choices.find(choice => choice.key === key);
         this.requestedKey = key;
         const read = this.read = layer ? new AbortController() : null;
-        this.scope.textContent = layer ? "Reading selected polygons…" : "Choose the polygon layer to sample.";
+        this.scope.textContent = layer ? "Reading selected polygons…" : "";
         this.chooseArea("polygons");
         if (!read || read.signal.aborted) return;
         try {
@@ -143,7 +143,7 @@ export class HistogramAreaPicker {
             this.scope.textContent = label;
             this.samplePolygons(area, label);
         } catch (error) {
-            if (!read.signal.aborted) this.scope.textContent = error.message + " Choose Selected polygons to try again.";
+            if (!read.signal.aborted) this.scope.textContent = error.message;
         } finally {
             if (this.read === read) this.read = null;
         }

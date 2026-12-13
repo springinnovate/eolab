@@ -102,7 +102,7 @@ export async function getVectorFieldValues(source, query, signal, fetchImplement
         });
     } catch (error) {
         if (error.name === "AbortError") throw error;
-        throw new Error("Could not load available values. Check your connection and try again.");
+        throw new Error("Could not load available values. Check your connection.");
     }
     if (!response.ok) {
         if (uploaded && response.status === 404) {
@@ -115,7 +115,7 @@ export async function getVectorFieldValues(source, query, signal, fetchImplement
         result.values.some(value => typeof value !== "string") || typeof result.truncated !== "boolean" ||
         !(result.nextOffset === null || (Number.isSafeInteger(result.nextOffset) && result.values.length > 0 &&
             result.nextOffset === query.offset + result.values.length))) {
-        throw new Error("Available values returned an invalid response. Try again.");
+        throw new Error("Available values returned an invalid response.");
     }
     return result;
 }
@@ -147,7 +147,7 @@ export async function getVectorFilterExtent(source, filter, signal, fetchImpleme
         });
     } catch (error) {
         if (error.name === "AbortError") throw error;
-        throw new Error("Could not find filtered features. Check your connection and try again.");
+        throw new Error("Could not find filtered features. Check your connection.");
     }
     if (!response.ok) throw await vectorRenderingError(response, "zoom");
     const result = await response.json().catch(() => null);
@@ -156,7 +156,7 @@ export async function getVectorFilterExtent(source, filter, signal, fetchImpleme
         !(bbox === null || (result.matched > 0 && Array.isArray(bbox) && bbox.length === 4 &&
             bbox.every(Number.isFinite) && bbox[0] >= -180 && bbox[2] <= 180 &&
             bbox[1] >= -90 && bbox[3] <= 90 && bbox[0] <= bbox[2] && bbox[1] <= bbox[3]))) {
-        throw new Error("Filtered features returned invalid bounds. Try again.");
+        throw new Error("Filtered features returned invalid bounds.");
     }
     return result;
 }
@@ -246,7 +246,7 @@ export async function calculateVectorFields(source, calculatedFields, signal, fe
             Object.keys(field).some(key => field[key] !== calculatedFields[index][key]) ||
             typeof result.fields[field.name] !== "string" || !Number.isSafeInteger(result.missingCounts[field.name]) ||
             result.missingCounts[field.name] < 0 || result.missingCounts[field.name] > result.featureCount)) {
-        throw new Error("The server returned an invalid field calculation. Try again.");
+        throw new Error("The server returned an invalid field calculation.");
     }
     return {...result, calculatedFields: definitions};
 }
@@ -274,7 +274,7 @@ export async function validateVectorFieldCalculation(fields, calculatedFields, s
         throw new Error("Could not check the expression. Check your connection, then choose Calculate to retry.");
     }
     if (!response.ok) throw await vectorRenderingError(response, "expression check");
-    if (response.status !== 204) throw new Error("The server returned an invalid expression check. Try again.");
+    if (response.status !== 204) throw new Error("The server returned an invalid expression check.");
 }
 
 const VECTOR_FAILURE_CATEGORIES = new Set([
@@ -684,7 +684,7 @@ export async function readCatalogParcels(source, filter, idField, query, signal)
     });
     if (!response.ok) {
         const result = await response.json().catch(() => ({}));
-        throw new Error(typeof result.detail === "string" ? result.detail : "Could not read parcels. Refresh the scenario to try again.");
+        throw new Error(typeof result.detail === "string" ? result.detail : "Could not read parcels.");
     }
     return response.json();
 }

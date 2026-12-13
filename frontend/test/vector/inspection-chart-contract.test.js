@@ -64,7 +64,8 @@ function composition(fetchImplementation = null) {
        */
       zoomToLayer(key) { status.zoomedLayer = key; return true; },
     },
-    mapInteractionTools: {setSelectionDisplay: display => {status.display = display;}},
+    mapInteractionTools: {setSelectionDisplay: display => {status.display = display;},
+      setLassoNavigation: navigation => {status.lassoNavigation = navigation;}},
     VectorTimeSeriesController: function (options) {
       return new VectorTimeSeriesController({...options, documentContext});
     },
@@ -181,7 +182,7 @@ test("inspection composition delivers distinct observations to both chart consum
   documentContext.querySelector("#vector-time-series-values-button").dispatchEvent(new Event("click"));
   assert.deepEqual(documentContext.querySelector("#vector-time-series-table-body")
     .children.map(row => row.children.map(displayedText)), [["habitat.1", "1"], ["habitat.9", "9"]]);
-  assert.deepEqual(status.feature, {state: "ready", message: "2 features returned across 1 layer · Ready", position: null});
+  assert.deepEqual(status.feature, {state: "ready", message: "2 features in 1 layer", position: null});
   assert.deepEqual(status.count, {count: 2, loading: false});
   assert.deepEqual(mapActions, [{zoom: { center: [20, 10], bounds: [20, 10, 20, 10] }}]);
   assert.deepEqual(observations[1].properties, { R1999: 9, R2000: 10 });
@@ -240,7 +241,7 @@ test("a new inspection replaces the prior chart and communicates partial results
   inspector.onSampleChange({state: "ready", message: "Partial results", observations: [observation(9)], failedLayers: 1});
   assert.deepEqual(documentContext.querySelector("#vector-time-series-table-body")
     .children.map(row => [row.children[0].children[0].textContent, row.children[1].children[0].textContent]), [["habitat.9", "9"]]);
-  assert.deepEqual(status.feature, {state: "error", message: "1 feature returned across 1 layer · 1 layer unavailable", position: null});
+  assert.deepEqual(status.feature, {state: "error", message: "1 feature in 1 layer · 1 layer unavailable", position: null});
   assert.deepEqual(status.count, {count: 1, loading: false});
 
   inspector.onSampleChange({state: "invalidated", message: "Source removed", observations: []});

@@ -26,7 +26,7 @@ test("Compare features exposes the axes, chart style, history, exact values and 
   assert.match(comparison, /id="vector-time-series-connected"[^>]+aria-pressed="false">Connected points</);
   assert.match(comparison, />Add matches<\/button>/);
   assert.match(comparison, /id="zoom-vector-time-series-feature"[^>]+aria-controls="map"[^>]*>Zoom to feature</);
-  assert.match(comparison, /id="vector-time-series-jump-view"[^>]*>View in Values</);
+  assert.match(comparison, /id="vector-time-series-jump-view"[^>]*>Show in table</);
   assert.doesNotMatch(comparison, />Bars<|>Stacked bars<|>Plot options<|>Filename or layer</);
   assert.match(MARKUP, /id="open-vector-time-series"[^>]+aria-controls="vector-time-series"/);
   assert.match(MARKUP, /id="open-selected-feature-details"[^>]+aria-controls="vector-feature-details-page"/);
@@ -40,7 +40,6 @@ test("feature-field plotting has searchable, accessible series controls", () => 
   assert.match(MARKUP, /<select id="vector-feature-profile-chart-type">.*<option value="stacked">Stacked bars<\/option>/);
   for (const identifier of [
     "open-vector-feature-profile",
-    "vector-feature-profile-action-help",
     "vector-feature-profile",
     "vector-feature-profile-heading",
     "vector-feature-profile-context",
@@ -64,8 +63,8 @@ test("feature-field plotting has searchable, accessible series controls", () => 
   ]) {
     assert.match(MARKUP, new RegExp(`id="${identifier}"`));
   }
-  assert.match(MARKUP, />Plot this feature<\/button>/);
-  assert.match(MARKUP, />One feature<\/h2>/);
+  assert.match(MARKUP, />Feature plot<\/button>/);
+  assert.match(MARKUP, />Feature plot<\/h2>/);
   assert.match(MARKUP, /<select id="vector-feature-profile-chart-type">.*<option value="bar" selected>Bars<\/option>/);
   assert.match(
     MARKUP,
@@ -75,17 +74,14 @@ test("feature-field plotting has searchable, accessible series controls", () => 
     MARKUP,
     /id="zoom-vector-feature-profile-feature"[^>]+aria-controls="map"[^>]*>Zoom to feature</,
   );
+  assert.doesNotMatch(MARKUP, /vector-feature-profile-action-help/);
   assert.match(
     MARKUP,
-    />Plot the numeric fields on this feature\.<\/span>/,
+    /id="vector-time-series-action-help">Compare numeric fields\.<\/small>/,
   );
   assert.match(
     MARKUP,
-    /id="vector-time-series-action-help">Compare numeric fields across the selected features\.<\/small>/,
-  );
-  assert.match(
-    MARKUP,
-    /id="open-vector-feature-profile"[^>]+aria-controls="vector-feature-profile"[^>]+aria-describedby="vector-feature-profile-action-help"/,
+    /id="open-vector-feature-profile"[^>]+aria-controls="vector-feature-profile"[^>]*>Feature plot<\/button>/,
   );
   assert.match(STYLESHEET, /#vector-feature-profile\[hidden\]/);
   assert.match(STYLESHEET, /\.immediate-action-help:hover/);

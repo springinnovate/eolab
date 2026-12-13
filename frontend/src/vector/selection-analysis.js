@@ -1,11 +1,12 @@
 /** Choose a vector inspection scope and hand its original features to an analysis. */
+import { lassoCount } from "../lasso-labels.js";
 import { summarizeSelectedField } from "./field-statistics.js";
 import { getVectorLayerStatistics } from "./api.js";
 import { vectorFilterSummary } from "./filter.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
 import { readPickedSelection } from "./lasso.js";
 
-const METHODS = {click: "Point pick", lasso: "Lasso", filter: "Layer filter"};
+const METHODS = {click: "Map click", lasso: "Lasso", filter: "Layer filter"};
 
 /** @typedef {{key:string,label:string,count:number,identity?:string,scope:'selection'|'layer',read:(signal:AbortSignal)=>Promise<Object>}} SelectedPolygonLayer Polygon membership keyed by layer and scope. A layer must be chosen explicitly after a selection clears. */
 
@@ -44,10 +45,14 @@ export class FeatureSelectionAnalysis {
         this.summaryScope = get("feature-summary-source");
         this.heading = get("selected-feature-heading");
         this.sourceLabel = get("feature-selection-source");
+        this.detailsLabel = get("inspected-selection-source");
+        this.selectionPages = [get("vector-feature-inspector"), get("vector-feature-details-page")];
+        this.inspectHelp = get("inspect-feature-help");
         this.homeButton = get("open-features");
         this.homeContext = get("selected-feature-context");
         this.returnButton = get("show-lasso-selection");
         this.drawButton = get("draw-another-lasso");
+        this.clearLasso = get("clear-lasso-results");
         this.attributes = get("feature-attribute-actions");
         this.compare = get("open-vector-time-series");
         this.summarizeButton = get("open-selected-field-summary");
@@ -152,9 +157,26 @@ export class FeatureSelectionAnalysis {
         const label = source ? this.selectionLabel(source.label, rows.length) :
             byLayer.size > 1 ? this.selectionLabel(byLayer.size + " layers", rows.length) : "";
         this.heading.textContent = sample?.state === "empty" ? "No features selected" : "Analyze selected features";
-        this.sourceLabel.textContent = label || sample?.message || "Inspect a point or draw a lasso to select features.";
+        const lasso = ready && sample.method === "lasso" && source;
+        this.detailsLabel.hidden = !lasso;
+        for (const page of this.selectionPages) {
+            page.classList.toggle("is-lasso-selection", !!lasso);
+            page.dataset.lasso = lasso ? source.geometryKind : "";
+        }
+        this.inspectHelp.textContent = lasso ? "Highlight one feature on the map and read its attributes." :
+            "Find a feature on the map, read its attributes or plot its values.";
+        for (const banner of [this.sourceLabel, this.detailsLabel]) {
+            if (lasso) {
+                const total = this.document.createElement("strong");
+                total.textContent = lassoCount(source, rows.length);
+                const layer = this.document.createElement("span");
+                layer.textContent = source.label;
+                banner.replaceChildren(total, layer);
+            } else banner.textContent = label || sample?.message || "Inspect a point or draw a lasso to select features.";
+        }
         this.summaryScope.textContent = label;
-        this.homeButton.hidden = this.returnButton.hidden = !ready;
+        this.homeButton.hidden = !ready;
+        this.returnButton.hidden = this.clearLasso.hidden = !lasso;
         this.homeContext.textContent = ready ? label : "";
         this.drawButton.hidden = !access.lasso;
         this.attributes.hidden = !ready;
@@ -212,7 +234,7 @@ export class FeatureSelectionAnalysis {
         this.layerRead?.abort();
         const source = this.targets.find(target => target.key === this.layer.value);
         this.options(this.layerField, (source?.numericFields ?? []).map(field => [field.name, field.name]));
-        this.layerScope.textContent = source ? "Whole layer · " + source.label + ". Includes features outside the map filter." : "Add a vector layer to see its statistics.";
+        this.layerScope.textContent = source ? "Whole layer · " + source.label + (source.filter?.enabled && source.filter.rules.length ? ". Includes features outside the map filter." : "") : "Add a vector layer to see its statistics.";
         this.filterGroup.hidden = !source || !this.getAvailability().lasso;
         this.filterButton.disabled = this.filterGroup.hidden;
         this.filterDescription.textContent = source ? vectorFilterSummary(source.filter) : "";
@@ -286,7 +308,7 @@ export class FeatureSelectionAnalysis {
         const source = this.selectedSource, rows = this.sample.observations, label = this.selectionLabel(source.label, rows.length);
         try {
             if (this.sample.method === "click") {
-                this.status.textContent = "Identifying picked features in the original layer…"; this.status.hidden = false;
+                this.status.textContent = "Finding selected features…"; this.status.hidden = false;
             }
             const selection = await readSelectedMembership(source, this.sample, rows, read.signal);
             if (read.signal.aborted || !selection) return;

@@ -324,7 +324,7 @@ test("returning while a new strip is drawing discards that strip and keeps the v
     await settle();
     assert.equal(frames.at(-1), original);
     assert.deepEqual(retired, [String(2).padStart(32, "0")]);
-    assert.equal(controller.message, "Heat map up to date");
+    assert.equal(controller.message, "");
 });
 
 test("a long pan evicts old jobs while retaining a recently revisited area", async t => {
@@ -371,7 +371,7 @@ test("a result kept for 60 days stays visible when its lifetime exceeds the brow
     await settle();
     const original = frames.at(-1);
     assert.equal(original.length, 1);
-    assert.equal(controller.message, "Heat map up to date");
+    assert.equal(controller.message, "");
 
     for (let remaining = options.expiresIn; remaining > timerLimit; remaining -= timerLimit) {
         assert.equal(schedule.mock.calls.at(-1).arguments[1], timerLimit);

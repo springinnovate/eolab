@@ -13,7 +13,7 @@ export function createCatalogResultKeyEntry(doc, id, name, unlock) {
     const message = doc.createElement("span");
     message.id = id + "-key-message";
     message.setAttribute("role", "status");
-    message.textContent = "Key required.";
+    message.textContent = "Access key required.";
     const help = doc.createElement("button");
     help.type = "button";
     help.className = "catalog-key-link";
@@ -29,7 +29,7 @@ export function createCatalogResultKeyEntry(doc, id, name, unlock) {
         help.setAttribute("aria-expanded", String(!instructions.hidden));
     });
     const recipient = doc.createElement("p");
-    recipient.textContent = "Ask your catalog administrator for access. You can send this message.";
+    recipient.textContent = "Ask your catalog administrator for access.";
     const request = doc.createElement("p");
     request.textContent = "Could you send me a catalog key to view “" + name + "”?";
     const copy = doc.createElement("button");
@@ -58,13 +58,13 @@ export function createCatalogResultKeyEntry(doc, id, name, unlock) {
     field.autocomplete = "off";
     field.spellcheck = false;
     field.setAttribute("autocapitalize", "off");
-    field.placeholder = "Paste access key";
-    field.setAttribute("aria-label", "Paste your complete catalog access key for " + name);
+    field.placeholder = "Access key";
+    field.setAttribute("aria-label", "Access key for " + name);
     field.setAttribute("aria-describedby", message.id);
     const submit = doc.createElement("button");
     submit.type = "submit";
     submit.className = "catalog-result-unlock";
-    submit.textContent = "Unlock";
+    submit.textContent = "Use key";
     entry.append(field, submit);
     field.addEventListener("keydown", event => {
         if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

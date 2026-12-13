@@ -55,7 +55,7 @@ export function parseFieldFormatCsv(text, fields, numericFields) {
     const columns = header?.fields.map(name => name.trim().toLowerCase()) ?? [];
     if (columns.length !== COLUMNS.length || new Set(columns).size !== COLUMNS.length ||
         columns.some(name => !COLUMNS.includes(name))) {
-        throw new Error(`Download a fresh template and keep the template columns ${COLUMNS.join(", ")}.`);
+        throw new Error(`Choose Download prefilled CSV and keep these columns ${COLUMNS.join(", ")}.`);
     }
     const allowed = new Set(fields);
     const numeric = new Set(numericFields);

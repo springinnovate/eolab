@@ -30,8 +30,8 @@ export function renderCatalogMapAction(elements, item, state) {
     elements.style.disabled = !canStyle || pendingAction !== null;
     elements.zoom.hidden = !retained;
     elements.zoom.disabled = pendingAction !== null || !canZoom;
-    elements.zoom.title = canZoom ? "Zoom to this item's bounding box."
-        : "Zoom unavailable: this item has no usable bounding box.";
+    elements.zoom.title = canZoom ? "Zoom to the dataset’s extent."
+        : "This dataset has no recorded extent.";
     elements.actionStatus.classList.toggle("visually-hidden", pendingAction === null && feedback?.isError !== true);
     const actionStatus = pendingAction?.statusText ?? feedback?.message ?? "";
     if (elements.actionStatus.textContent !== actionStatus) {
@@ -40,7 +40,7 @@ export function renderCatalogMapAction(elements, item, state) {
     elements.onMap.hidden = !retained;
     elements.toggle.classList.toggle("catalog-add-action", !retained);
     const removalLabel = removalTarget?.count > 1
-        ? `Remove topmost: “${removalTarget.label}”` : "Remove from map";
+        ? `Remove top layer “${removalTarget.label}”` : "Remove from map";
     elements.toggle.textContent = pendingAction?.buttonText ?? (
         retained ? removalLabel : "Add to map"
     );

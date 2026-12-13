@@ -112,7 +112,7 @@ export class RasterPercentileControlsView {
         this.status.className = "raster-percentile-status";
         this.status.setAttribute("role", "status");
         this.help = documentContext.createElement("p");
-        this.help.textContent = "Map colors update with the filter and sliders.";
+        this.help.textContent = "Excluded values remain visible on the map.";
         this.root.append(rescaleLabel, this.help, this.status);
     }
 

@@ -38,7 +38,7 @@ test("temporal raster results show saved coverage without assuming count files o
     for (const files of [manifest.files.slice(0, 1), manifest.files]) {
         const text = getResultCardText({...clipResult, label: "Period map", temporalCoverage}, {...manifest, files});
         assert.ok(text.includes("Units: K"));
-        assert.ok(text.includes("Observations in this run: 3"));
+        assert.ok(text.includes("Observations: 3"));
         assert.ok(text.includes("First observation: 2000-01-01 00:00:00 UTC"));
         assert.ok(text.includes("Last observation: 2000-01-03 12:00:00 UTC"));
         assert.equal(text.some(value => /missing values|count map/i.test(value)), false);
@@ -96,7 +96,7 @@ test("time-series results name each saved calculation and omit unspecified share
     assert.ok(text.includes("mean(a)"));
     assert.ok(text.includes("areaha(a > 0)"));
     assert.equal(text.some(value => value.startsWith("Units:")), false);
-    assert.ok(text.includes("Observations in this run: 3"));
+    assert.ok(text.includes("Observations: 3"));
     assert.ok(text.includes("The CSV contains each calculation's value and valid pixel count for every available observation."));
 });
 

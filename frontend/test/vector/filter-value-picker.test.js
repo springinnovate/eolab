@@ -86,7 +86,7 @@ for (const inline of [false, true]) test(`${inline ? "inline model/analysis" : "
 
 test("truncated choices keep their notice after paging and empty searches while allowing direct entry", async () => {
     const h = fixture(), p = picker(h.controls); click(p.toggle);
-    const notice = "Only 255 values are available in this list. More values exist; enter a value directly to use one that is not listed.";
+    const notice = "Showing the first 255 values. Enter another value directly.";
     const values = Array.from({length: 255}, (_, index) => `listed ${index}`);
     for (let offset = 0; offset < values.length; offset += 50) {
         if (offset > 0) click(p.next);

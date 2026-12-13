@@ -20,7 +20,7 @@ export async function loadTemporalTimes(item, variable, month, signal, includeTi
     if (!response.ok) {
         const failure = await response.json().catch(() => null);
         throw new Error(typeof failure?.detail === "string" ? failure.detail :
-            `Available dates could not be loaded (${response.status}). Try again.`);
+            `Available dates could not be loaded (${response.status}).`);
     }
     return response.json();
 }

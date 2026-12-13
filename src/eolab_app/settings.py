@@ -173,7 +173,7 @@ class Settings:
         shared_layer_creation_window_seconds: Duration of a site-wide creation window.
         admin_password: Optional server-only password for /admin-eolab (user admin).
             Blank disables administration; never included in browser configuration.
-        openai_api_key: Server-only credential for the Ask EOLabs provider.
+        openai_api_key: Server-only credential for the Ask EOLab provider.
         openai_model: Model available to the deployment for Ask questions.
         ask_daily_calls: Maximum provider calls funded by the site per UTC day.
         processing_data_path: Persistent private clip volume shared with the worker.
@@ -273,7 +273,6 @@ class Settings:
             )
         required_text_settings = {
             "APP_TITLE": self.app_title,
-            "APP_SUBTITLE": self.app_subtitle,
             "application version": self.app_version,
             "CATALOG_URL": self.catalog_url,
             "CATALOG_INTERNAL_URL": self.catalog_internal_url,
@@ -586,7 +585,7 @@ def load_settings(
         openai_model=os.environ.get("EOLAB_OPENAI_MODEL", "").strip(),
         ask_daily_calls=int(os.environ.get("EOLAB_ASK_DAILY_CALLS", "100")),
         app_title=os.environ["APP_TITLE"].strip(),
-        app_subtitle=os.environ["APP_SUBTITLE"].strip(),
+        app_subtitle=os.environ.get("APP_SUBTITLE", "").strip(),
         app_version=version_file_path.read_text(encoding="utf-8").strip(),
         catalog_url=os.environ["CATALOG_URL"].strip(),
         catalog_internal_url=os.environ["CATALOG_INTERNAL_URL"].strip(),

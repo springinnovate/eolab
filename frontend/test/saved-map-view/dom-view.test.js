@@ -153,7 +153,7 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   assert.deepEqual(submitted, { title: "New title", subtitle: "Habitat", visitorControls: { version: 1,
     choices: { inspectAndSelect: true, rasterValues: false, featurePicking: true, histogramBox: false, lasso: false,
       workspacePanels: false, catalog: false, mapContents: false, polygonUploads: false, rasterUploads: true,
-      styleEditing: true, runModels: false }, modelIds: [],
+      styleEditing: true, heatMap: false, runModels: false }, modelIds: [],
       initialPanels: { catalog: false, mapContents: false } } });
   view.setPublishedMapSaving(true);
   assert.equal(el("cancel").hidden, true);
@@ -167,7 +167,7 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   assert.equal(el("edit-status").textContent, "Save failed");
   view.showPublishedMapEditor({ title: "Amazon", subtitle: "", slug: "amazon", view: {} }, false, []);
   assert.equal(el("save").disabled, false);
-  assert.match(el("edit-status").textContent, /Review the map and any Unavailable layers before saving/);
+  assert.match(el("edit-status").textContent, /Review the map before saving/);
   view.unbind();
 });
 
@@ -196,7 +196,7 @@ test("the editor keeps individual and missing model choices when Run models is t
   assert.deepEqual(inputs.map(input => [input.dataset.visitorModelId, input.checked]),
     [["summary", false], ["clip", true], ["missing", true]]);
   assert.match(list.children[2].children.slice(1).join(""), /missing.*unavailable/);
-  assert.match(status.textContent, /uncheck/);
+  assert.match(status.textContent, /Selected tools/);
   parent.checked = true;
   controls.dispatch("change");
   assert.equal(group.disabled, false);
@@ -215,7 +215,7 @@ test("the editor keeps individual and missing model choices when Run models is t
   assert.deepEqual(saved.modelIds, ["summary", "missing"]);
   assert.equal(saved.choices.runModels, true);
   await view.showPublishedMapEditor({...record, view: {}}, true, Promise.resolve(null));
-  assert.match(parent.validationMessage, /Reopen/);
+  assert.match(parent.validationMessage, /Turn off Data tools/);
   parent.checked = false;
   controls.dispatch("change");
   assert.equal(parent.validationMessage, "");
@@ -322,7 +322,7 @@ test("publication dialog shows separate public and private links after a success
   assert.deepEqual(submitted, { title: "New title", subtitle: "", slug: "my-map", visitorControls: { version: 1,
     choices: { inspectAndSelect: false, rasterValues: true, featurePicking: true, histogramBox: true, lasso: true,
       workspacePanels: true, catalog: false, mapContents: true, polygonUploads: true, rasterUploads: false,
-      styleEditing: true, runModels: true }, modelIds: ["raster-clip"],
+      styleEditing: true, heatMap: true, runModels: true }, modelIds: ["raster-clip"],
       initialPanels: { catalog: false, mapContents: true } } });
   view.setPublicationBusy(true);
   assert.equal(el("fields").disabled, true);
@@ -404,13 +404,13 @@ test("successful shared maps dismiss loading without a final click", () => {
   view.showLoading();
   assert.equal(elements.get("#saved-map-view-dialog-title").textContent,
     "Opening map…");
-  assert.equal(summary.textContent, "Reading the saved map…");
+  assert.equal(summary.textContent, "");
   view.showLayerProgress(0, 2);
   assert.equal(summary.textContent, "0 of 2 map items checked.");
   view.showLayerProgress(1, 2);
   assert.equal(summary.textContent, "1 of 2 map items checked.");
   view.showLayerProgress(2, 2);
-  assert.equal(summary.textContent, "2 of 2 map items checked. Applying map settings…");
+  assert.equal(summary.textContent, "Applying map settings…");
   assert.equal(dialog.returnValue, undefined, "progress never closes and reopens the dialog");
   assert.equal(elements.get("#saved-map-view-dialog-details").hidden, true);
   assert.equal(dialog.open, true);
@@ -440,7 +440,7 @@ test("partial shared maps retain an actionable result dialog", () => {
 
   assert.equal(dialog.open, true);
   assert.equal(elements.get("#saved-map-view-dialog-title").textContent,
-    "Map partially opened");
+    "Some layers didn’t load");
   assert.equal(elements.get("#cancel-open-map-view").textContent, "Close");
   assert.equal(elements.get("#saved-map-view-dialog-details").children.length, 1);
 });

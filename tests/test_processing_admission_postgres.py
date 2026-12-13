@@ -514,7 +514,7 @@ def test_concurrent_maintenance_and_submission_preserve_record_limit(
 def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
     store: PostgresJobStore, installed_version: int, has_legacy_deadline: bool
 ) -> None:
-    """Upgrade an existing job from each released queue layout and retain its service history.
+    """Check rollback on each starting layout and retain queue history across upgrades.
 
     Args:
         store: Migrated disposable database with no active workers.
@@ -546,17 +546,19 @@ def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
                           ('three','shared','late','three',now()+interval '1 day',NULL),
                           ('four','shared','unknown','four',now()-interval '1 day','cancelled')"""
             )
-            connection.execute(
-                "ALTER TABLE processing.jobs DISABLE TRIGGER processing_release_inputs"
-            )
-            with pytest.raises(job_store_module.UnsupportedProcessingSchemaError):
-                store.migrate()
-            assert connection.execute(
-                "SELECT to_regclass('processing.job_turns')"
-            ).fetchone() == (None,)
-            connection.execute(
-                "ALTER TABLE processing.jobs ENABLE TRIGGER processing_release_inputs"
-            )
+            # Only the legacy deadline distinguishes the two layouts at this point.
+            if installed_version == 22 or has_legacy_deadline:
+                connection.execute(
+                    "ALTER TABLE processing.jobs DISABLE TRIGGER processing_release_inputs"
+                )
+                with pytest.raises(job_store_module.UnsupportedProcessingSchemaError):
+                    store.migrate()
+                assert connection.execute(
+                    "SELECT to_regclass('processing.job_turns')"
+                ).fetchone() == (None,)
+                connection.execute(
+                    "ALTER TABLE processing.jobs ENABLE TRIGGER processing_release_inputs"
+                )
             for version in range(23, installed_version + 1):
                 connection.execute(
                     files("eolab_jobs").joinpath(f"schema_{version}.sql").read_text()

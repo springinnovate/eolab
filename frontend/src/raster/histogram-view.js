@@ -108,8 +108,8 @@ function drawRasterHistogramChart(
     const bars = [];
     const title = documentContext.createElementNS(SVG_NAMESPACE, "title");
     const provenance = statistics.estimated
-        ? "Approximate sampled"
-        : "Exact bounded";
+        ? "Estimated"
+        : "Exact";
     const markerDescription = markers.length === 0
         ? ""
         : " Markers: " + markers.map((marker) =>

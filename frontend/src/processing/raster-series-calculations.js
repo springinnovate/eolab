@@ -24,11 +24,11 @@ function calculationInputKey(sources, area, formulas, point, temporalSource) {
  * @return {string} Current stage, with remaining read time once at least two seconds of progress are measured.
  */
 function describeBoxJobProgress(job, request) {
-    if (job.status === "queued") return "Waiting to calculate exact statistics…";
-    if (job.status === "running" && job.progress.phase === "preparing") return "Preparing to read the original pixels…";
+    if (job.status === "queued") return "Waiting for statistics…";
+    if (job.status === "running" && job.progress.phase === "preparing") return "Reading pixels…";
     if (job.status !== "running" || job.progress.phase !== "calculating") return describeJobProgress(job);
     const {completedBlocks, totalBlocks} = job.progress;
-    if (completedBlocks == null || !totalBlocks) return "Calculating exact statistics from the original pixels…";
+    if (completedBlocks == null || !totalBlocks) return "Calculating statistics…";
     const message = `Calculating exact statistics · ${completedBlocks} of ${totalBlocks} raster blocks read`;
     const time = Date.parse(job.updatedAt);
     if (!Number.isFinite(time)) return message;
@@ -298,7 +298,7 @@ export class RasterSeriesCalculations {
             return;
         }
         this.paused = false;
-        this.message = debounce ? "Waiting for edits to finish…" : this.isInteractiveBox ? "Reading pixels in the sampling box…" : "Submitting calculations…";
+        this.message = debounce ? "" : this.isInteractiveBox ? "Reading pixels in the sampling box…" : "Calculating statistics…";
         this.busy = true;
         this.timer = this.clock.setTimeout(() => void this.calculateRemainingRasters(false), debounce ? 700 : 0);
         this.onChange();
@@ -412,7 +412,7 @@ export class RasterSeriesCalculations {
                 const client = this.getOrCreateRasterExecutor(index);
                 const request = { key: source.key, calculationInputs,
                     submitted: true, previousJobId: client.snapshot.completedJob?.jobId,
-                    phase: "submitting", message: this.isInteractiveBox ? "Starting exact statistics…" : "Submitting calculation…" };
+                    phase: "submitting", message: this.isInteractiveBox ? "Calculating statistics…" : "Calculating statistics…" };
                 additions.push({index, client, request, names: jobFormulas.map(formula => formula.label)});
             }
             for (const {index, request} of additions) this.pending.set(index, request);
@@ -461,18 +461,18 @@ export class RasterSeriesCalculations {
         this.hasCapturedInputs = true;
         this.results.delete("temporal");
         this.busy = this.dispatching = true;
-        this.message = "Submitting temporal calculation…"; this.onChange();
+        this.message = "Calculating statistics…"; this.onChange();
         try {
             this.temporalModel ??= (await this.api.discoverModels()).find(model => model.id === "temporal-raster-stack");
             if (version !== this.version) return;
-            if (!this.temporalModel) throw new Error("Temporal Raster stack is not installed on this server.");
+            if (!this.temporalModel) throw new Error("Statistics over time are unavailable on this site.");
             const calculationInputs = calculationIntent({kind: "temporal", model: this.temporalModel,
                 source: this.temporalSource, area: this.area, pixelPoint: this.pixelPoint,
                 calculations: this.formulas.map(formula => ({label: "stat-" + formula.id, expression: formula.expression.trim()})),
                 utcOffsetMinutes: -new Date().getTimezoneOffset()});
             const client = this.getOrCreateRasterExecutor(0);
             this.pending.set(0, {key: "temporal", calculationInputs, submitted: true,
-                previousJobId: client.snapshot.completedJob?.jobId, phase: "submitting", message: "Submitting temporal calculation…"});
+                previousJobId: client.snapshot.completedJob?.jobId, phase: "submitting", message: "Calculating statistics…"});
             client.submit(calculationInputs, {automatic: false,
                 presentation: {key: "temporal", names: this.formulas.map(formula => formula.label)}});
             this.dispatching = false;
@@ -536,7 +536,7 @@ export class RasterSeriesCalculations {
                 request.work = state.currentJob.progress;
             } else {
                 request.message = this.isInteractiveBox && state.phase === "submitting"
-                    ? "Starting exact statistics from the original pixels…" : state.message;
+                    ? "Calculating statistics…" : state.message;
                 request.work = state.phase === "cancelling" ? null : state.currentJob?.progress ?? null;
             }
         }
@@ -583,7 +583,7 @@ export class RasterSeriesCalculations {
             this.onChange(); return;
         }
         if (this.complete) {
-            this.message = this.commonError || (this.hasErrors ? "Some rasters failed. Retry failed rasters to try again." : "Raster series complete.");
+            this.message = this.commonError || (this.hasErrors ? "Some rasters failed." : "");
         } else if (this.needsRecovery) {
             this.message = "Recover interrupted requests to confirm or cancel the same jobs safely. Other rasters can continue.";
         } else if (this.isInteractiveBox && this.busy) {
@@ -591,7 +591,7 @@ export class RasterSeriesCalculations {
             const current = requests.find(request => request.phase === "calculating") ?? requests[0];
             this.message = current ? (this.sources.length > 1 ? current.calculationInputs.source.label + " · " : "") + current.message
                 : "Reading pixels in the sampling box…";
-        } else this.message = this.busy ? "Calculating rasters; results appear as each finishes." : "Choose rasters and a sample area.";
+        } else this.message = this.busy ? "Calculating statistics…" : "Choose rasters and a sample area.";
         this.onChange();
     }
 

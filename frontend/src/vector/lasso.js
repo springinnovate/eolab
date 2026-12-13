@@ -6,7 +6,7 @@
  * @param {{type:"Polygon",coordinates:number[][][]}|null} polygon Closed WGS84 lasso, or null for every feature matching the filter.
  * @param {AbortSignal} signal Cancels superseded drawing or source work.
  * @param {typeof fetch} [fetchImplementation=globalThis.fetch] HTTP transport.
- * @return {Promise<{selection:Object,matched:number,featureIds:string[],features:Array<{id:string,bbox?:number[],properties:Record<string,string|number|bigint|boolean|null>}>,geometry:Object|null}>}
+ * @return {Promise<{selection:Object,matched:number,fullyInside?:number,featureIds:string[],features:Array<{id:string,bbox?:number[],properties:Record<string,string|number|bigint|boolean|null>}>,geometry:Object|null}>}
  * Reusable vector selection, exact native IDs, ordered scalar rows with lossless integers, and optional GeoJSON highlights.
  * A collection with simplified=true shows reduced shapes or points for the same features.
  * @throws {Error} If the source, polygon, ownership or bounded comparison is invalid.
@@ -20,9 +20,10 @@ export async function readSelectedFeatures(selection, polygon, signal, fetchImpl
         body: JSON.stringify(fromFilter ? {selection, featureIds: "allMatching"} : {selection, polygon}),
     });
     const result = await response.json();
+    const filterError = "Couldn’t select matching features. Check the layer filter.";
     if (!response.ok) {
         throw new Error(typeof result.detail === "string" ? result.detail :
-            response.status === 422 ? "Check the layer filter or draw a closed outline that does not cross itself." : "Could not select these features. Draw the area again to retry.");
+            fromFilter ? filterError : response.status === 422 ? "Draw a closed outline that does not cross itself." : "Could not select these features. Draw the area again to retry.");
     }
     if (fromFilter && Array.isArray(result.features)) {
         result.featureIds = result.features.map(row => row.id);
@@ -33,7 +34,7 @@ export async function readSelectedFeatures(selection, polygon, signal, fetchImpl
         result.featureIds.some(id => typeof id !== "string" || !/^(0|-?[1-9]\d*)$/.test(id)) ||
         new Set(result.featureIds).size !== result.matched ||
         !(result.geometry === null || typeof result.geometry === "object")) {
-        throw new Error("The feature selection response was invalid. Draw the area again to retry.");
+        throw new Error(fromFilter ? filterError : "Couldn’t select features. Draw the area again.");
     }
     const invalid = "The selected feature attributes were incomplete or invalid. Select the features again.";
     if (!Array.isArray(result.features) || result.features.length !== result.matched) throw new Error(invalid);
@@ -79,4 +80,46 @@ export async function readPickedSelection(selection, featureIds, signal) {
         throw new Error(typeof result.detail === "string" ? result.detail : "The picked features could not be identified. Use Lasso features to select them.");
     }
     return {...selection, filter: {...selection.filter, featureIds: result.features.map(row => row.id)}};
+}
+
+/**
+ * Apply one completed gesture to the previous rows of the same filtered view.
+ * Only original IDs define membership. Outlines are optional and never contribute IDs.
+ * @param {Object} source Original view descriptor without a previous lasso.
+ * @param {{features:Object[],geometry:Object|null}} previous Rows and optional outlines from this view.
+ * @param {{features:Object[],geometry:Object|null,selection:Object,matched:number,fullyInside?:number}} hits New intersection.
+ * @param {"replace"|"add"|"remove"} operation User's editing choice.
+ * @return {Object} Rows, exact analysis input, optional complete display and last gesture summary.
+ */
+export function applyLasso(source, previous, hits, operation) {
+    const matched = hits.matched.toLocaleString();
+    if (operation === "replace") {
+        const report = !hits.matched || hits.fullyInside == null ? `${matched} matched` :
+            hits.fullyInside === hits.matched ? `${matched} fully inside` :
+            `${hits.fullyInside.toLocaleString()} fully inside · ${(hits.matched - hits.fullyInside).toLocaleString()} crossing`;
+        return {...hits, report};
+    }
+    const adding = operation === "add";
+    const rows = new Map(previous.features.map(row => [row.id, row]));
+    for (const row of hits.features) {
+        if (adding) rows.set(row.id, row);
+        else rows.delete(row.id);
+    }
+    const changed = Math.abs(rows.size - previous.features.length);
+    const report = `${matched} matched · ${changed.toLocaleString()} ${adding ? "added" : "removed"}` +
+        (changed === hits.matched ? "" : ` · ${(hits.matched - changed).toLocaleString()} ${adding ? "already selected" : "outside selection"}`);
+    const featureIds = [...rows.keys()];
+    const selection = source.kind === "localVector" ? {...source, featureIds} :
+        {...source, filter: {...source.filter, featureIds}};
+    const shapes = new Map();
+    let simplified = false;
+    for (const collection of adding ? [previous.geometry, hits.geometry] : [previous.geometry]) {
+        if (collection?.simplified) simplified = true;
+        for (const shape of collection?.features ?? []) {
+            if (typeof shape.id === "string" || Number.isSafeInteger(shape.id)) shapes.set(String(shape.id), shape);
+        }
+    }
+    const geometry = rows.size && featureIds.every(id => shapes.has(id)) ?
+        {type: "FeatureCollection", features: featureIds.map(id => shapes.get(id)), simplified} : null;
+    return {selection, features: [...rows.values()], matched: rows.size, geometry, report};
 }

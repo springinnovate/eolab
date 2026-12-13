@@ -54,9 +54,9 @@ export class AnnotationStorage {
      */
     async save(document) {
         if (new TextEncoder().encode(JSON.stringify(document)).byteLength > MAX_ANNOTATION_DOCUMENT_BYTES) {
-            throw new Error("Saved polygons exceed the 8 MiB device-document limit.");
+            throw new Error("Saved drawings exceed the 8 MiB storage limit for this browser.");
         }
-        if (!this.database) throw new Error("Polygon storage is unavailable. Keep this tab open.");
+        if (!this.database) throw new Error("Polygon storage is unavailable.");
         const nextRevision = this.revision + 1;
         await new Promise((resolve, reject) => {
             const transaction = this.database.transaction("documents", "readwrite");
@@ -65,7 +65,7 @@ export class AnnotationStorage {
             const request = store.get("annotations");
             request.onsuccess = () => {
                 if ((request.result?.revision ?? 0) !== this.revision) {
-                    failure = new Error("Polygons changed in another tab. Keep this tab open; these changes have not been saved.");
+                    failure = new Error("Polygons changed in another tab. Your changes have not been saved.");
                     transaction.abort();
                     return;
                 }

@@ -158,7 +158,7 @@ def create_catalog_keys_router(
 
     @router.get(path + "/permissions")
     def session_permissions(request: Request) -> BrowserKeyAccess:
-        """Return the active folder names and Ask EOLabs permission for this browser."""
+        """Return the active folder names and Ask EOLab permission for this browser."""
         return store.browser_access(request.cookies.get(SESSION_COOKIE))
 
     @router.post(path, dependencies=[Depends(require_catalog_write)])

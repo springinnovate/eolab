@@ -10,7 +10,7 @@ test("Ask floats beside tools, keeps its position and leaves the map panels open
     const view = Object.assign(new EventTarget(), {innerWidth:1280, innerHeight:800, ResizeObserver});
     doc.defaultView = view;
     const get = id => doc.querySelector("#" + id);
-    const panel = get("ask-eolabs-page"), launcher = get("open-ask-eolabs");
+    const panel = get("ask-eolab-page"), launcher = get("open-ask-eolab");
     const header = doc.createElement("header");
     header.offsetHeight = 44;
     header.append(get("ask-move"), get("ask-close"), get("ask-minimize"), get("ask-restore"));

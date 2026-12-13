@@ -64,7 +64,7 @@ function fixture(replies, refresh = async () => {}, useDefaultTransport = false)
             rendered.push(status);
             const start = document.querySelector("#start-scan");
             start.disabled = ["discovering", "scanning"].includes(status.state);
-            start.textContent = start.disabled ? "Scanning…" : "Scan directories";
+            start.textContent = start.disabled ? "Scanning…" : "Scan folders";
         },
         refreshCatalog: async () => { refreshes.push(true); await refresh(); },
     });
@@ -129,6 +129,7 @@ test("a successful active status resets backoff after an initial error", async (
     const f = fixture([new Error("offline"), response(), new Error("offline"), response("completed")]);
     await f.controls.observe();
     assert.equal(f.rendered.length, 0);
+    assert.equal(f.element("#start-scan").textContent, "Scan folders");
     await f.tick(1000);
     await f.tick(750);
     await f.tick(1000);
