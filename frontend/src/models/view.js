@@ -10,6 +10,7 @@ import { TemporalModelInputsView } from "./temporal-view.js";
 import { buildOutputNames } from "./output-names.js";
 import { getModelSetupIntegration } from "./model-setup.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
+import { buildToolIntroduction, groupToolChoices, toolDiagram } from "./tool-library.js";
 import { describeTemporalInterval, describeTemporalReduction, describeTemporalResult } from "./temporal-inputs.js";
 
 /** Show the creation time in the timezone captured when this run was started.
@@ -108,7 +109,7 @@ export class ModelsView {
         this.getSetupIntegration = getSetupIntegration;
         this.deletionNotices = new Map(); this.waitStarted = null; this.waitTimer = null;
         this.elements = Object.fromEntries(["page", "heading", "back", "setup-heading", "close", "library", "setup", "run", "runs", "error", "feedback-home", "feedback", "recovery", "recovery-message", "submission-elapsed", "recover", "query",
-            "library-items", "library-status", "runs-list", "runs-status", "more", "refresh-runs", "clear-runs", "clear-dialog",
+            "panel", "library-items", "library-count", "library-status", "show-all-tools", "runs-list", "runs-status", "more", "refresh-runs", "clear-runs", "clear-dialog",
             "clear-progress", "clear-error", "keep-runs", "confirm-clear", "yaml", "deletions"]
             .map(name => [name, documentContext.querySelector(`#models-${name}`)]));
         this.resumeLabel = documentContext.querySelector("#resume-model-label");
@@ -135,6 +136,7 @@ export class ModelsView {
     button(label, action, className = "secondary-button") { const button = this.element("button", label, className); button.type = "button"; button.addEventListener("click", action); return button; }
 
     /** Connect navigation and persistent controls to controller actions.
+     * Return focus to search when the user clears an unsuccessful query.
      * @param {Object<string,Function>} handlers Semantic user actions.
      * @return {void}
      */
@@ -146,6 +148,11 @@ export class ModelsView {
             this.focusPage(page);
         }]),
             [this.elements.close, "click", handlers.onClose], [this.elements.query, "input", () => handlers.onQuery(this.elements.query.value)],
+            [this.elements["show-all-tools"], "click", () => {
+                this.elements.query.value = "";
+                handlers.onQuery("");
+                this.elements.query.focus();
+            }],
             [this.elements["refresh-runs"], "click", handlers.onRefreshRuns],
             [this.elements["clear-runs"], "click", handlers.onClearRuns], [this.elements["confirm-clear"], "click", handlers.onConfirmClearRuns],
             [this.elements["keep-runs"], "click", handlers.onKeepRuns],
@@ -285,7 +292,7 @@ export class ModelsView {
             filterDescription, vectorStatus, mapFilterStatus, filterHost, areaDescription, mapHelp};
     }
 
-    /** Construct editable inputs and recipe parameters, retaining their DOM identities.
+    /** Build the recipe introduction, inputs and parameters, retaining their DOM identities.
      * Choice parameters preserve string values and checkboxes preserve boolean values.
      * Registered setup integrations own any specialized input controls and readiness.
      * @param {Object} draft New draft with validated recipe settings and current parameter values.
@@ -295,7 +302,8 @@ export class ModelsView {
         for (const controls of Object.values(this.setup?.inputs ?? {})) controls.dispose?.();
         const form = this.element("form", "", "models-form");
         const fields = this.element("fieldset"); fields.setAttribute("aria-labelledby", "models-setup-heading");
-        const description = this.element("p", draft.model.description, "models-help"); fields.append(description);
+        const introduction = buildToolIntroduction(this, draft.model);
+        fields.append(introduction.root);
         const temporal = draft.temporal ? new TemporalModelInputsView({element: this.element.bind(this), field: this.field.bind(this),
             button: this.button.bind(this), options: this.options.bind(this), document: this.document}, this.handlers,
             Object.values(draft.model.inputs).find(input => ["temporal_reduction", "area_statistic"].includes(input.type)).label) : null;
@@ -355,7 +363,7 @@ export class ModelsView {
         form.addEventListener("submit", event => { event.preventDefault(); this.handlers.onSubmit(); });
         const details = this.recipeDetails();
         this.elements.setup.replaceChildren(form, details.root);
-        this.setup = {id: draft.id, form, fields, names, label: names.input, inputs, parameters, run, details, temporal};
+        this.setup = {id: draft.id, form, fields, names, label: names.input, inputs, parameters, run, details, temporal, introduction};
     }
 
     /** Provide an inline location for the independently owned vector filter editor.
@@ -491,7 +499,7 @@ export class ModelsView {
         return areaReady && !value.selecting && !value.filterEditing;
     }
 
-    /** Update named form inputs while leaving the field being typed into untouched.
+    /** Update the available comparison and inputs without replacing the field being edited.
      * @param {Object} state Controller snapshot.
      * @return {void}
      */
@@ -504,6 +512,8 @@ export class ModelsView {
         }
         if (this.setup?.id !== draft.id) this.buildSetup(draft);
         const setupControls = this.setup;
+        const {related, alternative} = setupControls.introduction;
+        if (related) related.hidden = !state.library.some(model => model.id === alternative.id && model.version === alternative.version);
         const temporalError = setupControls.temporal?.render(draft.temporal, draft.reduction) ?? "";
         const runLabel = "Run tool";
         setupControls.fields.disabled = state.submitting;
@@ -799,34 +809,55 @@ export class ModelsView {
         }
     }
 
-    /** Update the picker only when the offered recipes or search change. Keep its
-     * existing buttons and keyboard focus when discovery returns equivalent recipes.
+    /** Show matching tools by topic. Keep the user's collapsed topics outside
+     * search and retain focus when discovery returns equivalent recipes.
      * @param {Object[]} library Recipes offered by the controller.
      * @param {string} query Current search text.
      * @return {void}
      */
     renderLibraryItems(library, query) {
-        const search = query.toLowerCase();
+        const search = query.trim().toLowerCase();
         if (library === this.pickerLibrary && search === this.pickerSearch) return;
+        if (search !== this.pickerSearch) this.elements.panel.scrollTop = 0;
         this.pickerLibrary = library;
         this.pickerSearch = search;
-        const filtered = library.filter(model => `${model.title} ${model.description}`.toLowerCase().includes(search));
-        const rasterCreationIndex = filtered.findIndex(model => model.id === "temporal-period-map");
-        if (rasterCreationIndex > 0) filtered.unshift(...filtered.splice(rasterCreationIndex, 1));
-        const signature = JSON.stringify(filtered);
+        const groups = groupToolChoices(library, search);
+        const signature = JSON.stringify([search, ...groups]);
         if (signature === this.librarySignature) return;
         this.librarySignature = signature;
-        this.elements["library-items"].replaceChildren(...filtered.map(model => {
-            const open = this.button("", () => this.handlers.onChoose(model), "task-row models-tool");
-            const description = this.element("span");
-            description.append(this.element("strong", model.title), this.element("small", model.description));
-            open.append(description);
-            open.setAttribute("aria-label", `Set up ${model.title}`);
-            return open;
-        }));
+        this.collapsedTopics ??= new Set();
+        let count = 0;
+        const sections = [];
+        for (const [title, choices] of groups) {
+            const section = this.element("details", "", "models-topic");
+            const heading = this.element("summary", title);
+            heading.append(this.element("span", String(choices.length)));
+            section.append(heading);
+            section.open = Boolean(search) || !this.collapsedTopics.has(title);
+            if (!search) section.addEventListener("toggle", () => {
+                if (section.open) this.collapsedTopics.delete(title);
+                else this.collapsedTopics.add(title);
+            });
+            for (const {model, guide} of choices) {
+                const name = guide?.name ?? model.title;
+                const open = this.button("", () => this.handlers.onChoose(model), "task-row models-tool");
+                const description = this.element("span");
+                const result = this.element("small", guide?.result ?? model.description);
+                result.id = "models-tool-purpose-" + count++;
+                description.append(this.element("strong", name), result);
+                if (guide) open.append(toolDiagram(this.document, guide));
+                open.append(description);
+                open.setAttribute("aria-label", "Set up " + name);
+                open.setAttribute("aria-describedby", result.id);
+                section.append(open);
+            }
+            sections.push(section);
+        }
+        this.elements["library-items"].replaceChildren(...sections);
+        this.elements["library-count"].textContent = count + (count === 1 ? " tool" : " tools");
     }
 
-    /** Present the selected Data tools page, listing raster creation first when it matches the search.
+    /** Present the selected Data tools page and keep the match count in the library.
      * Update run history only while the Runs list is visible.
      * Preserve keyboard focus on a run button when other runs are added or removed.
      * An offered retry remains visible and focusable while its request is in progress.
@@ -855,7 +886,10 @@ export class ModelsView {
         this.elements.error.textContent = error; this.elements.error.hidden = !error;
         this.renderDeletions(state.deletions ?? []);
         this.renderLibraryItems(state.library, state.query);
-        let libraryStatus = this.elements["library-items"].children.length || state.libraryError ? "" : "No matching tools.";
+        this.elements["library-count"].hidden = state.page !== "library" || state.loading || Boolean(state.libraryError);
+        const noMatches = !this.elements["library-items"].children.length && !state.libraryError;
+        this.elements["show-all-tools"].hidden = !noMatches || !state.library.length || Boolean(state.loading);
+        let libraryStatus = noMatches ? "No matching tools." : "";
         if (state.noModelsSelected) libraryStatus = "This map has no data tools. Choose View runs to see earlier work.";
         if (state.missingModels) libraryStatus = "One of this map’s data tools is unavailable.";
         this.elements["library-status"].textContent = state.loading ? "Loading data tools…" : libraryStatus;

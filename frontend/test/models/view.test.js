@@ -216,11 +216,11 @@ test("tool rows and run cards retain native buttons and focus without rewriting 
 
     h.state.page = "library"; h.view.render(h.state);
     assert.doesNotMatch(SUMMARY_MARKUP, /<button\b[^>]*>\s*Refresh library\s*<\/button>/i);
-    const libraryButton = h.view.elements["library-items"].children[0];
+    const libraryButton = h.view.elements["library-items"].querySelector("button");
     descriptionReads = 0;
     libraryButton.focus(); h.view.render(h.state);
     assert.equal(descriptionReads, 0, "an unrelated render must not rescan the installed recipes");
-    assert.equal(h.view.elements["library-items"].children[0], libraryButton);
+    assert.equal(h.view.elements["library-items"].querySelector("button"), libraryButton);
     assert.equal(h.doc.activeElement, libraryButton);
     const cardAttributes = t.mock.method(runCard.button, "setAttribute");
     // The fixture uses plain properties for text and title. Catch even writes of the same value.
@@ -237,30 +237,106 @@ test("tool rows and run cards retain native buttons and focus without rewriting 
     assert.deepEqual(h.actions, [["Run", run.jobId], ["Choose", model]]);
 });
 
-test("raster creation leads matching tools without changing discovery order or selecting a tool", () => {
+test("the period map leads Time series without changing discovery order or selecting a tool", () => {
     const h = fixture();
     const period = {...model, id: "temporal-period-map", title: "Create a raster from a time series"};
     const library = [model, clipModel, period, seriesModel];
     Object.assign(h.state, {page: "library", library});
     h.view.render(h.state);
     /** @return {string[]} Tool titles in their displayed order. */
-    const titles = () => h.view.elements["library-items"].children.map(button => button.children[0].children[0].textContent);
-    assert.deepEqual(titles(), [period.title, model.title, clipModel.title, seriesModel.title]);
+    const titles = () => h.view.elements["library-items"].querySelectorAll("strong").map(label => label.textContent);
+    const periodName = "Map a statistic for a period";
+    assert.deepEqual(titles(), [periodName, model.title, clipModel.title, seriesModel.title]);
     assert.deepEqual(h.state.library, library);
     assert.deepEqual(library.map(item => item.id), [model.id, clipModel.id, period.id, seriesModel.id]);
     assert.equal(h.actions.length, 0);
     h.state.query = "SCALAR"; h.view.render(h.state);
-    assert.deepEqual(titles(), [period.title, model.title, seriesModel.title]);
+    assert.deepEqual(titles(), [periodName, model.title, seriesModel.title]);
     h.state.query = clipModel.title; h.view.render(h.state);
     assert.deepEqual(titles(), [clipModel.title]);
     h.state.query = "no matching tool"; h.view.render(h.state);
     assert.deepEqual(titles(), []);
     assert.equal(h.view.elements["library-status"].textContent, "No matching tools.");
     h.state.query = ""; h.view.render(h.state);
-    const choose = h.view.elements["library-items"].children[0];
-    assert.equal(choose.getAttribute("aria-label"), `Set up ${period.title}`);
+    const choose = h.view.elements["library-items"].querySelector("button");
+    assert.equal(choose.getAttribute("aria-label"), `Set up ${periodName}`);
     choose.dispatchEvent(new Event("click"));
     assert.deepEqual(h.actions, [["Choose", period]]);
+});
+
+test("watershed and forest searches lead with the relevant calculations before incidental examples", () => {
+    const h = fixture();
+    const flow = {...model, id: "polygon-flow-area", title: "Upstream and downstream area"};
+    const forest = {...model, id: "storm-runoff", version: "2.0.0", title: "Compare storm runoff with a forest scenario"};
+    const example = {...model, version: "1.1.0", description: "Average elevation within a watershed."};
+    Object.assign(h.state, {page: "library", library: [example, forest, flow], query: "watershed"});
+    h.view.render(h.state);
+    const library = h.view.elements["library-items"];
+    const choices = library.querySelectorAll("button");
+    assert.equal(choices.length, 2);
+    choices[0].click();
+    assert.deepEqual(h.actions.at(-1), ["Choose", flow]);
+    choices[1].click();
+    assert.deepEqual(h.actions.at(-1), ["Choose", example]);
+    for (const query of ["watersheds", "flow direction"]) {
+        h.state.query = query;
+        h.view.render(h.state);
+        assert.deepEqual(library.querySelectorAll("strong").map(node => node.textContent), ["Trace water flow"]);
+    }
+    h.state.query = "  FoReSt ";
+    h.view.render(h.state);
+    assert.equal(library.querySelectorAll("button").length, 1);
+    library.querySelector("button").click();
+    assert.deepEqual(h.actions.at(-1), ["Choose", forest]);
+    h.view.elements.query.value = h.state.query = "no matches";
+    h.view.render(h.state);
+    const reset = h.view.elements["show-all-tools"];
+    assert.equal(reset.hidden, false);
+    reset.click();
+    assert.deepEqual(h.actions.at(-1), ["Query", ""]);
+    assert.equal(h.view.elements.query.value, "");
+    assert.equal(h.doc.activeElement, h.view.elements.query);
+    h.state.library = [];
+    h.view.render(h.state);
+    assert.equal(reset.hidden, true);
+});
+
+test("a combined area and separate polygons have distinct examples and respect the offered library", () => {
+    const h = fixture();
+    const combined = {...model, version: "1.1.0"};
+    const separate = {...model, id: "polygon-raster-statistics", title: "Statistics for each polygon"};
+    Object.assign(h.state, {page: "library", library: [separate, combined],
+        draft: createModelDraft(combined, {rasters: [raster], area}, "combined")});
+    h.view.render(h.state);
+    const items = h.view.elements["library-items"], topic = items.querySelector("details");
+    assert.equal(h.view.elements["library-count"].textContent, "2 tools");
+    assert.deepEqual(items.querySelectorAll("summary").map(node => node.textContent), ["Raster & polygon calculations"]);
+    const choices = items.querySelectorAll("button");
+    assert.deepEqual(choices.map(node => node.querySelector("strong").textContent),
+        ["One statistic for the whole area", "Statistics for each polygon"]);
+    assert.deepEqual(choices.map(node => node.querySelector("use").getAttribute("href").split("#")[1]),
+        [combined.id, separate.id]);
+    assert.equal(choices[1].querySelector("small").textContent, "CSV with one row per polygon");
+    topic.open = false; topic.dispatchEvent(new Event("toggle"));
+    h.state.query = "polygon"; h.view.render(h.state);
+    assert.equal(items.querySelector("details").open, true);
+    h.state.query = ""; h.view.render(h.state);
+    assert.equal(items.querySelector("details").open, false);
+
+    h.state.page = "setup"; h.view.render(h.state);
+    const {fields, label} = h.view.setup;
+    const [description, comparison] = fields.querySelectorAll("details");
+    assert.equal(description.querySelector("p").textContent, combined.description);
+    assert.match(fields.querySelector("figcaption").textContent, /12, 18 and 12.*42/);
+    assert.equal(comparison.hidden, false);
+    label.focus();
+    comparison.open = true;
+    h.state.library = [combined]; h.view.render(h.state);
+    assert.equal(comparison.hidden, true);
+    assert.equal(h.doc.activeElement, label);
+    assert.equal(h.view.setup.fields, fields);
+    assert.equal(h.view.elements["library-count"].hidden, true);
+    assert.equal(h.actions.length, 0);
 });
 
 test("tool rows describe their task and the description remains searchable and visible in setup", () => {
@@ -277,7 +353,7 @@ test("tool rows describe their task and the description remains searchable and v
     Object.assign(h.state, {page: "library", library: [recipe], query: "EQUAL WEIGHT",
         draft: createModelDraft(recipe, {rasters: [raster], area}, "compact-card")});
     h.view.render(h.state);
-    const choices = h.view.elements["library-items"].children;
+    const choices = h.view.elements["library-items"].querySelectorAll("button");
     assert.equal(choices.length, 1);
     assert.deepEqual(choices[0].children[0].children.map(node => node.textContent), [recipe.title, recipe.description]);
     choices[0].dispatchEvent(new Event("click"));

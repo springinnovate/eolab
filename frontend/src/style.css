@@ -4210,7 +4210,7 @@ article.raster-histogram-summary {
   margin: 0; font-size: 13px; line-height: 1.45; font-weight: 650;
   color: light-dark(#28634a, #a2d3ae);
 }
-.task-list, .point-result-list, #models-library-items { border-top: 1px solid var(--border-1); }
+.task-list, .point-result-list { border-top: 1px solid var(--border-1); }
 #map-inspection .task-row {
   display: flex; align-items: center; gap: 11px;
   width: 100%; min-width: 0; min-height: 44px; padding: 10px 2px;

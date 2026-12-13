@@ -118,7 +118,7 @@ test("published model choices govern search, retained setup and duplication whil
     assert.equal(view.run.duplicate.disabled, false);
     h.controller.navigate("library");
     h.api.discoverModels = async () => recipes;
-    const libraryTitles = () => view.elements["library-items"].children.map(button => button.children[0].children[0].textContent);
+    const libraryTitles = () => view.elements["library-items"].querySelectorAll("strong").map(title => title.textContent);
     assert.deepEqual(libraryTitles(), [model.title, newer.title]);
     const startTool = view.document.querySelector("#open-models");
     const resumeSetup = view.document.querySelector("#resume-model-setup");
@@ -133,7 +133,7 @@ test("published model choices govern search, retained setup and duplication whil
     view.elements.query.value = "";
     view.elements.query.dispatchEvent(new Event("input"));
     assert.deepEqual(libraryTitles(), [model.title, newer.title]);
-    view.elements["library-items"].children[1].dispatchEvent(new Event("click"));
+    view.elements["library-items"].querySelectorAll("button")[1].click();
     const previousRunButton = view.setup.run;
     assert.equal(resumeSetup.hidden, false);
     assert.match(view.resumeLabel.textContent, /New summary/);
@@ -170,7 +170,7 @@ test("published model choices govern search, retained setup and duplication whil
     assert.deepEqual(h.submitted.map(request => request.model.id), [model.id]);
 
     h.controller.navigate("library");
-    const previousVersionButton = view.elements["library-items"].children[1];
+    const previousVersionButton = view.elements["library-items"].querySelectorAll("button")[1];
     previousVersionButton.dispatchEvent(new Event("click"));
     h.controller.setActive(false);
     recipes.splice(recipes.indexOf(newer), 1);
@@ -193,7 +193,7 @@ test("reopening Data tools clears recovered discovery and history errors on thei
     h.controller.setActive(false);
     h.api.discoverModels = async () => [model];
     await h.controller.open();
-    assert.equal(view.elements["library-items"].children[0].children[0].children[0].textContent, model.title);
+    assert.equal(view.elements["library-items"].querySelector("strong").textContent, model.title);
     assert.equal(view.elements.error.textContent, "");
     h.controller.navigate("runs");
     await new Promise(resolve => setImmediate(resolve));
@@ -293,7 +293,7 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     assert.equal(h.controller.state.page, "runs");
     assert.equal(doc.activeElement, view.elements.heading);
     openers.library.click();
-    view.elements["library-items"].children[0].dispatchEvent(new Event("click"));
+    view.elements["library-items"].querySelector("button").click();
     const draft = h.controller.state.draft, setup = view.setup, setupVisit = h.tabContext.page;
     assert.equal(view.elements["setup-heading"].textContent, model.title);
     assert.equal(h.tabContext.label, model.title);

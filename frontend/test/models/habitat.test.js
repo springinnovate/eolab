@@ -217,8 +217,8 @@ test("dataset rows map their own variables for the selected year without startin
 
 test("Habitat starts with all datasets selected in collapsed role groups", async () => {
     const h = await fixture(), stack = h.view.setup.inputs.stack;
-    const chooser = h.view.elements["library-items"].querySelectorAll("button").find(button => button.getAttribute("aria-label") === "Set up Ecosystem Condition");
-    assert.equal(chooser.getAttribute("aria-label"), "Set up Ecosystem Condition");
+    const chooser = h.view.elements["library-items"].querySelector("button");
+    assert.equal(chooser.getAttribute("aria-label"), "Set up Ecosystem condition");
     assert.equal(h.view.elements["setup-heading"].textContent, "Ecosystem Condition");
     assert.equal(h.view.setup.fields.getAttribute("aria-labelledby"), "models-setup-heading");
     assert.equal(h.view.setup.label.value, "Ecosystem Condition");

@@ -991,6 +991,7 @@
           <section id="planning-panel" role="region" aria-labelledby="map-inspection-tab-planning" hidden></section>
           <section id="models-panel" role="region" aria-labelledby="map-inspection-tab-models" hidden>
             <button id="models-back" class="task-back" type="button" hidden></button>
+            <span id="models-library-count" role="status" hidden></span>
             <h2 id="models-heading" class="task-heading" tabindex="-1">Data tools</h2>
             <p id="models-selected-source" class="models-help" hidden></p>
             <div id="models-page" role="region" aria-label="Data tools">
@@ -1007,8 +1008,13 @@
                 </div>
               </div>
               <div id="models-library">
-                <label class="models-field" for="models-query">Find a tool<input id="models-query" type="search" placeholder="Search by name or purpose"></label>
+                <label class="models-search" for="models-query">
+                  <span class="visually-hidden">Find a tool by name or purpose</span>
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+                  <input id="models-query" type="search" placeholder="Search tools, e.g. watershed">
+                </label>
                 <p id="models-library-status" class="models-help" role="status"></p>
+                <button id="models-show-all-tools" class="task-back" type="button" hidden>Show all tools</button>
                 <div id="models-library-items"></div>
               </div>
               <div id="models-setup" hidden></div>
