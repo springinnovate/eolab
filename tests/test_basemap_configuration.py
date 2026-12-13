@@ -9,14 +9,22 @@ from eolab_app.main import create_app
 from eolab_app.settings import load_settings
 
 
-@pytest.mark.parametrize("key", [None, "", "   "])
-@pytest.mark.parametrize("variable", ["CARTO_BASEMAP_API_KEY", "MAPTILER_API_KEY"])
+@pytest.mark.parametrize(
+    ("carto_key", "maptiler_key"),
+    [
+        pytest.param("", "", id="both-empty"),
+        pytest.param(None, "", id="carto-absent"),
+        pytest.param("   ", "", id="carto-whitespace"),
+        pytest.param("", None, id="maptiler-absent"),
+        pytest.param("", "   ", id="maptiler-whitespace"),
+    ],
+)
 def test_unconfigured_optional_basemap_is_absent(
     configured_environment: None,
     version_file_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    key: str | None,
-    variable: str,
+    carto_key: str | None,
+    maptiler_key: str | None,
 ) -> None:
     """Omit unconfigured providers while preserving the default tile configuration.
 
@@ -24,13 +32,17 @@ def test_unconfigured_optional_basemap_is_absent(
         configured_environment: Baseline application environment.
         version_file_path: Test version file.
         monkeypatch: Environment overrides.
-        key: Missing or blank optional provider key.
-        variable: Provider environment variable to leave unconfigured.
+        carto_key: Blank CARTO key or None to omit the variable.
+        maptiler_key: Blank MapTiler key or None to omit the variable.
     """
-    if key is None:
-        monkeypatch.delenv(variable, raising=False)
-    else:
-        monkeypatch.setenv(variable, key)
+    for variable, key in (
+        ("CARTO_BASEMAP_API_KEY", carto_key),
+        ("MAPTILER_API_KEY", maptiler_key),
+    ):
+        if key is None:
+            monkeypatch.delenv(variable, raising=False)
+        else:
+            monkeypatch.setenv(variable, key)
     response = TestClient(create_app(version_file_path)).get("/api/config")
     assert response.status_code == 200
     configuration = response.json()
