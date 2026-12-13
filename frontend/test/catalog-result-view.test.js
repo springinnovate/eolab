@@ -55,8 +55,6 @@ function fixture(presentation = {}, access = null) {
     onStyle: (requested) => calls.push(["style", requested]),
     onZoom: (requested) => calls.push(["zoom", requested]),
     onDetails: (requested, button) => calls.push(["details", requested, button]),
-    onPreview: (requested) => calls.push(["preview", requested]),
-    onClearPreview: () => calls.push(["clear"]),
   });
   const actions = view.element.children.find((child) => child.className === "catalog-result-actions");
   const onMap = actions.children.find(child => child.classList.contains("catalog-result-on-map"));
@@ -303,15 +301,17 @@ test("unsupported Items keep details, and source strings are rendered as text", 
   assert.equal(f.calls[0][0], "details");
 });
 
-test("footprint preview survives focus moving between controls within the row", () => {
+test("hovering and tabbing through a result leave the map and details alone", () => {
   const f = fixture();
+  f.view.element.dispatchEvent(new Event("pointerenter"));
+  f.view.element.dispatchEvent(new Event("pointerleave"));
   f.view.element.dispatchEvent(new Event("focusin"));
   const internal = new Event("focusout");
   Object.defineProperty(internal, "relatedTarget", { value: f.view.detailsButton });
   f.view.element.dispatchEvent(internal);
-  assert.deepEqual(f.calls, [["preview", f.item]]);
+  f.view.element.dispatchEvent(new Event("focusin"));
   const external = new Event("focusout");
   Object.defineProperty(external, "relatedTarget", { value: null });
   f.view.element.dispatchEvent(external);
-  assert.deepEqual(f.calls.at(-1), ["clear"]);
+  assert.deepEqual(f.calls, []);
 });
