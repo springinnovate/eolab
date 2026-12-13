@@ -1,5 +1,7 @@
 """The editor validates through Processing's grammar without any I/O dependency."""
 
+from copy import deepcopy
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
@@ -146,6 +148,31 @@ def test_reused_submission_keeps_the_same_shared_work_identity() -> None:
         assert queued.model_dump(mode="json", by_alias=True) == original_spec
 
 
+@pytest.fixture(scope="module")
+def valid_pixel_plan(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """Serialize a real pixel calculation before testing invalid coordinates.
+
+    Args:
+        tmp_path_factory: Provides a directory for the private planning raster.
+
+    Returns:
+        A valid persisted calculation for each rejection case to copy.
+
+    Raises:
+        OSError: If the source raster cannot be created or read.
+    """
+    import numpy as np
+    from raster_aggregate_support import make_spec
+    from raster_fixture_support import write_source
+
+    root = tmp_path_factory.mktemp("pixel-plan")
+    path = write_source(root / "source.tif", np.ones((2, 2), dtype="uint8"))
+    spec = make_spec(
+        path, ["pixelValue(a)"], pixel_point=PixelPoint(longitude=0.005, latitude=9.995)
+    )
+    return spec.model_dump(mode="json", by_alias=True)
+
+
 @pytest.mark.parametrize(
     "point",
     [
@@ -164,18 +191,14 @@ def test_reused_submission_keeps_the_same_shared_work_identity() -> None:
     ],
 )
 def test_pixel_location_is_required_and_strict_at_request_and_storage_boundaries(
-    tmp_path: Path, point: Any
+    valid_pixel_plan: dict[str, Any], point: Any
 ) -> None:
     """Reject missing or malformed pixel context before queued or stored execution.
 
     Args:
-        tmp_path: Private raster used to construct a valid stored plan.
+        valid_pixel_plan: Pristine persisted plan with a valid location.
         point: Absent, nonfinite, out-of-range, coerced or unexpected point fields.
     """
-    import numpy as np
-    from raster_aggregate_support import make_spec
-    from raster_fixture_support import write_source
-
     inputs = {
         "sources": {"a": SOURCE},
         "calculations": [{"label": "Pixel", "expression": "pixelValue(a)"}],
@@ -186,11 +209,8 @@ def test_pixel_location_is_required_and_strict_at_request_and_storage_boundaries
         AggregateJobRequest(**inputs, requestId="pixel-request-639")
     with pytest.raises(ValidationError):
         UnpreparedCalculation.model_validate({"request": inputs})
-    path = write_source(tmp_path / "source.tif", np.ones((2, 2), dtype="uint8"))
-    spec = make_spec(
-        path, ["pixelValue(a)"], pixel_point=PixelPoint(longitude=0.005, latitude=9.995)
-    )
-    stored = {**spec.model_dump(mode="json", by_alias=True), "pixelPoint": point}
+    stored = deepcopy(valid_pixel_plan)
+    stored["pixelPoint"] = point
     with pytest.raises(ValidationError):
         AggregateSpec.model_validate(stored)
 
