@@ -1167,12 +1167,12 @@
               <h3 id="raster-clips-source-name"></h3>
               <p id="raster-clips-area-description"></p>
               <details id="raster-clips-inputs">
-                <summary>Change</summary>
+                <summary>Change raster or area</summary>
                 <label for="raster-clips-source">Raster</label>
                 <select id="raster-clips-source"></select>
                 <button id="raster-clips-edit-area" class="secondary-button" type="button" aria-expanded="false" aria-controls="raster-clips-sampling-controls">Change sampling area</button>
               </details>
-              <p class="raster-clip-availability">Temporary download; expiry is shown when it is ready.</p>
+              <p class="raster-clip-availability">Files are temporary. The expiry date appears when the file is ready.</p>
               <button id="raster-clips-create" class="primary-button" type="submit" disabled>Prepare GeoTIFF</button>
             </form>
             <div id="raster-clips-sampling-controls" hidden>
@@ -1211,7 +1211,7 @@
             <button id="raster-clips-retry-submission" class="secondary-button" type="button" hidden>Retry download</button>
             <p id="raster-clips-job-message" role="status" aria-live="polite"></p>
             <section id="raster-clips-current" aria-label="Current download" tabindex="-1" hidden></section>
-            <button id="raster-clips-new" class="secondary-button" type="button" hidden>Change raster or area download</button>
+            <button id="raster-clips-new" class="secondary-button" type="button" hidden>New download</button>
             <details id="raster-clips-recent" hidden>
               <summary id="raster-clips-recent-label">Recent downloads</summary>
               <div id="raster-clips-jobs"></div>
@@ -2462,7 +2462,7 @@
       </div>
       <footer class="raster-download-footer">
         <button id="raster-download-cancel" class="secondary-button" type="button" hidden>Cancel download</button>
-        <button id="raster-download-new" class="secondary-button" type="button" hidden>Change raster or area</button>
+        <button id="raster-download-new" class="secondary-button" type="button" hidden>Change area</button>
         <button id="raster-download-prepare" class="primary-button" type="button">Prepare GeoTIFF</button>
         <a id="raster-download-file-link" class="primary-button" download hidden>Download GeoTIFF</a>
       </footer>

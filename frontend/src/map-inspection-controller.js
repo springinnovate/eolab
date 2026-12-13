@@ -1025,7 +1025,6 @@ export class MapInspectionController {
             ? { source: "", scope: featureClickLabel }
             : { source: "", scope: "" });
         this.dockContext.textContent = [context.source, context.scope].filter(Boolean).join(" · ");
-        this.dockContext.hidden = !this.dockContext.textContent || this.activeTool !== "raster-clips";
         const expandWasFocused = this.document.activeElement === this.expandButton;
         this.toolbar.hidden = this.minimized;
         this.expandButton.hidden = !this.minimized;

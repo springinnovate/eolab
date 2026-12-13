@@ -109,7 +109,8 @@ export class RasterClipsView {
             e["sampling-controls"].hidden = true;
             e["edit-area"].setAttribute("aria-expanded", "false");
         }
-        e["source-name"].textContent = state.pending?.label ?? source?.label ?? "Choose a raster";
+        e["source-name"].textContent = state.pending?.label ?? source?.label ??
+            (state.sources.length ? "Choose a raster" : "Add a raster to the map");
         e["area-description"].textContent = (!state.pending && state.areaLabel) || describeClipArea(area);
         e.form.hidden = !review;
         if (review && (!source || !area)) e.inputs.open = true;

@@ -363,6 +363,10 @@ test("histogram placement owns the single box editor and the map remains unobstr
         "Compare in 2D belongs above the charts");
     assert.equal(countMarkupId("histogram-task-scope"), 0, "Layer names belong on their charts");
     const clip = requireElementRange("raster-clips-sampling-controls");
+    assert.match(requireElementRange("map-inspection-context").source, /\shidden\b/);
+    assert.match(requireElementRange("raster-clips-inputs").source, /<summary>Change raster or area<\/summary>/);
+    assert.match(requireElementRange("raster-clips-new").source, />New download<\/button>/);
+    assert.match(requireElementRange("raster-download-new").source, />Change area<\/button>/);
     const sampling = requireElementRange("raster-sampling-area-controls");
     const toolbar = requireElementRange("map-tools-toolbar");
     const box = requireElementRange("raster-map-box-controls");

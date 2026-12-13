@@ -25,6 +25,7 @@ function fixture(configureDocument = () => {}) {
     const feature = doc.querySelector("#vector-feature-inspector");
     const vectorTimeSeries = doc.querySelector("#vector-time-series");
     const vectorFeatureProfile = doc.querySelector("#vector-feature-profile");
+    doc.querySelector("#map-inspection-context").hidden = true;
     doc.querySelector("#raster-clips-panel").hidden = true;
     doc.querySelector("#models-panel").hidden = true;
     doc.querySelector("#planning-panel").hidden = true;
@@ -315,6 +316,7 @@ test("task headers retain their own source and scope while clicks and peer conte
     assert.equal(context.textContent, "GEA Italy · Whole raster");
     h.controller.setToolContext("raster-clips", { source: "GEA Chile", scope: "Captured box" });
     h.controller.showRasterClips();
+    assert.equal(context.hidden, true, "the download form already displays the raster and area");
     h.controller.beginMapClick({ lat: 40, lng: 20 });
     assert.equal(h.root.getAttribute("aria-label"), "Download raster");
     assert.equal(context.textContent, "GEA Chile · Captured box");
