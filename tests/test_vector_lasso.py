@@ -336,6 +336,7 @@ def test_small_and_large_lassos_identify_every_feature(tmp_path: Path) -> None:
         for x, display in enumerate(shapes):
             original = polygons[x]
             assert display.geom_type == "Polygon" and display.covers(Point(x, 0))
+            assert display.is_valid and original.covers(display)
             if count == 14:
                 assert original.equals(display)
             else:

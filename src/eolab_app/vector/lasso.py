@@ -217,15 +217,19 @@ def _highlight_shapes(geometry: BaseGeometry) -> Iterator[BaseGeometry]:
         geometry: Selected original in WGS84.
 
     Yields:
-        Original geometry, then topology-preserving approximations from fine
+        Original geometry, then successive topology-preserving reductions from fine
         to coarse relative to the feature's extent. The last choice locates a
         feature whose disconnected parts cannot fit even at coarse resolution.
     """
     yield geometry
     west, south, east, north = geometry.bounds
     span = max(east - west, north - south)
+    # When hundreds of detailed outlines share the cap, most need several
+    # reductions. Reuse the preceding display shape for each coarser pass.
+    display = geometry
     for divisor in (4096, 512, 64, 8, 1):
-        yield geometry.simplify(span / divisor, preserve_topology=True)
+        display = display.simplify(span / divisor, preserve_topology=True)
+        yield display
     yield geometry.representative_point()
 
 
