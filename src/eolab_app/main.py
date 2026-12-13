@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 import logging
 import signal
+from typing import Any
 from uuid import UUID
 
 import httpx2
@@ -413,19 +414,37 @@ def create_app(
     )
     ask_client = httpx2.AsyncClient(timeout=60)
     ask_adviser = AskAdviser(ask_settings, ask_client, AskAllowance(catalog_keys, ask_settings.daily_calls).reserve)
+    lookup_item = partial(
+        read_access_item, catalog_client, app_global_configuration.catalog_internal_url
+    )
+
+    async def lookup_pin_item(collection: str, item_id: str) -> dict[str, Any] | None:
+        """Read a pin's source item and report catalog failures to raster readers.
+
+        Args:
+            collection: Original catalog collection.
+            item_id: Dataset whose permissions govern the pin.
+
+        Returns:
+            The current item or None if it has been withdrawn.
+
+        Raises:
+            SourceFileError: The catalog is unavailable or returned an invalid item.
+        """
+        try:
+            return await lookup_item(collection, item_id)
+        except (httpx2.HTTPError, ValueError) as error:
+            raise SourceFileError("Catalog access is unavailable.", 503) from error
+
     pins = RasterPinCatalog(
         app_global_configuration.vector_upload_data_path / ".raster-pins",
-        partial(read_access_item, catalog_client, app_global_configuration.catalog_internal_url),
+        lookup_pin_item,
         processing_limits.result_ttl_seconds,
     )
     map_access = SharedMapAccess(
         saved_maps,
         catalog_keys,
-        partial(
-            read_access_item,
-            catalog_client,
-            app_global_configuration.catalog_internal_url,
-        ),
+        lookup_item,
         pins,
     )
     subject_grants = partial(
@@ -438,11 +457,7 @@ def create_app(
             (Path.cwd(), app_global_configuration.scan_mount_path),
         ),
         subject_grants=subject_grants,
-        catalog_lookup=partial(
-            read_access_item,
-            catalog_client,
-            app_global_configuration.catalog_internal_url,
-        ),
+        catalog_lookup=lookup_item,
         changes=processing_events,
         model_authorizer=raster_source_authorizer,
         uploads=vector_uploads,
