@@ -1314,7 +1314,7 @@ def test_reconciliation_checks_and_deletes_in_bounded_batches(
 ) -> None:
     """Bound catalog pages, NFS checks, and delete statements for large scans."""
     catalog_writer = RecordingCatalogWriter()
-    for item_index in range(205):
+    for item_index in range(31):
         item_id = f"geotiff-missing-{item_index:03}-café"
         catalog_writer.write_session.items[
             ("eolab-mounted-geotiffs", item_id)
@@ -1337,12 +1337,12 @@ def test_reconciliation_checks_and_deletes_in_bounded_batches(
         catalog_database,
         LocalReadSlots(2),
         2,
-        40,
+        6,
         reconciler=MissingItemReconciler(
             tmp_path,
             catalog_database,
-            40,
-            page_size=37,
+            6,
+            page_size=5,
             concurrency=3,
             spool_memory_bytes=128,
         ),
@@ -1356,11 +1356,11 @@ def test_reconciliation_checks_and_deletes_in_bounded_batches(
 
     status = asyncio.run(run_scan())
 
-    assert status["reconciliation"]["checked"] == 205
-    assert status["reconciliation"]["missing"] == 205
-    assert status["reconciliation"]["removed"] == 205
-    assert catalog_database.requested_page_sizes == [37]
-    assert list(map(len, catalog_database.deleted_batches)) == [40] * 5 + [5]
+    assert status["reconciliation"]["checked"] == 31
+    assert status["reconciliation"]["missing"] == 31
+    assert status["reconciliation"]["removed"] == 31
+    assert catalog_database.requested_page_sizes == [5]
+    assert list(map(len, catalog_database.deleted_batches)) == [6] * 5 + [1]
 
 
 def test_reconciliation_overlaps_metadata_extraction(
@@ -1653,8 +1653,8 @@ def test_scan_reads_metadata_concurrently_and_bulk_upserts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Honor concurrency and keep large raster/vector batches separate."""
-    for item_index in range(105):
+    """Check metadata concurrency and flush each collection separately."""
+    for item_index in range(9):
         (tmp_path / f"item-{item_index:03}.tif").touch()
         (tmp_path / f"item-{item_index:03}.shp").touch()
 
@@ -1702,7 +1702,7 @@ def test_scan_reads_metadata_concurrently_and_bulk_upserts(
         RecordingCatalogDatabase(catalog_writer),
         LocalReadSlots(3),
         2,
-        40,
+        4,
     )
 
     async def run_scan() -> dict[str, Any]:
@@ -1718,15 +1718,15 @@ def test_scan_reads_metadata_concurrently_and_bulk_upserts(
         (item_batch[0]["collection"], len(item_batch))
         for item_batch in catalog_writer.write_session.item_batches
     ) == [
-        ("eolab-mounted-geotiffs", 25),
-        ("eolab-mounted-geotiffs", 40),
-        ("eolab-mounted-geotiffs", 40),
-        ("eolab-mounted-vectors", 25),
-        ("eolab-mounted-vectors", 40),
-        ("eolab-mounted-vectors", 40),
+        ("eolab-mounted-geotiffs", 1),
+        ("eolab-mounted-geotiffs", 4),
+        ("eolab-mounted-geotiffs", 4),
+        ("eolab-mounted-vectors", 1),
+        ("eolab-mounted-vectors", 4),
+        ("eolab-mounted-vectors", 4),
     ]
-    assert status["sourceDatasetsProcessed"] == 210
-    assert status["catalogItemsWritten"] == 210
+    assert status["sourceDatasetsProcessed"] == 18
+    assert status["catalogItemsWritten"] == 18
     assert status["catalogItemsAlreadyPresent"] == 0
     assert status["failed"] == 0
 
@@ -1736,7 +1736,7 @@ def test_scan_runs_the_configured_number_of_catalog_writers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Run four bounded bulk writes concurrently and flush the remainder."""
-    for item_index in range(405):
+    for item_index in range(17):
         (tmp_path / f"item-{item_index:03}.tif").touch()
 
     def build_item(source_root: Path, geotiff_path: Path) -> dict[str, Any]:
@@ -1759,7 +1759,7 @@ def test_scan_runs_the_configured_number_of_catalog_writers(
         RecordingCatalogDatabase(catalog_writer),
         LocalReadSlots(8),
         4,
-        100,
+        4,
     )
 
     async def run_scan() -> dict[str, Any]:
@@ -1771,14 +1771,14 @@ def test_scan_runs_the_configured_number_of_catalog_writers(
     status = asyncio.run(run_scan())
 
     assert status["state"] == "completed"
-    assert status["catalogItemsWritten"] == 405
+    assert status["catalogItemsWritten"] == 17
     assert concurrent_session.maximum_concurrent_writes == 4
     assert sorted(map(len, concurrent_session.item_batches)) == [
-        5,
-        100,
-        100,
-        100,
-        100,
+        1,
+        4,
+        4,
+        4,
+        4,
     ]
 
 
@@ -1787,7 +1787,7 @@ def test_scan_cancels_concurrent_writers_after_one_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Stop the scan and cancel other writes after one writer fails."""
-    for item_index in range(400):
+    for item_index in range(16):
         (tmp_path / f"item-{item_index:03}.tif").touch()
 
     def build_item(source_root: Path, geotiff_path: Path) -> dict[str, Any]:
@@ -1811,7 +1811,7 @@ def test_scan_cancels_concurrent_writers_after_one_fails(
         catalog_database,
         LocalReadSlots(8),
         4,
-        100,
+        4,
     )
 
     async def run_scan() -> dict[str, Any]:
@@ -1872,7 +1872,7 @@ def test_scan_caps_error_details_without_losing_failure_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep status polling bounded when many files cannot be read."""
-    for item_index in range(105):
+    for item_index in range(9):
         (tmp_path / f"invalid-{item_index:03}.tif").touch()
 
     def reject_item(source_root: Path, geotiff_path: Path) -> dict[str, Any]:
@@ -1900,8 +1900,8 @@ def test_scan_caps_error_details_without_losing_failure_count(
     status = asyncio.run(run_scan())
 
     assert status["state"] == "completed"
-    assert status["sourceDatasetsProcessed"] == 105
-    assert status["failed"] == 105
+    assert status["sourceDatasetsProcessed"] == 9
+    assert status["failed"] == 9
     assert len(status["errors"]) == 7
     assert status["errorsTruncated"] is True
 
@@ -1912,7 +1912,7 @@ def test_scan_stops_after_a_bulk_catalog_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Stop and cancel queued work after a systemic catalog failure."""
-    for item_index in range(500):
+    for item_index in range(40):
         (tmp_path / f"item-{item_index:03}.tif").touch()
 
     def build_item(source_root: Path, geotiff_path: Path) -> dict[str, Any]:
@@ -1936,7 +1936,7 @@ def test_scan_stops_after_a_bulk_catalog_failure(
         catalog_database,
         LocalReadSlots(8),
         1,
-        100,
+        8,
     )
     caplog.set_level(logging.ERROR, logger="eolab_app.catalog.scanner")
 
@@ -1949,7 +1949,7 @@ def test_scan_stops_after_a_bulk_catalog_failure(
     status = asyncio.run(run_scan())
 
     assert status["state"] == "failed"
-    assert status["sourceDatasetsProcessed"] == 100
+    assert status["sourceDatasetsProcessed"] == 8
     assert status["catalogItemsWritten"] == 0
     assert status["failed"] == 0
     assert status["reconciliation"]["state"] == "completed"
