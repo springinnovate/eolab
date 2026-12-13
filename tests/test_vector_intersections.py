@@ -586,6 +586,7 @@ def test_public_map_filter_requires_the_private_boundary(tmp_path: Path, monkeyp
         assert lasso.status_code == 200, lasso.text
         assert lasso.json() == {
             "matched": 0,
+            "fullyInside": 0,
             "featureIds": [],
             "features": [],
             "geometry": {"type": "FeatureCollection", "features": []},

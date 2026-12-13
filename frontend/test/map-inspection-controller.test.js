@@ -1477,3 +1477,28 @@ test("compact layer-editor tabs retain full targets through rename, switching an
     h.map.focus();
     h.controller.destroy();
 });
+
+test("direct and nested lasso inspection return through the dock's Back history", () => {
+    const h = fixture(), back = h.doc.querySelector("#map-task-back");
+    let mode = "lasso";
+    h.controller.bindMapModeHistory({current: () => mode, available: () => true, restore: next => { mode = next; }});
+    h.controller.showLasso();
+    h.controller.showFeatureInspector({activate: false});
+    assert.equal(h.controller.activeTool, "lasso");
+    h.doc.querySelector("#inspect-lasso-feature").click();
+    mode = "pan";
+    assert.equal(h.controller.activeTool, "feature-details");
+    assert.equal(h.doc.querySelector("#task-parent").hidden, true);
+    back.click();
+    assert.equal(h.controller.activeTool, "lasso");
+    assert.equal(mode, "lasso");
+    h.controller.showFeatureInspector();
+    mode = "pan";
+    h.doc.querySelector("#open-selected-feature-details").click();
+    back.click();
+    assert.equal(h.controller.activeTool, "feature");
+    back.click();
+    assert.equal(h.controller.activeTool, "lasso");
+    assert.equal(mode, "lasso");
+    h.controller.destroy();
+});

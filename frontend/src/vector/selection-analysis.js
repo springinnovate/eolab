@@ -1,4 +1,5 @@
 /** Choose a vector inspection scope and hand its original features to an analysis. */
+import { lassoCount } from "../lasso-labels.js";
 import { summarizeSelectedField } from "./field-statistics.js";
 import { getVectorLayerStatistics } from "./api.js";
 import { vectorFilterSummary } from "./filter.js";
@@ -44,10 +45,14 @@ export class FeatureSelectionAnalysis {
         this.summaryScope = get("feature-summary-source");
         this.heading = get("selected-feature-heading");
         this.sourceLabel = get("feature-selection-source");
+        this.detailsLabel = get("inspected-selection-source");
+        this.selectionPages = [get("vector-feature-inspector"), get("vector-feature-details-page")];
+        this.inspectHelp = get("inspect-feature-help");
         this.homeButton = get("open-features");
         this.homeContext = get("selected-feature-context");
         this.returnButton = get("show-lasso-selection");
         this.drawButton = get("draw-another-lasso");
+        this.clearLasso = get("clear-lasso-results");
         this.attributes = get("feature-attribute-actions");
         this.compare = get("open-vector-time-series");
         this.summarizeButton = get("open-selected-field-summary");
@@ -152,9 +157,26 @@ export class FeatureSelectionAnalysis {
         const label = source ? this.selectionLabel(source.label, rows.length) :
             byLayer.size > 1 ? this.selectionLabel(byLayer.size + " layers", rows.length) : "";
         this.heading.textContent = sample?.state === "empty" ? "No features selected" : "Analyze selected features";
-        this.sourceLabel.textContent = label || sample?.message || "Inspect a point or draw a lasso to select features.";
+        const lasso = ready && sample.method === "lasso" && source;
+        this.detailsLabel.hidden = !lasso;
+        for (const page of this.selectionPages) {
+            page.classList.toggle("is-lasso-selection", !!lasso);
+            page.dataset.lasso = lasso ? source.geometryKind : "";
+        }
+        this.inspectHelp.textContent = lasso ? "Highlight one feature on the map and read its attributes." :
+            "Find a feature on the map, read its attributes or plot its values.";
+        for (const banner of [this.sourceLabel, this.detailsLabel]) {
+            if (lasso) {
+                const total = this.document.createElement("strong");
+                total.textContent = lassoCount(source, rows.length);
+                const layer = this.document.createElement("span");
+                layer.textContent = source.label;
+                banner.replaceChildren(total, layer);
+            } else banner.textContent = label || sample?.message || "Inspect a point or draw a lasso to select features.";
+        }
         this.summaryScope.textContent = label;
-        this.homeButton.hidden = this.returnButton.hidden = !ready;
+        this.homeButton.hidden = !ready;
+        this.returnButton.hidden = this.clearLasso.hidden = !lasso;
         this.homeContext.textContent = ready ? label : "";
         this.drawButton.hidden = !access.lasso;
         this.attributes.hidden = !ready;
