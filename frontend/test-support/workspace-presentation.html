@@ -25,6 +25,7 @@
     import { EomapLayoutController } from "../src/eomap-layout-controller.js";
     import { bindPanelFadeSettings } from "../src/panel-fade-settings.js";
     import { SavedMapViewLocalStorage } from "../src/saved-map-view/local-storage.js";
+    import { SavedMapViewDomView } from "../src/saved-map-view/dom-view.js";
     import { MapInspectionController } from "../src/map-inspection-controller.js";
     import { HeatMapController } from "../src/heat-map/heat-map-controller.js";
     import { HeatMapReferences } from "../src/heat-map/reference-layers.js";
@@ -1201,6 +1202,27 @@
       }
     }
 
+    /** Check that pin thumbnails sit beside their labels and the editor can scroll to Save.
+     * @returns {Promise<void>} Resolves after checking the full private edit form.
+     * @throws {Error} If the form clips its actions or stacks a preview above the label.
+     */
+    async function checkEditorPins() {
+      const view = new SavedMapViewDomView(document);
+      const editor = document.querySelector("#published-map-editor");
+      await view.showPublishedMapEditor({title: "Rain", slug: "rain", subtitle: "", view: {}}, true,
+        Promise.resolve([{id: "temporal-period-map", title: "Time summary"}]));
+      view.showEditorPins(["July 1", "July 2"].map(detail => ({id: detail, session: true, name: "Rainfall", detail})));
+      const preview = editor.querySelector(".raster-thumbnail").getBoundingClientRect();
+      const name = editor.querySelector("#edit-map-pins label strong").getBoundingClientRect();
+      check(name.left >= preview.right && name.top < preview.bottom, "The pin name is not beside its thumbnail");
+      editor.scrollTop = editor.scrollHeight;
+      const panel = document.querySelector("#control-panel").getBoundingClientRect();
+      const save = editor.querySelector("#published-map-save").getBoundingClientRect();
+      check(save.top >= panel.top && save.bottom <= panel.bottom && save.height > 0,
+        "The editor cannot scroll to Save changes with session pins");
+      editor.hidden = true;
+    }
+
     /** Exercise workspace scrolling, panel disclosures and result navigation at this viewport size.
      * @returns {Promise<void>} Resolves after the current viewport passes.
      * @throws {Error} If markup cannot load or a presentation outcome fails.
@@ -1223,8 +1245,10 @@
         document.head.append(stylesheet);
       });
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
+      if (new URLSearchParams(location.search).has("pins")) return checkEditorPins();
       if (!heatMapOnly) await checkTimelineLoading();
       if (new URLSearchParams(location.search).has("timeline")) return;
+      if (!heatMapOnly) await checkEditorPins();
       const layout = new EomapLayoutController({
         documentContext: document,
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
@@ -1409,6 +1433,7 @@
       results.textContent = "";
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
       const timelineOnly = new URLSearchParams(location.search).has("timeline");
+      const pinsOnly = new URLSearchParams(location.search).has("pins");
       const viewports = [[1280, 720], [320, 690], [390, 844]];
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
       for (const [width, height] of viewports) {
@@ -1433,7 +1458,7 @@
           }
           addEventListener("message", receive);
         });
-        frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : timelineOnly ? "&timeline" : ""}`;
+        frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : timelineOnly ? "&timeline" : pinsOnly ? "&pins" : ""}`;
         document.body.append(frame);
         const outcome = await result;
         results.textContent += `${width}x${height}: ${outcome.workspacePresentation}${outcome.message ? ` - ${outcome.message}` : ""}\n`;
