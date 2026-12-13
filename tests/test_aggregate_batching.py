@@ -2,7 +2,9 @@
 
 import json
 from pathlib import Path
+import sys
 from typing import Any
+import warnings
 
 from affine import Affine
 import numpy as np
@@ -202,14 +204,15 @@ def test_batched_native_results_and_read_counts(
     ],
 )
 def test_polygon_masks_weights_and_mixed_statistics_across_batch_sizes(
-    tmp_path, transform, crs
-):
+    tmp_path: Path, transform: Affine, crs: str, pytestconfig: pytest.Config
+) -> None:
     """Fractional edges, holes and overlapping AOIs retain membership and area.
 
     Args:
         tmp_path: Source and artifact location.
         transform: Native grid including a rotated fallback.
         crs: Source CRS.
+        pytestconfig: Preserve explicit warning filters for this run.
     """
     from rasterio.warp import transform_geom
 
@@ -226,14 +229,30 @@ def test_polygon_masks_weights_and_mixed_statistics_across_batch_sizes(
     area = write_aggregate_area(tmp_path / "selected.gpkg", [geo, geo])
     expressions = ["areaha(a>0)", "count(a>0)", "sum(a)", "areaha(a==0)"]
     results = []
-    for target in [None, 1024, 65536, 262144]:
-        spec = make_spec(path, expressions, area, target_chunk_pixels=target)
-        if crs == "EPSG:32632":
-            assert spec.grid.execution.evaluationWidth <= 64
-            assert spec.grid.execution.evaluationHeight <= 64
-        results.append(
-            kernel.calculate_raster_statistics_for_area(path, spec, tmp_path, LIMITS)
-        )
+    # The rotated grid emits the same Affine warning for every cell corner.
+    # Keep its first report at each location unless the caller chose a policy.
+    with warnings.catch_warnings():
+        if not (
+            sys.warnoptions
+            or pytestconfig.getoption("pythonwarnings")
+            or pytestconfig.getini("filterwarnings")
+        ):
+            warnings.filterwarnings(
+                "default",
+                message=r"Use `@` matmul instead of `\*` mul operator for matrix multiplication\Z",
+                category=PendingDeprecationWarning,
+                module=r"eolab_app\.processing\.ground_area\Z",
+            )
+        for target in [None, 1024, 65536, 262144]:
+            spec = make_spec(path, expressions, area, target_chunk_pixels=target)
+            if crs == "EPSG:32632":
+                assert spec.grid.execution.evaluationWidth <= 64
+                assert spec.grid.execution.evaluationHeight <= 64
+            results.append(
+                kernel.calculate_raster_statistics_for_area(
+                    path, spec, tmp_path, LIMITS
+                )
+            )
     for result in results[1:]:
         for left, right in zip(results[0].rows, result.rows, strict=True):
             assert left["aggregates"] == right["aggregates"]
