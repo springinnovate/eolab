@@ -97,6 +97,64 @@ def _write_observation(
     return path
 
 
+def _weather_values() -> NDArray[np.float32]:
+    """Return three small weather grids for direct and tiled calculations.
+
+    Returns:
+        Fresh native cells with finite values, NaN, infinity and declared NoData.
+    """
+    return np.array(
+        [
+            [[1, 2, np.nan, np.inf], [np.nan, -9999, 3, 5]],
+            [[3, np.nan, np.nan, 4], [np.nan, 2, 7, -9999]],
+            [[5, 6, -9999, 8], [np.nan, 4, 11, 9]],
+        ],
+        dtype="float32",
+    )
+
+
+def _write_weather_observations(
+    directory: Path,
+    values: NDArray[np.float32] | NDArray[np.float64],
+    *,
+    periods: tuple[tuple[int, int], ...] = ((0, 0), (1, 1), (5, 5)),
+    transform: Affine = Affine(1, 0, 10, 0, -1, 12),
+    nodata: float | None = -9999,
+) -> tuple[TemporalObservation, ...]:
+    """Write the final observation grids and associate each with its time support.
+
+    Args:
+        directory: Isolated source archive.
+        values: Native grids in observation order.
+        periods: Start and end hours from midnight UTC, equal for instants.
+        transform: Common grid transform in EPSG:4326.
+        nodata: Native invalid value or None for no declared sentinel.
+
+    Returns:
+        Observations labelled at the end of each period.
+
+    Raises:
+        OSError: If a source cannot be written.
+        ValueError: If the number of grids and periods differs.
+    """
+    origin = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    return tuple(
+        TemporalObservation(
+            path=_write_observation(
+                directory / f"weather-{end}.tif", grid, transform, nodata
+            ),
+            time=origin + timedelta(hours=end),
+            reference_time=None,
+            interval_start=origin + timedelta(hours=start),
+            interval_end=origin + timedelta(hours=end),
+            transform=transform,
+            crs=CRS.from_epsg(4326),
+            nodata=nodata,
+        )
+        for grid, (start, end) in zip(values, periods, strict=True)
+    )
+
+
 @pytest.fixture
 def interval(tmp_path: Path) -> ResolvedTemporalInterval:
     """Create gapped observations containing NaN, declared NoData and finite values.
@@ -107,35 +165,12 @@ def interval(tmp_path: Path) -> ResolvedTemporalInterval:
     Returns:
         Three instantaneous observations on a regional native grid.
     """
-    values = np.array(
-        [
-            [[1, 2, np.nan, np.inf], [np.nan, -9999, 3, 5]],
-            [[3, np.nan, np.nan, 4], [np.nan, 2, 7, -9999]],
-            [[5, 6, -9999, 8], [np.nan, 4, 11, 9]],
-        ],
-        dtype="float32",
-    )
-    start = datetime(2000, 1, 1, tzinfo=timezone.utc)
-    observations = tuple(
-        TemporalObservation(
-            path=_write_observation(
-                tmp_path / "archive" / f"weather-{hour}.tif",
-                values[index],
-                Affine(1, 0, 10, 0, -1, 12),
-                -9999,
-            ),
-            time=start + timedelta(hours=hour),
-            reference_time=None,
-            interval_start=start + timedelta(hours=hour),
-            interval_end=start + timedelta(hours=hour),
-            transform=Affine(1, 0, 10, 0, -1, 12),
-            crs=CRS.from_epsg(4326),
-            nodata=-9999,
-        )
-        for index, hour in enumerate((0, 1, 5))
-    )
     return ResolvedTemporalInterval(
-        observations=observations, unit="K", time_support="instantaneous"
+        observations=_write_weather_observations(
+            tmp_path / "archive", _weather_values()
+        ),
+        unit="K",
+        time_support="instantaneous",
     )
 
 
@@ -292,39 +327,30 @@ def test_completed_recipe_keeps_prepared_interval_labels(
 
 @pytest.fixture
 def tiled_interval(
-    interval: ResolvedTemporalInterval, tmp_path: Path
+    tmp_path: Path,
 ) -> tuple[ResolvedTemporalInterval, NDArray[np.float32]]:
-    """Repeat real observations across four native tiles, retaining invalid cells.
+    """Repeat mixed-validity observations across four native tiles.
 
     Args:
-        interval: Three admitted observations with mixed validity.
         tmp_path: Isolated archive root.
 
     Returns:
         A 32-by-32 interval and its stored values, including one cell whose
         floating-point sum distinguishes chronological addition from reordering.
     """
-    native_values = []
-    for observation in interval.observations:
-        with rasterio.open(observation.path) as source:
-            native_values.append(source.read(1))
-    values = np.tile(np.stack(native_values), (1, 16, 8))
+    values = np.tile(_weather_values(), (1, 16, 8))
     values[:, 0, 0] = [2**60, -(2**60), 1]
-    transform = Affine(0.1, 0, 10, 0, -0.1, 12)
-    observations = tuple(
-        replace(
-            observation,
-            path=_write_observation(
-                tmp_path / "tiled-archive" / f"weather-{index}.tif",
-                values[index],
-                transform,
-                -9999,
-            ),
-            transform=transform,
-        )
-        for index, observation in enumerate(interval.observations)
+    observations = _write_weather_observations(
+        tmp_path / "tiled-archive",
+        values,
+        transform=Affine(0.1, 0, 10, 0, -0.1, 12),
     )
-    return replace(interval, observations=observations), values
+    return (
+        ResolvedTemporalInterval(
+            observations=observations, unit="K", time_support="instantaneous"
+        ),
+        values,
+    )
 
 
 @dataclass(frozen=True)
@@ -762,41 +788,29 @@ def test_native_tile_larger_than_streaming_batch_target_is_still_processed(
 
 @pytest.mark.parametrize("offsets", tuple(permutations((0.0, 2.0, 4.0))))
 def test_temporal_stdev_preserves_small_spread_at_large_offsets(
-    interval: ResolvedTemporalInterval,
     tmp_path: Path,
     offsets: tuple[float, float, float],
 ) -> None:
     """Keep population spread independent of a large common offset and input order.
 
     Args:
-        interval: Existing admitted temporal metadata for native TIFF fixtures.
         tmp_path: Isolated source and completed-output directory.
         offsets: Every ordering of three exactly representable differences.
     """
-    template = interval.observations[0]
-    observations = []
-    for index in range(4):
-        values = np.full((1, 4), np.nan, dtype="float64")
-        if index:
-            values[0, :2] = (1e16 + offsets[index - 1], offsets[index - 1])
-            if index == 2:
-                values[0, 2] = 1e16
-        observations.append(
-            replace(
-                template,
-                path=_write_observation(
-                    tmp_path / "offset-archive" / f"observation-{index}.tif",
-                    values,
-                    template.transform,
-                    None,
-                ),
-                nodata=None,
-                time=template.time + timedelta(hours=index),
-                interval_start=template.time + timedelta(hours=index),
-                interval_end=template.time + timedelta(hours=index),
-            )
-        )
-    interval = replace(interval, observations=tuple(observations))
+    values = np.full((4, 1, 4), np.nan, dtype="float64")
+    for index, offset in enumerate(offsets, start=1):
+        values[index, 0, :2] = (1e16 + offset, offset)
+    values[2, 0, 2] = 1e16
+    interval = ResolvedTemporalInterval(
+        observations=_write_weather_observations(
+            tmp_path / "offset-archive",
+            values,
+            periods=((0, 0), (1, 1), (2, 2), (3, 3)),
+            nodata=None,
+        ),
+        unit="K",
+        time_support="instantaneous",
+    )
     directory = tmp_path / "offset-output"
     _calculate(
         interval,
@@ -1305,7 +1319,6 @@ def test_precipitation_total_uses_recorded_durations_and_valid_cells(
 @pytest.mark.parametrize("source_dtype", ["float32", "float64"])
 @pytest.mark.parametrize("reducer", ["sum", "precipitation_total"])
 def test_streaming_arithmetic_preserves_native_validity_and_float64_operations(
-    interval: ResolvedTemporalInterval,
     tmp_path: Path,
     source_dtype: Literal["float32", "float64"],
     reducer: Literal["sum", "precipitation_total"],
@@ -1313,7 +1326,6 @@ def test_streaming_arithmetic_preserves_native_validity_and_float64_operations(
     """Skip masked native values and retain ordered float64 rate conversion.
 
     Args:
-        interval: Metadata used to create admitted observations with mixed validity.
         tmp_path: Isolated native archive and output root.
         source_dtype: Native precision, including float32 values whose duration
             product exceeds float32 but is valid in float64.
@@ -1332,28 +1344,13 @@ def test_streaming_arithmetic_preserves_native_validity_and_float64_operations(
         ],
         dtype=source_dtype,
     )
-    origin = interval.observations[0].time
-    observations = tuple(
-        replace(
-            observation,
-            path=_write_observation(
-                tmp_path / "arithmetic-archive" / f"observation-{index}.tif",
-                values[index],
-                observation.transform,
-                nodata,
-            ),
+    interval = ResolvedTemporalInterval(
+        observations=_write_weather_observations(
+            tmp_path / "arithmetic-archive",
+            values,
+            periods=((0, 1), (1, 3), (5, 6)),
             nodata=nodata,
-            time=origin + timedelta(hours=end),
-            interval_start=origin + timedelta(hours=start),
-            interval_end=origin + timedelta(hours=end),
-        )
-        for index, (observation, (start, end)) in enumerate(
-            zip(interval.observations, ((0, 1), (1, 3), (5, 6)))
-        )
-    )
-    interval = replace(
-        interval,
-        observations=observations,
+        ),
         unit="kg m**-2 s**-1",
         time_support="mean_rate",
     )
@@ -1390,12 +1387,11 @@ def test_streaming_arithmetic_preserves_native_validity_and_float64_operations(
 
 
 def test_precipitation_total_keeps_only_valid_observation_contributions(
-    interval: ResolvedTemporalInterval, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     """Ignore later NoData, Inf and NaN after an extreme but valid conversion.
 
     Args:
-        interval: Metadata for three observations on one shared native grid.
         tmp_path: Isolated archive and completed output root.
     """
     nodata, factor = 1e308, 1e308
@@ -1407,26 +1403,13 @@ def test_precipitation_total_keeps_only_valid_observation_contributions(
         ],
         dtype="float64",
     )
-    origin = interval.observations[0].time
-    observations = tuple(
-        replace(
-            observation,
-            path=_write_observation(
-                tmp_path / "masked-rate-archive" / f"observation-{index}.tif",
-                values[index],
-                observation.transform,
-                nodata,
-            ),
+    interval = ResolvedTemporalInterval(
+        observations=_write_weather_observations(
+            tmp_path / "masked-rate-archive",
+            values,
+            periods=((0, 1), (1, 2), (2, 3)),
             nodata=nodata,
-            time=origin + timedelta(hours=index + 1),
-            interval_start=origin + timedelta(hours=index),
-            interval_end=origin + timedelta(hours=index + 1),
-        )
-        for index, observation in enumerate(interval.observations)
-    )
-    interval = replace(
-        interval,
-        observations=observations,
+        ),
         unit="kg m**-2 s**-1",
         time_support="mean_rate",
     )
@@ -1455,38 +1438,24 @@ def test_precipitation_total_keeps_only_valid_observation_contributions(
 
 @pytest.mark.parametrize("reducer", ["sum", "precipitation_total"])
 def test_valid_streaming_overflow_fails_without_publishing_partial_outputs(
-    interval: ResolvedTemporalInterval,
     tmp_path: Path,
     reducer: Literal["sum", "precipitation_total"],
 ) -> None:
     """Keep numerical errors for overflowing valid additions or rate products.
 
     Args:
-        interval: Metadata used to admit finite float64 observations.
         tmp_path: Isolated archive and failed attempt root.
         reducer: Summation overflows on addition; precipitation overflows on its
             first multiplication even though reassociating its tiny factor would fit.
     """
-    origin = interval.observations[0].time
-    observations = tuple(
-        replace(
-            observation,
-            path=_write_observation(
-                tmp_path / "overflow-archive" / f"observation-{index}.tif",
-                np.array([[1e308]], dtype="float64"),
-                observation.transform,
-                None,
-            ),
+    values = np.full((3, 1, 1), 1e308, dtype="float64")
+    interval = ResolvedTemporalInterval(
+        observations=_write_weather_observations(
+            tmp_path / "overflow-archive",
+            values,
+            periods=((0, 1), (1, 2), (2, 3)),
             nodata=None,
-            time=origin + timedelta(hours=index + 1),
-            interval_start=origin + timedelta(hours=index),
-            interval_end=origin + timedelta(hours=index + 1),
-        )
-        for index, observation in enumerate(interval.observations)
-    )
-    interval = replace(
-        interval,
-        observations=observations,
+        ),
         unit="kg m**-2 s**-1",
         time_support="mean_rate",
     )
