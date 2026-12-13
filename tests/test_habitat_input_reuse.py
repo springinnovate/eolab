@@ -210,11 +210,8 @@ def test_resampled_band_keeps_full_gdal_kernel_after_area_moves(
     )
     inputs = {"predictor_0": (original, method)}
     scopes = {"predictor_0": tmp_path / "cache" / "catalog" / ("a" * 64)}
-    for index, grid in enumerate((study, study, changed)):
+    for grid, attempts in ((study, 2), (changed, 1)):
         with (
-            prepare_manual_habitat_bands(
-                inputs, scopes, grid, (0, 0), tmp_path
-            ) as cached,
             prepare_raster_stack(
                 inputs,
                 grid,
@@ -223,15 +220,24 @@ def test_resampled_band_keeps_full_gdal_kernel_after_area_moves(
                 RasterAggregateLimits(),
                 all_touched=False,
             ) as independent,
-            rasterio.open(cached["predictor_0"]) as actual,
             rasterio.open(independent["predictor_0"]) as expected,
         ):
-            np.testing.assert_array_equal(actual.read_masks(), expected.read_masks())
-            np.testing.assert_array_equal(actual.read(), expected.read())
-        if source_crs == "EPSG:4326" or method != Resampling.nearest:
-            assert len(list(scopes["predictor_0"].rglob("grid.tif"))) == (
-                2 if index == 2 else 1
-            )
+            expected_masks = expected.read_masks()
+            expected_values = expected.read()
+        for _ in range(attempts):
+            with (
+                prepare_manual_habitat_bands(
+                    inputs, scopes, grid, (0, 0), tmp_path
+                ) as cached,
+                rasterio.open(cached["predictor_0"]) as actual,
+            ):
+                assert actual.transform == grid.transform and actual.crs == grid.crs
+                np.testing.assert_array_equal(actual.read_masks(), expected_masks)
+                np.testing.assert_array_equal(actual.read(), expected_values)
+            if source_crs == "EPSG:4326" or method != Resampling.nearest:
+                assert len(list(scopes["predictor_0"].rglob("grid.tif"))) == (
+                    2 if grid is changed else 1
+                )
 
 
 @pytest.mark.parametrize(

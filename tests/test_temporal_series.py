@@ -65,6 +65,47 @@ from tests.test_temporal_reductions import _write_observation, interval
 from raster_aggregate_support import make_spec
 
 
+def plan_series(
+    source: ResolvedTemporalInterval,
+    statistic: AreaStatistic,
+    area: AggregateArea,
+    limits: RasterAggregateLimits,
+) -> TemporalSeriesSpec:
+    """Plan a series on the first observation's common grid without executing it.
+
+    Args:
+        source: Published TIFF observations and their original units.
+        statistic: Spatial statistic applied independently to each observation.
+        area: Selected area shared by all dates.
+        limits: Processing settings used to plan the read.
+
+    Returns:
+        The grid, requested statistic and observation metadata for execution.
+
+    Raises:
+        ProcessingError: If the area cannot be projected or does not overlap.
+        OSError: If the source grid cannot be read.
+    """
+    return TemporalSeriesSpec(
+        source=TemporalIntervalSelection(
+            collectionId="eolab-temporal-datasets",
+            itemId="weather",
+            variable="temperature",
+            startTime=source.observations[0].interval_start,
+            endTime=source.observations[-1].time + timedelta(hours=1),
+        ),
+        statistic=statistic,
+        area=area,
+        grid=plan_temporal_grid(source.observations[0], area, limits),
+        unit="cells" if statistic == "count" else source.unit,
+        timeSupport=source.time_support,
+        observationCount=len(source.observations),
+        firstObservation=source.observations[0].time,
+        lastObservation=source.observations[-1].time,
+        observationLabels=ObservationLabels.from_interval(source),
+    )
+
+
 def calculate_series(
     source: ResolvedTemporalInterval,
     statistic: AreaStatistic,
@@ -84,24 +125,7 @@ def calculate_series(
     """
     directory.mkdir()
     limits = RasterAggregateLimits()
-    spec = TemporalSeriesSpec(
-        source=TemporalIntervalSelection(
-            collectionId="eolab-temporal-datasets",
-            itemId="weather",
-            variable="temperature",
-            startTime=source.observations[0].interval_start,
-            endTime=source.observations[-1].time + timedelta(hours=1),
-        ),
-        statistic=statistic,
-        area=area,
-        grid=plan_temporal_grid(source.observations[0], area, limits),
-        unit="cells" if statistic == "count" else source.unit,
-        timeSupport=source.time_support,
-        observationCount=len(source.observations),
-        firstObservation=source.observations[0].time,
-        lastObservation=source.observations[-1].time,
-        observationLabels=ObservationLabels.from_interval(source),
-    )
+    spec = plan_series(source, statistic, area, limits)
     artifact = create_temporal_series(source, spec, directory, limits)
     with (directory / "result.csv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
@@ -495,11 +519,12 @@ def test_unreadable_observation_returns_native_failure_without_artifact(
         tmp_path: Isolated private output root.
         monkeypatch: Record successful native opens during the failing calculation.
     """
-    spec, _, _ = calculate_series(
+    limits = RasterAggregateLimits()
+    spec = plan_series(
         interval,
         "mean",
         AggregateArea(kind="bounds", bounds=(10, 10, 14, 12)),
-        tmp_path / "complete",
+        limits,
     )
     interval.observations[1].path.unlink()
     datasets: list[TemporalRasterDataset] = []
@@ -526,9 +551,7 @@ def test_unreadable_observation_returns_native_failure_without_artifact(
     directory = tmp_path / "failed"
     directory.mkdir()
     queue: SimpleQueue[tuple[object, ...]] = SimpleQueue()
-    temporal_series_process_target(
-        queue, "series", (interval, spec, directory, RasterAggregateLimits())
-    )
+    temporal_series_process_target(queue, "series", (interval, spec, directory, limits))
     assert queue.get() == (
         "error",
         (

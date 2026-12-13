@@ -106,17 +106,17 @@ def test_wide_projected_edge_keeps_its_interior_at_the_statistics_budget(
     ) == (1420, 0, 70)
 
 
-@pytest.fixture
-def seam_observation(tmp_path: Path) -> TemporalObservation:
+@pytest.fixture(scope="module")
+def seam_observation(tmp_path_factory: pytest.TempPathFactory) -> TemporalObservation:
     """Write a global grid with distinct values and both native invalidity masks.
 
     Args:
-        tmp_path: Isolated raster directory.
+        tmp_path_factory: Allocates storage for the original global raster.
 
     Returns:
         Admitted cyclic observation with a source cell crossing longitude 180.
     """
-    path = tmp_path / "global.tif"
+    path = tmp_path_factory.mktemp("cyclic-seam") / "global.tif"
     transform = Affine(0.25, 0, -180.125, 0, -0.25, 8.125)
     values = np.arange(64 * 1440, dtype="float32").reshape(64, 1440)
     values[31, 0] = -9999

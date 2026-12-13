@@ -163,12 +163,24 @@ def test_box_projection_respects_rotated_anisotropic_native_pixels(
         crs: Geographic or projected source coordinate system.
         affine: Rotated native grid with unequal axis resolutions.
     """
-    path = write_source(
-        tmp_path / "grid.tif",
-        np.ones((2048, 2048), dtype="uint8"),
+    path = tmp_path / "grid.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=2048,
+        height=2048,
+        count=1,
+        dtype="uint8",
         transform=affine,
         crs=crs,
-    )
+        tiled=True,
+        blockxsize=32,
+        blockysize=32,
+        SPARSE_OK=True,
+    ):
+        # Only the real grid metadata is needed to project the sampling box.
+        pass
     with rasterio.open(path) as dataset:
         selected = selected_raster_area_for_sampling_box(dataset, BOX, None)
         projector = Transformer.from_crs("EPSG:4326", crs, always_xy=True)

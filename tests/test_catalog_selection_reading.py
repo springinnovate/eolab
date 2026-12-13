@@ -1,5 +1,6 @@
 """Direct-source reading preserves established exact numeric grid semantics."""
 
+from contextlib import closing
 from pathlib import Path
 import json
 import math
@@ -25,7 +26,10 @@ from eolab_app.bounded_vector import (
     selection_summary,
 )
 from eolab_app.bounded_vector import native_bbox_for_grid
-from eolab_app.catalog_selection import SelectionUnavailableError
+from eolab_app.catalog_selection import (
+    ResolvedCatalogSelection,
+    SelectionUnavailableError,
+)
 from eolab_app.processing.aggregate_models import AggregateArea, RasterAggregateLimits
 from eolab_app.processing.ground_area import PixelAreaCalculator
 import eolab_app.processing.ground_area as ground_area
@@ -304,6 +308,42 @@ def test_cancelled_selection_stops_the_original_source_stream(tmp_path: Path) ->
         selection_summary(resolved, lambda: True)
 
 
+@pytest.fixture(scope="module")
+def mask_inputs(
+    tmp_path_factory: pytest.TempPathFactory, crs: str, affine: Affine
+) -> tuple[Path, ResolvedCatalogSelection, tuple[Polygon, ...]]:
+    """Prepare a polygon layer and grid for both pixel inclusion rules.
+
+    Args:
+        tmp_path_factory: Allocates a separate directory per raster grid.
+        crs: Raster coordinate reference system.
+        affine: Pixel-to-map transform, including any rotation.
+
+    Returns:
+        Original raster path, immutable catalog selection and complete polygons.
+    """
+    directory = tmp_path_factory.mktemp("selection-grid")
+    polygons = (
+        Polygon(
+            [(0.5, 1), (6, 1), (6, 7), (0.5, 7), (0.5, 1)],
+            [[(2, 2), (2, 5), (4, 5), (4, 2), (2, 2)]],
+        ),
+        box(3, 3, 7, 6),
+        box(-4, 2, -2, 4),
+    )
+    resolved = write_selection(
+        directory / "selection.gpkg", [mapping(polygon) for polygon in polygons]
+    )
+    path = write_source(
+        directory / "raster.tif",
+        np.ones((32, 32), dtype="int16"),
+        transform=affine,
+        crs=crs,
+    )
+    return path, resolved, polygons
+
+
+@pytest.mark.parametrize("all_touched", [False, True])
 @pytest.mark.parametrize(
     "crs,affine",
     [
@@ -312,59 +352,44 @@ def test_cancelled_selection_stops_the_original_source_stream(tmp_path: Path) ->
         ("EPSG:6933", from_origin(0, 1000000, 24000, 31000)),
         ("EPSG:4326", Affine(0.25, 0.02, 0, 0.02, -0.25, 8)),
     ],
+    scope="module",
 )
-@pytest.mark.parametrize("all_touched", [False, True])
 def test_streamed_masks_match_complete_exact_geometry(
-    tmp_path: Path,
-    crs: str,
-    affine: Affine,
+    mask_inputs: tuple[Path, ResolvedCatalogSelection, tuple[Polygon, ...]],
     all_touched: bool,
 ) -> None:
     """Verify inclusion and exclusion masks for both polygon source types.
 
     Args:
-        tmp_path: Directory for the vector and raster fixtures.
-        crs: Raster coordinate reference system.
-        affine: Raster pixel-to-map transform.
+        mask_inputs: Original raster, catalog selection and full polygon geometry.
         all_touched: Whether any polygon contact includes a pixel.
     """
-    geometries = [
-        mapping(
-            Polygon(
-                [(0.5, 1), (6, 1), (6, 7), (0.5, 7), (0.5, 1)],
-                [[(2, 2), (2, 5), (4, 5), (4, 2), (2, 2)]],
+    path, resolved, polygons = mask_inputs
+    with (
+        rasterio.open(path) as dataset,
+        closing(PolygonRasterizer(dataset, resolved, 500000)) as direct,
+        closing(
+            PolygonRasterizer(
+                dataset, resolved, 500000, max_retained_polygon_bytes=128 * 1024**2
             )
-        ),
-        mapping(box(3, 3, 7, 6)),
-        mapping(box(-4, 2, -2, 4)),
-    ]
-    resolved = write_selection(tmp_path / "selection.gpkg", geometries)
-    path = write_source(
-        tmp_path / "raster.tif",
-        np.ones((32, 32), dtype="int16"),
-        transform=affine,
-        crs=crs,
-    )
-    with rasterio.open(path) as dataset:
+        ) as retained,
+    ):
         original = selected_raster_area_for_wgs84_polygons(
-            dataset, tuple(geometries), 500000
-        )
-        direct = PolygonRasterizer(dataset, resolved, 500000)
-        retained = PolygonRasterizer(
-            dataset, resolved, 500000, max_retained_polygon_bytes=128 * 1024**2
+            dataset, tuple(mapping(polygon) for polygon in polygons), 500000
         )
         assert retained.source_window == direct.source_window
         assert direct.source_window == original.source_window
         for tile in [Window(0, 0, 32, 32), Window(8, 8, 8, 8), Window(24, 24, 8, 8)]:
             shape = (int(tile.height), int(tile.width))
             transform = window_transform(tile, dataset.transform)
-            expected = geometry_mask(
+            # Use Rasterio's exclusion mask as an independent inclusion reference.
+            outside = geometry_mask(
                 original.projected_geometries,
                 out_shape=shape,
                 transform=transform,
                 all_touched=all_touched,
-                invert=True,
             )
+            expected = ~outside
             for mask_source in (direct, retained, original.projected_geometries):
                 inside = pixels_inside_area(
                     mask_source,
@@ -372,14 +397,8 @@ def test_streamed_masks_match_complete_exact_geometry(
                     transform=transform,
                     all_touched=all_touched,
                 )
+                assert inside.dtype == np.bool_
                 np.testing.assert_array_equal(inside, expected)
-                outside = geometry_mask(
-                    original.projected_geometries,
-                    out_shape=shape,
-                    transform=transform,
-                    all_touched=all_touched,
-                )
-                np.testing.assert_array_equal(~inside, outside)
 
 
 @pytest.mark.parametrize(
