@@ -486,13 +486,7 @@ function createFakeLayerStackView() {
  * reject: (error: Error) => void}} Deferred promise contract.
  */
 function createDeferred() {
-    let resolve;
-    let reject;
-    const promise = new Promise((resolvePromise, rejectPromise) => {
-        resolve = resolvePromise;
-        reject = rejectPromise;
-    });
-    return { promise, resolve, reject };
+    return Promise.withResolvers();
 }
 
 /**
