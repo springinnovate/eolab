@@ -221,18 +221,17 @@ def test_polygons_and_rasters_share_slots_and_deletion_frees_one(
     Args:
         tmp_path: Disposable shared volume and source fixtures.
     """
-    storage = UploadStorage(tmp_path / "uploads")
+    storage = UploadStorage(tmp_path / "uploads", owner_max_files=2)
     polygon = write_layer(tmp_path / "polygons.gpkg")
     raster = mask_bytes(tmp_path / "mask.tif")
     with upload_client(storage) as client:
-        for index in range(99):
-            response = client.post(
-                "/api/vector-uploads",
-                params={"name": f"Polygons {index}"},
-                headers=HEADERS,
-                content=polygon,
-            )
-            assert response.status_code == 201, response.text
+        polygon_upload = client.post(
+            "/api/vector-uploads",
+            params={"name": "Polygons"},
+            headers=HEADERS,
+            content=polygon,
+        )
+        assert polygon_upload.status_code == 201, polygon_upload.text
         accepted = client.post(
             "/api/raster-uploads",
             params={"name": "Reference mask"},
@@ -247,14 +246,15 @@ def test_polygons_and_rasters_share_slots_and_deletion_frees_one(
             content=polygon,
         )
         assert rejected.status_code == 409, rejected.text
-        assert "upload limit (100)" in rejected.json()["detail"]
+        assert "upload limit (2)" in rejected.json()["detail"]
         summary = client.get("/api/uploads").json()
-        assert summary["used_files"] == summary["max_files"] == 100
+        assert summary["used_files"] == summary["max_files"] == 2
+        assert {upload["kind"] for upload in summary["uploads"]} == {"vector", "raster"}
         removed = client.delete(
             f"/api/raster-uploads/{accepted.json()['id']}", headers=HEADERS
         )
         assert removed.status_code == 204
-        assert client.get("/api/uploads").json()["used_files"] == 99
+        assert client.get("/api/uploads").json()["used_files"] == 1
         replacement = client.post(
             "/api/raster-uploads",
             params={"name": "Replacement"},
