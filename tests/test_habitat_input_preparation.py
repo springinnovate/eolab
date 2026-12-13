@@ -366,8 +366,9 @@ def test_preparation_worker_publishes_reports_and_preserves_shared_tiles(
             provenance = artifacts.result_path(
                 row["attempt_id"], provenance=True
             ).read_text()
+            report_json = json.dumps(report)
             for secret in (str(tmp_path), "private-project", "private-key"):
-                assert secret not in json.dumps(report)
+                assert secret not in report_json
                 assert secret not in provenance
             assert len((tmp_path / "pixel-requests.txt").read_text().splitlines()) == 6
             assert len(list(cache.rglob("tile.tif"))) == completed
