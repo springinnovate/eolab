@@ -409,8 +409,6 @@ def drainage_corridor(
         Isolated rows draining east, or flat for a zero scale, with a middle-row seed.
     """
     dtype, west, scale = request.param
-    chosen_longitude = (west + 3.5 + 180) % 360 - 180
-    other_longitude = (west + 2.5 + 180) % 360 - 180
     dem = tmp_path / "elevation.tif"
     elevations = numpy.full((5, 7), -9999, dtype=dtype)
     elevations[::2] = numpy.arange(12, -1, -2) / (scale or 1)
@@ -437,6 +435,21 @@ def drainage_corridor(
         dataset.offsets = (100,)
         dataset.write_mask(mask)
 
+    return dem, _write_corridor_selection(tmp_path, west)
+
+
+def _write_corridor_selection(tmp_path: Path, west: int) -> ResolvedCatalogSelection:
+    """Write the original polygons and select the middle cell of the drainage row.
+
+    Args:
+        tmp_path: Directory for the GeoPackage.
+        west: Western edge of the elevation grid in degrees.
+
+    Returns:
+        The filtered polygon selection aligned to this grid.
+    """
+    chosen_longitude = (west + 3.5 + 180) % 360 - 180
+    other_longitude = (west + 2.5 + 180) % 360 - 180
     vector = tmp_path / "sites.gpkg"
     with fiona.open(
         vector,
@@ -477,9 +490,7 @@ def drainage_corridor(
             },
         }
     )
-    return dem, ResolvedCatalogSelection(
-        selection, vector, "GPKG", "\"site\" = 'chosen'"
-    )
+    return ResolvedCatalogSelection(selection, vector, "GPKG", "\"site\" = 'chosen'")
 
 
 @pytest.mark.parametrize(
@@ -556,41 +567,58 @@ def test_flow_mask_counts_connected_cells_outside_selected_polygon(
     ids=("filled-depression", "flat-toward-outlet"),
 )
 @pytest.mark.parametrize(
-    ("storage", "datum"),
-    [(None, 0), ("int32", 2**30), ("float64", 2**45)],
-    ids=["native", "int32-high-datum", "float64-high-datum"],
+    ("west", "storage", "datum"),
+    [
+        (0, "float64", 0),
+        (0, "float32", 0),
+        (178, "float32", 0),
+        (-182, "float32", 0),
+        (356, "float64", 0),
+    ]
+    + [
+        (west, storage, datum)
+        for west in (0, 178, -182, 356)
+        for storage, datum in (("int32", 2**30), ("float64", 2**45))
+    ],
 )
 def test_flow_traces_across_an_interior_depression_or_flat(
     tmp_path: Path,
-    drainage_corridor: tuple[Path, ResolvedCatalogSelection],
     elevation_row: list[int],
     direction: str,
     expected: list[int],
-    storage: str | None,
+    west: int,
+    storage: str,
     datum: int,
 ) -> None:
     """Reach an outlet across a filled depression or a flat in a single valley.
 
     Args:
         tmp_path: Disposable source and run directory parent.
-        drainage_corridor: Supplies the original selected polygon on the middle row.
         elevation_row: The valley floor, draining toward its low east edge.
         direction: Direction to trace from the selected middle cell.
         expected: Exact mask values along the valley.
-        storage: Override the fixture band type for high-precision encodings.
+        west: Western edge of the elevation grid in degrees.
+        storage: Band type for the valley elevations.
         datum: Uniform elevation offset that must preserve the drainage path.
     """
-    original_dem, selection = drainage_corridor
+    selection = _write_corridor_selection(tmp_path, west)
     dem = tmp_path / "valley.tif"
-    elevations = numpy.full((5, 7), 100, dtype="float64")
+    elevations = numpy.full((5, 7), 100, dtype=storage)
     elevations[2] = elevation_row
     elevations += datum
-    with rasterio.open(original_dem) as original:
-        profile = original.profile
-        if storage is not None:
-            profile.update(dtype=storage)
-        with rasterio.open(dem, "w", **profile) as dataset:
-            dataset.write(elevations, 1)
+    with rasterio.open(
+        dem,
+        "w",
+        driver="GTiff",
+        width=7,
+        height=5,
+        count=1,
+        dtype=storage,
+        crs="EPSG:4326",
+        transform=from_origin(west, 5, 1, 1),
+        nodata=-9999,
+    ) as dataset:
+        dataset.write(elevations, 1)
     inputs = FlowAreaInputs(
         dem=SOURCE,
         polygon=selection.selection,

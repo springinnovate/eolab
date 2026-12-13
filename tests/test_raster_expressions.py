@@ -142,20 +142,26 @@ def test_counts_remain_lossless_decimal_integers() -> None:
     assert calculation.result()["valueType"] == "integer"
 
 
-@pytest.mark.parametrize("tile_size", [1, 2, 7, 256, 1024])
 @pytest.mark.parametrize(
-    "values",
+    ("values", "tile_size"),
     [
-        [-2.0, 0.0, 0.0, 20.0, 30.0],
-        [1e12 + (i % 17) * 0.125 for i in range(513)],
-        [1e15 + (i % 17) * 0.125 for i in range(513)],
-        [0.0, 1e200, -1e200, 2e200],
-        [0.0, 1e-250, -1e-250, 2e-250],
-        [1.0, 2.0, 1e308, -1e308, 0.0],
-        [np.finfo(np.float64).max, -np.finfo(np.float64).max],
-        [1e308] * 19,
-        [0.0] * 19,
-        [4.0],
+        (values, tile_size)
+        for values in (
+            [-2.0, 0.0, 0.0, 20.0, 30.0],
+            [1e12 + (i % 17) * 0.125 for i in range(513)],
+            [1e15 + (i % 17) * 0.125 for i in range(513)],
+            [0.0, 1e200, -1e200, 2e200],
+            [0.0, 1e-250, -1e-250, 2e-250],
+            [1.0, 2.0, 1e308, -1e308, 0.0],
+            [np.finfo(np.float64).max, -np.finfo(np.float64).max],
+            [1e308] * 19,
+            [0.0] * 19,
+            [4.0],
+        )
+        # Every size at least as long as the input produces one identical tile.
+        for tile_size in sorted(
+            {min(len(values), size) for size in (1, 2, 7, 256, 1024)}
+        )
     ],
 )
 def test_stdev_matches_independent_population_reference_across_tiles(
