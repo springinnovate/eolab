@@ -337,7 +337,7 @@ def test_admission_returns_after_commit_and_lock_release(
 def test_retry_precedes_stopping_work_and_capacity_decisions(
     store: PostgresJobStore,
 ) -> None:
-    """Batched lookups must preserve retry recovery and conflicting-input errors.
+    """Allow retries but block new identical work until the expired attempt stops.
 
     Args:
         store: Disposable PostgreSQL store with one expired-lease worker.
@@ -361,6 +361,15 @@ def test_retry_precedes_stopping_work_and_capacity_decisions(
     with pytest.raises(ProcessingError) as stopping:
         store.submit("other-owner", "fresh", plan, "hash")
     assert stopping.value.code == "previous_attempt_stopping"
+    assert stopping.value.status == 429
+    assert (
+        stopping.value.detail
+        == "Waiting for the previous attempt to stop. Retrying shortly."
+    )
+    assert store.find_request("other-owner", "fresh") is None
+    store.interrupt_unfinished_jobs_on_restart()
+    retry = store.submit("other-owner", "fresh", plan, "hash")
+    assert retry["job_id"] != original["job_id"]
 
 
 def test_record_capacity_recovers_after_worker_maintenance(
@@ -712,55 +721,6 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
                 )
 
 
-def test_retained_files_do_not_block_new_preparation(store: PostgresJobStore) -> None:
-    """Run new work without reserving space beside completed files.
-
-    Args:
-        store: Disposable PostgreSQL with a retained result.
-    """
-    admit(store, "first", make_plan(store, "first"))
-    finish(store, store.claim_next_job())
-    pending = store.submit(
-        "second", "new", PreparedJobPlan({}, {}, operation="test.v1"), "hash"
-    )
-    claimed = store.claim_next_job()
-    assert claimed["id"] == pending["job_id"]
-    prepared = PreparedJobPlan({"input": "prepared"}, {}, operation="test.v1")
-    saved = store.save_prepared_job(claimed["id"], claimed["attempt_id"], prepared)
-    assert saved["status"] == "running" and saved["reserved_bytes"] == 0
-    assert saved["attempt_id"] == claimed["attempt_id"]
-
-
-def test_identical_work_with_a_lost_lease_can_retry_after_attempt_stops(
-    store: PostgresJobStore,
-) -> None:
-    """Distinguish a stopping identical attempt from a full queue.
-
-    Args:
-        store: Disposable PostgreSQL retaining the old worker's execution slot.
-    """
-    plan = PreparedJobPlan({}, {}, operation="test.v1", work_key="same-work")
-    first = store.submit("first", "one", plan, "hash")
-    claimed = store.claim_next_job()
-    with psycopg.connect(store.conninfo) as connection:
-        connection.execute(
-            "UPDATE processing.jobs SET lease_until=now()-interval '1 second' WHERE id=%s",
-            (claimed["id"],),
-        )
-    with pytest.raises(ProcessingError) as denied:
-        store.submit("second", "two", plan, "hash")
-    assert denied.value.code == "previous_attempt_stopping"
-    assert denied.value.status == 429
-    assert (
-        denied.value.detail
-        == "Waiting for the previous attempt to stop. Retrying shortly."
-    )
-    assert store.find_request("second", "two") is None
-    store.interrupt_unfinished_jobs_on_restart()
-    retry = store.submit("second", "two", plan, "hash")
-    assert retry["job_id"] != first["job_id"]
-
-
 @pytest.mark.parametrize("operation", ["raster-clips", "raster-calculations"])
 def test_clip_and_calculation_http_report_session_backlog(
     boundary: Any, store: PostgresJobStore, operation: str
@@ -937,13 +897,17 @@ def test_retained_terminal_files_do_not_reserve_capacity(
     )
     old = store.claim_next_job()
     assert store.finish(old["id"], old["attempt_id"], Artifact(80, "0" * 64, "old.csv"))
-    with psycopg.connect(store.conninfo) as connection:
-        connection.execute(
-            "UPDATE processing.jobs SET status=%s WHERE id=%s",
-            (status, retained["job_id"]),
-        )
-    store.submit("next", "new", PreparedJobPlan({}, {}, operation="test.v1"), "hash")
+    if status != "ready":
+        with psycopg.connect(store.conninfo) as connection:
+            connection.execute(
+                "UPDATE processing.jobs SET status=%s WHERE id=%s",
+                (status, retained["job_id"]),
+            )
+    pending = store.submit(
+        "next", "new", PreparedJobPlan({}, {}, operation="test.v1"), "hash"
+    )
     current = store.claim_next_job()
+    assert current["id"] == pending["job_id"]
     saved = store.save_prepared_job(
         current["id"],
         current["attempt_id"],

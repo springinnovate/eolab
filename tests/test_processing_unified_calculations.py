@@ -145,7 +145,7 @@ def test_summary_prepares_and_calculates_without_a_plan_request(
         boundary: Real API, raster source and supervised worker.
         store: Disposable PostgreSQL job store.
     """
-    client, worker, _, _, app = boundary
+    client, worker, _, artifacts, app = boundary
     paths = app.openapi()["paths"]
     assert not any(
         "/plan" in path for path in paths if path.startswith("/api/processing")
@@ -178,6 +178,7 @@ def test_summary_prepares_and_calculates_without_a_plan_request(
     assert completed["status"] == "ready", completed
     assert completed["grid"]["nativeBlocks"] > 0
     assert completed["result"]["cacheHit"] is False
+    assert not list((artifacts.root / "attempts").iterdir())
     assert len(completed["result"]["rows"]) == 2
     assert (
         client.post(ENDPOINT, json=body, headers=HEADERS).json()["jobId"]
@@ -475,21 +476,3 @@ def test_preparation_and_execution_are_observed_and_cancelled_through_one_job(
             await asyncio.gather(task, return_exceptions=True)
 
     asyncio.run(exercise())
-
-
-def test_preparation_runs_without_disk_reservations(boundary: Any, store: Any) -> None:
-    """Defer disk estimation, but reserve it before creating calculation files.
-
-    Args:
-        boundary: Real API, raster and worker.
-        store: Adapter whose aggregate reservation is intentionally constrained.
-    """
-    client, worker, _, artifacts, _ = boundary
-    response = client.post(
-        ENDPOINT, json={**request_body(), "requestId": uuid4().hex}, headers=HEADERS
-    )
-    assert response.status_code == 202, response.text
-    assert asyncio.run(worker.run_once())
-    job = client.get(f"/api/processing/jobs/{response.json()['jobId']}").json()
-    assert job["status"] == "ready", job
-    assert not list((artifacts.root / "attempts").iterdir())
