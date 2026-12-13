@@ -300,7 +300,7 @@ def test_rejects_colliding_names_and_unmatched_glob(tmp_path: Path) -> None:
     (tmp_path / "one").mkdir()
     (tmp_path / "two").mkdir()
     for folder in ("one", "two"):
-        write_raster(tmp_path / folder / "values.tif")
+        (tmp_path / folder / "values.tif").touch()
     destination = tmp_path / "prepared"
     result = run_script(str(tmp_path / "*" / "values.tif"), "-d", str(destination))
     assert result.returncode == 2

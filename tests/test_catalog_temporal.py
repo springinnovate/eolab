@@ -112,8 +112,10 @@ def publish_month(
                     nodata=numpy.nan,
                     tiled=True,
                     compress="deflate",
-                ) as target:
-                    target.write(numpy.full(shape, numpy.nan, dtype=dtype), 1)
+                    SPARSE_OK=True,
+                ):
+                    # Unwritten GTiff tiles read as the declared NaN NoData.
+                    pass
                 connection.execute(
                     "INSERT INTO coverage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
