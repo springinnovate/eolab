@@ -99,7 +99,6 @@ def store(request: pytest.FixtureRequest) -> PostgresJobStore:
     request.addfinalizer(result.close)
     result.open()
     result.migrate()
-    result.migrate()  # Exercise redeployment of an already initialized schema.
     with psycopg.connect(dsn) as connection:
         connection.execute(
             "TRUNCATE processing.habitat_preparation_selections, processing.input_files, processing.job_inputs, processing.view_leases, processing.job_subscribers, processing.job_turns, processing.transfers, processing.jobs, processing.calculation_results, processing.inputs"
@@ -492,13 +491,14 @@ def test_queued_cancellation_never_publishes(boundary: Any) -> None:
 def test_global_admission_concurrency_fencing_and_restart_recovery(
     store: PostgresJobStore, tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
-    """Exercise actual concurrent transactions across independent worker adapters.
+    """Check concurrent admission and recovery after reopening the installed schema.
 
     Args:
         store: Disposable real PostgreSQL adapter.
         tmp_path: Source grid for a real plan specification.
         request: Owns cleanup of the independent worker adapter.
     """
+    store.migrate()
     path = write_source(tmp_path / "source.tif", numpy.ones((100, 100), dtype="uint8"))
     spec = prepare_clip_job(
         make_spec(path, ClipArea(kind="bounds", bounds=(0.1, 9.1, 0.9, 9.9)))
