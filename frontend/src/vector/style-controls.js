@@ -142,6 +142,8 @@ export class VectorStyleControls {
         this.graduatedRangePrefixes = [];
         this.graduatedCountOutputs = [];
         this.graduatedRuleSeed = null;
+        /** @type {string} Named palette for recalculation even when the current range colors are custom. */
+        this.graduatedPaletteName = VECTOR_NUMERIC_DEFAULTS.palette;
         /** @type {string[]|null} Exact colors until the user selects a palette or recalculates. */
         this.graduatedColors = null;
         this.target = null;
@@ -198,11 +200,13 @@ export class VectorStyleControls {
             this.graduatedBreakValues = [];
             this.graduatedRuleSeed = null;
             this.graduatedColors = null;
+            this.graduatedPalette.value = this.graduatedPaletteName;
             this.#recordStyleChange(true);
             void this.#loadGraduated().then(() => this.#scheduleStyleApply());
         };
         /** Repaint current ranges after the palette changes. @return {void} */
         this.onGraduatedPaletteChange = () => {
+            this.graduatedPaletteName = this.graduatedPalette.value;
             this.graduatedColors = null;
             this.#renderGraduated();
             this.#recordStyleChange();
@@ -362,7 +366,7 @@ export class VectorStyleControls {
             for (const rule of categorical.rules) {
                 this.categoryColors.set(categoryValueKey(rule.value), rule.color);
             }
-            this.otherColor = this.categoryTable ? categorical.otherColor : categorical.otherColor ?? "#9ca3af";
+            this.otherColor = categorical.otherColor;
         } else {
             this.categoryField.value = this.categoryFields[0]?.name ?? "";
             this.categoryLimit.value = "20";
@@ -371,7 +375,14 @@ export class VectorStyleControls {
         this.graduatedField.value = graduated?.field ?? this.graduatedFields[0]?.name ?? "";
         this.graduatedMethod.value = graduated?.method ?? VECTOR_NUMERIC_DEFAULTS.method;
         this.graduatedClassCount.value = String(graduated?.classCount ?? 5);
-        this.graduatedPalette.value = graduated?.palette ?? VECTOR_NUMERIC_DEFAULTS.palette;
+        this.graduatedPaletteName = graduated?.palette ?? VECTOR_NUMERIC_DEFAULTS.palette;
+        this.graduatedPalette.value = this.graduatedPaletteName;
+        if (this.graduatedColors?.length) {
+            const palette = sequentialPaletteColors(this.graduatedPaletteName, this.graduatedColors.length);
+            if (this.graduatedColors.some((color, index) => color.toLowerCase() !== palette[index].toLowerCase())) {
+                this.graduatedPalette.value = "custom";
+            }
+        }
         this.graduatedBreakValues = graduated === null
             ? []
             : graduated.rules.slice(0, -1).map((rule) => String(rule.maximum));
@@ -792,12 +803,12 @@ export class VectorStyleControls {
             throw new TypeError("Wait for current numeric classes before applying.");
         }
         const rules = this.#graduatedRules();
-        const colors = this.graduatedColors ?? sequentialPaletteColors(this.graduatedPalette.value, rules.length);
+        const colors = this.graduatedColors ?? sequentialPaletteColors(this.graduatedPaletteName, rules.length);
         return {
             field: summary.field,
             method: summary.method,
             classCount: summary.requestedClassCount,
-            palette: this.graduatedPalette.value,
+            palette: this.graduatedPaletteName,
             rules: rules.map((range, index) => ({
                 minimum: range.minimum,
                 maximum: range.maximum,
@@ -1142,7 +1153,20 @@ export class VectorStyleControls {
             !summary.complete ||
             summary.observedDistinctCount > selectedValues.length ||
             summary.unsupportedValueCount > 0;
-        if (hasOther) {
+        if (hasOther && this.otherColor === null) {
+            const showOther = this.document.createElement("button");
+            showOther.type = "button";
+            showOther.className = "secondary-button";
+            showOther.textContent = "Show Other values";
+            showOther.addEventListener("click", () => {
+                this.otherColor = "#9ca3af";
+                this.#renderCategories();
+                this.categoryColorInputs.at(-1).focus();
+                this.#recordStyleChange();
+            });
+            this.categoryColorInputs.push(showOther);
+            rows.push(showOther);
+        } else if (hasOther) {
             const selectedCount = selectedValues.reduce(
                 (total, entry) => total + entry.count, 0
             );
@@ -1275,14 +1299,14 @@ export class VectorStyleControls {
             : `Observed ${summary.observedDistinctCount} values in the first ` +
                 `${summary.scannedFeatureCount} of ${summary.featureCount} features.`;
         const unsupported = summary.unsupportedValueCount > 0
-            ? ` ${summary.unsupportedValueCount} long or unsupported values use Other.`
+            ? ` ${summary.unsupportedValueCount} long or unsupported values ${this.otherColor === null ? "are hidden" : "use Other"}.`
             : "";
         const hasRemaining =
             !summary.complete || summary.observedDistinctCount > styledCount ||
             summary.unsupportedValueCount > 0;
+        const remaining = this.otherColor === null ? "Other values are hidden." : "Remaining values use Other.";
         this.categoryStatus.textContent =
-            `${coverage} Styling ${styledCount}` +
-            (hasRemaining ? "; remaining values use Other." : ".") + unsupported;
+            `${coverage} Styling ${styledCount}.` + (hasRemaining ? " " + remaining : "") + unsupported;
     }
 
     /**
@@ -1313,7 +1337,7 @@ export class VectorStyleControls {
                 maximum: null,
             });
         }
-        const colors = this.graduatedColors ?? sequentialPaletteColors(this.graduatedPalette.value, rules.length);
+        const colors = this.graduatedColors ?? sequentialPaletteColors(this.graduatedPaletteName, rules.length);
         const suggested = this.#graduatedUsesSuggestedRanges();
         this.graduatedBoundaryInputs = [];
         this.graduatedRangePrefixes = [];
