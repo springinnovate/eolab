@@ -1,6 +1,47 @@
 /** Retained controls for a polygon layer's map card and editor. */
 import { matchingAnnotationPolygons } from "./model.js";
 
+/**
+ * Confirm losing the last device copy, with an option to download before deciding.
+ * @param {Document} document App document.
+ * @param {import("./model.js").AnnotationLayer} layer Saved drawing or view with pending changes.
+ * @param {()=>void} download Offer the saved polygons as GeoJSON.
+ * @param {()=>void} remove Delete the local copy or discard pending changes.
+ * @return {void}
+ */
+export function confirmDrawingRemoval(document, layer, download, remove) {
+    /** @param {string} text Action label. @param {()=>void} action Dialog choice. @return {HTMLButtonElement} Dialog control. */
+    function button(text, action) {
+        const control = document.createElement("button");
+        control.type = "button";
+        control.className = "secondary-button";
+        control.textContent = text;
+        control.addEventListener("click", action);
+        return control;
+    }
+    const dialog = document.createElement("dialog");
+    dialog.className = "annotation-download-dialog";
+    const heading = document.createElement("h2");
+    heading.id = "drawing-removal-heading";
+    heading.textContent = layer.drawingSource ? `Remove “${layer.name}”?` : `Delete “${layer.name}”?`;
+    dialog.setAttribute("aria-labelledby", heading.id);
+    const warning = document.createElement("p");
+    warning.id = "drawing-removal-warning";
+    warning.textContent = layer.drawingSource
+        ? "Removing this drawing discards changes saved only on this device. Download the polygons first to keep those changes."
+        : "This deletes the drawing and its polygons on this device. Download the polygons first to keep a copy.";
+    dialog.setAttribute("aria-describedby", warning.id);
+    const actions = document.createElement("div");
+    actions.className = "annotation-download-actions";
+    actions.append(button("Cancel", () => dialog.close()),
+        button("Download polygons", () => { dialog.close(); download(); }),
+        button(layer.drawingSource ? "Discard changes and remove" : "Delete drawing layer", () => { dialog.close(); remove(); }));
+    dialog.append(heading, warning, actions);
+    dialog.addEventListener("close", () => dialog.remove(), {once: true});
+    document.body.append(dialog);
+    dialog.showModal();
+}
+
 /** Present a local or shared annotation layer and forward actions to its owner. */
 export class AnnotationLayerControls {
     /**
@@ -217,27 +258,7 @@ export class AnnotationLayerControls {
             remove();
             return;
         }
-        const dialog = this.document.createElement("dialog");
-        dialog.className = "annotation-download-dialog";
-        const heading = this.document.createElement("h2");
-        heading.id = "drawing-removal-heading";
-        heading.textContent = `Remove “${this.layer.name}”?`;
-        dialog.setAttribute("aria-labelledby", heading.id);
-        const warning = this.document.createElement("p");
-        warning.id = "drawing-removal-warning";
-        warning.textContent = this.layer.drawingSource
-            ? "Removing this drawing discards changes saved only on this device. Download the polygons first to keep those changes."
-            : "Removing this drawing deletes its saved polygons on this device. Download the polygons first to keep a copy.";
-        dialog.setAttribute("aria-describedby", warning.id);
-        const actions = this.document.createElement("div");
-        actions.className = "annotation-download-actions";
-        actions.append(this.button("Cancel", () => dialog.close()),
-            this.button("Download polygons", () => { dialog.close(); this.actions.exportGeoJSON(); }),
-            this.button(this.layer.drawingSource ? "Discard changes and remove" : "Delete drawing", () => { dialog.close(); remove(); }));
-        dialog.append(heading, warning, actions);
-        dialog.addEventListener("close", () => dialog.remove(), {once: true});
-        this.document.body.append(dialog);
-        dialog.showModal();
+        confirmDrawingRemoval(this.document, this.layer, this.actions.exportGeoJSON, remove);
     }
 
     /**

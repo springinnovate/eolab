@@ -295,7 +295,7 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 
 ### Draw, upload, and share
 
-- **Sketch a boundary.** Choose **Map layers → New drawing layer**, name the layer, then choose **Add polygon**. Draw the outline, add notes, and save. Use **Download** on the layer card to keep a GeoJSON copy.
+- **Sketch a boundary.** In **Add data**, open the menu next to **Catalog**, choose **Drawing layers**, then **New drawing layer**. Click the map to draw. Click the first point to close and save the polygon. You can change its **Polygon name** or add notes. Click the map to start another polygon, or choose **Done drawing**. **Remove from map** keeps personal drawings in **Drawing layers** on this device.
 - **Bring a project boundary.** Under **Your uploads**, add a GeoJSON file or a GeoPackage containing one polygon layer to keep its attributes. Filter the layer to a country, watershed, or project group and use that selection for statistics or a model.
 - **Download a vector layer.** In **Map layers**, open **More actions** (•••) and choose **Download**. A filtered layer shows **Download whole layer**. You get one GeoPackage with all original features and fields, up to 1 GB.
 - **Share one layer.** In **Map layers**, open the layer’s **More actions** (•••) menu and choose **Share layer link**. Opening the link adds that view to the recipient’s map with its style, field filters, and selected observation. Catalog layers use the recipient’s own catalog access. Sharing a drawing saves its committed polygons on this site. If a filter uses another polygon layer, use **Publish map** to share the layers together.

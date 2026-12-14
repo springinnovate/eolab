@@ -361,6 +361,7 @@
               <div popover="auto" id="data-source-options" role="group" aria-label="Data sources">
                 <button type="button" value="catalog" aria-current="true" autofocus>Catalog</button>
                 <button type="button" value="uploads">Your uploads</button>
+                <button type="button" value="drawings">Drawing layers</button>
                 <button type="button" value="shared">Shared layers</button>
               </div>
             </div>
@@ -378,6 +379,12 @@
             <section class="data-source-pane" id="source-uploads" aria-label="Your uploads" hidden>
               <input class="source-search" type="search" id="find-upload" aria-label="Find an upload" placeholder="Find an upload…">
               <button class="secondary-button" id="upload-polygons" type="button">Upload a file</button>
+            </section>
+            <section class="data-source-pane" id="source-drawings" aria-label="Drawing layers" hidden>
+              <input class="source-search" type="search" id="find-drawing" aria-label="Find a drawing layer" placeholder="Find a drawing layer…">
+              <button class="secondary-button" id="draw-private-polygon" type="button" disabled>New drawing layer</button>
+              <p class="drawing-source-status" role="status"></p>
+              <div id="drawing-layer-list"></div>
             </section>
             <section class="data-source-pane" id="source-shared" aria-label="Shared layers" hidden>
               <input class="source-search" type="search" id="find-shared-layer" aria-label="Find a shared layer" placeholder="Find a shared layer…">
@@ -588,7 +595,7 @@
                     </section>
                     <div id="preparing-pins" class="map-layer-action-status" role="status"></div>
                     <p class="map-layers-empty-state">
-                      Your map has no layers. Choose Add data or draw a polygon.
+                      Your map has no layers. Choose Add data to get started.
                     </p>
                     <div
                       class="raster-layer-stack"
@@ -605,17 +612,6 @@
                         aria-atomic="true"
                         tabindex="-1"
                       ></p>
-                    </div>
-                    <div class="map-layer-source-actions" role="group" aria-label="Add or manage your layers">
-                      <button class="sheet-action" id="draw-private-polygon" type="button" aria-controls="new-drawing-layer" aria-expanded="false" disabled>
-                        <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854zM15 5l3 3"/></svg>
-                        New drawing layer
-                      </button>
-                      <form id="new-drawing-layer" hidden>
-                        <label>Layer name <input name="layerName" required maxlength="160" placeholder="e.g. Field sites"></label>
-                        <button type="submit">Create drawing layer</button>
-                        <button type="button" class="sheet-action" data-cancel>Cancel</button>
-                      </form>
                     </div>
                     </div>
           </section>
