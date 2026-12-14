@@ -830,8 +830,6 @@ export class ModelsView {
         if (signature === this.librarySignature) return;
         this.librarySignature = signature;
         this.topicVisibility ??= new Map();
-        const defaultOpenTopic = showExtra && !search && groups.has("Raster & polygon calculations")
-            ? "Raster & polygon calculations" : null;
         let count = showExtra ? 1 : 0;
         const sections = [];
         for (const [title, choices] of groups) {
@@ -839,8 +837,7 @@ export class ModelsView {
             const heading = this.element("summary", title);
             heading.append(this.element("span", String(choices.length)));
             section.append(heading);
-            section.open = Boolean(search) || selectionOnly ||
-                (this.topicVisibility.get(title) ?? (defaultOpenTopic === null || title === defaultOpenTopic));
+            section.open = Boolean(search) || selectionOnly || (this.topicVisibility.get(title) ?? true);
             if (!search && !selectionOnly) {
                 section.addEventListener("toggle", () => this.topicVisibility.set(title, section.open));
             }
