@@ -62,7 +62,7 @@ export function readLocalVectorInput(selection, readLayer) {
  */
 export function bindModelVectorInputs(inputs, sources, capture, onCaptured, isCurrent) {
     const layers = new Map(), boundaries = new Map();
-    /** Collect all vector selections, including group members, without interpreting recipe inputs.
+    /** Collect vector selections and drawing boundaries from the recipe inputs.
      * @param {Object} value A node of the detached model invocation.
      * @return {void}
      */

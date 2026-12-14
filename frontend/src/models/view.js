@@ -36,11 +36,6 @@ export function describeModelArea(area, names) {
         return `Sampling box · W ${b.west}°, S ${b.south}°, E ${b.east}°, N ${b.north}°`;
     }
     if (area.kind === "catalogSelection") return `${savedVectorLayerName(area.selection, names)} · ${describeModelFilter(area.selection.filter, names)}`;
-    if (area.kind === "polygonGroup") {
-        const count = area.members.length;
-        const layers = names ? area.members.map(({selection, label}) => savedVectorLayerName(selection, names, label)).join(", ") : "";
-        return `${area.name} · ${count} polygon ${count === 1 ? "layer" : "layers"} · Combined area${layers ? ` · ${layers}` : ""}`;
-    }
     return "Saved polygon selection";
 }
 
@@ -440,10 +435,6 @@ export class ModelsView {
         }
         areaChoices.push(...value.vectors.map(source => ({value: `vector:${source.key}`, label: `${source.label} · Polygons`,
             group: source.originLabels?.group})));
-        if (input.type === "clip_area") {
-            areaChoices.push(...value.polygonGroups.map(group => ({value: `polygonGroup:${group.id}`,
-                label: group.name, group: "Polygon groups"})));
-        }
         const maskRaster = value.maskRaster;
         if (usesRasterOrVector) {
             const rasters = rasterChoicesForField(draft.sources, maskRaster);
@@ -452,8 +443,7 @@ export class ModelsView {
                 group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers", disabled: source.available === false})));
         }
         let selected = value.areaMode;
-        if (value.areaMode === "polygonGroup") selected = `polygonGroup:${value.polygonGroupId}`;
-        else if (value.areaMode === "vector") selected = value.vectorKey ? `vector:${value.vectorKey}` : "";
+        if (value.areaMode === "vector") selected = value.vectorKey ? `vector:${value.vectorKey}` : "";
         else if (value.areaMode === "raster") selected = maskRaster ? `raster:${modelSourceKey(maskRaster)}` : "";
         this.options(controls.source, areaChoices, selected);
         const rasterActive = usesRasterOrVector && value.areaMode === "raster";
@@ -840,8 +830,6 @@ export class ModelsView {
         if (signature === this.librarySignature) return;
         this.librarySignature = signature;
         this.topicVisibility ??= new Map();
-        const defaultOpenTopic = showExtra && !search && groups.has("Raster & polygon calculations")
-            ? "Raster & polygon calculations" : null;
         let count = showExtra ? 1 : 0;
         const sections = [];
         for (const [title, choices] of groups) {
@@ -849,8 +837,7 @@ export class ModelsView {
             const heading = this.element("summary", title);
             heading.append(this.element("span", String(choices.length)));
             section.append(heading);
-            section.open = Boolean(search) || selectionOnly ||
-                (this.topicVisibility.get(title) ?? (defaultOpenTopic === null || title === defaultOpenTopic));
+            section.open = Boolean(search) || selectionOnly || (this.topicVisibility.get(title) ?? true);
             if (!search && !selectionOnly) {
                 section.addEventListener("toggle", () => this.topicVisibility.set(title, section.open));
             }
