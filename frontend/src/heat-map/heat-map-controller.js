@@ -103,7 +103,7 @@ export class HeatMapController {
      * @param {Object|undefined} job Owned run to release. @return {void} */
     release(job) { if (job) void releaseHeatRun(this.api, job).catch(error => console.warn("Could not retire heat map run.", error)); }
 
-    /** Inform the view when the chooser, a different tool, or a hidden panel takes focus.
+    /** Open or hide the cutoff editor. Hiding the panel keeps Heat map mode active.
      * @param {boolean} visible Whether the heat-map form is visible. @return {void} */
     setPanel(visible) { this.panel = visible; if (visible) this.enter(); this.render(); }
 

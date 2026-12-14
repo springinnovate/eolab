@@ -410,10 +410,17 @@ def create_app(
     ask_settings = AskSettings(
         api_key=app_global_configuration.openai_api_key,
         model=app_global_configuration.openai_model,
+        context_tokens=app_global_configuration.ask_context_tokens,
         daily_calls=app_global_configuration.ask_daily_calls,
     )
     ask_client = httpx2.AsyncClient(timeout=60)
-    ask_adviser = AskAdviser(ask_settings, ask_client, AskAllowance(catalog_keys, ask_settings.daily_calls).reserve)
+    ask_allowance = AskAllowance(
+        catalog_keys,
+        daily_calls=ask_settings.daily_calls,
+        key_calls_per_minute=app_global_configuration.ask_key_calls_per_minute,
+        key_daily_calls=app_global_configuration.ask_key_daily_calls,
+    )
+    ask_adviser = AskAdviser(ask_settings, ask_client, ask_allowance.reserve)
     lookup_item = partial(
         read_access_item, catalog_client, app_global_configuration.catalog_internal_url
     )

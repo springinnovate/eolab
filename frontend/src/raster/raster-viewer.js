@@ -480,6 +480,8 @@ export function initializeRasterViewer(
     let rasterAnalysis = createRasterAnalysisState();
     const bivariateMode = new BivariateRasterMode();
     let bivariateCandidates = [];
+    /** @type {string[]|null} Explicit selection while placing the first box or returning from 1D. */
+    let preferredAxisKeys = null;
     let bivariateStatistics = null;
     let pairedHistogramState = "idle";
     let bivariateSelectedBounds = null;
@@ -686,12 +688,13 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Preserve the latest renderer-neutral state for one paired candidate.
+     * Update a detached Catalog candidate with the layer's current identity and style.
      *
      * @param {Object} session Raster interaction session to snapshot.
      * @return {void}
      */
     function syncBivariateCandidate(session) {
+        if (followsVisibleLayers) return;
         const key = rasterSourceKey(session.item);
         const candidate = bivariateCandidates.find(current => current.key === session.key) ?? bivariateCandidates.find(
             /**
@@ -1364,22 +1367,27 @@ export function initializeRasterViewer(
             }));
     }
 
-    /**
-     * Return the bounded raster-histogram inputs in top-first map order.
-     *
-     * Ordinary mode includes up to 16 visible rasters; 2D mode includes only
-     * its top-two pair. Layers below the cap still render independently.
-     *
-     * @return {Object[]} At most 16 ordinary or two 2D raster records.
+    /** Return all visible rasters that support statistics, in map order.
+     * @return {Object[]} Eligible layers before limiting automatic 1D work or choosing a pair.
+     */
+    function visibleStatisticsRecords() {
+        return allVisibleRasterRecords().filter(({state}) => state.item.capabilities?.statistics !== false);
+    }
+
+    /** Return the selected pair in map order or the first 16 automatic histograms.
+     * @return {Object[]} Records participating in the current mode.
      */
     function visibleRasterRecords() {
-        return allVisibleRasterRecords().filter(({state}) => state.item.capabilities?.statistics !== false).slice(0, bivariateMode.active ? 2 : MAXIMUM_VISIBLE_RASTER_HISTOGRAMS);
+        const records = visibleStatisticsRecords();
+        return bivariateMode.active
+            ? records.filter(({entry}) => bivariateMode.contains(entry.key))
+            : records.slice(0, MAXIMUM_VISIBLE_RASTER_HISTOGRAMS);
     }
 
     /**
      * Return raster participants for click coverage and paired-cell highlighting.
      *
-     * Visible-layer mode uses the top two rasters in map order. Detached Catalog
+     * Ordinary visible-layer mode uses the top two rasters in map order. Detached Catalog
      * analysis uses its active raster without consulting rendering state. In
      * 2D mode the current axis assignment, including a swap, defines order and
      * badges without changing the Catalog identities passed to analysis. Ordinary
@@ -1441,67 +1449,63 @@ export function initializeRasterViewer(
         });
     }
 
-    /**
-     * Move an active 2D analysis to the newly derived top-two raster pair.
-     *
-     * The current axis orientation and bounded sample are preserved. Pending
-     * work for the old pair is canceled before its ordinary presentation is
-     * restored, so stale responses cannot repaint the new pair.
-     *
-     * @param {Object[]} previousCandidates Previous top-two candidates.
-     * @return {void}
+    /** Keep each available axis and fill missing positions in map order.
+     * @return {string[]} Distinct continuous layer keys in X/Y order, or an empty list without a pair.
      */
-    function migrateBivariatePair(previousCandidates) {
-        const previousKeys = [bivariateMode.xKey, bivariateMode.yKey];
-        const axesWereSwapped = previousCandidates.length === 2 &&
-            bivariateMode.xKey === previousCandidates[1].key &&
-            bivariateMode.yKey === previousCandidates[0].key;
-        pairedStatisticsController.clear();
-        pointSamplesController.clear();
-        bivariateStatistics = null;
-        controlsView.clearPairedStatistics?.();
-        if (styleEditingEnabled) restoreOrdinaryRasterPresentation(previousKeys);
-        bivariatePercentiles.clear();
-        bivariateMode.enter(bivariateCandidates.map(
-            /** @param {Object} candidate Newly derived analysis candidate. */
-            (candidate) => candidate.key
-        ));
-        if (styleEditingEnabled) onBivariateRenderingChange([bivariateMode.xKey, bivariateMode.yKey]);
-        if (axesWereSwapped) bivariateMode.swap();
-        applyBivariatePresentation();
-        requestBivariateStatistics();
+    function comparisonAxisKeys() {
+        const eligible = bivariateCandidates.filter(layer => layer.appearanceMode !== "categorical").map(layer => layer.key);
+        if (eligible.length < 2) return [];
+        const [x, y] = bivariateMode.active ? [bivariateMode.xKey, bivariateMode.yKey] : preferredAxisKeys ?? [];
+        const horizontal = eligible.includes(x) ? x : eligible.find(key => key !== y);
+        const vertical = eligible.includes(y) ? y : eligible.find(key => key !== horizontal);
+        return [horizontal, vertical];
     }
 
-    /**
-     * Application policy: histograms follow visible map rasters. Catalog-only
-     * analysis remains available to other callers of this reusable viewer.
-     * Activates the top raster and starts missing statistics only for the
-     * bounded top 16 ordinary rasters. While 2D mode is active, its top-two pair
-     * migrates with visibility and order. Does nothing during clear(). Never
-     * call this to choose a style target.
-     *
-     * Label changes refresh existing results without resampling.
+    /** Replace the active pair for the same sample area and discard work for its previous rasters.
+     * @param {string[]} keys New continuous layer keys in X/Y order.
+     * @return {void}
+     */
+    function changeBivariatePair(keys) {
+        cancelBivariateStyleUpdate();
+        pairedStatisticsController.clear();
+        bivariateStatistics = null;
+        if (styleEditingEnabled) restoreOrdinaryRasterPresentation([bivariateMode.xKey, bivariateMode.yKey]);
+        bivariatePercentiles.clear();
+        bivariateMode.enter(keys);
+        if (styleEditingEnabled) onBivariateRenderingChange(keys);
+        applyBivariatePresentation();
+        pointSamplesController.synchronize(rasterPointSampleParticipants());
+        void requestBivariateStatistics();
+    }
+
+    /** Keep a valid comparison through layer changes and start only the needed 1D histograms.
+     * Renames and reordering update the choices without resampling a valid pair.
      * @return {void}
      */
     function syncVisibleLayers() {
         if (clearing) return;
-        for (const record of mapLayers.retainedRecords) {
-            if (record.adapter === rasterMapLayerAdapter) record.state.label = record.entry.label;
-        }
         let pairLabelsChanged = false;
-        for (const candidate of bivariateCandidates) {
-            const label = mapLayers.getRecord(candidate.key)?.entry.label;
-            if (label !== undefined && label !== candidate.label) {
-                candidate.label = label;
-                pairLabelsChanged = true;
-            }
-        }
-        if (pairLabelsChanged && bivariateMode.active) {
-            const presentation = getBivariatePresentation();
-            controlsView.renderBivariateMode?.({ active: true, ...presentation });
-            if (bivariateStatistics) controlsView.renderPairedStatistics?.(bivariateStatistics, presentation);
+        for (const {entry, state, adapter} of mapLayers.retainedRecords) {
+            if (adapter !== rasterMapLayerAdapter) continue;
+            if (bivariateMode.contains(entry.key) && state.label !== entry.label) pairLabelsChanged = true;
+            state.label = entry.label;
         }
         followsVisibleLayers = true;
+        bivariateCandidates = visibleStatisticsRecords().map(record => record.state);
+        let migratedPair = false;
+        if (bivariateMode.active) {
+            const keys = comparisonAxisKeys();
+            if (!keys.length) {
+                leaveBivariateMode(null, false);
+            } else if (keys[0] !== bivariateMode.xKey || keys[1] !== bivariateMode.yKey) {
+                changeBivariatePair(keys);
+                migratedPair = true;
+            } else if (pairLabelsChanged) {
+                const presentation = getBivariatePresentation();
+                controlsView.renderBivariateMode?.({active: true, ...presentation});
+                if (bivariateStatistics) controlsView.renderPairedStatistics?.(bivariateStatistics, presentation);
+            }
+        }
         const records = visibleRasterRecords();
         if (rasterCursorPosition !== null) {
             cursorSamplesController.synchronize(
@@ -1523,56 +1527,20 @@ export function initializeRasterViewer(
              */
             ({ entry }) => entry.key
         ));
-        const primaryKey = records[0]?.entry.key ?? null;
+        // Keep the ordinary analysis session on the first layer even when neither axis uses it.
+        const primaryKey = bivariateCandidates[0]?.key ?? null;
         const primaryIsRetained = mapLayers.getRecord(primaryKey) !== null;
-        if (signature === visibleHistogramSignature && activeLayerKey === primaryKey &&
+        if (!migratedPair && signature === visibleHistogramSignature && activeLayerKey === primaryKey &&
             (!primaryIsRetained || mapLayers.activeKey === primaryKey)) {
             renderLayerHistogramSummaries();
             pointSamplesController.synchronize(rasterPointSampleParticipants());
-            if (records[0]) controlsView.setActiveLayer(records[0].entry.label);
+            if (primaryKey !== null) controlsView.setActiveLayer(bivariateCandidates[0].label);
+            renderBivariateAvailability();
             refreshStyle();
             return;
         }
         visibleHistogramSignature = signature;
         rasterSampleWindowController.clearPreview();
-        const previousCandidates = bivariateCandidates;
-        const pairChanged = bivariateMode.active && (
-            records.length !== 2 ||
-            records.some(
-                /**
-                 * Detect a visible raster outside the current 2D pair.
-                 * @param {{entry:Object}} record Visible raster record.
-                 * @return {boolean} Whether pair membership must be reset.
-                 */
-                ({ entry }) => !bivariateMode.contains(entry.key)
-            )
-        );
-        bivariateCandidates = records.slice(0, 2).map(
-            /**
-             * Snapshot a visible raster's identity and ordinary range for 2D use.
-             * @param {{entry:Object,state:Object}} record Visible raster and state.
-             * @return {Object} Candidate with key, Item, label, copied style, and
-             * a rasterRangeResolved flag indicating a non-placeholder range.
-             */
-            ({ entry, state }) => ({
-                key: entry.key, item: state.item, label: entry.label,
-                appearanceMode: state.appearanceMode ?? "continuous",
-                rasterStyle: { ...state.rasterStyle },
-                rasterRangeResolved: !hasDefaultRasterRange(
-                    state.rasterStyle, state.rasterStyleWasEdited
-                ),
-            })
-        );
-        let migratedPair = false;
-        if (bivariateMode.active && (records.length !== 2 || bivariateCandidates.some(candidate => candidate.appearanceMode === "categorical"))) {
-            leaveBivariateMode(
-                "The 2D histogram requires two continuous raster layers.",
-                false
-            );
-        } else if (pairChanged) {
-            migrateBivariatePair(previousCandidates);
-            migratedPair = true;
-        }
         if (primaryKey !== activeLayerKey ||
             (primaryIsRetained && mapLayers.activeKey !== primaryKey)) {
             deactivateActiveLayer();
@@ -1672,8 +1640,9 @@ export function initializeRasterViewer(
             ? selection ? `Selected polygons · ${selection.filename}` : bivariateSelectedBounds ? "Sampling box · 2D comparison" : "Whole overlap · 2D comparison"
             : getLayerHistogramPresentation(sessions[0]).scope;
         const visibleCount = followsVisibleLayers ? allVisibleRasterRecords().length : sessions.length;
+        const topPair = !bivariateMode.active || bivariateCandidates.slice(0, 2).every(layer => bivariateMode.contains(layer.key));
         const participation = visibleCount > sessions.length
-            ? `Top ${sessions.length} of ${visibleCount} visible rasters`
+            ? `${topPair ? "Top " : ""}${sessions.length} of ${visibleCount} visible rasters`
             : sessions.length === 1 ? sessions[0].label : `${sessions.length} raster layers`;
         onHistogramChange(Object.freeze({state, source: participation, scope}));
     }
@@ -2167,24 +2136,17 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function renderBivariateAvailability(message = null) {
-        const eligible = bivariateCandidates;
-        const hasCategorical = eligible.some(candidate => candidate.appearanceMode === "categorical");
-        const canEnter = eligible.length === 2 && !hasCategorical;
-        const hasSuppressedLayers = styleEditingEnabled && mapLayers.visibleCount > 2;
-        const extraGuidance = hasSuppressedLayers
-            ? " Other visible layers are temporarily hidden in 2D mode."
-            : "";
-        const guidance = message ?? (canEnter && !styleEditingEnabled
-            ? "2D compares the top two visible rasters. The map keeps its published colors."
-            : bivariateMode.active
-                ? `X and Y use combined colors at full opacity. Reorder Map layers to change the pair.${extraGuidance}`
-                : hasCategorical
-                    ? "Choose two continuous rasters for a 2D comparison."
-                : canEnter
-                    ? `Compare the top two visible rasters. Reorder Map layers to change the pair.${extraGuidance}`
-                    : "Show two continuous, single-band rasters to compare them."
-        );
-        controlsView.setBivariateAvailability?.(canEnter, guidance, eligible.length === 2);
+        const keys = comparisonAxisKeys();
+        const choices = bivariateCandidates.map(layer => ({
+            key: layer.key, label: layer.label, unit: getRasterBandDisplayUnit(layer.item),
+            categorical: layer.appearanceMode === "categorical",
+        }));
+        const guidance = message ?? (!keys.length
+            ? "Show two continuous rasters in Map layers to compare them in 2D."
+            : !styleEditingEnabled
+                ? "Choose a raster for each axis. The map keeps its published colors."
+                : "Choose a raster for each axis. The map combines their colors at full opacity and temporarily hides other layers.");
+        controlsView.setBivariateAvailability?.(choices, keys, guidance);
     }
 
     /**
@@ -2264,16 +2226,14 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Enter explicit bivariate mode with the two current catalog candidates.
+     * Compare the selected axes over the current sampling area.
      *
      * @return {void}
      */
     function enterBivariateMode() {
-        const eligible = bivariateCandidates;
-        if (eligible.length !== 2 || eligible.some(candidate => candidate.appearanceMode === "categorical")) {
-            renderBivariateAvailability(
-                "The 2D histogram requires two continuous single-band rasters."
-            );
+        const keys = comparisonAxisKeys();
+        if (!keys.length) {
+            renderBivariateAvailability();
             controlsView.renderBivariateMode?.({ active: false });
             return;
         }
@@ -2295,15 +2255,8 @@ export function initializeRasterViewer(
             if (record.adapter === rasterMapLayerAdapter) cancelLayerHistogramRequest(record.state);
         }
         bivariatePercentiles.clear();
-        bivariateMode.enter(eligible.map(
-            /**
-             * Preserve candidate order as the initial X/Y axis assignment.
-             * @param {Object} candidate Eligible paired-analysis candidate.
-             * @return {string} Stable candidate key.
-             */
-            (candidate) => candidate.key
-        ));
-        if (styleEditingEnabled) onBivariateRenderingChange([bivariateMode.xKey, bivariateMode.yKey]);
+        bivariateMode.enter(keys);
+        if (styleEditingEnabled) onBivariateRenderingChange(keys);
         controlsView.setAppearanceEnabled?.(false);
         controlsView.setUnivariateHistogramVisible?.(false);
         renderRasterSamplingAreaControls();
@@ -2335,6 +2288,7 @@ export function initializeRasterViewer(
         pointSamplesController.synchronize([]);
         bivariateStatistics = null;
         if (styleEditingEnabled) restoreOrdinaryRasterPresentation(keys);
+        preferredAxisKeys = followsVisibleLayers && comparisonAxisKeys().length ? keys : null;
         bivariateMode.leave();
         if (styleEditingEnabled) onBivariateRenderingChange(null);
         bivariateSelectedBounds = null;
@@ -2593,7 +2547,8 @@ export function initializeRasterViewer(
                 appearance.continuous.paletteName, appearance.continuous.styleWasEdited);
             session.hasSavedAppearance = true;
             if (bivariateMode.contains(session.key) && appearance.mode === "categorical") {
-                leaveBivariateMode("Choose two continuous rasters for a 2D comparison.");
+                if (followsVisibleLayers) syncVisibleLayers();
+                else leaveBivariateMode();
             }
             if (editingLayerKey === session.key) presentSessionAppearance(session);
             refreshSessionStatisticsForAppearance(session);
@@ -2632,7 +2587,7 @@ export function initializeRasterViewer(
          * @return {void}
          */
         activate(record) {
-            if (followsVisibleLayers && visibleRasterRecords()[0]?.entry.key !== record.entry.key) return;
+            if (followsVisibleLayers && visibleStatisticsRecords()[0]?.entry.key !== record.entry.key) return;
             cancelLayerHistogramRequest(record.state, true);
             activateRasterSession(record.entry, record.state);
             renderBivariateAvailability();
@@ -3822,7 +3777,9 @@ export function initializeRasterViewer(
             canUseRasterMapInteractions() && controlsView.compareNextBox;
         setHistogramSamplingArea(rasterAnalysis, area);
         if (bivariateMode.active || enteringComparison) {
-            for (const {entry, state} of retainedHistogramRecords()) {
+            // Track the latest box for 1D restoration without sampling unselected rasters in 2D.
+            const records = followsVisibleLayers ? visibleStatisticsRecords() : retainedHistogramRecords();
+            for (const {entry, state} of records) {
                 if (entry.key !== activeLayerKey) setHistogramSamplingArea(state.analysis, area);
             }
         }
@@ -4448,6 +4405,7 @@ export function initializeRasterViewer(
      *
      * @param {string} mode Explicit mode identity.
      * @return {void}
+     * @throws {Error} If the control supplies an unknown mode.
      */
     function handleBivariateModeChange(mode) {
         if (mode === "bivariate") {
@@ -4459,6 +4417,27 @@ export function initializeRasterViewer(
             return;
         }
         throw new Error(`Unknown raster histogram mode: ${mode}`);
+    }
+
+    /** Select one continuous layer without changing the other axis or the map order.
+     * @param {"x"|"y"} axis Menu the user changed.
+     * @param {string} key Selected layer identity.
+     * @return {void}
+     */
+    function handleBivariateAxisChange(axis, key) {
+        if (!bivariateMode.active && !controlsView.compareNextBox) return;
+        const keys = comparisonAxisKeys();
+        if (!keys.length || keys.includes(key) ||
+            !bivariateCandidates.some(layer => layer.key === key && layer.appearanceMode !== "categorical")) return;
+        keys[axis === "x" ? 0 : 1] = key;
+        if (bivariateMode.active) {
+            if (rasterStyleCommitTimeout !== null) commitRasterStyle();
+            changeBivariatePair(keys);
+            renderLayerStack();
+        } else {
+            preferredAxisKeys = keys;
+            renderBivariateAvailability();
+        }
     }
 
     /**
@@ -4475,12 +4454,18 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Swap X/Y roles, including reference-grid statistics and retained values.
+     * Swap staged axes or recalculate the comparison on the new X raster's grid.
      *
      * @return {Promise<Object|null>} New full sample for restoring the swapped display limits.
      */
     async function handleBivariateSwapAxes() {
-        if (!styleEditingEnabled || !bivariateMode.active) return null;
+        if (!bivariateMode.active) {
+            if (controlsView.compareNextBox) {
+                preferredAxisKeys = comparisonAxisKeys().reverse();
+                renderBivariateAvailability();
+            }
+            return null;
+        }
         bivariateStatistics = null;
         bivariateMode.swap();
         applyBivariatePresentation();
@@ -4798,6 +4783,7 @@ export function initializeRasterViewer(
         rasterAnalysis = createRasterAnalysisState();
         bivariateStatistics = null;
         bivariateCandidates = [];
+        preferredAxisKeys = null;
         bivariateSelectedBounds = null;
         bivariateSelectedCenter = null;
         bivariateSelectedWindowSizeKm = null;
@@ -5509,6 +5495,7 @@ export function initializeRasterViewer(
         onSampleWindowNumberInput: setRasterSampleWindowSize,
         onSampleWindowNumberChange: handleSampleWindowNumberChange,
         onBivariateModeChange: handleBivariateModeChange,
+        onBivariateAxisChange: handleBivariateAxisChange,
         onBivariatePaletteChange: handleBivariatePaletteChange,
         onBivariateSwapAxes: handleBivariateSwapAxes,
         onBivariatePercentileInput: handleBivariatePercentileInput,

@@ -64,7 +64,11 @@ Choose **Raster histogram** to plot pixel values inside selected polygons or a s
 
 With **Sampling box**, move over the map and click to place the box. Switching back from polygons restores your last box. Drag the **Box width** slider in the task panel, enter an exact width in kilometers, or hold **Alt** and scroll over the map. You can resize the box before or after placing it. **1D** plots the distribution for each visible raster. Integer rasters show one bar per whole number for ranges of up to 64 values. Wider ranges group consecutive integers. The **Linear** and **Log** buttons above each chart change its bar heights. Choose **Statistics** to see sample values and select which ones to mark on the chart. Click a marked value to copy the unrounded number. Drag either end of the slider below a chart to zoom, drag the middle to pan, or open **Set range…** to enter exact limits. Hover over the slider or focus a handle to see the full distribution.
 
-With at least two visible continuous rasters, **Compare in 2D** at the top of the task compares the top pair in the sampling box. Reorder the layers to change the pair or swap X and Y. Larger squares show more common pairs of values. Matching colors locate them on the map. The X slider sits above the chart and the Y slider sits beside the bars on the right. **Hide zoom controls** keeps the selected ranges. **Reset both axes** shows the full sample again. Zoom changes the displayed counts while sample statistics, percentages and color thresholds keep their original reference.
+Turn on **Compare in 2D** to compare rasters in your sampling box or selected polygons. The first two visible continuous rasters are selected initially. Choose a different layer under **X axis** or **Y axis**, or choose **Swap X/Y**. X supplies the pixel grid. Reordering Map layers keeps your chosen pair. Larger squares show more common pairs of values.
+
+When you can edit styles, the map combines the two rasters’ colors and temporarily hides other layers. Turn off **Compare in 2D** to restore the map. On published maps with style editing disabled, the map keeps its published colors throughout the comparison.
+
+The X slider sits above the chart and the Y slider sits beside the bars on the right. **Hide zoom controls** keeps the selected ranges. **Reset both axes** shows the full sample again. Zoom changes the displayed counts while sample statistics, percentages and color thresholds keep their original reference.
 
 If zeros dominate a 1D histogram, choose **Ignore zeros** under **Percentiles**. To exclude a range, choose **Ignore below** or **Ignore above** and enter a cutoff in the layer’s units. Values equal to the cutoff stay in the sample. The chart, statistics and percentiles use the included pixels. Turn on **Match map colors to percentiles** to stretch the colors without hiding excluded pixels. Choose **All values** to restore the full sample.
 
@@ -174,7 +178,9 @@ At each location, Heat map counts matches among the included rasters that have d
 
 Adjust **Minimum matches** to set the fewest matches to show. Zero includes locations with data but no matches. The right end requires every included raster to match. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts automatically. The previous result stays in color until the first new tile arrives. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
 
-If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to restore the ordinary map and unlock the data panel.
+Opening **Heat map** switches the map to **Pan map**. The lasso outline and highlights disappear. Your selection is kept and does not limit the heat map to those features.
+
+If you hide the controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to see your selection again, change data layers or use another tool. You can still drag to pan after you exit.
 
 In heat map mode, open **Reference layers** to show or hide vectors over the shading. These switches leave the match counts unchanged. Exiting heat map mode restores each vector’s usual visibility.
 
@@ -298,11 +304,12 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 - **Sketch a boundary.** In **Add data**, open the menu next to **Catalog**, choose **Drawing layers**, then **New drawing layer**. Click the map to draw. Click the first point to close and save the polygon. You can change its **Polygon name** or add notes. Click the map to start another polygon, or choose **Done drawing**. **Remove from map** keeps personal drawings in **Drawing layers** on this device.
 - **Edit a drawing.** In **Map layers**, open **More actions** and choose **Edit geometry**. Click one of your polygons to reshape it, then choose **Save changes**. Click an empty spot to draw a new polygon. **View polygons** opens the list. Use **Rename layer** or **Restore original name** to change the label on your map.
 - **Bring a project boundary.** Under **Your uploads**, add a GeoJSON file or a GeoPackage containing one polygon layer to keep its attributes. Filter the layer to a country, watershed, or project group and use that selection for statistics or a model.
-- **Download a vector layer.** In **Map layers**, open **More actions** (•••) and choose **Download**. A filtered layer shows **Download whole layer**. You get one GeoPackage with all original features and fields, up to 1 GB.
+- **Download a GeoPackage layer.** In **Map layers**, open **More actions** (•••) and choose **Download**. A filtered layer shows **Download whole layer**. You get one GeoPackage with all original features and fields, up to 1 GB.
 - **Share one layer.** In **Map layers**, open the layer’s **More actions** (•••) menu and choose **Share layer link**. Opening the link adds that view to the recipient’s map with its style, field filters, and selected observation. Catalog layers use the recipient’s own catalog access. Sharing a drawing saves its committed polygons on this site. If a filter uses another polygon layer, use **Publish map** to share the layers together.
 - **Reshape a copy.** In **Map layers**, duplicate a GeoPackage polygon layer, choose **Edit geometry**, then click a polygon. Drag its vertices, click an edge to insert one, or hover or focus a vertex and press **Delete**. **Save changes** keeps the edited layer in your browser’s private uploads. Each save uses a file slot for seven days.
 - **Collect observations together.** In **Add data**, choose **Shared layers**. Create a shared layer or join one with a join code and your name. Everyone can see saved contributions and edit their own. **Invite contributors** makes a private drawing available for collaboration. On a shared drawing, choose **Copy join code** to invite someone else. Saved drawings and their filters can also define an analysis area.
-- **Publish a map.** Choose **Publish map**, enter a title and link name, and choose what visitors can use, including **Style editing**, **Heat map** and **Data tools**. With **Panels** on, visitors can use **Add data** to add their own polygon files and GeoTIFF raster masks, even with **Catalog** off. Uncheck **Upload polygon files** or **Upload raster masks** to turn either off. Each visitor’s uploads stay private to their browser. Select **Review and publish** to check the datasets and their licenses, then share the **Shared map link**. Keep the **Private edit link** safe. Anyone with it can edit the map and use **Save changes for everyone** to update the map at the same link.
+- **Publish a map.** Choose **Publish map** and enter a title and URL ending. All visitor options start on. Clear **Visitor panels and tools** to start with none, then check just the options you want. A dash means some options in a group are on. Click the dash to select the whole group. Under **Workspace panels**, you can allow visitors to upload polygon files and raster masks even with **Catalog** off. Each visitor’s uploads stay private to their browser. Select **Review and publish** to check the datasets and their licenses, then share the **Shared map link**.
+- **Edit or delete a published map.** Keep the **Private edit link** safe. Anyone with it can **Save changes for everyone** at the same link or choose **Delete map** and confirm. Deleting stops both links from working and keeps shared drawings intact. Only a site administrator can restore the map at its original address.
 
 <details>
 <summary>Which files stay private, what expires, and what a download includes</summary>
@@ -442,7 +449,15 @@ In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group a
 
 Select **Allow Ask EOLab** when issuing a key for the adviser. Choose **No folders** for a recipient working with public data, or select a folder group to grant both permissions.
 
-To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day. Each attempted request counts, including follow-ups after a tool lookup.
+To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day (default 10,000). Zero stops spending.
+
+All browsers using the same access key share its limits. Set `EOLAB_ASK_KEY_CALLS_PER_MINUTE` for any rolling 60 seconds (default 16) and `EOLAB_ASK_KEY_DAILY_CALLS` for each UTC day (default 32). Both must be positive integers. One question can use up to eight provider requests, including follow-ups after lookups. Each attempt counts even if it fails or you cancel it. Requests blocked by a limit cost nothing. You can edit and resend the question when the limit clears.
+
+If a browser has several keys, each request uses the oldest issued key that still grants Ask access. The lowest internal key ID breaks a tie. Reaching a limit never switches the charge to another key. Both daily limits reset at midnight UTC. The rolling minute continues across midnight.
+
+Set `EOLAB_ASK_CONTEXT_TOKENS` to at most the model’s context window. The default is 32,768 tokens. The minimum of 12,000 leaves room for the instructions, lookup definitions and a short question. Ask reserves 2,500 tokens for output and 1,024 for provider overhead. It conservatively budgets one token per UTF-8 byte of the complete JSON request. Actual token usage and charges can differ.
+
+Before each request, Ask drops the oldest question and answer pairs as needed, then omits optional lookup descriptions and keywords. Your conversation stays visible. If the essential information still won’t fit, Ask suggests narrowing the question without using another call.
 
 Open **Choose a tool → Ask EOLab** to find datasets or tools while using the map. Drag the title to move the window or the lower right corner to resize it. You can also focus either control and use the arrow keys. Answers appear as they arrive. Use **Start of answer** and **End of answer** to move within a reply, or the arrows beside the answer number to switch replies. Closing the window keeps the conversation until the page is reloaded.
 
@@ -454,7 +469,9 @@ Saved calculation results inherit the access requirements of their original data
 
 For each catalog dataset in a shared map, **Review and publish** shows the license summary, a link to the full terms when available, and what viewers can do with that dataset. A red notice beside **Publish map** names any layers blocking publication, including hidden ones, and tells you whether to enter a catalog key or remove the layer.
 
-When a map needs a password, confirm you have permission to share the listed datasets with anyone who has the map link and password. Set a **Map password**, then send the **Shared map link** and password to the people you choose. Keep the **Private edit link** for yourself. After you save changes to a password-protected map, viewers enter the password again.
+When a map needs a password, confirm you have permission to share the listed datasets with anyone who has the map link and password. Set a **Map password**, then send the **Shared map link** and password to the people you choose. Keep the **Private edit link** for yourself. Viewers enter the password again after you save changes that keep the map protected.
+
+If a dataset fails to load while you edit a protected map, check **Unavailable layers** before saving. Removing the last dataset that requires a password lets you choose **Remove password and save**. Anyone with the link can then open the remaining map, including its saved drawings.
 
 </details>
 

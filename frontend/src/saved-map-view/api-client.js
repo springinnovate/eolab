@@ -139,7 +139,7 @@ export class SavedMapApiClient {
      */
     async getLinkedLayer(id) {
         if (!LAYER_LINK_ID_PATTERN.test(id)) throw new Error("This layer link is incomplete. Ask the sender for the full link.");
-        const result = await this.#readJson(`/api/saved-maps/layers/${id}`, {method: "GET", redirect: "error"});
+        const result = await this.#readResponse(`/api/saved-maps/layers/${id}`, {method: "GET", redirect: "error"});
         return validateLinkedLayer(result?.layer);
     }
 
@@ -187,7 +187,7 @@ export class SavedMapApiClient {
     /**
      * Load a published map and its revision with the current editor's credentials.
      * @param {string} slug Fixed map URL name.
-     * @return {Promise<Object>} Validated map with a required revision.
+     * @return {Promise<Object>} Validated map with its revision and current password requirement.
      * @throws {Error} If unauthorized, absent, unavailable or malformed.
      */
     async getForEditing(slug) {
@@ -199,7 +199,7 @@ export class SavedMapApiClient {
      * Save a replacement configuration only against the revision opened for editing.
      * @param {string} slug Fixed URL name.
      * @param {Object} candidate Map labels, view, opened revision and any required sharing confirmation.
-     * @return {Promise<Object>} Updated map and new revision.
+     * @return {Promise<Object>} Updated map with its new revision and password requirement.
      * @throws {Error} If validation, authorization, revision matching or storage fails.
      */
     async update(slug, candidate) {
@@ -213,10 +213,37 @@ export class SavedMapApiClient {
     }
 
     /**
+     * Delete the confirmed revision using only the map's private edit link.
+     * @param {string} slug Published map's fixed URL name.
+     * @param {number} revision Revision last opened or saved by this editor.
+     * @return {Promise<void>} Resolves once the map is unavailable to visitors.
+     * @throws {Error} If the link or revision is invalid or the server cannot confirm deletion.
+     */
+    async deletePublishedMap(slug, revision) {
+        validateLinkName(slug);
+        if (!Number.isSafeInteger(revision) || revision < 1) throw new Error("Reload the map before deleting it.");
+        await this.#readResponse(`/api/saved-maps/${slug}/edit?revision=${revision}`, {
+            method: "DELETE", redirect: "error", headers: { Authorization: this.#privateAuthorization() },
+        });
+    }
+
+    /**
+     * Build the Authorization header for a private map editor request.
+     * @return {string} Bearer credential from the private URL fragment.
+     * @throws {Error} If the link has no valid private credential.
+     */
+    #privateAuthorization() {
+        if (!MAP_EDIT_TOKEN_PATTERN.test(this.#editToken)) {
+            throw new Error("This private edit link is incomplete. Open the full link or ask a site administrator for a new one.");
+        }
+        return `Bearer ${this.#editToken}`;
+    }
+
+    /**
      * Use the editor endpoint and credential selected by the page's URL.
      * @param {string} slug Validated map name.
      * @param {RequestInit} options Read or revision-checked update.
-     * @return {Promise<Object>} Validated map and revision.
+     * @return {Promise<Object>} Validated map, revision and password requirement.
      * @throws {Error} If the private token is malformed or the request fails.
      */
     async #requestEdit(slug, options) {
@@ -225,12 +252,9 @@ export class SavedMapApiClient {
                 ? { ...options.headers, "X-EOLab-Admin": "1" } : options.headers;
             return this.#request(`/api/admin/saved-maps/${slug}`, { ...options, headers }, slug, "edit");
         }
-        if (!MAP_EDIT_TOKEN_PATTERN.test(this.#editToken)) {
-            throw new Error("This private edit link is incomplete. Open the full link or ask a site administrator for a new one.");
-        }
         return this.#request(`/api/saved-maps/${slug}/edit`, {
             ...options, redirect: "error",
-            headers: { ...options.headers, Authorization: `Bearer ${this.#editToken}` },
+            headers: { ...options.headers, Authorization: this.#privateAuthorization() },
         }, slug, "edit");
     }
 
@@ -241,36 +265,44 @@ export class SavedMapApiClient {
      * @param {string} slug Expected record identity.
      * @param {"map"|"publication"|"edit"} [responseType="map"] Whether to read
      * an ordinary map, a newly issued private token, or its editing revision.
-     * @return {Promise<Object>} Canonical labels and view, with the requested token or revision.
+     * @return {Promise<Object>} Canonical labels and view, with the publication token or editing
+     * revision and password status when requested.
      * @throws {Error} For HTTP, timeout, size, JSON or response-contract failures.
      */
     async #request(path, options, slug, responseType = "map") {
-        const record = await this.#readJson(path, options);
+        const record = await this.#readResponse(path, options);
         const fields = validateMapPublication(record);
         if (fields.slug !== slug) throw new Error("Saved-map service returned a different map.");
         if (responseType === "edit" && (!Number.isSafeInteger(record.revision) || record.revision < 1)) {
             throw new Error("Saved-map service returned an invalid revision. Reload before editing.");
+        }
+        if (responseType === "edit" && typeof record.passwordProtected !== "boolean") {
+            throw new Error("Couldn’t check whether this map has a password. Reload before editing.");
         }
         if (responseType === "publication" &&
             (typeof record.editToken !== "string" || !MAP_EDIT_TOKEN_PATTERN.test(record.editToken))) {
             throw new Error("The map was published, but its private edit link could not be read. Ask a site administrator for a new link.");
         }
         return { ...fields, view: parseSavedMapView(JSON.stringify(record.view)),
-            ...(responseType === "edit" ? { revision: record.revision } : {}),
+            ...(responseType === "edit" ? { revision: record.revision, passwordProtected: record.passwordProtected } : {}),
             ...(responseType === "publication" ? { editToken: record.editToken } : {}) };
     }
 
     /**
-     * Read bounded JSON from the same-site saved-map service.
+     * Read a bounded saved-map response or confirm an empty deletion response.
      * @param {string} path Map or layer endpoint.
      * @param {RequestInit} options Request method, headers and optional body.
-     * @return {Promise<Object>} Decoded response for the endpoint's contract.
+     * @return {Promise<Object|void>} Decoded JSON or no value after a confirmed deletion.
      * @throws {Error} For HTTP, timeout, size or JSON failures.
      */
-    async #readJson(path, options) {
+    async #readResponse(path, options) {
         const response = await this.fetch(path, {
             ...options, cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(15000),
         });
+        if (options.method === "DELETE" && response.ok) {
+            if (response.status !== 204) throw new Error("Couldn’t confirm deletion. Reload the map to check.");
+            return;
+        }
         if (!response.body) throw new Error("Saved-map service returned an empty response.");
         const reader = response.body.getReader();
         const chunks = []; let size = 0;

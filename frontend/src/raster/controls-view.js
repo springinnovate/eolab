@@ -40,6 +40,7 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * numeric sample-window size.
  * @property {(mode: string) => void} onBivariateModeChange Changes explicit
  * overlay/bivariate mode.
+ * @property {(axis:"x"|"y",key:string) => void} onBivariateAxisChange Choose a layer for one axis, keeping the other axis and sampling area.
  * @property {(paletteName: string) => void} onBivariatePaletteChange Changes
  * the coordinated two-axis palette.
  * @property {() => Promise<Object|null>} onBivariateSwapAxes Return the statistics for the swapped reference grid, or null if unavailable.
@@ -487,15 +488,15 @@ export class RasterControlsView {
     }
 
     /**
-     * Present current eligibility for explicit bivariate mode.
+     * Show the rasters available for comparison and their current axis assignments.
      *
-     * @param {boolean} canEnter Whether the raster pair supports numeric comparison.
+     * @param {Parameters<BivariateRasterControlsView["setAvailability"]>[0]} choices Raster names, units and eligibility in map order.
+     * @param {string[]} keys Layer keys in X/Y order or an empty list when unavailable.
      * @param {string} guidance User-facing eligibility or active guidance.
-     * @param {boolean} hasPair Whether two visible catalog rasters are candidates.
      * @return {void}
      */
-    setBivariateAvailability(canEnter, guidance, hasPair) {
-        this.#bivariateView.setAvailability(canEnter, guidance, hasPair);
+    setBivariateAvailability(choices, keys, guidance) {
+        this.#bivariateView.setAvailability(choices, keys, guidance);
     }
 
     /** @return {boolean} Whether the next square placed from the histogram task should compare two rasters. */
@@ -542,7 +543,7 @@ export class RasterControlsView {
     }
 
     /**
-     * Render the ESOS-C-compatible 2D histogram and colored marginals.
+     * Show paired pixel counts as map-colored squares alongside the two marginal histograms.
      *
      * @param {Object} statistics Validated paired-statistics response.
      * @param {Object} presentation Current X/Y labels, styles, and palette.

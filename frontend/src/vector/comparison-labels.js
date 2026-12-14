@@ -55,13 +55,28 @@ export function comparisonFieldDisplay(observations, describe) {
         if (!formats.has(sourceId)) formats.set(sourceId, describe(sourceId)?.formats ?? {});
     }
     const titles = new Map();
+    /** Keep a renamed column identifiable alongside another column with the same display name.
+     * @param {string} field Original column name.
+     * @param {string} name Configured or original name.
+     * @return {string} Field label matching Feature plot.
+     */
+    function columnName(field, name) {
+        return name === field ? field : name + " (" + field + ")";
+    }
+    /** Keep currency and measurement units together, for example EUR per ha.
+     * @param {FieldFormats[string]|undefined} format Display settings for one field.
+     * @return {string} Combined unit or an empty string for an unlabelled reading.
+     */
+    function columnUnit(format) {
+        return [format?.currency, format?.unit].filter(Boolean).join(" ");
+    }
     return {
         /** Return the name used for an attribute on this particular layer.
          * @param {Observation} observation Feature being inspected. @param {string} field Original field.
          * @return {string} Configured name or the original field name.
          */
         fieldName(observation, field) {
-            return formats.get(observation.sourceId)?.[field]?.displayName ?? field;
+            return columnName(field, formats.get(observation.sourceId)?.[field]?.displayName ?? field);
         },
         /** Return the title shared by the layers displayed on a plot or table column.
          * @param {string} field Original field. @return {string} Common name and unit, when available.
@@ -71,10 +86,10 @@ export function comparisonFieldDisplay(observations, describe) {
             const names = new Set(), units = new Set();
             for (const settings of formats.values()) {
                 names.add(settings[field]?.displayName ?? field);
-                units.add(settings[field]?.unit ?? settings[field]?.currency ?? "");
+                units.add(columnUnit(settings[field]));
             }
             const [unit] = units;
-            const name = names.size === 1 ? [...names][0] : field;
+            const name = names.size === 1 ? columnName(field, [...names][0]) : field;
             const title = unit && units.size === 1 ? name + " (" + unit + ")" : name;
             titles.set(field, title);
             return title;
@@ -85,7 +100,7 @@ export function comparisonFieldDisplay(observations, describe) {
          */
         formatValue(observation, field, value) {
             const format = formats.get(observation.sourceId)?.[field];
-            const unit = format?.unit ?? format?.currency;
+            const unit = columnUnit(format);
             return comparisonValue(value) + (unit && isNumericFeatureValue(value) ? " " + unit : "");
         },
     };

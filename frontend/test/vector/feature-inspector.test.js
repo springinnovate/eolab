@@ -155,6 +155,7 @@ function createFixture(fetchImplementation, { now = () => 0, getFieldDisplay = (
           addTo(map) {
             this.map = map;
             this.handlers = handlers;
+            attachedLayers.add(this);
             wmsHighlights.push(this);
             return this;
           },
@@ -1033,8 +1034,16 @@ test("identified features use a filtered WMS highlight without geometry", async 
     featureid: "parcels.42",
     maxZoom: 22,
   });
-  h.controller.clearResults();
+  h.controller.setHighlightVisible(false);
+  h.controller.syncVisibleLayers();
+  assert.equal(h.leafletMap.hasLayer(h.wmsHighlights[0]), false);
+  h.controller.setHighlightVisible(true);
+  assert.equal(h.leafletMap.hasLayer(h.wmsHighlights[0]), true);
+  assert.equal(h.wmsHighlights.at(-1), h.wmsHighlights[0]);
   assert.deepEqual(h.removedLayers, [h.wmsHighlights[0]]);
+  h.controller.clearResults();
+  assert.deepEqual(h.removedLayers, [h.wmsHighlights[0], h.wmsHighlights[0]]);
+  assert.equal(h.leafletMap.hasLayer(h.wmsHighlights[0]), false);
 });
 
 test("the inspector heading follows returned IDs and clears with the results", async () => {

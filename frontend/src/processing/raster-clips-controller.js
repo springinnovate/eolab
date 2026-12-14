@@ -160,7 +160,7 @@ export class RasterClipsController {
             if (key === this.layerKey) this.layerRead?.abort();
             draft.areas.polygons = null;
             draft.choice = null;
-            draft.message = "The selected polygons changed. Choose a download area.";
+            draft.message = "The polygons changed. Choose a download area.";
         }
         const draft = this.layerDrafts.get(this.layerKey);
         if (!draft) return;
@@ -194,7 +194,7 @@ export class RasterClipsController {
         const read = this.layerRead = new AbortController();
         draft.areas.polygons = null;
         const choice = this.polygonChoices.find(item => item.key === draft.polygonKey);
-        draft.message = choice ? "Reading selected polygons…" : "Choose a polygon layer.";
+        draft.message = choice ? "Reading polygons…" : "Choose a polygon layer.";
         this.render();
         if (!choice) return;
         try {

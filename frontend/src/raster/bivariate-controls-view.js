@@ -6,8 +6,6 @@ import {
     BIVARIATE_RASTER_PALETTES,
     getBivariateAxisCssColor,
     getBivariateColorForValues,
-    getBivariateDensityWeight,
-    getBivariateHistogramCellColor,
 } from "./bivariate.js";
 import {
     findRasterPairedHistogramCell,
@@ -32,6 +30,19 @@ const HISTOGRAM_TOOLTIP_LINE_HEIGHT = 16;
 const HISTOGRAM_TOOLTIP_MARGIN = 4;
 const AXIS_TITLE_MAXIMUM_LINE_LENGTH = 40;
 const AXIS_TITLE_LINE_HEIGHT = 22;
+
+/**
+ * Size a square so equal ratios of pixel counts give equal changes in side length.
+ * One pixel always occupies 35% of the bin width, even if every count is one.
+ *
+ * @param {number} count Positive number of paired pixels in the bin.
+ * @param {number} maximumCount Largest count in the displayed histogram.
+ * @return {number} Fraction of the shorter bin dimension, from 0.35 to 0.99.
+ */
+function getHistogramSquareScale(count, maximumCount) {
+    const fraction = count === 1 ? 0 : Math.log(count) / Math.log(maximumCount);
+    return 0.35 + 0.64 * fraction;
+}
 
 /**
  * Create one SVG element with a compact attribute mapping.
@@ -245,6 +256,14 @@ export class BivariateRasterControlsView {
             documentContext,
             "#raster-comparison-mode"
         );
+        this.axisPicker = requireRasterControl(documentContext, "#raster-bivariate-axes");
+        this.xRaster = requireRasterControl(documentContext, "#raster-bivariate-x");
+        this.yRaster = requireRasterControl(documentContext, "#raster-bivariate-y");
+        this.axisSignature = null;
+        /** Send the chosen horizontal layer to the viewer. @return {void} */
+        this.chooseX = () => this.handlers.onBivariateAxisChange("x", this.xRaster.value);
+        /** Send the chosen vertical layer to the viewer. @return {void} */
+        this.chooseY = () => this.handlers.onBivariateAxisChange("y", this.yRaster.value);
         this.status = requireRasterControl(
             documentContext,
             "#raster-bivariate-status"
@@ -303,6 +322,7 @@ export class BivariateRasterControlsView {
             documentContext,
             "#raster-bivariate-histogram"
         );
+        this.countKey = requireRasterControl(documentContext, "#raster-bivariate-count-key");
         this.axes = null;
         this.zoom = null;
         this.zoomHosts = {
@@ -381,6 +401,8 @@ export class BivariateRasterControlsView {
     bind(handlers) {
         this.handlers = handlers;
         this.mode.addEventListener("change", this.boundModeChange);
+        this.xRaster.addEventListener("change", this.chooseX);
+        this.yRaster.addEventListener("change", this.chooseY);
         this.palette.addEventListener("change", this.boundPaletteChange);
         this.sheetPalette.addEventListener("change", this.boundPaletteChange);
         this.swapButton.addEventListener("click", this.boundSwap);
@@ -397,6 +419,8 @@ export class BivariateRasterControlsView {
     unbind() {
         this.#clearZoom();
         this.mode.removeEventListener("change", this.boundModeChange);
+        this.xRaster.removeEventListener("change", this.chooseX);
+        this.yRaster.removeEventListener("change", this.chooseY);
         this.palette.removeEventListener("change", this.boundPaletteChange);
         this.sheetPalette.removeEventListener("change", this.boundPaletteChange);
         this.swapButton.removeEventListener("click", this.boundSwap);
@@ -448,20 +472,43 @@ export class BivariateRasterControlsView {
     }
 
     /**
-     * Present whether the explicit bivariate choice can currently start.
+     * Offer distinct continuous rasters for comparison and explain unavailable choices.
      *
-     * @param {boolean} canEnter Whether the raster pair supports numeric comparison.
+     * @param {{key:string,label:string,unit:string,categorical:boolean}[]} choices Raster layers in map order.
+     * @param {string[]} keys Selected layer keys in X/Y order, empty without a valid pair.
      * @param {string} guidance Explanation of eligibility or the active comparison.
-     * @param {boolean} hasPair Whether two visible catalog rasters are candidates.
      * @return {void}
      */
-    setAvailability(canEnter, guidance, hasPair) {
-        this.root.hidden = !hasPair;
+    setAvailability(choices, keys, guidance) {
+        const canEnter = keys.length === 2;
+        this.root.hidden = choices.length < 2;
         this.mode.disabled = !canEnter;
         if (!canEnter) this.mode.checked = false;
+        this.axisPicker.hidden = !this.mode.checked;
         this.root.title = guidance;
         this.status.textContent = guidance;
         this.status.classList.toggle("visually-hidden", canEnter);
+        // Keep a native menu open during unrelated map updates.
+        const signature = JSON.stringify([choices, keys]);
+        if (signature === this.axisSignature) return;
+        this.axisSignature = signature;
+        if (canEnter) {
+            const [x, y] = keys.map(key => choices.find(layer => layer.key === key).label);
+            this.swapButton.setAttribute("aria-label", `Swap X/Y, X axis ${x} with Y axis ${y}`);
+        }
+        for (const [index, menu] of [this.xRaster, this.yRaster].entries()) {
+            const otherAxis = index === 0 ? "Y" : "X";
+            menu.replaceChildren(...choices.map(layer => {
+                const option = this.documentContext.createElement("option");
+                const inUse = layer.key === keys[1 - index];
+                option.value = layer.key;
+                option.disabled = layer.categorical || inUse;
+                option.textContent = formatRasterLabelWithUnit(layer.label, layer.unit) +
+                    (layer.categorical ? " (categorical)" : inUse ? " · " + otherAxis + " axis" : "");
+                return option;
+            }));
+            menu.value = keys[index] ?? "";
+        }
     }
 
     /** Stage a comparison while the user is choosing the first sampling square.
@@ -472,6 +519,7 @@ export class BivariateRasterControlsView {
         if (placingBox === this.placingBox) return;
         this.placingBox = placingBox;
         this.mode.checked = !this.panel.hidden;
+        this.axisPicker.hidden = !this.mode.checked;
     }
 
     /** @return {boolean} Whether the user chose a paired histogram for the square about to be placed. */
@@ -487,6 +535,7 @@ export class BivariateRasterControlsView {
      */
     renderMode(state) {
         if (!this.placingBox || !this.panel.hidden || state.active) this.mode.checked = state.active;
+        this.axisPicker.hidden = !this.mode.checked;
         this.panel.hidden = !state.active;
         this.statisticsPanel.hidden = !state.active;
         if (!state.active) {
@@ -502,10 +551,6 @@ export class BivariateRasterControlsView {
         this.statisticsYLabel.textContent = state.yLabel;
         this.rangeControls.x.label.textContent = formatRasterLabelWithUnit(state.xLabel, state.xUnit);
         this.rangeControls.y.label.textContent = formatRasterLabelWithUnit(state.yLabel, state.yUnit);
-        this.swapButton.setAttribute(
-            "aria-label",
-            `Swap X axis ${state.xLabel} with Y axis ${state.yLabel}`
-        );
         this.#renderLegend(state);
     }
 
@@ -605,7 +650,29 @@ export class BivariateRasterControlsView {
         this.#drawStatistics();
     }
 
-    /** Redraw the current paired sample using the current display transforms. @return {void} */
+    /**
+     * Show up to five example square sizes for the current range of pixel counts.
+     * @param {number} maximumCount Largest visible bin count, or zero for an empty range.
+     * @return {void}
+     */
+    #renderCountKey(maximumCount) {
+        this.countKey.replaceChildren();
+        if (maximumCount === 0) return;
+        this.countKey.textContent = "Pixels per bin";
+        const counts = new Set([0, 0.25, 0.5, 0.75, 1].map(power => Math.round(maximumCount ** power)));
+        for (const count of counts) {
+            const example = this.documentContext.createElement("span");
+            example.style.setProperty("--square-scale", String(getHistogramSquareScale(count, maximumCount)));
+            example.textContent = count.toLocaleString();
+            this.countKey.append(example);
+        }
+    }
+
+    /**
+     * Draw the visible paired bins at their map colors with square size showing pixel count.
+     * Refresh the size key, marginal histograms, axes and inspection targets together.
+     * @return {void}
+     */
     #drawStatistics() {
         const focusedThresholdId = this.#focusedThresholdId();
         const statistics = this.statistics, presentation = this.labels;
@@ -614,6 +681,7 @@ export class BivariateRasterControlsView {
         this.activeCell = null;
         const { histogram } = statistics;
         const maximumCount = Math.max(...histogram.counts.flat());
+        this.#renderCountKey(maximumCount);
         const xIntervals = histogram.xMarginalCounts.map((_, i) => xAxis.interval(histogram.xEdges[i], histogram.xEdges[i + 1]));
         const yIntervals = histogram.yMarginalCounts.map((_, i) => yAxis.interval(histogram.yEdges[i], histogram.yEdges[i + 1]));
         const highest = getHighestDensityPairedCell(statistics);
@@ -635,6 +703,7 @@ export class BivariateRasterControlsView {
             )}. ${statistics.pairedSampleCount.toLocaleString()} paired ` +
             `pixels. ${provenance}; the vertical raster uses nearest-neighbor ` +
             "alignment. " +
+            "Larger squares represent more pixels. Each square uses the map color at the center of its bin. " +
             (this.inView ? `Densest bin: ${highestDescription}. ` : "No paired pixels in these ranges. ") +
             `Displayed X: ${formatRange(xAxis.minimum, xAxis.maximum, presentation.xUnit)} (${xAxis.scale}); ` +
             `Y: ${formatRange(yAxis.minimum, yAxis.maximum, presentation.yUnit)} (${yAxis.scale}).`;
@@ -776,43 +845,38 @@ export class BivariateRasterControlsView {
             row.forEach((count, xBin) => {
                 const xInterval = xIntervals[xBin], yInterval = yIntervals[yBin];
                 if (count === 0 || xInterval === null || yInterval === null) return;
-                const density = getBivariateDensityWeight(
-                    count,
-                    maximumCount
-                );
-                const shrink = -0.05 + 0.5 * (1 - density);
                 const width = (xInterval[1] - xInterval[0]) * HISTOGRAM_PLOT_SIZE;
                 const height = (yInterval[1] - yInterval[0]) * HISTOGRAM_PLOT_SIZE;
-                const left = HISTOGRAM_PLOT_X + xInterval[0] * HISTOGRAM_PLOT_SIZE + width * shrink / 2;
-                const top = HISTOGRAM_PLOT_Y + (1 - yInterval[1]) * HISTOGRAM_PLOT_SIZE + height * shrink / 2;
+                const left = HISTOGRAM_PLOT_X + xInterval[0] * HISTOGRAM_PLOT_SIZE;
+                const top = HISTOGRAM_PLOT_Y + (1 - yInterval[1]) * HISTOGRAM_PLOT_SIZE;
+                const side = Math.min(width, height) * getHistogramSquareScale(count, maximumCount);
                 const xValue = (
                     histogram.xEdges[xBin] + histogram.xEdges[xBin + 1]
                 ) / 2;
                 const yValue = (
                     histogram.yEdges[yBin] + histogram.yEdges[yBin + 1]
                 ) / 2;
+                const square = svgElement(this.documentContext, "rect", {
+                    x: left + (width - side) / 2,
+                    y: top + (height - side) / 2,
+                    width: side,
+                    height: side,
+                    "aria-hidden": "true",
+                });
+                square.style.fill = getBivariateColorForValues(
+                    presentation.paletteName,
+                    presentation.xStyle,
+                    presentation.yStyle,
+                    xValue,
+                    yValue
+                );
+                // Keep the full bin available for inspection, even for a single pixel.
                 const cell = svgElement(this.documentContext, "rect", {
-                    x: Math.max(HISTOGRAM_PLOT_X, left),
-                    y: Math.max(HISTOGRAM_PLOT_Y, top),
-                    width: Math.min(plotRight, left + width * (1 - shrink)) - Math.max(HISTOGRAM_PLOT_X, left),
-                    height: Math.min(plotBottom, top + height * (1 - shrink)) - Math.max(HISTOGRAM_PLOT_Y, top),
+                    x: left, y: top, width, height,
                     tabindex: 0,
                     role: "button",
                 });
                 cell.classList.add("raster-bivariate-cell");
-                cell.style.fill = getBivariateHistogramCellColor(
-                    getBivariateColorForValues(
-                        presentation.paletteName,
-                        presentation.xStyle,
-                        presentation.yStyle,
-                        xValue,
-                        yValue
-                    ),
-                    density
-                );
-                cell.style.strokeOpacity = String(
-                    0.15 * Math.pow(density, 0.7)
-                );
                 const description = this.#cellDescription(xBin, yBin, count);
                 const compactDescription = this.#compactCellDescription(
                     xBin,
@@ -859,7 +923,7 @@ export class BivariateRasterControlsView {
                     }
                 });
                 this.cells.set(`${xBin}:${yBin}`, cell);
-                children.push(cell);
+                children.push(square, cell);
             });
         });
 
@@ -1194,6 +1258,7 @@ export class BivariateRasterControlsView {
         this.cells.clear();
         this.activeCell = null;
         this.histogram.replaceChildren();
+        this.countKey.replaceChildren();
         this.histogram.setAttribute("hidden", "");
         this.histogram.removeAttribute("aria-busy");
         this.histogramSummary.textContent = "";
@@ -1317,6 +1382,7 @@ export class BivariateRasterControlsView {
 
     /** Apply the comparison choice to the open result, or leave it staged until placement. @return {void} */
     #handleModeChange() {
+        this.axisPicker.hidden = !this.mode.checked;
         if (this.placingBox && this.panel.hidden) return;
         this.handlers?.onBivariateModeChange(this.mode.checked ? "bivariate" : "overlay");
     }

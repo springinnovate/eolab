@@ -101,8 +101,9 @@ test("reload recovers a lost temporal model response with the same request and c
     const requests = new CalculationRequests({api, jobs, storage: new CalculationSessionStorage(storage),
         requestId: () => "request-" + "2".repeat(24)});
     const client = requests.createClient("raster-series:0", () => {});
-    client.submit({...intent(), calculations: [{label: "stat-1", expression: "mean(a)"}]},
-        {automatic: false, presentation: {key: "temporal", names: ["Mean"]}});
+    client.submit({...intent(), calculations: [{label: "stat-1", expression: "mean(a)"},
+        {label: "stat-2", expression: "pixelValue(a)"}, {label: "stat-3", expression: "max(a)"}]},
+        {automatic: false, presentation: {key: "temporal", names: ["Canopy temperature", "Canopy temperature", "Canopy temperature (2)"]}});
     for (let tick = 0; tick < 80; tick++) await Promise.resolve();
     assert.equal(client.snapshot.recoverable, true);
     requests.destroy(); jobs.destroy();
@@ -113,6 +114,11 @@ test("reload recovers a lost temporal model response with the same request and c
     for (let tick = 0; tick < 80; tick++) await Promise.resolve();
     assert.equal(submissions.length, 2);
     assert.deepEqual(submissions[1], submissions[0]);
+    const labels = submissions[0].inputs.metrics.calculations.map(c => c.label);
+    assert.equal(labels[0], "Canopy temperature");
+    assert.equal(labels[2], "Canopy temperature (2)", "a duplicate must not take another statistic’s name");
+    assert.equal(new Set(labels).size, 3);
+    assert.ok(labels.every(label => label.startsWith("Canopy temperature")));
     assert.equal(cancelled.length, 0);
     assert.equal(accepted.status, "running");
     assert.equal(saved.size, 1);

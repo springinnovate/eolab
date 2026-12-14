@@ -210,7 +210,7 @@ class SavedMapStore:
             sharing: Server-reviewed dataset grants and salted verifier, when required.
 
         Returns:
-            Stored map with its creation timestamp and newly issued private edit token.
+            Stored map with its password status, creation time and private edit token.
             Only the digest of the token is stored in the database.
 
         Raises:
@@ -238,7 +238,8 @@ class SavedMapStore:
             cursor.execute(
                 "INSERT INTO saved_maps.maps (slug, title, subtitle, view, edit_token_digest, workshop_password, workshop_grants) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s) "
-                'RETURNING slug, title, subtitle, view, revision, created_at AS "createdAt"',
+                'RETURNING slug, title, subtitle, view, revision, created_at AS "createdAt", '
+                'workshop_password IS NOT NULL AS "passwordProtected"',
                 (
                     request.slug,
                     request.title,
@@ -270,7 +271,7 @@ class SavedMapStore:
             administrator: The calling admin endpoint already verified site credentials.
 
         Returns:
-            Stored title, subtitle, map document and creation timestamp.
+            Stored map document and metadata, including whether this revision needs a password.
 
         Raises:
             SavedMapError: If the map is absent, the token is invalid, or storage cannot be read.
@@ -278,6 +279,7 @@ class SavedMapStore:
         with self.transaction() as cursor:
             cursor.execute(
                 'SELECT slug, title, subtitle, view, revision, created_at AS "createdAt", '
+                'workshop_password IS NOT NULL AS "passwordProtected", '
                 "workshop_password IS NOT NULL AND NOT EXISTS (SELECT 1 FROM saved_maps.workshop_sessions s "
                 "WHERE s.digest=%(viewer_token)s AND s.slug=maps.slug AND s.revision=maps.revision AND s.expires_at>now()) AS locked "
                 f"FROM saved_maps.maps WHERE {ACTIVE_MAP_CONDITION}",
@@ -497,7 +499,8 @@ class SavedMapStore:
             )
         with self.transaction() as cursor:
             cursor.execute(
-                'SELECT slug, title, subtitle, view, revision, created_at AS "createdAt" '
+                'SELECT slug, title, subtitle, view, revision, created_at AS "createdAt", '
+                'workshop_password IS NOT NULL AS "passwordProtected" '
                 "FROM saved_maps.maps WHERE slug=%s AND deleted_at IS NULL FOR UPDATE",
                 (slug,),
             )
@@ -561,8 +564,34 @@ class SavedMapStore:
                 slug, row["revision"], changed_layers, applied, upgrades_format
             )
 
+    def delete_edited_map(self, slug: str, *, edit_token: str, revision: int) -> None:
+        """Hide the active map only if its private edit link and revision still match.
+
+        Args:
+            slug: Published map's fixed URL name.
+            edit_token: Private edit credential for this map.
+            revision: Revision the editor confirmed for deletion.
+
+        Raises:
+            SavedMapError: If the link is invalid, the map changed, or storage fails.
+        """
+        with self.transaction() as cursor:
+            cursor.execute(
+                "SELECT revision FROM saved_maps.maps WHERE slug=%s "
+                "AND edit_token_digest=%s AND deleted_at IS NULL FOR UPDATE",
+                (slug, _map_edit_token_digest(edit_token)),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise SavedMapError(403, INVALID_MAP_EDIT_LINK)
+            if row["revision"] != revision:
+                raise SavedMapError(
+                    409, "This map changed. Reload to review it before deleting it."
+                )
+            self._set_locked_map_deleted(cursor, slug, deleted=True)
+
     def set_map_deleted(self, slug: str, *, deleted: bool) -> None:
-        """Hide or restore a published map while retaining its URL and configuration.
+        """Hide or restore a published map for a site administrator.
 
         Actual state changes advance the revision so an older editor cannot save
         over a restored map. Repeated requests for the same state do nothing.
@@ -586,10 +615,23 @@ class SavedMapStore:
                 raise SavedMapError(404, "Saved map not found.")
             if (row["deleted_at"] is not None) == deleted:
                 return
-            cursor.execute(
-                "UPDATE saved_maps.maps SET deleted_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END, revision=revision+1 WHERE slug=%s",
-                (deleted, slug),
-            )
+            self._set_locked_map_deleted(cursor, slug, deleted=deleted)
+
+    def _set_locked_map_deleted(
+        self, cursor: psycopg.Cursor[dict[str, Any]], slug: str, *, deleted: bool
+    ) -> None:
+        """Change the locked map's availability and invalidate older drafts and sessions.
+
+        Args:
+            cursor: Transaction holding the row lock for the authorized change.
+            slug: URL name to reserve with the saved configuration.
+            deleted: True to hide the map, False to restore it.
+        """
+        cursor.execute(
+            "UPDATE saved_maps.maps SET deleted_at=CASE WHEN %s THEN clock_timestamp() "
+            "ELSE NULL END, revision=revision+1 WHERE slug=%s",
+            (deleted, slug),
+        )
 
     def update_saved_map(
         self,
@@ -606,13 +648,14 @@ class SavedMapStore:
             request: Validated replacement configuration and expected revision.
             edit_token: Private token required for a publisher's save. Administrators
                 can save with their existing authorization and no token.
-            sharing: Server-reviewed replacement grants, with an optional rotated password.
+            sharing: Reviewed grants and any approval to change or remove a password.
 
         Returns:
-            Updated map with the same URL and creation time, and a new revision.
+            Updated map with the same URL and creation time, new revision and password status.
 
         Raises:
-            SavedMapError: If missing, unauthorized, renamed, edited elsewhere, or storage fails.
+            SavedMapError: If the map is missing, unauthorized, renamed, stale, the password
+                change lacks consent, or storage fails.
         """
         if request.slug != slug:
             raise SavedMapError(422, "A published map's URL cannot be changed.")
@@ -626,9 +669,10 @@ class SavedMapStore:
                 "view=%(view)s, revision=revision+1, workshop_grants=%(grants)s, "
                 "workshop_password=CASE WHEN %(protected)s THEN coalesce(%(verifier)s,workshop_password) END "
                 f"WHERE {ACTIVE_MAP_CONDITION} AND revision=%(revision)s "
-                "AND (workshop_password IS NULL OR %(reviewed)s) "
+                "AND (workshop_password IS NULL OR %(protected)s OR %(remove_password)s) "
                 "AND (NOT %(protected)s OR %(verifier)s::text IS NOT NULL OR workshop_password IS NOT NULL) "
-                'RETURNING slug, title, subtitle, view, revision, created_at AS "createdAt"',
+                'RETURNING slug, title, subtitle, view, revision, created_at AS "createdAt", '
+                'workshop_password IS NOT NULL AS "passwordProtected"',
                 {
                     **map_access,
                     "title": request.title,
@@ -639,7 +683,7 @@ class SavedMapStore:
                     "revision": request.revision,
                     "grants": Jsonb(sharing.grants if sharing else []),
                     "protected": bool(sharing and sharing.grants),
-                    "reviewed": sharing is not None,
+                    "remove_password": bool(sharing and sharing.remove_password),
                     "verifier": sharing.verifier if sharing else None,
                 },
             )
@@ -655,6 +699,11 @@ class SavedMapStore:
                 if edit_token is not None:
                     raise SavedMapError(403, INVALID_MAP_EDIT_LINK)
                 raise SavedMapError(404, "Saved map not found.")
+            if current["revision"] == request.revision and current["protected"]:
+                raise SavedMapError(
+                    409,
+                    "Confirm that anyone with the link can open this map before removing its password.",
+                )
             if (
                 current["revision"] == request.revision
                 and sharing

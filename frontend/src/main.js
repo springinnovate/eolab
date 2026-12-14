@@ -303,6 +303,7 @@ function applyAppGlobalConfiguration(appGlobalConfiguration) {
         {
             disclosure: document.querySelector("#system-state"),
             stateText: document.querySelector("#system-state-text"),
+            datasetCount: document.querySelector("#catalog-dataset-count"),
             stateAnnouncement: document.querySelector("#catalog-state-announcement")
         },
         "Catalog: connecting"
@@ -376,6 +377,7 @@ function initializeRenderingDiagnostics() {
                 "#rendering-latest-get-map"
             ),
             failures: document.querySelector("#rendering-failures"),
+            failureCount: document.querySelector("#rendering-failure-count"),
             garbageCollection: document.querySelector(
                 "#rendering-garbage-collection"
             ),
@@ -756,6 +758,7 @@ async function initializeCatalog(
     const catalogSystemStateElements = {
         disclosure: document.querySelector("#system-state"),
         stateText: document.querySelector("#system-state-text"),
+        datasetCount: document.querySelector("#catalog-dataset-count"),
         stateAnnouncement: document.querySelector(
             "#catalog-state-announcement"
         )
@@ -1140,20 +1143,22 @@ async function initializeCatalog(
         () => loadRasterStatistics(source, {kind: "wholeRaster"}, signal, globalThis.fetch, null, range), signal);
     const heatView = new HeatMapView({doc: document,
         edit: (action, value, key) => heatMap.edit(action, value, key),
-        leave: () => {
-            const minimized = mapInspection.minimized;
-            heatMap.exit();
-            mapInspection.closeHeatMapPage();
-            if (minimized) document.querySelector("#toggle-map-inspection-dock").click();
-        },
+        leave: () => heatMap.exit(),
         open: () => { document.querySelector("#open-heat-map").click(); document.querySelector("#heat-overall").focus(); },
         loadWindow: async (source, range, signal) => (await heatStatistics(source, signal, range)).windowHistogram,
     });
     heatMap = new HeatMapController({api: processingApi, view: heatView, showPin, loadStatistics: heatStatistics,
         onModeChange: active => {
-            if (active) layerStyleEditor?.close({focusOpener:false});
+            if (active) {
+                layerStyleEditor?.close({focusOpener:false});
+                askWindow?.close();
+            }
+            mapInteractionTools?.setPanOnly(active);
+            vectorFeatureInspector?.setHighlightVisible(!active);
+            timeline.setSuspended(active);
             heatReferences.setLayers(active ? mapLayerController.snapshots().filter(layer => layer.datasetKind === "vector") : []);
             onDataPanelLockChange(active);
+            if (!active) mapInspection.closeHeatMapPage();
         },
         viewport: calculationViewport,
         publish: (source, signal) => publishRasterSource(source, globalThis.fetch, signal),
@@ -1208,6 +1213,7 @@ async function initializeCatalog(
         ["raster-series", document.querySelector("#raster-series-box-controls")],
     ]);
     const histogramMode = document.querySelector("#raster-bivariate-controls");
+    const histogramAxes = document.querySelector("#raster-bivariate-axes");
     const histogramHeaders = new Map([
         ["histogram-placement", document.querySelector("#histogram-placement-header")],
         ["histogram", document.querySelector("#histogram-result-header")],
@@ -1239,6 +1245,7 @@ async function initializeCatalog(
         if (slot && samplingEditor.parentElement !== slot) slot.append(samplingEditor);
         const header = histogramHeaders.get(activeSamplingTool);
         if (header && histogramMode.parentElement !== header) header.append(histogramMode);
+        if (header && samplingEditor.nextElementSibling !== histogramAxes) slot.append(histogramAxes);
         if (header && histogramAreaPicker.element.parentElement !== slot) slot.prepend(histogramAreaPicker.element);
         const samplingPolygons = Boolean(header && histogramAreaPicker.usesPolygons);
         histogramAreaPicker.element.hidden = !visitorAvailability.histogramBox;
@@ -2105,7 +2112,7 @@ async function initializeCatalog(
         if (record && isCurrent()) mapLayerController.reorder(snapshot.key, Math.min(snapshot.index, mapLayerController.snapshots().length - 1));
     }
     savedMapViewController = new SavedMapViewController({
-        view: new SavedMapViewDomView(),
+        view: new SavedMapViewDomView(document, { privateEditor: privateMapEdit !== null }),
         viewport: createSavedMapLeafletViewport(leafletMap.visibleView),
         mapLayers: mapLayerController,
         catalogVisualization,
@@ -2778,6 +2785,8 @@ async function initializeCatalog(
             rasterVisualization.setPointerInspectionEnabled(actions.rasterValues || actions.histogramBox);
         },
     });
+    // A visitor can enter Heat map while a shared map is still restoring its layers.
+    if (heatMap.active) mapInteractionTools.setPanOnly(true);
     mapInspection.bindMapModeHistory({
         current: () => mapInteractionTools.mode,
         available: mode => mapInteractionTools.isModeAvailable(mode),
@@ -2888,8 +2897,9 @@ async function initializeCatalog(
             const resultCountLabel = formatCatalogResultCount(itemCollection);
             applyCatalogSystemState(
                 catalogSystemStateElements,
-                `Catalog: connected · ${itemCountLabel}`,
-                "is-connected"
+                "Catalog connected",
+                "is-connected",
+                itemCountLabel
             );
             catalogMessageElement.textContent = `${resultCountLabel} available.`;
             catalogSummaryElement.textContent = resultCountLabel;
@@ -3470,7 +3480,7 @@ async function startApplication() {
     );
     if (isSharedViewer || editableMapSlug !== null) {
         document.querySelector("#reset-map-view").hidden = true;
-        document.querySelector("#copy-map-link").hidden = true;
+        document.querySelector("#open-publish-map").hidden = true;
         if (isSharedViewer) document.querySelector(".map-layers-empty-state").textContent = "No layers to show.";
         if (editableMapSlug !== null) {
             document.querySelector("#published-map-editor").hidden = false;
@@ -3479,12 +3489,6 @@ async function startApplication() {
                 window.addEventListener("hashchange", () => window.location.reload());
             }
         }
-    } else {
-        document.querySelector("#copy-map-link-label").textContent = "Publish map";
-        document.querySelector("#copy-map-link").title = "Publish a map for others to explore";
-        document.querySelector("#copy-map-link svg").innerHTML =
-            '<path d="m12 5-3-1-6 3v14l6-3 6 3 6-3v-6M9 4v14m6-5v8"></path>' +
-            '<path d="M15 3h6v6m0-6-8 8"></path>';
     }
     /** @type {AppGlobalConfiguration} */
     let appGlobalConfiguration;
