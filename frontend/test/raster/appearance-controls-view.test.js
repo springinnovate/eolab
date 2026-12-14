@@ -41,9 +41,9 @@ test("appearance adapter owns style reads, direct presentation, and listeners", 
         "false"
     );
 
-    documentContext.querySelector("#raster-minimum-color")
+    documentContext.querySelector("#raster-stop-color")
         .dispatchEvent(new Event("input"));
-    documentContext.querySelector("#raster-minimum")
+    documentContext.querySelector("#raster-stop-value")
         .dispatchEvent(new Event("change"));
     documentContext.querySelector("#raster-palette")
         .dispatchEvent(new Event("change"));
@@ -103,7 +103,7 @@ test("appearance adapter owns style reads, direct presentation, and listeners", 
     });
     view.renderStyleError(error);
     assert.equal(
-        documentContext.querySelector("#raster-minimum-color")
+        documentContext.querySelector("#raster-stop-color")
             .getAttribute("aria-invalid"),
         "true"
     );
@@ -226,7 +226,7 @@ test("opacity controls convert percent, validate blanks, and share the edit life
     const events = [];
     view.bind({ onStyleInput: value => events.push(value), onStyleChange: () => events.push("commit") });
     view.setStyle({ ...DEFAULT_RASTER_STYLE, minimumOpacity: 0, midpointOpacity: 0.35 }, "viridis");
-    const input = doc.querySelector("#raster-midpoint-opacity");
+    const input = doc.querySelector("#raster-stop-opacity");
     assert.equal(input.value, "35");
     assert.equal(view.readStyle().minimumOpacity, 0);
     assert.equal(view.readStyle().midpointOpacity, 0.35);
@@ -243,7 +243,7 @@ test("opacity controls convert percent, validate blanks, and share the edit life
     try { validateRasterStyle(view.readStyle()); } catch (caught) { error = caught; }
     view.renderStyleError(error);
     assert.equal(input.getAttribute("aria-invalid"), "true");
-    assert.equal(doc.querySelector("#raster-midpoint").getAttribute("aria-invalid"), null);
+    assert.equal(doc.querySelector("#raster-stop-value").getAttribute("aria-invalid"), null);
     view.setStyle(DEFAULT_RASTER_STYLE, "blue-yellow-red");
     assert.equal(input.value, "100");
     assert.equal(input.getAttribute("aria-invalid"), null);
@@ -252,6 +252,134 @@ test("opacity controls convert percent, validate blanks, and share the edit life
     view.unbind();
     input.dispatchEvent(new Event("input"));
     assert.equal(events.length, 2);
+});
+
+test("add, sort and remove color stops without separating each value from its appearance", () => {
+    const doc = new FakeRasterControlDocument();
+    const view = new RasterAppearanceControlsView(doc);
+    const edits = [];
+    view.bind({onStyleInput: color => edits.push(color), onStyleChange: () => edits.push("commit")});
+    const style = {...DEFAULT_RASTER_STYLE, minimumOpacity: 0,
+        valueOverride: {value: 0, color: "#112233", opacity: 0.2}};
+    view.setStyle(style, "blue-yellow-red");
+    const choices = doc.querySelector("#raster-stop-choices");
+    const before = doc.querySelector("#add-raster-stop-before");
+    const after = doc.querySelector("#add-raster-stop-after");
+    const remove = doc.querySelector("#remove-raster-stop");
+    const value = doc.querySelector("#raster-stop-value");
+    const color = doc.querySelector("#raster-stop-color");
+    const opacity = doc.querySelector("#raster-stop-opacity");
+    assert.equal(choices.children.length, 3);
+    before.click();
+    assert.equal(choices.children.length, 4);
+    assert.equal(doc.activeElement, value);
+    assert.equal(Number(value.value), 25);
+    assert.equal(value.selectedText, "25");
+    assert.equal(color.value, "#95c1bd");
+    assert.equal(opacity.value, "50");
+    assert.deepEqual(edits, [true, "commit"]);
+    assert.deepEqual(validateRasterStyle(view.readStyle()).valueOverride, style.valueOverride);
+    value.value = "99.5";
+    value.dispatchEvent(new Event("input"));
+    value.dispatchEvent(new Event("change"));
+    choices.children[1].click();
+    assert.equal(Number(value.value), 50);
+    choices.children[2].click();
+    assert.equal(Number(value.value), 99.5);
+    assert.equal(color.value, "#95c1bd");
+    assert.equal(opacity.value, "50");
+    view.reverseColorsButton.click();
+    assert.equal(color.value, style.midpointColor);
+    assert.equal(opacity.value, "50");
+    view.reverseColorsButton.click();
+    remove.click();
+    assert.deepEqual(view.readStyle(), style);
+    choices.children[0].click();
+    before.click();
+    assert.equal(Number(value.value), -25);
+    assert.equal(opacity.value, "0");
+    remove.click();
+    choices.children[2].click();
+    after.click();
+    assert.equal(Number(value.value), 125);
+    remove.click();
+    remove.click();
+    assert.equal(choices.children.length, 2);
+    assert.equal(remove.disabled, true);
+    assert.equal(validateRasterStyle(view.readStyle()).maximum, 50);
+    view.setEnabled(false);
+    assert.ok(before.disabled && after.disabled && choices.children.every(button => button.disabled));
+    view.setEnabled(true);
+    view.unbind();
+    const previous = edits.length;
+    after.click();
+    assert.equal(edits.length, previous);
+});
+
+test("gradient clicks interpolate at actual values, drags preview until release, and arrow keys keep decimals", () => {
+    const doc = new FakeRasterControlDocument();
+    const view = new RasterAppearanceControlsView(doc);
+    const commits = [];
+    view.bind({onStyleInput() {}, onStyleChange: () => {
+        const style = validateRasterStyle(view.readStyle());
+        commits.push(style);
+        view.renderLegend(style);
+    }});
+    view.setStyle({...DEFAULT_RASTER_STYLE, midpoint: 20, maximum: 120}, "blue-yellow-red");
+    doc.createElement("div").append(...Object.values(view.legendLabels));
+    view.legend.clientWidth = 120;
+    doc.defaultView.matchMedia = () => ({matches: false});
+    view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX: 70}));
+    const value = doc.querySelector("#raster-stop-value");
+    const markers = doc.querySelector("#raster-stop-markers");
+    assert.equal(Number(value.value), 70);
+    assert.deepEqual(commits[0].interiorStops[1], {value: 70, color: "#eb8c6e", opacity: 1});
+    const movable = markers.children[2];
+    const capture = [];
+    movable.setPointerCapture = id => capture.push(id);
+    movable.dispatchEvent(Object.assign(new Event("pointerdown"), {button: 0, pointerId: 8, clientX: 70}));
+    assert.deepEqual(capture, [8]);
+    movable.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 8, clientX: 90}));
+    assert.equal(Number(value.value), 90);
+    assert.match(view.legend.style.backgroundImage, /75%/);
+    assert.equal(commits.length, 1, "Intermediate pointer positions stay local to the editor");
+    movable.dispatchEvent(Object.assign(new Event("pointerup"), {pointerId: 8, clientX: 90}));
+    assert.equal(commits[1].interiorStops[1].value, 90);
+    movable.dispatchEvent(Object.assign(new Event("pointerdown"), {button: 0, pointerId: 9, clientX: 90}));
+    movable.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 9, clientX: 60}));
+    movable.dispatchEvent(Object.assign(new Event("lostpointercapture"), {pointerId: 9}));
+    assert.equal(Number(value.value), 90);
+    assert.equal(commits.length, 2);
+    value.value = "90.25";
+    value.dispatchEvent(new Event("change"));
+    movable.dispatchEvent(Object.assign(new Event("keydown"), {key: "ArrowRight"}));
+    assert.equal(commits.at(-1).interiorStops[1].value, 91.25);
+    const choices = doc.querySelector("#raster-stop-choices");
+    assert.equal(markers.children[1].getAttribute("data-crowded"), "");
+    choices.children[1].click();
+    assert.equal(markers.children[1].getAttribute("data-crowded"), null);
+    assert.equal(Number(value.value), 20);
+    view.unbind();
+});
+
+test("select and separate tied percentile values before inserting another stop", () => {
+    const doc = new FakeRasterControlDocument();
+    const view = new RasterAppearanceControlsView(doc);
+    view.bind({onStyleInput() {}, onStyleChange: () => validateRasterStyle(view.readStyle())});
+    view.setStyle({...DEFAULT_RASTER_STYLE, midpoint: 0}, "blue-yellow-red");
+    const choices = doc.querySelector("#raster-stop-choices");
+    assert.deepEqual(choices.children.map(button => button.textContent), ["0 (minimum)", "0 (midpoint)", "100"]);
+    const after = doc.querySelector("#add-raster-stop-after");
+    after.click();
+    assert.match(doc.querySelector("#raster-style-error").textContent, /share a value/);
+    assert.equal(choices.children.length, 3);
+    const value = doc.querySelector("#raster-stop-value");
+    value.value = "10";
+    value.dispatchEvent(new Event("change"));
+    after.click();
+    assert.equal(choices.children.length, 4);
+    assert.equal(Number(value.value), 55);
+    view.unbind();
 });
 
 test("appearance mode switches editors without erasing retained continuous or categorical inputs", () => {

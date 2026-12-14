@@ -6,31 +6,9 @@
  * contains no raster lifecycle, renderer, statistics, or request decisions.
  */
 import { requireRasterControl } from "./required-control.js";
-import { buildRasterLegend, MAX_RASTER_COLOR_RANGES } from "./style.js";
+import { buildRasterLegend, MAX_RASTER_COLOR_RANGES, withRasterStops } from "./style.js";
+import { RasterColorStopEditor, formatOpacityPercent, readOpacityPercent } from "./color-stop-editor.js";
 import { CategoricalRasterEditorView } from "./categorical-editor-view.js";
-
-const opacityPercentFormat = new Intl.NumberFormat("en-US", {
-    style: "percent", useGrouping: false, maximumSignificantDigits: 17,
-});
-
-/**
- * Show the full saved opacity as a decimal percentage in a number input.
- * @param {number} opacity Fraction from zero through one.
- * @return {string} Input text without the percent sign already in the label.
- */
-function formatOpacityPercent(opacity) {
-    return opacityPercentFormat.format(opacity).slice(0, -1);
-}
-
-/**
- * Convert percent text to a fraction before rounding it to a JavaScript number.
- * @param {HTMLInputElement} input Numeric percentage, optionally in scientific notation.
- * @return {number} Opacity fraction, or NaN for an empty field.
- */
-function readOpacityPercent(input) {
-    const [digits, exponent = "0"] = String(input.value).toLowerCase().split("e");
-    return digits === "" ? NaN : Number(`${digits}e${Number(exponent) - 2}`);
-}
 
 /**
  * Read an optional numeric bound while preserving an unfinished number for validation.
@@ -106,30 +84,14 @@ export class RasterAppearanceControlsView {
             overrideColor: requireRasterControl(documentContext, "#raster-override-color"),
             overrideOpacity: requireRasterControl(documentContext, "#raster-override-opacity"),
         };
-        this.styleInputs = {
-            minimum: requireRasterControl(documentContext, "#raster-minimum"),
-            midpoint: requireRasterControl(documentContext, "#raster-midpoint"),
-            maximum: requireRasterControl(documentContext, "#raster-maximum"),
-            minimumColor: requireRasterControl(
-                documentContext,
-                "#raster-minimum-color"
-            ),
-            midpointColor: requireRasterControl(
-                documentContext,
-                "#raster-midpoint-color"
-            ),
-            maximumColor: requireRasterControl(
-                documentContext,
-                "#raster-maximum-color"
-            ),
-            minimumOpacity: requireRasterControl(documentContext, "#raster-minimum-opacity"),
-            midpointOpacity: requireRasterControl(documentContext, "#raster-midpoint-opacity"),
-            maximumOpacity: requireRasterControl(documentContext, "#raster-maximum-opacity"),
-        };
-        this.legend = requireRasterControl(documentContext, "#raster-legend");
+        this.stopEditor = new RasterColorStopEditor(documentContext, () => this.renderLegend(this.readStyle()));
+        this.legend = this.stopEditor.track;
         this.overrideLegend = requireRasterControl(documentContext, "#raster-override-legend");
         const Resize = documentContext.defaultView.ResizeObserver;
-        if (Resize) this.#legendResize = new Resize(() => this.#alignLegendMidpoint());
+        if (Resize) this.#legendResize = new Resize(() => {
+            this.#alignLegendMidpoint();
+            this.stopEditor.fitMarkers();
+        });
         this.legendLabels = {
             minimum: requireRasterControl(
                 documentContext,
@@ -157,7 +119,6 @@ export class RasterAppearanceControlsView {
             "#reset-raster-style"
         );
         this.handlers = null;
-        this.boundStyleInput = this.#handleStyleInput.bind(this);
         this.boundStyleChange = this.#handleStyleChange.bind(this);
         this.boundOverrideInput = () => {
             this.handlers.onValueOverrideInput();
@@ -221,10 +182,7 @@ export class RasterAppearanceControlsView {
     bind(handlers) {
         this.#legendResize?.observe(this.legend);
         this.handlers = handlers;
-        for (const input of Object.values(this.styleInputs)) {
-            input.addEventListener("input", this.boundStyleInput);
-            input.addEventListener("change", this.boundStyleChange);
-        }
+        this.stopEditor.bind(handlers);
         this.palette.addEventListener("change", this.boundPaletteChange);
         this.addRange.addEventListener("click", this.boundAddRange);
         for (const button of [this.addExact, this.removeExact]) button.addEventListener("click", this.boundExactChange);
@@ -248,10 +206,7 @@ export class RasterAppearanceControlsView {
      */
     unbind() {
         this.#legendResize?.disconnect();
-        for (const input of Object.values(this.styleInputs)) {
-            input.removeEventListener("input", this.boundStyleInput);
-            input.removeEventListener("change", this.boundStyleChange);
-        }
+        this.stopEditor.unbind();
         this.palette.removeEventListener("change", this.boundPaletteChange);
         this.addRange.removeEventListener("click", this.boundAddRange);
         for (const button of [this.addExact, this.removeExact]) button.removeEventListener("click", this.boundExactChange);
@@ -290,7 +245,7 @@ export class RasterAppearanceControlsView {
      */
     readStyle() {
         const {overrideValue, overrideColor, overrideOpacity} = this.overrideInputs;
-        return {
+        return withRasterStops({
             ...(this.rangeRows.length ? {rangeOverrides: this.rangeRows.map(({inputs}) => ({
                 minimum: readRangeBound(inputs.minimum),
                 maximum: readRangeBound(inputs.maximum),
@@ -302,23 +257,7 @@ export class RasterAppearanceControlsView {
                 color: overrideColor.value,
                 opacity: readOpacityPercent(overrideOpacity),
             }} : {}),
-            minimum: this.styleInputs.minimum.value === ""
-                ? Number.NaN
-                : Number(this.styleInputs.minimum.value),
-            midpoint: this.styleInputs.midpoint.value === ""
-                ? Number.NaN
-                : Number(this.styleInputs.midpoint.value),
-            maximum: this.styleInputs.maximum.value === ""
-                ? Number.NaN
-                : Number(this.styleInputs.maximum.value),
-            minimumColor: this.styleInputs.minimumColor.value,
-            midpointColor: this.styleInputs.midpointColor.value,
-            maximumColor: this.styleInputs.maximumColor.value,
-            ...Object.fromEntries(["minimum", "midpoint", "maximum"].map((stop) => {
-                const field = `${stop}Opacity`;
-                return [field, readOpacityPercent(this.styleInputs[field])];
-            })),
-        };
+        }, this.stopEditor.readStops());
     }
 
     /**
@@ -339,11 +278,7 @@ export class RasterAppearanceControlsView {
         this.rangeRows = [];
         for (const range of style.rangeOverrides ?? []) this.#appendRange(range);
         this.#refreshRangeControls();
-        for (const fieldName of Object.keys(this.styleInputs)) {
-            this.styleInputs[fieldName].value = fieldName.endsWith("Opacity")
-                ? formatOpacityPercent(style[fieldName] ?? 1)
-                : style[fieldName];
-        }
+        this.stopEditor.setStyle(style);
         this.palette.value = paletteName;
         this.renderLegend(style, ranks);
         this.renderStyleError();
@@ -498,7 +433,7 @@ export class RasterAppearanceControlsView {
         for (const {inputs} of this.rangeRows) {
             for (const input of Object.values(inputs)) input.removeAttribute("aria-invalid");
         }
-        for (const input of [...Object.values(this.styleInputs), ...Object.values(this.overrideInputs)]) {
+        for (const input of [...Object.values(this.stopEditor.inputs), ...Object.values(this.overrideInputs)]) {
             input.removeAttribute("aria-invalid");
         }
         if (overrideInput) {
@@ -514,14 +449,8 @@ export class RasterAppearanceControlsView {
         if (styleError === null) {
             return;
         }
-        const invalidFields = styleError.fieldGroup === "colors"
-            ? ["minimumColor", "midpointColor", "maximumColor"]
-            : styleError.fieldGroup === "opacities"
-                ? ["minimumOpacity", "midpointOpacity", "maximumOpacity"]
-                : ["minimum", "midpoint", "maximum"];
-        for (const fieldName of invalidFields) {
-            this.styleInputs[fieldName].setAttribute("aria-invalid", "true");
-        }
+        const field = this.stopEditor.inputs[styleError.fieldGroup] ?? this.stopEditor.inputs.thresholds;
+        field.setAttribute("aria-invalid", "true");
     }
 
     /**
@@ -589,7 +518,8 @@ export class RasterAppearanceControlsView {
      * @return {void}
      */
     setEnabled(isEnabled) {
-        for (const input of [this.removeExact, ...Object.values(this.overrideInputs), ...Object.values(this.styleInputs)]) {
+        this.stopEditor.setEnabled(isEnabled);
+        for (const input of [this.removeExact, ...Object.values(this.overrideInputs)]) {
             input.disabled = !isEnabled;
         }
         this.palette.disabled = !isEnabled;
@@ -598,16 +528,6 @@ export class RasterAppearanceControlsView {
         this.categoricalEditor.setEnabled(isEnabled);
         this.#refreshRangeControls();
         this.resetStyleButton.disabled = !isEnabled;
-    }
-
-    /**
-     * Forward one style-input event to the raster viewer.
-     *
-     * @param {Event} event Style input event.
-     * @return {void}
-     */
-    #handleStyleInput(event) {
-        this.handlers.onStyleInput(event.currentTarget.type === "color");
     }
 
     /** Forward one completed style edit to the raster viewer. @return {void} */
@@ -621,14 +541,13 @@ export class RasterAppearanceControlsView {
     }
 
     /**
-     * Swap endpoint colors and commit through the ordinary color-edit handlers.
+     * Reverse the stop colors and commit through the ordinary color-edit handlers.
      * Other input values, including any unfinished numeric edits, are unchanged.
      *
      * @return {void}
      */
     #reverseColors() {
-        const { minimumColor, maximumColor } = this.styleInputs;
-        [minimumColor.value, maximumColor.value] = [maximumColor.value, minimumColor.value];
+        this.stopEditor.reverseColors();
         this.setStatus("");
         this.handlers.onStyleInput(true);
         this.handlers.onStyleChange();

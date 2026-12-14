@@ -100,3 +100,28 @@ test("portable appearance keeps category resource limits at the raster boundary"
         .map(category => ({ ...category, label: "🌲".repeat(128) }));
     assert.throws(() => normalizeRasterAppearanceState(candidate), /64 KiB/);
 });
+
+test("portable gradients retain arbitrary stops independently and enforce the saved map budget", () => {
+    const candidate = appearance();
+    const style = candidate.continuous.definition;
+    for (const name of ["midpoint", "midpointColor", "midpointOpacity"]) delete style[name];
+    style.interiorStops = [];
+    assert.deepEqual(normalizeRasterAppearanceState(candidate), candidate);
+    const low = {value: 1, color: "#33cc66", opacity: 0.5};
+    const high = {value: 2, color: "#003300", opacity: 0.8};
+    style.interiorStops = [low, high];
+    const snapshot = normalizeRasterAppearanceState(candidate);
+    assert.deepEqual(snapshot, candidate);
+    const retained = snapshot.continuous.definition.interiorStops;
+    assert.ok(Object.isFrozen(retained) && Object.isFrozen(retained[0]));
+    style.interiorStops[0].opacity = 0;
+    assert.equal(retained[0].opacity, 0.5);
+    for (const entries of [null, {}, [low], [low, low], [high, low], [low, null],
+        [low, {...high, other: true}], [low, {...high, color: ["#00ffff"]}],
+        [low, {...high, opacity: undefined}], [low, {...high, value: "2"}]]) {
+        style.interiorStops = entries;
+        assert.throws(() => normalizeRasterAppearanceState(candidate));
+    }
+    style.interiorStops = Array.from({length: 1500}, (_, i) => ({...low, value: (i + 1) / 2000}));
+    assert.throws(() => normalizeRasterAppearanceState(candidate), /64 KiB/);
+});

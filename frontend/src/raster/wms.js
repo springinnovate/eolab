@@ -1,15 +1,15 @@
 /**
  * WMS protocol adapter for dynamic raster styling.
  *
- * This module serializes continuous styles into GeoServer's ENV parameter and
- * categorical styles into the application WMS raster_style parameter. It does
+ * Three-stop ramps use GeoServer's named ENV parameters. Variable ramps and
+ * categorical tables use the application WMS raster_style parameter. This module does
  * not publish Catalog rasters, manage Leaflet layers, or own style-editing state.
  */
-import { validateRasterStyle } from "./style.js";
+import { getRasterStops, MAX_CONTINUOUS_RASTER_STYLE_BYTES, validateRasterStyle } from "./style.js";
 import { normalizeCategoricalRasterStyle } from "./categorical-style.js";
 
 /**
- * Build GeoServer's dynamic-SLD environment from a valid raster style.
+ * Build the native GeoServer dynamic-SLD environment for a three-stop ramp.
  *
  * @param {import("./style.js").RasterStyle} style Numeric thresholds and
  * six-digit hex colors.
@@ -41,6 +41,42 @@ export function buildRasterStyleEnvironment(style) {
         fields.push(`ranges:${ranges.join("|")}`);
     }
     return fields.join(";");
+}
+
+/**
+ * Describe a continuous style for the same GeoServer color map in composite and direct requests.
+ * The named style has three slots. Other sizes need the full ordered list, including both ends.
+ * @param {import("./style.js").RasterStyle} style Committed ramp or candidate from the editor.
+ * @return {{styleEnvironment:string}|{styleDefinition:Object}} Exactly one rendering representation.
+ * @throws {Error} When the thresholds, stops or color rules are invalid.
+ */
+export function continuousRasterDescriptor(style) {
+    if (!style.interiorStops) return {styleEnvironment: buildRasterStyleEnvironment(style)};
+    validateRasterStyle(style);
+    return {styleDefinition: {
+        mode: "continuous",
+        stops: getRasterStops(style),
+        ...(style.valueOverride && {valueOverride: style.valueOverride}),
+        ...(style.rangeOverrides && {rangeOverrides: style.rangeOverrides}),
+    }};
+}
+
+/**
+ * Convert a raster rendering descriptor into the mutually exclusive WMS parameters for a tile or thumbnail.
+ * @param {{styleEnvironment?:string,styleDefinition?:Object}} descriptor Raster appearance for composition.
+ * @return {{env:string}|{raster_style:string}} Parameters before URL encoding.
+ * @throws {Error} If the structured style exceeds the request budget or the category table is invalid.
+ */
+export function rasterWmsParameters({styleDefinition, styleEnvironment}) {
+    if (!styleDefinition) return {env: styleEnvironment};
+    if (styleDefinition.mode !== "continuous") {
+        return {raster_style: buildCategoricalRasterStyleParameter(styleDefinition)};
+    }
+    const serialized = JSON.stringify(styleDefinition);
+    if (new TextEncoder().encode(serialized).length > MAX_CONTINUOUS_RASTER_STYLE_BYTES) {
+        throw new Error("This style is too large to display. Remove some color stops or rules.");
+    }
+    return {raster_style: serialized};
 }
 
 /**

@@ -142,3 +142,12 @@ test("adjacent percentile stops remain ordered at either end of the track", () =
     }
     view.dispose();
 });
+
+test("percentile markers sample all parts of a custom color ramp", () => {
+    const view = new RasterPercentileControlsView(new FakeRasterControlDocument(), () => {});
+    const style = {minimum: -4, minimumColor: "#000000", maximum: 20, maximumColor: "#ffffff",
+        interiorStops: [{value: 2, color: "#ff0000", opacity: 0.75}, {value: 4, color: "#0000ff", opacity: 1}]};
+    view.render(RASTER_STATISTICS, style, SETTINGS, true, "");
+    assert.deepEqual(view.markers.map(marker => marker.color), ["#000000", "#800080", "#ffffff"]);
+    view.dispose();
+});

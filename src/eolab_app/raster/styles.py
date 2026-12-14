@@ -1,14 +1,17 @@
-"""Bounded, layer-local categorical raster appearance contracts."""
+"""Validate structured raster gradients and category tables before rendering."""
 
 import json
 import math
 from collections.abc import Mapping
-from typing import Literal
+from itertools import pairwise
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictFloat,
+    TypeAdapter,
     ValidationError,
     field_validator,
     model_validator,
@@ -17,10 +20,11 @@ from pydantic import (
 from eolab_app.rendering.errors import PublishedLayerRequestError
 
 MAX_CATEGORICAL_RASTER_CATEGORIES = 256
-MAX_CATEGORICAL_RASTER_STYLE_BYTES = 65_536
+MAX_RASTER_STYLE_BYTES = 65_536
+MAX_RASTER_COLOR_RANGES = 16
 MAX_CATEGORICAL_RASTER_LABEL_LENGTH = 128
 MAX_EXACT_CATEGORY_VALUE = 9_007_199_254_740_991
-_STYLE_ERROR = "Categorical raster style is invalid"
+_STYLE_ERROR = "Raster style is invalid"
 _LABEL_WHITESPACE = "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
@@ -147,16 +151,99 @@ class CategoricalRasterStyle(BaseModel):
         return self
 
 
-def parse_categorical_raster_style(
-    candidate: Mapping[str, object],
-) -> CategoricalRasterStyle:
-    """Validate one untrusted structured categorical style at its boundary.
+class _RasterColor(BaseModel):
+    """An RGB color and its opacity before applying whole-layer opacity."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$", strict=True)
+    opacity: StrictFloat = Field(ge=0, le=1)
+
+
+class RasterColorStop(_RasterColor):
+    """A finite pixel value with a color and opacity for interpolation or exact matching."""
+
+    value: StrictFloat
+
+
+class RasterRangeOverride(_RasterColor):
+    """An inclusive color rule with one or both finite bounds supplied."""
+
+    minimum: StrictFloat | None
+    maximum: StrictFloat | None
+
+    @model_validator(mode="after")
+    def require_ordered_bounds(self) -> "RasterRangeOverride":
+        """Allow an open end or equal bounds for an exact value.
+
+        Returns:
+            The validated color rule.
+
+        Raises:
+            ValueError: If both bounds are absent or the lower bound exceeds the upper.
+        """
+        if self.minimum is None and self.maximum is None:
+            raise ValueError("A color range requires at least one bound")
+        if (
+            self.minimum is not None
+            and self.maximum is not None
+            and self.minimum > self.maximum
+        ):
+            raise ValueError("Color range bounds must be ordered")
+        return self
+
+
+class ContinuousRasterStyle(BaseModel):
+    """A gradient with two or more ordered stops and optional pixel color rules.
+
+    Attributes:
+        mode: The literal string "continuous".
+        stops: Increasing values, each with its own color and opacity.
+        value_override: Exact sample to match ahead of any inclusive range.
+        range_overrides: Rules in first-match order. Other samples use the gradient.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mode: Literal["continuous"]
+    stops: tuple[RasterColorStop, ...] = Field(min_length=2)
+    value_override: RasterColorStop | None = Field(default=None, alias="valueOverride")
+    range_overrides: tuple[RasterRangeOverride, ...] = Field(
+        default=(),
+        alias="rangeOverrides",
+        min_length=1,
+        max_length=MAX_RASTER_COLOR_RANGES,
+    )
+
+    @model_validator(mode="after")
+    def validate_gradient(self) -> "ContinuousRasterStyle":
+        """Require increasing values and a complete exact rule when supplied.
+
+        Returns:
+            The validated gradient with all rules in the supplied order.
+
+        Raises:
+            ValueError: If stops repeat, decrease or an exact-value rule is null.
+        """
+        if any(left.value >= right.value for left, right in pairwise(self.stops)):
+            raise ValueError("Color stop values must increase")
+        if "value_override" in self.model_fields_set and self.value_override is None:
+            raise ValueError("An exact color rule requires a pixel value")
+        return self
+
+
+RasterStyle = CategoricalRasterStyle | ContinuousRasterStyle
+_RASTER_STYLE = TypeAdapter(Annotated[RasterStyle, Field(discriminator="mode")])
+
+
+def parse_raster_style(candidate: Mapping[str, object]) -> RasterStyle:
+    """Validate the gradient or category table supplied for a composite layer.
 
     Args:
         candidate: JSON-compatible layer appearance, with no source identity.
 
     Returns:
-        Canonical immutable appearance with category order preserved.
+        Immutable appearance preserving stop or category order.
 
     Raises:
         PublishedLayerRequestError: If the style violates its shape, scalar,
@@ -166,9 +253,9 @@ def parse_categorical_raster_style(
         serialized = json.dumps(
             candidate, ensure_ascii=False, allow_nan=False, separators=(",", ":")
         )
-        if len(serialized.encode("utf-8")) > MAX_CATEGORICAL_RASTER_STYLE_BYTES:
-            raise ValueError("Categorical raster style exceeds its byte limit")
-        return CategoricalRasterStyle.model_validate(candidate)
+        if len(serialized.encode("utf-8")) > MAX_RASTER_STYLE_BYTES:
+            raise ValueError("Raster style exceeds its byte limit")
+        return _RASTER_STYLE.validate_python(candidate)
     except (
         TypeError,
         ValueError,
@@ -194,28 +281,28 @@ def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for name, value in pairs:
         if name in result:
-            raise ValueError("Categorical raster style fields must not repeat")
+            raise ValueError("Raster style fields must not repeat")
         result[name] = value
     return result
 
 
-def parse_categorical_raster_style_json(serialized: str) -> CategoricalRasterStyle:
-    """Decode and validate a bounded categorical WMS style definition.
+def parse_raster_style_json(serialized: str) -> RasterStyle:
+    """Decode and validate a WMS gradient or category table.
 
     Args:
         serialized: Untrusted UTF-8 JSON query value.
 
     Returns:
-        Canonical immutable categorical appearance.
+        Immutable appearance preserving stop or category order.
 
     Raises:
         PublishedLayerRequestError: If JSON is malformed, fields repeat, the
             encoded input exceeds 65,536 bytes, or the style is invalid.
     """
     try:
-        if len(serialized.encode("utf-8")) > MAX_CATEGORICAL_RASTER_STYLE_BYTES:
-            raise ValueError("Categorical raster style exceeds its byte limit")
+        if len(serialized.encode("utf-8")) > MAX_RASTER_STYLE_BYTES:
+            raise ValueError("Raster style exceeds its byte limit")
         candidate = json.loads(serialized, object_pairs_hook=_unique_json_object)
     except (TypeError, ValueError, UnicodeError, RecursionError) as error:
         raise PublishedLayerRequestError(_STYLE_ERROR) from error
-    return parse_categorical_raster_style(candidate)
+    return parse_raster_style(candidate)

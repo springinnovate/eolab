@@ -4,6 +4,8 @@ import test from "node:test";
 import {
   buildCategoricalRasterStyleParameter,
   buildRasterStyleEnvironment,
+  continuousRasterDescriptor,
+  rasterWmsParameters,
 } from "../../src/raster/wms.js";
 import {
   DEFAULT_RASTER_STYLE,
@@ -31,6 +33,23 @@ test("raster style builds the dynamic SLD environment contract", () => {
     buildRasterStyleEnvironment({ ...DEFAULT_RASTER_STYLE, valueOverride }) +
     ";ranges:,1,#004466,1|100,,#ff00ff,1|-4.5,-0.1,#999999,0");
   assert.throws(() => buildRasterStyleEnvironment({ ...DEFAULT_RASTER_STYLE, rangeOverrides: Array(17).fill(rangeOverrides[0]) }), /16 ranges/);
+});
+
+test("two endpoints and long ramps survive structured WMS requests within the byte budget", () => {
+  const endpoints = {minimum: 0, maximum: 10000, minimumColor: "#234567", maximumColor: "#fedcba",
+    minimumOpacity: 0, maximumOpacity: 0.75};
+  const interiorStops = Array.from({length: 2000}, (_, i) => ({value: i + 1, color: "#aabbcc", opacity: 0.5}));
+  for (const count of [0, 30, 500]) {
+    const descriptor = continuousRasterDescriptor({...endpoints, interiorStops: interiorStops.slice(0, count)});
+    const query = rasterWmsParameters(descriptor);
+    assert.deepEqual(Object.keys(query), ["raster_style"]);
+    assert.deepEqual(JSON.parse(query.raster_style), {mode: "continuous", stops: [
+      {value: 0, color: "#234567", opacity: 0}, ...interiorStops.slice(0, count),
+      {value: 10000, color: "#fedcba", opacity: 0.75},
+    ]});
+  }
+  assert.throws(() => rasterWmsParameters(continuousRasterDescriptor({...endpoints, interiorStops})),
+    /too large to display/);
 });
 
 test("raster style environment rejects invalid thresholds, colors, and alpha", () => {

@@ -182,17 +182,19 @@ export class RasterPercentileControlsView {
 
     /**
      * Return raw percentile estimates for the existing histogram marker renderer.
-     * Coincident estimates share the same position on the histogram.
+     * Coincident estimates share the same position. Custom gradients use the
+     * color at each estimated value because they have no dedicated middle stop.
      * @return {Array<{label:string,value:number,color:string}>} Markers, or an empty list for invalid ordering.
      */
     get markers() {
         if (!this.ordered || this.statistics === null) return [];
         const {minimum, midpoint, maximum} = this.style;
-        const matchingTiedStops = this.settings.rescale && (minimum === midpoint || midpoint === maximum);
+        const sampleGradient = this.style.interiorStops !== undefined ||
+            (this.settings.rescale && (minimum === midpoint || midpoint === maximum));
         return PERCENTILE_STOPS.map(([name, , colorName]) => ({
             label: `${name} ${this.settings[name]}%`,
             value: this.estimates[name],
-            color: matchingTiedStops ? getRasterStyleColor(this.style, this.estimates[name]) : this.style[colorName],
+            color: sampleGradient ? getRasterStyleColor(this.style, this.estimates[name]) : this.style[colorName],
         }));
     }
 

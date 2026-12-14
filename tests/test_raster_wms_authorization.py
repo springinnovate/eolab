@@ -1,5 +1,6 @@
 """Test raster-owned public WMS parameter authorization."""
 
+import json
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -113,6 +114,43 @@ def test_raster_style_rejects_invalid_ranges(suffix: str) -> None:
             "min:0;med:50;max:100;cmin:#2b83ba;cmed:#ffffbf;cmax:#d7191c"
             ";amin:1;amed:1;amax:1" + suffix
         )
+
+
+def test_ordered_raster_stops_validate_values_colors_opacity_and_rules() -> None:
+    """Reject invalid structured gradients at both WMS and composite boundaries."""
+    owner = PublishedRasterAuthorization()
+    first = {"value": -1, "color": "#0088ff", "opacity": 0.1}
+    last = {"value": 1, "color": "#ff8800", "opacity": 1}
+    rule = {"minimum": 0, "maximum": None, "color": "#ff8800", "opacity": 1}
+    style = {"mode": "continuous", "stops": [first, last]}
+    invalid = [
+        {"stops": [first]},
+        {"stops": [last, first]},
+        {"stops": [first, {**last, "value": -1.0}]},
+        {"stops": [{**first, "value": "-1"}, last]},
+        {"stops": [{**first, "value": float("inf")}, last]},
+        {"stops": [first, {**last, "color": "orange"}]},
+        {"stops": [first, {**last, "opacity": True}]},
+        {"stops": [first, {**last, "opacity": 1.01}]},
+        {"stops": [first, {**last, "path": "unowned"}]},
+        {"valueOverride": None},
+        {"valueOverride": {**last, "value": float("nan")}},
+        {"rangeOverrides": [{**rule, "minimum": None}]},
+        {"rangeOverrides": [{**rule, "maximum": -1}]},
+        {"rangeOverrides": [rule] * 17},
+        {"stops": [{**last, "value": i} for i in range(1600)]},
+    ]
+    for changes in invalid:
+        definition = style | changes
+        with pytest.raises(PublishedLayerRequestError):
+            owner.build_composite_sld(
+                "eolab:depth", "dynamic-raster", None, definition, 1
+            )
+        with pytest.raises(PublishedLayerRequestError):
+            owner.prepare_query(
+                "getmap",
+                [("layers", "eolab:depth"), ("raster_style", json.dumps(definition))],
+            )
 
 
 def test_deployed_raster_sld_defaults_to_opaque_stops_without_a_custom_ramp() -> None:

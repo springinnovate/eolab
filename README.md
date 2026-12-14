@@ -42,7 +42,9 @@ The right panel opens at **Choose a tool**. Select an inspection or analysis to 
 
 For a vector layer, choose **Categories** or **Numeric ranges** and select an attribute. Under **No value**, turn on **Style separately** to give features with missing values their own color in the legend.
 
-Use a color gradient for continuous measurements such as rainfall. A percentile stretch reveals differences when a few extreme values dominate. To show the map through dry areas on a flood-depth layer, use **+ Exact value** and set the opacity for `0` to 0%. Use **+ Range** to highlight an interval. For categories such as land-cover classes, you can import names and colors from CSV. [See the style editor.](docs/images/eolab-dynamic-styling.jpg)
+Use a color gradient for continuous measurements such as rainfall. In **Style raster**, click the gradient to add a color stop. Drag a marker to move it, or choose a value under **Color stops** to edit its value, color and opacity. **Add before** and **Add after** can extend the scale past either end. **Reset style** restores the three starting stops.
+
+A percentile stretch reveals differences when a few extreme values dominate. To show the map through dry areas on a flood-depth layer, use **+ Exact value** and set the opacity for `0` to 0%. Use **+ Range** to highlight an interval. For categories such as land-cover classes, you can import names and colors from CSV. [See the style editor.](docs/images/eolab-dynamic-styling.jpg)
 
 </details>
 

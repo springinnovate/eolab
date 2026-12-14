@@ -296,7 +296,9 @@ export function getBivariateAxisCssColor(style, value) {
 }
 
 /**
- * Derive the X and Y WMS ramps from one palette definition.
+ * Derive the X and Y WMS ramps from one paired palette.
+ * Use the center of the numeric range when a custom stop list has no named
+ * midpoint. Each axis can still use its own explicit paired range.
  *
  * @param {string} paletteName Registered palette identity.
  * @param {import("./style.js").RasterStyle} xStyle X raster's retained numeric range.
@@ -307,7 +309,8 @@ export function getBivariateAxisStyles(paletteName, xStyle, yStyle) {
     const color = createBivariateColormap(requirePalette(paletteName));
     return {
         xStyle: {
-            minimum: xStyle.minimum, midpoint: xStyle.midpoint, maximum: xStyle.maximum,
+            minimum: xStyle.minimum, maximum: xStyle.maximum,
+            midpoint: xStyle.midpoint ?? (xStyle.minimum / 2 + xStyle.maximum / 2),
             minimumColor: color(0, 0),
             midpointColor: color(0.5, 0),
             maximumColor: color(1, 0),
@@ -316,7 +319,8 @@ export function getBivariateAxisStyles(paletteName, xStyle, yStyle) {
             maximumOpacity: 1,
         },
         yStyle: {
-            minimum: yStyle.minimum, midpoint: yStyle.midpoint, maximum: yStyle.maximum,
+            minimum: yStyle.minimum, maximum: yStyle.maximum,
+            midpoint: yStyle.midpoint ?? (yStyle.minimum / 2 + yStyle.maximum / 2),
             minimumColor: color(0, 0),
             midpointColor: color(0, 0.5),
             maximumColor: color(0, 1),
