@@ -14,7 +14,10 @@ export async function requestRasterPin(selection) {
         body: read ? undefined : JSON.stringify(selection),
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not pin this view. Try again.");
+    if (!response.ok) {
+        const fallback = read ? "Could not open this layer. Try again." : "Try again.";
+        throw new Error(typeof result.detail === "string" ? result.detail : fallback);
+    }
     return result;
 }
 
@@ -39,10 +42,11 @@ export function heatPinAppearance({style, thresholds, rules}) {
 export class RasterPins {
     /** Bind authoring controls to the ordinary map layer lifecycle.
      * @param {{doc:Document,authoring:boolean,display:Function,record:Function,
-     * notify:(message:string,failed?:boolean)=>void,changed:()=>void}} options
-     * Authoring document, raster display and lookup, status and layer-change callbacks. Failures use visible feedback.
+     * reveal?:(key:string)=>void,notify:(message:string,failed?:boolean)=>void,changed:()=>void}} options
+     * Authoring document, raster display and lookup, status and layer-change callbacks.
+     * Authors can reveal a saved timeline row without changing its visibility.
      */
-    constructor({doc, display, record, notify, changed, authoring}) {
+    constructor({doc, display, record, reveal, notify, changed, authoring}) {
         this.display = display;
         this.record = record;
         this.notify = notify;
@@ -57,10 +61,16 @@ export class RasterPins {
             this.buttons.set(kind, {button, label, caption: label.textContent, current: null, pending: new Set()});
             button.addEventListener("click", () => this.capture(kind));
         }
-        doc.querySelector("#heat-pin-footer").hidden = false;
+        doc.querySelector("#heat-save-help").hidden = false;
+        doc.querySelector("#timeline-save-help").hidden = false;
+        doc.querySelector("#reveal-timeline-layer").addEventListener("click", () => {
+            const key = this.buttons.get("summary").savedKey ?? this.buttons.get("observation").savedKey;
+            if (key) reveal?.(key);
+        });
     }
 
     /** Offer the displayed date or heat map, or a valid summary as soon as it is requested.
+     * Match pending and saved timeline copies to the selected observation or calculation.
      * @param {string} kind Authoring tool.
      * @param {{name:string,detail:string,key?:string,source?:Object,sources?:Object[],minimum?:number,
      * requestId?:string,withSource?:(copy:(source:Object)=>Promise<Object>)=>Promise<Object>}|null} selection
@@ -75,13 +85,13 @@ export class RasterPins {
         state.button.hidden = !selection && kind === "summary";
         const id = selection && JSON.stringify([kind, selection.requestId ?? selection.source ?? selection.sources, selection.minimum]);
         state.identity = id;
-        const pinned = id && [...this.layers.values()].some(pin => pin.identity === id);
-        const busy = kind === "summary" ? state.pending.has(id) : state.pending.size > 0;
+        const busy = kind === "heat" ? state.pending.size > 0 : state.pending.has(id);
+        const pinned = id && !busy && [...this.layers].find(([, pin]) => pin.identity === id);
+        state.savedKey = pinned?.[0];
         state.button.disabled = !selection || busy || Boolean(pinned);
         state.button.setAttribute("aria-busy", String(busy));
         state.button.dataset.done = String(Boolean(pinned));
-        const progress = kind === "summary" ? "Preparing layer…" : "Pinning…";
-        state.label.textContent = busy ? progress : pinned ? "Pinned" : state.caption;
+        state.label.textContent = busy ? "Saving…" : pinned ? "Saved" : state.caption;
     }
 
     /** Freeze selection and appearance before awaiting network or storage work.
@@ -96,7 +106,7 @@ export class RasterPins {
         this.offer(kind, current);
         const status = kind === "summary" ? this.preparing.ownerDocument.createElement("div") : null;
         if (status) {
-            status.textContent = `Preparing layer… ${current.detail} · ${current.name}`;
+            status.textContent = `Saving… ${current.detail} · ${current.name}`;
             this.preparing.append(status);
         }
         try {
@@ -108,10 +118,13 @@ export class RasterPins {
             const result = kind === "summary"
                 ? await current.withSource(source => requestRasterPin({...description, source}))
                 : await requestRasterPin({...description, ...inputs});
-            await this.add({...result, identity}, {visible: false, opacity, appearance});
-            this.notify("Pinned in Map layers for this session. Choose it in Publish map to share it.");
+            const layerKey = await this.add({...result, identity}, {visible: false, opacity, appearance});
+            if (layerKey) this.notify("Saved to Map layers for this session. Choose it in Publish map to share it.");
         } catch (error) {
-            if (error.name !== "AbortError") this.notify(`Could not pin ${current.detail}. ${error.message}`, true);
+            if (error.name !== "AbortError") {
+                const subject = kind === "heat" ? "the heat map" : current.detail;
+                this.notify(`Could not save ${subject}. ${error.message}`, true);
+            }
         } finally {
             status?.remove();
             state.pending.delete(identity);

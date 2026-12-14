@@ -1031,6 +1031,7 @@ async function initializeCatalog(
         doc: document, authoring: !isSharedViewer,
         record: key => mapLayerController.getRecord(key),
         display: (source, lifecycle, presentation) => rasterVisualization.showSource(source, lifecycle, presentation),
+        reveal: key => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(key); },
         notify: (message, failed) => failed ? mapLayerStackView.setStatus(message) : mapLayerStackView.announceStatus(message),
         changed: () => savedMapViewController?.refreshEditorPins(),
     });
