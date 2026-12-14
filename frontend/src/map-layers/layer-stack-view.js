@@ -66,6 +66,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {string} [attribution] Shared-layer provenance.
  * @property {{id:string,label:string,actionLabel?:string}} [group] Owner-supplied grouping and optional composed action; headers follow contiguous drawing order.
  * @property {HTMLElement} [detailsControl] Retained owner action replacing Catalog Info.
+ * @property {(remove:()=>void)=>void} [requestRemoval] Let the owner offer a download before removing the layer.
  * @property {HTMLElement} [primaryControl] Retained owner main action.
  * @property {HTMLElement} [controls] Retained owner controls below the action strip.
  */
@@ -865,7 +866,8 @@ export class MapLayerStackView {
         if (layer.controls) details.panel.append(layer.controls);
         if (this.allowRemoval) {
             /** Remove this map view and offer Undo in its row. @return {void} */
-            const removeFromMap = () => { this.handlers?.onRemove(layer.key); };
+            const remove = () => { this.handlers?.onRemove(layer.key); };
+            const removeFromMap = () => layer.requestRemoval ? layer.requestRemoval(remove) : remove();
             row.append(this.#button("×", `Remove ${layer.label} from map`, layer.key,
                 "remove", removeFromMap, focusTargets));
             const removeLabel = layer.sourceOrigin === "sessionPin" ? "Unpin layer" : "Remove from map";

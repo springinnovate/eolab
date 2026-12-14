@@ -44,7 +44,7 @@ export class AnnotationLayerControls {
         this.draw = this.button("Add polygon", actions.add);
         this.draw.title = "Draw a polygon on the map";
         this.draw.dataset.layerCommandIcon = "edit-geometry";
-        const download = this.button("Download", actions.exportGeoJSON);
+        const download = this.button("Download polygons", actions.exportGeoJSON);
         download.dataset.layerCommandIcon = "download";
         download.setAttribute("aria-haspopup", "dialog");
         download.title = "Download all saved polygons as GeoJSON, including polygons hidden by the filter.";
@@ -200,6 +200,38 @@ export class AnnotationLayerControls {
         });
         wrapper.append(text, input);
         return wrapper;
+    }
+
+    /** Offer a GeoJSON download before discarding saved polygons that only exist on this device.
+     * @param {()=>void} remove Use the map’s ordinary removal and Undo flow.
+     * @return {void}
+     */
+    requestRemoval(remove) {
+        if (this.collaborating || !this.layer.polygons.length || (this.layer.drawingSource && !this.layer.drawingSource.pending)) {
+            remove();
+            return;
+        }
+        const dialog = this.document.createElement("dialog");
+        dialog.className = "annotation-download-dialog";
+        const heading = this.document.createElement("h2");
+        heading.id = "drawing-removal-heading";
+        heading.textContent = `Remove “${this.layer.name}”?`;
+        dialog.setAttribute("aria-labelledby", heading.id);
+        const warning = this.document.createElement("p");
+        warning.id = "drawing-removal-warning";
+        warning.textContent = this.layer.drawingSource
+            ? "Removing this drawing discards changes saved only on this device. Download the polygons first to keep those changes."
+            : "Removing this drawing deletes its saved polygons on this device. Download the polygons first to keep a copy.";
+        dialog.setAttribute("aria-describedby", warning.id);
+        const actions = this.document.createElement("div");
+        actions.className = "annotation-download-actions";
+        actions.append(this.button("Cancel", () => dialog.close()),
+            this.button("Download polygons", () => { dialog.close(); this.actions.exportGeoJSON(); }),
+            this.button(this.layer.drawingSource ? "Discard changes and remove" : "Delete drawing", () => { dialog.close(); remove(); }));
+        dialog.append(heading, warning, actions);
+        dialog.addEventListener("close", () => dialog.remove(), {once: true});
+        this.document.body.append(dialog);
+        dialog.showModal();
     }
 
     /**

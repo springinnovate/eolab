@@ -465,6 +465,7 @@ export class AnnotationController {
             createLayer: () => rendering,
             snapshot: () => ({ datasetKind: "annotation", typeLabel: this.shared.has(layer.id) ? "Shared drawing" : "Drawing",
                 legend: this.layerLegend(layer),
+                requestRemoval: remove => controls.requestRemoval(remove),
                 canFilter: true, detailsControl: controls.edit, primaryControl: controls.cardActions,
                 filterActive: layer.filter.enabled && !!layer.filter.rules.length,
                 filterStatus: this.clearedFilterLayerIds.has(layer.id) ? "Saved filter cleared—all polygons included" : (layer.filter.enabled && layer.filter.rules.length)
