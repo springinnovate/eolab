@@ -65,7 +65,7 @@ Publish an interactive map with the layers you choose. Control whether visitors 
 
 ![A 200 × 200 km sampling box spans the river and surrounding forest. The histogram shows the 2021 ESA Biomass CCI measurements inside it.](docs/images/eolab-amazon-biomass.jpg)
 
-**Bivariate maps and joint histograms.** The joint histogram shows how often biomass and human footprint values occur together. Matching colors show where those combinations occur on the map of Sabah, Malaysia.
+**Bivariate maps and joint histograms.** Choose a raster for each axis. Larger squares show more common combinations of biomass and human footprint. Matching colors show where they occur in Sabah, Malaysia.
 
 ![A bivariate map pairs 2021 aboveground biomass and human footprint at each location in Sabah.](docs/images/eolab-sabah-comparison.jpg)
 

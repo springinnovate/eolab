@@ -247,10 +247,14 @@ test("the left style sheet works alongside the independently retained inspection
     assert.ok(colorMode.end < requireMarkupPosition("vector-label-enabled"));
     const histogram = requireElementRange("map-histogram-panel");
     const pairedStyle = requireElementRange("raster-bivariate-style-ranges");
+    const axes = requireElementRange("raster-bivariate-axes");
+    assert.ok(axes.start > histogram.start && axes.end < requireMarkupPosition("raster-bivariate-statistics"));
+    for (const id of ["raster-bivariate-x", "raster-bivariate-y", "swap-raster-bivariate-axes", "raster-bivariate-zoom"]) {
+        assert.match(axes.source, new RegExp(`id="${id}"`));
+    }
     assert.ok(pairedStyle.start > histogram.start && pairedStyle.end < histogram.end);
     for (const id of [
         "raster-bivariate-panel", "raster-bivariate-palette", "raster-bivariate-legend",
-        "swap-raster-bivariate-axes",
     ]) {
         assert.match(pairedStyle.source, new RegExp(`id="${id}"`));
         assert.doesNotMatch(editor.source, new RegExp(`id="${id}"`));

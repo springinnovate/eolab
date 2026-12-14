@@ -442,10 +442,34 @@
         "Feature inspection lost its own error feedback");
     }
 
+    /** Open the single-raster range editor and dismiss it from the keyboard.
+     * @param {HTMLElement} card Rendered histogram with its zoom controls visible.
+     * @returns {void}
+     * @throws {Error} If the limits are clipped, unreachable or lose keyboard focus.
+     */
+    function checkHistogramRangeEditor(card) {
+      const trigger = card.querySelector(".histogram-overview-ticks button");
+      const editor = trigger.popoverTargetElement;
+      trigger.scrollIntoView({block: "nearest"});
+      check(!editor.matches(":popover-open") && isReachable(trigger) && isReachable(card.querySelector(".histogram-zoom-toggle")),
+        "Set range and the zoom toggle must both be reachable");
+      trigger.focus();
+      trigger.click();
+      const bounds = editor.getBoundingClientRect();
+      const fields = [...editor.querySelectorAll("input")];
+      check(editor.matches(":popover-open") && bounds.left >= 0 && bounds.right <= innerWidth &&
+        bounds.top >= 0 && bounds.bottom <= innerHeight && fields.length === 2 && fields.every(isReachable),
+        "Both range limits must fit in the open editor");
+      check(document.activeElement === fields[0], "Opening the range editor must focus the minimum");
+      fields[0].dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+      check(!editor.matches(":popover-open") && document.activeElement === trigger && isReachable(trigger),
+        "Escape must return focus to Set range");
+    }
+
     /** Check that histogram controls leave room for the chart in the open task panel.
      * @param {MapInspectionController} dock Mounted task panel.
      * @returns {Promise<void>} Resolves after the sampled chart has been checked at this viewport size.
-     * @throws {Error} If controls occupy extra rows, extend outside the panel or leave too little map visible.
+     * @throws {Error} If the chart or controls are clipped, unreachable or leave too little map visible.
      */
     async function checkHistogramControlVisibility(dock) {
       dock.showHistogram();
@@ -466,45 +490,52 @@
         const plot = card.querySelector("svg.raster-histogram-chart").getBoundingClientRect();
         const count = card.querySelector(".histogram-sample-count").getBoundingClientRect();
         const scale = card.querySelector(".histogram-bar-height-scale").getBoundingClientRect();
-        const percentiles = card.querySelector(".raster-histogram-percentiles").getBoundingClientRect();
-        const controlHeight = plot.top - Math.min(count.top, scale.top) + percentiles.bottom - plot.bottom;
-        check(controlHeight <= 148, "Histogram controls take " + controlHeight + "px above and below the plot");
+        const histogram = document.querySelector("#map-histogram-panel");
+        const viewport = histogram.getBoundingClientRect();
+        const strip = card.querySelector(".histogram-overview").getBoundingClientRect();
+        check(histogram.scrollWidth <= histogram.clientWidth && plot.left >= viewport.left && plot.right <= viewport.right,
+          "The chart and controls must fit without horizontal scrolling");
+        check(count.height > 0 && scale.height > 0 && Math.min(count.top, scale.top) >= viewport.top &&
+          Math.max(count.bottom, scale.bottom) <= plot.top && plot.height > 0 && plot.bottom <= strip.top,
+          "The sample count and scale must fit above the full chart");
+        const grips = [...card.querySelectorAll(".histogram-grip")];
+        check(strip.width >= 120 && strip.bottom <= viewport.bottom && grips.length === 3 && grips.every(isReachable),
+          "Both zoom handles and the space between them must be reachable below the chart");
         const box = widthEditor.querySelector("#raster-map-box-controls");
-        check(box.getBoundingClientRect().height <= 38 && box.title.includes("Alt + scroll"),
+        check(isReachable(box) && box.getBoundingClientRect().height <= 38 && box.title.includes("Alt + scroll"),
           "Box width and its map shortcut must fit on one row");
-        const overview = card.querySelector(".histogram-overview").getBoundingClientRect();
-        const limits = card.querySelector(".histogram-range-fields").getBoundingClientRect();
-        check(overview.right <= limits.left && overview.bottom > limits.top, "Zoom and its limits must share a row");
-        for (const selector of [".histogram-bar-height-scale", ".histogram-navigator", ".raster-histogram-percentiles"]) {
-          const control = card.querySelector(selector).getBoundingClientRect();
-          check(control.left >= panel.left && control.right <= panel.right, selector + " extends outside the panel");
-          check(control.height > 0 && control.top >= panel.top && control.bottom <= panel.bottom,
-            selector + " must fit inside the task panel (" + control.top + "–" + control.bottom + " within " + panel.top + "–" + panel.bottom + ")");
+        if (innerWidth <= 700) check(panel.top >= 120, "The histogram leaves too little map space to place another sampling box");
+        checkHistogramRangeEditor(card);
+
+        const percentiles = card.querySelector(".raster-histogram-percentiles");
+        percentiles.scrollIntoView({block: "nearest"});
+        const filters = [...percentiles.querySelectorAll(".histogram-value-filter :is(button, select, input)")];
+        check(filters.length === 4 && filters.every(isReachable) &&
+          isReachable(percentiles.querySelector(".raster-histogram-rescale input")),
+          "Scrolling must reveal the value filters, cutoff and map color checkbox");
+        const sliders = percentiles.querySelectorAll('input[type="range"]');
+        check(sliders.length === 3, "Expected three single-raster percentiles");
+        for (const slider of sliders) {
+          const track = slider.getBoundingClientRect();
+          const estimate = slider.closest("label").querySelector("output").getBoundingClientRect();
+          check(isReachable(slider) && track.height >= 24 && estimate.width > 0 && estimate.left >= track.right &&
+            estimate.top < track.bottom && estimate.bottom > track.top && estimate.right <= viewport.right,
+            "Each percentile slider must be reachable with its estimate alongside it");
         }
-        if (innerWidth <= 700) check(panel.top >= 120, "The histogram leaves too little map space to place another square");
+
         const paired = document.querySelector("#raster-bivariate-statistics");
         const pairControls = document.querySelector("#raster-bivariate-panel");
         paired.hidden = pairControls.hidden = false;
         try {
-          for (const fieldset of [card.querySelector(".raster-histogram-percentiles"), ...pairControls.querySelectorAll("fieldset")]) {
-            const sliders = [...fieldset.querySelectorAll('input[type="range"]')].map(input => input.getBoundingClientRect());
-            check(sliders.length === 3 && sliders.every(rect => rect.height >= 24 && Math.abs(rect.top - sliders[0].top) <= 1),
-              "Lower, middle and upper percentile sliders must share a row in each histogram");
+          const axes = pairControls.querySelectorAll("fieldset");
+          check(axes.length === 2, "Expected percentile controls for both axes");
+          for (const fieldset of axes) {
+            const row = [...fieldset.querySelectorAll('input[type="range"]')].map(input => input.getBoundingClientRect());
+            check(row.length === 3 && row.every(rect => rect.height >= 24 && Math.abs(rect.top - row[0].top) <= 1),
+              "Lower, middle and upper percentile sliders must share a row on each paired axis");
           }
         } finally {
           paired.hidden = pairControls.hidden = true;
-        }
-        const histogram = document.querySelector("#map-histogram-panel");
-        const { boxSizing, inlineSize } = histogram.style;
-        try {
-          Object.assign(histogram.style, { boxSizing: "content-box", inlineSize: "248px" });
-          await settleLayout();
-          const strip = card.querySelector(".histogram-overview").getBoundingClientRect();
-          const fields = card.querySelector(".histogram-range-fields").getBoundingClientRect();
-          check(fields.top >= strip.bottom && strip.width >= 120,
-            "At a 248px plot width, move the limits below the zoom strip to keep both readable");
-        } finally {
-          Object.assign(histogram.style, { boxSizing, inlineSize });
         }
       } finally {
         placement.append(widthEditor);
@@ -1422,6 +1453,7 @@
         catalog.showInspector({fromMapLayers: true, moveFocus: true});
         disclosure.scrollIntoView({block: "center"});
         check(isReachable(disclosure), "A short information page must scroll past Back to its dataset details");
+        await checkHistogramControlVisibility(inspection);
         return;
       }
       checkLayerStyleCompanion(inspection, layerView, layers, mapContents);
@@ -1482,10 +1514,11 @@
         frame.height = height;
         frame.title = `Workspace at ${width} by ${height}`;
         const result = new Promise(resolve => {
+          // The full scenario can spend more than 15 seconds waiting for workspace transitions.
           const timeout = setTimeout(() => {
             removeEventListener("message", receive);
             resolve({ workspacePresentation: "failed", message: "Scenario did not finish; inspect the browser console" });
-          }, 15000);
+          }, 30000);
           /** Receive only this fixture frame's completion.
            * @param {MessageEvent} event Same-origin scenario result.
            * @returns {void}

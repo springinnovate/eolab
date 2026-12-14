@@ -3874,7 +3874,6 @@ article.raster-histogram-summary {
 
 .raster-bivariate-status,
 .raster-bivariate-explanation,
-.raster-bivariate-density-legend,
 .raster-bivariate-histogram-summary {
   margin: 0;
   color: var(--text-3);
@@ -4072,16 +4071,39 @@ article.raster-histogram-summary {
   display: none;
 }
 
+#raster-bivariate-count-key:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+}
+
+#raster-bivariate-count-key span {
+  display: grid;
+  justify-items: center;
+}
+
+#raster-bivariate-count-key span::before {
+  content: "";
+  width: 1.4em;
+  aspect-ratio: 1;
+  background: var(--brand);
+  transform: scale(var(--square-scale));
+}
+
 .raster-bivariate-cell {
-  stroke: rgb(47 47 47 / 45%);
-  stroke-width: 0.7px;
+  fill: transparent;
+  pointer-events: fill;
   vector-effect: non-scaling-stroke;
 }
 
 .raster-bivariate-cell:is(:hover, :focus, .is-hovered, .is-selected, .is-sampled) {
   outline: none;
   stroke: var(--text-1);
-  stroke-opacity: 1 !important;
   stroke-width: 2px;
 }
 
@@ -4986,6 +5008,30 @@ article.raster-histogram-summary {
   cursor: pointer;
 }
 .raster-bivariate-controls input { margin: 0; accent-color: var(--brand); }
+#raster-bivariate-axes {
+  margin: 9px 0 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-2);
+}
+#raster-bivariate-axes .raster-bivariate-palette-controls {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 10px;
+  margin-bottom: 6px;
+}
+#raster-bivariate-axes :is(label, select) { color: var(--text-1); font-size: var(--font-size-ui); }
+#raster-bivariate-axes select { width: 100%; min-height: 29px; }
+#raster-bivariate-axes .paired-zoom-actions { justify-content: start; gap: 4px; }
+#raster-bivariate-statistics > .raster-histogram-heading:has(#retry-raster-paired-statistics[hidden]) { display: none; }
+@container map-inspection (max-width: 324px) {
+  #raster-bivariate-axes .paired-zoom-actions { gap: 2px; }
+  #raster-bivariate-axes .paired-zoom-actions button { padding-inline: 2px; }
+}
+@media (pointer: coarse) {
+  #raster-bivariate-axes select { min-height: 44px; font-size: 16px; }
+  #raster-bivariate-axes button { min-height: 44px; }
+}
 #layer-style-editor {
   position: fixed; inset: var(--workspace-edge) auto auto calc(var(--workspace-edge) + var(--active-workspace-width) + 6px);
   width: min(var(--style-sheet-width, 370px), calc(100vw - var(--active-workspace-width) - 3 * var(--workspace-edge)));
