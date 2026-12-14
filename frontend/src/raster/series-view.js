@@ -536,7 +536,8 @@ export class RasterSeriesView {
             const formula = state.statistics.find(item => item.id === Number(row.dataset.formulaId));
             const name = formula.label || formula.expression || "Custom statistic";
             const caption = row.querySelector("span");
-            if (caption.textContent !== name) caption.textContent = name;
+            const previousName = caption.textContent;
+            if (previousName !== name) caption.textContent = name;
             const swatch = row.querySelector("svg");
             const color = formula.color ?? STATISTIC_STYLES[formula.styleIndex].color;
             if (swatch.dataset.color !== color) {
@@ -567,7 +568,9 @@ export class RasterSeriesView {
                     if (input !== this.document.activeElement && threshold !== undefined) input.value = String(threshold);
                 } else {
                     const value = input.dataset.field === "color" ? color : formula[input.dataset.field];
-                    if (input !== this.document.activeElement && input.value !== value) input.value = value;
+                    // Tab can focus the name before the threshold change reaches this frame.
+                    const unchangedName = input.dataset.field === "label" && input.value === previousName;
+                    if ((input !== this.document.activeElement || unchangedName) && input.value !== value) input.value = value;
                 }
             }
             const plot = row.querySelector("select");

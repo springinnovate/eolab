@@ -2,6 +2,8 @@ import test from "node:test";
 import {setImmediate as nextTurn} from "node:timers/promises";
 import assert from "node:assert/strict";
 import {calculateHeatCounts, classifyHeatCounts, heatCutoff, heatMapSubmission, heatMapStyle} from "../../src/heat-map/heat-map-calculation.js";
+import {HeatMapView} from "../../src/heat-map/heat-map-view.js";
+import {FakeRasterControlDocument} from "../../test-support/raster/fake-controls-document.js";
 import {HeatMapController} from "../../src/heat-map/heat-map-controller.js";
 import {MAX_TILE_BATCHES} from "../../src/map-tiles.js";
 
@@ -23,6 +25,20 @@ function startHeatMapClock(t) {
         await nextTurn();
     };
 }
+
+test("collapsed rows distinguish estimated percentiles from entered values and missing data", () => {
+    const card = new FakeRasterControlDocument();
+    const row = {key: "rain", included: true, label: "Rainfall", stats: {...stats, estimated: true}};
+    const status = card.querySelector(".raster-histogram-summary-status");
+    HeatMapView.prototype.showRow(row, card, {overall: 90});
+    assert.match(status.textContent, /90th percentile.*estimated from 5 valid pixels/);
+    HeatMapView.prototype.showRow({...row, custom: true, unit: "value", value: 20}, card, {overall: 90});
+    assert.match(status.textContent, /Custom · ≥ 20/);
+    assert.doesNotMatch(status.textContent, /estimated/);
+    HeatMapView.prototype.showRow({...row, included: false, stats: null}, card, {overall: 90});
+    assert.match(status.textContent, /Excluded.*Waiting for histogram/);
+    assert.doesNotMatch(status.textContent, /estimated/);
+});
 
 test("24 cutoff comparisons preserve absolute values, direction, and all sources on the map grid", () => {
     const rows=Array.from({length:24},(_,i)=>({source:source(i),cutoff:i===3?-5:i,atMost:i===23}));

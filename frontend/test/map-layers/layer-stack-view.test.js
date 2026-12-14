@@ -410,6 +410,20 @@ function gradientLegend(style) {
   };
 }
 
+test("both removal buttons wait for the layer owner’s decision", () => {
+  const view = new MapLayerStackView(new FakeLayerStackDocument());
+  const requests = [], removals = [];
+  view.bind({onRemove: key => removals.push(key)});
+  view.render([{...LAYERS[0], requestRemoval: remove => requests.push(remove)}], null);
+  for (const action of ["remove", "menu-remove"]) {
+    actionControl(view.list.children[0], action).dispatchEvent(new Event("click"));
+  }
+  assert.deepEqual(removals, []);
+  assert.equal(requests.length, 2);
+  requests[1]();
+  assert.deepEqual(removals, [LAYERS[0].key]);
+});
+
 test("shared viewer omits removal but retains included-layer interaction tools", () => {
   const documentContext = new FakeLayerStackDocument();
   const view = new MapLayerStackView(documentContext, { allowRemoval: false });
@@ -708,7 +722,7 @@ test("active filter strips show full layer names and status beside explicit edit
   view.render([layer], layer.key);
   const filter = actionControl(documentContext.querySelector("#raster-layer-list").children[0], "filter");
   assert.equal(filter.classList.contains("has-active-filter"), true);
-  assert.match(filter.getAttribute("aria-label"), /^Edit active filter for /);
+  assert.match(filter.getAttribute("aria-label"), /^Filter .*edit active filter/);
   const slot = documentContext.querySelector("#map-filter-indicators");
   assert.equal(slot.hidden, false);
   assert.equal(slot.children.length, 1);
@@ -1171,6 +1185,9 @@ test("More shares the chosen catalog view, temporal observation or drawing and o
     button.dispatchEvent(new Event("click"));
   }
   assert.deepEqual(shared, layers.slice(0, 4).map(layer => layer.key));
+  assert.match(actionControl(view.list.children[3], "share").getAttribute("aria-description") ?? "", /creating browser/);
+  view.render([{...layers[3], collaborativeDrawing: true}], null);
+  assert.match(actionControl(view.list.children[0], "share").getAttribute("aria-description"), /hidden.*join.*own polygons/);
 });
 
 test("Download opens the requested raster view from its own More actions", () => {
@@ -1334,6 +1351,7 @@ test("Legend retains its nested disclosure and focus state without toggling laye
   const trigger = actionControl(row, "legend"), panel = elementsByClass(row, "map-layer-legend")[0];
   const details = elementsByClass(row, "map-layer-details")[0];
   assert.equal(trigger.textContent, "Legend");
+  assert.match(trigger.getAttribute("aria-label"), /^Legend for /);
   assert.ok(details.contains(trigger));
   assert.ok(details.contains(panel));
   assert.equal(trigger.getAttribute("aria-expanded"), "false");
@@ -2158,7 +2176,7 @@ test("polygon cards offer Download in their actions and retain its focus without
   view.render([layer], null);
   const row = doc.querySelector("#raster-layer-list").children[0];
   actionControl(row, "details").dispatchEvent(new Event("click"));
-  const [download] = elementsByClass(row, "secondary-button").filter(button => button.textContent === "Download");
+  const [download] = elementsByClass(row, "secondary-button").filter(button => button.textContent === "Download polygons");
   assert.equal(download.getAttribute("aria-haspopup"), "dialog");
   assert.equal(elementsByClass(controls.root, "secondary-button").some(
     button => /Download|Export GeoJSON/.test(button.textContent),

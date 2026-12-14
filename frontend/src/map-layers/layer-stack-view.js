@@ -65,7 +65,9 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {string} [typeLabel] Owner-supplied type or origin label.
  * @property {string} [attribution] Shared-layer provenance.
  * @property {{id:string,label:string,actionLabel?:string}} [group] Owner-supplied grouping and optional composed action; headers follow contiguous drawing order.
+ * @property {boolean} [collaborativeDrawing] Whether a layer link invites people to contribute polygons.
  * @property {HTMLElement} [detailsControl] Retained owner action replacing Catalog Info.
+ * @property {(remove:()=>void)=>void} [requestRemoval] Let the owner offer a download before removing the layer.
  * @property {HTMLElement} [primaryControl] Retained owner main action.
  * @property {HTMLElement} [controls] Retained owner controls below the action strip.
  */
@@ -748,7 +750,11 @@ export class MapLayerStackView {
         if (this.handlers?.onShareLayer && (layer.item || layer.sourceOrigin === "catalog" || layer.datasetKind === "annotation")) {
             const share = this.#button("Share layer link", `Share layer link for ${layer.label}`,
                 layer.key, "share", () => this.handlers.onShareLayer(layer), focusTargets);
-            if (layer.datasetKind === "annotation") share.title = "People with the link can read all saved polygons in this drawing, including those hidden by its filter.";
+            if (layer.datasetKind === "annotation") {
+                share.title = "Anyone with the link can read all saved polygons, including hidden ones. " +
+                    (layer.collaborativeDrawing ? "They can join and edit their own polygons." : "Only the creating browser can edit this drawing.");
+                share.setAttribute("aria-description", share.title);
+            }
             layerActions.append(share);
         }
         if (layer.item === null && layer.canInfo && !layer.detailsControl) {
@@ -758,7 +764,7 @@ export class MapLayerStackView {
                 layer.key, "source-info", () => this.handlers?.onSourceInfo(layer.key), focusTargets));
         }
         if (canRename) {
-            layerActions.append(this.#button("Rename layer", `Rename ${accessibleName}`, layer.key, "menu-rename",
+            layerActions.append(this.#button("Rename layer", `Rename layer: ${accessibleName}`, layer.key, "menu-rename",
                 () => this.#openRenameEditor(layer), focusTargets, "rename"));
             if (layer.customName) {
                 layerActions.append(this.#button("Restore original name", `Restore original name: ${layer.sourceName}`,
@@ -771,7 +777,7 @@ export class MapLayerStackView {
         }
         const legend = this.#buildLegend(layer, focusTargets, stylePreview);
         const filter = layer.canFilter ? this.#button(
-            "Filter", `${layer.filterActive ? "Edit active filter for" : "Filter"} ${accessibleName}`,
+            "Filter", `Filter ${accessibleName}${layer.filterActive ? ", edit active filter" : ""}`,
             layer.key, "filter", () => this.handlers?.onFilter?.(layer.key), focusTargets,
         ) : null;
         if (filter) {
@@ -843,7 +849,7 @@ export class MapLayerStackView {
         }
         layerActions.append(
             ...(layer.capabilities?.calculations ? [this.#button(
-                "Statistics", "Calculate statistics for " + accessibleName, layer.key,
+                "Statistics", "Statistics for " + accessibleName, layer.key,
                 "calculate", () => this.handlers?.onCalculate?.(layer.key), focusTargets,
             )] : []),
             ...(legend ? [legend.trigger] : []),
@@ -865,7 +871,8 @@ export class MapLayerStackView {
         if (layer.controls) details.panel.append(layer.controls);
         if (this.allowRemoval) {
             /** Remove this map view and offer Undo in its row. @return {void} */
-            const removeFromMap = () => { this.handlers?.onRemove(layer.key); };
+            const remove = () => { this.handlers?.onRemove(layer.key); };
+            const removeFromMap = () => layer.requestRemoval ? layer.requestRemoval(remove) : remove();
             row.append(this.#button("×", `Remove ${layer.label} from map`, layer.key,
                 "remove", removeFromMap, focusTargets));
             const removeLabel = layer.sourceOrigin === "sessionPin" ? "Unpin layer" : "Remove from map";
@@ -1574,7 +1581,7 @@ export class MapLayerStackView {
         panel.setAttribute("role", "group");
         panel.setAttribute("aria-label", `Legend for ${layer.label}`);
         const trigger = this.#button(
-            "Legend", `Show legend for ${layer.label}`, layer.key, "legend",
+            "Legend", `Legend for ${layer.label}`, layer.key, "legend",
             () => this.#toggleLegend(layer.key, true), focusTargets,
         );
         trigger.classList.add("map-layer-legend-trigger");

@@ -600,7 +600,7 @@ export class SavedMapViewController {
             const layer = this.exportLayer(key);
             delete layer.filterViewId;
             const id = await this.publicationApi.createLayerLink(layer);
-            if (!this.destroyed) await this.view.showLayerLink(id);
+            if (!this.destroyed) await this.view.showLayerLink(id, layer.sharedAnnotation ? "collaborative" : layer.drawingLayerId ? "personal" : null);
         } catch (error) {
             if (!this.destroyed) this.view.showError(asError(error), "shareLayer");
         } finally {

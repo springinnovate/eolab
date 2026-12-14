@@ -97,7 +97,6 @@ export class MapInspectionController {
         this.expandButton = documentContext.querySelector("#open-map-tools");
         this.histogram = documentContext.querySelector("#map-histogram-panel");
         this.filter = documentContext.querySelector("#vector-filter-panel");
-        this.rasterClips = documentContext.querySelector("#raster-clips-panel");
         this.annotations = documentContext.querySelector("#annotations-panel");
         this.rasterSeries = documentContext.querySelector("#raster-series");
         this.feature = documentContext.querySelector("#vector-feature-inspector");
@@ -126,10 +125,6 @@ export class MapInspectionController {
                 tab: documentContext.querySelector("#open-raster-series-dock") },
             { name: "annotations", label: "Polygons", panel: this.annotations,
                 tab: documentContext.querySelector("#map-inspection-tab-annotations") },
-            {
-                name: "raster-clips", label: "Download raster", panel: this.rasterClips,
-                tab: documentContext.querySelector("#map-inspection-tab-raster-clips"),
-            },
             {
                 name: "histogram",
                 label: "Raster histogram", raster: true, resultTab: true,
@@ -588,9 +583,6 @@ export class MapInspectionController {
     hidePlanning() { this.#hideTool("planning"); }
 
 
-    /** Reveal the raster clip tool while retaining peer panels. @return {void} */
-    showRasterClips() { this.#showTool("raster-clips"); }
-
     /**
      * Briefly highlight the visible tool's header after an explicit shortcut.
      * Composition calls this after the target owner opens its destination, which
@@ -613,9 +605,6 @@ export class MapInspectionController {
         this.toolAttentionTimer = null;
         this.root.classList.remove("is-tool-highlighted");
     }
-
-    /** Close raster clips without cancelling server work. @return {void} */
-    hideRasterClips() { this.#hideTool("raster-clips"); }
 
     /** Hide the filter editor without closing other tools. @return {void} */
     hideFilter() {
@@ -1100,7 +1089,7 @@ export class MapInspectionController {
         this.#renderResultNavigation();
         this.retainedTasks.hidden = count === 0;
         this.panelCount.textContent = String(count);
-        this.panelButton.setAttribute("aria-label", `Open panels, ${count}`);
+        this.panelButton.setAttribute("aria-label", `Panels ${count}`);
         if (!count || this.minimized || active !== this.reportedActiveTool) this.#showPanelList(false);
         if (active !== this.reportedActiveTool) {
             this.#setClickResultActivity(false);
@@ -1163,7 +1152,6 @@ export class MapInspectionController {
         this.histogram.hidden = true;
         this.settingsPanel.hidden = true;
         this.filter.hidden = true;
-        this.rasterClips.hidden = true;
         this.annotations.hidden = true;
         this.rasterSeries.hidden = true;
         this.feature.hidden = true;

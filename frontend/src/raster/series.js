@@ -543,7 +543,8 @@ export class RasterSeriesController {
             Object.assign(formula, updated);
             this.updateAreaInputs();
         } else if (change.expression !== undefined && change.expression !== formula.expression) {
-            if (change.label === undefined && (!formula.label || formula.label === defaultStatisticName(formula.expression))) {
+            const suggested = samplingBoxFormula(formula.preview)?.label ?? defaultStatisticName(formula.expression);
+            if (change.label === undefined && (!formula.label || formula.label === suggested)) {
                 formula.label = defaultStatisticName(change.expression);
             }
             Object.assign(formula, change);

@@ -5,6 +5,7 @@ import { FakeRasterControlDocument } from "../../test-support/raster/fake-contro
 import { RasterSeriesView } from "../../src/raster/series-view.js";
 import { RasterResultLocator } from "../../src/raster/series-locator.js";
 import { RasterSeriesPlotsView } from "../../src/raster/series-plots-view.js";
+import { CATALOG_SELECTION } from "../../test-support/raster/fixtures.js";
 
 /** Create a real view with a manually advanced browser frame clock.
  * @return {Object} View, fake document and pending frame callbacks.
@@ -161,6 +162,14 @@ test("changed controls remain current without overwriting a focused formula edit
     assert.equal(h.document.querySelector("#raster-series-recover").hidden, false);
     h.document.activeElement = null; h.draw();
     assert.equal(expression.value, "mean(a)", "unfocused inputs reflect the supplied state");
+
+    const name = inputs.find(input => input.dataset.field === "label");
+    h.state.statistics[0].label = "Percent above 10"; h.draw();
+    name.focus();
+    h.state.statistics[0].label = "Percent above 25"; h.draw();
+    assert.equal(name.value, "Percent above 25", "tabbing from Threshold focuses the name before the next frame");
+    name.value = "My percentage"; h.draw();
+    assert.equal(name.value, "My percentage", "preserve an in-progress name edit");
 });
 
 test("retry is available only for failed work, not ordinary pending inputs", () => {
@@ -240,10 +249,11 @@ test("result presentation counts requested positions, including waiting, failed 
 test("the single result locator uses the source extent and only outlines the matching polygon selection", () => {
     const h = controlsFixture(), rectangles = [], drawn = [], fitted = [], markers = [];
     const credits = h.document.createElement("div");
-    const map = {attributionControl: {setPrefix() {}, getContainer: () => credits}, invalidateSize() {}, fitBounds(bounds) { fitted.push(bounds); }};
+    const map = {attributionControl: {setPrefix() {}, getContainer: () => credits}, invalidateSize() {}, project: ([y, x]) => ({x, y}), fitBounds(bounds) { fitted.push(bounds); }};
     const layer = {addTo() { return this; }, remove() {}, getBounds() { return {isValid: () => true}; }};
     let tileStyle, extentStyle;
     const leaflet = {map: () => map, tileLayer(url, options) { tileStyle = options; return layer; },
+        polygon: () => layer,
         rectangle(corners, options) { rectangles.push(corners); extentStyle = options; return layer; },
         circleMarker(point, options) { markers.push({point, options}); return layer; },
         geoJSON(geometry, options) {
@@ -264,6 +274,19 @@ test("the single result locator uses the source extent and only outlines the mat
     assert.equal(tileStyle.className, "eolab-basemap");
     assert.equal(extentStyle.className, "map-selection-footprint");
     assert.ok(frame.children[1] === credits, "the original map credits sit below the thumbnail");
+    assert.equal(locator.caption.textContent, "Entire raster");
+    h.state.area.area = {kind: "selectedArea", selectedBounds: {west: -3, south: 2, east: 4, north: 8}};
+    h.state.area.areaLabel = "Sampling box";
+    h.draw();
+    assert.equal(locator.caption.textContent, "Sampling box");
+    h.state.area.areaLabel = "Visible map area";
+    h.draw();
+    assert.deepEqual(rectangles.at(-1), [[2, -3], [8, 4]]);
+    assert.equal(locator.caption.textContent, "Visible map area");
+    assert.equal(locator.container.getAttribute("aria-label"), "Visible map area");
+    h.state.area.area = {kind: "samplingBox", samplingBox: {center: {longitude: 1, latitude: 2}, sideLengthKm: 10}};
+    h.draw();
+    assert.equal(locator.caption.textContent, "Sampling box · 10 × 10 km");
     const reference = {id: "a", sha256: "b"};
     h.state.area.area = {kind: "polygonArea", polygonArea: reference};
     h.draw();
@@ -274,11 +297,20 @@ test("the single result locator uses the source extent and only outlines the mat
     assert.equal(locator.figure.hidden, true);
     locator.setPolygon({polygonArea: reference}, geometry);
     assert.deepEqual(drawn, [geometry]);
-    assert.equal(locator.caption.textContent, "Selected polygons");
+    assert.equal(locator.caption.textContent, "Drawn polygons");
+    h.state.area.area = {kind: "catalogSelection", catalogSelection: CATALOG_SELECTION};
+    h.draw();
+    locator.setPolygon({selection: CATALOG_SELECTION}, geometry);
+    assert.equal(locator.caption.textContent, "Matching features");
+    const picked = {...CATALOG_SELECTION, filter: {...CATALOG_SELECTION.filter, featureIds: ["12"]}};
+    h.state.area.area = {kind: "catalogSelection", catalogSelection: picked};
+    h.draw();
+    locator.setPolygon({selection: picked}, geometry);
+    assert.equal(locator.caption.textContent, "Selected polygons (1)");
     const locations = {type: "FeatureCollection", features: [
         {type: "Feature", properties: {}, geometry: {type: "Point", coordinates: [5, 5]}},
     ]};
-    locator.setPolygon({polygonArea: reference, bbox: [0, 0, 10, 10]}, locations);
+    locator.setPolygon({selection: picked, bbox: [0, 0, 10, 10]}, locations);
     assert.deepEqual(fitted.at(-1), [[0, 0], [10, 10]]);
     assert.equal(locator.caption.textContent, "Selected polygon locations");
     assert.equal(markers.length, 1);

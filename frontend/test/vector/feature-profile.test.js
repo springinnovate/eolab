@@ -35,9 +35,10 @@ function observation(overrides = {}) {
 
 /** Build a feature-profile controller and capture its map and presentation callbacks.
  * @param {FakeRasterControlDocument} [documentContext] Test document with optional browser layout support.
+ * @param {Object} [formats] Inspector display settings indexed by attribute.
  * @return {Object} Controller, controls, and recorded callback arguments.
  */
-function fixture(documentContext = new FakeRasterControlDocument()) {
+function fixture(documentContext = new FakeRasterControlDocument(), formats = {}) {
   const events = new EventTarget();
   documentContext.addEventListener = events.addEventListener.bind(events);
   documentContext.removeEventListener = events.removeEventListener.bind(events);
@@ -53,7 +54,7 @@ function fixture(documentContext = new FakeRasterControlDocument()) {
   const navigationRequests = [];
   const featureZoomRequests = [];
   const controller = new VectorFeatureProfileController({
-    documentContext,
+    documentContext, getFieldDisplay: () => ({formats}),
     onVisibilityChange: (visible, moveFocus) => {
       visibility.push({ visible, moveFocus });
       documentContext.querySelector("#vector-feature-profile").hidden = !visible;
@@ -225,6 +226,23 @@ test("numeric families retain year and decimal coordinates around shared text", 
       assert.equal(profile.missingCount, selectedFields.length - 1);
     }
   }
+});
+
+test("Feature plot carries inspector labels and units into marks, selections and the values table", () => {
+  const h = fixture(undefined, {q: {displayName: "Runoff", unit: "m³"}, r: {displayName: "Rainfall", unit: "mm"}});
+  h.controller.setCurrentObservation(observation({properties: {q: 42, r: 12}}));
+  h.controller.open();
+  const get = id => h.documentContext.querySelector("#vector-feature-profile-" + id);
+  const marks = get("chart").querySelectorAll(".series-chart-point");
+  assert.match(marks[0].getAttribute("aria-label"), /Runoff.*42 m³/);
+  assert.match(marks[1].getAttribute("aria-label"), /Rainfall.*12 mm/);
+  marks[1].dispatchEvent(new Event("click"));
+  assert.match(get("selection-text").textContent, /Rainfall.*12 mm/);
+  get("values-button").dispatchEvent(new Event("click"));
+  const rows = get("table-body").children;
+  assert.deepEqual(rows.map(row => [row.children[0].children[0].textContent, row.children[2].textContent]),
+    [["Runoff (q)", "42 m³"], ["Rainfall (r)", "12 mm"]]);
+  h.controller.destroy();
 });
 
 test("CO2 fields render distinct chart positions and complete axis and table labels", () => {

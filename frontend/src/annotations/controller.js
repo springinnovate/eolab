@@ -463,8 +463,10 @@ export class AnnotationController {
             },
             createState: () => layer,
             createLayer: () => rendering,
-            snapshot: () => ({ datasetKind: "annotation", typeLabel: this.shared.has(layer.id) ? "Shared drawing" : "Drawing",
+            snapshot: () => ({ datasetKind: "annotation", collaborativeDrawing: this.shared.has(layer.id),
+                typeLabel: this.shared.has(layer.id) ? "Shared drawing" : "Drawing",
                 legend: this.layerLegend(layer),
+                requestRemoval: remove => controls.requestRemoval(remove),
                 canFilter: true, detailsControl: controls.edit, primaryControl: controls.cardActions,
                 filterActive: layer.filter.enabled && !!layer.filter.rules.length,
                 filterStatus: this.clearedFilterLayerIds.has(layer.id) ? "Saved filter cleared—all polygons included" : (layer.filter.enabled && layer.filter.rules.length)
@@ -499,7 +501,7 @@ export class AnnotationController {
                 this.refreshInspection();
                 this.save();
             },
-            opacityChanged: (_record, opacity) => { layer.opacity = opacity; controls.opacity.value = opacity; this.refreshInspection(); this.save(); },
+            opacityChanged: (_record, opacity) => { layer.opacity = opacity; controls.showOpacity(opacity); this.refreshInspection(); this.save(); },
             copyLayerForUndo: () => {
                 if (this.model.draft?.layerId === layer.id) throw new Error("Save or cancel the current polygon before removing this layer.");
                 const snapshot = structuredClone(layer);

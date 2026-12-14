@@ -309,7 +309,7 @@ class HabitatSetupSession {
         try {
             await this.addAreaToMap(state.selectedSelection, abort.signal);
             if (!abort.signal.aborted) state.mapMessage = needsSourceLayerForSelection(state.selectedSelection.filter)
-                ? "Zoomed to the selection. Map layers includes the entire layer."
+                ? "Zoomed to the selection. The whole layer is in Map layers."
                 : "";
         } catch (error) {
             if (!abort.signal.aborted) state.mapMessage = `Could not show this area on the map. ${error.message}`;

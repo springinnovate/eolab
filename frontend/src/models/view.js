@@ -1,10 +1,11 @@
 /** Present data tools, their editable setup and one run's results in Analysis. */
 import { interpolationLabels } from "../habitat-interpolation.js";
+import { describePolygonScope } from "../selected-area.js";
 import { savedVectorLayerName } from "./vector-input.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { processingDownloadUrl } from "../processing/api.js";
 import { describeCompletionEstimate, describeModelProgress, describeStageCounts } from "../processing/presentation.js";
-import { renderModelResult, updateModelFileActions, describeAreaStatistic } from "./result-view.js";
+import { renderModelResult, updateModelFileActions, describeAreaStatistic, describeSeriesCalculation } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
 import { buildOutputNames } from "./output-names.js";
@@ -12,6 +13,9 @@ import { getModelSetupIntegration } from "./model-setup.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { buildToolIntroduction, groupToolChoices, toolDiagram } from "./tool-library.js";
 import { describeTemporalInterval, describeTemporalReduction, describeTemporalResult } from "./temporal-inputs.js";
+
+const UPLOADED_REFERENCE_RULE = "1 marks a reference site. 0 and NoData exclude a cell.";
+const CATALOG_REFERENCE_RULE = "Nonzero cells inside the analysis area are reference sites, including negative values. Excludes NoData and nonfinite values.";
 
 /** Show the creation time in the timezone captured when this run was started.
  * @param {Object} job Model run with its fixed naming timestamp.
@@ -24,19 +28,21 @@ function formatModelRunCreatedTime(job) {
 /** Describe the explicit area shown in setup and saved run details.
  * @param {Object|null} area Model area descriptor.
  * @param {Object<string,string>} [names] Original names of retained vector inputs.
+ * @param {string} [areaMode] Live setup choice when a sampling box is represented by bounds.
  * @return {string} Source, bounds rounded to four decimal places, or predicate description.
  */
-export function describeModelArea(area, names) {
+export function describeModelArea(area, names, areaMode) {
     if (!area) return "No analysis area selected.";
     if (area.kind === "wholeRaster") return "Entire raster";
     if (area.kind === "samplingBox") return `Sampling box · ${area.samplingBox.sideLengthKm} × ${area.samplingBox.sideLengthKm} km · center ${area.samplingBox.center.latitude.toFixed(4)}°, ${area.samplingBox.center.longitude.toFixed(4)}°`;
     if (area.kind === "selectedArea") {
         const b = Object.fromEntries(Object.entries(area.selectedBounds).map(([key, value]) =>
             [key, Number.isFinite(value) ? value.toFixed(4) : "—"]));
-        return `Sampling box · W ${b.west}°, S ${b.south}°, E ${b.east}°, N ${b.north}°`;
+        const label = areaMode === "samplingArea" ? "Sampling box" : "Visible map area";
+        return `${label} · W ${b.west}°, S ${b.south}°, E ${b.east}°, N ${b.north}°`;
     }
     if (area.kind === "catalogSelection") return `${savedVectorLayerName(area.selection, names)} · ${describeModelFilter(area.selection.filter, names)}`;
-    return "Saved polygon selection";
+    return "Drawn polygons";
 }
 
 /** Keep a missing raster visible only in the field that selected it.
@@ -47,6 +53,15 @@ export function describeModelArea(area, names) {
 function rasterChoicesForField(sources, selected) {
     if (!selected || sources.some(source => modelSourceKey(source) === modelSourceKey(selected))) return sources;
     return [...sources, {...selected, available: false}];
+}
+
+/** Identify an uploaded mask even when its name is no longer available to this browser.
+ * @param {Object} source Uploaded raster in the saved invocation.
+ * @param {Map<string,string>} [names] Current browser-owned mask names.
+ * @return {string} File name or a short file reference for a missing name.
+ */
+function savedMaskName(source, names) {
+    return names?.get(source.uploadId) ?? `Mask ending in ${source.uploadId.slice(-8)} (name unavailable)`;
 }
 
 /** Describe a saved raster using its Catalog identity, private upload origin or completed-run label.
@@ -261,9 +276,7 @@ export class ModelsView {
         group.append(sourceOrigin);
         const maskGroup = this.element("div", "", "models-vector");
         const rasterReason = this.element("p", "", "models-help"); rasterReason.id = `models-${name}-raster-reason`;
-        const maskHint = this.element("p", references
-            ? "Nonzero cells inside the analysis area are reference sites, including negative values. Excludes NoData and nonfinite values. Uses the nearest neighboring cell."
-            : "Flow starts in valid cells greater than zero.", "models-help");
+        const maskHint = this.element("p", references ? "" : "Flow starts in valid cells greater than zero.", "models-help");
         maskHint.id = `models-${name}-raster-help`;
         maskGroup.append(rasterReason, maskHint);
         maskGroup.hidden = true; group.append(maskGroup);
@@ -426,12 +439,13 @@ export class ModelsView {
         if (!usesRasterOrVector) areaChoices.push({value: "viewport", label: "Visible map area"}, {value: "samplingArea", label: "Sampling box"});
         if (modelSupportsArea(input.type, {kind: "wholeRaster"})) areaChoices.splice(1, 0, {value: "whole", label: "Entire raster"});
         if (value.capturedArea?.kind === "polygonArea" && value.areaOrigin === "map" && modelSupportsArea(input.type, value.capturedArea)) {
-            areaChoices.push({value: "mapPolygons", label: "Polygons selected on map"});
+            areaChoices.push({value: "mapPolygons", label: "Drawn polygons"});
         }
         if (value.capturedArea && value.capturedArea.kind !== "wholeRaster" &&
             (value.areaOrigin === "run" || value.capturedArea.kind === "catalogSelection")) {
             const originalLabel = references && value.capturedArea.kind === "polygonArea" ? "Reference sites from original run" : "Area from original run";
-            areaChoices.push({value: "captured", label: value.areaOrigin === "run" ? originalLabel : "Selected features"});
+            const label = value.areaOrigin === "run" ? originalLabel : describePolygonScope(value.capturedArea.selection.filter);
+            areaChoices.push({value: "captured", label});
         }
         areaChoices.push(...value.vectors.map(source => ({value: `vector:${source.key}`, label: `${source.label} · Polygons`,
             group: source.originLabels?.group})));
@@ -448,6 +462,10 @@ export class ModelsView {
         this.options(controls.source, areaChoices, selected);
         const rasterActive = usesRasterOrVector && value.areaMode === "raster";
         controls.maskGroup.hidden = !rasterActive;
+        if (references && rasterActive) {
+            const rule = maskRaster?.kind === "uploadedRaster" ? UPLOADED_REFERENCE_RULE : CATALOG_REFERENCE_RULE;
+            controls.maskHint.textContent = rule + " Uses the nearest neighboring cell.";
+        }
         const selectedVector = value.areaMode === "vector" ? value.vectors.find(source => source.key === value.vectorKey) : null;
         controls.sourceOrigin.textContent = selectedVector?.originLabels?.label ?? "";
         controls.sourceOrigin.hidden = !controls.sourceOrigin.textContent;
@@ -459,7 +477,7 @@ export class ModelsView {
         controls.mapHelp.hidden = !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
         let capturedHelp = "Uses the original area even if you move the map.";
         if (value.capturedArea?.kind === "polygonArea") {
-            capturedHelp = "Choose new polygons if the originals have expired.";
+            capturedHelp = "Choose the drawing again if its polygons have expired.";
         } else if (value.capturedArea?.kind === "catalogSelection") {
             capturedHelp = value.areaOrigin === "run"
                 ? "Choose the layer again to use its current filter."
@@ -468,7 +486,7 @@ export class ModelsView {
         controls.mapHelp.textContent = ({
             viewport: `Uses the area visible when you choose ${runLabel}.`,
             samplingArea: `Click the map in Raster histogram to move the box. ${runLabel} uses its latest size and position.`,
-            mapPolygons: `Uses the polygons selected on the map when you choose ${runLabel}.`,
+            mapPolygons: `Uses the drawn polygons that match the layer’s filter when you choose ${runLabel}.`,
             captured: capturedHelp,
         })[value.areaMode] ?? "";
         const vectorSource = value.vectors.find(source => source.key === value.vectorKey);
@@ -485,7 +503,7 @@ export class ModelsView {
         const wholeRaster = value.areaMode === "whole" && value.area?.kind === "wholeRaster";
         const needsVector = value.areaMode === "vector" && !vectorSource;
         controls.areaDescription.textContent = value.selectionError || (needsVector ? "" :
-            `${describeModelArea(value.area)}${value.areaMode === "captured" ? ` · ${value.areaDescription}` : ""}`);
+            `${describeModelArea(value.area, undefined, value.areaMode)}${value.areaMode === "captured" ? ` · ${value.areaDescription}` : ""}`);
         controls.areaDescription.hidden = !controls.areaDescription.textContent || value.areaMode === "vector" && Boolean(vectorSource) ||
             usesRasterOrVector && value.areaMode === "raster" || wholeRaster && !value.selectionError;
         const areaReady = usesRasterOrVector && value.areaMode === "raster" ? rasterReady : Boolean(value.area);
@@ -657,7 +675,7 @@ export class ModelsView {
         r.remove.disabled = Boolean(state.actionBusy);
         r.confirmation.hidden = !job || job.status === "deleted" || state.deleteConfirmation !== job.jobId;
         r.deletion.hidden = r.remove.hidden && r.confirmation.hidden;
-        r.warning.textContent = `Delete “${job?.label ?? "this run"}” and all its result files? Its outputs will be removed from the map. You can undo this for 30 seconds.`;
+        r.warning.textContent = `Delete “${job?.label ?? "this run"}” and all its result files? Its outputs will be removed from the map. You can undo this for 4 seconds.`;
         r.confirmation.setAttribute("aria-busy", String(Boolean(state.actionBusy)));
         r.confirm.textContent = state.actionBusy ? "Deleting…" : "Delete run and results";
         r.confirm.disabled = Boolean(state.actionBusy); r.keep.disabled = Boolean(state.actionBusy);
@@ -697,15 +715,33 @@ export class ModelsView {
         r.expiry.textContent = job ? "Clearing this browser’s cookies removes your access." +
             (job.expiresAt ? ` ${sameExpiry ? "Results and inputs" : "Results"} expire ${new Date(job.expiresAt).toLocaleString()}.` : "") +
             (job.metadataExpiresAt && !sameExpiry ? ` Inputs expire ${new Date(job.metadataExpiresAt).toLocaleString()}.` : "") : "";
-        if (invocation && (r.invocation !== invocation || r.datasetLabels !== state.habitatDatasetLabels)) {
+        if (invocation && (r.invocation !== invocation || r.datasetLabels !== state.habitatDatasetLabels || r.maskNames !== state.maskNames)) {
+            r.maskNames = state.maskNames;
             r.invocation = invocation; r.datasetLabels = state.habitatDatasetLabels;
             const list = this.element("dl");
             const integration = this.getSetupIntegration(invocation.model.definition);
-            for (const [name, input] of Object.entries(invocation.model.definition.inputs)) {
+            const definitions = Object.entries(invocation.model.definition.inputs);
+            const metricsName = definitions.find(([, input]) => input.type === "temporal_stack_metrics")?.[0];
+            const metrics = metricsName && invocation.inputs[metricsName];
+            const point = metrics?.pixelPoint;
+            const pixelOnly = point && metrics.calculations.every(({expression}) =>
+                !/\b(?:count|sum|mean|stdev|min|max|areaha)\s*\(/.test(expression));
+            for (const [name, input] of definitions) {
                 const value = invocation.inputs[name];
                 const owned = integration?.describeInput?.(invocation, name);
                 if (owned != null) {
                     for (const row of owned) list.append(this.element("dt", row.label), this.element("dd", row.value));
+                    continue;
+                }
+                if (pixelOnly && input.type === "summary_area") continue;
+                if (input.type === "temporal_stack_metrics") {
+                    if (point) list.append(this.element("dt", "Clicked pixel"),
+                        this.element("dd", `latitude ${point.latitude}°, longitude ${point.longitude}°`));
+                    for (const calculation of value.calculations) {
+                        const label = describeSeriesCalculation(calculation);
+                        list.append(this.element("dt", "Statistic"), this.element("dd", label === calculation.expression
+                            ? label : `${label} · ${calculation.expression}`));
+                    }
                     continue;
                 }
                 if (input.type === "habitat_input_map") {
@@ -736,14 +772,17 @@ export class ModelsView {
                     }
                     for (const [role, label] of [["predictors", "Predictor"], ["responses", "Observed response"]]) {
                         for (const row of value[role]) list.append(this.element("dt", `${label}: ${row.name}${role === "predictors" && row.name === value.categoricalPredictor ? " (categorical)" : ""}`),
-                            this.element("dd", describeModelRaster(row.source, state.runs)));
+                            this.element("dd", row.source.kind === "uploadedRaster" ? savedMaskName(row.source, state.maskNames) : describeModelRaster(row.source, state.runs)));
                     }
                     continue;
                 }
                 const handler = getModelInputHandler(input);
-                const description = handler ? handler.describe(value, input, {describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames}) :
+                const description = handler ? handler.describe(value, input, {
+                    describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames,
+                    describeRaster: source => source.kind === "uploadedRaster" ? savedMaskName(source, state.maskNames) : describeModelRaster(source, state.runs),
+                }) :
                     input.type === "optional_raster" ? value ? describeModelRaster(value, state.runs) : "None" :
-                    input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · valid finite non-zero cells` :
+                    input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · ${value.source.kind === "uploadedRaster" ? UPLOADED_REFERENCE_RULE : CATALOG_REFERENCE_RULE}` :
                         describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value, invocation.vectorInputNames) :
                     input.type === "mask_source" && value.kind === "raster" ?
                     `${describeModelRaster(value.source, state.runs)} · valid cells greater than zero` :
@@ -751,7 +790,9 @@ export class ModelsView {
                         input.type === "temporal_interval" ? describeTemporalInterval(value) :
                             input.type === "temporal_reduction" ? describeTemporalReduction(value) :
                                 input.type === "area_statistic" ? describeAreaStatistic(value) : describeModelArea(value, invocation.vectorInputNames);
-                list.append(this.element("dt", input.label), this.element("dd", description));
+                const raster = value?.kind === "raster" ? value.source : value;
+                const label = raster?.kind === "uploadedRaster" ? `${input.label} · ${savedMaskName(raster, state.maskNames)}` : input.label;
+                list.append(this.element("dt", label), this.element("dd", description));
             }
             for (const [name, parameter] of Object.entries(invocation.model.definition.parameters)) {
                 const value = invocation.parameters[name];
@@ -788,14 +829,14 @@ export class ModelsView {
                 message.setAttribute("role", "status");
                 const actions = this.element("div", "", "models-delete-actions");
                 const undo = this.button("Undo", () => this.handlers.onUndoDelete(deletion.jobId), "models-action");
-                const dismiss = this.button("Dismiss", () => this.handlers.onDismissDelete(deletion.jobId), "models-action");
+                const dismiss = this.button("Delete permanently", () => this.handlers.onDismissDelete(deletion.jobId), "models-action");
                 undo.setAttribute("aria-label", `Undo deletion of ${deletion.label}`);
-                dismiss.setAttribute("aria-label", `Dismiss Undo for ${deletion.label}`);
+                dismiss.setAttribute("aria-label", `Delete permanently: ${deletion.label}`);
                 actions.append(undo, dismiss); root.append(message, actions);
                 notice = {root, message, undo, dismiss}; this.deletionNotices.set(deletion.deletionId, notice);
                 this.elements.deletions.append(root);
             }
-            const message = `“${deletion.label}” deleted. You have 30 seconds to undo.${deletion.busy ? " Updating…" : ""}`;
+            const message = `“${deletion.label}” deleted. Undo until ${new Date(deletion.expiresAt).toLocaleTimeString()}.${deletion.busy ? " Updating…" : ""}`;
             if (notice.message.textContent !== message) notice.message.textContent = message;
             notice.root.setAttribute("aria-busy", String(Boolean(deletion.busy)));
             notice.undo.disabled = deletion.busy; notice.dismiss.disabled = deletion.busy;
@@ -926,7 +967,7 @@ export class ModelsView {
         retry.setAttribute("aria-disabled", String(state.submitting));
         if (!state.submitting) retry.hidden = !state.pending;
         const message = wait?.message ?? (state.pending
-            ? `Couldn’t confirm whether “${state.pending.label}” started. Check run uses the same inputs.` : "");
+            ? `Couldn’t confirm whether “${state.pending.label}” started. Check run resends the same inputs. It opens the existing run or starts it if the first request never arrived.` : "");
         if (status.textContent !== message) status.textContent = message;
 
         const elapsed = this.elements["submission-elapsed"];

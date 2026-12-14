@@ -80,6 +80,17 @@ export function describeAreaStatistic(statistic) {
     return AREA_STATISTIC_LABELS.get(statistic) ?? statistic;
 }
 
+/** Name a saved time-series calculation without displaying a generated column ID.
+ * @param {{label:string,expression:string}} calculation Saved column name and formula.
+ * @return {string} Custom name, preset label or the original expression.
+ */
+export function describeSeriesCalculation({label, expression}) {
+    if (!/^stat-\d+$/.test(label)) return describeAreaStatistic(label);
+    const preset = /^\s*(\w+)\s*\(\s*a\s*\)\s*$/.exec(expression)?.[1];
+    if (preset === "pixelValue") return "Pixel value";
+    return AREA_STATISTIC_LABELS.get(preset) ?? expression;
+}
+
 /** Build a time-series summary for the downloadable CSV without loading its rows.
  * @param {Object} result Time-series output with its saved calculations and coverage.
  * @param {(tag:string,text?:string,className?:string)=>HTMLElement} element Owning view's DOM element factory.
@@ -89,8 +100,11 @@ function timeSeriesCards(result, element) {
     const card = element("article", "", "models-result");
     const coverage = result.temporalCoverage;
     card.append(element("strong", result.label), element("span", result.filename, "models-name"));
-    for (const calculation of result.calculations)
-        card.append(element("span", `Statistic: ${describeAreaStatistic(calculation.label)}`), element("code", calculation.expression));
+    for (const calculation of result.calculations) {
+        const name = describeSeriesCalculation(calculation);
+        card.append(element("span", `Statistic: ${name}`));
+        if (name !== calculation.expression) card.append(element("code", calculation.expression));
+    }
     if (coverage.unit) card.append(element("span", `Units: ${coverage.unit}`));
     card.append(
         element("span", `Observations: ${coverage.observationCount.toLocaleString()}`),

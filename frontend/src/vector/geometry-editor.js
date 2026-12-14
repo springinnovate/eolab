@@ -49,7 +49,7 @@ export class PolygonGeometryEditor {
         this.status = this.document.createElement("p");
         this.status.setAttribute("role", "status");
         this.notice = this.document.createElement("p");
-        this.notice.textContent = "Each save creates a private copy in Your uploads for 7 days.";
+        this.notice.textContent = "Each save creates a new copy of the whole layer on the server for 7 days. Only this browser can open it in Your uploads.";
         this.error = this.document.createElement("p");
         this.error.className = "vector-geometry-error";
         this.error.setAttribute("role", "alert");

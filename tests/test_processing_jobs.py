@@ -311,7 +311,11 @@ def test_requested_statuses_are_complete_owned_and_independent_of_history(
     "whole,delay_history", [(False, False), (True, False), (False, True)]
 )
 def test_real_clip_worker_download_ranges_ownership_and_idempotency(
-    boundary: Any, tmp_path: Path, whole: bool, delay_history: bool
+    boundary: Any,
+    tmp_path: Path,
+    whole: bool,
+    delay_history: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exercise a complete native clip via PostgreSQL and real HTTP file delivery.
 
@@ -320,6 +324,7 @@ def test_real_clip_worker_download_ranges_ownership_and_idempotency(
         tmp_path: Download validation storage.
         whole: Request the full native grid instead of the fixture rectangle.
         delay_history: Deliver another tab's initial history headers after completion.
+        monkeypatch: Exercise both sides of the limit using the real GeoTIFF size.
     """
     client, worker, source, artifacts, app = boundary
     plan = {**SOURCE, "wholeRaster": True} if whole else clip_inputs(client)
@@ -377,6 +382,15 @@ def test_real_clip_worker_download_ranges_ownership_and_idempotency(
     assert provenance.status_code == 200
     assert provenance.json()["source"] == SOURCE
     assert str(source) not in provenance.text
+    limit = "eolab_app.processing.service.RASTER_DOWNLOAD_MAX_BYTES"
+    with monkeypatch.context() as limits:
+        limits.setattr(limit, len(complete.content))
+        assert client.get(url).content == complete.content
+        limits.setattr(limit, len(complete.content) - 1)
+        assert client.get(url).status_code == 413
+        assert client.get(url, headers={"Range": "bytes=0-1"}).status_code == 413
+        assert client.head(url).status_code == 413
+        assert client.get(ready["result"]["provenanceUrl"]).status_code == 200
     downloaded = tmp_path / "download.tif"
     downloaded.write_bytes(complete.content)
     with rasterio.open(downloaded) as raster:

@@ -109,6 +109,8 @@ test("range edits count available observations and automatically display the lat
     widget.setMapStatus({phase: "loading"}, new Map([["rain", {variable: "rain", range: {id: "1", label: "Mean"}}]]));
     assert.equal(controls.rangeState.textContent, "Drawing range…");
     assert.doesNotMatch(controls.rangeDetail.textContent, /still shows/);
+    drawn(times[0], {range: {id: "1", label: "mean value, 2021–2023"}, outsideViewport: true});
+    assert.equal(controls.rangeState.textContent, "Outside visible map area");
     drawn(times[0], {range: {id: "1", label: "mean value, 2021–2023"}});
     assert.equal(controls.rangeState.textContent, "On map");
     assert.equal(pinViews.summary.detail, "Mean value, 2021–2023");
@@ -553,7 +555,8 @@ test("five prepared frames play in order and closing the timeline cancels the qu
         }}, times);
     t.after(() => widget.destroy());
     drawn(jan[0], {outsideViewport: true});
-    assert.equal(controls.onDate.textContent, "Outside map area");
+    assert.equal(controls.onDate.textContent, "Outside visible map area");
+    assert.equal(controls.jump.getAttribute("aria-label"), "Jump to date. Outside visible map area");
     assert.equal(controls.play.disabled, false); assert.deepEqual(prepared, []);
     controls.play.dispatchEvent(new Event("click"));
     assert.deepEqual(prepared.map(frame => frame.time), times.slice(1, 6));

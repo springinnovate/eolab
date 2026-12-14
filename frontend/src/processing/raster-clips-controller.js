@@ -11,79 +11,53 @@ function copyClipRasterSource(source) {
     return labeledRasterSource(source, source.label);
 }
 
-/** Keep editable vector inputs unbound until the user prepares a download.
- * @param {Object|null|undefined} area Sampling selection.
- * @return {Readonly<Object>|null} Draft area, or null when no clipping area is selected.
- * @throws {TypeError|Error} If a selected rectangle or polygon reference is invalid.
- */
-function normalizeClipArea(area) {
-    if (area === null || area === undefined || ["wholeRaster", "wholeOverlap"].includes(area.kind)) return null;
-    if (area.kind === "catalogSelection") return area;
-    return normalizeClipSubmissionArea(area);
-}
-
 /** Offer only map selections the clip service can read alongside the captured viewport and full raster.
  * @param {Object|null} viewport Visible geographic area at the time the sheet opened.
  * @param {Object|null} selection Latest placed sampling box.
  * @return {{viewport:Object|null,whole:Object,box:Object|null,polygons:Object|null}} File area choices for a single map item.
  */
 function layerDownloadAreas(viewport, selection) {
-    return {viewport, whole: WHOLE_RASTER_SAMPLING_AREA,
-        box: ["selectedArea", "samplingBox"].includes(selection?.kind) ? selection : null,
+    return {viewport: viewport && normalizeClipSubmissionArea(viewport), whole: WHOLE_RASTER_SAMPLING_AREA,
+        box: ["selectedArea", "samplingBox"].includes(selection?.kind) ? normalizeClipSubmissionArea(selection) : null,
         polygons: null};
 }
 
-/** Retain clip state and show it only while the raster clip tool is active. */
+/** Retain each map layer’s download and recover the browser’s earlier requests. */
 export class RasterClipsController {
     /** Connect clip controls to the Processing API, job history and map area callbacks.
      * @param {Object} dependencies API clients, view, request storage and map callbacks.
      * @param {import("./api.js").ProcessingApiClient} dependencies.api Processing API client.
      * @param {ProcessingJobs} [dependencies.jobs] Shared session polling/history.
-     * @param {import("./raster-clips-view.js").RasterClipsView} dependencies.view Raster clip DOM adapter.
-     * @param {import("./raster-download-sheet.js").RasterDownloadSheet|null} [dependencies.layerView=null] Optional map-item presentation of the same clip workflow.
+     * @param {import("./raster-clips-view.js").RasterClipsView} dependencies.view Current and earlier job cards.
+     * @param {import("./raster-download-sheet.js").RasterDownloadSheet} dependencies.layerView Layer window and area choices.
      * @param {import("./pending-submission.js").PendingSubmissionStorage} dependencies.storage Pending-submission storage.
-     * @param {()=>{sources:Object[],area:Object|null}} dependencies.getContext Catalog sources and the presented area.
-     * @param {((area:Object|null)=>Object[])|null} [dependencies.getQuerySources=null] Composed default candidates; explicit raster choices remain available.
      * @param {(inputs:Object,onCaptured:(id:string)=>void,isCurrent:()=>boolean)=>(Promise<void>|undefined)} dependencies.bindVectorInputs Bind original vector sources before submission.
-     * @param {()=>void} dependencies.onOpen Opens the dock's raster clip tool.
-     * @param {()=>void} dependencies.onClose Closes that tool.
      * @param {Object} [dependencies.clock=globalThis] Timer provider.
      * @param {()=>string} [dependencies.requestId] Generates a unique idempotency key.
      */
-    constructor({ api, jobs, view, layerView = null, storage, getContext, getQuerySources = null, bindVectorInputs, onOpen, onClose,
+    constructor({ api, jobs, view, layerView, storage, bindVectorInputs,
         clock = globalThis, requestId = () => globalThis.crypto.randomUUID() }) {
-        Object.assign(this, { api, view, layerView, storage, getContext, getQuerySources, bindVectorInputs, onOpen, clock, requestId });
+        Object.assign(this, { api, view, layerView, storage, bindVectorInputs, requestId });
         this.layerDrafts = new Map();
         this.polygonChoices = [];
         this.layerKey = null;
         this.pendingDraft = null;
-        this.state = { sources: [], source: null, area: null, jobs: [], currentJobId: null, review: false,
+        this.state = { sources: [], jobs: [],
             message: "", jobMessage: "", pending: storage.read(),
             submitting: false, jobActions: new Set() };
         this.destroyed = false;
-        this.active = false;
         this.ownsJobs = !jobs;
         this.jobs = jobs ?? new ProcessingJobs(api, clock);
         this.unsubscribe = this.jobs.subscribe(store => {
             this.state.jobs = store.jobs.filter(job => job.operation === "raster.clip.v1");
-            if (!this.state.jobs.some(job => job.jobId === this.state.currentJobId && job.status !== "deleted")) {
-                this.state.currentJobId = this.state.jobs.find(job => job.status !== "deleted")?.jobId ?? null;
-            }
             this.state.jobMessage = store.error;
             this.render();
         });
         view.bind({
-            onOpen: () => this.open(), onClose,
-            onSource: (index) => this.selectSource(index),
-            onEditArea: () => this.editArea(),
-            onNew: () => this.open(null, this.getContext().area ?? null),
-            onShowJob: id => this.showJob(id),
-            onCreate: () => void this.submit(),
-            onRetrySubmission: () => void this.submit(),
             onCancel: (id) => void this.jobAction(id, "cancel"),
             onDelete: (id) => void this.jobAction(id, "delete"),
         });
-        layerView?.bind({
+        layerView.bind({
             onClose: focus => this.closeLayer(focus),
             onPolygonLayer: key => { const draft = this.layerDrafts.get(this.layerKey); draft.polygonKey = key; void this.readLayerPolygons(draft); },
             onChoice: choice => {
@@ -95,13 +69,12 @@ export class RasterClipsController {
                     this.render();
                 }
             },
-            onPrepare: () => this.submit(this.layerDrafts.get(this.layerKey)),
-            onCancel: () => this.jobAction(this.layerDrafts.get(this.layerKey).jobId, "cancel"),
+            onPrepare: () => this.submit(this.state.pending ? null : this.layerDrafts.get(this.layerKey)),
             onNew: () => {
                 const draft = this.layerDrafts.get(this.layerKey);
                 draft.jobId = null;
                 draft.message = "";
-                this.render();
+                this.updateLayerChoices(draft);
             },
         });
         this.render();
@@ -111,40 +84,6 @@ export class RasterClipsController {
     async start() {
         await this.refresh();
         if (this.state.pending) await this.submit();
-    }
-
-    /**
-     * Review explicit entry-point inputs, or resume the current owned download.
-     * Returning from area controls updates only unsubmitted intent. A pending
-     * submission always retains its original inputs and request key.
-     * @param {Object|null} [source=null] Original raster reference with the name of the chosen map view.
-     * @param {Object|null|undefined} [area] Explicit entry-point selection; undefined uses presented selection.
-     * @return {void}
-     * @throws {TypeError} If an explicit sampling descriptor violates the neutral area contract.
-     */
-    open(source = null, area) {
-        this.closeLayer(false);
-        if (!this.state.pending && !this.state.submitting) {
-            const context = this.getContext();
-            this.state.message = "";
-            this.state.sources = context.sources.map(copyClipRasterSource);
-            this.state.review = source !== null || area !== undefined || !!this.editingArea || !this.state.currentJobId;
-            if (this.state.review) {
-                this.state.area = normalizeClipArea(area === undefined ? context.area : area);
-                this.state.areaLabel = this.state.area && JSON.stringify(this.state.area) === JSON.stringify(this.formArea) ? this.formAreaLabel : "";
-                const fixed = source ?? (this.editingArea && this.sourceWasChosen ? this.state.source : null);
-                const chosen = fixed ?? (this.getQuerySources ? this.getQuerySources(this.state.area)[0] : this.state.sources[0]) ?? null;
-                this.sourceWasChosen = !!fixed;
-                if (chosen && !this.state.sources.some(item => item.label === chosen.label && rasterSourceKey(item) === rasterSourceKey(chosen))) {
-                    this.state.sources.unshift(copyClipRasterSource(chosen));
-                }
-                this.state.source = chosen ? copyClipRasterSource(chosen) : null;
-            }
-        }
-        this.editingArea = false;
-        this.active = true;
-        this.onOpen();
-        this.render();
     }
 
     /** Toggle the file sheet for a specific map view, including a renamed copy of the same source.
@@ -191,6 +130,7 @@ export class RasterClipsController {
      * @return {void}
      */
     syncLayerDownloads(layers) {
+        this.state.sources = layers.filter(layer => layer.source).map(layer => labeledRasterSource(layer.source, layer.label));
         if (!this.layerDrafts.size) return;
         const byKey = new Map(layers.map(layer => [layer.key, layer]));
         for (const [key, draft] of this.layerDrafts) {
@@ -268,61 +208,28 @@ export class RasterClipsController {
         if (!read.signal.aborted) this.render();
     }
 
-    /** Select one offered catalog source. @param {number} index Source option index. @return {void} */
-    selectSource(index) {
-        if (this.state.pending || this.state.submitting) return;
-        this.state.message = "";
-        this.state.source = this.state.sources[index] ?? null;
-        this.sourceWasChosen = this.state.source !== null;
-        this.render();
-    }
-
-    /** Open composed sampling controls for unsubmitted intent only. @return {void} */
-    editArea() {
-        if (this.state.pending || this.state.submitting) return;
-        this.editingArea = true;
-    }
-
-    /** Update the open map choices and Tools form after a shared sampling-area edit.
-     * Submitted jobs and uncertain submissions retain their original inputs.
-     * @param {Readonly<Object>|null} area Validated, immutable map box or polygon selection; null clears it.
-     * @param {string} [label] Selected layer and feature count for the form.
+    /** Refresh an unsubmitted area when the user places a sampling box.
+     * @param {Readonly<Object>} area The latest map sampling box.
      * @return {void}
+     * @throws {TypeError} If the supplied rectangle is invalid.
      */
-    setSelection(area, label = "") {
-        this.formArea = area;
-        this.formAreaLabel = label;
-        if (this.state.pending || this.state.submitting) return;
+    setSamplingBox(area) {
         const draft = this.layerDrafts.get(this.layerKey);
-        if (draft && !draft.jobId && ["selectedArea", "samplingBox"].includes(area?.kind)) draft.areas.box = area;
-        if (this.active && this.state.review) { this.state.area = area; this.state.areaLabel = label; }
-        if (draft || this.active && this.state.review) this.render();
-    }
-
-    /** Inspect one owned download without changing submitted inputs or dispatching work.
-     * @param {string} id Owned clip job selected from the current listing.
-     * @return {void}
-     */
-    showJob(id) {
-        if (this.state.pending || this.state.submitting || !this.state.jobs.some(job => job.jobId === id && job.status !== "deleted")) return;
-        this.state.currentJobId = id;
-        this.state.review = false;
-        this.state.message = "";
+        if (!draft || draft.jobId || this.state.pending || this.state.submitting) return;
+        draft.areas.box = normalizeClipSubmissionArea(area);
         this.render();
-        this.view.focusCurrent?.();
     }
 
     /** Prepare one GeoTIFF, retaining the captured inputs and retry key across dismissal or reload.
-     * @param {Object|null} [layerDraft=null] The originating map item's draft, or null for the Tools form and session recovery.
+     * @param {Object|null} [layerDraft=null] The chosen map layer, or null to check a saved request.
      * @return {Promise<void>} Acceptance or recoverable error.
      */
     async submit(layerDraft = null) {
         if (this.state.submitting || this.destroyed) return;
-        if (layerDraft && this.state.pending && layerDraft !== this.pendingDraft) return;
         const owner = this.pendingDraft ?? layerDraft;
-        const source = layerDraft ? layerDraft.source : this.state.source;
-        const area = layerDraft ? layerDraft.areas[layerDraft.choice] : this.state.area;
-        if (!this.state.pending && (!source || !area)) return;
+        const source = layerDraft?.source;
+        const area = layerDraft?.areas[layerDraft.choice];
+        if (!this.state.pending && (!source || !area || layerDraft.jobId)) return;
         const attachmentIds = this.state.pending?.attachmentIds ?? [];
         this.state.submitting = true;
         if (owner) owner.message = "";
@@ -349,8 +256,6 @@ export class RasterClipsController {
             }
             const job = await this.api.submitClip(this.state.pending);
             if (this.pendingDraft) this.pendingDraft.jobId = job.jobId;
-            this.state.currentJobId = job.jobId;
-            this.state.review = false;
             this.jobs.accept(job);
             this.storage.clear();
             this.state.pending = null;
@@ -369,6 +274,7 @@ export class RasterClipsController {
             }
         } finally {
             if (owner) owner.message = this.state.message;
+            else if (!this.state.pending && this.state.message) this.state.jobMessage = this.state.message;
             this.state.submitting = false;
             if (!this.state.pending) {
                 for (const id of attachmentIds) void this.api.discardVectorInput(id).catch(() => {});
@@ -399,27 +305,17 @@ export class RasterClipsController {
         finally { this.state.jobActions.delete(id); this.render(); }
     }
 
-    /**
-     * Show the latest retained clip state when the dock activates this tool.
-     * Closing it leaves accepted jobs and uncertain-submission recovery intact.
-     * @param {boolean} active Whether the raster clip tool is visible.
+    /** Update the open layer window and its session history without reopening a closed window.
      * @return {void}
      */
-    setActive(active) {
-        if (this.active === active) return;
-        this.active = active;
-        this.render();
-    }
-
-    /** Refresh the visible download presentations from the same session jobs and submission state. @return {void} */
     render() {
         if (this.destroyed) return;
-        if (this.active) this.view.render(this.state);
         const draft = this.layerDrafts.get(this.layerKey);
-        if (draft) this.layerView.render(draft, this.state.jobs.find(job => job.jobId === draft.jobId) ?? null, {
-            pending: this.pendingDraft === draft ? this.state.pending : null,
-            blocked: !!this.state.pending && this.pendingDraft !== draft, submitting: this.state.submitting,
-            cancelling: this.state.jobActions.has(draft.jobId),
+        if (!draft) return;
+        const current = this.state.jobs.find(job => job.jobId === draft.jobId && job.status !== "deleted");
+        this.view.render(this.state, current);
+        this.layerView.render(draft, current, {
+            pending: this.state.pending, submitting: this.state.submitting,
             error: draft.message || this.state.jobMessage,
         });
     }
@@ -430,8 +326,7 @@ export class RasterClipsController {
         this.destroyed = true;
         this.state.message = "";
         this.unsubscribe();
-        if (this.ownsJobs) this.jobs.destroy();
-        this.view.unbind();
+        this.layerView.destroy();
         this.layerView?.destroy();
     }
 }

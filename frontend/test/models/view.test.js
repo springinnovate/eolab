@@ -4,7 +4,7 @@ import { ModelsView } from "../../src/models/view.js";
 import { describeModelProgress } from "../../src/processing/presentation.js";
 import { captureModelSubmission, createModelDraft, modelSourceKey } from "../../src/models/inputs.js";
 import { SUMMARY_MARKUP, SummaryControlDocument } from "../../test-support/processing/summary-document.js";
-import { model, raster, area, invocation, job, clipModel, clipResult, statisticsResult, seriesModel, timeSeriesResult, fileManifest } from "../../test-support/models/fixtures.js";
+import { model, raster, area, selection, invocation, job, clipModel, clipResult, statisticsResult, seriesModel, timeSeriesResult, fileManifest } from "../../test-support/models/fixtures.js";
 
 /** Render the actual Models view over current application markup.
  * @return {Object} View, document, mutable state and action log.
@@ -119,6 +119,8 @@ test("separate Undo offers retain full names, action identity and the other noti
     const h = fixture(), first = {jobId: "1".repeat(32), deletionId: "d".repeat(32),
         label: "Downstream beneficiaries for the full watershed and coastal communities · 2026_10_08_00_00_00"};
     const second = {jobId: "2".repeat(32), deletionId: "e".repeat(32), label: "Cuba population · 2026_10_08_00_00_01"};
+    const expiresAt = new Date(Date.now() + 1200).toISOString();
+    first.expiresAt = second.expiresAt = expiresAt;
     h.state.deletions = [first, second]; h.view.render(h.state);
     const firstNotice = h.view.deletionNotices.get(first.deletionId), secondNotice = h.view.deletionNotices.get(second.deletionId);
     assert.equal(h.view.elements.deletions.children.length, 2);
@@ -126,7 +128,9 @@ test("separate Undo offers retain full names, action identity and the other noti
         assert.ok(notice.root.children[0].textContent.includes(deletion.label));
         assert.equal(notice.root.children[0].getAttribute("role"), "status");
         assert.equal(notice.undo.getAttribute("aria-label"), `Undo deletion of ${deletion.label}`);
-        assert.equal(notice.dismiss.getAttribute("aria-label"), `Dismiss Undo for ${deletion.label}`);
+        assert.ok(notice.message.textContent.includes(new Date(expiresAt).toLocaleTimeString()));
+        assert.equal(notice.dismiss.textContent, "Delete permanently");
+        assert.equal(notice.dismiss.getAttribute("aria-label"), `Delete permanently: ${deletion.label}`);
     }
     secondNotice.undo.focus(); h.view.render(h.state);
     assert.equal(h.view.deletionNotices.get(second.deletionId).undo, secondNotice.undo);
@@ -424,6 +428,7 @@ test("run renewal and deletion have explicit scope, confirmation and busy feedba
     assert.ok(h.view.run.warning.textContent.includes(ready.label));
     assert.match(h.view.run.warning.textContent, /all its result files/);
     assert.match(h.view.run.warning.textContent, /removed from the map/);
+    assert.match(h.view.run.warning.textContent, /undo this for 4 seconds/);
     assert.equal(h.view.run.remove.hidden, true); assert.equal(h.view.run.confirmation.hidden, false);
     assert.equal(h.state.runs[0], ready);
     h.view.focusDeleteConfirmation(); assert.equal(h.doc.activeElement, h.view.run.keep);
@@ -746,7 +751,24 @@ test("area choices use histogram terminology and follow the map without Update c
     h.state.draft.inputs.area.areaMode = "viewport"; h.state.draft.inputs.area.area = area; h.view.render(h.state);
     assert.equal(h.view.setup.run.disabled, false); assert.match(h.view.setup.inputs.area.mapHelp.textContent, /visible when you choose Run tool/);
     assert.equal(h.view.setup.inputs.area.areaDescription.hidden, false);
+    assert.match(h.view.setup.inputs.area.areaDescription.textContent, /^Visible map area · W 0\.0000°/);
     h.state.draft.inputs.area.area = null; h.view.render(h.state); assert.equal(h.view.setup.run.disabled, true);
+    for (const [filter, label] of [
+        [selection.filter, "Matching features"],
+        [{...selection.filter, enabled: false}, "Whole layer"],
+        [{...selection.filter, lasso: {type: "Polygon", coordinates: [[[0, 0], [0, 1], [1, 1], [0, 0]]]}}, "Selected polygons"],
+    ]) {
+        const area = {kind: "catalogSelection", catalogSelection: {...selection, filter}};
+        h.state.draft = createModelDraft(model, {rasters: [raster], area}, "polygon-source");
+        h.view.render(h.state);
+        assert.equal(labels().at(-1), label);
+    }
+
+    const drawing = {kind: "polygonArea", polygonArea: {id: "a".repeat(32), sha256: "b".repeat(64)}};
+    h.state.draft = createModelDraft(model, {rasters: [raster], area: drawing}, "drawn-polygons");
+    h.view.render(h.state);
+    assert.ok(labels().includes("Drawn polygons"));
+    assert.equal(h.view.setup.inputs.area.areaDescription.textContent, "Drawn polygons");
 });
 
 
@@ -825,6 +847,10 @@ test("clip setup shows supported areas and no summary formula", () => {
     const h = fixture(); h.state.draft = createModelDraft(clipModel, {rasters: [raster], area}, "clip"); h.view.render(h.state);
     assert.deepEqual(h.view.setup.inputs.area.source.children.map(option => option.textContent), ["Choose an area…", "Visible map area", "Sampling box"]);
     assert.deepEqual(h.view.setup.parameters, {}); assert.equal(h.view.setup.run.disabled, false);
+    const installed = {...clipModel, version: "1.1.0"};
+    h.state.draft = createModelDraft(installed, {rasters: [raster], area}, "installed-clip");
+    h.view.render(h.state);
+    assert.match(h.view.setup.introduction.root.querySelector("p").textContent, /visible map area, a sampling box or selected polygons/);
 });
 
 test("clip results offer a GeoTIFF with dimensions and expire correctly", () => {
@@ -847,6 +873,30 @@ test("result cards use captured YAML labels for unfamiliar models", () => {
         h.view.render(h.state);
         const first = h.view.run.result.children[0];
         assert.equal(output.kind === "statistics" ? first.textContent : first.children[0].textContent, "Habitat output <script>");
+    }
+});
+
+test("time-series history distinguishes a clicked pixel from mixed area calculations", () => {
+    for (const mixed of [false, true]) {
+        const h = fixture();
+        const calculations = [{label: "stat-1", expression: "pixelValue(a)"}];
+        if (mixed) calculations.push({label: "stat-2", expression: "mean(a)"});
+        const model = {...seriesModel, inputs: {area: {type: "summary_area", label: "Analysis area"},
+            metrics: {type: "temporal_stack_metrics", label: "Statistics and clicked point"}}};
+        const run = job({model, status: "ready", expiresAt: "2099-01-01T00:00:00Z", result: {...timeSeriesResult, calculations}});
+        Object.assign(h.state, {page: "run", selectedRun: run.jobId, runs: [run],
+            invocation: {model: {...model, definition: model}, parameters: {}, inputs: {
+                area: {kind: "wholeRaster"}, metrics: {calculations, pixelPoint: {longitude: -63, latitude: -4}},
+            }}});
+        h.view.render(h.state);
+        const inputs = h.view.run.inputsBody.children[0].children.map(node => node.textContent).join(" ");
+        assert.match(inputs, /Clicked pixel.*latitude -4°.*longitude -63°/);
+        assert.match(inputs, /Pixel value/);
+        assert.doesNotMatch(inputs, /Saved polygon selection|stat-1/);
+        assert.equal(inputs.includes("Entire raster"), mixed);
+        const labels = h.view.run.result.children[0].children.map(node => node.textContent);
+        assert.ok(labels.includes("Statistic: Pixel value"));
+        assert.equal(labels.includes("Statistic: Mean"), mixed);
     }
 });
 

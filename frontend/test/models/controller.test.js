@@ -314,6 +314,39 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     assert.equal(h.submitted.length, 0);
 });
 
+test("saved formulas distinguish reversed bindings and masks no longer on the map", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const first = {kind: "uploadedRaster", uploadId: "75bdc2b7-dcc1-420a-b9b1-ed9db35e789d"};
+    const second = {kind: "uploadedRaster", uploadId: "a2bdc2b7-dcc1-420a-b9b1-ed9db35e7881"};
+    const dataset = {collectionId: "canopy", itemId: "canopy-2020"};
+    const definition = {...model, parameters: {}, inputs: {calculation: {type: "raster_formula", label: "Input rasters"},
+        mask: {type: "optional_raster", label: "Output mask"}}};
+    const saved = {model: {...definition, definition}, parameters: {}, inputs: {
+        calculation: {expression: "b - a", grid: {kind: "match", alias: "a"}, layers: [
+            {alias: "a", source: dataset, resampling: "nearest"}, {alias: "b", source: first, resampling: "mean"}]},
+        mask: second}};
+    const h = fixture({readModelInvocation: async () => structuredClone(saved)}, view, {
+        listUploads: async () => ({uploads: [{...first, kind: "raster", id: first.uploadId, name: "Wetlands"},
+            {...second, kind: "raster", id: second.uploadId, name: "Forests"}]}),
+    });
+    t.after(() => h.controller.destroy());
+    const summary = async () => {
+        await h.controller.showRun(job().jobId);
+        await new Promise(resolve => setImmediate(resolve));
+        return view.run.inputsBody.children[0].children.map(node => node.textContent).join(" ");
+    };
+    const original = await summary();
+    assert.match(original, /b - a.*Match the grid of a.*a = canopy \/ canopy-2020.*b = Wetlands.*Output mask.*Forests/);
+    assert.ok(!original.includes(first.uploadId));
+    const [a, b] = saved.inputs.calculation.layers;
+    [a.source, b.source] = [b.source, a.source];
+    assert.match(await summary(), /a = Wetlands.*b = canopy \/ canopy-2020/);
+    h.controller.listUploads = async () => { throw new Error("Unavailable"); };
+    const missing = await summary();
+    assert.match(missing, /a = Mask ending in b35e789d.*Output mask.*Mask ending in b35e7881/);
+    assert.ok(!missing.includes("Wetlands"));
+});
+
 test("Raster calculator keeps formula aliases and captures the chosen output grid", async t => {
     const calculator = {...model, id: "raster-calculator", title: "Raster calculator", parameters: {},
         outputs: {raster: {source: "calculate.raster", role: "result", presentation: "map"}},
@@ -396,7 +429,8 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     const saved = structuredClone(h.submitted[0].inputs.calculation);
     saved.layers[0].resampling = "overview";
     const handler = getModelInputHandler(calculator.inputs.calculation);
-    assert.match(handler.describe(saved), /a \(Raster pyramid\)/);
+    const description = handler.describe(saved, calculator.inputs.calculation, {describeRaster: source => source.itemId});
+    assert.match(description, /a = population \(Raster pyramid\)/);
     const restored = handler.createDraft(calculator.inputs.calculation, h.context);
     handler.restore(restored, saved);
     editor.render(restored);
@@ -1313,7 +1347,7 @@ test("expired focused Undo notices return to visible list navigation", async t =
         let expireNotice;
         h.controller.clock.setTimeout = callback => { expireNotice = callback; return 1; };
         const deleted = job({status: "deleted", deletionUndo: {
-            deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 30000).toISOString(),
+            deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 4000).toISOString(),
         }});
         h.controller.rememberRun(deleted);
         h.controller.render();
@@ -1332,7 +1366,7 @@ test("expired focused Undo notices return to visible list navigation", async t =
 
 test("Undo restores its run and captured displays without extending expiry or changing the user's setup", async () => {
     const ready = job({status: "ready", expiresAt: "2099-01-01T00:00:00Z"});
-    const deletionUndo = {deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 30000).toISOString()};
+    const deletionUndo = {deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 4000).toISOString()};
     const deleted = {...ready, status: "deleted", updatedAt: "2098-01-01T00:00:00Z", deletionUndo};
     const restored = {...ready, updatedAt: "2098-01-01T00:00:01Z"};
     const requests = [], layers = [{key: "hidden", visible: false}, {key: "visible", opacity: 0.4}];
@@ -1354,7 +1388,7 @@ test("Undo restores its run and captured displays without extending expiry or ch
 });
 
 test("deletion notices survive reload, isolate dismissal, expire and retain retry on failure", async () => {
-    const deletionUndo = {deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 30000).toISOString()};
+    const deletionUndo = {deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 4000).toISOString()};
     const first = job({status: "deleted", deletionUndo}), second = {...first, jobId: "2".repeat(32),
         deletionUndo: {...deletionUndo, deletionId: "e".repeat(32)}};
     const h = fixture(); h.controller.rememberRun(first); h.controller.rememberRun(second);
@@ -1584,6 +1618,7 @@ test("run sending and uncertain recovery name the original request through reloa
     assert.equal(captured.label, "KAZA 2018");
     assert.equal(view.elements.error.textContent, "Connection lost");
     assert.match(view.elements["recovery-message"].textContent, /Couldn’t confirm whether “KAZA 2018” started/);
+    assert.match(view.elements["recovery-message"].textContent, /Check run resends the same inputs.*opens the existing run or starts it/);
     assert.equal(view.elements.recover.hidden, false);
     assert.match(SUMMARY_MARKUP, /id="models-recover"[^>]*>Check run</);
     h.controller.chooseModel(model); h.controller.editDraft({label: "Different draft"});
@@ -1946,6 +1981,8 @@ test("a raster summary opened for picked polygons submits the same original IDs 
     await h.controller.openForSelection(source, model.id);
     assert.equal(h.controller.state.page, "setup");
     assert.match(view.setup.inputs.area.areaDescription.textContent, /Basins · Point pick · 2 features/);
+    const selectedOption = view.setup.inputs.area.source.children.find(option => option.value === "captured");
+    assert.equal(selectedOption.textContent, "Selected polygons (2)");
 
     const replacement = {...selection, filter: {...selection.filter, featureIds: ["42"]}};
     source.selection.filter.featureIds = ["42"];
@@ -2423,7 +2460,7 @@ test("clip setup defaults to the visible map when the current area is unsupporte
     assert.deepEqual(captureModelSubmission(draft, "request").parameters, {});
     draft.inputs.area.area = {kind: "wholeRaster"}; assert.throws(() => captureModelSubmission(draft, "request"), /supported by this tool/);
     const unavailable = createModelDraft(clipModel, {rasters: [raster]}, "no-view");
-    assert.equal(unavailable.inputs.area.area, null); assert.match(unavailable.inputs.area.selectionError, /extent is unavailable/);
+    assert.equal(unavailable.inputs.area.area, null); assert.match(unavailable.inputs.area.selectionError, /visible map area is unavailable/);
 });
 
 test("clip run duplication preserves its exact area and has no summary parameter", async () => {

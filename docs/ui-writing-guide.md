@@ -64,16 +64,12 @@ when the format helps identify it.
 
 **Downloading a raster**
 
-- In **Map layers**, open a raster's **More actions** menu and choose
-  **Download**. The download window offers **Visible map area** (the area
-  in view when the window opened), **Entire raster**, **Sampling box** and
-  **Selected polygons**.
-- In **Choose a tool**, **Download raster** offers **Sampling box**,
-  **Entire raster** and **Polygon layer**.
-
-Both paths use **Prepare GeoTIFF** to start the work and **Download GeoTIFF**
-when the file is ready. **Entire raster** covers the full extent at the
-original resolution.
+In **Map layers**, open the raster’s **More actions** menu and choose
+**Download**. The area choices are **Visible map area** (the view when the
+window opened), **Entire raster**, **Sampling box** and **Selected polygons**.
+Choose **Prepare GeoTIFF**, then **Download GeoTIFF** when the file is ready.
+**Recent downloads** lists earlier requests. If the file exceeds 1 GB,
+use **Change area** to choose a smaller area.
 
 **Editing field labels**
 
@@ -154,7 +150,9 @@ show vector features for context. Only rasters count toward the total.
 ## Areas and selections
 
 Name the exact area whenever it changes the answer. Use **Drawn polygons**
-for shapes someone drew.
+for shapes someone drew. Keep the same name in setup, results, download
+history and accessible names. For example, a captured **Visible map area**
+keeps that name after the person moves the map.
 
 | Choice | What the calculation uses |
 | --- | --- |
@@ -295,7 +293,7 @@ the scope of a queue count.
 | **Download definition** · **Download run record** | Get the tool definition or the record of this particular run. |
 | **Cancel run** | Request that active work stop. |
 | **Keep for at least 7 days from today** | Give the minimum retention period and the day it counts from. |
-| **Delete run and results** | Delete one run and its files, including outputs on the map. Offer **Undo** for 30 seconds. |
+| **Delete run and results** | Delete one run and its files, including outputs on the map. Offer **Undo** for 4 seconds. |
 | **Delete my finished runs** | Explain permanent deletion for this browser session, including results on the map. Active runs continue. |
 
 During setup, **Run name** identifies the run. **Use tool name** fills in

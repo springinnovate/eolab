@@ -51,6 +51,12 @@ test("feature info scales a large viewport and click under the WMS limit", () =>
   assert.equal(url.searchParams.get("info_format"), "application/json");
   assert.equal(url.searchParams.get("propertyName"), "name,R2000,R2024");
   assert.equal(url.searchParams.has("vector_feature_bounds"), false);
+  assert.throws(() => buildVectorFeatureInfoUrl({
+    wmsUrl: "https://viewer.test/geoserver/eolab/wms",
+    publication: PUBLICATION,
+    propertyNames: PROPERTY_NAMES,
+    viewport: {...VIEWPORT, width: 0},
+  }), {name: "VectorFeatureInfoError", message: /visible map area/});
 });
 
 test("feature info accepts only a bounded GeoJSON FeatureCollection", async () => {
