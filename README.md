@@ -42,7 +42,9 @@ The right panel opens at **Choose a tool**. Select an inspection or analysis to 
 
 For a vector layer, choose **Categories** or **Numeric ranges** and select an attribute. Under **No value**, turn on **Style separately** to give features with missing values their own color in the legend.
 
-Use a color gradient for continuous measurements such as rainfall. A percentile stretch reveals differences when a few extreme values dominate. To show the map through dry areas on a flood-depth layer, use **+ Exact value** and set the opacity for `0` to 0%. Use **+ Range** to highlight an interval. For categories such as land-cover classes, you can import names and colors from CSV. [See the style editor.](docs/images/eolab-dynamic-styling.jpg)
+Use a color gradient for continuous measurements such as rainfall. In **Style raster**, click the gradient to add a color stop. Drag a marker to move it, or choose a value under **Color stops** to edit its value, color and opacity. **Add before** and **Add after** can extend the scale past either end. **Reset style** restores the three starting stops.
+
+A percentile stretch reveals differences when a few extreme values dominate. To show the map through dry areas on a flood-depth layer, use **+ Exact value** and set the opacity for `0` to 0%. Use **+ Range** to highlight an interval. For categories such as land-cover classes, you can import names and colors from CSV. [See the style editor.](docs/images/eolab-dynamic-styling.jpg)
 
 </details>
 
@@ -178,7 +180,9 @@ At each location, Heat map counts matches among the included rasters that have d
 
 Adjust **Minimum matches** to set the fewest matches to show. Zero includes locations with data but no matches. The right end requires every included raster to match. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts automatically. The previous result stays in color until the first new tile arrives. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
 
-If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to restore the ordinary map and unlock the data panel.
+Opening **Heat map** switches the map to **Pan map**. The lasso outline and highlights disappear. Your selection is kept and does not limit the heat map to those features.
+
+If you hide the controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to see your selection again, change data layers or use another tool. You can still drag to pan after you exit.
 
 In heat map mode, open **Reference layers** to show or hide vectors over the shading. These switches leave the match counts unchanged. Exiting heat map mode restores each vector’s usual visibility.
 

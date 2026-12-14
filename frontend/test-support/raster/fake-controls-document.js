@@ -236,6 +236,17 @@ export class FakeRasterControlElement extends EventTarget {
         this.attributes.delete(name);
     }
 
+    /** Set a boolean attribute using the same presence rules as a browser.
+     * @param {string} name Attribute name.
+     * @param {boolean} [present] Whether to set the attribute, or toggle it when omitted.
+     * @return {boolean} Whether the attribute is present after the call.
+     */
+    toggleAttribute(name, present = !this.attributes.has(name)) {
+        if (present) this.setAttribute(name, "");
+        else this.removeAttribute(name);
+        return present;
+    }
+
     /**
      * Return one element attribute.
      *
@@ -249,16 +260,19 @@ export class FakeRasterControlElement extends EventTarget {
     /**
      * Return deterministic control dimensions.
      *
-     * @return {{width: number, height: number}} Element dimensions.
+     * @return {{left: number, width: number, height: number}} Horizontal origin and element dimensions.
      */
     getBoundingClientRect() {
-        return { width: 120, height: 48 };
+        return { left: 0, width: 120, height: 48 };
     }
 
     /** Activate this control unless it is disabled. @return {void} */
     click() {
         if (!this.disabled) this.dispatchEvent(new Event("click", { bubbles: true }));
     }
+
+    /** Select this field's text for replacement after inserting a stop. @return {void} */
+    select() { this.selectedText = this.value; }
 
     /** Give this control focus in its fake document. @return {void} */
     focus() {
@@ -339,9 +353,8 @@ export class FakeRasterControlDocument extends EventTarget {
                 ? "color"
                 : selector.endsWith("-range")
                     ? "range"
-                    : selector.includes("minimum") ||
-                        selector.includes("midpoint") ||
-                        selector.includes("maximum") ||
+                    : selector === "#raster-stop-value" ||
+                        selector === "#raster-stop-opacity" ||
                         selector.endsWith("-number")
                         ? "number"
                         : "";

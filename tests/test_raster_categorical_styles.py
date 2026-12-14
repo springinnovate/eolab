@@ -14,9 +14,9 @@ from eolab_app.raster.categorical_sld import (
     build_categorical_raster_sld,
 )
 from eolab_app.raster.styles import (
-    MAX_CATEGORICAL_RASTER_STYLE_BYTES,
-    parse_categorical_raster_style,
-    parse_categorical_raster_style_json,
+    MAX_RASTER_STYLE_BYTES,
+    parse_raster_style,
+    parse_raster_style_json,
 )
 from eolab_app.rendering.errors import PublishedLayerRequestError
 
@@ -39,7 +39,7 @@ def _style(**changes: object) -> dict[str, object]:
 
 def test_categorical_style_normalizes_without_reordering_or_mutable_rows() -> None:
     """Preserve display order while normalizing exact numbers and appearances."""
-    style = parse_categorical_raster_style(
+    style = parse_raster_style(
         _style(
             categories=[
                 {"value": 41.0, "label": " Forest ", "color": "#228B22"},
@@ -81,7 +81,7 @@ def test_categorical_style_rejects_inexact_or_non_numeric_codes(value: object) -
         value: Invalid untrusted category code.
     """
     with pytest.raises(PublishedLayerRequestError):
-        parse_categorical_raster_style(
+        parse_raster_style(
             _style(
                 categories=[
                     {"value": value, "label": "Invalid", "color": "#000000"},
@@ -112,7 +112,7 @@ def test_categorical_style_rejects_invalid_top_level_fields(
         changes: Invalid replacement fields.
     """
     with pytest.raises(PublishedLayerRequestError):
-        parse_categorical_raster_style(_style(**changes))
+        parse_raster_style(_style(**changes))
 
 
 @pytest.mark.parametrize(
@@ -144,7 +144,7 @@ def test_categorical_style_rejects_invalid_category_fields(
     """
     category = {"value": 41, "label": "Forest", "color": "#228b22", **changes}
     with pytest.raises(PublishedLayerRequestError):
-        parse_categorical_raster_style(_style(categories=[category]))
+        parse_raster_style(_style(categories=[category]))
 
 
 @pytest.mark.parametrize("values", [[41, 41.0], [0, -0.0]])
@@ -157,7 +157,7 @@ def test_categorical_style_rejects_equivalent_duplicate_codes(
         values: Distinct JSON spellings of one exact category.
     """
     with pytest.raises(PublishedLayerRequestError):
-        parse_categorical_raster_style(
+        parse_raster_style(
             _style(
                 categories=[
                     {"value": value, "label": str(value), "color": "#000000"}
@@ -174,19 +174,19 @@ def test_categorical_style_bounds_category_count_and_utf8_bytes() -> None:
         for value in range(256)
     ]
     assert (
-        len(parse_categorical_raster_style(_style(categories=categories)).categories)
+        len(parse_raster_style(_style(categories=categories)).categories)
         == 256
     )
     with pytest.raises(PublishedLayerRequestError):
-        parse_categorical_raster_style(_style(categories=[*categories, categories[0]]))
+        parse_raster_style(_style(categories=[*categories, categories[0]]))
     oversized = _style(
         categories=[{**category, "label": "🌲" * 128} for category in categories]
     )
     with pytest.raises(PublishedLayerRequestError):
-        parse_categorical_raster_style(oversized)
+        parse_raster_style(oversized)
     with pytest.raises(PublishedLayerRequestError):
-        parse_categorical_raster_style_json(
-            " " * MAX_CATEGORICAL_RASTER_STYLE_BYTES + json.dumps(_style())
+        parse_raster_style_json(
+            " " * MAX_RASTER_STYLE_BYTES + json.dumps(_style())
         )
 
 
@@ -211,7 +211,7 @@ def test_categorical_json_rejects_ambiguous_or_invalid_documents(
         serialized: Malformed or ambiguous wire representation.
     """
     with pytest.raises(PublishedLayerRequestError):
-        parse_categorical_raster_style_json(serialized)
+        parse_raster_style_json(serialized)
 
 
 def test_categorical_json_roundtrip_preserves_safe_integer_extremes() -> None:
@@ -222,14 +222,14 @@ def test_categorical_json_roundtrip_preserves_safe_integer_extremes() -> None:
             for value in [-9_007_199_254_740_991, 9_007_199_254_740_991]
         ]
     )
-    assert parse_categorical_raster_style_json(
+    assert parse_raster_style_json(
         json.dumps(candidate)
-    ) == parse_categorical_raster_style(candidate)
+    ) == parse_raster_style(candidate)
 
 
 def test_categorical_sld_keeps_exact_literals_without_executable_labels() -> None:
     """Compile sorting and fallback without altering stored order or user text."""
-    style = parse_categorical_raster_style(
+    style = parse_raster_style(
         _style(
             categories=[
                 {
@@ -261,7 +261,7 @@ def test_categorical_sld_keeps_exact_literals_without_executable_labels() -> Non
 
 def test_categorical_native_fixture_matches_python_sld_generator() -> None:
     """Keep native GeoTools parser tests attached to the actual server output."""
-    style = parse_categorical_raster_style(
+    style = parse_raster_style(
         _style(
             categories=[
                 {

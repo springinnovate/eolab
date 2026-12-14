@@ -82,6 +82,13 @@ test("previews use the captured WMS style and a private path-free pin identity",
     assert.ok(url.searchParams.get("raster_style"));
     assert.equal(url.searchParams.get("layers"), "eolab:pin_" + pinId);
     assert.equal(url.searchParams.has("env"), false);
+    const gradient = {mode: "continuous", stops: [
+        {value: -10, color: "#002244", opacity: 0.25}, {value: 40, color: "#eeaa55", opacity: 1},
+    ]};
+    const rampUrl = new URL(rasterThumbnailUrl("/wms", {layerName: "eolab:pin_" + pinId,
+        styleName: "dynamic-raster", styleDefinition: gradient}, bounds, crs, null), "https://viewer.example");
+    assert.deepEqual(JSON.parse(rampUrl.searchParams.get("raster_style")), gradient);
+    assert.equal(rampUrl.searchParams.has("env"), false);
 });
 
 test("pins retain raw heat counts for zero matches and for large classification tables", () => {

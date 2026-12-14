@@ -483,6 +483,10 @@ h5 {
 }
 
 .map-panel-toggle[hidden], .map-filter-summary-group[hidden] { display: none; }
+/* Keep the ordinary map's sampling area and floating tools for when Heat map closes. */
+body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #map-place-search, #show-unavailable-map-layers) {
+  display: none;
+}
 .map-panel-toggle:hover { border-color: var(--text-3); background: var(--surface-hover); }
 .map-panel-toggle:active { background: var(--surface-selected); }
 
@@ -1538,14 +1542,33 @@ h5 {
   border: 1px solid var(--style-control-border); border-radius: 4px; background: var(--surface-2);
 }
 .raster-appearance-body :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--status-danger); }
-.raster-stop-table { margin-top: 5px; width: 100%; table-layout: fixed; border-collapse: collapse; }
-.raster-stop-table :is(th, td) { padding: 2px 5px 2px 0; text-align: start; font-weight: 400; vertical-align: middle; }
-.raster-stop-table tr > :last-child { padding-right: 0; }
-.raster-stop-table thead th { color: var(--text-3); font-size: 11px; }
-.raster-stop-table tbody th { font-size: 12px; }
-.raster-stop-table thead th:first-child { width: 30%; }
-.raster-stop-table thead th:nth-child(3) { width: 42px; }
-.raster-stop-table thead th:last-child { width: 21.5%; }
+.raster-stop-help { margin: 0; color: var(--text-2); font-size: 12px; }
+#raster-stop-count { color: var(--text-3); font-size: 12px; font-weight: 400; }
+#raster-stop-choices {
+  display: flex; flex-wrap: wrap; gap: 5px; margin: 5px -4px; padding: 4px;
+  max-height: 108px; overflow: auto; scrollbar-width: thin;
+}
+.raster-stop-choice {
+  display: flex; gap: 6px; align-items: center; min-height: 28px; max-width: 100%; padding: 3px 9px;
+  border: 1px solid var(--border-1); border-radius: 4px; background: var(--surface-2); color: var(--text-1);
+  font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; cursor: pointer;
+}
+.raster-stop-choice::before {
+  content: ""; width: 14px; height: 14px; flex: none; border-radius: 2px;
+  background: var(--stop-color); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 14%);
+}
+.raster-stop-choice:hover:enabled { border-color: var(--brand); }
+.raster-stop-choice[aria-pressed="true"] {
+  color: var(--brand-hover); border-color: var(--brand); background: var(--surface-selected); font-weight: 600;
+}
+.raster-stop-fields {
+  display: grid; grid-template-columns: minmax(0, 1fr) 37px max(63px, 22%) auto; align-items: end; gap: 5px;
+}
+.raster-stop-fields label { display: grid; min-width: 0; gap: 2px; color: var(--text-3); font-size: 11px; }
+.raster-stop-fields input[type="number"] { font-size: 13px; }
+#remove-raster-stop { display: grid; place-items: center; color: var(--text-3); }
+#remove-raster-stop:hover:enabled { color: var(--status-danger); }
+.raster-stop-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 
 .raster-category-fields textarea {
   min-height: 3em;
@@ -1691,22 +1714,35 @@ h5 {
   .raster-category-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
-.raster-legend {
-  height: 11px; border-radius: 3px;
+.raster-scale { margin: 10px 12px 0; }
+.raster-stop-track { position: relative; }
+.raster-legend { height: 24px; border-radius: var(--radius); cursor: crosshair; }
+.raster-legend[aria-disabled="true"] { cursor: not-allowed; }
+.raster-stop-marker {
+  position: absolute; transform: translate(-50%, -50%); top: 50%; width: 17px; height: 31px; padding: 0;
+  border: 3px solid var(--surface-2); border-radius: 6px; background: var(--stop-color);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 45%), var(--elevation-control); touch-action: none; cursor: grab;
+}
+.raster-stop-marker[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--focus-ring), var(--elevation-control); }
+.raster-stop-marker:active:enabled { cursor: grabbing; }
+.raster-stop-marker:disabled { cursor: not-allowed; }
+.raster-stop-marker[data-crowded] {
+  top: 100%; transform: translateX(-50%); width: 1px; height: 4px; border: 0;
+  background: var(--text-3); box-shadow: none; pointer-events: none;
 }
 .raster-legend-labels {
   position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 2px; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums;
+  margin-top: 9px; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums;
 }
 .raster-legend-labels span { grid-row: 1; justify-self: start; max-width: 100%; overflow-wrap: anywhere; }
 #raster-legend-maximum { grid-column: 2; justify-self: end; text-align: end; }
 #raster-legend-midpoint { position: absolute; max-width: 46%; transform: translateX(-50%); }
 .raster-legend-labels.staggered #raster-legend-midpoint { position: relative; grid-area: 2 / 1 / auto / -1; }
-.raster-legend-classes + .raster-legend-labels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.raster-legend-classes + .raster-legend-labels #raster-legend-midpoint {
+.raster-stop-track:has(.raster-legend-classes) + .raster-legend-labels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.raster-stop-track:has(.raster-legend-classes) + .raster-legend-labels #raster-legend-midpoint {
   position: static; grid-column: 2; justify-self: center; max-width: 100%; text-align: center; transform: none;
 }
-.raster-legend-classes + .raster-legend-labels #raster-legend-maximum { grid-column: 3; }
+.raster-stop-track:has(.raster-legend-classes) + .raster-legend-labels #raster-legend-maximum { grid-column: 3; }
 
 .raster-sample-window-size {
   display: grid;
@@ -5339,7 +5375,10 @@ article.raster-histogram-summary {
 @media (pointer: coarse) {
   #layer-style-editor :is(button, select, summary, input:not([type="checkbox"])) { min-height: 44px; }
   .raster-appearance-body input[type="color"] { min-width: 44px; }
-  .raster-stop-table thead th:nth-child(3) { width: 49px; }
+  .raster-stop-fields { grid-template-columns: minmax(0, 1fr) 44px max(63px, 22%) 44px; }
+  .raster-legend { height: 44px; }
+  .raster-stop-marker { width: 24px; height: 49px; }
+  #layer-style-editor .raster-stop-marker[data-crowded] { min-height: 0; }
   .raster-rule .raster-category-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px minmax(48px, .7fr); }
   #raster-value-override-fields .raster-category-fields { grid-template-columns: minmax(0, 1fr) 44px minmax(48px, .65fr); }
 }

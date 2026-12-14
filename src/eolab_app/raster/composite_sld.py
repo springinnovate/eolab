@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from typing import Literal
 from xml.etree import ElementTree
 
+from eolab_app.raster.styles import ContinuousRasterStyle
+
 
 _SLD = "{http://www.opengis.net/sld}"
 _OGC = "{http://www.opengis.net/ogc}"
@@ -72,9 +74,42 @@ def _append_color_map(
     symbolizer = ElementTree.SubElement(rule, _SLD + "RasterSymbolizer")
     ElementTree.SubElement(symbolizer, _SLD + "Opacity").text = format(opacity, ".15g")
     color_map = ElementTree.SubElement(symbolizer, _SLD + "ColorMap", type=map_type)
+    if map_type == "ramp" and len(entries) > 3:
+        # GeoTools splits 256 colors across the intervals of an ordinary ramp.
+        # Keep the intermediate shades and allow more than 256 entries.
+        color_map.set("extended", "true")
     for entry in entries:
         ElementTree.SubElement(color_map, _SLD + "ColorMapEntry", entry)
     return feature_style
+
+
+def build_continuous_style_sld(
+    layer_name: str, style: ContinuousRasterStyle, opacity: float
+) -> bytes:
+    """Render every stop and pixel rule of a structured gradient through GeoServer.
+
+    Args:
+        layer_name: Authorized workspace-qualified raster name.
+        style: Validated gradient and optional color overrides.
+        opacity: Whole-layer opacity from zero through one.
+
+    Returns:
+        Single-layer SLD for a WMS tile or composite plan.
+    """
+    stops = [
+        {"quantity": str(stop.value), "color": stop.color, "opacity": str(stop.opacity)}
+        for stop in style.stops
+    ]
+    rules = []
+    if exact := style.value_override:
+        rules.append(
+            RasterColorRange(exact.value, exact.value, exact.color, exact.opacity)
+        )
+    rules.extend(
+        RasterColorRange(rule.minimum, rule.maximum, rule.color, rule.opacity)
+        for rule in style.range_overrides
+    )
+    return _render_gradient_and_rules(layer_name, stops, rules, opacity)
 
 
 def build_raster_composite_sld(
@@ -83,7 +118,7 @@ def build_raster_composite_sld(
     overrides: Sequence[RasterColorRange],
     opacity: float,
 ) -> bytes:
-    """Draw a raster using its distinct gradient stops and first-match color overrides.
+    """Draw a three-stop WMS environment, including coincident percentiles.
 
     Two distinct values interpolate between the endpoint colors. When all stops
     coincide, classify samples below, at and above that value after user overrides.
@@ -98,12 +133,8 @@ def build_raster_composite_sld(
     Returns:
         Single-layer SLD for direct or combined rendering with normal raster sampling.
     """
-    root = ElementTree.Element(_SLD + "StyledLayerDescriptor", version="1.0.0")
-    layer = ElementTree.SubElement(root, _SLD + "NamedLayer")
-    ElementTree.SubElement(layer, _SLD + "Name").text = layer_name
-    user_style = ElementTree.SubElement(layer, _SLD + "UserStyle")
     minimum, middle, maximum = (float(assignments[stop]) for stop in ("min", "med", "max"))
-    gradient = None
+    stops = []
     color_rules = overrides
     if minimum == maximum:
         # First match wins, so the exact value precedes both inclusive tails.
@@ -125,7 +156,31 @@ def build_raster_composite_sld(
             }
             for stop in stop_names
         ]
-        gradient = _append_color_map(user_style, "ramp", opacity, stops)
+    return _render_gradient_and_rules(layer_name, stops, color_rules, opacity)
+
+
+def _render_gradient_and_rules(
+    layer_name: str,
+    stops: Sequence[dict[str, str]],
+    color_rules: Sequence[RasterColorRange],
+    opacity: float,
+) -> bytes:
+    """Apply first-match color rules ahead of a continuous raster color map.
+
+    Args:
+        layer_name: Authorized workspace-qualified raster name.
+        stops: Ordered SLD color map entries, empty for three coincident percentiles.
+        color_rules: Inclusive overrides with the exact-value rule first, if present.
+        opacity: Whole-layer opacity applied once per rendering pass.
+
+    Returns:
+        Single-layer SLD using default raster sampling for both drawing passes.
+    """
+    root = ElementTree.Element(_SLD + "StyledLayerDescriptor", version="1.0.0")
+    layer = ElementTree.SubElement(root, _SLD + "NamedLayer")
+    ElementTree.SubElement(layer, _SLD + "Name").text = layer_name
+    user_style = ElementTree.SubElement(layer, _SLD + "UserStyle")
+    gradient = _append_color_map(user_style, "ramp", opacity, stops) if stops else None
     if color_rules:
         bounds = "|".join(
             ",".join("" if bound is None else str(bound) for bound in (rule.minimum, rule.maximum))

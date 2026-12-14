@@ -72,7 +72,12 @@ import {
     RASTER_COLOR_PALETTES,
     buildRasterLegend,
 } from "./style.js";
-import { buildRasterStyleEnvironment, buildCategoricalRasterStyleParameter } from "./wms.js";
+import {
+    buildRasterStyleEnvironment,
+    buildCategoricalRasterStyleParameter,
+    continuousRasterDescriptor,
+    rasterWmsParameters,
+} from "./wms.js";
 import { normalizeRasterAppearanceState } from "./appearance-state.js";
 import {
     buildCategoricalRasterLegend,
@@ -841,25 +846,6 @@ export function initializeRasterViewer(
         rasterStyle = { ...session.rasterStyle };
         activePaletteName = session.paletteName;
         rasterStyleWasEdited = session.rasterStyleWasEdited;
-    }
-
-    /**
-     * Create one Leaflet WMS layer from a successful publication response.
-     *
-     * @param {{bbox: number[], layerName: string}} publishedRaster Published
-     * GeoServer layer details.
-     * @param {Object} style Retained style for this layer.
-     * @param {() => void} reportTileError Owned tile-error callback.
-     * @return {Object} Leaflet-compatible WMS layer.
-     */
-    function createRasterLayer(publishedRaster, style, reportTileError) {
-        return createRasterWmsLayer(
-            leaflet,
-            wmsUrl,
-            publishedRaster,
-            buildRasterStyleEnvironment(style),
-            reportTileError
-        );
     }
 
     /**
@@ -2198,7 +2184,7 @@ export function initializeRasterViewer(
             const record = mapLayers.getRecord(key);
             const layer = mapLayers.getLeafletLayer(key);
             if (record === null || record.publication === null || layer === null) continue;
-            setRasterWmsStyle(layer, buildRasterSessionWmsParameters(record.state));
+            setRasterWmsStyle(layer, rasterWmsParameters(sessionStyleDescriptor(record.state)));
             layer.setOpacity(record.entry.opacity);
             if (mapLayers.isAttached(key)) {
                 setRasterLayerAdditiveBlend(layer, false);
@@ -2373,6 +2359,7 @@ export function initializeRasterViewer(
          * @param {Object} record Record containing publication and raster state.
          * @param {() => void} reportTileError Controller-owned failure callback.
          * @return {Object} Leaflet-compatible raster layer, not yet attached.
+         * @throws {Error} If the raster appearance cannot be rendered.
          */
         createLayer(record, reportTileError) {
             if (record.publication === null) {
@@ -2384,12 +2371,11 @@ export function initializeRasterViewer(
                 empty.setZIndex = (_index) => {};
                 return empty;
             }
-            const layer = createRasterLayer(record.publication, record.state.rasterStyle, reportTileError);
-            record.state.layer = layer;
-            if (record.state.appearanceMode === "categorical") {
-                setRasterWmsStyle(layer, buildRasterSessionWmsParameters(record.state));
-            }
-            return layer;
+            record.state.layer = createRasterWmsLayer(
+                leaflet, wmsUrl, record.publication,
+                rasterWmsParameters(sessionStyleDescriptor(record.state)), reportTileError
+            );
+            return record.state.layer;
         },
         /**
          * Describe the current authorized raster appearance for composition.
@@ -2397,14 +2383,13 @@ export function initializeRasterViewer(
          * @param {Object} record Retained raster publication and style state.
          * @return {{layerName:string,styleName:string,styleEnvironment?:string,styleDefinition?:Object}}
          * Complete feature-owned composite descriptor.
+         * @throws {Error} If the continuous raster style is invalid.
          */
         renderDescriptor(record) {
             return {
                 layerName: record.publication.layerName,
                 styleName: "dynamic-raster",
-                ...(record.state.appearanceMode === "categorical"
-                    ? { styleDefinition: record.state.categoricalStyle }
-                    : { styleEnvironment: buildRasterStyleEnvironment(record.state.rasterStyle) }),
+                ...sessionStyleDescriptor(record.state),
             };
         },
         /**
@@ -3158,15 +3143,15 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Build mutually exclusive WMS parameters for the session's active style.
+     * Choose the active appearance for both composite and independent raster rendering.
      * @param {Object} session Layer-owned style state.
-     * @return {{env?:string,raster_style?:string}} Validated WMS parameters.
-     * @throws {Error} If the active style is invalid.
+     * @return {{styleEnvironment:string}|{styleDefinition:Object}} Active raster style.
+     * @throws {Error} If the continuous style is invalid.
      */
-    function buildRasterSessionWmsParameters(session) {
+    function sessionStyleDescriptor(session) {
         return session.appearanceMode === "categorical"
-            ? { raster_style: buildCategoricalRasterStyleParameter(session.categoricalStyle) }
-            : { env: buildRasterStyleEnvironment(session.rasterStyle) };
+            ? {styleDefinition: session.categoricalStyle}
+            : continuousRasterDescriptor(session.rasterStyle);
     }
 
     /**
@@ -3333,10 +3318,10 @@ export function initializeRasterViewer(
      * @throws {Error} If style validation or the renderer update fails.
      */
     function applySessionStyle(session, style, paletteName, wasEdited, ranks = null) {
-        const environment = buildRasterStyleEnvironment(style);
+        const parameters = rasterWmsParameters(continuousRasterDescriptor(style));
         if (session.layer) setRasterWmsStyle(session.layer,
             session.appearanceMode === "categorical"
-                ? buildRasterSessionWmsParameters(session) : { env: environment });
+                ? rasterWmsParameters(sessionStyleDescriptor(session)) : parameters);
         session.rasterStyle = { ...style };
         session.stylePercentiles = ranks;
         session.paletteName = paletteName;
@@ -3357,17 +3342,16 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Validate current style inputs and build their GeoServer environment.
+     * Read the current style only if WMS can accept all of its stops and rules.
      *
-     * @return {{style:Object,environment:string}|null} Valid candidate and WMS
-     * environment, or null after displaying the validation error.
+     * @return {import("./style.js").RasterStyle|null} Candidate, or null after showing the error.
      */
     function validateRasterStyleControls() {
-        const candidateStyle = controlsView.readStyle();
         try {
-            const environment = buildRasterStyleEnvironment(candidateStyle);
+            const candidateStyle = controlsView.readStyle();
+            rasterWmsParameters(continuousRasterDescriptor(candidateStyle));
             controlsView.renderStyleError();
-            return { style: candidateStyle, environment };
+            return candidateStyle;
         } catch (styleError) {
             controlsView.renderStyleError(styleError);
             return null;
@@ -3396,14 +3380,14 @@ export function initializeRasterViewer(
         if (candidate === null) return;
         try {
             applySessionStyle(
-                session, candidate.style, controlsView.getPaletteName(),
+                session, candidate, controlsView.getPaletteName(),
                 session.rasterStyleWasEdited
             );
         } catch (error) {
             controlsView.renderStyleError(error);
             return;
         }
-        controlsView.renderLegend(candidate.style);
+        controlsView.renderLegend(candidate);
         renderEditingStyleHistogram();
         renderLayerStack();
     }
@@ -4388,7 +4372,7 @@ export function initializeRasterViewer(
             return;
         }
         controlsView.setStyle(
-            applyRasterColorPalette(candidate.style, paletteName),
+            applyRasterColorPalette(candidate, paletteName),
             paletteName
         );
         commitRasterStyle();

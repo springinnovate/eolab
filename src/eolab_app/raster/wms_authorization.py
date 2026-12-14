@@ -6,10 +6,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from eolab_app.raster.categorical_sld import build_categorical_raster_sld
-from eolab_app.raster.composite_sld import RasterColorRange, build_raster_composite_sld
+from eolab_app.raster.composite_sld import (
+    RasterColorRange,
+    build_continuous_style_sld,
+    build_raster_composite_sld,
+)
 from eolab_app.raster.styles import (
-    parse_categorical_raster_style,
-    parse_categorical_raster_style_json,
+    MAX_RASTER_COLOR_RANGES,
+    ContinuousRasterStyle,
+    RasterStyle,
+    parse_raster_style,
+    parse_raster_style_json,
 )
 from eolab_app.rendering.errors import PublishedLayerRequestError
 from eolab_app.calculated_fields import CalculatedField
@@ -42,7 +49,7 @@ def _parse_color_ranges(value: str) -> list[RasterColorRange]:
         PublishedLayerRequestError: If the count, bounds, color or opacity are invalid.
     """
     rows = value.split("|")
-    if len(rows) > 16:
+    if len(rows) > MAX_RASTER_COLOR_RANGES:
         raise PublishedLayerRequestError("A raster style accepts up to 16 ranges")
     ranges = []
     for row in rows:
@@ -146,6 +153,24 @@ def validate_raster_style_environment(environment: str) -> None:
     parse_raster_style_environment(environment)
 
 
+def _build_structured_style_sld(
+    layer_name: str, style: RasterStyle, opacity: float
+) -> bytes:
+    """Draw a structured raster appearance identically on direct and combined maps.
+
+    Args:
+        layer_name: Authorized workspace-qualified raster name.
+        style: Validated continuous gradient or category table.
+        opacity: Whole-layer opacity from zero through one.
+
+    Returns:
+        The single-layer SLD supplied to GeoServer.
+    """
+    if isinstance(style, ContinuousRasterStyle):
+        return build_continuous_style_sld(layer_name, style, opacity)
+    return build_categorical_raster_sld(layer_name, style, opacity)
+
+
 @dataclass(frozen=True)
 class PublishedRasterAuthorization:
     """Raster-owned WMS request policy for an authorized published layer."""
@@ -226,9 +251,11 @@ class PublishedRasterAuthorization:
         definition = normalized.get("raster_style")
         environment = normalized.get("env")
         document = None
+        categorical = False
         if definition is not None:
-            style = parse_categorical_raster_style_json(definition)
-            document = build_categorical_raster_sld(normalized["layers"], style, 1)
+            style = parse_raster_style_json(definition)
+            categorical = style.mode == "categorical"
+            document = _build_structured_style_sld(normalized["layers"], style, 1)
         elif environment is not None:
             assignments, overrides = parse_raster_style_environment(environment)
             quantities = {float(assignments[name]) for name in ("min", "med", "max")}
@@ -250,7 +277,7 @@ class PublishedRasterAuthorization:
             for name, value in query
             if name.lower() not in {"env", "raster_style", "style", "styles", "tiled", "tilesorigin"}
         ]
-        if definition is not None:
+        if categorical:
             forwarded.append(("interpolations", "nearest neighbor"))
         if operation != "getlegendgraphic":
             forwarded.append(("styles", ""))
@@ -262,12 +289,14 @@ class PublishedRasterAuthorization:
         """Describe resampling for an already authorized composite appearance.
 
         Args:
-            style_definition: Categorical definition, or None for a ramp.
+            style_definition: Validated gradient or category table, or None for WMS env.
 
         Returns:
             Nearest-neighbor override for categories, otherwise service default.
         """
-        return "nearest neighbor" if style_definition is not None else None
+        if style_definition is not None and style_definition["mode"] == "categorical":
+            return "nearest neighbor"
+        return None
 
     def prepare_feature_info(self, content: bytes, query: Mapping[str, str]) -> bytes:
         """Preserve native raster feature information without vector attributes.
@@ -295,8 +324,8 @@ class PublishedRasterAuthorization:
         Args:
             layer_name: Current workspace-qualified raster layer identity.
             style_name: Requested dynamic raster style identity.
-            style_environment: Ramp environment, mutually exclusive with a table.
-            style_definition: Bounded categorical appearance, or None for a ramp.
+            style_environment: Three-stop WMS environment, or None for structured styles.
+            style_definition: Bounded gradient or category table, or None for WMS env.
             opacity: Neutral retained-layer opacity from zero through one.
             calculated_fields: Unsupported vector attribute definitions.
 
@@ -316,7 +345,7 @@ class PublishedRasterAuthorization:
                 "Composite raster rendering requires its dynamic raster style"
             )
         if style_definition is not None:
-            style = parse_categorical_raster_style(style_definition)
-            return build_categorical_raster_sld(layer_name, style, opacity)
+            style = parse_raster_style(style_definition)
+            return _build_structured_style_sld(layer_name, style, opacity)
         assignments, overrides = parse_raster_style_environment(style_environment)
         return build_raster_composite_sld(layer_name, assignments, overrides, opacity)
