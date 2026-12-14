@@ -179,6 +179,8 @@ def test_redeem_replace_and_revoke_across_browsers(
                 },
             )
             assert ask.status_code == 201, ask.text
+            grants = f"{folder}, AskEO" if folder else "AskEO"
+            assert f"Access: {grants}\n" in ask.json()["block"]
             with TestClient(app, base_url="https://example.test") as participant:
                 assert participant.post(
                     SESSION, headers=headers, json={"block": ask.json()["block"]}

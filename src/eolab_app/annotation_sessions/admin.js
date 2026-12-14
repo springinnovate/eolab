@@ -344,7 +344,7 @@ async function loadCatalogKeys() {
       const row = document.createElement('li');
       const state = key.active ? 'Active' : (key.revoked_at ? 'Revoked' : 'Expired');
       const until = key.expires_at ? 'Expires ' + new Date(key.expires_at).toLocaleString() : 'No expiration';
-      row.append(document.createTextNode([key.recipient, key.group_name, key.ask_enabled && 'Ask EOLab', state, until].filter(Boolean).join(' · ') + ' '));
+      row.append(document.createTextNode([key.recipient, key.group_name, key.ask_enabled && 'AskEO', state, until].filter(Boolean).join(' · ') + ' '));
       if (key.active) {
         for (const action of ['Replace', 'Revoke']) {
           const button = document.createElement('button');
@@ -377,7 +377,7 @@ document.querySelector('#catalog-key-issue').addEventListener('submit', async ev
   const expires = document.querySelector('#key-expiry').value;
   const ask = document.querySelector('#key-ask').checked;
   try {
-    if (!keyGroup.value && !ask) throw new Error('Choose a folder group or enable Ask EOLab.');
+    if (!keyGroup.value && !ask) throw new Error('Choose a folder group or enable AskEO.');
     showIssuedKey(await request(keyPath, 'POST', {
       group_name: keyGroup.value || null, ask_enabled: ask, recipient: document.querySelector('#key-recipient').value,
       expires_at: expires ? new Date(expires).toISOString() : null,

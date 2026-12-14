@@ -375,7 +375,7 @@ class AskDiscovery:
         tools = (
             AskFunction(
                 "describe_eolab",
-                "Check upload access and limits, map sharing or Ask privacy.",
+                "Check upload access and limits, map sharing or AskEO privacy.",
                 DescribeEOLab,
                 self.describe_eolab,
             ),
@@ -454,8 +454,8 @@ class AskDiscovery:
             }
         return {
             "guidance": (
-                "Ask EOLab keeps chat in the open page. Reloading clears it. Opening "
-                "another map leaves old answers visible but resets follow-ups. Ask sends "
+                "AskEO keeps chat in the open page. Reloading clears it. Opening "
+                "another map leaves old answers visible but resets follow-ups. AskEO sends "
                 "OpenAI your question, recent messages, visible layer names, "
                 "map bounds or a selection summary, available tools and requested "
                 "lookup results. Uploaded files are not attached. Text and names may "

@@ -173,8 +173,8 @@ class Settings:
         shared_layer_creation_window_seconds: Duration of a site-wide creation window.
         admin_password: Optional server-only password for /admin-eolab (user admin).
             Blank disables administration; never included in browser configuration.
-        openai_api_key: Server-only credential for the Ask EOLab provider.
-        openai_model: Model available to the deployment for Ask questions.
+        openai_api_key: Server-only credential for the AskEO provider.
+        openai_model: Model available to the deployment for AskEO questions.
         ask_context_tokens: Portion of the model's context window available per request.
         ask_daily_calls: Maximum provider calls funded by the site per UTC day.
         ask_key_calls_per_minute: Maximum provider calls per key in any 60 seconds.

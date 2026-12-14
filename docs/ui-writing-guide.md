@@ -10,11 +10,11 @@ recognize the result.
 [Charts and dates](#charts-and-dates) · [Data tools](#data-tools) ·
 [Runs](#runs) · [Drawings and sharing](#drawings-and-sharing) ·
 [Access and administration](#access-and-administration) ·
-[Ask EOLab](#ask-eolab) · [Feedback](#feedback) · [Review](#review)
+[AskEO](#askeo) · [Feedback](#feedback) · [Review](#review)
 
 ## Voice and names
 
-- Write **EOLab** as one word. Capitalize E, O and L. Use **Ask EOLab**
+- Write **EOLab** as one word. Capitalize E, O and L. Use **AskEO**
   for the assistant. Carry those names through page titles, messages,
   accessible names, downloaded reports and help.
 - Give a published map its author's title. Show a subtitle when the author
@@ -33,7 +33,7 @@ recognize the result.
   text or a number. Use **click**, **drag** and **press** when the gesture
   matters. “Click the map” tells someone where a sample will come from.
 - Use the same words for the same action across the map, dialogs,
-  Ask EOLab and help. Translate internal names into the layer, variable,
+  AskEO and help. Translate internal names into the layer, variable,
   date or action the person recognizes. Explain a technical term where it
   changes a choice.
 - Use **you** for the person at the map and **your** for things they own,
@@ -368,14 +368,14 @@ In the map, describe the effect on the named layer and which actions
 remain available. For example, distinguish a layer that needs an access
 key from one that supports analysis only and one that failed to load.
 
-## Ask EOLab
+## AskEO
 
 When access is granted, open a new conversation with
 **What would you like to map, measure, or compare?** Use
 **Enter your question…** in the field and **Send question** on the action.
 **Waiting for an answer…** covers the wait until the answer starts.
 
-When a key is required, show “Ask EOLab requires an access key.”
+When a key is required, show “AskEO requires an access key.”
 Offer **Enter access key**. If the access check fails, offer **Check access again**.
 
 Lead with the answer or a specific question that clarifies the request.
@@ -395,7 +395,7 @@ Match the message to the decision someone can make.
 | Someone is waiting | Use one short status such as **Loading results…**. Show measured counts when available. Mark time estimates with **About** or **Within**. |
 | A calculation finishes with an empty result | Say what the calculation found, such as “0 features match this filter.” |
 | An earlier result is still visible | Identify the result on screen and the change that makes it out of date. |
-| Access is required | Name the permission and offer the action. “Ask EOLab requires an access key.” **Enter access key** |
+| Access is required | Name the permission and offer the action. “AskEO requires an access key.” **Enter access key** |
 | An action fails | Use **Error** as a heading when needed. Give the cause once and name the affected item. “Observation unavailable. Choose another time or use Refresh dates.” Use **Unknown error** when the cause is unavailable. |
 | A specific recovery is available | Name the action and its scope, such as **Check access again** or **Retry failed rasters**. |
 
@@ -411,7 +411,7 @@ the following before publishing.
 - Can someone using a keyboard or screen reader identify the same action?
   Start the accessible name with the visible label and add context for
   repeated controls, as in **Edit filter** and **Edit filter for Rainfall**.
-  Give icon buttons an action such as **Close Ask EOLab**. Explain the
+  Give icon buttons an action such as **Close AskEO**. Explain the
   effect of a shortcut when it matters. For example, with **Lasso features**
   active and focus on the map, **Esc** returns to **Pan map** and keeps the
   last completed selection.

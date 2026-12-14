@@ -30,7 +30,7 @@ REMEMBER_BROWSER_DAYS = 365
 
 
 class KeyRequest(BaseModel):
-    """Issue a recipient folder access, Ask EOLab access, or both until expiry."""
+    """Issue a recipient folder access, AskEO access, or both until expiry."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     group_name: GroupName | None = None
@@ -42,7 +42,7 @@ class KeyRequest(BaseModel):
     def require_grant(self) -> "KeyRequest":
         """Return the request with at least one grant, raising ValueError for an empty key."""
         if self.group_name is None and not self.ask_enabled:
-            raise ValueError("Choose a folder group or enable Ask EOLab.")
+            raise ValueError("Choose a folder group or enable AskEO.")
         return self
 
 
@@ -67,7 +67,7 @@ class IssuedKey(BaseModel):
 
 
 class BrowserKeyAccess(BaseModel):
-    """List this browser's active folder grants and its independent Ask permission."""
+    """List this browser's active folder grants and its independent AskEO permission."""
 
     groups: list[str]
     ask_enabled: bool
@@ -201,7 +201,7 @@ class CatalogKeyStore:
             grant
             for grant in (
                 request.group_name,
-                "Ask EOLab" if request.ask_enabled else None,
+                "AskEO" if request.ask_enabled else None,
             )
             if grant
         ]
@@ -241,7 +241,7 @@ class CatalogKeyStore:
         return frozenset(self.browser_access(session).groups)
 
     def browser_access(self, session: str | None) -> BrowserKeyAccess:
-        """Return current folder and Ask permissions for the supplied browser cookie."""
+        """Return current folder and AskEO permissions for the supplied browser cookie."""
         if not session or not TOKEN.fullmatch(session):
             return BrowserKeyAccess(groups=[], ask_enabled=False)
         return self._session_access(key_digest(session))
@@ -276,7 +276,7 @@ class CatalogKeyStore:
     def ask_key_transaction(
         self, session: str | None
     ) -> Iterator[tuple[UUID, psycopg.Cursor[dict[str, Any]]] | None]:
-        """Lock the oldest live Ask key and its browser grant until accounting finishes.
+        """Lock the oldest live AskEO key and its browser grant until accounting finishes.
 
         Args:
             session: Browser's private catalog cookie.

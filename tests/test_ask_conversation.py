@@ -199,7 +199,7 @@ def test_provider_loop_and_followup(long_history: bool) -> None:
                 assert layer in inputs[start + len(recent)]["content"]
                 assert inputs[start + len(recent) + 1]["content"] == "Which units?"
             assert (
-                "Ask EOLab provides guidance on using EOLab datasets, map tools "
+                "AskEO provides guidance on using EOLab datasets, map tools "
                 "and analytical workflows."
             ) in instructions
             assert reservations == ["browser-secret", "browser-secret"]
@@ -397,10 +397,11 @@ def test_dataset_followups() -> None:
             ),
         ),
         (
-            "Does Ask send my file or remember our chat?",
+            "Does AskEO send my file or remember our chat?",
             {"topic": "ask_privacy"},
             False,
             (
+                "AskEO",
                 "OpenAI",
                 "old answers visible",
                 "messages",
@@ -781,7 +782,7 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
             if store:
                 allowance.reserve(cookie)
             elif reservations and ending == "revoked":
-                raise AskError(403, "Enter an EOLab key with Ask access.")
+                raise AskError(403, "Enter an EOLab key with AskEO access.")
             reservations += 1
 
         async def provider_stream() -> AsyncIterator[bytes]:
@@ -956,7 +957,7 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
             assert records[2] == {
                 "type": "error",
                 "status": 403,
-                "detail": "Enter an EOLab key with Ask access.",
+                "detail": "Enter an EOLab key with AskEO access.",
             }
         elif ending in {"minute", "daily", "site"}:
             assert reservations == 1

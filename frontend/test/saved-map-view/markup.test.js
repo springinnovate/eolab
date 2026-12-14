@@ -25,7 +25,7 @@ test("map publishers can tell who gets dataset access and which link to share", 
   const markup = await readFile(markupUrl, "utf8");
   const controls = markup.split('id="visitor-control-options"')[1].split("</template>")[0];
   assert.match(controls, /Raster statistics.*Vector layer statistics.*View runs/s);
-  assert.match(controls, /Workspace panels.*Ask EOLab.*key/s);
+  assert.match(controls, /Workspace panels.*AskEO.*key/s);
   const publish = markup.split('id="publish-map-form"')[1].split("</form>")[0];
   assert.match(publish, /personal drawing.*creating browser|browser.*created.*personal drawing/i);
   assert.match(publish, /collaborative.*join.*own polygons/i);

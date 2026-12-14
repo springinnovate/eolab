@@ -1,4 +1,4 @@
-"""Expose the site-funded adviser to browsers with active EOLab Ask access."""
+"""Expose the site-funded adviser to browsers with active AskEO access."""
 
 import asyncio
 from collections.abc import AsyncGenerator, Callable
@@ -138,7 +138,7 @@ def create_ask_router(
     Returns:
         Same-origin status and question routes.
     """
-    router = APIRouter(prefix="/api/ask", tags=["Ask EOLab"])
+    router = APIRouter(prefix="/api/ask", tags=["AskEO"])
 
     @router.get("/status")
     async def status(request: Request, response: Response) -> dict[str, bool]:
