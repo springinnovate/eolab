@@ -139,6 +139,21 @@ class PendingUpload:
     size_bytes: int
     sha256: str
 
+    def read_header(self, length: int) -> bytes:
+        """Read the staged file's prefix before scheduling native inspection.
+
+        Args:
+            length: Maximum number of bytes needed to identify the format.
+
+        Returns:
+            The first bytes, or the whole file if it is shorter.
+
+        Raises:
+            OSError: If the staged file cannot be read.
+        """
+        with self.source_path.open("rb") as source:
+            return source.read(length)
+
 
 @dataclass
 class StorageUsage:

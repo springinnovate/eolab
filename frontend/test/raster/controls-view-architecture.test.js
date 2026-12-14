@@ -4,7 +4,7 @@ import test from "node:test";
 
 test("histogram and series drawing share presentation code that knows no raster workflow", async () => {
     const root = new URL("../../src/", import.meta.url);
-    for (const path of ["raster/histogram-view.js", "charts/series-chart.js"]) {
+    for (const path of ["raster/histogram-view.js", "raster/bivariate-controls-view.js", "charts/series-chart.js"]) {
         const source = await readFile(new URL(path, root), "utf8");
         assert.match(source, /from ["'][^"']*chart-presentation\.js["']/);
     }

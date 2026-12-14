@@ -569,12 +569,14 @@ def test_coalesced_feature_bounds_normalize_only_outward_responses(
                 request: Callable[[], Awaitable[httpx2.Response]],
                 *,
                 request_key: str | None = None,
+                is_map: bool = True,
             ) -> httpx2.Response:
                 """Count submissions before delegating to the actual shared queue.
 
                 Args:
                     request: Authorized deferred native request.
                     request_key: Prepared query identity supplied by the WMS route.
+                    is_map: Whether this dispatch should contribute to map render time.
 
                 Returns:
                     The original shared upstream response.
@@ -583,7 +585,9 @@ def test_coalesced_feature_bounds_normalize_only_outward_responses(
                 admission_count += 1
                 if admission_count == 2:
                     both_admitted.set()
-                return await super().run(request, request_key=request_key)
+                return await super().run(
+                    request, request_key=request_key, is_map=is_map,
+                )
 
         async def authorize(names: tuple[str, ...], request: Request) -> bool:
             """Authorize each private source request before response sharing.
@@ -654,6 +658,7 @@ def test_coalesced_feature_bounds_normalize_only_outward_responses(
                 release.set()
                 responses = await asyncio.gather(first, second)
                 assert upstream_count == 1
+                assert queue.snapshot().latest_render_seconds is None
                 assert authorization_count == 2
                 for response in responses:
                     assert response.status_code == 200

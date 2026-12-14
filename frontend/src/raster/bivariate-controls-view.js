@@ -1,4 +1,5 @@
 /** Focused presentation for bivariate map controls and paired histograms. */
+import { createChartTooltip } from "../charts/chart-presentation.js";
 import { createHistogramAxis } from "./histogram-axis-scale.js";
 import { PairedHistogramControls } from "./paired-histogram-controls.js";
 import { requireRasterControl } from "./required-control.js";
@@ -26,9 +27,6 @@ const HISTOGRAM_PLOT_X = 160;
 const HISTOGRAM_PLOT_Y = 74;
 const HISTOGRAM_PLOT_SIZE = 420;
 const HISTOGRAM_MARGINAL_SIZE = 54;
-const HISTOGRAM_TOOLTIP_WIDTH = 360;
-const HISTOGRAM_TOOLTIP_LINE_HEIGHT = 16;
-const HISTOGRAM_TOOLTIP_MARGIN = 4;
 const AXIS_TITLE_MAXIMUM_LINE_LENGTH = 40;
 const AXIS_TITLE_LINE_HEIGHT = 22;
 
@@ -86,40 +84,6 @@ function formatPairedSampleCount(count, sampleCount) {
 }
 
 /**
- * Build the reusable in-chart tooltip for cells and marginal bars.
- *
- * The tooltip shares the standalone histogram's visual class while retaining
- * a bivariate-specific hook for focused tests and future layout changes.
- *
- * @param {Document} documentContext Owning DOM document.
- * @return {{element:SVGGElement,background:SVGRectElement,lines:SVGTextElement[]}}
- * Tooltip group, background, and three reusable text rows.
- */
-function createBivariateHistogramTooltip(documentContext) {
-    const element = svgElement(documentContext, "g");
-    element.classList.add(
-        "raster-histogram-tooltip",
-        "raster-bivariate-tooltip"
-    );
-    element.setAttribute("hidden", "");
-    element.setAttribute("aria-hidden", "true");
-    const background = svgElement(documentContext, "rect", {
-        width: HISTOGRAM_TOOLTIP_WIDTH,
-        rx: 3,
-    });
-    const lines = Array.from({ length: 3 }, (_, index) => svgElement(
-        documentContext,
-        "text",
-        {
-            x: 8,
-            y: 17 + index * HISTOGRAM_TOOLTIP_LINE_HEIGHT,
-        }
-    ));
-    element.append(background, ...lines);
-    return { element, background, lines };
-}
-
-/**
  * Build one pointer-transparent band that projects a marginal bin across the
  * paired plot.
  *
@@ -135,64 +99,6 @@ function createBivariateProjectionGuide(documentContext, axis) {
     });
     guide.classList.add("raster-bivariate-projection-guide");
     return guide;
-}
-
-/**
- * Show compact text beside one SVG datum without leaving the chart view box.
- *
- * @param {Object} tooltip Tooltip returned by
- * {@link createBivariateHistogramTooltip}.
- * @param {SVGElement} target Hovered cell or marginal bar.
- * @param {string[]} textLines Two or three non-empty tooltip lines.
- * @param {number} viewBoxHeight Current chart view-box height.
- * @return {void}
- */
-function showBivariateHistogramTooltip(
-    tooltip,
-    target,
-    textLines,
-    viewBoxHeight
-) {
-    const tooltipHeight = 10 +
-        textLines.length * HISTOGRAM_TOOLTIP_LINE_HEIGHT;
-    tooltip.background.setAttribute("height", String(tooltipHeight));
-    tooltip.lines.forEach((line, index) => {
-        line.textContent = textLines[index] ?? "";
-        if (index < textLines.length) {
-            line.removeAttribute("hidden");
-        } else {
-            line.setAttribute("hidden", "");
-        }
-    });
-    const targetX = Number(target.getAttribute("x"));
-    const targetY = Number(target.getAttribute("y"));
-    const targetWidth = Number(target.getAttribute("width"));
-    const targetHeight = Number(target.getAttribute("height"));
-    const preferredX = targetX + targetWidth / 2 -
-        HISTOGRAM_TOOLTIP_WIDTH / 2;
-    const tooltipX = Math.max(
-        HISTOGRAM_TOOLTIP_MARGIN,
-        Math.min(
-            preferredX,
-            HISTOGRAM_VIEWBOX_WIDTH - HISTOGRAM_TOOLTIP_WIDTH -
-                HISTOGRAM_TOOLTIP_MARGIN
-        )
-    );
-    const preferredY = targetY > tooltipHeight + 2 * HISTOGRAM_TOOLTIP_MARGIN
-        ? targetY - tooltipHeight - HISTOGRAM_TOOLTIP_MARGIN
-        : targetY + targetHeight + HISTOGRAM_TOOLTIP_MARGIN;
-    const tooltipY = Math.max(
-        HISTOGRAM_TOOLTIP_MARGIN,
-        Math.min(
-            preferredY,
-            viewBoxHeight - tooltipHeight - HISTOGRAM_TOOLTIP_MARGIN
-        )
-    );
-    tooltip.element.setAttribute(
-        "transform",
-        `translate(${tooltipX} ${tooltipY})`
-    );
-    tooltip.element.removeAttribute("hidden");
 }
 
 /**
@@ -273,6 +179,10 @@ function buildPaletteKeys(doc, xStyle, yStyle) {
 
 /** Own bivariate DOM listeners and already-validated result presentation. */
 export class BivariateRasterControlsView {
+    /** @type {ResizeObserver|undefined} Keep an inspected bin readable as the chart resizes. */
+    #tooltipObserver;
+    /** @type {(() => void)|null} Reposition only the current readout without redrawing the plot. */
+    #refreshTooltip = null;
     /** @type {number[]} Thresholds used for the most recent set of palette keys. */
     #keyThresholds = [];
     /** @type {ReturnType<typeof buildPaletteKeys>} Full and miniature keys for the current axes. */
@@ -360,7 +270,6 @@ export class BivariateRasterControlsView {
             documentContext,
             "#raster-bivariate-histogram"
         );
-        this.countKey = requireRasterControl(documentContext, "#raster-bivariate-count-key");
         this.axes = null;
         this.zoom = null;
         this.zoomHosts = {
@@ -431,13 +340,18 @@ export class BivariateRasterControlsView {
     }
 
     /**
-     * Attach semantic bivariate handlers.
+     * Attach bivariate controls and keep the visible tooltip aligned on resize.
      *
      * @param {Object} handlers Viewer-owned mode and request actions.
      * @return {void}
      */
     bind(handlers) {
         this.handlers = handlers;
+        const Observer = this.documentContext.defaultView?.ResizeObserver;
+        if (Observer) {
+            this.#tooltipObserver ??= new Observer(() => this.#refreshTooltip?.());
+            this.#tooltipObserver.observe(this.histogram);
+        }
         this.mode.addEventListener("change", this.boundModeChange);
         this.xRaster.addEventListener("change", this.chooseX);
         this.yRaster.addEventListener("change", this.chooseY);
@@ -453,8 +367,10 @@ export class BivariateRasterControlsView {
         }
     }
 
-    /** Remove every direct listener installed by {@link bind}. @return {void} */
+    /** Stop watching chart size and remove the handlers installed by {@link bind}. @return {void} */
     unbind() {
+        this.#tooltipObserver?.disconnect();
+        this.#refreshTooltip = null;
         this.#clearZoom();
         this.mode.removeEventListener("change", this.boundModeChange);
         this.xRaster.removeEventListener("change", this.chooseX);
@@ -689,26 +605,8 @@ export class BivariateRasterControlsView {
     }
 
     /**
-     * Show up to five example square sizes for the current range of pixel counts.
-     * @param {number} maximumCount Largest visible bin count, or zero for an empty range.
-     * @return {void}
-     */
-    #renderCountKey(maximumCount) {
-        this.countKey.replaceChildren();
-        if (maximumCount === 0) return;
-        this.countKey.textContent = "Pixels per bin";
-        const counts = new Set([0, 0.25, 0.5, 0.75, 1].map(power => Math.round(maximumCount ** power)));
-        for (const count of counts) {
-            const example = this.documentContext.createElement("span");
-            example.style.setProperty("--square-scale", String(getHistogramSquareScale(count, maximumCount)));
-            example.textContent = count.toLocaleString();
-            this.countKey.append(example);
-        }
-    }
-
-    /**
      * Draw the visible paired bins at their map colors with square size showing pixel count.
-     * Refresh the size key, marginal histograms, axes and inspection targets together.
+     * Refresh the marginal histograms, axes and inspection targets together.
      * @return {void}
      */
     #drawStatistics() {
@@ -719,7 +617,6 @@ export class BivariateRasterControlsView {
         this.activeCell = null;
         const { histogram } = statistics;
         const maximumCount = Math.max(...histogram.counts.flat());
-        this.#renderCountKey(maximumCount);
         const xIntervals = histogram.xMarginalCounts.map((_, i) => xAxis.interval(histogram.xEdges[i], histogram.xEdges[i + 1]));
         const yIntervals = histogram.yMarginalCounts.map((_, i) => yAxis.interval(histogram.yEdges[i], histogram.yEdges[i + 1]));
         const highest = getHighestDensityPairedCell(statistics);
@@ -774,9 +671,7 @@ export class BivariateRasterControlsView {
         };
         children.push(projectionGuides.x, projectionGuides.y);
         const marginalBars = { x: [], y: [] };
-        const tooltip = createBivariateHistogramTooltip(
-            this.documentContext
-        );
+        this.#refreshTooltip = null;
         let activeHover = null;
         /** Clear every transient plot band and projected marginal. @return {void} */
         const clearProjection = () => {
@@ -829,22 +724,20 @@ export class BivariateRasterControlsView {
         /**
          * Emphasize one datum and show its transient in-chart readout.
          *
-         * @param {SVGElement} target Hovered cell or marginal bar.
+         * @param {SVGRectElement} target Hovered cell or marginal bar.
          * @param {string[]} lines Compact tooltip rows.
          * @param {{xBin?:number,yBin?:number}} projection Projected bins.
          * @return {void}
          */
         const showHover = (target, lines, projection) => {
+            const bounds = target.getBBox();
             activeHover?.classList.remove("is-hovered");
             activeHover = target;
             target.classList.add("is-hovered");
             showProjection(projection);
-            showBivariateHistogramTooltip(
-                tooltip,
-                target,
-                lines,
-                viewBoxHeight
-            );
+            const text = lines.join("\n");
+            this.#refreshTooltip = () => tooltip.show(text, bounds);
+            this.#refreshTooltip();
         };
         /**
          * Clear hover feedback only when the departing datum still owns it.
@@ -857,7 +750,8 @@ export class BivariateRasterControlsView {
             target.classList.remove("is-hovered");
             activeHover = null;
             clearProjection();
-            tooltip.element.setAttribute("hidden", "");
+            this.#refreshTooltip = null;
+            tooltip.hide();
         };
         for (const fraction of [0.25, 0.5, 0.75]) {
             const offset = HISTOGRAM_PLOT_SIZE * fraction;
@@ -1171,9 +1065,8 @@ export class BivariateRasterControlsView {
         this.thresholdMarkers = svgElement(this.documentContext, "g", {
             class: "raster-bivariate-thresholds",
         });
-        children.push(this.thresholdMarkers, tooltip.element);
-
-        this.histogram.replaceChildren(...children);
+        this.histogram.replaceChildren(...children, this.thresholdMarkers);
+        const tooltip = createChartTooltip(this.documentContext, this.histogram);
         this.#renderThresholdMarkers(focusedThresholdId);
         this.histogram.setAttribute("aria-label", summary);
         this.histogram.removeAttribute("aria-busy");
@@ -1295,8 +1188,8 @@ export class BivariateRasterControlsView {
         this.labels = null;
         this.cells.clear();
         this.activeCell = null;
+        this.#refreshTooltip = null;
         this.histogram.replaceChildren();
-        this.countKey.replaceChildren();
         this.histogram.setAttribute("hidden", "");
         this.histogram.removeAttribute("aria-busy");
         this.histogramSummary.textContent = "";
