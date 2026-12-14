@@ -1340,7 +1340,7 @@ test("each explicit removal stays undoable, including the final layer, across in
     for (const id of ["a", "b", "c"]) await controller.show(catalogItem(id), adapter);
     controller.removeWithUndo(getCatalogItemKey(catalogItem("b")));
     controller.removeWithUndo(getCatalogItemKey(catalogItem("a")));
-    controller.clear();
+    controller.remove(catalogItem("c"));
     assert.equal(controller.snapshots().length, 0);
     assert.deepEqual(view.cards.map(card => card.snapshot.label), ["undo b", "undo a"]);
     await controller.undoLayerRemoval();
@@ -1376,6 +1376,45 @@ test("failed restoration keeps Undo for retry and never overwrites a re-added la
     assert.deepEqual(view.cards, []);
 });
 
+test("each layer removal expires after four seconds even when more layers are removed", async t => {
+    t.mock.timers.enable({apis: ["Date", "setTimeout"]});
+    const {controller, view, adapter} = undoFixture();
+    for (const id of ["a", "b"]) await controller.show(catalogItem(id), adapter);
+    controller.removeWithUndo(getCatalogItemKey(catalogItem("a")));
+    const first = view.latestRemoval;
+    t.mock.timers.tick(1000);
+    controller.removeWithUndo(getCatalogItemKey(catalogItem("b")));
+    const second = view.latestRemoval;
+    t.mock.timers.tick(2999);
+    assert.equal(view.cards.length, 2);
+    t.mock.timers.tick(1);
+    assert.deepEqual(view.cards, [second]);
+    await controller.undoLayerRemoval(first);
+    assert.equal(controller.snapshots().length, 0);
+    t.mock.timers.tick(1000);
+    assert.deepEqual(view.cards, []);
+    assert.equal(view.latestRemoval, undefined);
+    await controller.undoLayerRemoval();
+    assert.equal(controller.snapshots().length, 0);
+});
+
+test("a layer Undo started before expiry can finish after four seconds", async t => {
+    t.mock.timers.enable({apis: ["Date", "setTimeout"]});
+    const fixture = undoFixture();
+    const {controller, view, adapter} = fixture;
+    await controller.show(catalogItem("slow"), adapter);
+    controller.removeWithUndo(getCatalogItemKey(catalogItem("slow")));
+    const loading = Promise.withResolvers();
+    fixture.beforeRestore = () => loading.promise;
+    t.mock.timers.tick(3999);
+    const restoring = controller.undoLayerRemoval();
+    t.mock.timers.tick(2000);
+    loading.resolve();
+    await restoring;
+    assert.deepEqual(controller.snapshots().map(layer => layer.item.id), ["slow"]);
+    assert.deepEqual(view.cards, []);
+});
+
 test("reset invalidates a delayed Undo and removing another layer preserves both independent actions", async () => {
     for (const reset of [true, false]) {
         const fixture = undoFixture();
@@ -1385,15 +1424,16 @@ test("reset invalidates a delayed Undo and removing another layer preserves both
         let release;
         fixture.beforeRestore = () => new Promise(resolve => { release = resolve; });
         const undo = controller.undoLayerRemoval();
-        if (reset) controller.clear();
+        if (reset) controller.clear({preserveLocal: true});
         else controller.removeWithUndo(getCatalogItemKey(catalogItem("b")));
         release();
         await undo;
         assert.deepEqual(controller.snapshots().map(layer => layer.item.id), reset ? [] : ["a"]);
-        assert.equal(view.cards[0].snapshot.label, reset ? "undo a" : "undo b");
+        assert.deepEqual(view.cards.map(card => card.snapshot.label), reset ? [] : ["undo b"]);
+        if (reset) assert.equal(view.latestRemoval, undefined);
         fixture.beforeRestore = async () => {};
         await controller.undoLayerRemoval();
-        assert.deepEqual(controller.snapshots().map(layer => layer.item.id), reset ? ["a"] : ["b", "a"]);
+        assert.deepEqual(controller.snapshots().map(layer => layer.item.id), reset ? [] : ["b", "a"]);
     }
 });
 
@@ -1408,7 +1448,8 @@ test("a source re-added while Undo is preparing is never overwritten at attachme
     assert.equal(controller.snapshots().length, 1);
 });
 
-test("owner cleanup invalidates in-flight Undo without replacing its saved data", async () => {
+test("owner cleanup invalidates in-flight Undo without extending its original deadline", async t => {
+    t.mock.timers.enable({apis: ["Date", "setTimeout"]});
     const fixture = undoFixture();
     const { controller, adapter, view } = fixture;
     const item = catalogItem("a");
@@ -1422,6 +1463,12 @@ test("owner cleanup invalidates in-flight Undo without replacing its saved data"
     await undo;
     assert.equal(controller.snapshots().length, 0);
     assert.equal(view.cards[0].snapshot.label, "undo a");
+    const retry = controller.undoLayerRemoval();
+    controller.removeOwned(adapter);
+    t.mock.timers.tick(4000);
+    release();
+    await retry;
+    assert.deepEqual(view.cards, []);
 });
 
 test("dismissing one card preserves neighboring Undo offers and their drawing positions", async () => {

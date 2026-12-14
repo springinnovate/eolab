@@ -62,6 +62,7 @@ function viewFixture(privateEditor = false) {
   const selectors = new Map([
     ["#open-publish-map", element()],
     ["#reset-map-view", element()],
+    ["#reset-drawing-notice", element()],
     ["#reset-map-label", element()],
     ["#undo-reset-label", element()],
     ["#show-unavailable-map-layers", element()],
@@ -602,12 +603,14 @@ test("saved map controls bind reset and one-step undo accessibly", () => {
   const publish = elements.get("#open-publish-map");
   publish.click();
   reset.click();
-  view.setResetUndoAvailable(true);
+  view.setResetUndoAvailable(true, true);
+  assert.equal(elements.get("#reset-drawing-notice").hidden, false);
   assert.equal(elements.get("#reset-map-label").getAttribute("aria-hidden"), "true");
   assert.equal(elements.get("#undo-reset-label").getAttribute("aria-hidden"), "false");
   assert.match(reset.title, /before adding a layer/);
   reset.click();
   view.setResetUndoAvailable(false);
+  assert.equal(elements.get("#reset-drawing-notice").hidden, true);
   assert.equal(elements.get("#reset-map-label").getAttribute("aria-hidden"), "false");
   assert.equal(elements.get("#undo-reset-label").getAttribute("aria-hidden"), "true");
   assert.deepEqual(actions, ["publish", "map action", "map action"]);

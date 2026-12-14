@@ -96,6 +96,9 @@ export class AnnotationController {
         this.loaded = false;
         this.clearedFilterLayerIds = new Set();
         this.savedSharingLayers = [];
+        /** @type {import("./model.js").AnnotationLayer[]} Personal drawings held outside the active library for Undo reset. */
+        this.resetDrawings = [];
+        this.restoringPersonalDrawings = false;
         this.orderRestored = false;
         this.dirty = false;
         this.saving = false;
@@ -1244,13 +1247,14 @@ export class AnnotationController {
 
     /**
      * Remember annotation positions in the full stack, including hidden Catalog layers.
-     * Startup insertion events must not overwrite saved positions; an explicit reorder may.
+     * Ignore intermediate positions during Undo reset. At startup, only an explicit
+     * reorder can replace the device's saved positions before all layers are loaded.
      * @param {Object[]} snapshots Complete top-first map-layer snapshots.
      * @param {boolean} [explicitReorder=false] Whether the user requested a reorder while loading.
      * @return {void}
      */
     observeLayerOrder(snapshots, explicitReorder = false) {
-        if (!this.loaded || (!this.orderRestored && !explicitReorder)) return;
+        if (!this.loaded || this.restoringPersonalDrawings || (!this.orderRestored && !explicitReorder)) return;
         const positions = new Map(snapshots.map((layer, index) => [layer.key, index]));
         const order = [...this.model.layers].sort((a, b) => (positions.get(`local:annotation:${a.id}`) ?? a.position) - (positions.get(`local:annotation:${b.id}`) ?? b.position));
         let changed = order.some((layer, index) => layer !== this.model.layers[index]);
@@ -1365,6 +1369,67 @@ export class AnnotationController {
         return {drawingLayerId: layer.drawingSource.id, isCustom: true, customName: layer.name,
             visible: layer.visible, opacity: layer.opacity, legendIncluded: record.entry.legendIncluded !== false,
             appearance: {...layer.style}, filter: annotationFilterRules(layer.filter)};
+    }
+
+    /**
+     * Set aside the entire personal drawing library for one map reset. Only attached
+     * views need a map position and presentation. Shared and linked drawings remain
+     * with their source owners. The device keeps the originals until recovery ends.
+     * @return {{restore:(isCurrent:()=>boolean)=>Promise<void>, discard:()=>void}|null}
+     * Actions for Undo reset and the next layer addition, or null for an empty library.
+     * @throws {Error} If pending polygon text cannot be committed or a view cannot be captured.
+     */
+    resetPersonalDrawings() {
+        this.model.deleted = null;
+        this.undoButton.hidden = true;
+        const personal = this.model.layers.filter(layer => this.isPersonalDrawing(layer));
+        if (!personal.length) return null;
+        const ids = new Set(personal.map(layer => layer.id));
+        const draft = ids.has(this.model.draft?.layerId) ? this.model.draft : null;
+        if (draft || ids.has(this.review?.layerId)) {
+            this.commitReviewText();
+            this.review = null;
+            this.model.cancelPolygon();
+            this.redoPoints = [];
+            this.updateEditor();
+        }
+        const views = personal.filter(layer => this.layers.has(layer.id))
+            .map(layer => this.mapLayers.captureLayerSnapshot(`local:annotation:${layer.id}`))
+            .sort((left, right) => left.index - right.index);
+        this.resetDrawings = personal;
+        this.model.layers = this.model.layers.filter(layer => !ids.has(layer.id));
+        for (const view of views) this.mapLayers.removeKey(view.key, {focusNextLayer: false});
+        this.showDrawingLayers();
+        void this.save();
+        return {
+            /** Restore library membership first, then reopen only the views that were on the map.
+             * @param {()=>boolean} isCurrent Whether the map still owns this restore.
+             * @return {Promise<void>} Completion after drawing attachments and device saving.
+             * @throws {Error} If the previous views cannot be attached or saved.
+             */
+            restore: async isCurrent => {
+                this.resetDrawings = [];
+                this.model.layers.push(...personal);
+                this.restoringPersonalDrawings = true;
+                try {
+                    await Promise.all(views.map(view => this.mapLayers.restoreLayerSnapshot(view, isCurrent)));
+                } finally {
+                    this.restoringPersonalDrawings = false;
+                }
+                if (!isCurrent()) return;
+                this.observeLayerOrder(this.mapLayers.snapshots());
+                if (draft) {
+                    this.model.draft = draft;
+                    this.updateEditor();
+                }
+                await this.save();
+            },
+            /** Release only the old drawings, keeping any newly added layer. @return {void} */
+            discard: () => {
+                this.resetDrawings = [];
+                void this.save();
+            },
+        };
     }
 
     /** Remove clean cached drawing views before a complete map restores its saved views.
@@ -1540,7 +1605,8 @@ export class AnnotationController {
     }
 
     /**
-     * Serialize device and linked-source writes, coalescing changes into the latest committed document.
+     * Save the active drawing document and any private reset copy together on this device.
+     * Coalesce changes into the latest committed document before updating linked sources.
      * Failed source saves retain local edits and named feedback without blocking unrelated sources.
      * @return {Promise<void>} Completion after pending writes settle.
      */
@@ -1572,7 +1638,7 @@ export class AnnotationController {
                 this.pendingSave = false;
                 if (this.sourceApi) this.markDrawingChangesPending();
                 const document = this.model.document();
-                await this.storage.save(document);
+                await this.storage.save(document, this.resetDrawings);
                 this.deviceSaveError = null;
                 this.savedSharingLayers = document.layers.map(layer => ({ id: layer.id, collection: exportAnnotationGeoJSON(layer) }));
                 if (this.sourceApi) {

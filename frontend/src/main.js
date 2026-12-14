@@ -2276,6 +2276,15 @@ async function initializeCatalog(
             return id && isCurrent() ? annotations.restoreMapAppearance(id, layer) : null;
         },
         exportDrawing: record => annotations?.exportDrawingLayer(record.entry.key) ?? null,
+        /** Wait for the device library so reset includes drawings already off the map.
+         * @param {()=>boolean} isCurrent Whether this map still owns the reset.
+         * @return {Promise<import("./saved-map-view/controller.js").DrawingReset|null>} Private Undo actions, if needed.
+         * @throws {Error} If a drawing cannot be captured.
+         */
+        resetPersonalDrawings: async isCurrent => {
+            await annotationsReady;
+            return isCurrent() ? annotations.resetPersonalDrawings() : null;
+        },
         stageDrawing: (layer, isCurrent) => annotations.stageDrawingLayer(layer, isCurrent),
     });
     if (!isSharedViewer) {

@@ -161,6 +161,86 @@ test("Draw polygon creates a private device layer whose saved polygons enter ord
     assert.equal(annotations.shared.size, 0, "saving never creates a shared membership");
 });
 
+test("Reset map sets aside personal drawings on and off the map until Undo reset ends", async () => {
+    const {annotations} = privateDrawingController();
+    const saved = [];
+    annotations.storage.save = async (document, pending) => saved.push(structuredClone({document, pending}));
+    annotations.drawPrivatePolygon();
+    const [layer] = annotations.model.layers;
+    [[0, 0], [2, 0], [1, 2]].forEach(point => annotations.model.addVertex(point));
+    annotations.finishPolygon();
+    layer.visible = false;
+    layer.opacity = 0.35;
+    const other = annotations.model.createLayer();
+    other.offMap = true;
+    const top = annotations.createPrivateLayer();
+    layer.position = 2;
+    const shared = annotations.model.createLayer();
+    annotations.sharedLayerIds.add(shared.id);
+    const linked = annotations.model.createLayer();
+    linked.drawingSource = {id: "linked"};
+    annotations.model.deleted = {layerId: layer.id};
+    annotations.undoButton.hidden = false;
+    const original = structuredClone(layer);
+    const key = `local:annotation:${layer.id}`;
+    const topKey = `local:annotation:${top.id}`;
+    const order = [topKey, "roads", key];
+    const attached = new Map([[key, layer], [topKey, top]]);
+    annotations.orderRestored = true;
+    annotations.restoredLayers = new WeakMap();
+    annotations.mapLayers = {
+        captureLayerSnapshot: key => ({key, local: structuredClone(attached.get(key)), index: order.indexOf(key)}),
+        /** Detach a drawing and keep its device copy. @param {string} key Map row. @return {void} */
+        removeKey(key) {
+            const drawing = attached.get(key);
+            drawing.offMap = true;
+            annotations.layers.delete(drawing.id);
+            order.splice(order.indexOf(key), 1);
+        },
+        restoreLayerSnapshot: (snapshot, current) => annotations.restoreRemovedLayer(snapshot, current),
+        snapshots: () => order.map(key => ({key})),
+        /** Reproduce the order notification for each restored drawing.
+         * @param {string} key Restored map row. @param {number} index Top-first position. @return {void}
+         */
+        reorder(key, index) {
+            order.splice(order.indexOf(key), 1);
+            order.splice(index, 0, key);
+            annotations.observeLayerOrder(this.snapshots(), true);
+        },
+    };
+    const attach = annotations.attachLayer;
+    annotations.attachLayer = value => {
+        attach(value);
+        order.unshift(`local:annotation:${value.id}`);
+        annotations.observeLayerOrder(annotations.mapLayers.snapshots());
+    };
+    await annotations.save();
+    const reset = annotations.resetPersonalDrawings();
+    await annotations.savePromise;
+    assert.deepEqual(order, ["roads"]);
+    assert.deepEqual(annotations.summaryTargets(), []);
+    assert.equal(annotations.undoButton.hidden, true);
+    assert.equal(annotations.model.deleted, null);
+    assert.deepEqual(saved.at(-1).document.layers, [linked, shared]);
+    assert.deepEqual(saved.at(-1).pending.map(item => item.id), [top.id, other.id, layer.id]);
+    await reset.restore(() => true);
+    assert.deepEqual(order, [topKey, "roads", key]);
+    assert.deepEqual(annotations.model.layers.filter(item => annotations.isPersonalDrawing(item)).map(item => item.id),
+        [top.id, other.id, layer.id], "temporary map positions do not reorder the drawing library");
+    assert.deepEqual(annotations.model.layer(layer.id), original);
+    assert.equal(annotations.isLayerOnMap(other.id), false);
+    assert.deepEqual(annotations.model.layer(other.id), other);
+    assert.equal(annotations.model.deleted, null);
+
+    const nextReset = annotations.resetPersonalDrawings();
+    await annotations.savePromise;
+    const added = annotations.createPrivateLayer();
+    nextReset.discard();
+    await annotations.savePromise;
+    assert.deepEqual(saved.at(-1).document.layers, [added, linked, shared]);
+    assert.equal(saved.at(-1).pending?.length ?? 0, 0);
+});
+
 test("retained drawings stay off the map across reloads and can be restored without losing edits", async () => {
     const {annotations} = privateDrawingController();
     const layer = annotations.model.createLayer();
@@ -299,6 +379,50 @@ test("private drawing cannot replace polygons while device storage is unavailabl
     assert.match(annotations.status.textContent, /Cannot open database/);
 });
 
+/** Resolve a simulated IndexedDB read once the storage adapter has attached a handler.
+ * @param {Object|undefined} result Database or current record.
+ * @return {Object} Pending read request.
+ */
+function storageRead(result) {
+    const pending = {result};
+    queueMicrotask(() => pending.onsuccess());
+    return pending;
+}
+
+test("opening another tab after reset leaves Undo reset writable until a genuine edit", async () => {
+    let saved;
+    const database = {open: () => storageRead({
+        /** Start a read or revision-checked write. @return {Object} Simulated transaction. */
+        transaction() {
+            const transaction = {
+                objectStore: () => ({
+                    get: () => storageRead(structuredClone(saved)),
+                    /** Commit the browser's record. @param {Object} value Saved layers and revision. @return {void} */
+                    put(value) {
+                        saved = structuredClone(value);
+                        queueMicrotask(() => transaction.oncomplete());
+                    },
+                }),
+                /** Notify the writer that its revision was stale. @return {void} */
+                abort() { queueMicrotask(() => transaction.onabort()); },
+            };
+            return transaction;
+        },
+    })};
+    const original = new AnnotationStorage(database), other = new AnnotationStorage(database);
+    const drawings = new AnnotationModel();
+    const layer = drawings.createLayer();
+    await original.load();
+    await original.save(new AnnotationModel().document(), [layer]);
+    assert.deepEqual(saved.resetDrawings, [layer]);
+    assert.deepEqual(await other.load(), []);
+    assert.equal(saved.resetDrawings, undefined);
+    await original.save(drawings.document());
+    assert.deepEqual(saved.document.layers, [layer]);
+    await assert.rejects(other.save(new AnnotationModel().document()), /another tab/);
+    assert.deepEqual(saved.document.layers, [layer]);
+});
+
 test("a missing layer position preserves the entire stored document and explains the disabled drawing controls", async () => {
     const {annotations} = privateDrawingController();
     const source = new AnnotationModel();
@@ -309,20 +433,11 @@ test("a missing layer position preserves the entire stored document and explains
     delete original.layers[1].position;
     const record = {revision: 3, document: original}, before = structuredClone(record);
     const modes = [];
-    /** Resolve a browser storage request on the next microtask.
-     * @param {Object} result Database or stored document returned to the reader.
-     * @return {Object} Request exposing the assigned success handler.
-     */
-    const request = result => {
-        const pending = {result};
-        queueMicrotask(() => pending.onsuccess());
-        return pending;
-    };
-    annotations.storage = new AnnotationStorage({open: () => request({
+    annotations.storage = new AnnotationStorage({open: () => storageRead({
         transaction(_store, mode = "readonly") {
             modes.push(mode);
             assert.equal(mode, "readonly", "opening this unsupported record must not rewrite its filter or position");
-            return {objectStore: () => ({get: () => request(record)})};
+            return {objectStore: () => ({get: () => storageRead(record)})};
         },
     })});
     annotations.loaded = false;
