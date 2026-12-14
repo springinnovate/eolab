@@ -1,6 +1,7 @@
 /** Browser-local persistence adapter for one validated saved-map document. */
 
 export const REMEMBERED_MAP_VIEW_STORAGE_KEY = "eolab.remembered-map-view.v1";
+const VISITOR_LAYERS_PREFIX = "eolab.visitor-layers.v1.";
 
 /**
  * Own failure-tolerant access to the browser's origin-scoped local storage.
@@ -9,6 +10,34 @@ export const REMEMBERED_MAP_VIEW_STORAGE_KEY = "eolab.remembered-map-view.v1";
  * restoration, and lifecycle decisions remain with SavedMapViewController.
  */
 export class SavedMapViewLocalStorage {
+    /**
+     * Keep a visitor's additions to one named map separate from their personal map.
+     * @param {string} slug Published link name, without editor credentials.
+     * @param {Storage|null} [storageContext] Browser storage or null when blocked.
+     * @return {SavedMapViewLocalStorage} Store for this map's private additions.
+     */
+    static visitorLayers(slug, storageContext = resolveBrowserLocalStorage()) {
+        return new SavedMapViewLocalStorage(storageContext, VISITOR_LAYERS_PREFIX + slug);
+    }
+
+    /**
+     * Remove all published-map additions when workspace saving is turned off.
+     * @param {Storage|null} [storageContext] Browser storage or null when blocked.
+     * @return {boolean} Whether browser storage accepted the removal.
+     */
+    static clearVisitorLayers(storageContext = resolveBrowserLocalStorage()) {
+        if (!storageContext) return false;
+        try {
+            for (let index = storageContext.length - 1; index >= 0; index--) {
+                const key = storageContext.key(index);
+                if (key?.startsWith(VISITOR_LAYERS_PREFIX)) storageContext.removeItem(key);
+            }
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     /**
      * Create one origin-local storage boundary.
      *
