@@ -241,7 +241,7 @@ test("first drawing asks only for a name and submits the map's fixed invitation"
     assert.equal(view.code.hidden, true);
     assert.equal(view.code.input.disabled, true);
     assert.equal(document.activeElement, view.name.input);
-    assert.equal(view.submit.textContent, "Join and draw polygon");
+    assert.equal(view.submit.textContent, "Join and draw");
     view.name.input.value = "Visitor";
     view.form.dispatchEvent(new Event("submit", { cancelable: true }));
     assert.deepEqual(calls[0], ["contribute", "ABCDEFGH", "Visitor", "included-layer"]);

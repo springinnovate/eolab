@@ -167,7 +167,9 @@ test("retained drawings stay off the map across reloads and can be restored with
     const shared = annotations.model.createLayer();
     const original = structuredClone(layer);
     layer.offMap = true;
-    layer.name = "Recovered wetlands";
+    annotations.renameDrawing(layer.id, "Recovered wetlands");
+    await annotations.savePromise;
+    assert.equal(layer.originalName, original.name);
     const document = annotations.model.document();
     annotations.storage.load = async () => readAnnotationLayers(document);
     await annotations.load({sharedLayerIds: [shared.id]});
@@ -181,6 +183,36 @@ test("retained drawings stay off the map across reloads and can be restored with
     assert.equal(annotations.model.layer(layer.id).name, "Recovered wetlands");
     assert.equal(annotations.model.layer(layer.id).offMap, undefined);
     assert.equal(annotations.summaryTargets().length, 1);
+});
+
+test("Edit geometry picks a visible saved polygon only on entry and leaves the next outline independent", async () => {
+    const {annotations, layer} = drawingController();
+    const saved = {id: "west", name: "West", note: "", vertices: [[0, 0], [2, 0], [0, 2]]};
+    layer.polygons.push(saved);
+    const peer = {id: "peer", name: "East"};
+    annotations.layers.set(layer.id, {
+        setEditingPolygon() {}, setInspectedPolygon() {},
+        polygonsAt: ({lng, lat}) => lng === 0.5 && lat === 1 ? [peer, saved] : [peer],
+    });
+    annotations.beginPolygon(layer.id);
+    annotations.addDrawingPoint([0.5, 1]);
+    assert.equal(annotations.model.draft.isNew, false);
+    assert.equal(annotations.model.draft.polygon.id, saved.id);
+    annotations.model.draft.polygon.vertices[0] = [-1, 0];
+    assert.deepEqual(saved.vertices[0], [0, 0]);
+    annotations.finishPolygon();
+    await annotations.savePromise;
+    assert.deepEqual(layer.polygons[0].vertices[0], [-1, 0]);
+    annotations.beginPolygon(layer.id);
+    annotations.addDrawingPoint([3, 4]);
+    assert.equal(annotations.model.draft.isNew, true);
+    annotations.addDrawingPoint([0.5, 1]);
+    annotations.addDrawingPoint([3, 1]);
+    annotations.finishPolygon();
+    annotations.addDrawingPoint([0.5, 1]);
+    assert.deepEqual(annotations.model.draft.polygon.vertices, [[0.5, 1]]);
+    assert.equal(annotations.model.draft.isNew, true);
+    await annotations.savePromise;
 });
 
 test("a filter request returns just one saved polygon and releases the map", async () => {
@@ -366,13 +398,14 @@ test("removing a local drawing offers a download without deleting its only copy"
     document.body = document.createElement("body");
     let removed = 0, downloads = 0;
     const controls = new AnnotationLayerControls(document, layer, {
-        open() {}, add() {}, filter() {}, share() {}, exportGeoJSON() { downloads++; },
+        open() {}, editGeometry() {}, filter() {}, share() {}, exportGeoJSON() { downloads++; },
     });
     const remove = () => removed++;
     controls.requestRemoval?.(remove);
     const dialog = document.body.children[0];
     assert.ok(dialog?.open, "confirmation must precede removal");
     assert.match(dialog.children[1].textContent, /on this device/);
+    assert.equal(dialog.children[2].children[1].textContent, "Download");
     dialog.children[2].children[1].dispatchEvent(new Event("click"));
     assert.equal(downloads, 1);
     assert.equal(removed, 0);
@@ -404,7 +437,7 @@ test("the layer sheet edits the drawing's own appearance without replacing an in
     const edits = [];
     const noAction = () => {};
     const controls = new AnnotationLayerControls(document, h.layer, {
-        open: noAction, add: noAction, filter: noAction, share: noAction, exportGeoJSON: noAction,
+        open: noAction, editGeometry: noAction, filter: noAction, share: noAction, exportGeoJSON: noAction,
         color: color => edits.push(["contributor", color]), change: () => edits.push(["view", h.layer.style.outline]),
         opacity: value => edits.push(["opacity", value]),
     });
@@ -622,7 +655,7 @@ test("switching polygons preserves the open draft; returning to it only focuses 
     const draft = annotations.model.draft;
     annotations.beginPolygon(layer.id, "another");
     assert.equal(annotations.model.draft, draft);
-    assert.match(calls.filter(call => call[0] === "render").at(-1)[3], /Save or cancel/);
+    assert.match(calls.filter(call => call[0] === "render").at(-1)[3], /Finish or cancel/);
     annotations.beginPolygon(layer.id, draft.polygon.id, "note");
     assert.equal(annotations.model.draft, draft);
     assert.deepEqual(calls.at(-1), ["focus", "note"]);
@@ -633,7 +666,7 @@ test("invalid geometry and lost edit permission preserve the entire draft for co
     annotations.beginPolygon(layer.id);
     annotations.model.updateDraftText("Keep this name", "Keep this note");
     annotations.model.addVertex([0, 0]);
-    assert.throws(() => annotations.finishPolygon(), /at least 3 vertices/);
+    assert.throws(() => annotations.finishPolygon(), /at least 3 points/);
     assert.equal(annotations.model.draft.polygon.name, "Keep this name");
     assert.equal(layer.polygons.length, 0);
     annotations.shared.set(layer.id, { canContribute: false });
@@ -882,7 +915,7 @@ test("action and download errors open the panel while draft errors stay in the m
     let editorMessage;
     annotations.renderEditor = message => { editorMessage = message; };
     annotations.perform(() => annotations.model.savePolygon());
-    assert.match(editorMessage, /at least 3 vertices/);
+    assert.match(editorMessage, /at least 3 points/);
     assert.equal(annotations.panel.open, false);
     assert.ok(annotations.model.draft);
 });

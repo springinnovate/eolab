@@ -8,7 +8,7 @@ import { EMPTY_VECTOR_FILTER } from "../vector/filter.js";
  * @typedef {{id:string,name:string,note:string,vertices:number[][],contributor?:string,contributorColor?:string}} AnnotationPolygon
  * Annotation positions are zero-based indices in the complete top-first map-layer stack.
  * @typedef {{id:string,revision:number,canEdit:boolean,pending:boolean,sourceName:string}} DrawingSourceBinding
- * @typedef {{id:string,name:string,position:number,visible:boolean,opacity:number,style:AnnotationStyle,filter:Object,polygons:AnnotationPolygon[],drawingSource?:DrawingSourceBinding,offMap?:boolean}} AnnotationLayer
+ * @typedef {{id:string,name:string,originalName?:string,position:number,visible:boolean,opacity:number,style:AnnotationStyle,filter:Object,polygons:AnnotationPolygon[],drawingSource?:DrawingSourceBinding,offMap?:boolean}} AnnotationLayer
  * @typedef {{version:1,layers:AnnotationLayer[]}} AnnotationDocument
  * @typedef {{layerId:string,polygon:AnnotationPolygon,isNew:boolean,review?:boolean}} PolygonDraft
  */
@@ -60,6 +60,7 @@ export function readAnnotationLayers(document, onFilterCleared = () => {}) {
         }
         requireIdentifier(layer.id, identifiers);
         requireText(layer.name, MAX_ANNOTATION_NAME_LENGTH, false);
+        if (layer.originalName !== undefined) requireText(layer.originalName, MAX_ANNOTATION_NAME_LENGTH, false);
         try { layer.filter = annotationFilterRules(layer.filter); }
         catch {
             layer.filter = structuredClone(EMPTY_VECTOR_FILTER);
@@ -164,7 +165,8 @@ export class AnnotationModel {
     createLayer() {
         if (this.layers.length >= MAX_ANNOTATION_LAYERS) throw new Error(`This device already has ${MAX_ANNOTATION_LAYERS} polygon layers.`);
         let number = 1;
-        while (this.layers.some(layer => layer.name === `User vector layer ${number}`)) number++;
+        const names = new Set(this.layers.flatMap(layer => [layer.name, layer.originalName]));
+        while (names.has(`User vector layer ${number}`)) number++;
         const layer = { id: this.newId(), name: `User vector layer ${number}`, position: 0, visible: true, opacity: 1,
             style: { ...DEFAULT_ANNOTATION_STYLE }, filter: structuredClone(EMPTY_VECTOR_FILTER), polygons: [] };
         this.layers.unshift(layer);
@@ -179,7 +181,7 @@ export class AnnotationModel {
      * @throws {Error} If editing is in progress or the layer/document limit would be exceeded.
      */
     importLayer(imported) {
-        if (this.draft) throw new Error("Save or cancel the current polygon before importing.");
+        if (this.draft) throw new Error("Finish or cancel the current polygon before importing.");
         if (this.layers.length >= MAX_ANNOTATION_LAYERS) throw new Error(`This device already has ${MAX_ANNOTATION_LAYERS} polygon layers.`);
         const layer = { id: this.newId(), name: imported.name, position: 0, visible: true, opacity: 1,
             style: { ...DEFAULT_ANNOTATION_STYLE }, filter: structuredClone(EMPTY_VECTOR_FILTER),
@@ -231,7 +233,7 @@ export class AnnotationModel {
      * @throws {Error} If another draft is open, a polygon is missing or a limit is reached.
      */
     beginPolygon(layerId, polygonId = null) {
-        if (this.draft) throw new Error("Save or cancel the current polygon first.");
+        if (this.draft) throw new Error("Finish or cancel the current polygon first.");
         const layer = this.layer(layerId);
         const polygon = polygonId === null ? { id: this.newId(), name: `Polygon ${layer.polygons.length + 1}`, note: "", vertices: [] }
             : layer.polygons.find(candidate => candidate.id === polygonId);
@@ -296,10 +298,10 @@ export class AnnotationModel {
      * @throws {Error} If no draft exists, the index is invalid or the vertex limit is reached.
      */
     addVertex(position, index = this.draft?.polygon.vertices.length) {
-        if (!this.draft) throw new Error("Start a polygon before adding vertices.");
-        if (this.draft.polygon.vertices.length >= MAX_POLYGON_VERTICES) throw new Error(`A polygon can have at most ${MAX_POLYGON_VERTICES} vertices.`);
+        if (!this.draft) throw new Error("Start a polygon before adding points.");
+        if (this.draft.polygon.vertices.length >= MAX_POLYGON_VERTICES) throw new Error(`A polygon can have at most ${MAX_POLYGON_VERTICES} points.`);
         if (!Number.isInteger(index) || index < 0 || index > this.draft.polygon.vertices.length) {
-            throw new Error("Choose an edge on the current polygon before inserting a vertex.");
+            throw new Error("Choose an edge on the current polygon before inserting a point.");
         }
         this.draft.polygon.vertices.splice(index, 0, [...position]);
     }
@@ -351,7 +353,7 @@ export class AnnotationModel {
      */
     undoDeletion() {
         if (!this.deleted) return false;
-        if (this.draft) throw new Error("Save or cancel the current polygon first.");
+        if (this.draft) throw new Error("Finish or cancel the current polygon first.");
         const { layerId, polygon, index, draft } = this.deleted;
         const layer = this.layer(layerId);
         if (draft) this.draft = draft;

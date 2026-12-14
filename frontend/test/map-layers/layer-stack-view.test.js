@@ -2160,23 +2160,37 @@ test("More preserves the drawing owner’s action and its keyboard focus", () =>
   assert.equal(documentContext.activeElement, draw);
 });
 
-test("polygon cards offer Download in their actions and retain its focus without opening Edit", () => {
+test("drawing cards separate inline rename, geometry, polygon list and Download and retain focus", () => {
   const doc = new FakeLayerStackDocument();
   const view = new MapLayerStackView(doc);
   const intents = [];
-  const controls = new AnnotationLayerControls(doc, new AnnotationModel().createLayer(), {
-    open: () => intents.push("edit"),
+  const drawing = new AnnotationModel().createLayer();
+  const controls = new AnnotationLayerControls(doc, drawing, {
+    open: () => intents.push("list"),
     exportGeoJSON: () => intents.push("download"),
-    add() {}, share() {}, filter() {},
+    editGeometry: () => intents.push("geometry"), share() {}, filter() {},
   });
   const layer = {
     ...LAYERS[0], item: null, datasetKind: "annotation", capabilities: {},
-    detailsControl: controls.edit, primaryControl: controls.cardActions,
+    label: drawing.name, sourceName: drawing.name,
+    detailsControl: controls.viewPolygons, primaryControl: controls.cardActions,
   };
   view.render([layer], null);
   const row = doc.querySelector("#raster-layer-list").children[0];
   actionControl(row, "details").dispatchEvent(new Event("click"));
-  const [download] = elementsByClass(row, "secondary-button").filter(button => button.textContent === "Download polygons");
+  const commands = elementsByClass(row, "secondary-button");
+  const command = label => commands.find(button => button.textContent === label);
+  assert.equal(command("Edit"), undefined);
+  assert.ok(actionControl(row, "menu-rename"));
+  assert.equal(elementsByClass(controls.root, "annotation-field").some(
+    field => field.querySelector("input")?.type === "text",
+  ), false);
+  const download = command("Download");
+  for (const label of ["View polygons", "Edit geometry", "Download"]) {
+    assert.equal(command(label).getAttribute("aria-label"), `${label}: ${drawing.name}`);
+  }
+  command("View polygons").dispatchEvent(new Event("click"));
+  command("Edit geometry").dispatchEvent(new Event("click"));
   assert.equal(download.getAttribute("aria-haspopup"), "dialog");
   assert.equal(elementsByClass(controls.root, "secondary-button").some(
     button => /Download|Export GeoJSON/.test(button.textContent),
@@ -2184,7 +2198,7 @@ test("polygon cards offer Download in their actions and retain its focus without
 
   download.focus();
   download.dispatchEvent(new Event("click"));
-  assert.deepEqual(intents, ["download"]);
+  assert.deepEqual(intents, ["list", "geometry", "download"]);
   view.render([{ ...layer, typeLabel: "Shared layer" }], null);
   assert.equal(doc.activeElement, download);
 });

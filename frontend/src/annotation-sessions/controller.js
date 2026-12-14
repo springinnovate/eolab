@@ -16,7 +16,7 @@ export class AnnotationSessionsController {
      * @param {(id:string,data:Object)=>void} options.present Display collaborators and sharing status on one layer.
      * @param {(id:string)=>void} options.revealLayer Focus drawing controls.
      * @param {(id:string)=>void} options.removeLayer Remove a retained drawing through the map's Undo lifecycle.
-     * @param {(id:string)=>void} [options.drawAfterJoining] Resume a visitor's Draw polygon request after joining.
+     * @param {(id:string)=>void} [options.drawAfterJoining] Open the polygon editor after a visitor joins.
      * @param {Storage} [options.storage=globalThis.localStorage] Binding/revision persistence; no credentials or remote polygons.
      * @param {AnnotationSessionsApi} [options.api] Same-origin session API.
      * @param {Function} [options.createView] Dialog factory for presentation tests.
@@ -359,7 +359,7 @@ export class AnnotationSessionsController {
                 if (this.bindings.get(id) !== binding || !this.isLayerOnMap(id)) continue;
                 if (!binding.contributorId) {
                     binding.retryDelay = 5000; binding.nextAttempt = 0;
-                    this.display(binding, "Choose Add polygon to draw on this layer.");
+                    this.display(binding, "Choose Edit geometry to join this layer and draw.");
                     continue;
                 }
                 const saved = this.getLayers().find(layer => layer.id === id);

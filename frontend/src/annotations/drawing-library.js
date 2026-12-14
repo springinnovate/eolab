@@ -10,7 +10,7 @@ export class DrawingLibrary {
      * @param {()=>void} actions.search Refresh the filtered results.
      * @param {(id:string)=>void} actions.add Add a saved drawing to the map.
      * @param {(id:string)=>void} actions.reveal Reveal its Map layers row.
-     * @param {(id:string)=>void} actions.draw Start a polygon on this drawing.
+     * @param {(id:string)=>void} actions.draw Edit a saved polygon or draw another.
      * @param {(id:string,name:string)=>void} actions.rename Change the saved layer name.
      * @param {(id:string)=>void} actions.remove Remove only the map view.
      * @param {(id:string)=>void} actions.download Download the saved polygons.
@@ -83,12 +83,16 @@ export class DrawingLibrary {
             name.hidden = false;
             name.focus();
             name.select();
-        }), this.button("Download polygons", layer, this.actions.download));
+        }));
+        if (layer.originalName) {
+            menu.append(this.button("Restore original name", layer, id => this.actions.rename(id, layer.originalName)));
+        }
+        menu.append(this.button("Download", layer, this.actions.download));
         if (attached) menu.append(this.button("Remove from map", layer, this.actions.remove));
         menu.append(this.button("Delete drawing layer…", layer, this.actions.delete));
         row.append(title, name, count, attached ? this.button("On map →", layer, this.actions.reveal)
             : this.button("Add to map", layer, this.actions.add));
-        if (attached) row.append(this.button("Add polygon", layer, this.actions.draw));
+        if (attached) row.append(this.button("Edit geometry", layer, this.actions.draw));
         row.append(menu);
         return row;
     }
@@ -105,7 +109,7 @@ export class DrawingLibrary {
         button.type = "button";
         button.className = "sheet-action";
         button.textContent = label;
-        button.setAttribute("aria-label", `${label === "On map →" ? "Show in Map layers" : label} — ${layer.name}`);
+        button.setAttribute("aria-label", `${label === "On map →" ? "On map, show in Map layers" : label} — ${layer.name}`);
         button.addEventListener("click", () => run(layer.id));
         return button;
     }

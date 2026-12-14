@@ -1141,14 +1141,12 @@
               <button class="secondary-button" id="undo-annotation-delete" type="button" hidden>Undo deletion</button>
               <button class="secondary-button" id="retry-annotation-save" type="button" hidden>Retry saving</button>
             </div>
-            <p id="annotation-save-status" role="status" aria-live="polite">Opening local polygons…</p>
+            <p id="annotation-save-status" role="status" aria-live="polite">Opening saved polygons…</p>
             <p id="annotation-file-status" role="status" aria-live="polite"></p>
-            <p id="annotation-panel-empty">Choose a local or shared polygon layer in Map layers to edit its polygons, names and notes.</p>
+            <p id="annotation-panel-empty">In Map layers, open More actions for a drawing layer and choose View polygons.</p>
             <label id="annotation-panel-layer-field" class="annotation-field" hidden><span>Layer</span><select id="annotation-panel-layer"></select></label>
             <div id="annotation-panel-content"></div>
-            <details class="annotation-help"><summary>Help</summary>
-              <p>This browser saves local drawings on this device. Analysis can send polygon shapes to the server. Data tools can also send hidden polygons, names and notes. Running a tool does not share your drawing with others. Anyone with the link can read all its saved polygons, including those hidden by a filter. Choose Invite contributors to let others add their own polygons. On a shared drawing, Copy join code copies the invitation. Choose Download on the layer card to keep a GeoJSON copy.</p>
-            </details>
+            <p class="annotation-data-notice">Data tools can send hidden polygons, names and notes to the server without sharing your drawing with others.</p>
           </section>
           <section id="point-inspection-page" class="task-page" aria-labelledby="point-inspection-heading" data-map-shortcuts hidden>
             <div class="sampler-heading">
