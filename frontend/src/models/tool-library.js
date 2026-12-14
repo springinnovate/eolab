@@ -11,46 +11,6 @@
  * @type {Map<string, ToolGuide[]>}
  */
 const topics = new Map([
-    ["Water & forests", [
-        {
-            id: "polygon-flow-area", version: "1.0.0", name: "Trace water flow",
-            result: "Upstream land and downstream paths",
-            keywords: "watershed watersheds catchment hydrology drainage basins water flow river paths elevation flow direction stream",
-            related: "downstream-beneficiaries",
-            caption: "The blue streams converge on the selected area in gold. Follow the flow into the area, out of it, or both.",
-            inputs: "Choose polygons and an elevation raster with square cells. Trace upstream, downstream or both.",
-            output: "A map of the land that drains into your polygons, the paths water takes as it leaves, or both. The starting cells are excluded.",
-        },
-        {
-            id: "storm-runoff", version: "2.0.0", name: "Runoff with more forest",
-            result: "Runoff depth across your area (mm)",
-            keywords: "rain trees planting reforestation restoration woodland rainfall scenario forest cover hydrology compare forest runoff land cover",
-            related: "outlet-storm-runoff",
-            caption: "Compare the same storm under 2022 land cover and with eligible land converted to forest.",
-            inputs: "A study area and total rainfall for one storm in millimetres. Optionally, choose where to add forest within the area.",
-            output: "Maps of runoff under 2022 cover, runoff with more forest and the difference in millimetres. A table summarizes the comparison.",
-            caution: "The estimates describe surface runoff generated during the storm. They haven’t been checked against local gauges.",
-        },
-        {
-            id: "outlet-storm-runoff", version: "1.0.0", name: "Runoff upstream of an outlet",
-            result: "Compare runoff volumes (m³)",
-            keywords: "watershed watersheds catchment river basin reforestation hydrology storm rainfall forest gauge intake outlet",
-            related: "storm-runoff",
-            caption: "The shaded catchment drains to the marked outlet. Compare how much runoff the storm generates with and without added forest.",
-            inputs: "A study area, one gauge or intake point, storm rainfall and a search distance. You can limit where to add forest.",
-            output: "A comparison of runoff generated across the upstream watershed in cubic metres, plus maps of the catchment and outlet locations.",
-            caution: "Runoff generated upstream is different from the amount of water that reaches the intake. The estimates haven’t been checked against local gauges.",
-        },
-        {
-            id: "downstream-beneficiaries", version: "5.0.0", name: "Downstream statistics",
-            result: "Estimate the downstream population",
-            keywords: "watershed watersheds river community people villages beneficiaries population catchment downstream totals buffer",
-            related: "polygon-flow-area",
-            caption: "The highlighted strip follows the river from the gold square. Summarize raster values in that strip, such as the number of people living there.",
-            inputs: "A starting area, a raster such as population, a buffer distance and a statistic to calculate.",
-            output: "Maps show the downstream area and the positive raster values inside it. A table gives the statistic you chose.",
-        },
-    ]],
     ["Raster & polygon calculations", [
         {
             id: "raster-summary", version: "1.1.0", name: "One statistic for the whole area",
@@ -95,24 +55,6 @@ const topics = new Map([
             output: "A GeoTIFF that retains the original pixel grid and values inside your area.",
         },
     ]],
-    ["Ecosystems", [
-        {
-            id: "habitat-condition", version: "1.0.0", name: "Ecosystem condition",
-            result: "Similarity to reference sites, from 0 to 1",
-            keywords: "ecosystems habitats condition vegetation restoration similarity ecology reference sites",
-            caption: "The points mark reference sites. Compare observed conditions with what the model predicts from these sites.",
-            inputs: "An analysis area, environmental data, observed responses and reference sites.",
-            output: "A score from 0 to 1 maps how closely observations match expectations. Higher scores indicate greater similarity to reference conditions.",
-        },
-        {
-            id: "monthly-aet", version: "1.0.0", name: "Monthly evapotranspiration",
-            result: "Water returned to the air by plants and soil",
-            keywords: "water cycle vegetation climate weather canopy evaporation transpiration aet ndvi greenness leaf soil",
-            caption: "Estimate how much water reaches the air from plants, wet leaves and soil over a calendar month.",
-            inputs: "Study polygons and a prepared monthly vegetation and weather layer. You can also adjust vegetation greenness.",
-            output: "Maps show total water returned to the atmosphere for the month and the contributions from plants, soil and wet leaves.",
-        },
-    ]],
     ["Time series", [
         {
             id: "temporal-period-map", version: "1.0.0", name: "Map a statistic for a period",
@@ -131,6 +73,64 @@ const topics = new Map([
             caption: "Track the same area at successive dates. For example, calculate its mean temperature each day and download the values as a table.",
             inputs: "A time series, a date range, your area and a statistic such as mean temperature.",
             output: "A CSV with one row per available observation, including the area statistic and valid pixel count.",
+        },
+    ]],
+    ["Water", [
+        {
+            id: "polygon-flow-area", version: "1.0.0", name: "Trace water flow",
+            result: "Upstream land and downstream paths",
+            keywords: "watershed watersheds catchment hydrology drainage basins water flow river paths elevation flow direction stream",
+            related: "downstream-beneficiaries",
+            caption: "The blue streams converge on the selected area in gold. Follow the flow into the area, out of it, or both.",
+            inputs: "Choose polygons and an elevation raster with square cells. Trace upstream, downstream or both.",
+            output: "A map of the land that drains into your polygons, the paths water takes as it leaves, or both. The starting cells are excluded.",
+        },
+        {
+            id: "storm-runoff", version: "2.0.0", name: "Runoff with more forest",
+            result: "Runoff depth across your area (mm)",
+            keywords: "rain trees planting reforestation restoration woodland rainfall scenario forest cover hydrology compare forest runoff land cover",
+            related: "outlet-storm-runoff",
+            caption: "Compare the same storm under 2022 land cover and with eligible land converted to forest.",
+            inputs: "A study area and total rainfall for one storm in millimetres. Optionally, choose where to add forest within the area.",
+            output: "Maps of runoff under 2022 cover, runoff with more forest and the difference in millimetres. A table summarizes the comparison.",
+            caution: "The estimates describe surface runoff generated during the storm. They haven’t been checked against local gauges.",
+        },
+        {
+            id: "outlet-storm-runoff", version: "1.0.0", name: "Runoff upstream of an outlet",
+            result: "Compare runoff volumes (m³)",
+            keywords: "watershed watersheds catchment river basin reforestation hydrology storm rainfall forest gauge intake outlet",
+            related: "storm-runoff",
+            caption: "The shaded catchment drains to the marked outlet. Compare how much runoff the storm generates with and without added forest.",
+            inputs: "A study area, one gauge or intake point, storm rainfall and a search distance. You can limit where to add forest.",
+            output: "A comparison of runoff generated across the upstream watershed in cubic metres, plus maps of the catchment and outlet locations.",
+            caution: "Runoff generated upstream is different from the amount of water that reaches the intake. The estimates haven’t been checked against local gauges.",
+        },
+        {
+            id: "downstream-beneficiaries", version: "5.0.0", name: "Downstream statistics",
+            result: "Estimate the downstream population",
+            keywords: "watershed watersheds river community people villages beneficiaries population catchment downstream totals buffer",
+            related: "polygon-flow-area",
+            caption: "The highlighted strip follows the river from the gold square. Summarize raster values in that strip, such as the number of people living there.",
+            inputs: "A starting area, a raster such as population, a buffer distance and a statistic to calculate.",
+            output: "Maps show the downstream area and the positive raster values inside it. A table gives the statistic you chose.",
+        },
+    ]],
+    ["Ecosystems", [
+        {
+            id: "habitat-condition", version: "1.0.0", name: "Ecosystem condition",
+            result: "Similarity to reference sites, from 0 to 1",
+            keywords: "ecosystems habitats condition vegetation restoration similarity ecology reference sites",
+            caption: "The points mark reference sites. Compare observed conditions with what the model predicts from these sites.",
+            inputs: "An analysis area, environmental data, observed responses and reference sites.",
+            output: "A score from 0 to 1 maps how closely observations match expectations. Higher scores indicate greater similarity to reference conditions.",
+        },
+        {
+            id: "monthly-aet", version: "1.0.0", name: "Monthly evapotranspiration",
+            result: "Water returned to the air by plants and soil",
+            keywords: "water cycle vegetation climate weather canopy evaporation transpiration aet ndvi greenness leaf soil",
+            caption: "Estimate how much water reaches the air from plants, wet leaves and soil over a calendar month.",
+            inputs: "Study polygons and a prepared monthly vegetation and weather layer. You can also adjust vegetation greenness.",
+            output: "Maps show total water returned to the atmosphere for the month and the contributions from plants, soil and wet leaves.",
         },
     ]],
 ]);

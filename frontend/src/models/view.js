@@ -812,7 +812,7 @@ export class ModelsView {
         }
     }
 
-    /** Show matching tools by topic. Keep the user's collapsed topics outside
+    /** Show matching tools in library order. Keep the user's collapsed topics outside
      * search and retain focus when discovery returns equivalent recipes.
      * @param {Object[]} library Recipes offered by the controller.
      * @param {string} query Current search text.
@@ -840,7 +840,7 @@ export class ModelsView {
         if (signature === this.librarySignature) return;
         this.librarySignature = signature;
         this.topicVisibility ??= new Map();
-        const primaryTopic = showExtra && !search && groups.has("Raster & polygon calculations")
+        const defaultOpenTopic = showExtra && !search && groups.has("Raster & polygon calculations")
             ? "Raster & polygon calculations" : null;
         let count = showExtra ? 1 : 0;
         const sections = [];
@@ -850,7 +850,7 @@ export class ModelsView {
             heading.append(this.element("span", String(choices.length)));
             section.append(heading);
             section.open = Boolean(search) || selectionOnly ||
-                (this.topicVisibility.get(title) ?? (primaryTopic === null || title === primaryTopic));
+                (this.topicVisibility.get(title) ?? (defaultOpenTopic === null || title === defaultOpenTopic));
             if (!search && !selectionOnly) {
                 section.addEventListener("toggle", () => this.topicVisibility.set(title, section.open));
             }
@@ -874,8 +874,7 @@ export class ModelsView {
                 open.setAttribute("aria-describedby", resumed ? result.id + "-open " + result.id : result.id);
                 section.append(open);
             }
-            if (title === primaryTopic) sections.unshift(section);
-            else sections.push(section);
+            sections.push(section);
         }
         this.elements["library-items"].replaceChildren(...sections);
         this.elements["library-count"].textContent = count + (count === 1 ? " tool" : " tools");

@@ -565,6 +565,8 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
     assert.equal(countMarkupId("task-pan-map"), 0);
     const planning = requireElementRange("open-planning");
     const library = requireElementRange("models-library");
+    assert.ok(requireElementRange("models-library-items").end < requireElementRange("planning-tools").start,
+        "Land use follows all calculation sections in keyboard order");
     assert.ok(planning.start > library.start && planning.end < library.end);
     assert.doesNotMatch(MARKUP, /id="(?:map-tools-more|map-inspection-more|open-raster-clips-dock)"/);
 });

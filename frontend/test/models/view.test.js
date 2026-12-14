@@ -244,6 +244,14 @@ test("Data tools counts and finds Planning and only marks resumable setups as op
     const section = doc.createElement("details");
     const view = new ModelsView(doc, {libraryEntry: {section, keywords: "planning land use parcels"}});
     const library = [model];
+    view.renderLibraryItems([
+        {...model, id: "habitat-condition"},
+        {...model, id: "polygon-flow-area"},
+        {...model, id: "temporal-period-map"},
+        {...model, version: "1.1.0"},
+    ], "");
+    assert.deepEqual(view.elements["library-items"].querySelectorAll("summary").map(node => node.textContent),
+        ["Raster & polygon calculations", "Time series", "Water", "Ecosystems"]);
     view.renderLibraryItems(library, "PARCEL");
     assert.equal(section.hidden, false);
     assert.equal(view.elements["library-count"].textContent, "1 tool");
@@ -307,6 +315,10 @@ test("watershed and forest searches lead with the relevant calculations before i
         h.view.render(h.state);
         assert.deepEqual(library.querySelectorAll("strong").map(node => node.textContent), ["Trace water flow"]);
     }
+    h.state.query = "Water";
+    h.view.render(h.state);
+    assert.deepEqual(library.querySelectorAll("strong").map(node => node.textContent),
+        ["Trace water flow", "Runoff with more forest", "One statistic for the whole area"]);
     h.state.query = "  FoReSt ";
     h.view.render(h.state);
     assert.equal(library.querySelectorAll("button").length, 1);
