@@ -63,8 +63,9 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
         const revision = ++latestRevision;
         status.textContent = "Checking access…";
         try {
+            let group;
             if (block === null) await forgetCatalogAccess();
-            else await redeemCatalogKey(block);
+            else group = await redeemCatalogKey(block);
             if (revision === latestRevision) value.value = "";
             const ask = await onAccessChanged();
             if (!dialog.open || revision !== latestRevision) return;
@@ -76,7 +77,10 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
             const access = await showBrowserAccess(revision);
             if (!access) return;
             if (block === null) status.textContent = "Access keys forgotten in this browser.";
-            else if (!focusQuestion) status.textContent = "Access saved in this browser.";
+            else if (!(group === null ? access.ask_enabled : access.groups.includes(group))) {
+                status.textContent = "Couldn’t confirm access in this browser. Allow cookies for this site, then enter the key again.";
+                value.focus();
+            } else if (!focusQuestion) status.textContent = "Access saved in this browser.";
             else if (!ask) status.textContent = "Could not check Ask access. Close this dialog and choose Check access again.";
             else if (!ask.enabled) status.textContent = "Ask EOLab is not enabled on this site.";
             else if (!access.ask_enabled && access.groups.length) {

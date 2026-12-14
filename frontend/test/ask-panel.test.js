@@ -267,6 +267,34 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     panel.destroy();
 });
 
+test("Catalog confirms the redeemed permission, even with an unrelated grant already active", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    let access = {groups:[],ask_enabled:false};
+    let group = "basins";
+    context.mock.method(globalThis, "fetch", async url =>
+        Response.json(url.endsWith("/permissions") ? access : {group}));
+    const open = initializeCatalogKeyForm(doc, async () => null);
+    await open();
+    for (const [accepted, groups, ask, saved] of [
+        ["basins", [], false, false],
+        ["basins", ["forests"], true, false],
+        [null, ["basins"], false, false],
+        [null, [], true, true],
+        ["basins", ["basins"], false, true],
+    ]) {
+        group = accepted;
+        access = {groups,ask_enabled:ask};
+        get("catalog-key-value").value = "Example key";
+        get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
+        await nextEvent();
+        const message = get("catalog-key-status").textContent;
+        assert.match(message, saved ? /Access saved/ : /cookies.*again/i);
+        assert.equal(get("catalog-key-value").value, "");
+        assert.equal(get("catalog-key-forget").hidden, !groups.length && !ask);
+    }
+});
+
 test("a late Ask check cannot dismiss a reopened Catalog dialog or move focus", async context => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);

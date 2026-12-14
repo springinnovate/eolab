@@ -7,11 +7,11 @@ let pendingChange = Promise.resolve();
  * @param {string} path Same-origin catalog session endpoint.
  * @param {"POST"|"DELETE"} method Requested change.
  * @param {string} [block] Complete pasted key for redemption.
- * @returns {Promise<void>} Completion after the browser receives the cookie change.
+ * @returns {Promise<string|null|undefined>} Redeemed group, null for an Ask-only key or undefined for other changes.
  * @throws {Error} If the server rejects the request or cannot be reached.
  */
 function changeCatalogAccess(path, method, block) {
-    /** Apply one operation after preceding cookie changes have arrived. @returns {Promise<void>} */
+    /** Apply a queued change. @returns {Promise<string|null|undefined>} Accepted group for key redemption only. */
     async function sendChange() {
         const response = await fetch(path, {
             method, cache: "no-store",
@@ -22,6 +22,7 @@ function changeCatalogAccess(path, method, block) {
             const error = await response.json().catch(() => null);
             throw new Error(typeof error?.detail === "string" ? error.detail : "Couldn’t change Catalog access.");
         }
+        if (block !== undefined) return (await response.json()).group;
     }
     const locks = globalThis.navigator?.locks;
     if (locks) return locks.request("eolab-catalog-access", sendChange);
@@ -31,9 +32,9 @@ function changeCatalogAccess(path, method, block) {
 }
 
 /**
- * Remember the pasted key's group on this browser.
+ * Redeem the pasted key so the dialog can check the accepted permission.
  * @param {string} block Complete key including the BEGIN and END lines.
- * @returns {Promise<void>} Completion once the server accepts the key.
+ * @returns {Promise<string|null>} Accepted folder group, or null for an Ask-only key.
  * @throws {Error} If redemption fails.
  */
 export function redeemCatalogKey(block) {
