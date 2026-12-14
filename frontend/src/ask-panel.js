@@ -140,9 +140,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
      * @param {HTMLElement} row Numbered reference containing the dataset name.
      * @param {Extract<AskReference, {kind:"dataset"}>} ref Verified Catalog item.
      * @param {string} actionName Dataset name and, for repeated titles, its citation number.
+     * @param {number} answerNumber Answer that recommended the dataset.
      * @returns {void}
      */
-    function appendMapAction(row, ref, actionName) {
+    function appendMapAction(row, ref, actionName, answerNumber) {
         const map = doc.createElement("button");
         map.type = "button";
         map.className = "ask-map-action";
@@ -160,8 +161,9 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             const onMap = action === "reveal" || action === "on-map";
             if (onMap) error.textContent = "";
             map.textContent = onMap ? "On map" : action === "adding" ? "Adding…" : "Add to map";
-            map.setAttribute("aria-label", action === "reveal" ? "On map — show " + actionName + " in Map layers"
-                : map.textContent + " — " + actionName);
+            const label = action === "reveal" ? "On map — show " + actionName + " in Map layers"
+                : map.textContent + " — " + actionName;
+            map.setAttribute("aria-label", label + ", answer " + answerNumber);
             map.setAttribute("aria-busy", String(action === "adding"));
             map.setAttribute("aria-disabled", String(action === "adding" || action === "on-map"));
         }
@@ -197,9 +199,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
      * Dataset names open Catalog independently of the map action. Each tool has a single Open button.
      * @param {HTMLElement} section Completed assistant answer.
      * @param {AskReference[]} references Sources in citation order.
+     * @param {number} answerNumber One-based position in the visible conversation.
      * @returns {ShownDataset[]} Hints for matching future Catalog results on this map.
      */
-    function appendReferences(section, references) {
+    function appendReferences(section, references, answerNumber) {
         /** @type {ShownDataset[]} */
         const datasets = [];
         references.forEach((ref, index) => {
@@ -225,12 +228,12 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
                     position !== index && other.kind === "dataset" && other.title === ref.title);
                 const actionName = sameTitle ? ref.title + " " + citation.textContent : ref.title;
                 row.setAttribute("role", "group");
-                row.setAttribute("aria-label", actionName);
+                row.setAttribute("aria-label", actionName + ", answer " + answerNumber);
                 button.className = "ask-catalog";
                 button.textContent = ref.title;
                 button.title = "View in Catalog";
-                button.setAttribute("aria-label", "View in Catalog — " + actionName);
-                appendMapAction(row, ref, actionName);
+                button.setAttribute("aria-label", actionName + " — View in Catalog, answer " + answerNumber);
+                appendMapAction(row, ref, actionName, answerNumber);
                 if (datasets.length < maxDatasetsPerAnswer) {
                     datasets.push({collection:ref.collection,id:ref.id,position:index + 1});
                 }
@@ -269,7 +272,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         const answer = appendMessage("Ask EOLab", content);
         updateControls();
         status.textContent = "Waiting for an answer…";
-        navigation.begin(answer);
+        const answerNumber = navigation.begin(answer);
         question.focus({preventScroll:true});
         try {
             const response = await request("/api/ask/messages", {
@@ -292,7 +295,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             });
             turn.signal.throwIfAborted();
             renderAskMarkdown(content, reply.answer, reply.references.length);
-            const datasets = appendReferences(answer, reply.references);
+            const datasets = appendReferences(answer, reply.references, answerNumber);
             history.push({role:"user",text}, {
                 role:"assistant", text:reply.answer, ...(datasets.length ? {datasets} : {}),
             });

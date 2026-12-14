@@ -85,7 +85,7 @@ async function exerciseConversation(context) {
     assert.deepEqual(rows.map(row => row.firstElementChild?.textContent), ["[1]", "[2]", "[3]"]);
     const [catalog, map] = rows[0].querySelectorAll("button");
     assert.equal(catalog.textContent, "Rainfall");
-    assert.equal(catalog.getAttribute("aria-label"), "View in Catalog — Rainfall");
+    assert.equal(catalog.getAttribute("aria-label"), "Rainfall — View in Catalog, answer 1");
     assert.equal(map.textContent, "Add to map");
     assert.match(map.getAttribute("aria-label"), /Rainfall/);
     map.click();
@@ -210,7 +210,7 @@ test("same-title datasets keep their answer numbers on each accessible action", 
     const panel = initializeAskPanel(doc, {
         workspace: () => ({layers:[]}), datasetAction: () => action,
         request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) :
-            new Response(JSON.stringify({type:"done",answer:"May [1] and June [2]",references}) + "\n"),
+            new Response(JSON.stringify({type:"done",answer:references.length === 2 ? "May [1] and June [2]" : "Glacier area [1]",references}) + "\n"),
     });
     panel.setActive(true);
     await nextEvent();
@@ -227,6 +227,26 @@ test("same-title datasets keep their answer numbers on each accessible action", 
             for (const button of buttons) {
                 assert.ok(button.getAttribute("aria-label").includes(`Rainfall [${number}]`));
             }
+        }
+    }
+    const transcript = doc.querySelector("#ask-transcript");
+    const glacierRows = [];
+    for (const year of [2017, 2021]) {
+        references.splice(0, references.length, {kind:"dataset", collection:"ice", id:String(year), title:"Glacier area"});
+        doc.querySelector("#ask-question").value = "Show glaciers in " + year;
+        doc.querySelector("#ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+        await nextEvent();
+        glacierRows.push(transcript.children.at(-1).children[2]);
+    }
+    for (const state of ["add", "adding", "reveal", "on-map"]) {
+        action = state;
+        panel.refreshDatasets();
+        for (const [index, row] of glacierRows.entries()) {
+            const [catalog, map] = row.querySelectorAll("button");
+            const origin = "answer " + (index + 2);
+            assert.equal(catalog.getAttribute("aria-label"), "Glacier area — View in Catalog, " + origin);
+            assert.ok(map.getAttribute("aria-label").startsWith(map.textContent));
+            assert.ok(map.getAttribute("aria-label").endsWith(origin));
         }
     }
     panel.destroy();
