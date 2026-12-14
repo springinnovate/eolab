@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { getBivariateColorForValues } from "../../src/raster/bivariate.js";
+import { createPaletteCanvas } from "../../test-support/raster/fake-controls-document.js";
 
 import {
   BivariateRasterControlsView,
@@ -140,8 +141,12 @@ class FakeBivariateDocument {
     return this.elements.get(selector) ?? null;
   }
 
-  /** Create one HTML element. */
+  /** Create controls and record colors drawn to palette canvases.
+   * @param {string} tagName HTML element name.
+   * @return {FakeElement|ReturnType<typeof createPaletteCanvas>} New element or palette canvas.
+   */
   createElement(tagName) {
+    if (tagName === "canvas") return createPaletteCanvas();
     return new FakeElement(tagName, this);
   }
 
@@ -617,6 +622,7 @@ test("paired range controls show estimates, validity, and disabled unavailable a
 
 test("the 2D legend uses actual threshold spacing including an off-center midpoint", () => {
   const view = new BivariateRasterControlsView(new FakeBivariateDocument());
+  view.populatePalettes();
   const state = {
     ...PRESENTATION, active: true,
     xStyle: { ...PRESENTATION.xStyle, minimum: 2, midpoint: 3, maximum: 20 },
@@ -627,6 +633,23 @@ test("the 2D legend uses actual threshold spacing including an off-center midpoi
     state.paletteName, state.xStyle, state.yStyle, 2 + 18 / 24, 100 + 32 / 24,
   ));
   assert.equal(view.legendXRange.textContent, "temperature.tif: 2 to 20");
+  const preview = view.palette.style["--palette-preview"];
+  assert.ok(preview);
+  assert.equal(preview, view.sheetPalette.style["--palette-preview"]);
+  assert.equal(preview, view.palette.children[0].style["--palette-preview"]);
+  const pixels = preview.match(/#[0-9a-f]{6}/g);
+  assert.equal(pixels.length, 144);
+  assert.equal(pixels[0], view.legend.children[133].style.fill);
+  assert.equal(pixels[143], view.legend.children[12].style.fill);
+  const next = view.palette.children.at(-1);
+  assert.notEqual(next.style["--palette-preview"], preview);
+  assert.equal(view.sheetPalette.children.at(-1).style["--palette-preview"], next.style["--palette-preview"]);
+  view.renderMode({...state, paletteName: next.value});
+  assert.equal(view.palette.style["--palette-preview"], next.style["--palette-preview"]);
+  const previous = next.style["--palette-preview"];
+  view.renderMode({...state, paletteName: next.value, xStyle: state.yStyle, yStyle: state.xStyle});
+  assert.notEqual(next.style["--palette-preview"], previous);
+  assert.equal(view.sheetPalette.style["--palette-preview"], next.style["--palette-preview"]);
 });
 
 test("bivariate projection guides remain transient and pointer-transparent", () => {
