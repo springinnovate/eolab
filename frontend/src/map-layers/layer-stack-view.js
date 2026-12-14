@@ -58,6 +58,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {boolean} [canInfo] Omit the details action when false.
  * @property {boolean} [canAddView] Offer an independent view of the same source.
  * @property {boolean} [addingView] The requested additional view is being prepared.
+ * @property {boolean} [downloading] The whole vector layer is being downloaded.
  * @property {boolean} [filterActive] A filter is currently applied.
  * @property {string} [filterStatus] Actionable filter result summary.
  * @property {{label:string,description:string}|null} [roleBadge] Analysis role supplied by the owner.
@@ -93,7 +94,7 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(key:string,report:(message:string,cancel:(()=>void)|null)=>void)=>void} onZoomFiltered Fit the map to this entry's matches and report progress at its button.
  * @property {(key: string) => void} [onCalculateFields] Open the vector field calculator through composition.
  * @property {(key: string) => void} [onEditGeometry] Open the selected layer's polygon editor.
- * @property {(key: string) => void} [onDownload] Review a raster clip through composition.
+ * @property {(key: string) => void} [onDownload] Download a vector layer or review raster download options.
  * @property {(key: string) => void} [onCalculate] Open raster summarization through composition.
  * @property {(key: string) => void} [onAddView] Add an independent view of the same source.
  * @property {(key: string) => void} onZoom Fit the map to one retained layer.
@@ -547,11 +548,13 @@ export class MapLayerStackView {
      * Show an error or keyboard instruction below the layer list. Pass an empty string to clear it.
      *
      * @param {string} message Visible feedback, also announced to screen readers.
+     * @param {{reveal?: boolean}} [options] Scroll the message into view for an offscreen result.
      * @return {void}
      */
-    setStatus(message) {
+    setStatus(message, {reveal = false} = {}) {
         this.status.classList.remove("visually-hidden");
         this.status.textContent = message;
+        if (reveal) this.status.scrollIntoView({block: "nearest"});
     }
 
     /**
@@ -786,13 +789,24 @@ export class MapLayerStackView {
             edit.setAttribute("aria-haspopup", "dialog");
             layerActions.append(edit);
         }
-        if (layer.capabilities?.calculations) {
+        const vector = layer.datasetKind === "vector";
+        if (vector || layer.capabilities?.calculations) {
+            const filteredLabel = vector && layer.filterActive ? "Download whole layer" : null;
+            const label = layer.downloading ? "Downloading…" : filteredLabel ?? "Download";
+            const name = filteredLabel ?? (vector ? "Download vector" : "Download raster");
             const download = this.#button(
-                "Download", `Download raster: ${accessibleName}`, layer.key,
-                "download", () => this.handlers?.onDownload?.(layer.key), focusTargets,
+                label, `${name}: ${accessibleName}`, layer.key,
+                "download", () => {
+                    if (!layer.downloading) this.handlers?.onDownload?.(layer.key);
+                }, focusTargets,
             );
-            download.setAttribute("aria-haspopup", "dialog");
-            download.setAttribute("aria-expanded", "false");
+            if (vector) {
+                download.setAttribute("aria-busy", String(Boolean(layer.downloading)));
+                download.setAttribute("aria-disabled", String(Boolean(layer.downloading)));
+            } else {
+                download.setAttribute("aria-haspopup", "dialog");
+                download.setAttribute("aria-expanded", "false");
+            }
             layerActions.append(download);
         }
         if (this.allowRemoval && layer.canAddView) {

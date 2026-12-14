@@ -1,9 +1,14 @@
 """HTTP routes for original-source vector selections, attributes and measurements."""
 
-from fastapi import APIRouter, HTTPException, Request, Response
-from typing import Any
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from starlette.types import Receive, Scope, Send
 
 from eolab_app.catalog.data_permissions import catalog_read_scope
 from eolab_app.routes.catalog_permissions import catalog_read
@@ -35,6 +40,7 @@ from eolab_app.vector.feature_attributes import (
     FeatureAttributesResult,
 )
 from eolab_app.vector.filters import CatalogVectorFilterRequest
+from eolab_app.vector.geopackage import LayerTooLarge
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.parcel_models import (
     ParcelIdRequest,
@@ -43,6 +49,33 @@ from eolab_app.vector.parcel_models import (
     ParcelRowsResponse,
 )
 from eolab_app.source_files import SourceFileError
+
+
+class VectorDownloadResponse(FileResponse):
+    """Keep a private GeoPackage until its last byte is sent or the client leaves."""
+
+    def __init__(self) -> None:
+        """Reserve a request-local file for the authorized layer."""
+        self.directory = TemporaryDirectory(prefix="vector-download-")
+        super().__init__(
+            Path(self.directory.name) / "layer.gpkg",
+            media_type="application/geopackage+sqlite3",
+            filename="layer.gpkg",
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Stream the file and remove the directory even if delivery fails.
+
+        Args:
+            scope: HTTP request metadata.
+            receive: ASGI request reader.
+            send: ASGI response writer.
+
+        Raises:
+            OSError: The file or the client connection is no longer available.
+        """
+        with self.directory:
+            await super().__call__(scope, receive, send)
 
 
 def create_vector_sampling_router(
@@ -66,6 +99,54 @@ def create_vector_sampling_router(
     read_source_owner = partial(
         read_vector_source_owners, read_artifact_owner=read_artifact_owner
     )
+
+    @router.post(
+        "/download",
+        response_class=FileResponse,
+        dependencies=[catalog_read("downloads")],
+    )
+    async def download_vector_layer(
+        payload: VectorSelection, request: Request
+    ) -> FileResponse:
+        """Send every original feature and field of one authorized layer.
+
+        Args:
+            payload: Catalog, upload or run-result identity with an empty filter.
+            request: Browser credentials and disconnect observer.
+
+        Returns:
+            A single-layer GeoPackage with any renewed ownership cookies.
+
+        Raises:
+            HTTPException: Invalid scope, expired source, excess size or disconnect.
+            VectorFeatureError: Safe source or worker failure translated by the route.
+        """
+        if (
+            payload.filter.rules
+            or payload.filter.needs_spatial_read
+            or payload.calculated_fields
+        ):
+            raise HTTPException(
+                422, "Download the original layer without filters or calculated fields."
+            )
+        response = VectorDownloadResponse()
+        try:
+            owner = read_source_owner(payload, request, response)
+            await run_until_http_disconnect(
+                request, service.prepare_download(payload, owner, Path(response.path))
+            )
+            return response
+        except BaseException as error:
+            response.directory.cleanup()
+            if isinstance(error, LayerTooLarge):
+                raise HTTPException(
+                    413, "This vector layer exceeds the 1 GB download limit."
+                ) from error
+            if isinstance(error, HttpClientDisconnectedError):
+                raise HTTPException(499, "Download canceled.") from error
+            if isinstance(error, SelectionUnavailableError):
+                raise HTTPException(409, error.detail) from error
+            raise
 
     @router.post(
         "/parcels/validate-id",

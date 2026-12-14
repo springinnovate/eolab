@@ -1351,6 +1351,11 @@ async function initializeCatalog(
     });
     mapInspection.subscribeActiveTool(tool => rasterClips.setActive(tool === "raster-clips"));
     mapLayerController.onDownload = (key) => {
+        const record = mapLayerController.getRecord(key);
+        if (record?.adapter === vectorMapLayerAdapter) {
+            void saveVectorLayer(record);
+            return;
+        }
         const layer = mapLayerController.snapshots().find(item => item.key === key);
         if (!layer?.capabilities?.calculations) return;
         const bounds = leafletMap.getBounds();
@@ -1425,6 +1430,33 @@ async function initializeCatalog(
         wmsUrl: appGlobalConfiguration.wmsUrl,
         onTileError: reportMapTileError,
     });
+
+    /**
+     * Save the complete original layer under its map name and show errors in Map layers.
+     * @param {Object} record Retained vector layer chosen in More actions.
+     * @return {Promise<void>} Resolves after file delivery starts, cancellation or failure.
+     */
+    async function saveVectorLayer(record) {
+        const {key, label} = record.entry;
+        mapLayerStackView.setStatus("");
+        try {
+            const download = vectorMapLayerAdapter.download(record);
+            mapLayerController.render();
+            const file = await download;
+            if (!file) return;
+            const url = URL.createObjectURL(file);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = label.replace(/\.(gpkg|shp)$/i, "") + ".gpkg";
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            link.click();
+        } catch (error) {
+            mapLayerStackView.setStatus(error.message, {reveal: true});
+        } finally {
+            if (mapLayerController.getRecord(key) === record) mapLayerController.render();
+        }
+    }
+
     /**
      * Give edit gestures to the current layer editor and restore the chosen tool on exit.
      * @param {boolean} editing Whether a drawing or a vector draft has the map.

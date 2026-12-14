@@ -15,6 +15,35 @@ import { validateCalculatedFields } from "../calculated-fields.js";
  * @typedef {({collectionId:string,itemId:string,assetKey:string}|{uploadId:string}|{kind:"runArtifact",jobId:string,artifactId:string}) & {layerName:string,calculatedFields?:ReadonlyArray<import("../calculated-fields.js").CalculatedField>}} VectorStatisticsSource
  * Original layer identity without a map filter.
  */
+/**
+ * Fetch all the original features in one layer, independent of its map view.
+ * @param {VectorStatisticsSource} source Catalog layer, private upload or owned result.
+ * @param {AbortSignal} signal Cancel the request when the layer is removed.
+ * @param {typeof fetch} [fetchImplementation=globalThis.fetch] HTTP transport.
+ * @return {Promise<Blob>} The complete single-layer GeoPackage.
+ * @throws {Error} If access, file preparation or delivery fails.
+ * @throws {DOMException} If the request is aborted.
+ */
+export async function downloadVectorLayer(source, signal, fetchImplementation = globalThis.fetch) {
+    const mime = "application/geopackage+sqlite3";
+    const {calculatedFields, ...identity} = source;
+    const response = await fetchImplementation("/api/vector-sampling/download", {
+        method: "POST", signal, credentials: "same-origin", cache: "no-store",
+        headers: {
+            Accept: mime,
+            "Content-Type": "application/json",
+            ...("uploadId" in source ? {"X-EOLab-Uploads": "1"} : {}),
+            ...(source.kind === "runArtifact" ? {"X-EOLab-Processing": "1"} : {}),
+        },
+        body: JSON.stringify({...identity, filter: {}}),
+    });
+    if (!response.ok) throw await vectorRenderingError(response, "download");
+    if (response.status !== 200 || response.headers.get("Content-Type")?.split(";")[0] !== mime) {
+        throw new Error("Couldn’t download the GeoPackage.");
+    }
+    return response.blob();
+}
+
 
 /**
  * @typedef {Object} VectorFieldStatistics
