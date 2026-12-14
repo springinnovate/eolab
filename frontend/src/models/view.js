@@ -13,6 +13,9 @@ import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { buildToolIntroduction, groupToolChoices, toolDiagram } from "./tool-library.js";
 import { describeTemporalInterval, describeTemporalReduction, describeTemporalResult } from "./temporal-inputs.js";
 
+const UPLOADED_REFERENCE_RULE = "1 marks a reference site. 0 and NoData exclude a cell.";
+const CATALOG_REFERENCE_RULE = "Nonzero cells inside the analysis area are reference sites, including negative values. Excludes NoData and nonfinite values.";
+
 /** Show the creation time in the timezone captured when this run was started.
  * @param {Object} job Model run with its fixed naming timestamp.
  * @return {string} Readable date and time, without changing the stored suffix.
@@ -270,9 +273,7 @@ export class ModelsView {
         group.append(sourceOrigin);
         const maskGroup = this.element("div", "", "models-vector");
         const rasterReason = this.element("p", "", "models-help"); rasterReason.id = `models-${name}-raster-reason`;
-        const maskHint = this.element("p", references
-            ? "Nonzero cells inside the analysis area are reference sites, including negative values. Excludes NoData and nonfinite values. Uses the nearest neighboring cell."
-            : "Flow starts in valid cells greater than zero.", "models-help");
+        const maskHint = this.element("p", references ? "" : "Flow starts in valid cells greater than zero.", "models-help");
         maskHint.id = `models-${name}-raster-help`;
         maskGroup.append(rasterReason, maskHint);
         maskGroup.hidden = true; group.append(maskGroup);
@@ -457,6 +458,10 @@ export class ModelsView {
         this.options(controls.source, areaChoices, selected);
         const rasterActive = usesRasterOrVector && value.areaMode === "raster";
         controls.maskGroup.hidden = !rasterActive;
+        if (references && rasterActive) {
+            const rule = maskRaster?.kind === "uploadedRaster" ? UPLOADED_REFERENCE_RULE : CATALOG_REFERENCE_RULE;
+            controls.maskHint.textContent = rule + " Uses the nearest neighboring cell.";
+        }
         const selectedVector = value.areaMode === "vector" ? value.vectors.find(source => source.key === value.vectorKey) : null;
         controls.sourceOrigin.textContent = selectedVector?.originLabels?.label ?? "";
         controls.sourceOrigin.hidden = !controls.sourceOrigin.textContent;
@@ -756,7 +761,7 @@ export class ModelsView {
                     describeRaster: source => source.kind === "uploadedRaster" ? savedMaskName(source, state.maskNames) : describeModelRaster(source, state.runs),
                 }) :
                     input.type === "optional_raster" ? value ? describeModelRaster(value, state.runs) : "None" :
-                    input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · valid finite non-zero cells` :
+                    input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · ${value.source.kind === "uploadedRaster" ? UPLOADED_REFERENCE_RULE : CATALOG_REFERENCE_RULE}` :
                         describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value, invocation.vectorInputNames) :
                     input.type === "mask_source" && value.kind === "raster" ?
                     `${describeModelRaster(value.source, state.runs)} · valid cells greater than zero` :

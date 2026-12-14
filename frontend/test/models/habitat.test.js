@@ -431,6 +431,8 @@ test("uploaded raster reference sites keep their origin in choices, saved runs a
     const uploadGroup = controls.source.querySelectorAll("optgroup").find(group => group.label === "Your uploads");
     assert.deepEqual(uploadGroup.children.map(option => option.textContent), ["Uploaded sites · Polygons", "Trusted mask · Raster mask (hidden on map)"]);
     edit(controls.source, `raster:${modelSourceKey(mask)}`); await settle();
+    assert.match(controls.maskHint.textContent, /1 marks a reference site.*0 and NoData/);
+    assert.doesNotMatch(controls.maskHint.textContent, /negative/);
     assert.equal(controls.sourceOrigin.textContent, "");
     assert.equal(controls.sourceOrigin.hidden, true);
     assert.doesNotMatch(controls.source.getAttribute("aria-describedby"), /source-origin/);
@@ -438,7 +440,7 @@ test("uploaded raster reference sites keep their origin in choices, saved runs a
     await h.controller.submit();
     assert.deepEqual(h.requests[0].inputs.references, {kind: "raster", source});
     const saved = h.view.run.inputsBody.children[0].children.map(child => child.textContent);
-    assert.ok(saved.includes("Uploaded by you · Raster mask · valid finite non-zero cells"));
+    assert.ok(saved.some(text => text.includes("Uploaded by you") && text.includes("1 marks a reference site")));
     assert.ok(saved.every(text => !text.includes("undefined")));
     await h.controller.duplicateRun(); await settle();
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "copied-upload").inputs.references, {kind: "raster", source});
