@@ -54,10 +54,11 @@
     }
 
     /** Check playback, changing the statistic while loading and pinning a summary before it finishes.
+     * @param {RasterPins} pins Authoring controls shared with the heat map.
      * @returns {Promise<void>} Completion after the map has laid out each state.
      * @throws {Error} If controls move, become unreachable or fail to update the requested range.
      */
-    async function checkTimelineLoading() {
+    async function checkTimelineLoading(pins) {
       const root = document.querySelector("#temporal-scrubber");
       const map = createSingleWorldMap(L, {
         initialView: {latitude: 0, longitude: 0, zoom: 2},
@@ -87,10 +88,6 @@
       const dates = ["2000-01-02T01:00:00Z", "2000-01-02T02:00:00Z"];
       const requests = [];
       let rangesAvailable = false;
-      const pins = new RasterPins({
-        doc: document, authoring: true, notify() {}, changed() {}, display: async () => null,
-        record: () => ({entry: {opacity: 1}, adapter: {exportSavedState: () => ({})}}),
-      });
       const timeline = new TemporalScrubber(root, {
         openButton, selectTime: async () => {}, prepare: async () => null,
         showPin: pins.offer.bind(pins),
@@ -178,7 +175,6 @@
         check(!requests[2].signal.aborted, "Leaving the range must preserve the pending pin");
       } finally {
         timeline.destroy();
-        document.querySelector("#heat-pin-footer").hidden = true;
         map.remove();
       }
       check(requests[2].signal.aborted, "Closing the page must release a pending pin calculation");
@@ -999,10 +995,11 @@
     /** Check both mode bars, cutoff editing and the locked workspace with a pending calculator result.
      * @param {EomapLayoutController} layout Workspace mounted in the real application shell.
      * @param {MapInspectionController} inspection Tool dock mounted beside the workspace.
+     * @param {RasterPins} pins Authoring controls shared with the timeline.
      * @returns {Promise<void>} Resolves after the ordinary workspace is restored.
      * @throws {Error} If the bars disagree or a control cannot be used in its intended mode.
      */
-    async function checkHeatMapWorkspace(layout, inspection) {
+    async function checkHeatMapWorkspace(layout, inspection, pins) {
       const by = id => document.getElementById(id);
       const bars = [...document.querySelectorAll(".heat-mode-bar")];
       const [top, bottom] = bars;
@@ -1017,7 +1014,7 @@
         edit: (action, value, key) => heat.edit(action, value, key),
         leave: () => { heat.exit(); inspection.closeHeatMapPage(); },
         loadWindow: async () => RASTER_STATISTICS.histogram});
-      const heat = new HeatMapController({view, onModeChange: active => {
+      const heat = new HeatMapController({view, showPin: pins.offer.bind(pins), onModeChange: active => {
           layout.setDataPanelLocked(active);
           references.setLayers(active ? vectors : []);
         },
@@ -1063,6 +1060,12 @@
           key: label, label, source: {collectionId: "layers", itemId: label, assetKey: "data"}})));
         open();
         const progress = by("heat-map-progress");
+        const save = by("pin-heat"), title = by("heat-map-title");
+        const buttonBox = save.getBoundingClientRect(), titleBox = title.getBoundingClientRect();
+        check(save.disabled && save.innerText.trim() === "Save to Map layers" && isReachable(save) &&
+          buttonBox.left > titleBox.right && buttonBox.top < titleBox.bottom && buttonBox.bottom > titleBox.top &&
+          by("heat-map-page").scrollWidth <= by("heat-map-page").clientWidth,
+          "Save to Map layers must sit beside Heat map and wait for a completed result");
         check(progress && !progress.hidden && progress.innerText.includes("Reading layer histograms"),
           "The map must immediately show progress while waiting for layer histograms");
         histograms.resolve(RASTER_STATISTICS);
@@ -1130,6 +1133,8 @@
         check(!progress.hidden && progress.innerText.includes("Updating heat map"), "Report tile loading");
         painted.resolve();
         await settleLayout();
+        check(!save.disabled && by(save.getAttribute("aria-describedby")).innerText.includes("with your other layers for this session"),
+          "The displayed heat map must explain where the copy goes and how long it lasts");
         check(progress.hidden && mapOverlay.content === "none", "The finished map must have no progress overlay");
         const [rivers, cities] = by("heat-reference-list").querySelectorAll(".layer-eye");
         const priorDraws = composites.length, priorRuns = submissions;
@@ -1317,7 +1322,11 @@
       });
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
       if (new URLSearchParams(location.search).has("pins")) return checkEditorPins();
-      if (!heatMapOnly) await checkTimelineLoading();
+      const pins = new RasterPins({
+        doc: document, authoring: true, notify() {}, changed() {}, display: async () => null,
+        record: () => ({entry: {opacity: 1}, adapter: {exportSavedState: () => ({})}}),
+      });
+      if (!heatMapOnly) await checkTimelineLoading(pins);
       if (new URLSearchParams(location.search).has("timeline")) return;
       if (!heatMapOnly) await checkEditorPins();
       const layout = new EomapLayoutController({
@@ -1337,7 +1346,7 @@
         if (source === "catalog") catalog.showResults();
       });
       dataSources.setAvailableSources({catalog: true, uploads: true, shared: true});
-      await checkHeatMapWorkspace(layout, inspection);
+      await checkHeatMapWorkspace(layout, inspection, pins);
       if (heatMapOnly) {
         inspection.destroy();
         layout.destroy();

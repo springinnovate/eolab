@@ -210,27 +210,27 @@ select:hover:not(:disabled) {
 #temporal-scrubber .timeline-picker-actions { display: flex; justify-content: flex-end; gap: 5px; }
 #temporal-scrubber .timeline-status { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
 #temporal-scrubber .timeline-status:empty { display: none; }
-#temporal-scrubber .pin-footer, #heat-map-page .pin-footer {
+#temporal-scrubber .pin-footer {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
   padding-top: 7px; margin-top: 7px; border-top: 1px solid var(--border-2); font-size: 12.5px;
 }
 #temporal-scrubber .pin-footer { grid-row: 6; }
 #temporal-scrubber .pin-footer p { margin: 0; }
 #temporal-scrubber .pin-footer:has(p:empty):has(button[hidden]),
-#temporal-scrubber .pin-view[hidden], #heat-map-page .pin-footer[hidden] { display: none; }
+#temporal-scrubber .pin-view[hidden] { display: none; }
 #temporal-scrubber .pin-view, #heat-map-page .pin-view {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px; margin-left: auto;
   border-radius: var(--radius); min-height: 29px; background: var(--surface-2); color: var(--brand-hover);
   border: 1px solid color-mix(in srgb,var(--brand) 48%,var(--border-2)); font: 600 12.5px/1.3 var(--font-sans);
   padding: 5px 10px; white-space: nowrap;
 }
-#temporal-scrubber .pin-view:enabled:hover, #heat-map-page .pin-view:enabled:hover,
+#temporal-scrubber .pin-view:enabled:hover,
 #temporal-scrubber .pin-view[data-done=true], #heat-map-page .pin-view[data-done=true] {
   background: var(--surface-selected); border-color: var(--brand); opacity: 1;
 }
-.pin-view[data-done=true] svg { fill: currentColor; }
+#temporal-scrubber .pin-view[data-done=true] svg { fill: currentColor; }
 @media (pointer: coarse) {
-  #temporal-scrubber .pin-view, #heat-map-page .pin-view { min-height: 44px; }
+  #temporal-scrubber .pin-view { min-height: 44px; }
 }
 #temporal-scrubber .timeline-error { margin: 0; color: light-dark(#982e25, #ffb3a9); font-size: 12px; }
 #temporal-scrubber .timeline-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
