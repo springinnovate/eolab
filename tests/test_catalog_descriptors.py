@@ -623,7 +623,23 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
         )
     )
     document = descriptor_document("study.gpkg", kind="vector")
+    document["vector_style"] = {
+        "geometryKind": "point",
+        "fillColor": "#2B83BA",
+        "fillOpacity": 0.7,
+        "pointSize": 9,
+        "strokeColor": "#000000",
+        "strokeOpacity": 1,
+        "strokeWidth": 1,
+        "opacity": 0,
+        "categorical": {
+            "field": "site_code",
+            "limit": 5,
+            "rules": [{"value": {"kind": "string", "value": "01"}, "color": "#e0ab00"}],
+        },
+    }
     document["item_overrides"] = {
+        "regions": {"vector_style": None},
         "sites": {
             "metadata": {"title": "Site measurements", "annotations": {"count": 0}},
             "field_display_asset": "support",
@@ -636,7 +652,7 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
                     "metadata": {"title": "Shared support"},
                 }
             },
-        }
+        },
     }
     sidecar = tmp_path / "study.gpkg.eolab.yaml"
     write_descriptor(sidecar, document)
@@ -651,7 +667,16 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
     expected = {"site_code": {"displayName": "Site code"}}
     assert items["geopackage-sites"]["properties"]["eolab:field_formats"] == expected
     assert "eolab:field_formats" not in items["geopackage-regions"]["properties"]
+    style = items["geopackage-sites"]["properties"]["eolab:vector_style"]
+    assert style["opacity"] == 0
+    assert style["fillColor"] == "#2b83ba"
+    assert style["categorical"]["rules"][0]["value"] == {
+        "kind": "string",
+        "value": "01",
+    }
+    assert "eolab:vector_style" not in items["geopackage-regions"]["properties"]
     clean_item = deepcopy(items["geopackage-sites"])
+    del clean_item["properties"]["eolab:vector_style"]
     del clean_item["properties"]["eolab:field_formats"]
     restored = preserve_admitted_descriptor_metadata(
         clean_item, items["geopackage-sites"]
@@ -661,7 +686,42 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
         == expected
     )
 
+    assert (
+        copy_public_catalog_metadata(restored)["properties"]["eolab:vector_style"]
+        == style
+    )
     previous = deepcopy(writer.write_session.items)
+    original_style = document["vector_style"]
+    for changes in (
+        {"geometryKind": "polygon", "pointSize": None},
+        {"categorical": {"field": "region_name", "limit": 5}},
+        {
+            "categorical": {
+                "field": "site_code",
+                "limit": 5,
+                "rules": [
+                    {"value": {"kind": "integer", "value": 1}, "color": "#123456"}
+                ],
+            }
+        },
+        {
+            "categorical": None,
+            "graduated": {
+                "field": "site_code",
+                "method": "quantile",
+                "classCount": 2,
+                "palette": "blues",
+            },
+        },
+    ):
+        document["vector_style"] = {**original_style, **changes}
+        write_descriptor(sidecar, document)
+        rejected = scan(tmp_path, writer, registry=registry)
+        assert rejected["failed"] == 1
+        assert "sites" in rejected["errors"][0]["error"]
+        assert writer.write_session.items == previous
+    document["vector_style"] = original_style
+    write_descriptor(sidecar, document)
     field_csv.write_text(header + "region_name,Wrong layer,,,,\n", encoding="utf-8")
     assert scan(tmp_path, writer, registry=registry)["failed"] == 1
     assert writer.write_session.items == previous
@@ -679,6 +739,7 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
     assert scan(tmp_path, writer, registry=registry)["failed"] == 1
     assert writer.write_session.items == previous
     document["item_overrides"] = {}
+    del document["vector_style"]
     document["source"]["layer"] = "sites"
     write_descriptor(sidecar, document)
     assert scan(tmp_path, writer, registry=registry)["failed"] == 0

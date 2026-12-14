@@ -81,6 +81,21 @@ export function defaultVectorLabelPlacement(geometryKind) {
 }
 
 /**
+ * Color the ranges returned by the classifier, including a reduced class count for ties.
+ *
+ * @param {import("./style.js").VectorNumericClassification} classification Source field summary.
+ * @param {string} palette Selected sequential palette name.
+ * @return {Array<import("./style.js").VectorNumericRange & {color:string}>} Low-to-high rules.
+ * @throws {TypeError|RangeError} If the palette or class count is invalid.
+ */
+export function classifiedRangeRules(classification, palette) {
+    const colors = sequentialPaletteColors(palette, classification.actualClassCount);
+    return classification.classes.map(({ minimum, maximum }, index) => ({
+        minimum, maximum, color: colors[index],
+    }));
+}
+
+/**
  * Derive a new layer's colors with labels disabled until the user enables them.
  *
  * @param {Object} initial Validated publication's default symbol style.
@@ -95,17 +110,10 @@ export function deriveDefaultVectorStyle(initial, classification = null) {
     const style = normalizeVectorStyle(initial);
     let graduated = null;
     if (classification !== null && classification.actualClassCount !== 0) {
-        const colors = sequentialPaletteColors(
-            VECTOR_NUMERIC_DEFAULTS.palette, classification.actualClassCount,
-        );
         graduated = {
             ...VECTOR_NUMERIC_DEFAULTS,
             field: classification.field,
-            rules: classification.classes.map((range, index) => ({
-                minimum: range.minimum,
-                maximum: range.maximum,
-                color: colors[index],
-            })),
+            rules: classifiedRangeRules(classification, VECTOR_NUMERIC_DEFAULTS.palette),
             missingColor: classification.nullCount > 0 ? "#d1d5db" : null,
         };
     }

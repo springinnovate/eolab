@@ -109,6 +109,95 @@ def test_container_overrides_preserve_scopes_and_explicit_clears() -> None:
     )
 
 
+def test_vector_style_example_inherits_replaces_and_clears_defaults() -> None:
+    """Read the documented symbols, label and rules for each survey layer."""
+    document = descriptor_document("vector-styles")
+    descriptor = CatalogDescriptor.model_validate(document)
+    assert descriptor.vector_style_for("stations").point_size == 10
+    assert descriptor.vector_style_for("districts") is None
+    assert descriptor.vector_style_for("rivers").fill_color is None
+    sites = descriptor.vector_style_for("sites")
+    assert sites.label.field == "name"
+    assert sites.categorical.rules[1].opacity == 0.5
+    regions = descriptor.vector_style_for("regions")
+    derived = regions.public_style_for_layer("MultiPolygon", {"score": "float:10.2"})
+    assert derived["graduated"]["palette"] == "viridis"
+    assert "rules" not in derived["graduated"]
+    catchments = descriptor.vector_style_for("catchments")
+    fixed = catchments.public_style_for_layer("Polygon", {"change": "int64"})
+    assert fixed["graduated"]["rules"] == [
+        {"minimum": None, "maximum": 0, "color": "#ad3744"},
+        {"minimum": 0, "maximum": None, "color": "#00876c"},
+    ]
+    with pytest.raises(ValueError, match="label field"):
+        sites.public_style_for_layer("Point", {"status": "str"})
+    with pytest.raises(ValueError, match="geometry"):
+        sites.public_style_for_layer("Polygon", {"status": "str", "name": "str"})
+    document["vector_style"]["categorical"] = {"field": "id", "limit": 4, "rules": []}
+    empty = CatalogDescriptor.model_validate(document).vector_style
+    assert (
+        empty.public_style_for_layer("Point", {"id": "int"})["categorical"]["rules"]
+        == []
+    )
+    for kind in ("raster", "nonspatial"):
+        with pytest.raises(ValidationError, match="vector_style"):
+            CatalogDescriptor.model_validate(
+                {**descriptor_document(kind), "vector_style": document["vector_style"]}
+            )
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"opacity": 2},
+        {"pointSize": 0},
+        {"geometryKind": "line"},
+        {"label": {"field": "name"}},
+        {
+            "graduated": {
+                "method": "quantile",
+                "field": "score",
+                "classCount": 2,
+                "palette": "blues",
+                "rules": [
+                    {"maximum": 10, "color": "#000000"},
+                    {"minimum": 11, "color": "#ffffff"},
+                ],
+            }
+        },
+        {
+            "categorical": {
+                "field": "status",
+                "limit": 1,
+                "rules": [
+                    {"value": {"kind": "integer", "value": "1"}, "color": "#abcabc"},
+                ],
+            }
+        },
+        {
+            "graduated": {
+                "field": "score",
+                "method": "quantile",
+                "palette": "blues",
+                "classCount": 2,
+                "rules": [{"color": "#123456"}, {"color": "#654321"}],
+            }
+        },
+        {"styleName": "external"},
+    ],
+)
+def test_reject_invalid_vector_defaults(invalid: dict[str, Any]) -> None:
+    """Reject invalid author input before it can affect a map.
+
+    Args:
+        invalid: Settings incompatible with the example point symbol.
+    """
+    document = descriptor_document("vector-styles")
+    document["vector_style"].update(invalid)
+    with pytest.raises(ValidationError, match="vector_style"):
+        CatalogDescriptor.model_validate(document)
+
+
 def test_json_annotations_keep_values_and_asset_scope() -> None:
     """Retain null, zero, false and nested annotations without flattening Assets."""
     descriptor = CatalogDescriptor.model_validate(descriptor_document())

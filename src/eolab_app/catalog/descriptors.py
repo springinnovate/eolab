@@ -19,6 +19,7 @@ from eolab_app.catalog.descriptor_contract import (
     ASSET_ACCESS_KEY,
     DESCRIPTOR_ID_KEY,
     FIELD_FORMATS_KEY,
+    VECTOR_STYLE_KEY,
     NONSPATIAL_COLLECTION_ID,
     CatalogDescriptor,
     LocalAsset,
@@ -296,8 +297,8 @@ def annotate_item(
         hrefs remain native until finalization; publication converts them later.
 
     Raises:
-        ValueError: If a CSV cannot be read or its display settings do not match
-            the selected layer, or a supporting key conflicts with a native asset.
+        ValueError: If a CSV cannot be read, display or style settings do not
+            match the layer, or a supporting key conflicts with a native asset.
     """
     declaration = descriptor.declaration
     selector = item_source_selector(item)
@@ -308,13 +309,23 @@ def annotate_item(
     item["properties"].update(public_metadata_fields(metadata))
     item["properties"][DESCRIPTOR_ID_KEY] = declaration.id
     field_csv = declaration.field_display_csv(selector)
-    if field_csv is not None:
+    style = declaration.vector_style_for(selector)
+    if field_csv is not None or style is not None:
         properties = item["properties"]
         fields = {
-            column["name"]: column["type"]
-            for column in properties["table:columns"]
-            if column["name"] != properties["table:primary_geometry"]
+            column["name"]: column["type"] for column in properties["table:columns"]
         }
+        geometry_type = fields.pop(properties["table:primary_geometry"])
+    if style is not None:
+        try:
+            properties[VECTOR_STYLE_KEY] = style.public_style_for_layer(
+                geometry_type, fields
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"Invalid vector_style for {selector or item['id']!r}: {error}"
+            ) from error
+    if field_csv is not None:
         try:
             formats = read_field_display_csv(
                 descriptor.locations[field_csv.path], fields
@@ -448,7 +459,12 @@ def preserve_admitted_descriptor_metadata(
     admitted_properties = admitted_item["properties"]
     properties = rebuilt_item["properties"]
     curated_fields = ("eolab:metadata", "title", "description", "keywords", "license")
-    for name in (*curated_fields, DESCRIPTOR_ID_KEY, FIELD_FORMATS_KEY):
+    for name in (
+        *curated_fields,
+        DESCRIPTOR_ID_KEY,
+        FIELD_FORMATS_KEY,
+        VECTOR_STYLE_KEY,
+    ):
         properties.pop(name, None)
         if name in admitted_properties:
             properties[name] = deepcopy(admitted_properties[name])

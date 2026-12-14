@@ -89,6 +89,10 @@ Search an EOLab catalog by keyword, place name, author or DOI. Filter rasters, v
 
 ![EOLab’s Catalog lists fire, flood and climate datasets alongside a map of Africa with burned areas in orange and yellow.](docs/images/eolab-africa-burned-area.jpg)
 
+**Default vector styles.** To set how a vector layer looks when someone chooses **Add to map**, add `vector_style` to its `*.eolab.yaml` file and scan the folder again. Start with the [example for points, lines and polygons](tests/fixtures/catalog_descriptors/vector-styles.eolab.yaml) and use the exact field names in your data. Quote hex colors and enter opacity from 0 to 1. A style under `item_overrides` replaces the common style for that layer. Use `vector_style: null` to restore automatic coloring. Saved maps keep their own styles.
+
+For a single color, leave out `categorical` and `graduated`. For categories or numeric ranges, choose one of those sections. Omit `rules` to let EOLab discover values or calculate ranges, or list exact values or ranges and colors. A numeric boundary belongs to the lower range. An empty list (`rules: []`) draws only the configured fallback colors. See the [sidecar schema](catalog/schemas/eolab-item-v1.schema.json) for the available settings.
+
 **Time cubes.** Play a raster series on the timeline or export a watershed’s time series as CSV. Select a date range to map the mean, sum, minimum or maximum at each pixel. A companion raster shows how many observations contributed to each value.
 
 *Hourly rainfall during [Hurricane Milton](https://www.nhc.noaa.gov/archive/2024/al14/al142024.public_a.018.shtml) and the projected annual probability of hurricane-force winds in the western Pacific, averaged over 2041–2060.*
