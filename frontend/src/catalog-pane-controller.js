@@ -200,7 +200,7 @@ export function initializeCatalogPaneControls(
     });
 }
 
-/** @typedef {"catalog"|"uploads"|"shared"} AddDataSourceName Source shown in the Add data workspace. */
+/** @typedef {"catalog"|"uploads"|"drawings"|"shared"} AddDataSourceName Source shown in the Add data workspace. */
 
 /** Bind the Add data shortcut and source picker, keeping each source's search and results mounted.
  * @param {Document} doc Map viewer document.
@@ -216,7 +216,7 @@ export function initializeDataSources(doc, onSelect) {
     const menu = doc.querySelector("#data-source-options");
     const choices = Array.from(menu.querySelectorAll("button"));
     const panes = {catalog: doc.querySelector("#catalog-layout"), uploads: doc.querySelector("#source-uploads"),
-        shared: doc.querySelector("#source-shared")};
+        drawings: doc.querySelector("#source-drawings"), shared: doc.querySelector("#source-shared")};
     let availableChoices = [];
 
     /** Display one source without opening the workspace or moving focus during map startup.

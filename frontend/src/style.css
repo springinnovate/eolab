@@ -660,15 +660,6 @@ h5 {
   display: none;
 }
 
-.map-layer-source-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-block: 3px;
-}
-
-.map-layer-source-actions[hidden] { display: none; }
 
 .upload-polygons-dialog {
   width: min(28rem, calc(100vw - 2rem));
@@ -1082,8 +1073,6 @@ h5 {
 .raster-layer-row.has-group-heading .map-layer-drag-handle { grid-row: 2; }
 
 .layer-remove-action, .catalog-map-actions .secondary-button:not(.catalog-add-action)[id="toggle-catalog-layer"] { color: var(--status-danger); }
-#new-drawing-layer:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-#new-drawing-layer label { width: 100%; font-size: .8rem; }
 .map-layer-title {
   display: grid;
   grid-template-columns: minmax(0, max-content) 1fr auto;
@@ -1451,7 +1440,6 @@ h5 {
   }
   .raster-layer-row .map-layer-details :where(.map-layer-menu-group) > button:not([hidden]),
   .raster-layer-row .map-layer-details > button:not([hidden]),
-  .map-layer-source-actions button,
   .map-layer-visibility-actions button,
   #map-layer-sort-choices button,
   #map-layers-sort { min-height: 44px; min-width: 44px; }
@@ -5195,7 +5183,7 @@ article.raster-histogram-summary {
   width: auto; min-height: 28px; padding: 3px 6px; border: 0; background: transparent;
   color: var(--brand-hover); font: 500 .76rem/1.25 var(--font-sans); cursor: pointer;
 }
-#collapse-panel, #draw-private-polygon, .map-options > summary, .panel-footer > button {
+#collapse-panel, .map-options > summary, .panel-footer > button {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 27px; font-size: 12px;
 }
 #collapse-panel { color: var(--text-2); white-space: nowrap; }
@@ -5205,7 +5193,7 @@ article.raster-histogram-summary {
 .map-options { position: relative; }
 .map-options-menu { display: grid; gap: 6px; padding: 6px; }
 @media (pointer: coarse) {
-  #collapse-panel, #draw-private-polygon, .map-options > summary, .panel-footer > button,
+  #collapse-panel, .map-options > summary, .panel-footer > button,
   .workspace-disclosure, #data-source-options button { min-height: 44px; }
 }
 .color-rule-actions, .style-segments { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }

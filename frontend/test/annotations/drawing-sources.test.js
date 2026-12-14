@@ -38,7 +38,7 @@ function fixture() {
             return structuredClone(server.record);
         },
     };
-    Object.assign(controller, {model, sourceApi, loaded: true, layers: new Map(), controls: new Map(), shared: new Map(),
+    Object.assign(controller, {model, sourceApi, loaded: true, layers: new Map(), controls: new Map(), shared: new Map(), sharedLayerIds: new Set(),
         savedDrawingContents: new Map(), creatingDrawingSources: new Map(), unavailableDrawingSources: new Set(),
         drawingSaveErrors: new Map(), deviceSaveError: null,
         savedSharingLayers: [], dirty: false, pendingSave: false, savePromise: null, saving: false,

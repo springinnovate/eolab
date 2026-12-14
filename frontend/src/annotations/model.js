@@ -8,9 +8,9 @@ import { EMPTY_VECTOR_FILTER } from "../vector/filter.js";
  * @typedef {{id:string,name:string,note:string,vertices:number[][],contributor?:string,contributorColor?:string}} AnnotationPolygon
  * Annotation positions are zero-based indices in the complete top-first map-layer stack.
  * @typedef {{id:string,revision:number,canEdit:boolean,pending:boolean,sourceName:string}} DrawingSourceBinding
- * @typedef {{id:string,name:string,position:number,visible:boolean,opacity:number,style:AnnotationStyle,filter:Object,polygons:AnnotationPolygon[],drawingSource?:DrawingSourceBinding}} AnnotationLayer
+ * @typedef {{id:string,name:string,position:number,visible:boolean,opacity:number,style:AnnotationStyle,filter:Object,polygons:AnnotationPolygon[],drawingSource?:DrawingSourceBinding,offMap?:boolean}} AnnotationLayer
  * @typedef {{version:1,layers:AnnotationLayer[]}} AnnotationDocument
- * @typedef {{layerId:string,polygon:AnnotationPolygon,isNew:boolean,outlineClosed:boolean}} PolygonDraft
+ * @typedef {{layerId:string,polygon:AnnotationPolygon,isNew:boolean,review?:boolean}} PolygonDraft
  */
 
 /** Maximum annotation layers saved on this device for this app. @type {number} */
@@ -67,6 +67,7 @@ export function readAnnotationLayers(document, onFilterCleared = () => {}) {
         }
         if (typeof layer.visible !== "boolean" || !Number.isFinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 1 ||
             !Array.isArray(layer.polygons) || layer.polygons.length > MAX_POLYGONS_PER_LAYER) throw new Error("Saved polygon layer is invalid.");
+        if (layer.offMap !== undefined && typeof layer.offMap !== "boolean") throw new Error("Saved drawing visibility is invalid.");
         layer.style = validateAnnotationStyle(layer.style);
         if (layer.drawingSource !== undefined) {
             const source = layer.drawingSource;
@@ -157,12 +158,14 @@ export class AnnotationModel {
 
     /**
      * Create an empty private polygon layer at the top of the device collection.
-     * @return {AnnotationLayer} New layer named Polygon layer followed by its number.
+     * @return {AnnotationLayer} New drawing with the first available numbered User vector layer name.
      * @throws {Error} If the device collection is at its layer limit.
      */
     createLayer() {
         if (this.layers.length >= MAX_ANNOTATION_LAYERS) throw new Error(`This device already has ${MAX_ANNOTATION_LAYERS} polygon layers.`);
-        const layer = { id: this.newId(), name: `Polygon layer ${this.layers.length + 1}`, position: 0, visible: true, opacity: 1,
+        let number = 1;
+        while (this.layers.some(layer => layer.name === `User vector layer ${number}`)) number++;
+        const layer = { id: this.newId(), name: `User vector layer ${number}`, position: 0, visible: true, opacity: 1,
             style: { ...DEFAULT_ANNOTATION_STYLE }, filter: structuredClone(EMPTY_VECTOR_FILTER), polygons: [] };
         this.layers.unshift(layer);
         return layer;
@@ -183,7 +186,7 @@ export class AnnotationModel {
             polygons: imported.polygons.map(polygon => ({ ...structuredClone(polygon), id: this.newId() })) };
         const document = { version: 1, layers: [layer, ...this.layers] };
         if (new TextEncoder().encode(JSON.stringify(document)).byteLength > MAX_ANNOTATION_DOCUMENT_BYTES) {
-            throw new Error("Import would exceed the 8 MiB polygon storage limit. Download the polygons from an existing layer, then remove that layer.");
+            throw new Error("Import would exceed the 8 MiB polygon storage limit. Download a personal drawing, then delete its device copy in Drawing layers.");
         }
         this.layers.unshift(layer);
         return layer;
@@ -203,7 +206,7 @@ export class AnnotationModel {
                 ? {...existing, polygons: layer.polygons, drawingSource: layer.drawingSource} : existing) : this.layers;
         const document = {version: 1, layers: [layer, ...remaining]};
         if (new TextEncoder().encode(JSON.stringify(document)).byteLength > MAX_ANNOTATION_DOCUMENT_BYTES) {
-            throw new Error("Adding this layer would exceed the 8 MiB polygon storage limit. Download the polygons from an existing layer, then remove that layer.");
+            throw new Error("Adding this layer would exceed the 8 MiB polygon storage limit. Download a personal drawing, then delete its device copy in Drawing layers.");
         }
     }
 
@@ -234,7 +237,7 @@ export class AnnotationModel {
             : layer.polygons.find(candidate => candidate.id === polygonId);
         if (!polygon) throw new Error("This polygon no longer exists.");
         if (polygonId === null && layer.polygons.length >= MAX_POLYGONS_PER_LAYER) throw new Error(`This polygon layer already has ${MAX_POLYGONS_PER_LAYER} polygons.`);
-        this.draft = { layerId, polygon: structuredClone(polygon), isNew: polygonId === null, outlineClosed: polygonId !== null };
+        this.draft = { layerId, polygon: structuredClone(polygon), isNew: polygonId === null };
     }
 
     /**
@@ -253,15 +256,35 @@ export class AnnotationModel {
     }
 
     /**
-     * Close a valid outline without saving; vertices, name and notes remain editable.
-     * @return {void}
-     * @throws {Error} If the draft is missing or its outline is invalid.
+     * Apply optional text after closing a polygon, keeping its numbered name if cleared.
+     * @param {PolygonDraft} review Text for the just-closed polygon.
+     * @return {boolean} Whether the saved polygon changed.
+     * @throws {Error} If the polygon disappeared or text exceeds its limit.
      */
-    closePolygonOutline() {
-        if (!this.draft) throw new Error("Start a polygon before closing its outline.");
-        const message = polygonValidationMessage(this.draft.polygon.vertices);
-        if (message) throw new Error(message);
-        this.draft.outlineClosed = true;
+    saveReviewedText(review) {
+        const {id, name, note} = review.polygon;
+        const saved = this.layer(review.layerId).polygons.find(polygon => polygon.id === id);
+        if (!saved) throw new Error("This polygon is no longer available to edit.");
+        requireText(name, MAX_ANNOTATION_NAME_LENGTH, true);
+        requireText(note, MAX_ANNOTATION_NOTE_LENGTH, true);
+        review.polygon.name = name.trim() || saved.name;
+        if (saved.name === review.polygon.name && saved.note === note) return false;
+        Object.assign(saved, {name: review.polygon.name, note});
+        return true;
+    }
+
+    /**
+     * Take the just-closed polygon out of the saved layer and resume placing its points.
+     * @param {PolygonDraft} review Recently closed drawing with any optional text edits.
+     * @return {void}
+     * @throws {Error} If the polygon or its layer is no longer available.
+     */
+    reopenPolygon(review) {
+        this.saveReviewedText(review);
+        const {layerId, polygon} = review;
+        const layer = this.layer(layerId);
+        layer.polygons = layer.polygons.filter(candidate => candidate.id !== polygon.id);
+        this.draft = {layerId, polygon, isNew: true};
     }
 
     /**

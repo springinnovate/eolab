@@ -204,7 +204,7 @@ test("saved drawings require their positions in the full Map contents stack", ()
 });
 
 
-test("shape, name and notes remain private through outline closure and commit together", () => {
+test("editing an existing polygon keeps shape, name and notes private until Save changes", () => {
     const annotations = model();
     const layer = annotations.createLayer();
     const polygon = triangle(annotations, layer.id);
@@ -212,9 +212,8 @@ test("shape, name and notes remain private through outline closure and commit to
     annotations.beginPolygon(layer.id, polygon.id);
     annotations.updateDraftText("  Corridor  ", "Survey the river");
     annotations.addVertex([-73.5, -5], 1);
-    annotations.closePolygonOutline();
     assert.deepEqual(annotations.document(), saved);
-    assert.equal(annotations.draft.outlineClosed, true);
+    assert.equal(annotations.draft.isNew, false);
     assert.equal(annotations.savePolygon(), polygon);
     assert.equal(polygon.name, "Corridor");
     assert.equal(polygon.note, "Survey the river");
@@ -229,7 +228,6 @@ test("invalid saves and Cancel preserve all committed polygon fields", () => {
     annotations.beginPolygon(layer.id, polygon.id);
     annotations.updateDraftText("Draft", "Not sent");
     annotations.draft.polygon.vertices = [[0, 0], [1, 1]];
-    assert.throws(() => annotations.closePolygonOutline(), /3 vertices/);
     assert.throws(() => annotations.savePolygon(), /3 vertices/);
     assert.deepEqual(annotations.document(), saved);
     assert.throws(() => annotations.updateDraftText("x".repeat(161), "note"), /too long/);
@@ -329,7 +327,7 @@ test("layer Undo rejects a document exceeding device storage capacity without mu
         }));
     }
     assert.throws(() => model.restoreRemovedLayer(snapshot), {
-        message: "Adding this layer would exceed the 8 MiB polygon storage limit. Download the polygons from an existing layer, then remove that layer.",
+        message: "Adding this layer would exceed the 8 MiB polygon storage limit. Download a personal drawing, then delete its device copy in Drawing layers.",
     });
     assert.equal(model.layers.length, 1);
     assert.equal(model.layers[0], current);

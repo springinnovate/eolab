@@ -16,7 +16,7 @@ import { EMPTY_VECTOR_FILTER } from "../../src/vector/filter.js";
 function controller() {
     const annotations = Object.create(AnnotationController.prototype);
     Object.assign(annotations, {
-        model: new AnnotationModel(), layers: new Map(), shared: new Map(), mapSlug: null,
+        model: new AnnotationModel(), layers: new Map(), shared: new Map(), sharedLayerIds: new Set(), redoPoints: [], mapSlug: null,
         drawingSaveErrors: new Map(), unavailableDrawingSources: new Set(), deviceSaveError: null,
         downloadDialog: { async choose(filename) { return filename; } }, exportInProgress: false, loaded: true, dirty: false, saving: false, pendingSave: false,
         controls: new Map(), clearedFilterLayerIds: new Set(), inspectionMatches: [], inspectedPolygon: null, onHoverInvalidated() {},
@@ -115,6 +115,7 @@ function drawingController() {
     annotations.editor = {
         render(draft, message, style, name) { calls.push(["render", !!draft, name, message]); },
         focusTextField(field) { calls.push(["focus", field]); },
+        showSaveStatus(status, message) { calls.push(["status", status, message]); },
     };
     annotations.refreshLayer = (...args) => calls.push(["refresh", ...args]);
     return { annotations, layer, calls };
@@ -142,7 +143,7 @@ test("Draw polygon creates a private device layer whose saved polygons enter ord
     annotations.drawPrivatePolygon();
     await annotations.savePromise;
     const [layer] = annotations.model.layers;
-    assert.equal(layer.name, "Polygon layer 1");
+    assert.equal(layer.name, "User vector layer 1");
     assert.equal(annotations.shared.size, 0);
     assert.equal(annotations.layers.has(layer.id), true);
     assert.equal(annotations.panel.selectedKey, `local:annotation:${layer.id}`);
@@ -160,6 +161,82 @@ test("Draw polygon creates a private device layer whose saved polygons enter ord
     assert.equal(annotations.shared.size, 0, "saving never creates a shared membership");
 });
 
+test("retained drawings stay off the map across reloads and can be restored without losing edits", async () => {
+    const {annotations} = privateDrawingController();
+    const layer = annotations.model.createLayer();
+    const shared = annotations.model.createLayer();
+    const original = structuredClone(layer);
+    layer.offMap = true;
+    layer.name = "Recovered wetlands";
+    const document = annotations.model.document();
+    annotations.storage.load = async () => readAnnotationLayers(document);
+    await annotations.load({sharedLayerIds: [shared.id]});
+    assert.equal(annotations.summaryTargets().length, 0);
+    assert.deepEqual(annotations.model.layers.filter(item => annotations.isPersonalDrawing(item)), [layer]);
+    annotations.restoredLayers = new WeakMap();
+    const key = `local:annotation:${layer.id}`;
+    annotations.mapLayers = {reorder() {}, snapshots: () => [{key}]};
+    await annotations.restoreRemovedLayer({key, local: original, index: 0}, () => true);
+    assert.equal(annotations.model.layers.length, 2);
+    assert.equal(annotations.model.layer(layer.id).name, "Recovered wetlands");
+    assert.equal(annotations.model.layer(layer.id).offMap, undefined);
+    assert.equal(annotations.summaryTargets().length, 1);
+});
+
+test("a filter request returns just one saved polygon and releases the map", async () => {
+    const {annotations, calls} = privateDrawingController();
+    const results = [];
+    const finished = new Promise(resolve => annotations.drawPrivatePolygon(result => {
+        results.push(result);
+        resolve();
+    }));
+    [[0, 0], [2, 0], [1, 2]].forEach(point => annotations.addDrawingPoint(point));
+    annotations.finishPolygon();
+    await finished;
+    assert.deepEqual(results, [`local:annotation:${annotations.model.layers[0].id}`]);
+    assert.deepEqual(calls.filter(call => call[0] === "editing").at(-1), ["editing", false]);
+    assert.equal(annotations.hasUnsavedChanges(), false);
+});
+
+test("invalid closure, point undo and redo keep the outline editable without persisting it", async () => {
+    const {annotations, layer} = drawingController();
+    annotations.beginPolygon(layer.id);
+    const crossing = [[0, 0], [3, 3], [0, 3], [3, 0]];
+    crossing.forEach(point => annotations.addDrawingPoint(point));
+    assert.throws(() => annotations.finishPolygon(), /edges cross/);
+    assert.deepEqual(annotations.model.draft.polygon.vertices, crossing);
+    annotations.changeLastPoint(false);
+    annotations.changeLastPoint(true);
+    assert.deepEqual(annotations.model.draft.polygon.vertices, crossing);
+    annotations.changeLastPoint(false);
+    annotations.addDrawingPoint([-1, 2]);
+    annotations.changeLastPoint(true);
+    assert.equal(layer.polygons.length, 0);
+    annotations.finishPolygon();
+    annotations.finishPolygon();
+    await annotations.savePromise;
+    assert.equal(layer.polygons.length, 1);
+    assert.deepEqual(layer.polygons[0].vertices.at(-1), [-1, 2]);
+});
+
+test("after closing a contribution, loss of permission protects the saved polygon", async () => {
+    const {annotations, layer, calls} = drawingController();
+    const sharing = {contributors: [], polygons: [], canContribute: true};
+    annotations.shared.set(layer.id, sharing);
+    annotations.beginPolygon(layer.id);
+    [[0, 0], [2, 0], [1, 2]].forEach(point => annotations.addDrawingPoint(point));
+    annotations.finishPolygon();
+    await annotations.savePromise;
+    assert.deepEqual(calls.at(-1), ["status", "Sharing…", ""]);
+    sharing.canContribute = false;
+    annotations.changePolygonText("Changed", "Unsaved");
+    assert.throws(() => annotations.commitReviewText(), /Join this layer/);
+    assert.throws(() => annotations.undoClose(), /Join this layer/);
+    assert.throws(() => annotations.addDrawingPoint([2, 3]), /Join this layer/);
+    assert.equal(layer.polygons[0].name, "Polygon 1");
+    assert.equal(annotations.model.draft, null);
+});
+
 test("private layer creation preserves an existing draft and creates no extra layer", async () => {
     const { annotations, calls } = privateDrawingController();
     annotations.drawPrivatePolygon();
@@ -171,7 +248,7 @@ test("private layer creation preserves an existing draft and creates no extra la
     annotations.drawPrivatePolygon();
     assert.deepEqual(annotations.model.draft, before);
     assert.deepEqual(annotations.model.document(), beforeLayers);
-    assert.match(calls.filter(call => call[0] === "render").at(-1)[3], /Save or cancel/);
+    assert.match(calls.filter(call => call[0] === "render").at(-1)[3], /Finish or cancel/);
     assert.equal(calls.filter(call => call[0] === "attach").length, 1);
 });
 
@@ -443,7 +520,7 @@ test("replacing a peer contribution clears its selection instead of selecting a 
     assert.equal(h.rendering.highlight, null);
 });
 
-test("new geometry and text remain private until one Save; repeat drawing starts an empty draft", async () => {
+test("closing commits once, then the next click saves any name and notes and places point one", async () => {
     const { annotations, layer } = drawingController();
     let writes = 0, shares = 0;
     annotations.storage.save = async () => { writes++; };
@@ -451,19 +528,46 @@ test("new geometry and text remain private until one Save; repeat drawing starts
     annotations.beginPolygon(layer.id);
     annotations.model.updateDraftText("River corridor", "Connect habitats");
     [[0, 0], [2, 0], [1, 2]].forEach(point => annotations.model.addVertex(point));
-    annotations.model.closePolygonOutline();
-    assert.equal(layer.polygons.length, 0, "closing the outline must not commit geometry or text");
+    assert.equal(layer.polygons.length, 0);
     assert.equal(writes, 0); assert.equal(shares, 0);
     assert.equal(annotations.hasUnsavedChanges(), true);
-    annotations.finishPolygon(true);
+    annotations.finishPolygon();
     await annotations.savePromise;
     assert.equal(writes, 1); assert.equal(shares, 1);
     assert.equal(annotations.sharableLayers()[0].collection.features[0].properties.name, "River corridor");
     assert.equal(layer.polygons[0].note, "Connect habitats");
+    assert.equal(annotations.hasUnsavedChanges(), false);
+    annotations.changePolygonText("West corridor", "Wet meadow");
+    annotations.addDrawingPoint([3, 4]);
+    await annotations.savePromise;
+    assert.equal(writes, 2);
+    assert.equal(layer.polygons[0].name, "West corridor");
+    assert.equal(layer.polygons[0].note, "Wet meadow");
     assert.equal(annotations.model.draft.isNew, true);
     assert.equal(annotations.model.draft.layerId, layer.id);
     assert.equal(annotations.model.draft.polygon.note, "");
-    assert.deepEqual(annotations.model.draft.polygon.vertices, []);
+    assert.deepEqual(annotations.model.draft.polygon.vertices, [[3, 4]]);
+    assert.equal(annotations.model.draft.polygon.name, "Polygon 2");
+});
+
+test("undo close withdraws just the last polygon, keeping its points and text for correction", async () => {
+    const {annotations, layer} = drawingController();
+    annotations.beginPolygon(layer.id);
+    const vertices = [[0, 0], [2, 0], [1, 2]];
+    vertices.forEach(point => annotations.addDrawingPoint(point));
+    annotations.finishPolygon();
+    annotations.changePolygonText("West slope", "Check boundaries");
+    const savedId = layer.polygons[0].id;
+    annotations.undoClose();
+    await annotations.savePromise;
+    assert.equal(layer.polygons.length, 0);
+    assert.equal(annotations.sharableLayers()[0].collection.features.length, 0);
+    assert.deepEqual(annotations.model.draft.polygon, {id: savedId, vertices, name: "West slope", note: "Check boundaries"});
+    annotations.addDrawingPoint([-1, 1]);
+    annotations.finishPolygon();
+    await annotations.savePromise;
+    assert.equal(layer.polygons.length, 1);
+    assert.equal(layer.polygons[0].vertices.length, 4);
 });
 
 test("Cancel discards new geometry and text, and restores existing geometry and text together", async () => {
@@ -529,7 +633,6 @@ test("invalid geometry and lost edit permission preserve the entire draft for co
     annotations.beginPolygon(layer.id);
     annotations.model.updateDraftText("Keep this name", "Keep this note");
     annotations.model.addVertex([0, 0]);
-    assert.throws(() => annotations.model.closePolygonOutline(), /at least 3 vertices/);
     assert.throws(() => annotations.finishPolygon(), /at least 3 vertices/);
     assert.equal(annotations.model.draft.polygon.name, "Keep this name");
     assert.equal(layer.polygons.length, 0);

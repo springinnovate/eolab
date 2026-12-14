@@ -183,7 +183,7 @@ test("model refuses imports during edits or beyond capacity without mutating exi
     existing.polygons = Array.from({ length: MAX_POLYGONS_PER_LAYER }, (_, i) => ({ ...polygon, id: `old-${i}`, note: "a".repeat(10000) }));
     const large = { name: "Another", polygons: existing.polygons.map(({ id, ...polygon }) => polygon) };
     assert.throws(() => full.importLayer(large), {
-        message: "Import would exceed the 8 MiB polygon storage limit. Download the polygons from an existing layer, then remove that layer.",
+        message: "Import would exceed the 8 MiB polygon storage limit. Download a personal drawing, then delete its device copy in Drawing layers.",
     });
     assert.equal(full.layers.length, 1);
 });

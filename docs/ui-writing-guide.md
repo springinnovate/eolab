@@ -308,10 +308,16 @@ Use **Deleted** after removal.
 
 ## Drawings and sharing
 
-- Use **New drawing layer** to start a drawing and **Add polygon** for
-  each shape. Distinguish unfinished edits from saved polygons. Say
-  **on this device** when that is where the copy lives. Offer
-  **Download polygons** before someone removes their only copy.
+- Start a personal layer with **New drawing layer** in **Add data** under
+  **Drawing layers**. Use **Add polygon** to resume drawing. Distinguish
+  **Layer name**, **Polygon name** and **Your name**.
+- Use **Close polygon** for a new outline and **Close and share** for a
+  contribution. Explain who can see it before the person closes it.
+  **Done drawing** leaves the tool. **Save changes** applies edits to
+  an existing polygon.
+- **Remove from map** keeps personal drawings **on this device**.
+  Use **Delete drawing layer** for deleting the saved copy and offer
+  **Download polygons** before deletion.
 - **Download polygons** gives the person a GeoJSON file with all saved
   polygons, including those hidden by a filter.
 - Explain what **Share layer link** allows. For a personal drawing, anyone
