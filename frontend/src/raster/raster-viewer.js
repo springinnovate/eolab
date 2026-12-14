@@ -2397,7 +2397,7 @@ export function initializeRasterViewer(
          *
          * @param {Object} record Retained raster entry and interaction state.
          * @return {{datasetKind:"raster",typeLabel?:"Temporal raster"|"Raster"|"Saved · This session",
-         * sourceOrigin:"upload"|"runArtifact"|"catalog"|"sharedPin"|"sessionPin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
+         * cutoffDetails?:string,sourceOrigin:"upload"|"runArtifact"|"catalog"|"sharedPin"|"sessionPin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
          * valueUnit:string,roleBadge:({label:"X"|"Y",description:string}|null),
          * legend:import("../map-layers/layer-stack-view.js").LayerLegend}}
          * Opacity in [0, 1], an optional paired-axis badge, and either a
@@ -2436,6 +2436,7 @@ export function initializeRasterViewer(
                 group: record.state.item.group,
                 capabilities: record.state.item.capabilities ?? {pixels: true, statistics: true, calculations: true, modelInput: true}};
             if (source.kind === "pinnedRaster") {
+                metadata.cutoffDetails = record.state.item.pin.cutoffDetails;
                 metadata.typeLabel = record.state.item.pin.shared ? "Raster" : "Saved · This session";
             }
             let presentationStyle = record.state.rasterStyle;

@@ -427,7 +427,7 @@ export class SavedMapViewDomView {
             const remaining = pins.length - count;
             impact.textContent = [
                 count ? `Publishing creates ${count} static ${count === 1 ? "copy" : "copies"} in shared storage.` : "",
-                remaining ? `${remaining} ${remaining === 1 ? "pin stays" : "pins stay"} in this session only.` : "",
+                remaining ? `${remaining} ${remaining === 1 ? "layer stays" : "layers stay"} in this session only.` : "",
             ].filter(Boolean).join(" ");
             impact.hidden = !pins.length;
         };
@@ -453,10 +453,20 @@ export class SavedMapViewDomView {
             const name = this.document.createElement("strong");
             name.textContent = row.name;
             const detail = this.document.createElement("small");
-            detail.textContent = (row.session ? "Pinned · " : "") + row.detail;
+            detail.textContent = (row.session ? "Saved · This session · " : "") + row.detail;
             content.append(name, detail);
             label.append(input, preview, content);
             list.append(label);
+            if (row.pin?.cutoffDetails) {
+                const details = this.document.createElement("details");
+                const summary = this.document.createElement("summary");
+                summary.textContent = "All cutoffs";
+                summary.setAttribute("aria-label", "All cutoffs for " + row.name);
+                const rules = this.document.createElement("p");
+                rules.textContent = row.pin.cutoffDetails;
+                details.append(summary, rules);
+                list.append(details);
+            }
         }
         section.replaceChildren(heading, list, impact);
         describe();

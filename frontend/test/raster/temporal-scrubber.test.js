@@ -114,6 +114,7 @@ test("range edits count available observations and automatically display the lat
     drawn(times[0], {range: {id: "1", label: "mean value, 2021–2023"}});
     assert.equal(controls.rangeState.textContent, "On map");
     assert.equal(pinViews.summary.detail, "Mean value, 2021–2023");
+    assert.equal(pinViews.summary.name, "Rain · Weather");
     assert.equal(pinViews.observation, null);
     controls.close.click();
     assert.equal(lifetime.aborted, false, "Collapsing the timeline keeps a visible range");
@@ -264,7 +265,7 @@ test("an early save finishes its own summary once, even when the next statistic 
     requests[0].resolve({job: {jobId: "first"}, file: {artifactId: "sum"}});
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(shown, ["later"]);
-    assert.deepEqual(writes, [["/api/raster-pins", {kind: "summary", name: "Weather", detail: "Sum, 2020–2022",
+    assert.deepEqual(writes, [["/api/raster-pins", {kind: "summary", name: "Rain · Weather", detail: "Sum, 2020–2022",
         source: {kind: "runArtifact", jobId: "first", artifactId: "sum"}}]]);
     assert.equal(requests[0].signal.aborted, false, "Keep the file until the copy completes");
     stored.resolve();
@@ -287,7 +288,7 @@ test("an early save finishes its own summary once, even when the next statistic 
     assert.equal(requests.length, 2, "Saving a calculated summary reuses its file");
     assert.equal(writes[1][1].source.artifactId, "mean");
     assert.deepEqual(writes[2], writes[1]);
-    assert.equal(added[1].raster.label, "Mean value, 2020–2022 · Weather");
+    assert.equal(added[1].raster.label, "Mean value, 2020–2022 · Rain · Weather");
     assert.equal(label.textContent, "Saved");
     assert.equal(button.disabled, true);
     doc.querySelector("#reveal-timeline-layer").click();

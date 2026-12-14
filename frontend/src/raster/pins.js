@@ -132,7 +132,7 @@ export class RasterPins {
         }
     }
 
-    /** Display a fixed raster through the same adapter as other single-band layers.
+    /** Display a fixed raster and keep every heat cutoff available beyond the short layer name.
      * @param {Object} pin Authorized metadata and session or shared identity.
      * @param {Object} presentation Initial name, visibility, opacity, appearance and restoration guard.
      * @return {Promise<string|null>} Map card key, or null when superseded.
@@ -143,6 +143,10 @@ export class RasterPins {
         const source = {kind: "pinnedRaster", pinId};
         const key = presentation.key ?? rasterSourceKey(source);
         const {name, detail} = metadata;
+        if (metadata.rules?.length > 1) {
+            pin.cutoffDetails = metadata.rules.map(({label, atMost, cutoff}) =>
+                `${label} ${atMost ? "≤" : "≥"} ${cutoff}`).join(" · ");
+        }
         const label = (metadata.kind === "heat" ? [name, detail] : [detail, name]).join(" · ").slice(0, 512);
         const raster = {source, label, bbox: metadata.grid.bounds, pin,
             assets: {data: {"raster:bands": [{unit: metadata.unit ?? metadata.grid.unit}]}},

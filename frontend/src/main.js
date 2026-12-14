@@ -491,7 +491,9 @@ function createCatalogMetadataList(metadata) {
 function createLayerOverview(layer, description, actions) {
     const overview = document.createElement("section");
     overview.className = "retained-layer-overview";
-    const source = layer.sourceOrigin === "upload" ? "Your uploads" : layer.sourceOrigin === "runArtifact" || layer.group
+    const source = layer.sourceOrigin === "sessionPin" ? "Saved for this session" :
+        layer.sourceOrigin === "sharedPin" ? "Published map" :
+        layer.sourceOrigin === "upload" ? "Your uploads" : layer.sourceOrigin === "runArtifact" || layer.group
         ? "Tool result" : layer.datasetKind === "annotation" ? layer.typeLabel : "Catalog";
     const rows = [
         {label: "Source", value: source},
@@ -501,6 +503,7 @@ function createLayerOverview(layer, description, actions) {
         {label: "Description", value: description},
         {label: "Active filter", value: layer.canFilter ? layer.filterStatus || "None" : null},
         {label: "Time", value: layer.timeline?.time},
+        {label: "Cutoffs", value: layer.cutoffDetails},
         {label: "Attribution", value: layer.attribution},
     ];
     overview.append(createCatalogMetadataList(rows.filter(row => row.value)));
