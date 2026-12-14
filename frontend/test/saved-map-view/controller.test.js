@@ -400,22 +400,29 @@ test("removing an unavailable saved layer preserves the order of remaining live 
   assert.deepEqual(afterBothRemoved.layers.map(layer => layer.catalogItem.id), ["B", "D"]);
 });
 
-test("published drafts ignore personal autosave and only write on explicit save", async () => {
+test("published drafts ignore personal autosave and write only on explicit save or deletion", async () => {
   const view = createView(), storage = createStorage("private"), submissions = [], headings = [];
   view.showPublishedMapEditor = (saved, complete) => { view.editor = { saved, complete }; };
   view.showPublishedMapEditStatus = message => { view.editStatus = message; };
-  view.setPublishedMapSaving = saving => { view.saving = saving; };
+  view.setPublishedMapBusy = busy => { view.editorBusy = busy; };
   let position = emptySavedMap(10, 20, 6).viewport;
   const loaded = { slug: "amazon", title: "Original", subtitle: "", revision: 1, view: emptySavedMap(10, 20, 6) };
   const visitorControls = { version: 1, choices: { inspectAndSelect: false, lasso: true,
     workspacePanels: false, catalog: true, mapContents: true }, initialPanels: { catalog: true, mapContents: false } };
   let finishDiscovery;
+  const deletions = [];
+  let finishDeletion;
   const controller = createController({ view, storage, editPublishedMap: true, namedMapSlug: "amazon",
     listPublisherModels: () => new Promise(resolve => { finishDiscovery = resolve; }),
     viewerVersion: "0.6.0", viewerOrigin: loaded.view.viewer.origin,
     publicationApi: {
       async review() { return { datasets: [] }; },
       async getForEditing(slug) { assert.equal(slug, "amazon"); return loaded; },
+      async deletePublishedMap(slug, revision) {
+        deletions.push({slug, revision});
+        if (deletions.length === 1) throw new Error("Deletion failed");
+        await new Promise(resolve => { finishDeletion = resolve; });
+      },
       async update(slug, request) {
         submissions.push({ slug, request });
         if (submissions.length === 1) throw new Error("Storage unavailable");
@@ -439,7 +446,7 @@ test("published drafts ignore personal autosave and only write on explicit save"
   assert.equal(submissions.length, 0);
   await controller.savePublishedMapChanges({ title: "Changed", subtitle: "Edited", visitorControls });
   assert.match(view.editStatus, /Storage unavailable/);
-  assert.equal(view.saving, false);
+  assert.equal(view.editorBusy, false);
   await controller.savePublishedMapChanges({ title: "Changed", subtitle: "Edited", visitorControls });
   assert.match(view.editStatus, /since it was opened/);
   assert.equal(submissions[1].request.revision, 1);
@@ -451,6 +458,24 @@ test("published drafts ignore personal autosave and only write on explicit save"
   assert.ok(submissions.every(({ request }) => request.view.visitorControls === visitorControls));
   assert.deepEqual(headings.at(-1), ["Changed again", ""]);
   assert.match(view.editStatus, /Saved/);
+  view.showPublishedMapDeleted = () => { view.deleted = true; };
+  view.handlers.onDeletePublishedMap();
+  await flushAsyncWork();
+  assert.match(view.editStatus, /Deletion failed/);
+  assert.equal(view.editorBusy, false);
+  assert.equal(view.deleted, undefined);
+  const deleting = controller.deletePublishedMap();
+  assert.equal(view.editorBusy, true);
+  assert.equal(view.busy.at(-1), true);
+  await controller.savePublishedMapChanges({ title: "During deletion" });
+  await controller.deletePublishedMap();
+  finishDeletion();
+  await deleting;
+  assert.equal(view.deleted, true);
+  await controller.savePublishedMapChanges({ title: "After deletion" });
+  await controller.deletePublishedMap();
+  assert.deepEqual(deletions, [{slug: "amazon", revision: 3}, {slug: "amazon", revision: 3}]);
+  assert.equal(submissions.length, 4);
   finishDiscovery([]);
   await opening;
   controller.destroy();
@@ -461,7 +486,7 @@ for (const keepAvailableLayer of [true, false]) test(`published map saves curren
   const view = createView(), submissions = [], records = [];
   view.showPublishedMapEditor = (saved, complete) => { view.complete = complete; };
   view.showPublishedMapEditStatus = message => { view.editStatus = message; };
-  view.setPublishedMapSaving = () => {};
+  view.setPublishedMapBusy = () => {};
   const available = { catalogItem: { collection: "c", id: "available" },
     visible: false, opacity: 0.5, style: { kind: "vector", definition: {} } };
   const saved = { ...emptySavedMap(10, 20, 6), layers: [
@@ -865,7 +890,7 @@ function createView() {
     showPublishedMap(slug) { this.published = slug; },
     showPublicationError(message) { this.publicationError = message; },
     showPublishedMapEditor() {},
-    setPublishedMapSaving() {},
+    setPublishedMapBusy() {},
     showPublishedMapEditStatus(message) { this.editStatus = message; },
     showCopied() { this.copied = true; },
     showCopyFallback(url) { this.copyFallback = url; },

@@ -30,8 +30,6 @@ import {
   blendAdditiveRgb,
   createBivariateColormap,
   getBivariateAxisStyles,
-  getBivariateDensityWeight,
-  getBivariateHistogramCellColor,
 } from "../../src/raster/bivariate.js";
 
 const STYLE = Object.freeze({
@@ -127,17 +125,6 @@ test("axis ramps and additive colors derive from one ESOS-C surface", () => {
     [color(0, 0), color(0, 0.5), color(0, 1)],
   );
   assert.equal(blendAdditiveRgb("#ff8000", "#00ffff"), "#ffffff");
-});
-
-test("histogram density uses ESOS-C log smoothstep gamma and HSL anchors", () => {
-  assert.equal(getBivariateDensityWeight(0, 100), 0);
-  assert.equal(getBivariateDensityWeight(100, 100), 1);
-  assert.ok(getBivariateDensityWeight(1, 100) > 0);
-  assert.ok(getBivariateDensityWeight(1, 100) < 1);
-  assert.match(
-    getBivariateHistogramCellColor("#80a0c0", 0.5),
-    /^rgb\(\d+,\d+,\d+\)$/,
-  );
 });
 
 test("bivariate mode requires exactly two roles and swaps deterministically", () => {

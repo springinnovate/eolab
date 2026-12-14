@@ -113,6 +113,7 @@ export class SavedMapViewDomView {
      *
      * @param {Document} documentContext Application document.
      * @param {Object} [browserContext] Injected browser interfaces.
+     * @param {boolean} [browserContext.privateEditor=false] Offer deletion after a private edit link loads.
      * @param {{href:string}} [browserContext.locationContext] Current location.
      * @param {{writeText:(value:string)=>Promise<void>}} [browserContext.clipboard]
      * Clipboard writer, when browser permissions permit it.
@@ -123,6 +124,7 @@ export class SavedMapViewDomView {
     constructor(
         documentContext = globalThis.document,
         {
+            privateEditor = false,
             locationContext = globalThis.location,
             clipboard = globalThis.navigator?.clipboard,
             setTimer = (handler, delay) =>
@@ -183,6 +185,9 @@ export class SavedMapViewDomView {
         this.publishCopyEditor = documentContext.querySelector("#publish-map-copy-editor");
         this.publishVisitorControls = documentContext.querySelector("#publish-map-visitor-controls");
         this.editVisitorControls = documentContext.querySelector("#published-map-visitor-controls");
+        this.privateEditor = privateEditor;
+        this.deleteButton = documentContext.querySelector("#published-map-delete");
+        this.deleteDialog = documentContext.querySelector("#published-map-delete-dialog");
         const visitorFields = documentContext.querySelector("#visitor-control-options");
         this.publishVisitorControls.append(visitorFields.content.cloneNode(true));
         this.editVisitorControls.append(visitorFields.content.cloneNode(true));
@@ -198,11 +203,12 @@ export class SavedMapViewDomView {
      * @param {()=>void} handlers.onUndo Restore the pre-reset view.
      * @param {(fields:Object)=>void} handlers.onPublish Save the captured map under the entered name.
      * @param {(fields:Object)=>void} [handlers.onSavePublishedMap] Save editor changes at the existing URL.
+     * @param {()=>void} [handlers.onDeletePublishedMap] Delete the published map after confirmation.
      * @param {()=>void} handlers.onShowUnavailableLayers Review saved layers whose sources could not open.
      * @param {(index:number)=>void} handlers.onRemoveUnavailableLayer Discard one retained view's saved settings, without deleting its source.
      * @return {void}
      */
-    bind({ onCopy, onReset, onUndo, onPublish, onSavePublishedMap, onShowUnavailableLayers, onRemoveUnavailableLayer }) {
+    bind({ onCopy, onReset, onUndo, onPublish, onSavePublishedMap, onDeletePublishedMap, onShowUnavailableLayers, onRemoveUnavailableLayer }) {
         this.unbind();
         this.handlers = {
             copy: () => onCopy(),
@@ -210,6 +216,13 @@ export class SavedMapViewDomView {
             undo: () => onUndo(),
             showUnavailable: () => onShowUnavailableLayers(),
             removeUnavailable: index => onRemoveUnavailableLayer(index),
+            askToDelete: () => {
+                this.deleteDialog.returnValue = "cancel";
+                this.deleteDialog.showModal();
+            },
+            confirmDelete: () => {
+                if (this.deleteDialog.returnValue === "delete") onDeletePublishedMap();
+            },
             savePublishedMap: event => {
                 event.preventDefault();
                 onSavePublishedMap({
@@ -261,6 +274,10 @@ export class SavedMapViewDomView {
         this.publishVisitorControls.addEventListener("change", this.handlers.visitorChoice);
         this.editVisitorControls.addEventListener("change", this.handlers.visitorChoice);
         this.document.querySelector("#published-map-editor")?.addEventListener("submit", this.handlers.savePublishedMap);
+        if (this.privateEditor) {
+            this.deleteButton.addEventListener("click", this.handlers.askToDelete);
+            this.deleteDialog.addEventListener("close", this.handlers.confirmDelete);
+        }
     }
 
     /**
@@ -306,32 +323,48 @@ export class SavedMapViewDomView {
         link.href = `/maps/${encodeURIComponent(saved.slug)}`;
         link.textContent = link.href;
         this.document.querySelector("#published-map-save").disabled = false;
+        this.deleteButton.hidden = !this.privateEditor;
+        this.document.querySelector("#published-map-delete-target").textContent = `“${saved.title}” at /maps/${saved.slug}`;
         this.showPublishedMapEditStatus(complete ? "" : "Some layers or settings didn’t load. Review the map before saving.");
         return this.#showVisitorChoices(this.editVisitorControls, saved.view.visitorControls, modelRequest);
     }
 
     /**
-     * Keep form choices and navigation stable while a published-map save is pending.
-     * @param {boolean} saving Whether the update is in flight.
+     * Prevent conflicting actions while saving or deleting a published map.
+     * @param {boolean} busy Whether a write is in flight.
      * @return {void}
      */
-    setPublishedMapSaving(saving) {
+    setPublishedMapBusy(busy) {
         for (const id of ["published-map-save", "published-map-edit-title", "published-map-edit-subtitle"]) {
-            this.document.querySelector(`#${id}`).disabled = saving;
+            this.document.querySelector(`#${id}`).disabled = busy;
         }
-        this.editVisitorControls.disabled = saving;
-        this.document.querySelector("#published-map-cancel").hidden = saving;
-        this.document.querySelector("#published-map-editor").setAttribute("aria-busy", String(saving));
-        if (saving) this.showPublishedMapEditStatus("Saving changes for everyone…");
+        this.deleteButton.disabled = busy;
+        this.editVisitorControls.disabled = busy;
+        this.document.querySelector("#published-map-cancel").hidden = busy;
+        this.document.querySelector("#published-map-editor").setAttribute("aria-busy", String(busy));
     }
 
     /**
-     * Show save progress, confirmation or failure without replacing the draft.
-     * @param {string} message User-facing status.
+     * Replace the editor with a focused deletion notice and a link back to EOLab.
      * @return {void}
      */
-    showPublishedMapEditStatus(message) {
-        this.document.querySelector("#published-map-edit-status").textContent = message;
+    showPublishedMapDeleted() {
+        this.document.querySelector("#published-map-editor").hidden = true;
+        const notice = this.document.querySelector("#published-map-deleted");
+        notice.hidden = false;
+        notice.focus();
+    }
+
+    /**
+     * Show progress or a result without replacing the draft.
+     * @param {string} message User-facing status.
+     * @param {{focus?:boolean}} [options] Focus a failure after closing the confirmation dialog.
+     * @return {void}
+     */
+    showPublishedMapEditStatus(message, { focus = false } = {}) {
+        const status = this.document.querySelector("#published-map-edit-status");
+        status.textContent = message;
+        if (focus) status.focus();
     }
 
     /**
@@ -772,6 +805,10 @@ export class SavedMapViewDomView {
             this.editVisitorControls.removeEventListener("change", this.handlers.visitorChoice);
             this.publishDialog.removeEventListener("cancel", this.blockCancel);
             this.document.querySelector("#published-map-editor")?.removeEventListener("submit", this.handlers.savePublishedMap);
+            if (this.privateEditor) {
+                this.deleteButton.removeEventListener("click", this.handlers.askToDelete);
+                this.deleteDialog.removeEventListener("close", this.handlers.confirmDelete);
+            }
             this.handlers = null;
         }
         if (this.copiedTimer !== null) {

@@ -115,6 +115,12 @@ def read_key_block(block: str) -> str:
 KEY_COLUMNS = """id, group_name, ask_enabled, recipient, issued_at, expires_at, revoked_at,
     (revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())) AS active"""
 
+_LIVE_GRANTS = """
+    FROM eolab_access.catalog_sessions s
+    JOIN eolab_access.catalog_keys k ON k.id=s.key_id
+    WHERE s.session_digest=%s AND s.expires_at>now() AND k.revoked_at IS NULL
+    AND (k.expires_at IS NULL OR k.expires_at>now())"""
+
 
 class CatalogKeyStore:
     """Keep catalog keys and per-browser grants in the instance PostgreSQL database."""
@@ -255,10 +261,7 @@ class CatalogKeyStore:
         """Read live key grants for the browser identified by its stored cookie digest."""
         with self.transaction() as cur:
             cur.execute(
-                """SELECT DISTINCT k.group_name, k.ask_enabled FROM eolab_access.catalog_sessions s
-                JOIN eolab_access.catalog_keys k ON k.id=s.key_id
-                WHERE s.session_digest=%s AND s.expires_at>now() AND k.revoked_at IS NULL
-                AND (k.expires_at IS NULL OR k.expires_at>now())""",
+                "SELECT DISTINCT k.group_name, k.ask_enabled " + _LIVE_GRANTS,
                 (digest,),
             )
             grants = cur.fetchall()
@@ -268,6 +271,42 @@ class CatalogKeyStore:
             ),
             ask_enabled=any(row["ask_enabled"] for row in grants),
         )
+
+    @contextmanager
+    def ask_key_transaction(
+        self, session: str | None
+    ) -> Iterator[tuple[UUID, psycopg.Cursor[dict[str, Any]]] | None]:
+        """Lock the oldest live Ask key and its browser grant until accounting finishes.
+
+        Args:
+            session: Browser's private catalog cookie.
+
+        Yields:
+            The issued key ID and accounting cursor, or None without access.
+            Issuance ties break by ID. Reservations for this key serialize
+            across browsers. Raising inside the transaction rolls back all charges.
+
+        Raises:
+            CatalogKeyError: The access database is unavailable.
+        """
+        if not session or not TOKEN.fullmatch(session):
+            yield None
+            return
+        with self.transaction() as cur:
+            # A lock wait can outlast either expiry. Check the database clock
+            # once the rows are locked, since now() stays at transaction start.
+            cur.execute(
+                f"""WITH locked AS (
+                        SELECT k.id, LEAST(s.expires_at, k.expires_at) AS expires_at
+                        {_LIVE_GRANTS} AND k.ask_enabled
+                        ORDER BY k.issued_at, k.id
+                        FOR NO KEY UPDATE OF k FOR SHARE OF s
+                    )
+                    SELECT id FROM locked WHERE expires_at > clock_timestamp() LIMIT 1""",
+                (key_digest(session),),
+            )
+            row = cur.fetchone()
+            yield (row["id"], cur) if row else None
 
     def redeem(self, block: str, session: str | None) -> tuple[str, str | None]:
         """Remember a live key for this browser.
