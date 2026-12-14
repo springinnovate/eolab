@@ -218,6 +218,15 @@ export class AnnotationController {
         return !layer.drawingSource && !this.sharedLayerIds.has(layer.id) && !this.shared.has(layer.id);
     }
 
+    /** List drawings on this map that have no shareable source for publication.
+     * @return {string[]} Names of device-only layers, including hidden ones.
+     */
+    deviceDrawingNames() {
+        return this.model.layers
+            .filter(layer => this.layers.has(layer.id) && this.isPersonalDrawing(layer))
+            .map(layer => layer.name);
+    }
+
     /** Refresh only the open device library. Visitor maps never offer this source. @return {void} */
     showDrawingLayers() {
         if (!this.library || this.library.list.closest("[hidden]")) return;
@@ -913,7 +922,8 @@ export class AnnotationController {
         const canPickPolygon = !!draft?.isNew && !draft.polygon.vertices.length && layer.visible && layer.opacity > 0
             && matchingAnnotationPolygons(layer).length > 0;
         this.editor.render(draft, message, layer?.style ?? null, layer?.name ?? "", contributor ?? null,
-            {shared: !!sharing, personal: !!layer && this.isPersonalDrawing(layer), canRedo: !!this.redoPoints.length, canPickPolygon});
+            {shared: !!sharing, linked: !!layer?.drawingSource, personal: !!layer && this.isPersonalDrawing(layer),
+                canRedo: !!this.redoPoints.length, canPickPolygon});
     }
 
     /** Check permission again when the user commits or reopens a polygon.

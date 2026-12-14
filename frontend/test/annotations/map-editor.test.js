@@ -14,7 +14,7 @@ test("one editor forwards private text changes and explicit Save/Cancel intents"
     const document = new EventTarget();
     document.defaultView = new EventTarget();
     document.createElement = tag => Object.assign(new EventTarget(), {
-        tag, children: [], hidden: false,
+        tag, children: [], hidden: false, style: {},
         setAttribute() {}, append(...children) { this.children.push(...children); },
         focus() { document.activeElement = this; }, select() { this.selected = true; },
     });
@@ -54,6 +54,26 @@ test("one editor forwards private text changes and explicit Save/Cancel intents"
     mapElement.classList = {toggle() {}, remove() {}};
     editor.labelLayout.schedule = () => {};
     editor.drawing = {addTo() {}, clearLayers() {}};
+    editor.style = {color: "#00876c"};
+    const outline = {isNew: true, polygon: {name: "Park", note: "", vertices: [[0, 0], [1, 0], [0, 1]]}};
+    editor.options = {personal: true};
+    editor.renderStrip(outline, false);
+    assert.equal(editor.disclosure.hidden, true);
+    editor.options = {linked: true};
+    editor.renderStrip(outline, false);
+    assert.equal(editor.save.textContent, "Close polygon");
+    assert.equal(editor.disclosure.hidden, false);
+    assert.match(editor.disclosure.textContent, /anyone with the link.*close/i);
+    editor.renderStrip({...outline, isNew: false}, false);
+    assert.match(editor.disclosure.textContent, /anyone with the link.*saved changes/i);
+    editor.renderStrip({...outline, isNew: false, review: true}, false);
+    assert.match(editor.disclosure.textContent, /anyone with the link.*name and notes/i);
+    editor.options = {shared: true, canPickPolygon: true};
+    editor.renderStrip(outline, false);
+    assert.equal(editor.save.textContent, "Close and share");
+    assert.match(editor.disclosure.textContent, /everyone in this layer/i);
+    editor.renderStrip({isNew: true, polygon: {vertices: []}}, false);
+    assert.match(editor.instruction.textContent, /one of your polygons.*elsewhere/);
     editor.renderStrip = () => {};
     editor.draft = {isNew: true, polygon: {vertices: []}};
     editor.render({isNew: false, polygon: {name: "Saved", vertices: []}});

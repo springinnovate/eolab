@@ -158,6 +158,7 @@ export class SavedMapViewDomView {
         this.publishDialog = documentContext.querySelector("#publish-map-dialog");
         this.publishForm = documentContext.querySelector("#publish-map-form");
         this.publishFields = documentContext.querySelector("#publish-map-fields");
+        this.excludedDrawings = documentContext.querySelector("#publish-map-excluded-drawings");
         this.publishTitle = documentContext.querySelector("#publish-map-title");
         this.publishSubtitle = documentContext.querySelector("#publish-map-subtitle");
         this.publishSlug = documentContext.querySelector("#publish-map-slug");
@@ -358,9 +359,16 @@ export class SavedMapViewDomView {
      * @param {{title:string,subtitle:string}} defaults Initial map labels.
      * @param {Promise<PublisherModels|null>} modelRequest Model discovery for the publication.
      * @param {Object[]} [choices] Captured raster rows, including unchecked private pins.
+     * @param {string[]} [excludedDrawings] Names of drawings that will stay on this device.
      * @return {Promise<void>} Completion after the model list settles.
      */
-    showPublicationForm(defaults, modelRequest, choices = []) {
+    showPublicationForm(defaults, modelRequest, choices = [], excludedDrawings = []) {
+        this.excludedDrawings.hidden = !excludedDrawings.length;
+        this.excludedDrawings.textContent = excludedDrawings.length
+            ? excludedDrawings.map(name => `“${name}”`).join(", ") +
+              (excludedDrawings.length === 1 ? " stays" : " stay") + " on this device and " +
+              "won’t appear on the published map. To include a drawing, cancel and choose Share layer link in Map layers before publishing."
+            : "";
         this.#showLayerChoices("#publish-map-layers", choices);
         this.publishTitle.value = defaults.title;
         this.publishSubtitle.value = defaults.subtitle;

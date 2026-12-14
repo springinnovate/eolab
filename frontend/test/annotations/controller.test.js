@@ -265,6 +265,23 @@ test("retained drawings stay off the map across reloads and can be restored with
     assert.equal(annotations.summaryTargets().length, 1);
 });
 
+test("publication omits only attached device drawings and editing a linked copy identifies its audience", () => {
+    const { annotations, layer } = drawingController();
+    const shared = annotations.model.createLayer("Community");
+    annotations.model.createLayer("Off the map").offMap = true;
+    annotations.sharedLayerIds.add(shared.id);
+    annotations.layers.set(shared.id, {});
+    annotations.layers.set(layer.id, { setEditingPolygon() {}, setInspectedPolygon() {} });
+    layer.visible = false;
+    assert.deepEqual(annotations.deviceDrawingNames(), [layer.name]);
+    layer.drawingSource = {id: "shared-by-link", canEdit: true};
+    assert.deepEqual(annotations.deviceDrawingNames(), []);
+    let permissions;
+    annotations.editor.render = (...args) => { permissions = args.at(-1); };
+    annotations.beginPolygon(layer.id);
+    assert.equal(permissions.linked, true);
+});
+
 test("Edit geometry picks a visible saved polygon only on entry and leaves the next outline independent", async () => {
     const {annotations, layer} = drawingController();
     const saved = {id: "west", name: "West", note: "", vertices: [[0, 0], [2, 0], [0, 2]]};

@@ -43,6 +43,7 @@ export class SavedMapViewController {
      * Check isCurrent after awaiting readiness before changing retained layers.
      * @param {(record:Object)=>Object|null} [configuration.exportAnnotation] Export a live layer reference through composition.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restoreAnnotation] Restore a live layer and return its map key.
+     * @param {()=>string[]} [configuration.deviceDrawingNames] Names of on-map drawings excluded from publishing.
      * @param {(record:Object)=>Object|null} [configuration.exportDrawing] Export a linked drawing reference and view, or null for another layer kind.
      * @param {(isCurrent:()=>boolean)=>Promise<DrawingReset|null>} [configuration.resetPersonalDrawings] Set aside personal drawings while this tab still owns the reset.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<{key:string,record:Object,layer:Object}|null>} [configuration.stageDrawing] Prepare a detached drawing through its source owner for the ordinary staged commit, or null after supersession.
@@ -87,6 +88,7 @@ export class SavedMapViewController {
         exportAnnotation = () => null,
         restoreAnnotation = async () => { throw new Error("Shared layers are unavailable."); },
         exportDrawing = () => null,
+        deviceDrawingNames = () => [],
         resetPersonalDrawings = async () => null,
         stageDrawing = async () => { throw new Error("Saved drawings are unavailable."); },
         exportUpload,
@@ -137,6 +139,7 @@ export class SavedMapViewController {
         this.exportAnnotation = exportAnnotation;
         this.restoreAnnotation = restoreAnnotation;
         this.exportDrawing = exportDrawing;
+        this.deviceDrawingNames = deviceDrawingNames;
         this.resetPersonalDrawings = resetPersonalDrawings;
         this.stageDrawing = stageDrawing;
         this.exportUpload = exportUpload;
@@ -208,7 +211,9 @@ export class SavedMapViewController {
         try {
             this.publicationChoices = [];
             this.publishingView = this.#snapshotCurrentView({choices: this.publicationChoices});
-            return this.view.showPublicationForm(this.publicationDefaults, this.#loadPublisherModels(), this.publicationChoices);
+            return this.view.showPublicationForm(
+                this.publicationDefaults, this.#loadPublisherModels(), this.publicationChoices, this.deviceDrawingNames()
+            );
         } catch (error) {
             this.view.showError(asError(error), "publish");
         } finally {
