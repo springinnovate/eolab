@@ -66,13 +66,15 @@ function savedMaskName(source, names) {
 
 /** Describe a saved raster using its Catalog identity, private upload origin or completed-run label.
  * @param {Object} source Catalog, uploaded raster or owned run-file reference.
- * @param {Object[]} runs Loaded run statuses and artifact manifests.
+ * @param {Object} state Loaded run statuses, artifact manifests and exact Catalog titles.
  * @return {string} Readable source identity without a filesystem path.
  */
-function describeModelRaster(source, runs) {
+function describeModelRaster(source, state) {
     if (source.kind === "uploadedRaster") return "Uploaded by you · Raster mask";
-    if (source.kind !== "runArtifact") return `${source.collectionId} / ${source.itemId}`;
-    const run = runs.find(value => value.jobId === source.jobId);
+    if (source.kind !== "runArtifact") {
+        return state.rasterTitles?.get(modelSourceKey(source)) ?? `${source.collectionId} / ${source.itemId}`;
+    }
+    const run = state.runs.find(value => value.jobId === source.jobId);
     const file = run?.artifacts?.files.find(value => value.artifactId === source.artifactId);
     return `${run?.label ?? "Previous run"} · ${file?.displayName ?? file?.label ?? source.artifactId}`;
 }
@@ -603,13 +605,14 @@ export class ModelsView {
         deletion.append(remove, confirmation);
         const feedback = this.element("p", "", "models-help"); feedback.setAttribute("role", "status");
         const expiry = this.element("p", "", "models-help");
+        const repeatHelp = this.element("p", "To repeat this calculation, open Raster statistics and choose the dataset, period and statistics.", "models-help");
         const inputs = this.element("details", "", "models-details"); inputs.append(this.element("summary", "Inputs used for this run"));
         const inputsBody = this.element("div"); inputs.append(inputsBody);
         const details = this.recipeDetails();
         const inputMapHost = this.element("div");
-        this.elements.run.replaceChildren(heading, created, nameEditor, status, progress, estimate, stageTimings, error, result, inputMapHost, actions, deletion, feedback, expiry, inputs, details.root);
+        this.elements.run.replaceChildren(heading, created, nameEditor, status, progress, estimate, stageTimings, error, result, inputMapHost, actions, repeatHelp, deletion, feedback, expiry, inputs, details.root);
         this.run = {id, inputMapHost, title, created, rename, nameEditor, nameInput, saveName, cancelName, editingName: false,
-            status, progress, estimate, stageTimings, stageList, error, result, cancel, duplicate, renew, deletion, remove, confirmation, warning, confirm, keep, feedback, expiry, inputs, inputsBody, details};
+            status, progress, estimate, stageTimings, stageList, error, result, cancel, duplicate, repeatHelp, renew, deletion, remove, confirmation, warning, confirm, keep, feedback, expiry, inputs, inputsBody, details};
     }
 
     /** Open the selected run's name while keeping its creation timestamp fixed.
@@ -663,6 +666,7 @@ export class ModelsView {
         r.error.textContent = state.invocationError || job?.error?.message || job?.error?.detail || ""; r.error.hidden = !r.error.textContent;
         r.cancel.hidden = !job || !ACTIVE_JOB_STATES.has(job.status); r.cancel.disabled = state.actionBusy || job?.status === "cancelling";
         r.duplicate.hidden = Boolean(state.duplicateRestricted);
+        r.repeatHelp.hidden = !state.repeatInRasterStatistics;
         r.duplicate.disabled = !state.invocation || r.duplicate.hidden || Boolean(state.loading || state.libraryError || state.actionBusy);
         r.estimate.textContent = job ? describeCompletionEstimate(job, Date.now(), {showElapsed: true}) : "";
         r.estimate.hidden = !r.estimate.textContent;
@@ -715,8 +719,10 @@ export class ModelsView {
         r.expiry.textContent = job ? "Clearing this browser’s cookies removes your access." +
             (job.expiresAt ? ` ${sameExpiry ? "Results and inputs" : "Results"} expire ${new Date(job.expiresAt).toLocaleString()}.` : "") +
             (job.metadataExpiresAt && !sameExpiry ? ` Inputs expire ${new Date(job.metadataExpiresAt).toLocaleString()}.` : "") : "";
-        if (invocation && (r.invocation !== invocation || r.datasetLabels !== state.habitatDatasetLabels || r.maskNames !== state.maskNames)) {
+        if (invocation && (r.invocation !== invocation || r.datasetLabels !== state.habitatDatasetLabels || r.maskNames !== state.maskNames ||
+            r.rasterTitles !== state.rasterTitles)) {
             r.maskNames = state.maskNames;
+            r.rasterTitles = state.rasterTitles;
             r.invocation = invocation; r.datasetLabels = state.habitatDatasetLabels;
             const list = this.element("dl");
             const integration = this.getSetupIntegration(invocation.model.definition);
@@ -771,21 +777,21 @@ export class ModelsView {
                     }
                     for (const [role, label] of [["predictors", "Predictor"], ["responses", "Observed response"]]) {
                         for (const row of value[role]) list.append(this.element("dt", `${label}: ${row.name}${role === "predictors" && row.name === value.categoricalPredictor ? " (categorical)" : ""}`),
-                            this.element("dd", row.source.kind === "uploadedRaster" ? savedMaskName(row.source, state.maskNames) : describeModelRaster(row.source, state.runs)));
+                            this.element("dd", row.source.kind === "uploadedRaster" ? savedMaskName(row.source, state.maskNames) : describeModelRaster(row.source, state)));
                     }
                     continue;
                 }
                 const handler = getModelInputHandler(input);
                 const description = handler ? handler.describe(value, input, {
                     describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames,
-                    describeRaster: source => source.kind === "uploadedRaster" ? savedMaskName(source, state.maskNames) : describeModelRaster(source, state.runs),
+                    describeRaster: source => source.kind === "uploadedRaster" ? savedMaskName(source, state.maskNames) : describeModelRaster(source, state),
                 }) :
-                    input.type === "optional_raster" ? value ? describeModelRaster(value, state.runs) : "None" :
-                    input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · ${value.source.kind === "uploadedRaster" ? UPLOADED_REFERENCE_RULE : CATALOG_REFERENCE_RULE}` :
+                    input.type === "optional_raster" ? value ? describeModelRaster(value, state) : "None" :
+                    input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state)} · ${value.source.kind === "uploadedRaster" ? UPLOADED_REFERENCE_RULE : CATALOG_REFERENCE_RULE}` :
                         describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value, invocation.vectorInputNames) :
                     input.type === "mask_source" && value.kind === "raster" ?
-                    `${describeModelRaster(value.source, state.runs)} · valid cells greater than zero` :
-                    input.type === "raster" ? describeModelRaster(value, state.runs) :
+                    `${describeModelRaster(value.source, state)} · valid cells greater than zero` :
+                    input.type === "raster" ? describeModelRaster(value, state) :
                         input.type === "temporal_interval" ? describeTemporalInterval(value) :
                             input.type === "temporal_reduction" ? describeTemporalReduction(value) :
                                 input.type === "area_statistic" ? describeAreaStatistic(value) : describeModelArea(value, invocation.vectorInputNames);

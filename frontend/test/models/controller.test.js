@@ -345,6 +345,11 @@ test("saved formulas distinguish reversed bindings and masks no longer on the ma
     const missing = await summary();
     assert.match(missing, /a = Mask ending in b35e789d.*Output mask.*Mask ending in b35e7881/);
     assert.ok(!missing.includes("Wetlands"));
+    h.api.getCatalogItem = async source => {
+        assert.deepEqual(source, dataset);
+        return {properties: {title: "Canopy cover in 2020"}};
+    };
+    assert.match(await summary(), /b = Canopy cover in 2020/);
 });
 
 test("Raster calculator keeps formula aliases and captures the chosen output grid", async t => {
@@ -1070,14 +1075,16 @@ test("model setup supports temporal input types and omits unknown controls while
     const customVector = {...model, id: "raw-vector", inputs: {sites: {type: "optional_vector", label: "Reference sites"}}};
     const run = job({model: unknown, status: "ready", expiresAt: "2099-01-01T00:00:00Z", result: timeSeriesResult});
     const saved = {...invocation, model: {...unknown, definition: unknown}, parameters: {}, inputs: {unknown: "Original input"}};
+    const view = new ModelsView(new SummaryControlDocument());
     const h = fixture({discoverModels: async () => [model, temporal, clipModel, seriesModel, unknown, customVector],
         getJob: async () => run, readModelInvocation: async () => saved,
-        listModelRuns: async () => ({jobs: [run], nextCursor: null})});
+        listModelRuns: async () => ({jobs: [run], nextCursor: null})}, view);
     await h.controller.loadLibrary();
     await h.controller.loadRuns();
     assert.deepEqual(h.controller.state.library.map(value => value.id), [model.id, temporal.id, clipModel.id, seriesModel.id]);
     assert.deepEqual(h.controller.state.runs[0], run);
     await h.controller.showRun(run.jobId);
+    assert.equal(view.run.duplicate.hidden, true, "installed tools without a setup cannot be duplicated");
     await h.controller.duplicateRun();
     assert.equal(h.controller.state.error,
         "This tool version is not available in setup. Its YAML remains available until metadata expires.");
@@ -1863,6 +1870,45 @@ test("choice capture rejects missing, undeclared and nonstring values", () => {
     const captured = captureModelSubmission(draft, "choice-valid");
     draft.parameters.mode = "1";
     assert.deepEqual(captured.parameters, {mode: "full"});
+});
+
+test("saved raster inputs use the exact Catalog title even after a map rename", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const saved = structuredClone(invocation);
+    saved.inputs.raster.itemId = "geotiff-48b9b007bef32741cfc022f5";
+    const h = fixture({readModelInvocation: async () => saved,
+        getCatalogItem: async source => {
+            assert.deepEqual(source, saved.inputs.raster);
+            return {properties: {title: "Population 2020"}};
+        }}, view);
+    t.after(() => h.controller.destroy());
+    h.context.rasters = [{...saved.inputs.raster, label: "Renamed layer"}];
+    await h.controller.loadLibrary();
+    await h.controller.showRun(job().jobId);
+    await new Promise(resolve => setImmediate(resolve));
+    const labels = view.run.inputsBody.children[0].children.map(node => node.textContent);
+    assert.ok(labels.includes("Population 2020"), labels.join(" "));
+    assert.equal(view.run.duplicate.hidden, false);
+    await h.controller.duplicateRun();
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "retry-key-1234567").inputs, saved.inputs);
+});
+
+test("saved temporal raster statistics explain where to repeat the calculation", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const recipe = {...model, id: "temporal-raster-stack", inputs: {
+        metrics: {type: "temporal_stack_metrics", label: "Statistics and clicked point"},
+    }};
+    const saved = {...invocation, model: {...recipe, definition: recipe}, inputs: {metrics: {calculations: []}}};
+    const h = fixture({discoverModels: async () => [recipe], getJob: async () => job({model: recipe}),
+        readModelInvocation: async () => saved}, view);
+    t.after(() => h.controller.destroy());
+    await h.controller.loadLibrary();
+    await h.controller.showRun(job().jobId);
+    assert.equal(view.run.duplicate.hidden, true);
+    assert.match(view.run.repeatHelp.textContent, /Raster statistics/);
+    assert.equal(view.run.repeatHelp.hidden, false);
+    h.controller.setAllowedModelIds([]);
+    assert.equal(view.run.repeatHelp.hidden, true);
 });
 
 test("duplicate uses the saved recipe and inputs without submitting or changing its source run", async () => {
