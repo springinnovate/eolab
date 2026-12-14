@@ -55,9 +55,11 @@ test("24 cutoff comparisons preserve absolute values, direction, and all sources
 test("only the latest calculation paints, minimum changes reuse the result, and exit restores the ordinary map", async t => {
     const settle = startHeatMapClock(t);
     const submissions=[],pending=[],drawn=[],released=[],reads=[],modeChanges=[];
+    const pins = [];
     const api={discoverModels: async()=>[model],submitModelRun: req=>{submissions.push(req);return new Promise(done=>pending.push(done));},
         deleteModelRun: async id=>released.push(id)};
     const c=new HeatMapController({api,view:{render(){}},onModeChange:active=>modeChanges.push(active),viewport:()=>viewport,loadStatistics:async s=>{reads.push(s);return stats;},
+        showPin: (kind, selection) => pins.push(selection),
         publish:async({source:s})=>({layerName:s.jobId}),prepare:async()=>{},display:layers=>drawn.push(layers)});
     c.setAvailable(true);
     c.setLayers(Array.from({length:24},(_,i)=>({key:"k"+i,source:source(i),label:"Layer "+i,visible:false})));
@@ -66,6 +68,7 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
     c.edit("overall",50);c.edit("overall",95);await settle();
     assert.ok(Number.isFinite(c.updateStartedAt));assert.equal(c.lastUpdateMs,null);
     assert.equal(submissions.length,2);assert.match(submissions[1].inputs.calculation.expression,/r23>=95/);
+    assert.equal(pins.at(-1), null);
     const finish=(i,id)=>pending[i]({status:"ready",jobId:id,artifacts:{files:[{artifactId:"a",role:"result",mediaType:"image/tiff"}]}});
     finish(1,"new"); await nextTurn();
     const duration=c.lastUpdateMs;
@@ -74,6 +77,9 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
     assert.equal(drawn.at(-1)[0].layerName,"new");assert.deepEqual(released,["obsolete"]);
     c.edit("minimum",5);await nextTurn();
     const styled=drawn.at(-1)[0];
+    assert.equal(pins.at(-1).name, "Heat map · 95th percentile");
+    assert.equal(pins.at(-1).detail, "At least 5 of 24 matching rasters");
+    assert.equal(pins.at(-1).sources[0].jobId, "new");
     assert.equal(styled.layerName,"new");
     assert.deepEqual(styled.styleDefinition.categories.map(r=>r.value),Array.from({length:20},(_,i)=>i+5));
     assert.equal(styled.styleDefinition.unmapped.opacity,0);
@@ -88,6 +94,7 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
     assert.equal(c.overall,95);
     assert.equal(c.lastUpdateMs,null);
     assert.deepEqual(modeChanges,[true,false]);
+    assert.equal(pins.at(-1), null);
 });
 
 test("missing source statistics wait for the layer or an explicit value; no partial heat map is submitted", async t => {

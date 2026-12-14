@@ -36,6 +36,7 @@ from eolab_app.raster.source_models import (
     RasterStatisticsSourceRequest,
     RasterPairSourceRequest,
     RunArtifactReference,
+    PinnedRasterReference,
     UploadedRasterReference,
     raster_source_reference,
 )
@@ -94,7 +95,7 @@ def create_raster_analysis_router(
         if any(
             isinstance(
                 reference,
-                (RunArtifactReference, PolygonAreaReference, ArtifactVectorSelection, DrawingSelection),
+                (RunArtifactReference, PinnedRasterReference, PolygonAreaReference, ArtifactVectorSelection, DrawingSelection),
             )
             for reference in references
         ):

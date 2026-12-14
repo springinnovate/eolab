@@ -12,6 +12,20 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from eolab_jobs.scheduling import request_scheduling_group
 
 COOKIE = "__Host-eolab-annotations"
+PROCESSING_COOKIE = "__Host-eolab-processing"
+
+
+def existing_processing_owner(request: Request) -> str | None:
+    """Identify an existing session when saving a map with private pins.
+
+    Args:
+        request: Same-site map request.
+
+    Returns:
+        Processing session digest or None for an absent or malformed cookie.
+    """
+    token = request.cookies.get(PROCESSING_COOKIE, "")
+    return hashlib.sha256(token.encode()).hexdigest() if re.fullmatch(r"[a-f0-9]{64}", token) else None
 
 
 def establish_browser_identity(request: Request, response: Response) -> str:

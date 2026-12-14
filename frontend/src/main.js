@@ -105,6 +105,8 @@ import { loadTemporalTimes } from "./raster/temporal-api.js";
 import { loadRasterStatistics, loadSamplingBoxPreview } from "./raster/analysis-api.js";
 import { requestRasterStatistics } from "./raster/statistics-request.js";
 import { publishRasterSource } from "./raster/api.js";
+import { RasterPins } from "./raster/pins.js";
+import { rasterThumbnailUrl } from "./raster/thumbnail.js";
 import { HeatMapController } from "./heat-map/heat-map-controller.js";
 import { HeatMapView, observeHeatMapViewport } from "./heat-map/heat-map-view.js";
 import { HeatMapReferences } from "./heat-map/reference-layers.js";
@@ -1003,8 +1005,17 @@ async function initializeCatalog(
             return {bounds:area.selectedBounds, pixelSize:2 * Math.PI * crs.projection.R / crs.scale(leafletMap.getZoom())};
         } catch { return null; }
     }
+    const pins = new RasterPins({
+        doc: document, authoring: !isSharedViewer,
+        record: key => mapLayerController.getRecord(key),
+        display: (source, lifecycle, presentation) => rasterVisualization.showSource(source, lifecycle, presentation),
+        notify: (message, failed) => failed ? mapLayerStackView.setStatus(message) : mapLayerStackView.announceStatus(message),
+        changed: () => savedMapViewController?.refreshEditorPins(),
+    });
+    const showPin = isSharedViewer ? undefined : pins.offer.bind(pins);
     const timeline = new TemporalScrubber(document.querySelector("#temporal-scrubber"), {
         viewport: calculationViewport,
+        showPin,
         canCalculateRange: () => visitorAvailability.allowedModelIds === null || visitorAvailability.allowedModelIds.includes("temporal-period-map"),
         calculateRange: (request, report, signal) => calculateTimelineRange(processingApi, processingJobs, request, report, signal),
         showRange: async (key, {job, file}, label, signal) => {
@@ -1116,6 +1127,12 @@ async function initializeCatalog(
                 }
             }) : snapshot.local?.kind === "temporal" ? restoreRemovedTemporal(snapshot, isCurrent)
             : snapshot.local?.kind === "uploaded-vector" ? restoreUploadedVector(snapshot, isCurrent)
+            : snapshot.local?.kind === "pinned-raster" ? pins.add(snapshot.local.pin, {
+                key: snapshot.key, customName: snapshot.customName, visible: snapshot.visible, opacity: snapshot.opacity,
+                appearance: snapshot.local.appearance, isCurrent, isCustom: snapshot.isCustom,
+            }).then(key => {
+                if (key) mapLayerController.reorder(key, Math.min(snapshot.index, mapLayerController.snapshots().length - 1));
+            })
             : snapshot.local?.kind === "uploaded-raster" ? restoreUploadedRaster(snapshot, isCurrent)
             : snapshot.item === null ? annotations.restoreRemovedLayer(snapshot, isCurrent)
             : catalogVisualization.restoreRemovedLayer(snapshot, identity => catalogItemClient.get(identity), isCurrent),
@@ -1140,7 +1157,7 @@ async function initializeCatalog(
         open: () => { document.querySelector("#open-heat-map").click(); document.querySelector("#heat-overall").focus(); },
         loadWindow: async (source, range, signal) => (await heatStatistics(source, signal, range)).windowHistogram,
     });
-    heatMap = new HeatMapController({api: processingApi, view: heatView, loadStatistics: heatStatistics,
+    heatMap = new HeatMapController({api: processingApi, view: heatView, showPin, loadStatistics: heatStatistics,
         onModeChange: active => {
             if (active) layerStyleEditor?.close({focusOpener:false});
             heatReferences.setLayers(active ? mapLayerController.snapshots().filter(layer => layer.datasetKind === "vector") : []);
@@ -2240,7 +2257,7 @@ async function initializeCatalog(
             if (!isCurrent()) return;
             clearCatalogSelection();
             for (const layer of mapLayerController.snapshots()) {
-                if (layer.source?.kind === "uploadedRaster") mapLayerController.removeKey(layer.key);
+                if (["uploadedRaster", "pinnedRaster"].includes(layer.source?.kind)) mapLayerController.removeKey(layer.key);
             }
             for (const record of mapLayerController.retainedRecords) {
                 if (record.adapter === vectorMapLayerAdapter && record.entry.item === null) {
@@ -2268,6 +2285,11 @@ async function initializeCatalog(
             };
         },
         restoreUpload: restoreSavedUpload,
+        pinForRecord: record => pins.layers.get(record.entry.key),
+        restorePin: (layer, isCurrent) => pins.restore(layer, isCurrent),
+        thumbnail: record => record.publication?.layerName
+            ? rasterThumbnailUrl(appGlobalConfiguration.wmsUrl, record.adapter.renderDescriptor(record),
+                leafletMap.getBounds(), leafletMap.options.crs, record.publication.bbox) : null,
         exportArtifact: record => {
             if (record.adapter !== vectorMapLayerAdapter) return null;
             const source = record.adapter.describeSource(record);
