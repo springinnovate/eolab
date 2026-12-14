@@ -65,6 +65,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {string} [typeLabel] Owner-supplied type or origin label.
  * @property {string} [attribution] Shared-layer provenance.
  * @property {{id:string,label:string,actionLabel?:string}} [group] Owner-supplied grouping and optional composed action; headers follow contiguous drawing order.
+ * @property {boolean} [collaborativeDrawing] Whether a layer link invites people to contribute polygons.
  * @property {HTMLElement} [detailsControl] Retained owner action replacing Catalog Info.
  * @property {HTMLElement} [primaryControl] Retained owner main action.
  * @property {HTMLElement} [controls] Retained owner controls below the action strip.
@@ -748,7 +749,11 @@ export class MapLayerStackView {
         if (this.handlers?.onShareLayer && (layer.item || layer.sourceOrigin === "catalog" || layer.datasetKind === "annotation")) {
             const share = this.#button("Share layer link", `Share layer link for ${layer.label}`,
                 layer.key, "share", () => this.handlers.onShareLayer(layer), focusTargets);
-            if (layer.datasetKind === "annotation") share.title = "People with the link can read all saved polygons in this drawing, including those hidden by its filter.";
+            if (layer.datasetKind === "annotation") {
+                share.title = "Anyone with the link can read all saved polygons, including hidden ones. " +
+                    (layer.collaborativeDrawing ? "They can join and edit their own polygons." : "Only the creating browser can edit this drawing.");
+                share.setAttribute("aria-description", share.title);
+            }
             layerActions.append(share);
         }
         if (layer.item === null && layer.canInfo && !layer.detailsControl) {
