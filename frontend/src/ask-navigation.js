@@ -5,7 +5,7 @@
  * Only the transcript scrolls. Submitting a question starts following the new answer.
  * Scrolling up or choosing a different position suspends following until the reader returns to its end.
  * @param {Document} doc Map document with the Ask transcript and navigation controls.
- * @returns {{begin:(answer:HTMLElement)=>void, update:()=>void, finish:()=>void, discard:()=>void,
+ * @returns {{begin:(answer:HTMLElement)=>number, update:()=>void, finish:()=>void, discard:()=>void,
  *   refresh:()=>void, destroy:()=>void}} Hooks for the panel's reply and window lifecycle.
  */
 export function initializeAskNavigation(doc) {
@@ -137,7 +137,7 @@ export function initializeAskNavigation(doc) {
     return {
         /** Follow a newly appended assistant section as the reply arrives.
          * @param {HTMLElement} answer Section containing the reply and its eventual actions.
-         * @returns {void}
+         * @returns {number} One-based answer number for the transcript and its reference actions.
          */
         begin(answer) {
             answers.push(answer);
@@ -145,6 +145,7 @@ export function initializeAskNavigation(doc) {
             streaming = true;
             position = "end";
             refresh();
+            return answers.length;
         },
         update,
         /** Include the final recommendation buttons in the completed answer. @returns {void} */
