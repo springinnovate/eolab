@@ -49,7 +49,7 @@ def provider_map_context(message: dict[str, Any]) -> dict[str, Any]:
     """Read the current map as untrusted context in a simulated provider request.
 
     Args:
-        message: Map message immediately before the visitor's question.
+        message: Map message from the current turn.
 
     Returns:
         Decoded workspace and the tools available for this question.
@@ -356,7 +356,7 @@ def test_dataset_followups() -> None:
 
 
 def test_request_size_boundary() -> None:
-    """Budget the full tool inventory, reject one extra byte and allow a new task."""
+    """Keep answering until the question itself no longer fits with the rules."""
     requests: list[bytes] = []
     reservations: list[str | None] = []
 
@@ -387,7 +387,7 @@ def test_request_size_boundary() -> None:
         async with httpx2.AsyncClient(
             transport=httpx2.MockTransport(provider)
         ) as client:
-            settings = AskSettings("secret", "test", 5, context_tokens=12000)
+            settings = AskSettings("secret", "test", 7, context_tokens=12000)
             models = ModelRegistry.load_installed().list_models()
             library = AsyncMock(return_value={"models": models})
             app = FastAPI()
@@ -416,7 +416,9 @@ def test_request_size_boundary() -> None:
                 assert first.status_code == 200
                 (action,) = first.json()["references"]
                 assert action["id"] == "histogram-placement"
-                context, question = json.loads(requests[0])["input"]
+                initial = json.loads(requests[0])
+                assert initial["tool_choice"] == "auto" and initial["tools"]
+                context, question = initial["input"]
                 assert question["content"] == data["question"]
                 workspace = provider_map_context(context)
                 assert workspace["layers"] == data["workspace"]["layers"]
@@ -441,17 +443,35 @@ def test_request_size_boundary() -> None:
                 assert browser.post(path, json=data).status_code == 200
                 assert len(requests[-1]) == limit
                 data["question"] += "?"
+                assert browser.post(path, json=data).status_code == 200
+                final = json.loads(requests[-1])
+                assert len(requests[-1]) <= limit
+                assert final["tool_choice"] == "none" and not final["tools"]
+                assert provider_map_context(final["input"][0]) == workspace
+                assert final["input"][-1]["content"] == data["question"]
+                # Even without the map or tools, keep the whole question or decline
+                # before reserving a call. Measure the last byte that fits.
+                remaining_bytes = limit - len(requests[-1])
+                data["question"] += "雨" * (remaining_bytes // 3 + 1)
+                assert browser.post(path, json=data).status_code == 200
+                assert json.loads(requests[-1])["input"] == [
+                    {"role": "user", "content": data["question"]}
+                ]
+                data["question"] += "?" * (limit - len(requests[-1]))
+                assert browser.post(path, json=data).status_code == 200
+                assert len(requests[-1]) == limit
+                data["question"] += "?"
                 rejected = browser.post(path, json=data)
                 assert rejected.status_code == 413
-                assert "one layer" in rejected.json()["detail"]
-                assert len(requests) == len(reservations) == 2
+                assert "shorter question" in rejected.json()["detail"]
+                assert len(requests) == len(reservations) == 5
                 data["history"] = [
                     {"role": "user", "text": "Old task"},
                     {"role": "assistant", "text": "Old answer" * 1000},
                 ]
                 data["question"] = "How do I filter polygons?"
                 assert browser.post(path, json=data).status_code == 200
-                assert len(requests) == len(reservations) == 3
+                assert len(requests) == len(reservations) == 6
                 assert (
                     b"Old task" not in requests[-1]
                     and b"Old answer" not in requests[-1]
@@ -473,7 +493,7 @@ def test_request_size_boundary() -> None:
                 hidden = json.loads(requests[-1])["input"][-2]
                 assert provider_map_context(hidden)["tools"] == {}
                 library.assert_not_awaited()
-                assert len(requests) == len(reservations) == 4
+                assert len(requests) == len(reservations) == 7
 
     asyncio.run(exercise())
 
@@ -540,13 +560,17 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
         reservations = 0
         messages: list[Message] = []
         incoming: asyncio.Queue[Message] = asyncio.Queue()
+        question = (
+            "Help me style my rasters." if ending == "oversized" else "What can I use?"
+        )
+        layers = ["Rainfall (mm)", "Land cover"] if ending == "oversized" else []
         incoming.put_nowait(
             {
                 "type": "http.request",
                 "body": json.dumps(
                     {
-                        "question": "What can I use?",
-                        "workspace": {"run_models": False},
+                        "question": question,
+                        "workspace": {"run_models": False, "layers": layers},
                         "history": [
                             {"role": "user", "text": "Old task"},
                             {"role": "assistant", "text": "雨" * 16000},
@@ -630,11 +654,31 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
             Returns:
                 A stream controlled by the simulated browser.
             """
-            inputs = json.loads(request.content)["input"]
+            payload = json.loads(request.content)
+            inputs = payload["input"]
+            assert len(request.content) + payload["max_output_tokens"] + 1024 <= 32768
             context = provider_map_context(inputs[0])
             assert context["tools"]["T1"] == {"title": "Raster histogram"}
+            if ending == "oversized":
+                assert context["layers"] == layers
+                assert inputs[-1]["content"] == question
+                for control in (
+                    "Style mode",
+                    "Continuous",
+                    "Color palette",
+                    "Color stops",
+                    "Categorical",
+                ):
+                    assert control in payload["instructions"]
             if not responses:
                 assert "0, 0, 2, 6" not in request.content.decode()
+            elif ending == "oversized":
+                assert payload["tool_choice"] == "none" and not payload["tools"]
+                assert payload["instructions"].startswith(INSTRUCTIONS)
+                assert all(item["role"] == "user" for item in inputs)
+                assert "encrypted_content" not in json.dumps(inputs)
+                assert "describe_tool" in inputs[1]["content"]
+                assert "0, 0, 2, 6" in inputs[1]["content"]
             else:
                 assert "0, 0, 2, 6" in json.loads(inputs[-1]["output"])["guidance"]
             response = httpx2.Response(200, content=provider_stream())
@@ -706,23 +750,18 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
         records = [json.loads(line) for line in body.splitlines()]
         first = {"type": "delta", "text": "Carte é"}
         assert records[0] == first
-        if ending == "completed":
+        if ending in {"completed", "oversized"}:
+            assert records[-1]["type"] == "done", records[-1]
             assert reservations == 2
             assert records[1] == {"type": "reset"}
             preview = "".join(record["text"] for record in records[2:-1])
             assert "Carte étendue" in preview and "[[" not in preview
-            assert records[-1]["type"] == "done"
             assert records[-1]["answer"] == "Carte étendue [1]."
             assert [ref["id"] for ref in records[-1]["references"]] == [
                 "histogram-placement"
             ]
         elif ending == "disconnect":
             assert records == [first] and reservations == 1
-        elif ending == "oversized":
-            assert reservations == 1
-            assert records[1] == {"type": "reset"}
-            assert records[2]["type"] == "error" and records[2]["status"] == 413
-            assert "one layer" in records[2]["detail"]
         elif ending == "revoked":
             assert reservations == 1
             assert records[1] == {"type": "reset"}

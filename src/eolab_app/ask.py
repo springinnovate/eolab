@@ -1,7 +1,7 @@
 """Answer EOLab questions through authorized, budgeted OpenAI Responses calls."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import partial
@@ -39,17 +39,19 @@ lookups and reply with only this sentence.
 Ask EOLab provides guidance on using EOLab datasets, map tools and analytical workflows.
 
 Match the answer to the task
-For a how-to question, work back from the result the user wants. Give one
-usable workflow in the first answer. If several approaches fit, work through
-one clearly labeled example and keep other options brief. If a first step
-only screens for candidates, explain its limits and continue to the actual
-measurement or comparison.
+For how-to questions, work back from the goal. Give one usable workflow in
+the first answer. If several fit, show one labeled example and keep others
+brief. Explain screening limits and continue to measurement or comparison.
 
-Prioritize lookups for the input and tool needed to finish. Turn advice like
-"overlay" or "compare" into steps a newcomer can follow. Explain what to load,
-which tool to open and why, what to select, and how to interpret the result.
-If blocked, name the gap, explain any preparation outside the app and show
-where to resume. Keep unverified steps conditional.
+For raster styling alone, skip lookups. In Map layers, choose Style beside
+each raster if available. Set Style mode to Continuous (Color palette and
+Color stops) for amounts or Categorical for classes. Never guess values from
+names.
+
+Prioritize essential lookups. Spell out "overlay" or "compare" for a newcomer.
+Say what to load, which tool to open and why, what to select and how to read
+the result. If blocked, explain the gap, outside preparation and where to
+resume. Keep unverified steps conditional.
 
 Answer narrow follow-ups directly. Compare alternatives when asked. State
 necessary assumptions. Ask one focused question with concrete choices only
@@ -107,6 +109,12 @@ web or invent links. When enabled, Your uploads accepts polygon GeoJSON,
 a GeoPackage with one polygon layer or a single-band Byte GeoTIFF mask with
 a coordinate system and values of 0 and 1. Other rasters require a site
 administrator to add them to the Catalog and rescan."""
+
+FINAL_ANSWER_INSTRUCTIONS = """
+
+Answer now without further lookups. Some map or lookup details may be missing.
+Use only the evidence provided. Explain any gaps that affect the answer and
+give useful steps without guessing values, permissions or references."""
 
 
 @dataclass(frozen=True)
@@ -382,6 +390,37 @@ class _LookupDetail:
     compact: Callable[[], dict[str, Any]]
 
 
+def _final_answer_inputs(
+    inputs: list[dict[str, Any]],
+) -> Iterator[list[dict[str, Any]]]:
+    """Offer progressively smaller inputs for a fresh answer without tool calls.
+
+    Args:
+        inputs: Map, question and completed lookup rounds after trimming.
+
+    Yields:
+        Untrusted messages ending with the original question. Keep each lookup
+        with its arguments, without replaying provider reasoning or partial
+        replies. Drop oldest results first so an older permission can never
+        replace a newer one. Omit the map only if it cannot fit on its own.
+    """
+    workspace, question, *rounds = inputs
+    calls = (item for item in rounds if item["type"] == "function_call")
+    results = (item for item in rounds if item["type"] == "function_call_output")
+    evidence = [
+        {
+            "role": "user",
+            "content": (
+                f"Lookup {call['name']}({call['arguments']}) returned: {result['output']}"
+            ),
+        }
+        for call, result in zip(calls, results, strict=True)
+    ]
+    for start in range(len(evidence) + 1):
+        yield [workspace, *evidence[start:], question]
+    yield [question]
+
+
 class AskAdviser:
     """Send visible conversation and read-only tool results to the configured provider."""
 
@@ -405,7 +444,8 @@ class AskAdviser:
         """Fit this round before reserving a call, keeping the current question intact.
 
         Args:
-            request: Provider fields and the current question's accumulated inputs.
+            request: Provider fields and this question's inputs. If a continuation
+                cannot fit, disable further lookups for this last attempt.
             history: Private copy of recent messages, oldest first.
             details: Lookup results that still have optional detail, oldest first.
 
@@ -415,19 +455,34 @@ class AskAdviser:
             Trimming persists only for the remaining rounds of this question.
 
         Raises:
-            AskError: The question and required evidence cannot fit.
+            AskError: Even the question and instructions cannot fit.
             ValueError: Provider or lookup data could not be encoded as JSON.
         """
         limit = (
             self.settings.context_tokens - MAX_OUTPUT_TOKENS - PROVIDER_OVERHEAD_TOKENS
         )
-        while True:
-            body = json.dumps(
-                {**request, "input": history + request["input"]},
+
+        def encode_request(inputs: list[dict[str, Any]]) -> bytes:
+            """Serialize a candidate request for sizing and dispatch.
+
+            Args:
+                inputs: Messages and optional lookup exchanges for this attempt.
+
+            Returns:
+                The UTF-8 JSON sent to the provider if it fits.
+
+            Raises:
+                ValueError: The request contains a non-finite number.
+            """
+            return json.dumps(
+                {**request, "input": inputs},
                 ensure_ascii=False,
                 allow_nan=False,
                 separators=(",", ":"),
             ).encode()
+
+        while True:
+            body = encode_request(history + request["input"])
             if len(body) <= limit:
                 return body
             if history:
@@ -438,11 +493,18 @@ class AskAdviser:
                 detail = details.pop(0)
                 detail.item["output"] = json.dumps(detail.compact(), ensure_ascii=False)
             else:
-                raise AskError(
-                    413,
-                    "There’s too much information for one answer. Try asking about "
-                    "one layer or one step at a time.",
-                )
+                break
+
+        request["tool_choice"] = "none"
+        request["tools"] = []
+        request["instructions"] += FINAL_ANSWER_INSTRUCTIONS
+        for inputs in _final_answer_inputs(request["input"]):
+            body = encode_request(inputs)
+            if len(body) <= limit:
+                return body
+        raise AskError(
+            413, "This question is too long for Ask. Try a shorter question."
+        )
 
     async def _reserve_provider_call(self, session: str | None) -> None:
         """Reserve the next attempt and signal a pending transaction on disconnect.
@@ -580,7 +642,7 @@ class AskAdviser:
                         raise ValueError("empty provider reply")
                     yield AskAnswer(answer=reply)
                     return
-                if len(calls) != 1 or round_index == MAX_PROVIDER_ROUNDS - 1:
+                if len(calls) != 1 or request["tool_choice"] == "none":
                     raise AskError(502, "Couldn’t retrieve the requested data.")
                 if has_text:
                     yield None
