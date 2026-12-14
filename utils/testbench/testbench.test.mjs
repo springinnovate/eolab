@@ -1,11 +1,15 @@
 /** Exercise the standalone testbench against an in-process, loopback-only EOLab fixture. */
 import assert from "node:assert/strict";
 import {once} from "node:events";
+import {mkdtempDisposableSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
 import http from "node:http";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {test} from "node:test";
 import {setImmediate as nextTick} from "node:timers/promises";
 import {checkGroups} from "./activities.mjs";
 import {Bench} from "./bench.mjs";
+import {summarize} from "./report.mjs";
 import {createPanel} from "./server.mjs";
 import {privateTarget, resolveTarget} from "./session.mjs";
 import {Traffic} from "./traffic.mjs";
@@ -63,9 +67,25 @@ async function fixture(t, override = () => false) {
         response.writeHead(404).end();
     });
     const port = await listen(t, server);
-    const bench = new Bench({address: "127.0.0.1", site: "127.0.0.1:" + port, port, secure: false});
-    t.after(() => bench.stop());
+    const folder = mkdtempDisposableSync(join(tmpdir(), "eolab-testbench-"));
+    const bench = new Bench({address: "127.0.0.1", site: "127.0.0.1:" + port, port, secure: false}, folder.path);
+    t.after(async () => {
+        bench.stop();
+        await bench.recording?.closed;
+        folder.remove();
+    });
     return {bench, requests, sockets};
+}
+
+/** Read a completed local file, independent of the panel's rolling windows.
+ * @param {Bench} bench Isolated test controller.
+ * @param {import("./recording.mjs").Recording} [recording] Specific run when another has started.
+ * @returns {Promise<object[]>} Parsed events in recorded order.
+ * @throws {Error} If publication or decoding failed. */
+async function savedEvents(bench, recording = bench.recording) {
+    await recording.closed;
+    assert.equal(recording.state, "Saved");
+    return readFileSync(join(bench.directory, recording.name), "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
 }
 
 test("only loopback or private IPv4 destinations with a separate TLS hostname are accepted", async () => {
@@ -160,6 +180,9 @@ test("no redirect or invalid health result can start an EOLab run", async t => {
         assert.equal(bench.phase, "Stopped");
         assert.equal(bench.report().traffic.failed, 1);
         assert.equal(bench.visitors.size, 0);
+        const events = await savedEvents(bench);
+        assert.equal(events.at(-2).reason, "check_failed");
+        assert.equal(events.at(-1).failed, 1);
     }
 });
 
@@ -183,6 +206,11 @@ test("pause on a rate limit and stay paused until resumed", async t => {
     bench.tick();
     assert.equal(bench.phase, "Stopped");
     assert.equal(bench.visitors.size, 0);
+    const events = await savedEvents(bench);
+    assert.deepEqual(events.filter(row => row.type === "phase").map(row => row.reason),
+        [undefined, "rate_limit", "resume"]);
+    assert.equal(events.find(row => row.status === 429).failure, "http");
+    assert.equal(events.at(-2).reason, "disconnected");
 });
 
 test("a slow response cannot overlap a user's next request or survive Stop", async t => {
@@ -204,8 +232,16 @@ test("a slow response cannot overlap a user's next request or survive Stop", asy
     assert.equal(bench.report().traffic.cancelled, 1);
     assert.equal(bench.report().traffic.failed, 0);
     assert.equal(bench.report().traffic.active, 0);
+    const previous = bench.recording;
     await bench.start();
     assert.equal(bench.report().traffic.started, 1);
+    bench.stop();
+    const before = await savedEvents(bench, previous);
+    const after = await savedEvents(bench);
+    assert.equal(before.at(-2).outcome, "cancelled");
+    assert.equal(before.at(-1).cancelled, 1);
+    assert.equal(after.at(-1).started, 1);
+    assert.equal(readdirSync(bench.directory).length, 2);
 });
 
 test("rates include partial transfers once and percentiles exclude cancellations", () => {
@@ -288,4 +324,176 @@ test("a successful search with no rasters gives an actionable failure and no pix
     assert.equal(traffic.recent[0].status, 200);
     assert.match(traffic.recent[0].detail, /Change the Catalog search/);
     assert.ok(requests.slice(2).every(item => item.path === "/stac/search"));
+});
+
+test("the file retains all reads, load changes and rates beyond the live windows", async t => {
+    const {bench} = await fixture(t);
+    assert.deepEqual(readdirSync(bench.directory), []);
+    bench.configure([group]);
+    await bench.start();
+    const [user] = bench.visitors.values();
+    for (let i = 0; i < 225; i++) await bench.step(user);
+    bench.control({action: "pause"});
+    bench.configure([{...group, users: 10, pace: 30}]);
+    bench.traffic.previous.now -= 1000;
+    bench.tick();
+    bench.control({action: "resume"});
+    bench.configure([{...group, users: 5, query: "rainfall"}]);
+    await bench.step(user);
+    const {traffic, recording} = bench.report();
+    assert.equal(traffic.recent.length, 50);
+    assert.equal(recording.state, "Recording");
+    assert.match(recording.file, /^artifacts\/testbench\/[^/]+\.jsonl\.partial$/);
+    bench.stop();
+    const events = await savedEvents(bench);
+    assert.equal(events[0].type, "start");
+    assert.ok(events.every(row => Number.isFinite(Date.parse(row.time)) && row.elapsedMs >= 0));
+    assert.equal(events.find(row => row.phase === "Running").version, "test");
+    assert.deepEqual(events.filter(row => row.type === "phase").map(row => row.phase), ["Running", "Paused", "Running"]);
+    const mixes = events.filter(row => row.type === "configuration");
+    assert.deepEqual(mixes.map(row => row.users), [1, 10, 5]);
+    assert.equal(mixes[1].groups[0].pace, 30);
+    assert.equal(mixes[0].groups[0].search, mixes[1].groups[0].search);
+    assert.notEqual(mixes[0].groups[0].search, mixes[2].groups[0].search);
+    assert.doesNotMatch(JSON.stringify(events), /water|rainfall|__Host-|127\.0\.0\.1/);
+    const sample = events.find(row => row.type === "sample");
+    assert.equal(sample.users, 10);
+    assert.equal(sample.phase, "Paused");
+    assert.deepEqual(sample.rates, traffic.history[0]);
+    const reads = events.filter(row => row.type === "request");
+    assert.equal(reads.length, 227);
+    assert.equal(reads[0].path, "/healthz");
+    assert.equal(reads.at(-1).revision, mixes.at(-1).revision);
+    assert.equal(events.at(-1).type, "end");
+    for (const field of ["started", "finished", "failed", "cancelled", "sent", "received"]) {
+        assert.equal(events.at(-1)[field], traffic[field]);
+    }
+    const summary = await summarize(join(bench.directory, bench.recording.name));
+    assert.deepEqual(summary.loads.map(load => [load.users, load.requestsPerUserPerMinute]),
+        [[1, 12], [10, 30], [5, 12]]);
+    assert.equal(summary.rows.find(row => row.path === "/healthz").users, 0);
+    assert.equal(summary.rows.find(row => row.path === "/stac/search" && row.users === 1).finished, 224);
+    assert.equal(summary.rows.find(row => row.users === 5).finished, 1);
+});
+
+test("finish an old request under its original mix and keep payloads and exception text private", async t => {
+    const pending = Promise.withResolvers();
+    const {bench} = await fixture(t, (request, response) => {
+        if (request.url !== "/api/config") return false;
+        pending.resolve(response);
+        return true;
+    });
+    bench.configure([group]);
+    await bench.start();
+    const first = bench.revision;
+    const reading = bench.step(bench.visitors.get("1.1"));
+    const response = await pending.promise;
+    bench.configure([{...group, users: 40, behavior: "box"}]);
+    response.end("private-server-data");
+    await reading;
+    bench.stop();
+    const events = await savedEvents(bench);
+    const read = events.find(row => row.path === "/api/config");
+    assert.equal(read.revision, first);
+    assert.equal(read.outcome, "failed");
+    assert.equal(read.failure, "response");
+    assert.doesNotMatch(JSON.stringify(events), /private-server-data|SyntaxError/);
+    const summary = await summarize(join(bench.directory, bench.recording.name));
+    assert.equal(summary.rows.find(row => row.path === "/api/config").users, 1);
+});
+
+test("a restart while checking keeps the cancelled probe in its own file", async t => {
+    const {bench} = await fixture(t);
+    const checking = bench.start();
+    const first = bench.recording;
+    bench.stop();
+    await Promise.all([checking, bench.start()]);
+    assert.equal(bench.phase, "Running");
+    const cancelled = await savedEvents(bench, first);
+    assert.equal(cancelled.at(-1).cancelled, 1);
+    assert.equal(cancelled.at(-1).finished, 0);
+    bench.stop();
+    const saved = await savedEvents(bench);
+    assert.equal(saved.at(-1).cancelled, 0);
+    assert.equal(saved.at(-1).finished, 1);
+});
+
+test("server shutdown drains cancelled reads and records their partial transfers", async t => {
+    const pending = Promise.withResolvers();
+    const {bench} = await fixture(t, (request, response) => {
+        if (request.url !== "/api/config") return false;
+        response.write('{"appVersion":');
+        pending.resolve();
+        return true;
+    });
+    const panel = createPanel(bench);
+    await listen(t, panel);
+    await bench.start();
+    const reading = bench.step(bench.visitors.get("1.1"));
+    await pending.promise;
+    panel.close();
+    await reading;
+    const events = await savedEvents(bench);
+    assert.equal(events.find(row => row.type === "stop").reason, "shutdown");
+    const cancelled = events.find(row => row.outcome === "cancelled");
+    assert.ok(cancelled.sent > 0);
+    assert.equal(events.at(-1).received, bench.report().traffic.received);
+    assert.equal(events.at(-1).cancelled, 1);
+});
+
+test("file errors prevent unrecorded traffic and never mark a partial file as saved", async t => {
+    const {bench, requests} = await fixture(t);
+    const blocked = join(bench.directory, "not-a-folder");
+    writeFileSync(blocked, "");
+    const invalid = new Bench(bench.target, blocked);
+    await invalid.start();
+    assert.equal(requests.length, 0);
+    assert.equal(invalid.phase, "Stopped");
+    assert.match(invalid.message, /write access/);
+    await bench.start();
+    bench.recording.stream.destroy(new Error("simulated disk error"));
+    await bench.recording.closed;
+    bench.tick();
+    assert.equal(bench.phase, "Stopped");
+    assert.equal(bench.report().recording.state, "Failed");
+    assert.ok(!readdirSync(bench.directory).some(name => name.endsWith(".jsonl")));
+    await assert.rejects(summarize(bench.report().recording.file), /not finished/);
+});
+
+test("stop before a stalled disk can accumulate an entire session in memory", async t => {
+    const {bench} = await fixture(t);
+    await bench.start();
+    // Hold writes in the stream's queue while the operator repeatedly changes groups.
+    bench.control({action: "pause"});
+    bench.recording.stream.cork();
+    const groups = Array.from({length: 80}, (_, i) => ({...group, id: i + 1, query: ""}));
+    for (let i = 0; i < 250 && bench.phase === "Paused"; i++) {
+        bench.configure(groups);
+        bench.tick();
+    }
+    assert.equal(bench.phase, "Stopped");
+    await bench.recording.closed;
+    assert.equal(bench.report().recording.state, "Failed");
+    assert.ok(readdirSync(bench.directory).every(name => name.endsWith(".partial")));
+    assert.equal(bench.report().traffic.active, 0);
+});
+
+test("the offline report keeps early slow reads and excludes cancellations from percentiles", async t => {
+    const {bench} = await fixture(t);
+    const file = join(bench.directory, "timings.jsonl");
+    const events = [{type: "start"}, {type: "configuration", revision: 1, users: 10, elapsedMs: 0,
+        groups: [{id: 1, behavior: "search", pace: 12, users: 10, search: null}]}];
+    const search = {type: "request", revision: 1, path: "/stac/search", sent: 15, received: 120};
+    for (let i = 0; i < 220; i++) events.push({...search, outcome: "ok", ms: i < 20 ? 800 : 0});
+    events.push({...search, outcome: "failed", ms: 950}, {...search, outcome: "cancelled", ms: 4000});
+    events.push({type: "stop", reason: "operator"});
+    events.push({type: "end", elapsedMs: 60000, started: 222, finished: 221, failed: 1, cancelled: 1,
+        sent: 222 * 15, received: 222 * 120});
+    writeFileSync(file, events.map(row => JSON.stringify(row)).join("\n"));
+    const {rows} = await summarize(file);
+    assert.deepEqual(rows, [{revision: 1, users: 10, path: "/stac/search", finished: 221, failed: 1, cancelled: 1,
+        medianMs: 0, p95Ms: 800, maxMs: 950}]);
+    events.splice(2, 1);
+    writeFileSync(file, events.map(row => JSON.stringify(row)).join("\n"));
+    await assert.rejects(summarize(file), /incomplete/);
 });

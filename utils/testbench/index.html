@@ -23,6 +23,7 @@
     </header>
     <p id="error" role="alert" hidden></p>
     <p id="notice" role="status" hidden></p>
+    <p id="recording" role="status">Each test saves a separate recording in artifacts/testbench.</p>
     <section aria-label="Live measurements">
         <div class="metrics">
             <div>Requests sent/s<strong id="started-rate">0</strong><canvas id="started-plot" aria-hidden="true"></canvas><span id="started">0 sent</span></div>
@@ -72,7 +73,7 @@
                 Pixel and sampling box users search for rasters, then sample a random point in each matching
                 raster’s bounds on the first page before searching again. Boxes are 10 km wide.</p>
             <p>This sends real requests to the displayed server. It does not draw map tiles or start models.
-                Pause lets pending reads finish. Stop cancels them. Starting again clears previous measurements.
+                Pause lets pending reads finish. Stop cancels them. Starting again resets the charts and keeps previous recordings.
                 The test stops after 90 seconds without a panel connection.</p>
         </details>
     </section>

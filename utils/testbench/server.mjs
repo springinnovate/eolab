@@ -49,7 +49,7 @@ export function createPanel(bench) {
     const timer = setInterval(() => bench.tick(), 100);
     server.on("close", () => {
         clearInterval(timer);
-        bench.stop();
+        bench.stop("", "shutdown");
     });
     return server;
 }

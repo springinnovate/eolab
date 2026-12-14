@@ -1,6 +1,7 @@
 /** Reconcile live groups without restarting unrelated browser sessions. */
 import {checkGroups, takeStep} from "./activities.mjs";
 import {Session} from "./session.mjs";
+import {Recording, recordingDirectory} from "./recording.mjs";
 import {Traffic} from "./traffic.mjs";
 
 /** @typedef {import("./activities.mjs").Group} Group */
@@ -29,9 +30,15 @@ export class Bench {
     lastContact = 0;
     consecutiveErrors = 0;
 
-    /** @param {import("./session.mjs").Target} target Fixed EOLab destination. */
-    constructor(target) {
+    /** @type {Recording|null} */
+    recording = null;
+
+    /** Create one controller with a fixed destination and local recording folder.
+     * @param {import("./session.mjs").Target} target Fixed EOLab destination.
+     * @param {string} [directory] Host-owned output folder, independent of browser commands. */
+    constructor(target, directory = recordingDirectory) {
         this.target = target;
+        this.directory = directory;
     }
 
     /**
@@ -47,6 +54,7 @@ export class Bench {
         if (starting && !checked.some(group => group.users)) throw new Error("Add at least one user to start.");
         this.groups = checked;
         this.revision++;
+        if (this.phase !== "Stopped") this.recording.configure(this.revision, this.groups);
         if (this.phase === "Running" || this.phase === "Paused") this.syncVisitors();
     }
 
@@ -92,17 +100,29 @@ export class Bench {
     async start() {
         this.phase = "Checking";
         this.lastContact = performance.now();
-        this.traffic = new Traffic(this.lastContact);
+        this.recording = null;
         this.message = "";
         this.version = "";
         this.consecutiveErrors = 0;
+        try {
+            this.recording = new Recording(this.directory, this.lastContact, this.target.secure);
+        } catch {
+            this.phase = "Stopped";
+            this.traffic = new Traffic(this.lastContact);
+            this.message = "Could not start recording. Check space and write access in artifacts/testbench and try again.";
+            return;
+        }
+        const recording = this.recording;
+        recording.configure(this.revision, this.groups);
+        this.traffic = new Traffic(this.lastContact, (result, counters) => recording.request(result, counters));
         const probe = new Session(this.target);
         const controller = new AbortController();
         this.probe = controller;
         const traffic = this.traffic;
-        const read = traffic.begin("Check", this.lastContact);
+        const read = traffic.begin("Check", this.lastContact, this.revision);
+        const timeout = AbortSignal.timeout(10000);
         try {
-            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+            const signal = AbortSignal.any([controller.signal, timeout]);
             const health = await (await probe.request(read, signal, "/healthz")).json();
             if (health?.service !== "eolab" || health.status !== "ok" || typeof health.version !== "string") {
                 throw new Error("The server did not return EOLab health information.");
@@ -111,14 +131,14 @@ export class Bench {
             this.version = health.version;
             traffic.finish(read, performance.now(), "ok", "EOLab ready");
             this.phase = "Running";
+            recording.event("phase", {phase: this.phase, version: this.version});
             this.syncVisitors();
         } catch (error) {
             if (controller.signal.aborted) {
                 traffic.finish(read, performance.now(), "cancelled", "Check stopped");
             } else {
-                this.phase = "Stopped";
-                this.message = "Check the EOLab address and HTTPS certificate. " + error.message;
-                traffic.finish(read, performance.now(), "failed", error.message);
+                traffic.finish(read, performance.now(), "failed", error.message, timeout.aborted);
+                this.stop("Check the EOLab address and HTTPS certificate. " + error.message, "check_failed");
             }
         } finally {
             probe.close();
@@ -126,11 +146,14 @@ export class Bench {
     }
 
     /** End the run and retain final measurements until the next start.
-     * @param {string} [reason] Explanation when stopped automatically.
+     * @param {string} [message] Explanation when stopped automatically.
+     * @param {string} [reason] Cause recorded without the potentially sensitive message.
      * @returns {void} */
-    stop(reason = "") {
+    stop(message = "", reason = "operator") {
+        if (this.phase === "Stopped") return;
         this.phase = "Stopped";
-        this.message = reason;
+        this.message = message;
+        this.recording.stop(reason, this.traffic);
         this.probe?.abort();
         for (const visitor of this.visitors.values()) retire(visitor);
         this.visitors.clear();
@@ -153,10 +176,12 @@ export class Bench {
             if (action === "start") void this.start();
         } else if (action === "pause" && this.phase === "Running") {
             this.phase = "Paused";
+            this.recording.event("phase", {phase: this.phase, reason: "operator"});
         } else if (action === "resume" && this.phase === "Paused") {
             this.consecutiveErrors = 0;
             this.message = "";
             this.phase = "Running";
+            this.recording.event("phase", {phase: this.phase, reason: "resume"});
             for (const visitor of this.visitors.values()) {
                 visitor.due = Math.max(visitor.due, this.lastContact + Math.random() * 1000);
             }
@@ -170,8 +195,16 @@ export class Bench {
     tick() {
         const now = performance.now();
         if (this.phase === "Stopped") return;
-        this.traffic.sample(now);
-        if (now - this.lastContact > 90000) return this.stop("Stopped after 90 seconds without the control panel.");
+        if (this.recording.state === "Failed") return this.stop();
+        const sample = this.traffic.sample(now);
+        if (sample) {
+            this.recording.event("sample", {...sample, phase: this.phase, revision: this.revision,
+                users: this.visitors.size, active: this.traffic.active.size,
+                failed: this.traffic.all.failed, cancelled: this.traffic.cancelled}, now);
+        }
+        if (now - this.lastContact > 90000) {
+            return this.stop("Stopped after 90 seconds without the control panel.", "disconnected");
+        }
         if (this.phase !== "Running") return;
         for (const visitor of this.visitors.values()) {
             if (!visitor.busy && now >= visitor.due) void this.step(visitor);
@@ -189,7 +222,7 @@ export class Bench {
         const now = performance.now();
         visitor.due = now + 60000 / visitor.group.pace;
         const traffic = this.traffic;
-        const read = traffic.begin(visitor.name, now);
+        const read = traffic.begin(visitor.name, now, this.revision);
         const timeout = AbortSignal.timeout(30000);
         const signal = AbortSignal.any([visitor.lifetime.signal, timeout]);
         try {
@@ -203,11 +236,13 @@ export class Bench {
                 traffic.finish(read, performance.now(), "cancelled", "User stopped");
                 return;
             }
-            traffic.finish(read, performance.now(), "failed", timeout.aborted ? "Timed out after 30 s" : error.message);
+            traffic.finish(read, performance.now(), "failed",
+                timeout.aborted ? "Timed out after 30 s" : error.message, timeout.aborted);
             visitor.due = Math.max(visitor.due, performance.now() + 5000);
             this.consecutiveErrors++;
             if (read.status === 429 || this.consecutiveErrors >= 5) {
                 this.phase = "Paused";
+                this.recording.event("phase", {phase: this.phase, reason: read.status === 429 ? "rate_limit" : "failures"});
                 this.message = read.status === 429 ? "Server rate limit reached. Wait before resuming at a lower rate."
                     : "Five consecutive requests failed. Check recent requests before resuming.";
             }
@@ -218,10 +253,12 @@ export class Bench {
 
     /** Return the panel's public view, excluding server responses and session cookies.
      * @returns {{site:string,address:string,port:number,version:string,groups:Group[],revision:number,
+     * recording:ReturnType<Recording["report"]>|null,
      * phase:string,message:string,users:number,traffic:ReturnType<Traffic["report"]>}} Current run. */
     report() {
         const {site, address, port} = this.target;
         return {site, address, port, version: this.version, groups: this.groups, revision: this.revision,
+            recording: this.recording?.report() ?? null,
             phase: this.phase, message: this.message, users: this.visitors.size, traffic: this.traffic.report()};
     }
 }
