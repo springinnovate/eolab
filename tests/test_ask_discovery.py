@@ -555,6 +555,179 @@ def test_catalog_inventory_with_late_match(
     asyncio.run(exercise())
 
 
+def test_catalog_inventory_filters_and_groups() -> None:
+    """Apply extent and keyword filters to public item and asset labels only."""
+    world = {
+        "collection": "eolab-mounted-geotiffs",
+        "id": "same",
+        "bbox": [-180, -90, 180, 90],
+        "properties": {
+            "title": "Flood",
+            "eolab:metadata": {"categories": ["Water", "Climate"]},
+            RULES_KEY: [FolderRule(groups=("private-group",)).model_dump()],
+        },
+        "assets": {
+            "paper": {"eolab:metadata": {"categories": ["water", "Hazards"]}},
+            "eolab:descriptor-source": {
+                "href": "file:///private-location",
+                "eolab:metadata": {"categories": ["private-category"]},
+            },
+        },
+    }
+    cube = {
+        "collection": "eolab-temporal-datasets",
+        "id": "same",
+        "bbox": [-180, -90, 0, 180, 90, 50],
+        "properties": {"title": "Flood"},
+    }
+    local = {
+        "collection": "eolab-mounted-vectors",
+        "id": "levees",
+        "bbox": [-180, -85, 180, 85],
+        "properties": {"title": "Levees"},
+    }
+    article = {
+        "collection": "eolab-described-nonspatial",
+        "id": "paper",
+        "properties": {"title": "Paper"},
+    }
+    records = [world, cube, local, article]
+    requests: list[dict[str, Any]] = []
+
+    def catalog(request: httpx2.Request) -> httpx2.Response:
+        """Return a POST token that must keep the original constraints.
+
+        Args:
+            request: One internal STAC request.
+
+        Returns:
+            Two pages including an overlap between the first and second.
+        """
+        body = json.loads(request.content)
+        requests.append(body)
+        if body.get("token") == "private-token":
+            return httpx2.Response(200, json={"features": records[1:], "links": []})
+        return httpx2.Response(
+            200,
+            json={
+                "features": records[:2],
+                "links": [{"rel": "next", "body": {"token": "private-token"}}],
+            },
+        )
+
+    async def exercise() -> None:
+        """Compare group membership, access and the predicates sent to STAC."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(catalog)
+        ) as client:
+            discovery = AskDiscovery(
+                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+            )
+            search = discovery.search
+            categories = await search(
+                SearchDatasets(group_by="category", bounds="world")
+            )
+            assert categories["total"] == 2
+            assert categories["groups"] == {"water": 1, "hazards": 1, "climate": 1}
+            assert categories["unclassified"] == categories["multiple_groups"] == 1
+            assert "private-" not in json.dumps(categories)
+            guarded, series = categories["examples"]
+            assert guarded["reference"] != series["reference"]
+            assert not guarded["access"]["allowed"]["analyze"]
+            extent = await search(SearchDatasets(group_by="bounds"))
+            assert extent["groups"] == {"world": 2, "other": 1, "unknown": 1}
+            kinds = await search(SearchDatasets(group_by="kind"))
+            assert kinds["groups"] == {
+                "temporal": 1,
+                "raster": 1,
+                "vector": 1,
+                "nonspatial": 1,
+            }
+            records.clear()
+            empty = await search(
+                SearchDatasets(
+                    query=["river flood", "100%_"], kind="raster", group_by="risk"
+                )
+            )
+            assert empty["total"] == 0 and not empty["examples"]
+            first, last = requests[-2:]
+            assert first["collections"] == ["eolab-mounted-geotiffs"]
+            assert first["fields"] == {"exclude": ["geometry"]}
+            assert first["filter-lang"] == "cql2-json"
+            assert first["filter"]["op"] == "or"
+            both, literal = first["filter"]["args"]
+            assert both["op"] == "and" and len(both["args"]) == 2
+            assert literal["args"][0]["args"][1]["args"] == [r"%100\%\_%"]
+            assert last == {**first, "token": "private-token"}
+            assert "error" in await search(SearchDatasets(bounds="world"))
+            assert "error" in await search(
+                SearchDatasets(group_by="kind", query="foo " * 11)
+            )
+            assert "error" in await search(
+                SearchDatasets(group_by="kind", cursor="page-1")
+            )
+            assert len(requests) == 8
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("ending", ["repeat", "missing", "failed", "cancelled"])
+def test_catalog_inventory_interruption(ending: str) -> None:
+    """Keep a partial traversal out of counts and references.
+
+    Args:
+        ending: Broken continuation, HTTP failure or browser cancellation.
+    """
+    calls = 0
+
+    async def catalog(request: httpx2.Request) -> httpx2.Response:
+        """Stop a traversal after a nonempty first page.
+
+        Args:
+            request: Catalog request from the existing HTTP client.
+
+        Returns:
+            One item and a continuation, or an unavailable Catalog.
+
+        Raises:
+            asyncio.CancelledError: Simulate the visitor stopping the request.
+        """
+        nonlocal calls
+        calls += 1
+        assert calls <= 2 and request.url.host == "catalog"
+        link: dict[str, Any] = {"rel": "next", "body": {"token": "secret"}}
+        if calls == 2:
+            if ending == "cancelled":
+                raise asyncio.CancelledError
+            if ending == "failed":
+                return httpx2.Response(503)
+            if ending == "missing":
+                link = {"rel": "next"}
+        item = {"collection": "eolab-mounted-vectors", "id": "1", "properties": {}}
+        return httpx2.Response(200, json={"features": [item], "links": [link]})
+
+    async def exercise() -> None:
+        """Check that only a completed search can supply examples to the model."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(catalog)
+        ) as client:
+            discovery = AskDiscovery(
+                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+            )
+            args = SearchDatasets(group_by="kind")
+            if ending == "cancelled":
+                with pytest.raises(asyncio.CancelledError):
+                    await discovery.search(args)
+            else:
+                result = await discovery.search(args)
+                assert "incomplete" in result["error"]
+                assert "total" not in result and "secret" not in json.dumps(result)
+            assert calls == 2
+            assert not discovery.cited_answer(AskAnswer(answer="[[D1]]")).references
+
+    asyncio.run(exercise())
+
+
 def test_tool_inventory_and_actions_follow_installed_versions() -> None:
     """Offer only launchable tools, keeping setup and examples out of the inventory."""
 

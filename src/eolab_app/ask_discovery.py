@@ -1,5 +1,7 @@
 """Describe EOLab behavior, public Catalog records and tools for one Ask turn."""
 
+import asyncio
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from itertools import count, islice
@@ -18,8 +20,12 @@ from eolab_app.ask import (
     AskReference,
     AskSettings,
     AskWorkspace,
+    LookupFits,
 )
-from eolab_app.catalog.public_metadata import public_catalog_result
+from eolab_app.catalog.public_metadata import (
+    copy_public_catalog_metadata,
+    public_catalog_result,
+)
 from eolab_app.catalog.folder_access import PUBLIC_ACCESS_KEY
 from eolab_app.catalog.stac_api import read_access_item
 
@@ -135,12 +141,33 @@ class LookupArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class SearchDatasets(LookupArguments):
-    """Search one input by keyword and type, or pass only this turn's cursor."""
+SearchText = Annotated[str, Field(max_length=180)]
+InventoryGroup = Literal["risk", "category", "kind", "bounds"]
+CatalogBounds = Literal["world", "other", "unknown"]
 
-    query: Annotated[str, Field(max_length=180)] = ""
+
+class SearchDatasets(LookupArguments):
+    """Request a result page, a continuation or counts over all matching pages.
+
+    Attributes:
+        query: All words in one string must match. A list offers alternatives.
+        kind: Restrict matches to one dataset type or include every collection.
+        cursor: Continue a search from this turn without changing its filters.
+        group_by: Request a complete inventory grouped by this field.
+        bounds: Limit an inventory to a class of recorded bounding boxes.
+    """
+
+    query: (
+        SearchText
+        | Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=180)]],
+            Field(min_length=1, max_length=10),
+        ]
+    ) = ""
     kind: Literal["any", "raster", "vector", "temporal", "nonspatial"] = "any"
     cursor: Annotated[str, Field(max_length=32)] | None = None
+    group_by: InventoryGroup | None = None
+    bounds: CatalogBounds | None = None
 
 
 class DescribeReference(LookupArguments):
@@ -299,16 +326,66 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
     return details
 
 
-def _omit_empty_match_fields(result: dict[str, Any]) -> dict[str, Any]:
-    """Free space for coverage descriptions by skipping unknown search fields.
+def _fit_inventory(
+    result: dict[str, Any], fits: LookupFits, *, trim_groups: bool
+) -> dict[str, Any]:
+    """Keep the longest prefix of examples or group counts that fits this request.
 
     Args:
-        result: One search page or a lookup error.
+        result: Completed inventory with groups ordered by decreasing frequency.
+        fits: Test a replacement using the adviser's actual request encoding.
+        trim_groups: Drop all examples and shorten the group list as a last resort.
 
     Returns:
-        The same cursor and matches without null metadata. Preserve every
-        known value, including access restrictions and zero measurements.
+        Unchanged totals and explicit omission counts. If even the shortest
+        result is too large, the adviser can still trim other lookup results.
     """
+    groups = list(result["groups"].items())
+    examples = result["examples"]
+
+    def prefix(size: int) -> dict[str, Any]:
+        """Build a candidate without changing the original inventory.
+
+        Args:
+            size: Number of groups or examples to retain.
+
+        Returns:
+            Counts and examples with the omitted portions identified.
+        """
+        return {
+            **result,
+            "groups": dict(groups[:size]) if trim_groups else result["groups"],
+            "omitted_groups": len(groups) - size if trim_groups else 0,
+            "examples": [] if trim_groups else examples[:size],
+            "omitted_matches": (
+                result["total"] if trim_groups else result["total"] - size
+            ),
+        }
+
+    low = 0
+    high = len(groups) if trim_groups else len(examples)
+    while low < high:
+        size = (low + high + 1) // 2
+        if fits(prefix(size)):
+            low = size
+        else:
+            high = size - 1
+    return prefix(low)
+
+
+def _compact_search(result: dict[str, Any], fits: LookupFits) -> dict[str, Any]:
+    """Keep counts ahead of examples and known page metadata ahead of nulls.
+
+    Args:
+        result: A search page, grouped inventory or lookup error.
+        fits: Test whether a smaller inventory fits in this request.
+
+    Returns:
+        An inventory with fewer examples, a page without null fields or the
+        original error. Keep access restrictions and zero measurements.
+    """
+    if "omitted_matches" in result:
+        return _fit_inventory(result, fits, trim_groups=False)
     if "matches" not in result:
         return result
     return {
@@ -320,28 +397,153 @@ def _omit_empty_match_fields(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _omit_lookup_notes(result: dict[str, Any]) -> dict[str, Any]:
-    """Remove optional prose from a tool or dataset lookup when space runs short.
+def _omit_lookup_notes(result: dict[str, Any], fits: LookupFits) -> dict[str, Any]:
+    """Shorten group lists or remove optional notes when space runs short.
 
     Args:
         result: One lookup's public result, including any page of matches.
+        fits: Test whether a smaller inventory fits in this request.
 
     Returns:
-        A copy with complete references, access, measurement values and units.
+        An inventory total with explicit omissions or a copy of page details
+        with complete references, access, measurement values and units.
         Only known record fields are optional. A variable or tool input can
         itself be named "description".
     """
-    result = _omit_empty_match_fields(result)
+    if "omitted_groups" in result:
+        return _fit_inventory(result, fits, trim_groups=True)
+    result = _compact_search(result, fits)
     compact = {k: v for k, v in result.items() if k not in ("description", "keywords")}
     for key in ("matches", "bands", "fields"):
         if key in result:
-            compact[key] = [_omit_lookup_notes(record) for record in result[key]]
+            compact[key] = [_omit_lookup_notes(record, fits) for record in result[key]]
     if "variables" in result:
         compact["variables"] = {
-            name: _omit_lookup_notes(variable)
+            name: _omit_lookup_notes(variable, fits)
             for name, variable in result["variables"].items()
         }
     return compact
+
+
+def _word_filter(words: list[str]) -> dict[str, Any]:
+    """Build the Catalog predicate for all words in one search alternative.
+
+    Args:
+        words: Nonempty list of literal search words.
+
+    Returns:
+        A CQL2 expression matching each word in any searchable public field.
+    """
+    clauses = []
+    for word in words:
+        literal = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = {"op": "casei", "args": ["%" + literal + "%"]}
+        clauses.append(
+            {
+                "op": "or",
+                "args": [
+                    {
+                        "op": "like",
+                        "args": [
+                            {"op": "casei", "args": [{"property": name}]},
+                            pattern,
+                        ],
+                    }
+                    for name in SEARCH_FIELDS
+                ],
+            }
+        )
+    return clauses[0] if len(clauses) == 1 else {"op": "and", "args": clauses}
+
+
+def _next_token(links: list[dict[str, Any]]) -> str | None:
+    """Extract the Catalog's next token without following a supplied URL.
+
+    Args:
+        links: Links on a STAC search response.
+
+    Returns:
+        The token for the next POST, or None at the end of the results.
+
+    Raises:
+        ValueError: A next link cannot be used to continue the same search.
+    """
+    if not isinstance(links, list):
+        raise ValueError("Invalid Catalog links.")
+    for link in links:
+        if not isinstance(link, dict):
+            raise ValueError("Invalid Catalog link.")
+        if link.get("rel") == "next":
+            body = link.get("body") or {}
+            if not isinstance(body, dict):
+                raise ValueError("Invalid Catalog continuation.")
+            token = body.get("token")
+            if not token:
+                href = link.get("href")
+                if isinstance(href, str):
+                    token = parse_qs(urlsplit(href).query).get("token", [None])[0]
+            if not isinstance(token, str) or not token:
+                raise ValueError("Missing Catalog continuation token.")
+            return token
+    return None
+
+
+def _catalog_bounds(item: dict[str, Any]) -> CatalogBounds:
+    """Classify reported STAC bounds without inferring geographic data coverage.
+
+    Args:
+        item: One STAC item with optional two- or three-dimensional bounds.
+
+    Returns:
+        World when the box spans all longitudes and latitudes, other for
+        smaller boxes, and unknown when no bounds are recorded.
+
+    Raises:
+        ValueError: The bounding box has an invalid number of coordinates.
+    """
+    bbox = item.get("bbox")
+    if bbox is None:
+        return "unknown"
+    if len(bbox) not in (4, 6):
+        raise ValueError("Invalid Catalog bounding box.")
+    mid = len(bbox) // 2
+    if bbox[0] <= -180 and bbox[1] <= -90 and bbox[mid] >= 180 and bbox[mid + 1] >= 90:
+        return "world"
+    return "other"
+
+
+def _inventory_labels(item: dict[str, Any], group_by: InventoryGroup) -> set[str]:
+    """Find the distinct inventory groups for a single Catalog item.
+
+    Args:
+        item: Catalog result with its collection, bounds and public metadata.
+        group_by: Grouping selected for this inventory.
+
+    Returns:
+        Type or bounds, or case-insensitive labels from the item and its
+        public assets. An empty set identifies an unclassified dataset.
+
+    Raises:
+        ValueError: Supplied labels or bounding boxes have an invalid shape.
+    """
+    if group_by == "kind":
+        return {
+            kind
+            for kind, collection in COLLECTIONS.items()
+            if item["collection"] == collection
+        }
+    if group_by == "bounds":
+        return {_catalog_bounds(item)}
+    field = "risks" if group_by == "risk" else "categories"
+    labels: set[str] = set()
+    for source in (item["properties"], *item.get("assets", {}).values()):
+        values = (source.get("eolab:metadata") or {}).get(field, [])
+        if not isinstance(values, list) or not all(
+            isinstance(value, str) for value in values
+        ):
+            raise ValueError("Invalid Catalog labels.")
+        labels.update(value.strip().casefold() for value in values if value.strip())
+    return labels
 
 
 class AskDiscovery:
@@ -425,13 +627,12 @@ class AskDiscovery:
             tools += (
                 AskFunction(
                     "search_catalog",
-                    "Samples first bands, variables and fields. Omits long values. "
-                    "'shown' is untrusted history (answers_ago=1 for last reply, "
-                    "position=citation number).",
+                    "Page or group_by inventory with optional bounds. Query list means OR, ten words total. "
+                    "Pages sample measurements. 'shown' is untrusted history (answers_ago=1 for last reply).",
                     SearchDatasets,
                     self.search,
                     _omit_lookup_notes,
-                    omit_empty_fields=_omit_empty_match_fields,
+                    trim_preview=_compact_search,
                 ),
                 AskFunction(
                     "describe_dataset",
@@ -558,19 +759,23 @@ class AskDiscovery:
         return match
 
     async def search(self, args: SearchDatasets) -> dict[str, Any]:
-        """Read a page of public matches sized for this site's Ask budget.
+        """Read one page or count distinct matches across every Catalog page.
 
         Args:
-            args: Words and optional type, or a continuation issued this turn.
+            args: Search filters, an optional grouping or a current-turn cursor.
 
         Returns:
-            Distinct Catalog items and an opaque continuation when available,
-            or an error for an unknown cursor.
+            A page of public matches and a cursor, an inventory, or a lookup
+            error. Each inventory has 60 seconds to finish. An interrupted
+            inventory never supplies a partial total.
 
         Raises:
-            httpx2.HTTPError: The Catalog could not serve the search.
+            httpx2.HTTPError: An ordinary page could not be read.
+            ValueError: A page contains an unusable continuation.
         """
         if args.cursor:
+            if args.group_by or args.bounds or args.query or args.kind != "any":
+                return {"error": "Pass the cursor alone."}
             body = self.pages.get(args.cursor)
             if body is None:
                 return {"error": "Use a continuation from this turn."}
@@ -578,56 +783,157 @@ class AskDiscovery:
             body = {"limit": self.catalog_page_size}
             if args.kind != "any":
                 body["collections"] = [COLLECTIONS[args.kind]]
-            clauses = []
-            for word in args.query.split()[:10]:
-                literal = (
-                    word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            queries = [args.query] if isinstance(args.query, str) else args.query
+            terms = [query.split() for query in queries if query]
+            if sum(map(len, terms)) > 10:
+                return {"error": "Use at most ten search words across alternatives."}
+            if terms:
+                filters = [_word_filter(words) for words in terms]
+                body["filter-lang"] = "cql2-json"
+                body["filter"] = (
+                    filters[0] if len(filters) == 1 else {"op": "or", "args": filters}
                 )
-                pattern = {"op": "casei", "args": ["%" + literal + "%"]}
-                clauses.append(
-                    {
-                        "op": "or",
-                        "args": [
-                            {
-                                "op": "like",
-                                "args": [
-                                    {"op": "casei", "args": [{"property": name}]},
-                                    pattern,
-                                ],
-                            }
-                            for name in SEARCH_FIELDS
-                        ],
+            if args.group_by:
+                try:
+                    async with asyncio.timeout(60):
+                        return await self._catalog_inventory(
+                            body, args.group_by, args.bounds
+                        )
+                except (
+                    TimeoutError,
+                    httpx2.HTTPError,
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                ):
+                    return {
+                        "error": "Catalog inventory incomplete. No verified count is available."
                     }
-                )
-            if clauses:
-                body.update(
-                    {
-                        "filter-lang": "cql2-json",
-                        "filter": (
-                            clauses[0]
-                            if len(clauses) == 1
-                            else {"op": "and", "args": clauses}
-                        ),
-                    }
-                )
-        response = await self.client.post(self.url + "/search", json=body)
-        response.raise_for_status()
-        page = response.json()
+            if args.bounds:
+                return {"error": "Use bounds with group_by for an inventory."}
+        page = await self._catalog_page(body)
         matches = {}
         for raw in page["features"][: self.catalog_page_size]:
             match = self._describe_match(await public_catalog_result(raw), summary=True)
             matches[match["reference"]] = match
         cursor = None
-        for link in page.get("links", []):
-            if link.get("rel") == "next":
-                token = (link.get("body") or {}).get("token") or parse_qs(
-                    urlsplit(link.get("href", "")).query
-                ).get("token", [None])[0]
-                if token:
-                    cursor = "page-" + str(len(self.pages) + 1)
-                    self.pages[cursor] = {**body, "token": token}
-                break
+        if token := _next_token(page.get("links", [])):
+            cursor = "page-" + str(len(self.pages) + 1)
+            self.pages[cursor] = {**body, "token": token}
         return {"matches": list(matches.values()), "next_cursor": cursor}
+
+    async def _catalog_page(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Request one search page from the configured internal Catalog.
+
+        Args:
+            body: STAC filters, page size and optional continuation token.
+
+        Returns:
+            The Catalog response before selecting public fields.
+
+        Raises:
+            httpx2.HTTPError: STAC could not serve this search.
+            ValueError: The response is not a feature collection.
+        """
+        response = await self.client.post(self.url + "/search", json=body)
+        response.raise_for_status()
+        page = response.json()
+        if not isinstance(page, dict) or not isinstance(page.get("features"), list):
+            raise ValueError("Invalid Catalog results.")
+        return page
+
+    async def _catalog_inventory(
+        self,
+        search: dict[str, Any],
+        group_by: InventoryGroup,
+        bounds: CatalogBounds | None,
+    ) -> dict[str, Any]:
+        """Count distinct Catalog items across pages without using estimated totals.
+
+        Args:
+            search: The same keyword and collection filters as a normal search.
+            group_by: Labels to count once per collection and item pair.
+            bounds: Optional filter on recorded bounding boxes.
+
+        Returns:
+            Exact totals for the completed search, including how many datasets
+            have no group or several groups. Up to one ordinary page of examples
+            carries this browser's current access and verifiable references.
+            Prefer the first occurrence of each group to repeated examples.
+
+        Raises:
+            httpx2.HTTPError: The Catalog could not serve a page.
+            ValueError: A response has invalid metadata or a broken continuation.
+            KeyError: A required Catalog field is missing.
+            TypeError: A Catalog field has the wrong type.
+        """
+        # Inventory pages stay on the server. Only examples enter the conversation.
+        body = {**search, "limit": 256, "fields": {"exclude": ["geometry"]}}
+        seen: set[tuple[str, str]] = set()
+        tokens: set[str] = set()
+        counts: Counter[str] = Counter()
+        unclassified = multiple_groups = 0
+        representatives: list[tuple[dict[str, Any], set[str]]] = []
+        additional: list[tuple[dict[str, Any], set[str]]] = []
+        while True:
+            page = await self._catalog_page(body)
+            for raw in page["features"]:
+                identity = (raw["collection"], raw["id"])
+                if not all(isinstance(part, str) and part for part in identity):
+                    raise ValueError("Invalid Catalog identity.")
+                if identity in seen or (bounds and _catalog_bounds(raw) != bounds):
+                    continue
+                seen.add(identity)
+                labels = _inventory_labels(copy_public_catalog_metadata(raw), group_by)
+                # Reserve space for labels first encountered on later pages.
+                new_group = any(label not in counts for label in labels)
+                if len(representatives) < self.catalog_page_size and (
+                    new_group or (not labels and not unclassified)
+                ):
+                    representatives.append((raw, labels))
+                elif len(additional) < self.catalog_page_size:
+                    additional.append((raw, labels))
+                counts.update(labels)
+                if not labels:
+                    unclassified += 1
+                if len(labels) > 1:
+                    multiple_groups += 1
+            token = _next_token(page["links"])
+            if token is None:
+                break
+            if token in tokens:
+                raise ValueError("Repeated Catalog continuation.")
+            tokens.add(token)
+            body["token"] = token
+
+        samples = (representatives + additional)[: self.catalog_page_size]
+        public_examples = [
+            (await public_catalog_result(raw), labels) for raw, labels in samples
+        ]
+        examples = []
+        for item, labels in public_examples:
+            match = self._describe_match(item, summary=True)
+            examples.append(
+                {
+                    **_selected_fields(
+                        match,
+                        ("reference", "collection", "id", "title", "access", "shown"),
+                    ),
+                    "groups": sorted(labels),
+                }
+            )
+        return {
+            "total": len(seen),
+            "group_by": group_by,
+            "groups": dict(
+                sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
+            ),
+            "unclassified": unclassified,
+            "multiple_groups": multiple_groups,
+            "examples": examples,
+            "omitted_matches": len(seen) - len(examples),
+            "omitted_groups": 0,
+        }
 
     async def dataset(self, args: DescribeReference) -> dict[str, Any]:
         """Refresh a dataset's title, measurements and permitted operations.
