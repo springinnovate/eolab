@@ -843,19 +843,17 @@
           <section class="task-section" aria-labelledby="inspect-map-heading">
             <div class="sampler-heading">
               <h3 id="inspect-map-heading">Inspect the map</h3>
-              <button id="sampler-pan" type="button" data-task-mode="pan" aria-keyshortcuts="Escape" title="Pan map" aria-controls="map">
-                <span class="pan-compact">Pan</span><kbd>Esc</kbd> <span class="pan-full">to pan</span>
-              </button>
+              <button id="sampler-pan" class="summary-text-button" type="button" data-task-mode="pan" aria-keyshortcuts="Escape" aria-controls="map">Pan map</button>
             </div>
             <div class="task-list">
               <button id="task-inspect-point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel" aria-keyshortcuts="1">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><span class="sampler-label"><strong>Inspect point</strong><kbd aria-hidden="true">1</kbd></span><small id="point-tool-description">Click to read pixel values and find features at that location.</small></span>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><strong>Inspect point</strong><small id="point-tool-description">Click to read pixel values and find features at that location.</small></span>
               </button>
               <button id="task-inspect-histogram" class="task-row workspace-tool-action" type="button" data-task-mode="box" aria-keyshortcuts="2">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><span class="sampler-label"><strong>Raster histogram</strong><span class="panel-open" id="histogram-open" hidden>Open</span><kbd aria-hidden="true">2</kbd></span><small>Sample around a clicked location or inside selected polygons.</small></span>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><span class="sampler-label"><strong>Raster histogram</strong><span class="panel-open" id="histogram-open" hidden>Open</span></span><small>Sample around a clicked location or inside selected polygons.</small></span>
               </button>
               <button id="task-lasso-features" class="task-row workspace-tool-action" type="button" data-task-mode="lasso" aria-keyshortcuts="3">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17c-5-3-3-11 5-12 7-1 12 4 9 9-2 4-8 5-12 3-3-2-5 0-4 2 1 3 6 2 6-1"/></svg><span><span class="sampler-label"><strong>Lasso features</strong><kbd aria-hidden="true">3</kbd></span><small>Draw around features in one vector layer.</small></span>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17c-5-3-3-11 5-12 7-1 12 4 9 9-2 4-8 5-12 3-3-2-5 0-4 2 1 3 6 2 6-1"/></svg><span><strong>Lasso features</strong><small>Draw around features in one vector layer.</small></span>
               </button>
               <button id="open-heat-map" class="task-row workspace-tool-action" type="button" aria-controls="heat-map-page" hidden>
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Heat map</strong><small>See how many rasters meet their cutoffs at each location.</small></span>
