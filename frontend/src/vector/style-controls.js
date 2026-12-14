@@ -914,6 +914,20 @@ export class VectorStyleControls {
     }
 
     /**
+     * Include Other when any discovered feature can use the fallback color.
+     * A blank field uses Other unless No value has a separate color.
+     *
+     * @param {number} styledCount Number of named categories in the rule list.
+     * @return {boolean} Whether to offer and submit the fallback for this discovery.
+     */
+    #hasOtherCategories(styledCount) {
+        const summary = this.categorySummary;
+        return !summary.complete || summary.observedDistinctCount > styledCount ||
+            summary.unsupportedValueCount > 0 ||
+            (summary.nullCount > 0 && this.#missingColorFor(summary.field) === null);
+    }
+
+    /**
      * Build categorical state from an explicit table or current discovery.
      * Imported values do not require source counts to authorize their rules.
      *
@@ -944,10 +958,7 @@ export class VectorStyleControls {
             throw new TypeError("Choose a whole-number category limit.");
         }
         const selectedValues = summary.values.slice(0, limit);
-        const hasOther =
-            !summary.complete ||
-            summary.observedDistinctCount > selectedValues.length ||
-            summary.unsupportedValueCount > 0;
+        const hasOther = this.#hasOtherCategories(selectedValues.length);
         return {
             field: summary.field,
             limit,
@@ -1149,10 +1160,7 @@ export class VectorStyleControls {
                 (nextColor) => this.categoryColors.set(key, nextColor),
             );
         });
-        const hasOther =
-            !summary.complete ||
-            summary.observedDistinctCount > selectedValues.length ||
-            summary.unsupportedValueCount > 0;
+        const hasOther = this.#hasOtherCategories(selectedValues.length);
         if (hasOther && this.otherColor === null) {
             const showOther = this.document.createElement("button");
             showOther.type = "button";
@@ -1301,12 +1309,16 @@ export class VectorStyleControls {
         const unsupported = summary.unsupportedValueCount > 0
             ? ` ${summary.unsupportedValueCount} long or unsupported values ${this.otherColor === null ? "are hidden" : "use Other"}.`
             : "";
-        const hasRemaining =
-            !summary.complete || summary.observedDistinctCount > styledCount ||
-            summary.unsupportedValueCount > 0;
-        const remaining = this.otherColor === null ? "Other values are hidden." : "Remaining values use Other.";
-        this.categoryStatus.textContent =
-            `${coverage} Styling ${styledCount}.` + (hasRemaining ? " " + remaining : "") + unsupported;
+        const hidden = this.otherColor === null;
+        let remaining = "";
+        if (!summary.complete || summary.observedDistinctCount > styledCount) {
+            remaining = hidden ? " Other values are hidden." : " Remaining values use Other.";
+        } else if (summary.nullCount && this.#missingColorFor(summary.field) === null) {
+            remaining = summary.nullCount === 1
+                ? ` 1 feature with no value ${hidden ? "is hidden" : "uses Other"}.`
+                : ` ${summary.nullCount} features with no value ${hidden ? "are hidden" : "use Other"}.`;
+        }
+        this.categoryStatus.textContent = `${coverage} Styling ${styledCount}.` + remaining + unsupported;
     }
 
     /**

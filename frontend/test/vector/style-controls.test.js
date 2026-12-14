@@ -612,11 +612,13 @@ test("saved labels reveal settings while unavailable label fields retain useful 
     fixture.controls.destroy();
 });
 
-for (const otherColor of [null, "#33aa33"]) {
-    test(`an opacity edit preserves the catalog Other color (${otherColor}) for discovered categories`, async () => {
+for (const [otherColor, limit] of [[null, 1], ["#33aa33", 1], ["#33aa33", 20], [null, 20]]) {
+    test(`an opacity edit preserves the catalog Other color (${otherColor}) with category limit ${limit}`, async () => {
         const fixture = styleFixture();
-        const defaults = { field: "name", limit: 1, otherColor, missingColor: null };
-        const rules = [{ value: { kind: "string", value: "A" }, color: "#123456", label: null, opacity: 1 }];
+        const defaults = { field: "name", limit, otherColor, missingColor: null };
+        const rules = ["A", "B", "C", "D"].slice(0, limit).map(value => ({
+            value: { kind: "string", value }, color: "#123456", label: null, opacity: 1,
+        }));
         const style = { ...csvPolygonStyle(), categorical: { ...defaults, rules } };
         const item = { properties: { "eolab:vector_style": { ...style, categorical: defaults } } };
         const adapter = createVectorMapLayerAdapter({ onTileError() {} });
@@ -629,14 +631,19 @@ for (const otherColor of [null, "#33aa33"]) {
         await settleStyle(fixture);
         assert.equal(fixture.applied[0].fillOpacity, 0.6);
         assert.deepEqual(fixture.applied[0].categorical, style.categorical);
-        assert.match(controls.categoryStatus.textContent, otherColor ? /use Other/ : /Other values are hidden/);
+        if (limit === 1) {
+            assert.match(controls.categoryStatus.textContent, otherColor ? /use Other/ : /Other values are hidden/);
+        } else {
+            assert.match(controls.categoryStatus.textContent, otherColor
+                ? /1 feature with no value uses Other/ : /1 feature with no value is hidden/);
+        }
         if (otherColor === null) {
             const show = controls.categoryList.children.at(-1);
             assert.equal(show.textContent, "Show Other values");
             show.dispatchEvent(new Event("click"));
             await settleStyle(fixture);
             assert.equal(fixture.applied.at(-1).categorical.otherColor, "#9ca3af");
-            assert.match(controls.categoryStatus.textContent, /use Other/);
+            assert.match(controls.categoryStatus.textContent, /uses? Other/);
         }
         controls.destroy();
     });
