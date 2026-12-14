@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from functools import partial
 import json
 import logging
 from typing import Annotated, Any, Literal
@@ -14,6 +15,8 @@ from eolab_app.catalog_keys import CatalogKeyStore
 
 LOG = logging.getLogger(__name__)
 MAX_PROVIDER_ROUNDS = 8
+MAX_OUTPUT_TOKENS = 2500
+PROVIDER_OVERHEAD_TOKENS = 1024
 INSTRUCTIONS = f"""\
 Guide people through finding data, choosing tools and interpreting results in
 EOLab. Use plain, neutral language and the control names shown in the app.
@@ -98,11 +101,19 @@ administrator to add them to the Catalog and rescan."""
 
 @dataclass(frozen=True)
 class AskSettings:
-    """Server-only provider credential, model ID and site-wide daily call allowance."""
+    """Configure the provider and the limits on each request and each UTC day.
+
+    Attributes:
+        api_key: Server-only provider credential.
+        model: Responses model selected by the site.
+        daily_calls: Number of provider attempts available to the whole site.
+        context_tokens: Site budget within this model's context window, including output.
+    """
 
     api_key: str = field(repr=False)
     model: str
     daily_calls: int
+    context_tokens: int = 32768
 
     @property
     def enabled(self) -> bool:
@@ -175,12 +186,22 @@ class AskError(Exception):
 
 @dataclass(frozen=True)
 class AskFunction:
-    """A named read operation, its accepted JSON arguments and its application callback."""
+    """Describe a read-only lookup and which evidence it can safely omit.
+
+    Attributes:
+        name: Name sent to the provider.
+        description: Explain when the provider should request this lookup.
+        arguments: Accepted JSON argument schema.
+        read: Return the result for this question and visitor.
+        compact_result: Optionally omit secondary detail from an existing result
+            without repeating the lookup or changing its references.
+    """
 
     name: str
     description: str
     arguments: type[BaseModel]
     read: Callable[[BaseModel], Awaitable[dict[str, Any]]]
+    compact_result: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
     def definition(self) -> dict[str, Any]:
         """Describe the function and its argument schema for the Responses API."""
@@ -249,6 +270,19 @@ async def _provider_events(response: httpx2.Response) -> AsyncIterator[dict[str,
             data.clear()
 
 
+@dataclass(frozen=True)
+class _LookupDetail:
+    """Keep a shorter version available for a lookup already in the conversation.
+
+    Attributes:
+        item: The function output in the current question's input list.
+        compact: Return the evidence without optional detail, using the original result.
+    """
+
+    item: dict[str, str]
+    compact: Callable[[], dict[str, Any]]
+
+
 class AskAdviser:
     """Send visible conversation and read-only tool results to the configured provider."""
 
@@ -262,6 +296,54 @@ class AskAdviser:
         self.settings = settings
         self.client = client
         self.reserve_call = reserve_call
+
+    def _request_body(
+        self,
+        request: dict[str, Any],
+        history: list[dict[str, str]],
+        details: list[_LookupDetail],
+    ) -> bytes:
+        """Fit this round before reserving a call, keeping the current question intact.
+
+        Args:
+            request: Provider fields and the current question's accumulated inputs.
+            history: Private copy of recent messages, oldest first.
+            details: Lookup results that still have optional detail, oldest first.
+
+        Returns:
+            The exact UTF-8 JSON to send. Budget one token per byte as a conservative
+            local estimate, with separate room for provider framing and the reply.
+            Trimming persists only for the remaining rounds of this question.
+
+        Raises:
+            AskError: The question and required evidence cannot fit.
+            ValueError: Provider or lookup data could not be encoded as JSON.
+        """
+        limit = (
+            self.settings.context_tokens - MAX_OUTPUT_TOKENS - PROVIDER_OVERHEAD_TOKENS
+        )
+        while True:
+            body = json.dumps(
+                {**request, "input": history + request["input"]},
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+            ).encode()
+            if len(body) <= limit:
+                return body
+            if history:
+                history.pop(0)
+                while history and history[0]["role"] == "assistant":
+                    history.pop(0)
+            elif details:
+                detail = details.pop(0)
+                detail.item["output"] = json.dumps(detail.compact(), ensure_ascii=False)
+            else:
+                raise AskError(
+                    413,
+                    "There’s too much information for one answer. Try asking about "
+                    "one layer or one step at a time.",
+                )
 
     async def stream_answer(
         self,
@@ -281,12 +363,14 @@ class AskAdviser:
             a lookup, then one complete answer for citation verification.
 
         Raises:
-            AskError: Configuration, permission, allowance, or provider failure.
+            AskError: Configuration, request size, permission, allowance, or provider failure.
             CatalogKeyError: The live permission check failed.
         """
         if not self.settings.enabled:
             raise AskError(503, "Ask EOLab is not configured on this site.")
-        inputs = [{"role": m.role, "content": m.text} for m in question.history]
+        history = [{"role": m.role, "content": m.text} for m in question.history]
+        inputs: list[dict[str, Any]] = []
+        details: list[_LookupDetail] = []
         if question.workspace.layers or question.workspace.area:
             inputs.append(
                 {
@@ -297,28 +381,33 @@ class AskAdviser:
             )
         inputs.append({"role": "user", "content": question.question})
         available = {tool.name: tool for tool in functions}
+        request: dict[str, Any] = {
+            "model": self.settings.model,
+            "instructions": INSTRUCTIONS,
+            "input": inputs,
+            "tools": [op.definition() for op in functions],
+            "parallel_tool_calls": False,
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
+            "include": ["reasoning.encrypted_content"],
+            "store": False,
+            "stream": True,
+        }
         for round_index in range(MAX_PROVIDER_ROUNDS):
-            await asyncio.to_thread(self.reserve_call, session)
+            request["tool_choice"] = (
+                "none" if round_index == MAX_PROVIDER_ROUNDS - 1 else "auto"
+            )
             try:
+                body = self._request_body(request, history, details)
+                await asyncio.to_thread(self.reserve_call, session)
                 has_text = False
                 async with self.client.stream(
                     "POST",
                     "https://api.openai.com/v1/responses",
-                    headers={"Authorization": f"Bearer {self.settings.api_key}"},
-                    json={
-                        "model": self.settings.model,
-                        "instructions": INSTRUCTIONS,
-                        "input": inputs,
-                        "tools": [op.definition() for op in functions],
-                        "tool_choice": (
-                            "none" if round_index == MAX_PROVIDER_ROUNDS - 1 else "auto"
-                        ),
-                        "parallel_tool_calls": False,
-                        "max_output_tokens": 2500,
-                        "include": ["reasoning.encrypted_content"],
-                        "store": False,
-                        "stream": True,
+                    headers={
+                        "Authorization": f"Bearer {self.settings.api_key}",
+                        "Content-Type": "application/json",
                     },
+                    content=body,
                 ) as response:
                     response.raise_for_status()
                     async for event in _provider_events(response):
@@ -373,7 +462,11 @@ class AskAdviser:
                 call = calls[0]
                 inputs.extend(output)
                 tool = available.get(call["name"])
-                result = {"error": "Choose an available function."}
+                result_item: dict[str, str] = {
+                    "type": "function_call_output",
+                    "call_id": call["call_id"],
+                }
+                result: dict[str, Any] = {"error": "Choose an available function."}
                 if tool is not None:
                     try:
                         args = tool.arguments.model_validate_json(call["arguments"])
@@ -384,13 +477,14 @@ class AskAdviser:
                     else:
                         LOG.info("Ask EOLab lookup %s", tool.name)
                         result = await tool.read(args)
-                inputs.append(
-                    {
-                        "type": "function_call_output",
-                        "call_id": call["call_id"],
-                        "output": json.dumps(result, ensure_ascii=False),
-                    }
-                )
+                        if tool.compact_result:
+                            details.append(
+                                _LookupDetail(
+                                    result_item, partial(tool.compact_result, result)
+                                )
+                            )
+                result_item["output"] = json.dumps(result, ensure_ascii=False)
+                inputs.append(result_item)
             except (httpx2.HTTPError, ValueError, KeyError, TypeError):
                 raise AskError(502, "Ask EOLab didn’t receive a reply.") from None
         raise AskError(502, "Couldn’t retrieve the requested data.")

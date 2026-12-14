@@ -183,6 +183,29 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
     return details
 
 
+def _omit_lookup_notes(result: dict[str, Any]) -> dict[str, Any]:
+    """Remove optional prose from a tool or dataset lookup when space runs short.
+
+    Args:
+        result: One lookup's public result, including any page of matches.
+
+    Returns:
+        A copy with complete references, access, measurement values and units.
+        Only known record fields are optional. A variable or tool input can
+        itself be named "description".
+    """
+    compact = {k: v for k, v in result.items() if k not in ("description", "keywords")}
+    for key in ("matches", "tools", "bands", "fields"):
+        if key in result:
+            compact[key] = [_omit_lookup_notes(record) for record in result[key]]
+    if "variables" in result:
+        compact["variables"] = {
+            name: _omit_lookup_notes(variable)
+            for name, variable in result["variables"].items()
+        }
+    return compact
+
+
 class AskDiscovery:
     """Offer read-only lookups and bind cited references to records found in this turn."""
 
@@ -216,12 +239,14 @@ class AskDiscovery:
                 "List available browser tools and installed Processing recipes.",
                 LookupArguments,
                 self.tools,
+                _omit_lookup_notes,
             ),
             AskFunction(
                 "describe_tool",
                 "Read accepted inputs, settings, and outputs for a tool reference.",
                 DescribeReference,
                 self.tool,
+                _omit_lookup_notes,
             ),
         )
         if self.workspace.catalog:
@@ -233,12 +258,14 @@ class AskDiscovery:
                     "Try a synonym or follow next_cursor if none fits.",
                     SearchDatasets,
                     self.search,
+                    _omit_lookup_notes,
                 ),
                 AskFunction(
                     "describe_dataset",
                     "Read a dataset's documented meaning, units, dates, coverage, fields and access.",
                     DescribeReference,
                     self.dataset,
+                    _omit_lookup_notes,
                 ),
             )
         return tools

@@ -443,6 +443,10 @@ Select **Allow Ask EOLab** when issuing a key for the adviser. Choose **No folde
 
 To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day. Each attempted request counts, including follow-ups after a tool lookup.
 
+Set `EOLAB_ASK_CONTEXT_TOKENS` to at most the model’s context window. The default is 32,768 tokens. The minimum of 12,000 leaves room for the instructions, lookup definitions and a short question. Ask reserves 2,500 tokens for output and 1,024 for provider overhead. It conservatively budgets one token per UTF-8 byte of the complete JSON request. Actual token usage and charges can differ.
+
+Before each request, Ask drops the oldest question and answer pairs as needed, then omits optional lookup descriptions and keywords. Your conversation stays visible. If the essential information still won’t fit, Ask suggests narrowing the question without using another call.
+
 Open **Choose a tool → Ask EOLab** to find datasets or tools while using the map. Drag the title to move the window or the lower right corner to resize it. You can also focus either control and use the arrow keys. Answers appear as they arrive. Use **Start of answer** and **End of answer** to move within a reply, or the arrows beside the answer number to switch replies. Closing the window keeps the conversation until the page is reloaded.
 
 The adviser receives the question, recent conversation, visible layer names and a description of the selection or map extent. Choose **Add to map** to display a recommended dataset or **View in Catalog** to inspect its details. **On map** takes you to the existing layer in Map layers. To open a recommended tool, choose **Open** followed by its name.

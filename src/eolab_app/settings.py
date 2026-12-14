@@ -175,6 +175,7 @@ class Settings:
             Blank disables administration; never included in browser configuration.
         openai_api_key: Server-only credential for the Ask EOLab provider.
         openai_model: Model available to the deployment for Ask questions.
+        ask_context_tokens: Portion of the model's context window available per request.
         ask_daily_calls: Maximum provider calls funded by the site per UTC day.
         processing_data_path: Persistent private clip volume shared with the worker.
         vector_upload_data_path: Persistent private vector and raster upload directory.
@@ -253,6 +254,7 @@ class Settings:
     jobs_max_timeout_seconds: float = 300
     openai_api_key: str = field(default="", repr=False)
     openai_model: str = ""
+    ask_context_tokens: int = 32768
     ask_daily_calls: int = 100
 
     def __post_init__(self) -> None:
@@ -293,6 +295,8 @@ class Settings:
             raise ValueError(
                 "JOBS_MAX_TIMEOUT_SECONDS must be positive and at most one day"
             )
+        if self.ask_context_tokens < 12000:
+            raise ValueError("EOLAB_ASK_CONTEXT_TOKENS must be at least 12000")
         if self.ask_daily_calls < 0:
             raise ValueError("EOLAB_ASK_DAILY_CALLS must be at least zero")
         if self.jobs_scheduler_token and (
@@ -583,6 +587,7 @@ def load_settings(
         admin_password=os.environ.get("ADMIN_PASSWORD", ""),
         openai_api_key=os.environ.get("EOLAB_OPENAI_API_KEY", "").strip(),
         openai_model=os.environ.get("EOLAB_OPENAI_MODEL", "").strip(),
+        ask_context_tokens=int(os.environ.get("EOLAB_ASK_CONTEXT_TOKENS", "32768")),
         ask_daily_calls=int(os.environ.get("EOLAB_ASK_DAILY_CALLS", "100")),
         app_title=os.environ["APP_TITLE"].strip(),
         app_subtitle=os.environ.get("APP_SUBTITLE", "").strip(),
