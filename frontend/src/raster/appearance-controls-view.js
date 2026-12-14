@@ -6,7 +6,8 @@
  * contains no raster lifecycle, renderer, statistics, or request decisions.
  */
 import { requireRasterControl } from "./required-control.js";
-import { buildRasterLegend, MAX_RASTER_COLOR_RANGES } from "./style.js";
+import { applyRasterColorPalette, buildRasterLegend, MAX_RASTER_COLOR_RANGES } from "./style.js";
+import { showPalettePreviews } from "./palette-previews.js";
 import { CategoricalRasterEditorView } from "./categorical-editor-view.js";
 
 const opacityPercentFormat = new Intl.NumberFormat("en-US", {
@@ -525,7 +526,7 @@ export class RasterAppearanceControlsView {
     }
 
     /**
-     * Render the accessible legend for one committed raster style.
+     * Show the committed legend and preview each palette with the same thresholds and opacity.
      *
      * @param {import("./style.js").RasterStyle} style Committed gradient and optional override swatches.
      * @param {import("./style.js").RasterPercentileRanks|null} [ranks=null] Ranks to name at coincident stops.
@@ -533,6 +534,8 @@ export class RasterAppearanceControlsView {
      */
     renderLegend(style, ranks = null) {
         const legend = buildRasterLegend(style, ranks);
+        showPalettePreviews(this.palette, name => name === "custom" || name === this.palette.value
+            ? legend.gradient : buildRasterLegend(applyRasterColorPalette(style, name)).gradient);
         this.legend.classList.toggle("raster-legend-classes", style.minimum === style.maximum);
         this.legend.style.backgroundImage = legend.gradient +
             ", repeating-conic-gradient(#ddd 0% 25%, #fff 0% 50%)";

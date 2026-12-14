@@ -348,13 +348,25 @@ test('Escape closes only the focused map tool while its neighbour stays usable',
     const h = fixture();
     h.editor.open('a');
     h.inspection.showHistogram();
-    h.doc.querySelector('#close-map-histogram').focus();
-    /** Dispatch Escape at the owning document with its current focus. */
+    /** Dispatch Escape and report whether a panel consumed it.
+     * @return {boolean} True if the browser's default action was cancelled.
+     */
     const escape = () => {
         const event = new Event('keydown', { cancelable: true });
         Object.defineProperty(event, 'key', { value: 'Escape' });
         h.doc.dispatchEvent(event);
+        return event.defaultPrevented;
     };
+    for (const panel of [h.root, h.histogram]) {
+        const select = h.doc.createElement('SELECT');
+        const option = h.doc.createElement('OPTION');
+        select.append(option);
+        panel.append(select);
+        option.focus();
+        assert.equal(escape(), false, 'Escape belongs to the open palette picker');
+        assert.equal(panel.hidden, false);
+    }
+    h.doc.querySelector('#close-map-histogram').focus();
     escape();
     assert.equal(h.histogram.hidden, true);
     assert.equal(h.root.hidden, false);
