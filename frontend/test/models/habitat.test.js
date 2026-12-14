@@ -1144,6 +1144,7 @@ test("one drawn layer used for both inputs uploads once and duplication keeps th
     const layer = drawnPolygonLayer("Forest", 2);
     const h = await fixture({drawings: [layer]}); t.after(() => h.controller.destroy()); chooseStack(h); await settle();
     for (const name of ["area", "references"]) edit(h.view.setup.inputs[name].source, `vector:${layer.key}`);
+    assert.match(h.view.setup.inputs.references.sourceOrigin.textContent, /server.*names and notes/);
     let accept;
     h.api.submitModelRun = request => { h.requests.push(request); return new Promise(resolve => { accept = resolve; }); };
     const submitting = h.controller.submit();
