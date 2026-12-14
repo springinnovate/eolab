@@ -3001,6 +3001,12 @@ div.chart-tooltip {
             .map-feature-hover-card, #map > #raster-first-sample-hint) {
   opacity: var(--panel-opacity, 1);
   transition: var(--panel-fade, none);
+
+  /* Honor the opt-in opacity fade over the global duration reset.
+     Leave width and other motion off when reduced motion is requested. */
+  @media (prefers-reduced-motion: reduce) {
+    transition: var(--panel-fade, none) !important;
+  }
 }
 
 .control-panel {
@@ -5027,24 +5033,33 @@ article.raster-histogram-summary {
   display: none;
 }
 
+#map-inspection[data-active-tool="settings"] { height: fit-content; }
+#settings-panel { padding-top: 0; scroll-padding-top: 48px; }
+#settings-panel > .map-histogram-toolbar { margin: 0 0 4px; padding-top: 4px; }
 .panel-fade-toggle { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
-.panel-fade-toggle input { flex: none; cursor: pointer; }
-#workspace-choice { border-bottom: 1px solid var(--border-1); padding-bottom: 16px; margin-bottom: 14px; }
-#workspace-choice p { padding-left: 28px; margin: 5px 0 0; line-height: 1.45; color: var(--text-2); font-size: var(--font-size-support); }
+.panel-fade-toggle input { flex: none; margin: 0; accent-color: var(--brand); cursor: pointer; }
+#workspace-choice { border-bottom: 1px solid var(--border-1); padding-bottom: 10px; margin-bottom: 8px; }
+#workspace-choice p { padding-left: 21px; margin: 3px 0 0; line-height: 1.45; color: var(--text-2); font-size: var(--font-size-support); }
 #workspace-effect:empty { display: none; }
 #settings-panel > p { margin: 4px 0 12px; color: var(--text-2); font-size: var(--font-size-support); }
-#panel-fade-options { min-width: 0; margin: 0 0 14px; padding: 0; border: 0; }
+#panel-fade-options { min-width: 0; margin: 4px 0 8px; padding: 0; border: 0; }
 .panel-fade-setting {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 6rem 1.5rem;
+  grid-template-columns: 7.5em minmax(0, 1fr) 5em 1.5em;
   align-items: center;
-  gap: 4px 8px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border-2);
+  gap: 6px;
+  padding: 4px 0;
+  font-size: var(--font-size-ui);
 }
-.panel-fade-setting > label { grid-column: 1 / -1; }
-.panel-fade-setting > input { width: 100%; min-width: 0; margin: 0; }
-.panel-fade-setting > input[type="number"] { padding: 3px 5px; font-variant-numeric: tabular-nums; }
+.panel-fade-setting + .panel-fade-setting { border-top: 1px solid var(--border-3); }
+.panel-fade-setting > input { width: 100%; min-width: 0; margin: 0; accent-color: var(--brand); }
+.panel-fade-setting > input[type="number"] {
+  padding: 3px 5px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 .panel-fade-setting > span { color: var(--text-2); font-size: var(--font-size-support); }
 .panel-fade-setting > input[aria-invalid="true"] { outline: 2px solid var(--status-danger); }
 @media (pointer: coarse) {
