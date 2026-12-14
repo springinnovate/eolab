@@ -63,6 +63,7 @@ import {
     normalizeRasterPairedSamplingArea,
     WHOLE_RASTER_OVERLAP_SAMPLING_AREA,
 } from "./paired-statistics.js";
+import { initialRasterColors } from "./initial-palette.js";
 import {
     applyRasterColorPalette,
     DEFAULT_RASTER_PALETTE_NAME,
@@ -72,7 +73,6 @@ import {
     RASTER_COLOR_PALETTES,
     buildRasterLegend,
 } from "./style.js";
-import { initialRasterColors } from "./initial-palette.js";
 import { buildRasterStyleEnvironment, buildCategoricalRasterStyleParameter } from "./wms.js";
 import { normalizeRasterAppearanceState } from "./appearance-state.js";
 import {
