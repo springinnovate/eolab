@@ -974,8 +974,12 @@ def test_temporal_point_formulas_ignore_area_and_read_only_the_selected_cell(
 
 
 @pytest.mark.parametrize("time_labels", [None, "timestamp"])
+@pytest.mark.parametrize("statistic", ["mean", "min", "max"])
 def test_temporal_stack_csv_preserves_named_results_and_path_free_provenance(
-    interval: ResolvedTemporalInterval, tmp_path: Path, time_labels: str | None
+    interval: ResolvedTemporalInterval,
+    tmp_path: Path,
+    time_labels: str | None,
+    statistic: str,
 ) -> None:
     """Check exported values, units, states and coverage against real TIFF results.
 
@@ -983,11 +987,12 @@ def test_temporal_stack_csv_preserves_named_results_and_path_free_provenance(
         interval: Gapped observations with a selected pixel that is NoData on one date.
         tmp_path: Private native calculation and CSV publication directories.
         time_labels: Optional prepared-stack precision stored with the completed result.
+        statistic: Direct area calculation that preserves the source unit.
     """
     metrics = TemporalStackMetrics(
         calculations=(
             NamedCalculation(label="Point", expression="pixelValue(a)"),
-            NamedCalculation(label="Area mean", expression="mean(a)"),
+            NamedCalculation(label=f"Area {statistic}", expression=f"{statistic}(a)"),
             NamedCalculation(label="Difference", expression="pixelValue(a) - mean(a)"),
             NamedCalculation(label="Positive hectares", expression="areaha(a > 0)"),
             NamedCalculation(
@@ -1045,7 +1050,7 @@ def test_temporal_stack_csv_preserves_named_results_and_path_free_provenance(
     assert artifact.row_count == len(rows) == 15
     expected_units = {
         "Point": "K",
-        "Area mean": "K",
+        f"Area {statistic}": "K",
         "Difference": "",
         "Positive hectares": "ha",
         "Division by zero": "",

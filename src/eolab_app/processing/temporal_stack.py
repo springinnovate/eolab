@@ -24,17 +24,17 @@ from eolab_app.raster.temporal import ResolvedTemporalInterval
 
 
 def temporal_source_unit(expression: str, source_unit: str) -> str:
-    """Return the source unit for a direct pixel reading or an unmodified mean.
+    """Return the source unit for a pixel, mean, minimum or maximum.
 
     Args:
         expression: Validated temporal formula over the raster named a.
         source_unit: Measurement unit of the admitted temporal variable.
 
     Returns:
-        The native unit for a pixel or mean, otherwise an empty string.
+        The native unit for those direct readings, otherwise an empty string.
         Other formulas can change the quantity or have their own scalar unit.
     """
-    if re.fullmatch(r"\s*(?:mean|pixelValue)\s*\(\s*a\s*\)\s*", expression):
+    if re.fullmatch(r"\s*(?:mean|min|max|pixelValue)\s*\(\s*a\s*\)\s*", expression):
         return source_unit
     return ""
 
