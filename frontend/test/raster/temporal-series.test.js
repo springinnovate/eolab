@@ -435,6 +435,25 @@ test("completed statistics plot each prepared observation at its covered start a
     assert.equal(csvParse(h.controller.exportCsv())[0].interval_end_utc, end);
 });
 
+test("a maximum without calendar labels plots the covered interval rather than an instant at its end", async t => {
+    const h = fixture({variables: {temperature: {description: "Temperature", unit: "K", "eolab:time_support": "maximum"}}});
+    t.after(h.close);
+    await h.controller.chooseTimeRange(DATASET.key);
+    h.view.actions.onTemporalEdit({periodMode: "month", startTime: "2024-05-01T00:00", endTime: "2024-06-01T00:00"});
+    h.controller.updateSamplingForPanelVisibility(true); await h.tick();
+    const job = [...h.server.values()][0], calculations = h.submitted[0].calculations;
+    const start = "2024-05-31T00:00:00+00:00", end = "2024-06-01T00:00:00+00:00";
+    const csv = csvFormat([{time_utc: end, interval_start_utc: start, interval_end_utc: end,
+        calculation: calculations[0].label, expression: calculations[0].expression, value: "285", unit: "K", state: "ok", aggregates: "[]"}]);
+    const reader = new ProcessingApiClient(async () => new Response(csv), null);
+    const result = await reader.readTemporalStackRows({...job, result: {url: `/api/processing/jobs/${job.jobId}/result`, calculations}});
+    await h.finish(job.jobId, "ready", result);
+    const [row] = h.view.state.rows;
+    assert.equal(row.key, end);
+    assert.equal(row.xValue, Date.parse(start));
+    assert.match(row.label, /2024-05-31.*2024-06-01.*end excluded/);
+});
+
 test("saved labels with spreadsheet prefixes retain the original result after a local rename", async () => {
     const h = fixture();
     try {

@@ -631,7 +631,8 @@ export class ProcessingApiClient {
     }
 
     /** Read a temporal stack's owned CSV without converting exact scalar text.
-     * The current writer supplies chronological observations and named formula rows.
+     * Each interval carries its start even when the archive omits calendar precision.
+     * Instantaneous observations keep their original time.
      * @param {Object} job Completed, validated temporal stack job.
      * @param {AbortSignal} [signal] Cancellation when the requested plot changes.
      * @return {Promise<{csv:string, observations:{time:string,period?:string,start?:string,rows:Object[]}[]}>} Original download and grouped rows with prepared-stack coverage.
@@ -644,8 +645,11 @@ export class ProcessingApiClient {
         const csv = await response.text();
         const observations = new Map();
         for (const row of csvParse(csv)) {
-            if (!observations.has(row.time_utc)) observations.set(row.time_utc, {time: row.time_utc, rows: [],
-                ...(row.time_labels ? {period: row.time_labels, start: row.interval_start_utc} : {})});
+            if (!observations.has(row.time_utc)) {
+                const start = row.interval_start_utc;
+                const period = row.time_labels || (start && start !== row.interval_end_utc ? "explicit" : undefined);
+                observations.set(row.time_utc, {time: row.time_utc, rows: [], ...(period ? {period, start} : {})});
+            }
             // Each observation follows the saved formula order. CSV names and expressions can carry spreadsheet escapes.
             const rows = observations.get(row.time_utc).rows;
             const {label, expression} = job.result.calculations[rows.length];

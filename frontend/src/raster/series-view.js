@@ -2,6 +2,7 @@
 import { formatSeriesNumber } from "../charts/series-chart.js";
 import { formatRasterLabelWithUnit, formatRasterUnit, formatRasterValue } from "./value-format.js";
 import { createStatisticSwatch, RasterSeriesPlotsView, STATISTIC_STYLES } from "./series-plots-view.js";
+import { observationVariableLabel } from "../observation-period.js";
 import { TemporalPeriodView } from "../temporal-period-view.js";
 import { describeTemporalPeriod } from "../temporal-period.js";
 
@@ -361,7 +362,7 @@ export class RasterSeriesView {
         const name = statistic.label || statistic.expression || "Custom statistic";
         const variable = state.temporal?.item?.properties["cube:variables"]?.[state.temporal.variable];
         const measure = single || state.statistics.length === 1 ? name : "Selected statistics";
-        setCaption(find("measure"), single && variable ? measure + " · " + (variable.description || state.temporal.variable) : measure);
+        setCaption(find("measure"), single && variable ? measure + " · " + observationVariableLabel(variable, state.temporal.variable) : measure);
         const chooseMeasure = single && !this.valuesSelected && state.statistics.length > 1;
         const choice = find("measure-choice");
         if (choice.hidden === chooseMeasure) choice.hidden = !chooseMeasure;
@@ -431,7 +432,7 @@ export class RasterSeriesView {
         }
         const selected = state.sources.filter(source => source.selected);
         const variable = state.temporal?.item?.properties["cube:variables"][state.temporal.variable];
-        const title = state.temporal ? variable?.description || state.temporal.variable || "Temporal dataset"
+        const title = state.temporal ? observationVariableLabel(variable, state.temporal.variable || "Temporal dataset")
             : selected.length === 1 ? selected[0].label : "Raster comparison";
         const scope = state.area.areaLabel || "No sample area selected";
         const context = state.temporal ? [state.temporal.item?.properties.title, scope, describeTemporalPeriod(state.temporal)].filter(Boolean).join(" · ") : scope;
@@ -498,11 +499,12 @@ export class RasterSeriesView {
         const heading = this.document.querySelector("#raster-series-value-source"), caption = temporal ? "Time (UTC)" : "Raster";
         if (heading.textContent !== caption) heading.textContent = caption;
         if (!temporal) return;
-        this.document.querySelector("#raster-series-temporal-title").textContent = temporal.item?.properties["cube:variables"][temporal.variable]?.description ?? "";
+        this.document.querySelector("#raster-series-temporal-title").textContent = observationVariableLabel(
+            temporal.item?.properties["cube:variables"][temporal.variable], temporal.variable || "");
         const variable = this.document.querySelector("#raster-series-temporal-variable");
         variable.parentElement.hidden = !!temporal.variableBound;
         this.setOptions(variable, [{value: "", label: "Choose a variable…"}, ...Object.entries(temporal.item?.properties["cube:variables"] ?? {})
-            .map(([value, metadata]) => ({value, label: formatRasterLabelWithUnit(metadata.description, metadata.unit)}))], temporal.variable);
+            .map(([value, metadata]) => ({value, label: formatRasterLabelWithUnit(observationVariableLabel(metadata, value), metadata.unit)}))], temporal.variable);
         variable.disabled = !temporal.item;
         this.period.render(temporal, {roundToHour: false});
     }

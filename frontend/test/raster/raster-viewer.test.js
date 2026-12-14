@@ -6588,6 +6588,19 @@ test("monthly snapshots and means use their covered month, including the year be
     mean.properties["cube:variables"].temperature["eolab:time_support"] = "mean_rate";
     const row = await h.viewer.showTemporal(mean, {variable: "temperature", time});
     assert.equal(row.entry.label, "Weather · Temperature (mean value, December 2021)");
+    const extremes = temporalItem();
+    extremes.properties["cube:variables"] = {
+        high: {description: "Temperature", unit: "K", "eolab:time_support": "maximum"},
+        low: {description: "Temperature", unit: "K", "eolab:time_support": "minimum"},
+    };
+    const high = await h.viewer.showTemporal(extremes, {variable: "high", time});
+    assert.match(high.entry.label, /Temperature.*maximum.*period ending 1 Jan 2022, 00:00 UTC/i);
+    const choices = h.temporalViews.at(-1).state.variables;
+    assert.match(choices[0].label, /maximum/i);
+    assert.match(choices[1].label, /minimum/i);
+    extremes.properties["eolab:time_labels"] = "calendar_month";
+    const low = await h.viewer.showTemporal(extremes, {variable: "low", time});
+    assert.match(low.entry.label, /Temperature.*minimum.*December 2021/i);
 });
 
 test("temporal time changes retain the row and style while late publication cannot replace the new frame", async () => {

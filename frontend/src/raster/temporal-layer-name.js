@@ -1,5 +1,5 @@
 /** Describe the data selected in a cube layer independently of its editable name. */
-import {hasExclusiveEnd, observationDate} from "../observation-period.js";
+import {hasExclusiveEnd, observationDate, observationDisplayPeriod} from "../observation-period.js";
 import {formatObservationTime} from "./observation-time.js";
 
 const monthFormat = new Intl.DateTimeFormat("en-GB", {year: "numeric", month: "long", timeZone: "UTC"});
@@ -72,15 +72,16 @@ export function formatRangeDescription({metric, start, end}, axis, first, last) 
 export function getTemporalNameParts(item, selection, start, range) {
     const variables = item.properties["cube:variables"];
     const variable = variables[selection.variable];
-    const period = item.properties["eolab:time_labels"];
-    let timeLabel = "";
+    const support = variable?.["eolab:time_support"];
+    const extreme = support === "minimum" || support === "maximum" ? support : "";
+    const period = observationDisplayPeriod(item.properties["eolab:time_labels"], variable);
+    let timeLabel = extreme ? " (" + extreme + ")" : "";
     if (range) {
-        timeLabel = " (" + range + ")";
+        timeLabel = " (" + (extreme ? extreme + ", " : "") + range + ")";
     } else if (selection.time) {
-        const support = variable?.["eolab:time_support"];
-        const prefix = support === "accumulation" ? "total, " : support === "mean_rate" ? "mean value, " :
+        const prefix = extreme ? extreme + ", " : support === "accumulation" ? "total, " : support === "mean_rate" ? "mean value, " :
             hasExclusiveEnd(period) ? "period, " : "snapshot at ";
-        const date = period === "explicit" ? formatExplicitInterval(start, selection.time) :
+        const date = period === "explicit" || period === "ending" ? formatExplicitInterval(start, selection.time) :
             formatCubeDate(hasExclusiveEnd(period) ? observationDate(selection.time, period) : selection.time, period);
         timeLabel = " (" + prefix + date + ")";
     }

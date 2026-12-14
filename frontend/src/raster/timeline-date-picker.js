@@ -28,7 +28,7 @@ export function setOptions(select, choices) {
  */
 export function dateParts(time, period, start) {
     const day = observationDate(time, period), date = new Date(day);
-    if (period === "explicit") return [observationLabel(time, period, start), ""];
+    if (period === "explicit" || period === "ending") return [observationLabel(time, period, start), ""];
     if (["year", "calendar_year"].includes(period)) return [day.slice(0, 4), ""];
     if (["month", "calendar_month"].includes(period)) return [monthFormat.format(date), ""];
     const clock = time.slice(11, 19).replace(/:00$/, "");
@@ -103,7 +103,8 @@ export class TimelineDatePicker {
             const retain = preferred ?? c.hour.value, choices = [];
             for (let i = first; i < end; i++) {
                 const key = axis.time(i);
-                choices.push([key, period === "explicit" ? observationLabel(key, period, axis.start(i)) :
+                choices.push([key, period === "explicit" || period === "ending" ?
+                    observationLabel(key, period, axis.start(i)) :
                     key.slice(11, 19).replace(/:00$/, "")]);
             }
             setOptions(c.hour, choices);

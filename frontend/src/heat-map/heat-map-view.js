@@ -192,7 +192,7 @@ export class HeatMapView {
         get(".raster-histogram-summary-name").textContent = row.label;
         get(".raster-histogram-summary-status").textContent = (row.included ? "" : "Excluded · ") + label + rank +
             (cutoff === null ? " · " + (row.failure ?? (row.stats ? "No valid values" : "Waiting for histogram")) :
-                " · " + (row.custom && row.atMost ? "≤ " : "≥ ") + formatHistogramMagnitude(cutoff, enteredValue ? 17 : 4, unit) + estimate);
+                " · " + (row.custom && row.atMost ? "≤ " : "≥ ") + formatHistogramMagnitude(cutoff, 17, unit) + estimate);
         const check = get('[type="checkbox"]'); check.checked = row.included; check.setAttribute("aria-label", "Include " + row.label);
         const open = state.openKey === row.key;
         get(".raster-histogram-summary-select").setAttribute("aria-expanded", String(open));
