@@ -14,6 +14,30 @@ function rect(left, top, width, height) {
     return {left, top, width, height, right:left + width, bottom:top + height};
 }
 
+test("the sheet explains matching drawings, deliberate selections and an uncertain request", () => {
+    const doc = new FakeRasterControlDocument();
+    doc.getElementById = id => doc.querySelector("#" + id);
+    const label = doc.createElement("label"), radio = doc.createElement("input");
+    radio.value = "polygons";
+    label.append(radio, doc.createElement("small"));
+    doc.querySelector("#raster-download-areas").append(label);
+    const sheet = new RasterDownloadSheet({document: doc});
+    const draft = {source: {label: "Rain"}, choice: "polygons", polygonKey: "a",
+        areas: {polygons: {kind: "catalogSelection", catalogSelection: {kind: "localVector"}}},
+        polygonChoices: [{key: "a", scope: "layer", label: "Survey", count: 2}]};
+    sheet.render(draft, null, {});
+    const heading = doc.querySelector("#raster-download-polygon-label");
+    assert.equal(heading.textContent, "All matching polygons");
+    assert.match(sheet.elements.file.textContent, /server.*names and notes/i);
+    draft.polygonChoices = [{...draft.polygonChoices[0], scope: "selection"}];
+    draft.areas.polygons.catalogSelection = {collectionId: "rivers"};
+    sheet.render(draft, null, {});
+    assert.equal(heading.textContent, "Selected polygons");
+    assert.doesNotMatch(sheet.elements.file.textContent, /names and notes/);
+    sheet.render(draft, null, {pending: {label: "Rain", area: {kind: "wholeRaster"}}});
+    assert.match(sheet.elements.status.textContent, /Check download resends.*(existing|already).*start/i);
+});
+
 test("a bottom-row download fits the viewport, follows replacement buttons, and frees the row on dismissal", () => {
     const doc = new FakeRasterControlDocument();
     doc.getElementById = id => doc.querySelector("#" + id);
