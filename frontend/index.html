@@ -2410,33 +2410,59 @@
       </form>
     </dialog>
     <template id="visitor-control-options">
-      <legend>Visitor access</legend>
-      <label><input type="checkbox" data-visitor-control="workspacePanels"> Panels</label>
-      <fieldset data-visitor-workspace-children>
-        <legend class="visually-hidden">Panels</legend>
-        <label><input type="checkbox" data-visitor-control="catalog"> Catalog</label>
-        <label class="visitor-panel-initial"><input type="checkbox" data-visitor-panel-open="catalog"> Open Catalog on arrival</label>
-        <label><input type="checkbox" data-visitor-control="polygonUploads"> Upload polygon files</label>
-        <label><input type="checkbox" data-visitor-control="rasterUploads"> Upload raster masks</label>
-        <label><input type="checkbox" data-visitor-control="mapContents"> Map layers</label>
-        <label class="visitor-panel-initial"><input type="checkbox" data-visitor-panel-open="mapContents"> Open Map layers on arrival</label>
+      <legend class="visually-hidden">Visitor access</legend>
+      <label class="visitor-all">
+        <input type="checkbox" data-visitor-group="all"> Visitor panels and tools
+        <span class="visitor-count" aria-hidden="true"></span>
+      </label>
+      <fieldset class="visitor-section">
+        <legend class="visually-hidden">Workspace panels</legend>
+        <label>
+          <input type="checkbox" data-visitor-group data-visitor-control="workspacePanels"> Workspace panels
+          <span class="visitor-count" aria-hidden="true"></span>
+        </label>
+        <div class="visitor-items">
+          <div class="visitor-panel">
+            <label><input type="checkbox" data-visitor-control="catalog"> Catalog</label>
+            <label><input type="checkbox" data-visitor-panel-open="catalog" aria-label="Open when the map loads, Catalog"> Open when the map loads</label>
+          </div>
+          <label><input type="checkbox" data-visitor-control="polygonUploads"> Upload polygon files</label>
+          <label><input type="checkbox" data-visitor-control="rasterUploads"> Upload raster masks</label>
+          <div class="visitor-panel">
+            <label><input type="checkbox" data-visitor-control="mapContents"> Map layers</label>
+            <label><input type="checkbox" data-visitor-panel-open="mapContents" aria-label="Open when the map loads, Map layers"> Open when the map loads</label>
+          </div>
+        </div>
       </fieldset>
-      <label><input type="checkbox" data-visitor-control="inspectAndSelect"> Inspect and select</label>
-      <fieldset data-visitor-inspection-children>
-        <legend class="visually-hidden">Selection tools</legend>
-        <label><input type="checkbox" data-visitor-control="rasterValues"> Pick raster values</label>
-        <label><input type="checkbox" data-visitor-control="featurePicking"> Pick features on the map</label>
-        <label><input type="checkbox" data-visitor-control="histogramBox"> Raster histogram</label>
-        <label><input type="checkbox" data-visitor-control="lasso"> Lasso</label>
+      <fieldset class="visitor-section">
+        <legend class="visually-hidden">Inspection tools</legend>
+        <label>
+          <input type="checkbox" data-visitor-group data-visitor-control="inspectAndSelect"> Inspect and select
+          <span class="visitor-count" aria-hidden="true"></span>
+        </label>
+        <div class="visitor-items">
+          <label><input type="checkbox" data-visitor-control="rasterValues"> Pick raster values</label>
+          <label><input type="checkbox" data-visitor-control="featurePicking"> Pick features on the map</label>
+          <label><input type="checkbox" data-visitor-control="histogramBox"> Raster histogram</label>
+          <label><input type="checkbox" data-visitor-control="lasso"> Lasso</label>
+        </div>
       </fieldset>
-      <label><input type="checkbox" data-visitor-control="styleEditing"> Style editing</label>
-      <label><input type="checkbox" data-visitor-control="heatMap"> Heat map</label>
-      <label><input type="checkbox" data-visitor-control="runModels"> Data tools</label>
-      <fieldset data-visitor-model-children>
+      <div class="visitor-section">
+        <label><input type="checkbox" data-visitor-control="styleEditing"> Style editing</label>
+      </div>
+      <div class="visitor-section">
+        <label><input type="checkbox" data-visitor-control="heatMap"> Heat map</label>
+      </div>
+      <fieldset class="visitor-section">
         <legend class="visually-hidden">Tools visitors can run</legend>
-        <div data-visitor-model-list></div>
+        <label>
+          <input type="checkbox" data-visitor-group data-visitor-control="runModels"> Data tools
+          <span class="visitor-count" aria-hidden="true"></span>
+        </label>
+        <div class="visitor-items" data-visitor-model-list></div>
+        <p data-visitor-model-status role="status" hidden></p>
       </fieldset>
-      <p data-visitor-model-status role="status" hidden></p>
+      <span class="visually-hidden" data-visitor-summary role="status"></span>
     </template>
     <section id="raster-download-sheet" popover="manual" role="dialog" aria-labelledby="raster-download-title raster-download-source">
       <div class="raster-download-scroll">
